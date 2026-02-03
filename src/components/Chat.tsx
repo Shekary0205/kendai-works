@@ -1,0 +1,1455 @@
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { ArrowLeft, Send, Plus, Users, Activity, X, File, Image as ImageIcon, Video, Download, Search, Loader2, UsersRound, Camera, User } from 'lucide-react';
+import { createClient } from '../utils/supabase/client';
+import { projectId } from '../utils/supabase/info';
+
+interface Message {
+  id: string;
+  senderId: string;
+  senderName: string;
+  receiverId?: string;
+  content: string;
+  type: 'text' | 'file' | 'image' | 'video';
+  timestamp: string;
+  fileUrl?: string;
+  fileName?: string;
+  fileSize?: number;
+  isRead?: boolean;
+}
+
+interface Member {
+  id: string;
+  name: string;
+  busynessLevel: number;
+  lastMessage?: string;
+  lastMessageTime?: string;
+  lastMessageType?: string;
+  unreadCount?: number;
+  profileImageUrl?: string;
+}
+
+interface Group {
+  id: string;
+  name: string;
+  iconUrl?: string;
+  memberCount: number;
+  lastMessage?: string;
+  lastMessageTime?: string;
+  lastMessageSender?: string;
+}
+
+interface SharedFile {
+  id: string;
+  name: string;
+  type: 'file' | 'image' | 'video';
+  size: number;
+  uploadedBy: string;
+  uploadedAt: string;
+  url: string;
+}
+
+interface OrganizationMember {
+  id: string;
+  name: string;
+}
+
+interface ChatProps {
+  organizationName: string;
+  organizationId: string;
+  currentUserId: string;
+  currentUserName: string;
+  onBack: () => void;
+}
+
+type ChatTarget = { type: 'member'; data: Member } | { type: 'group'; data: Group } | null;
+
+export function Chat({ organizationName, organizationId, currentUserId, currentUserName, onBack }: ChatProps) {
+  const [members, setMembers] = useState<Member[]>([]);
+  const [groups, setGroups] = useState<Group[]>([]);
+  const [organizationMembers, setOrganizationMembers] = useState<OrganizationMember[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [selectedTarget, setSelectedTarget] = useState<ChatTarget>(null);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [messagesLoading, setMessagesLoading] = useState(false);
+  const [sharedFiles, setSharedFiles] = useState<SharedFile[]>([]);
+  const [messageInput, setMessageInput] = useState('');
+  const [showFilesModal, setShowFilesModal] = useState(false);
+  const [showMemberList, setShowMemberList] = useState(true);
+  const [showAttachMenu, setShowAttachMenu] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sending, setSending] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [showPreviewModal, setShowPreviewModal] = useState(false);
+  const [previewMessage, setPreviewMessage] = useState<Message | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [activeTab, setActiveTab] = useState<'members' | 'groups'>('members');
+  const [showCreateGroupModal, setShowCreateGroupModal] = useState(false);
+  const [newGroupName, setNewGroupName] = useState('');
+  const [newGroupIcon, setNewGroupIcon] = useState<File | null>(null);
+  const [newGroupIconPreview, setNewGroupIconPreview] = useState<string | null>(null);
+  const [selectedGroupMembers, setSelectedGroupMembers] = useState<string[]>([]);
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const pollingRef = useRef<NodeJS.Timeout | null>(null);
+  const supabase = createClient();
+
+  // 会話一覧を取得
+  const fetchConversations = useCallback(async () => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/conversations`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setMembers(result.conversations);
+      }
+    } catch (error) {
+      console.error('Failed to fetch conversations:', error);
+    }
+  }, [organizationId]);
+
+  // グループ一覧を取得
+  const fetchGroups = useCallback(async () => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/groups`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setGroups(result.groups);
+      }
+    } catch (error) {
+      console.error('Failed to fetch groups:', error);
+    }
+  }, [organizationId]);
+
+  // 組織メンバー一覧を取得
+  const fetchOrganizationMembers = useCallback(async () => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/members`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.members) {
+        setOrganizationMembers(result.members.map((m: { id: string; name: string }) => ({
+          id: m.id,
+          name: m.name,
+        })));
+      }
+    } catch (error) {
+      console.error('Failed to fetch organization members:', error);
+    }
+  }, [organizationId]);
+
+  // メッセージを取得（個人チャット）
+  const fetchMessages = useCallback(async (partnerId: string) => {
+    try {
+      setMessagesLoading(true);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/${partnerId}/messages`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setMessages(result.messages);
+      }
+    } catch (error) {
+      console.error('Failed to fetch messages:', error);
+    } finally {
+      setMessagesLoading(false);
+    }
+  }, [organizationId]);
+
+  // グループメッセージを取得
+  const fetchGroupMessages = useCallback(async (groupId: string) => {
+    try {
+      setMessagesLoading(true);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/groups/${groupId}/messages`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setMessages(result.messages);
+      }
+    } catch (error) {
+      console.error('Failed to fetch group messages:', error);
+    } finally {
+      setMessagesLoading(false);
+    }
+  }, [organizationId]);
+
+  // 共有ファイルを取得
+  const fetchSharedFiles = useCallback(async (targetId: string, isGroup: boolean) => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const url = isGroup
+        ? `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/groups/${targetId}/files`
+        : `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/${targetId}/files`;
+
+      const response = await fetch(url, {
+        headers: {
+          'Authorization': `Bearer ${session.access_token}`,
+        },
+      });
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setSharedFiles(result.files);
+      }
+    } catch (error) {
+      console.error('Failed to fetch shared files:', error);
+    }
+  }, [organizationId]);
+
+  // 初期化
+  useEffect(() => {
+    const init = async () => {
+      await Promise.all([
+        fetchConversations(),
+        fetchGroups(),
+        fetchOrganizationMembers(),
+      ]);
+      setLoading(false);
+    };
+    init();
+  }, [fetchConversations, fetchGroups, fetchOrganizationMembers]);
+
+  // ターゲット選択時にメッセージを取得
+  useEffect(() => {
+    if (selectedTarget) {
+      if (selectedTarget.type === 'member') {
+        fetchMessages(selectedTarget.data.id);
+        pollingRef.current = setInterval(() => {
+          fetchMessages(selectedTarget.data.id);
+        }, 3000);
+      } else {
+        fetchGroupMessages(selectedTarget.data.id);
+        pollingRef.current = setInterval(() => {
+          fetchGroupMessages(selectedTarget.data.id);
+        }, 3000);
+      }
+    }
+
+    return () => {
+      if (pollingRef.current) {
+        clearInterval(pollingRef.current);
+      }
+    };
+  }, [selectedTarget, fetchMessages, fetchGroupMessages]);
+
+  // メッセージが更新されたらスクロール
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages]);
+
+  const getBusynessLabel = (level: number) => {
+    const labels = ['とても余裕', '余裕', '普通', '忙しい', 'とても忙しい'];
+    return labels[level - 1] || '普通';
+  };
+
+  const getBusynessColor = (level: number) => {
+    const colors = [
+      'from-green-400 to-green-600',
+      'from-blue-400 to-blue-600',
+      'from-yellow-400 to-yellow-600',
+      'from-orange-400 to-orange-600',
+      'from-red-400 to-red-600',
+    ];
+    return colors[level - 1] || colors[2];
+  };
+
+  const formatTime = (timestamp: string) => {
+    const date = new Date(timestamp);
+    const now = new Date();
+    const diffMs = now.getTime() - date.getTime();
+    const diffMins = Math.floor(diffMs / 60000);
+    const diffHours = Math.floor(diffMs / 3600000);
+    const diffDays = Math.floor(diffMs / 86400000);
+
+    if (diffMins < 1) return 'たった今';
+    if (diffMins < 60) return `${diffMins}分前`;
+    if (diffHours < 24) return `${diffHours}時間前`;
+    if (diffDays < 7) return `${diffDays}日前`;
+    return date.toLocaleDateString('ja-JP');
+  };
+
+  const formatMessageTime = (timestamp: string) => {
+    const date = new Date(timestamp);
+    return date.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
+  };
+
+  const formatFileSize = (bytes: number) => {
+    if (!bytes) return '';
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  };
+
+  // メッセージ送信
+  const handleSendMessage = async () => {
+    if (!messageInput.trim() || !selectedTarget || sending) return;
+
+    const tempMessage: Message = {
+      id: `temp-${Date.now()}`,
+      senderId: currentUserId,
+      senderName: currentUserName,
+      content: messageInput,
+      type: 'text',
+      timestamp: new Date().toISOString(),
+    };
+
+    setMessages(prev => [...prev, tempMessage]);
+    const inputContent = messageInput;
+    setMessageInput('');
+    setSending(true);
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const url = selectedTarget.type === 'group'
+        ? `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/groups/${selectedTarget.data.id}/messages`
+        : `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/${selectedTarget.data.id}/messages`;
+
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${session.access_token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          type: 'text',
+          content: inputContent,
+        }),
+      });
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setMessages(prev => prev.map(msg =>
+          msg.id === tempMessage.id ? result.message : msg
+        ));
+      } else {
+        setMessages(prev => prev.filter(msg => msg.id !== tempMessage.id));
+        alert(result.error || 'メッセージの送信に失敗しました');
+      }
+    } catch (error) {
+      console.error('Failed to send message:', error);
+      setMessages(prev => prev.filter(msg => msg.id !== tempMessage.id));
+      alert('メッセージの送信に失敗しました');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  // ファイル送信
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, type: 'file' | 'image' | 'video') => {
+    const file = e.target.files?.[0];
+    if (!file || !selectedTarget) return;
+
+    setShowAttachMenu(false);
+    setUploading(true);
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('type', type);
+
+      const url = selectedTarget.type === 'group'
+        ? `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/groups/${selectedTarget.data.id}/messages`
+        : `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/${selectedTarget.data.id}/messages`;
+
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${session.access_token}`,
+        },
+        body: formData,
+      });
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setMessages(prev => [...prev, result.message]);
+      } else {
+        alert(result.error || 'ファイルの送信に失敗しました');
+      }
+    } catch (error) {
+      console.error('Failed to upload file:', error);
+      alert('ファイルの送信に失敗しました');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  // ファイルダウンロード
+  const handleDownloadFile = async (messageId: string, fileName: string) => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      let url: string;
+      if (selectedTarget?.type === 'group') {
+        url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/groups/${selectedTarget.data.id}/files/${messageId}/download`;
+      } else {
+        url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/files/${messageId}/download`;
+      }
+
+      const response = await fetch(url, {
+        headers: {
+          'Authorization': `Bearer ${session.access_token}`,
+        },
+      });
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        const fileResponse = await fetch(result.downloadUrl);
+        const blob = await fileResponse.blob();
+        const downloadUrl = window.URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = downloadUrl;
+        link.download = result.fileName || fileName;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        window.URL.revokeObjectURL(downloadUrl);
+      } else {
+        alert(result.error || 'ダウンロードに失敗しました');
+      }
+    } catch (error) {
+      console.error('Failed to download file:', error);
+      alert('ダウンロードに失敗しました');
+    }
+  };
+
+  // ファイルプレビューを開く
+  const handleOpenPreview = async (message: Message) => {
+    try {
+      setPreviewMessage(message);
+      setShowPreviewModal(true);
+      setPreviewLoading(true);
+      setPreviewUrl(null);
+
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      let url: string;
+      if (selectedTarget?.type === 'group') {
+        url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/groups/${selectedTarget.data.id}/files/${message.id}/download`;
+      } else {
+        url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/files/${message.id}/download`;
+      }
+
+      const response = await fetch(url, {
+        headers: {
+          'Authorization': `Bearer ${session.access_token}`,
+        },
+      });
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setPreviewUrl(result.downloadUrl);
+      } else {
+        alert(result.error || 'ファイルの読み込みに失敗しました');
+        setShowPreviewModal(false);
+      }
+    } catch (error) {
+      console.error('Failed to load preview:', error);
+      alert('ファイルの読み込みに失敗しました');
+      setShowPreviewModal(false);
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  // プレビューモーダルを閉じる
+  const handleClosePreview = () => {
+    setShowPreviewModal(false);
+    setPreviewMessage(null);
+    setPreviewUrl(null);
+  };
+
+  // プレビューからダウンロード
+  const handleDownloadFromPreview = async () => {
+    if (!previewMessage) return;
+    await handleDownloadFile(previewMessage.id, previewMessage.fileName || 'file');
+  };
+
+  // グループアイコン選択
+  const handleGroupIconSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      setNewGroupIcon(file);
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        setNewGroupIconPreview(reader.result as string);
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
+  // グループ作成
+  const handleCreateGroup = async () => {
+    if (!newGroupName.trim() || selectedGroupMembers.length === 0) {
+      alert('グループ名とメンバーを設定してください');
+      return;
+    }
+
+    setCreatingGroup(true);
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const formData = new FormData();
+      formData.append('name', newGroupName.trim());
+      formData.append('memberIds', JSON.stringify(selectedGroupMembers));
+      if (newGroupIcon) {
+        formData.append('icon', newGroupIcon);
+      }
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/groups`,
+        {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+          body: formData,
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setShowCreateGroupModal(false);
+        setNewGroupName('');
+        setNewGroupIcon(null);
+        setNewGroupIconPreview(null);
+        setSelectedGroupMembers([]);
+        await fetchGroups();
+        alert('グループを作成しました');
+      } else {
+        alert(result.error || 'グループの作成に失敗しました');
+      }
+    } catch (error) {
+      console.error('Failed to create group:', error);
+      alert('グループの作成に失敗しました');
+    } finally {
+      setCreatingGroup(false);
+    }
+  };
+
+  const filteredMembers = members.filter(member =>
+    member.name.toLowerCase().includes(searchQuery.toLowerCase())
+  );
+
+  const filteredGroups = groups.filter(group =>
+    group.name.toLowerCase().includes(searchQuery.toLowerCase())
+  );
+
+  if (loading) {
+    return (
+      <div className="fixed inset-0 bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex items-center justify-center">
+        <div className="text-center">
+          <Loader2 className="w-8 h-8 animate-spin text-blue-600 mx-auto mb-2" />
+          <p className="text-gray-600">読み込み中...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // メンバー/グループリストのレンダリング
+  const renderList = () => (
+    <>
+      {/* タブ */}
+      <div className="flex border-b border-gray-200">
+        <button
+          onClick={() => setActiveTab('members')}
+          className={`flex-1 py-3 text-sm font-medium transition-colors ${
+            activeTab === 'members'
+              ? 'text-blue-600 border-b-2 border-blue-600'
+              : 'text-gray-500 hover:text-gray-700'
+          }`}
+        >
+          メンバー
+        </button>
+        <button
+          onClick={() => setActiveTab('groups')}
+          className={`flex-1 py-3 text-sm font-medium transition-colors ${
+            activeTab === 'groups'
+              ? 'text-blue-600 border-b-2 border-blue-600'
+              : 'text-gray-500 hover:text-gray-700'
+          }`}
+        >
+          グループ
+        </button>
+      </div>
+
+      {/* 検索とグループ作成ボタン */}
+      <div className="p-4 border-b border-gray-200">
+        <div className="relative mb-3">
+          <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-gray-400" />
+          <input
+            type="text"
+            placeholder={activeTab === 'members' ? 'メンバーを検索' : 'グループを検索'}
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+          />
+        </div>
+        {activeTab === 'groups' && (
+          <button
+            onClick={() => setShowCreateGroupModal(true)}
+            className="w-full py-2 px-4 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all flex items-center justify-center gap-2 text-sm"
+          >
+            <Plus className="w-4 h-4" />
+            グループを作成
+          </button>
+        )}
+      </div>
+
+      {/* リスト */}
+      <div className="flex-1 overflow-y-auto">
+        {activeTab === 'members' ? (
+          filteredMembers.length === 0 ? (
+            <div className="p-4 text-center text-gray-500">
+              メンバーが見つかりません
+            </div>
+          ) : (
+            filteredMembers.map((member) => (
+              <button
+                key={member.id}
+                onClick={() => {
+                  setSelectedTarget({ type: 'member', data: member });
+                  setShowMemberList(false);
+                }}
+                className={`w-full p-4 flex items-center gap-3 hover:bg-gray-50 transition-colors border-b border-gray-100 ${
+                  selectedTarget?.type === 'member' && selectedTarget.data.id === member.id ? 'bg-blue-50' : ''
+                }`}
+              >
+                {member.profileImageUrl ? (
+                  <img
+                    src={member.profileImageUrl}
+                    alt={member.name}
+                    className="w-12 h-12 rounded-full object-cover flex-shrink-0"
+                  />
+                ) : (
+                  <div className="w-12 h-12 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center flex-shrink-0">
+                    <User className="w-6 h-6 text-white" />
+                  </div>
+                )}
+                <div className="flex-1 text-left min-w-0">
+                  <div className="flex items-center justify-between mb-1">
+                    <p className="text-gray-900 truncate">{member.name}</p>
+                    {(member.unreadCount ?? 0) > 0 && (
+                      <span className="ml-2 px-2 py-0.5 bg-red-500 text-white rounded-full text-xs">
+                        {member.unreadCount}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-gray-500 text-sm truncate">
+                    {member.lastMessageType === 'image' ? '画像' :
+                     member.lastMessageType === 'video' ? '動画' :
+                     member.lastMessageType === 'file' ? 'ファイル' :
+                     member.lastMessage || 'メッセージなし'}
+                  </p>
+                  {member.lastMessageTime && (
+                    <p className="text-gray-400 text-xs mt-1">{formatTime(member.lastMessageTime)}</p>
+                  )}
+                </div>
+              </button>
+            ))
+          )
+        ) : (
+          filteredGroups.length === 0 ? (
+            <div className="p-4 text-center text-gray-500">
+              グループが見つかりません
+            </div>
+          ) : (
+            filteredGroups.map((group) => (
+              <button
+                key={group.id}
+                onClick={() => {
+                  setSelectedTarget({ type: 'group', data: group });
+                  setShowMemberList(false);
+                }}
+                className={`w-full p-4 flex items-center gap-3 hover:bg-gray-50 transition-colors border-b border-gray-100 ${
+                  selectedTarget?.type === 'group' && selectedTarget.data.id === group.id ? 'bg-blue-50' : ''
+                }`}
+              >
+                {group.iconUrl ? (
+                  <img
+                    src={group.iconUrl}
+                    alt={group.name}
+                    className="w-12 h-12 rounded-full object-cover flex-shrink-0"
+                  />
+                ) : (
+                  <div className="w-12 h-12 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center flex-shrink-0">
+                    <UsersRound className="w-6 h-6 text-white" />
+                  </div>
+                )}
+                <div className="flex-1 text-left min-w-0">
+                  <div className="flex items-center justify-between mb-1">
+                    <p className="text-gray-900 truncate">{group.name}</p>
+                    <span className="text-gray-400 text-xs">{group.memberCount}人</span>
+                  </div>
+                  <p className="text-gray-500 text-sm truncate">
+                    {group.lastMessageSender && `${group.lastMessageSender}: `}
+                    {group.lastMessage || 'メッセージなし'}
+                  </p>
+                  {group.lastMessageTime && (
+                    <p className="text-gray-400 text-xs mt-1">{formatTime(group.lastMessageTime)}</p>
+                  )}
+                </div>
+              </button>
+            ))
+          )
+        )}
+      </div>
+    </>
+  );
+
+  return (
+    <div className="fixed inset-0 bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50">
+      {/* ヘッダー */}
+      <div className="bg-white shadow-md">
+        <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <button
+              onClick={onBack}
+              className="text-gray-600 hover:text-gray-900 transition-colors"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+            <div>
+              <h2 className="text-gray-900">チャット</h2>
+              <p className="text-gray-600 text-sm hidden sm:block">
+                {organizationName}
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* チャットエリア */}
+      <div className="h-[calc(100vh-73px)] flex bg-white">
+        {/* メンバー/グループリスト（デスクトップ） */}
+        <div className="hidden lg:flex w-80 border-r border-gray-200 flex-col flex-shrink-0">
+          {renderList()}
+        </div>
+
+        {/* チャットエリア */}
+        <div className="flex-1 flex flex-col min-w-0">
+          {selectedTarget ? (
+            <>
+              {/* チャットヘッダー */}
+              <div className="p-3 sm:p-4 border-b border-gray-200 flex items-center justify-between flex-shrink-0">
+                <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+                  <button
+                    onClick={() => setShowMemberList(true)}
+                    className="lg:hidden p-2 hover:bg-gray-100 rounded-lg flex-shrink-0"
+                  >
+                    <Users className="w-5 h-5 text-gray-600" />
+                  </button>
+                  {selectedTarget.type === 'member' ? (
+                    <>
+                      {selectedTarget.data.profileImageUrl ? (
+                        <img
+                          src={selectedTarget.data.profileImageUrl}
+                          alt={selectedTarget.data.name}
+                          className="w-8 h-8 sm:w-10 sm:h-10 rounded-full object-cover flex-shrink-0"
+                        />
+                      ) : (
+                        <div className="w-8 h-8 sm:w-10 sm:h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center flex-shrink-0">
+                          <User className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <h3 className="text-gray-900 truncate text-sm sm:text-base">{selectedTarget.data.name}</h3>
+                        <div className="flex items-center gap-1 sm:gap-2 mt-0.5 sm:mt-1">
+                          <Activity className="w-3 h-3 text-gray-500 flex-shrink-0" />
+                          <span
+                            className={`px-1.5 sm:px-2 py-0.5 bg-gradient-to-r ${getBusynessColor(
+                              selectedTarget.data.busynessLevel
+                            )} text-white rounded text-xs`}
+                          >
+                            {getBusynessLabel(selectedTarget.data.busynessLevel)}
+                          </span>
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      {selectedTarget.data.iconUrl ? (
+                        <img
+                          src={selectedTarget.data.iconUrl}
+                          alt={selectedTarget.data.name}
+                          className="w-8 h-8 sm:w-10 sm:h-10 rounded-full object-cover flex-shrink-0"
+                        />
+                      ) : (
+                        <div className="w-8 h-8 sm:w-10 sm:h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center flex-shrink-0">
+                          <UsersRound className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <h3 className="text-gray-900 truncate text-sm sm:text-base">{selectedTarget.data.name}</h3>
+                        <p className="text-gray-500 text-xs">{selectedTarget.data.memberCount}人のメンバー</p>
+                      </div>
+                    </>
+                  )}
+                </div>
+                <button
+                  onClick={() => {
+                    setShowFilesModal(true);
+                    fetchSharedFiles(selectedTarget.data.id, selectedTarget.type === 'group');
+                  }}
+                  className="px-2 sm:px-3 py-1.5 sm:py-2 border-2 border-blue-500 text-blue-500 rounded-lg hover:bg-blue-50 transition-colors text-xs sm:text-sm flex items-center gap-1 sm:gap-2 flex-shrink-0"
+                >
+                  <File className="w-3 h-3 sm:w-4 sm:h-4" />
+                  <span className="hidden sm:inline">ファイル</span>
+                </button>
+              </div>
+
+              {/* メッセージエリア */}
+              <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3 sm:space-y-4 bg-gray-50">
+                {messagesLoading && messages.length === 0 ? (
+                  <div className="flex items-center justify-center h-full">
+                    <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
+                  </div>
+                ) : messages.length === 0 ? (
+                  <div className="flex items-center justify-center h-full text-gray-500">
+                    メッセージを送信してチャットを始めましょう
+                  </div>
+                ) : (
+                  messages.map((message) => (
+                    <div
+                      key={message.id}
+                      className={`flex ${message.senderId === currentUserId ? 'justify-end' : 'justify-start'}`}
+                    >
+                      <div className={`max-w-[85%] sm:max-w-xs md:max-w-md lg:max-w-lg ${message.senderId === currentUserId ? 'order-2' : 'order-1'}`}>
+                        {/* グループチャットで自分以外のメッセージに送信者名を表示 */}
+                        {selectedTarget.type === 'group' && message.senderId !== currentUserId && (
+                          <p className="text-xs text-gray-500 mb-1 px-2">{message.senderName}</p>
+                        )}
+
+                        {message.type === 'text' && (
+                          <div
+                            className={`px-3 sm:px-4 py-2 rounded-2xl text-sm sm:text-base ${
+                              message.senderId === currentUserId
+                                ? 'bg-gradient-to-r from-blue-500 to-indigo-600 text-white'
+                                : 'bg-white text-gray-900'
+                            }`}
+                          >
+                            <p className="break-words">{message.content}</p>
+                          </div>
+                        )}
+
+                        {message.type === 'image' && (
+                          <div
+                            onClick={() => handleOpenPreview(message)}
+                            className="bg-white rounded-2xl overflow-hidden shadow-md cursor-pointer hover:shadow-lg transition-shadow"
+                          >
+                            <img src={message.fileUrl} alt={message.fileName} className="w-full max-h-64 object-cover" />
+                            <div className="p-2 sm:p-3">
+                              <div className="flex items-center gap-2">
+                                <ImageIcon className="w-3 h-3 sm:w-4 sm:h-4 text-gray-500" />
+                                <span className="text-gray-700 text-xs sm:text-sm truncate">{message.fileName}</span>
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleDownloadFile(message.id, message.fileName || 'image');
+                                  }}
+                                  className="p-1 hover:bg-gray-100 rounded ml-auto"
+                                >
+                                  <Download className="w-4 h-4 text-gray-600" />
+                                </button>
+                              </div>
+                              {message.fileSize && (
+                                <p className="text-gray-500 text-xs mt-1">{formatFileSize(message.fileSize)}</p>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
+                        {message.type === 'file' && (
+                          <div
+                            onClick={() => handleOpenPreview(message)}
+                            className="bg-white rounded-2xl p-3 sm:p-4 shadow-md cursor-pointer hover:shadow-lg transition-shadow"
+                          >
+                            <div className="flex items-center gap-2 sm:gap-3">
+                              <div className="w-8 h-8 sm:w-10 sm:h-10 bg-blue-100 rounded-lg flex items-center justify-center flex-shrink-0">
+                                <File className="w-4 h-4 sm:w-5 sm:h-5 text-blue-600" />
+                              </div>
+                              <div className="flex-1 min-w-0">
+                                <p className="text-gray-900 truncate text-xs sm:text-sm">{message.fileName}</p>
+                                {message.fileSize && (
+                                  <p className="text-gray-500 text-xs">{formatFileSize(message.fileSize)}</p>
+                                )}
+                              </div>
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleDownloadFile(message.id, message.fileName || 'file');
+                                }}
+                                className="p-1.5 sm:p-2 hover:bg-gray-100 rounded-lg flex-shrink-0"
+                              >
+                                <Download className="w-3 h-3 sm:w-4 sm:h-4 text-gray-600" />
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {message.type === 'video' && (
+                          <div
+                            onClick={() => handleOpenPreview(message)}
+                            className="bg-white rounded-2xl p-3 sm:p-4 shadow-md cursor-pointer hover:shadow-lg transition-shadow"
+                          >
+                            <div className="flex items-center gap-2 sm:gap-3">
+                              <div className="w-8 h-8 sm:w-10 sm:h-10 bg-purple-100 rounded-lg flex items-center justify-center flex-shrink-0">
+                                <Video className="w-4 h-4 sm:w-5 sm:h-5 text-purple-600" />
+                              </div>
+                              <div className="flex-1 min-w-0">
+                                <p className="text-gray-900 truncate text-xs sm:text-sm">{message.fileName}</p>
+                                {message.fileSize && (
+                                  <p className="text-gray-500 text-xs">{formatFileSize(message.fileSize)}</p>
+                                )}
+                              </div>
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleDownloadFile(message.id, message.fileName || 'video');
+                                }}
+                                className="p-1.5 sm:p-2 hover:bg-gray-100 rounded-lg flex-shrink-0"
+                              >
+                                <Download className="w-3 h-3 sm:w-4 sm:h-4 text-gray-600" />
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        <p className="text-gray-500 text-xs mt-1 px-2">{formatMessageTime(message.timestamp)}</p>
+                      </div>
+                    </div>
+                  ))
+                )}
+                <div ref={messagesEndRef} />
+              </div>
+
+              {/* 入力エリア */}
+              <div className="p-3 sm:p-4 border-t border-gray-200 bg-white flex-shrink-0">
+                {uploading && (
+                  <div className="flex items-center gap-2 mb-2 text-blue-600">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span className="text-sm">ファイルをアップロード中...</span>
+                  </div>
+                )}
+                <div className="flex items-end gap-2">
+                  {/* 添付メニュー */}
+                  <div className="relative">
+                    <button
+                      onClick={() => setShowAttachMenu(!showAttachMenu)}
+                      disabled={uploading}
+                      className={`p-2 rounded-lg transition-colors ${
+                        showAttachMenu ? 'bg-blue-100 text-blue-600' : 'hover:bg-gray-100 text-gray-600'
+                      } disabled:opacity-50`}
+                    >
+                      <Plus className="w-5 h-5" />
+                    </button>
+
+                    {showAttachMenu && (
+                      <>
+                        <div
+                          className="fixed inset-0 z-10"
+                          onClick={() => setShowAttachMenu(false)}
+                        />
+                        <div className="absolute bottom-full left-0 mb-2 bg-white rounded-xl shadow-xl border border-gray-200 p-2 min-w-[180px] z-20">
+                          <label className="flex items-center gap-3 px-3 py-2 hover:bg-gray-50 rounded-lg cursor-pointer transition-colors">
+                            <div className="w-8 h-8 bg-blue-100 rounded-lg flex items-center justify-center">
+                              <File className="w-4 h-4 text-blue-600" />
+                            </div>
+                            <span className="text-gray-700 text-sm">ファイル</span>
+                            <input
+                              type="file"
+                              onChange={(e) => handleFileUpload(e, 'file')}
+                              className="hidden"
+                            />
+                          </label>
+                          <label className="flex items-center gap-3 px-3 py-2 hover:bg-gray-50 rounded-lg cursor-pointer transition-colors">
+                            <div className="w-8 h-8 bg-green-100 rounded-lg flex items-center justify-center">
+                              <ImageIcon className="w-4 h-4 text-green-600" />
+                            </div>
+                            <span className="text-gray-700 text-sm">写真</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={(e) => handleFileUpload(e, 'image')}
+                              className="hidden"
+                            />
+                          </label>
+                          <label className="flex items-center gap-3 px-3 py-2 hover:bg-gray-50 rounded-lg cursor-pointer transition-colors">
+                            <div className="w-8 h-8 bg-purple-100 rounded-lg flex items-center justify-center">
+                              <Video className="w-4 h-4 text-purple-600" />
+                            </div>
+                            <span className="text-gray-700 text-sm">動画</span>
+                            <input
+                              type="file"
+                              accept="video/*"
+                              onChange={(e) => handleFileUpload(e, 'video')}
+                              className="hidden"
+                            />
+                          </label>
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  <input
+                    type="text"
+                    value={messageInput}
+                    onChange={(e) => setMessageInput(e.target.value)}
+                    onKeyPress={(e) => e.key === 'Enter' && handleSendMessage()}
+                    placeholder="メッセージを入力..."
+                    disabled={sending || uploading}
+                    className="flex-1 px-3 sm:px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm sm:text-base disabled:opacity-50"
+                  />
+                  <button
+                    onClick={handleSendMessage}
+                    disabled={!messageInput.trim() || sending || uploading}
+                    className="p-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all flex-shrink-0 disabled:opacity-50"
+                  >
+                    {sending ? (
+                      <Loader2 className="w-5 h-5 animate-spin" />
+                    ) : (
+                      <Send className="w-5 h-5" />
+                    )}
+                  </button>
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="flex-1 flex flex-col items-center justify-center text-gray-500 p-4 lg:hidden">
+              <Users className="w-16 h-16 text-gray-300 mb-4" />
+              <p className="text-gray-700 mb-2">チャット相手を選択してください</p>
+              <p className="text-gray-500 text-sm text-center mb-6">
+                メンバーまたはグループを選択してください
+              </p>
+              <button
+                onClick={() => setShowMemberList(true)}
+                className="px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all"
+              >
+                選択する
+              </button>
+            </div>
+          )}
+
+          {/* デスクトップでターゲット未選択時 */}
+          {!selectedTarget && (
+            <div className="hidden lg:flex flex-1 flex-col items-center justify-center text-gray-500 p-4">
+              <Users className="w-16 h-16 text-gray-300 mb-4" />
+              <p className="text-gray-700 mb-2">チャット相手を選択してください</p>
+              <p className="text-gray-500 text-sm text-center">
+                左のリストからメンバーまたはグループを選択してください
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* ファイル一覧モーダル */}
+      {showFilesModal && (
+        <div className="fixed inset-0 flex items-center justify-center p-4 z-50">
+          <div
+            className="absolute inset-0 bg-black bg-opacity-50"
+            onClick={() => setShowFilesModal(false)}
+          />
+          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[80vh] overflow-hidden relative z-10">
+            <div className="p-4 sm:p-6 border-b border-gray-200 flex items-center justify-between">
+              <h3 className="text-gray-900">共有ファイル一覧</h3>
+              <button
+                onClick={() => setShowFilesModal(false)}
+                className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+              >
+                <X className="w-5 h-5 text-gray-600" />
+              </button>
+            </div>
+            <div className="p-4 sm:p-6 overflow-y-auto max-h-[calc(80vh-88px)]">
+              {sharedFiles.length === 0 ? (
+                <div className="text-center py-8 text-gray-500">
+                  共有ファイルがありません
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {sharedFiles.map((file) => (
+                    <div
+                      key={file.id}
+                      onClick={() => {
+                        const messageForPreview: Message = {
+                          id: file.id,
+                          senderId: '',
+                          senderName: file.uploadedBy,
+                          content: '',
+                          type: file.type,
+                          timestamp: file.uploadedAt,
+                          fileName: file.name,
+                          fileUrl: file.url,
+                          fileSize: file.size,
+                        };
+                        setShowFilesModal(false);
+                        handleOpenPreview(messageForPreview);
+                      }}
+                      className="border-2 border-gray-200 rounded-lg p-3 sm:p-4 hover:border-blue-300 transition-colors cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3">
+                        <div
+                          className={`w-8 h-8 sm:w-10 sm:h-10 rounded-lg flex items-center justify-center flex-shrink-0 ${
+                            file.type === 'image'
+                              ? 'bg-green-100'
+                              : file.type === 'video'
+                              ? 'bg-purple-100'
+                              : 'bg-blue-100'
+                          }`}
+                        >
+                          {file.type === 'image' && <ImageIcon className="w-4 h-4 sm:w-5 sm:h-5 text-green-600" />}
+                          {file.type === 'video' && <Video className="w-4 h-4 sm:w-5 sm:h-5 text-purple-600" />}
+                          {file.type === 'file' && <File className="w-4 h-4 sm:w-5 sm:h-5 text-blue-600" />}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-gray-900 truncate text-sm sm:text-base">{file.name}</p>
+                          <p className="text-gray-500 text-xs sm:text-sm">
+                            {formatFileSize(file.size)} • {file.uploadedBy} • {formatTime(file.uploadedAt)}
+                          </p>
+                        </div>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDownloadFile(file.id, file.name);
+                          }}
+                          className="p-1.5 sm:p-2 hover:bg-gray-100 rounded-lg flex-shrink-0"
+                        >
+                          <Download className="w-4 h-4 sm:w-5 sm:h-5 text-gray-600" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* モバイル用メンバー/グループリスト */}
+      {showMemberList && (
+        <div className="fixed inset-0 bg-white z-50 lg:hidden flex flex-col">
+          <div className="p-4 border-b border-gray-200 flex items-center gap-3">
+            <button
+              onClick={() => setShowMemberList(false)}
+              className="p-2 hover:bg-gray-100 rounded-lg"
+            >
+              <ArrowLeft className="w-5 h-5 text-gray-600" />
+            </button>
+            <h3 className="text-gray-900">チャット</h3>
+          </div>
+          {renderList()}
+        </div>
+      )}
+
+      {/* グループ作成モーダル */}
+      {showCreateGroupModal && (
+        <div className="fixed inset-0 flex items-center justify-center p-4 z-50">
+          <div
+            className="absolute inset-0 bg-black bg-opacity-50"
+            onClick={() => {
+              setShowCreateGroupModal(false);
+              setNewGroupName('');
+              setNewGroupIcon(null);
+              setNewGroupIconPreview(null);
+              setSelectedGroupMembers([]);
+            }}
+          />
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full relative z-10 p-4 sm:p-6 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center gap-3 mb-6">
+              <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
+                <UsersRound className="w-5 h-5 text-white" />
+              </div>
+              <h3 className="text-gray-900 font-bold">グループを作成</h3>
+            </div>
+
+            <div className="space-y-4">
+              {/* グループアイコン */}
+              <div className="flex justify-center">
+                <label className="cursor-pointer">
+                  <div className="relative">
+                    {newGroupIconPreview ? (
+                      <img
+                        src={newGroupIconPreview}
+                        alt="グループアイコン"
+                        className="w-24 h-24 rounded-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-24 h-24 bg-gray-200 rounded-full flex items-center justify-center">
+                        <Camera className="w-8 h-8 text-gray-400" />
+                      </div>
+                    )}
+                    <div className="absolute bottom-0 right-0 w-8 h-8 bg-blue-500 rounded-full flex items-center justify-center">
+                      <Plus className="w-4 h-4 text-white" />
+                    </div>
+                  </div>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleGroupIconSelect}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+              <p className="text-center text-gray-500 text-sm">アイコン画像を選択</p>
+
+              {/* グループ名 */}
+              <div>
+                <label className="block text-gray-700 mb-2 text-sm font-medium">
+                  グループ名 <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={newGroupName}
+                  onChange={(e) => setNewGroupName(e.target.value)}
+                  placeholder="グループ名を入力"
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                />
+              </div>
+
+              {/* メンバー選択 */}
+              <div>
+                <label className="block text-gray-700 mb-2 text-sm font-medium">
+                  参加メンバー <span className="text-red-500">*</span>
+                </label>
+                <div className="border border-gray-300 rounded-lg p-3 max-h-48 overflow-y-auto">
+                  {organizationMembers
+                    .filter(m => m.id !== currentUserId)
+                    .map((member) => (
+                      <label
+                        key={member.id}
+                        className="flex items-center gap-3 p-2 hover:bg-gray-50 rounded-lg cursor-pointer"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={selectedGroupMembers.includes(member.id)}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedGroupMembers([...selectedGroupMembers, member.id]);
+                            } else {
+                              setSelectedGroupMembers(selectedGroupMembers.filter(id => id !== member.id));
+                            }
+                          }}
+                          className="w-4 h-4 text-blue-600 rounded focus:ring-blue-500"
+                        />
+                        <div className="w-8 h-8 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center flex-shrink-0">
+                          <span className="text-white text-sm">{member.name[0]}</span>
+                        </div>
+                        <span className="text-gray-700 text-sm">{member.name}</span>
+                      </label>
+                    ))}
+                </div>
+                {selectedGroupMembers.length > 0 && (
+                  <p className="text-sm text-gray-500 mt-1">
+                    {selectedGroupMembers.length}人選択中（自分を含めて{selectedGroupMembers.length + 1}人）
+                  </p>
+                )}
+              </div>
+
+              {/* ボタン */}
+              <div className="flex gap-3 pt-2">
+                <button
+                  onClick={handleCreateGroup}
+                  disabled={creatingGroup || !newGroupName.trim() || selectedGroupMembers.length === 0}
+                  className="flex-1 px-4 py-2.5 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 flex items-center justify-center gap-2 font-medium"
+                >
+                  {creatingGroup ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      作成中...
+                    </>
+                  ) : (
+                    '作成'
+                  )}
+                </button>
+                <button
+                  onClick={() => {
+                    setShowCreateGroupModal(false);
+                    setNewGroupName('');
+                    setNewGroupIcon(null);
+                    setNewGroupIconPreview(null);
+                    setSelectedGroupMembers([]);
+                  }}
+                  className="flex-1 px-4 py-2.5 border-2 border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors font-medium"
+                >
+                  キャンセル
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ファイルプレビューモーダル */}
+      {showPreviewModal && previewMessage && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black bg-opacity-75" onClick={handleClosePreview} />
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-5xl h-[90vh] relative z-10 flex flex-col">
+            {/* ヘッダー */}
+            <div className="flex items-center justify-between p-4 border-b border-gray-200">
+              <div className="flex items-center gap-3">
+                <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${
+                  previewMessage.type === 'image' ? 'bg-green-100' :
+                  previewMessage.type === 'video' ? 'bg-purple-100' :
+                  'bg-blue-100'
+                }`}>
+                  {previewMessage.type === 'image' && <ImageIcon className="w-5 h-5 text-green-600" />}
+                  {previewMessage.type === 'video' && <Video className="w-5 h-5 text-purple-600" />}
+                  {previewMessage.type === 'file' && <File className="w-5 h-5 text-blue-600" />}
+                </div>
+                <div>
+                  <h3 className="font-bold text-gray-900">{previewMessage.fileName}</h3>
+                  <p className="text-sm text-gray-500">
+                    {previewMessage.fileSize ? formatFileSize(previewMessage.fileSize) : ''}
+                    {previewMessage.senderName && ` • ${previewMessage.senderName}`}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleDownloadFromPreview}
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors"
+                >
+                  <Download className="w-4 h-4" />
+                  ダウンロード
+                </button>
+                <button
+                  onClick={handleClosePreview}
+                  className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+                >
+                  <X className="w-5 h-5 text-gray-600" />
+                </button>
+              </div>
+            </div>
+
+            {/* プレビューエリア */}
+            <div className="flex-1 bg-gray-900 overflow-hidden flex items-center justify-center">
+              {previewLoading ? (
+                <div className="text-center">
+                  <Loader2 className="w-10 h-10 animate-spin text-white mx-auto mb-3" />
+                  <p className="text-white">読み込み中...</p>
+                </div>
+              ) : previewUrl ? (
+                <>
+                  {previewMessage.type === 'image' && (
+                    <img
+                      src={previewUrl}
+                      alt={previewMessage.fileName}
+                      className="max-w-full max-h-full object-contain"
+                    />
+                  )}
+
+                  {previewMessage.type === 'video' && (
+                    <video
+                      src={previewUrl}
+                      controls
+                      className="max-w-full max-h-full"
+                    >
+                      お使いのブラウザは動画再生に対応していません。
+                    </video>
+                  )}
+
+                  {previewMessage.type === 'file' && previewMessage.fileName?.toLowerCase().endsWith('.pdf') && (
+                    <iframe
+                      src={previewUrl}
+                      className="w-full h-full border-0 bg-white"
+                      title={previewMessage.fileName}
+                    />
+                  )}
+
+                  {previewMessage.type === 'file' && !previewMessage.fileName?.toLowerCase().endsWith('.pdf') && (
+                    <div className="text-center text-white">
+                      <File className="w-20 h-20 mx-auto mb-4 opacity-50" />
+                      <p className="text-lg mb-2">{previewMessage.fileName}</p>
+                      <p className="text-gray-400 mb-4">このファイル形式はプレビューできません</p>
+                      <button
+                        onClick={handleDownloadFromPreview}
+                        className="inline-flex items-center gap-2 px-6 py-3 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors"
+                      >
+                        <Download className="w-5 h-5" />
+                        ダウンロードして開く
+                      </button>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="text-center text-white">
+                  <File className="w-16 h-16 mx-auto mb-3 opacity-50" />
+                  <p>ファイルを読み込めませんでした</p>
+                </div>
+              )}
+            </div>
+
+            {/* フッター情報 */}
+            <div className="p-4 border-t border-gray-200 bg-gray-50">
+              <div className="flex flex-wrap items-center gap-4 text-sm text-gray-500">
+                <span>送信者: {previewMessage.senderName}</span>
+                <span>送信日時: {new Date(previewMessage.timestamp).toLocaleString('ja-JP')}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,28 @@
+# 依存関係（node_modulesは巨大なので除外）
+node_modules/
+
+# ビルド出力
+dist/
+build/
+
+# 環境変数ファイル（機密情報を含む）
+.env
+.env.local
+.env.*.local
+
+# ログファイル
+*.log
+npm-debug.log*
+
+# エディタ設定
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+
+# Supabase ローカル設定
+.supabase/
+
+# テスト
+coverage/

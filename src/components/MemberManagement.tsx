@@ -1,0 +1,427 @@
+import React, { useState, useEffect } from 'react';
+import { Users, Shield, Trash2, Activity, ArrowLeft, Loader2, User } from 'lucide-react';
+import { createClient } from '../utils/supabase/client';
+import { projectId } from '../utils/supabase/info';
+import { ConfirmDialog } from './ConfirmDialog';
+
+interface Member {
+  id: string;
+  name: string;
+  email: string;
+  role: 'admin' | 'member';
+  busynessLevel: number;
+  joinedDate: string;
+  profileImageUrl?: string;
+}
+
+interface MemberManagementProps {
+  organizationName: string;
+  organizationId: string;
+  currentUser: string;
+  currentUserId: string;
+  currentUserRole: 'admin' | 'member';
+  onBack: () => void;
+}
+
+export function MemberManagement({
+  organizationName,
+  organizationId,
+  currentUser,
+  currentUserId,
+  currentUserRole,
+  onBack
+}: MemberManagementProps) {
+  const [members, setMembers] = useState<Member[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  // 権限変更確認ダイアログ用の状態
+  const [showRoleConfirm, setShowRoleConfirm] = useState(false);
+  const [roleChangeTarget, setRoleChangeTarget] = useState<{ id: string; name: string; newRole: 'admin' | 'member' } | null>(null);
+  const [isChangingRole, setIsChangingRole] = useState(false);
+
+  const getBusynessLabel = (level: number) => {
+    const labels = ['とても余裕', '余裕', '普通', '忙しい', 'とても忙しい'];
+    return labels[level - 1] || '普通';
+  };
+
+  const getBusynessColor = (level: number) => {
+    const colors = [
+      'from-green-400 to-green-600',
+      'from-blue-400 to-blue-600',
+      'from-yellow-400 to-yellow-600',
+      'from-orange-400 to-orange-600',
+      'from-red-400 to-red-600',
+    ];
+    return colors[level - 1] || colors[2];
+  };
+
+  // メンバー一覧を取得
+  useEffect(() => {
+    const fetchMembers = async () => {
+      try {
+        const supabase = createClient();
+        const { data: { session } } = await supabase.auth.getSession();
+
+        if (!session?.access_token) {
+          setError('ログインセッションが切れています');
+          setLoading(false);
+          return;
+        }
+
+        const response = await fetch(
+          `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/members`,
+          {
+            headers: {
+              'Authorization': `Bearer ${session.access_token}`,
+            },
+          }
+        );
+
+        const result = await response.json();
+
+        if (response.ok && result.members) {
+          setMembers(result.members);
+        } else {
+          setError(result.error || 'メンバーの取得に失敗しました');
+        }
+      } catch (err) {
+        console.error('Fetch members error:', err);
+        setError('メンバーの取得に失敗しました');
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchMembers();
+  }, [organizationId]);
+
+  // 権限変更の確認ダイアログを表示
+  const handleToggleRole = (memberId: string) => {
+    if (currentUserRole !== 'admin') {
+      alert('権限の変更は管理者のみが行えます');
+      return;
+    }
+
+    const member = members.find(m => m.id === memberId);
+    if (!member) return;
+
+    const newRole = member.role === 'admin' ? 'member' : 'admin';
+    setRoleChangeTarget({ id: memberId, name: member.name, newRole });
+    setShowRoleConfirm(true);
+  };
+
+  // 権限変更を実行
+  const executeRoleChange = async () => {
+    if (!roleChangeTarget) return;
+
+    setIsChangingRole(true);
+
+    try {
+      const supabase = createClient();
+      const { data: { session } } = await supabase.auth.getSession();
+
+      if (!session?.access_token) {
+        alert('ログインセッションが切れています');
+        return;
+      }
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/members/${roleChangeTarget.id}`,
+        {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+          body: JSON.stringify({ role: roleChangeTarget.newRole }),
+        }
+      );
+
+      const result = await response.json();
+
+      if (response.ok) {
+        setMembers(members.map(m =>
+          m.id === roleChangeTarget.id ? { ...m, role: roleChangeTarget.newRole } : m
+        ));
+        alert(`${roleChangeTarget.name}さんの役割を${roleChangeTarget.newRole === 'admin' ? '管理者' : '一般メンバー'}に変更しました`);
+      } else {
+        alert(`エラー: ${result.error}`);
+      }
+    } catch (err) {
+      console.error('Toggle role error:', err);
+      alert('役割の変更に失敗しました');
+    } finally {
+      setIsChangingRole(false);
+      setShowRoleConfirm(false);
+      setRoleChangeTarget(null);
+    }
+  };
+
+  // 権限変更をキャンセル
+  const cancelRoleChange = () => {
+    setShowRoleConfirm(false);
+    setRoleChangeTarget(null);
+  };
+
+  const handleDeleteMember = async (memberId: string, memberName: string) => {
+    if (currentUserRole !== 'admin' && memberId !== currentUserId) {
+      alert('メンバーの削除は管理者のみが行えます');
+      return;
+    }
+
+    const confirmMessage = memberId === currentUserId
+      ? `${organizationName}から退出しますか？`
+      : `${memberName}さんを${organizationName}から削除しますか？`;
+
+    if (!confirm(confirmMessage)) return;
+
+    try {
+      const supabase = createClient();
+      const { data: { session } } = await supabase.auth.getSession();
+
+      if (!session?.access_token) {
+        alert('ログインセッションが切れています');
+        return;
+      }
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/members/${memberId}`,
+        {
+          method: 'DELETE',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+
+      if (response.ok) {
+        setMembers(members.filter(m => m.id !== memberId));
+        if (memberId === currentUserId) {
+          alert(`${organizationName}から退出しました`);
+          onBack();
+        } else {
+          alert(`${memberName}さんを削除しました`);
+        }
+      } else {
+        alert(`エラー: ${result.error}`);
+      }
+    } catch (err) {
+      console.error('Delete member error:', err);
+      alert('メンバーの削除に失敗しました');
+    }
+  };
+
+  const adminCount = members.filter(m => m.role === 'admin').length;
+  const memberCount = members.filter(m => m.role === 'member').length;
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center min-h-[400px]">
+        <div className="text-center">
+          <Loader2 className="w-8 h-8 animate-spin text-indigo-600 mx-auto mb-2" />
+          <p className="text-gray-600">メンバー情報を読み込み中...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="bg-white rounded-2xl shadow-lg p-6">
+        <button
+          onClick={onBack}
+          className="flex items-center gap-2 text-gray-600 hover:text-gray-900 mb-4 transition-colors"
+        >
+          <ArrowLeft className="w-5 h-5" />
+          ダッシュボードに戻る
+        </button>
+        <div className="text-center py-8">
+          <p className="text-red-600">{error}</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* ヘッダー */}
+      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+        <button
+          onClick={onBack}
+          className="flex items-center gap-2 text-gray-600 hover:text-gray-900 mb-4 transition-colors"
+        >
+          <ArrowLeft className="w-5 h-5" />
+          ダッシュボードに戻る
+        </button>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h2 className="text-gray-900">メンバー管理</h2>
+            <p className="text-gray-600 mt-1 text-sm sm:text-base">
+              {organizationName}のメンバーを管理
+            </p>
+          </div>
+          <p className="text-sm text-gray-500">
+            招待コードは設定画面から生成できます
+          </p>
+        </div>
+      </div>
+
+      {/* 統計情報 */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="bg-white rounded-2xl shadow-lg p-6">
+          <div className="flex items-center gap-3">
+            <div className="w-12 h-12 bg-blue-100 rounded-xl flex items-center justify-center">
+              <Users className="w-6 h-6 text-blue-600" />
+            </div>
+            <div>
+              <p className="text-gray-600 text-sm">総メンバー数</p>
+              <p className="text-2xl text-gray-900">{members.length}</p>
+            </div>
+          </div>
+        </div>
+
+        <div className="bg-white rounded-2xl shadow-lg p-6">
+          <div className="flex items-center gap-3">
+            <div className="w-12 h-12 bg-purple-100 rounded-xl flex items-center justify-center">
+              <Shield className="w-6 h-6 text-purple-600" />
+            </div>
+            <div>
+              <p className="text-gray-600 text-sm">管理者</p>
+              <p className="text-2xl text-gray-900">{adminCount}</p>
+            </div>
+          </div>
+        </div>
+
+        <div className="bg-white rounded-2xl shadow-lg p-6">
+          <div className="flex items-center gap-3">
+            <div className="w-12 h-12 bg-green-100 rounded-xl flex items-center justify-center">
+              <Users className="w-6 h-6 text-green-600" />
+            </div>
+            <div>
+              <p className="text-gray-600 text-sm">一般メンバー</p>
+              <p className="text-2xl text-gray-900">{memberCount}</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* メンバーリスト */}
+      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+        <h3 className="text-gray-900 mb-4">メンバー一覧</h3>
+        {members.length === 0 ? (
+          <p className="text-center text-gray-500 py-8">
+            メンバーがいません
+          </p>
+        ) : (
+          <div className="space-y-4">
+            {members.map((member) => (
+              <div
+                key={member.id}
+                className="border-2 border-gray-200 rounded-lg p-4 hover:border-blue-300 transition-colors"
+              >
+                <div className="flex flex-col lg:flex-row lg:items-center gap-4">
+                  {/* プロフィール画像 */}
+                  <div className="flex-shrink-0">
+                    {member.profileImageUrl ? (
+                      <img
+                        src={member.profileImageUrl}
+                        alt={member.name}
+                        className="w-12 h-12 rounded-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-12 h-12 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center">
+                        <User className="w-6 h-6 text-white" />
+                      </div>
+                    )}
+                  </div>
+
+                  {/* メンバー情報 */}
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 mb-2">
+                      <h4 className="text-gray-900">{member.name}</h4>
+                      {member.id === currentUserId && (
+                        <span className="px-2 py-1 bg-blue-100 text-blue-700 rounded text-xs">
+                          あなた
+                        </span>
+                      )}
+                      <span
+                        className={`px-2 py-1 rounded text-xs ${
+                          member.role === 'admin'
+                            ? 'bg-purple-100 text-purple-700'
+                            : 'bg-gray-100 text-gray-700'
+                        }`}
+                      >
+                        {member.role === 'admin' ? '管理者' : '一般'}
+                      </span>
+                    </div>
+                    <p className="text-gray-600 text-sm mb-2">{member.email}</p>
+                    <p className="text-gray-500 text-xs">
+                      参加日: {new Date(member.joinedDate).toLocaleDateString('ja-JP')}
+                    </p>
+                  </div>
+
+                  {/* 忙しさメーター */}
+                  <div className="flex-shrink-0">
+                    <div className="flex items-center gap-2">
+                      <Activity className="w-4 h-4 text-gray-500" />
+                      <span className="text-gray-600 text-sm">忙しさ:</span>
+                      <span
+                        className={`px-3 py-1 bg-gradient-to-r ${getBusynessColor(
+                          member.busynessLevel
+                        )} text-white rounded-lg text-sm shadow-sm`}
+                      >
+                        {getBusynessLabel(member.busynessLevel)}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* アクション */}
+                  <div className="flex flex-wrap gap-2">
+                    {currentUserRole === 'admin' && member.id !== currentUserId && (
+                      <button
+                        onClick={() => handleToggleRole(member.id)}
+                        className="px-3 py-1 border-2 border-purple-500 text-purple-500 rounded-lg hover:bg-purple-50 transition-colors text-sm"
+                      >
+                        <Shield className="w-4 h-4 inline mr-1" />
+                        {member.role === 'admin' ? '一般に変更' : '管理者に変更'}
+                      </button>
+                    )}
+                    {(currentUserRole === 'admin' || member.id === currentUserId) && (
+                      <button
+                        onClick={() => handleDeleteMember(member.id, member.name)}
+                        className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                        title={member.id === currentUserId ? '退出する' : 'メンバーを削除'}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* 権限変更確認ダイアログ */}
+      <ConfirmDialog
+        isOpen={showRoleConfirm}
+        title="権限変更の確認"
+        message={
+          roleChangeTarget
+            ? roleChangeTarget.newRole === 'admin'
+              ? `${roleChangeTarget.name}さんを管理者に変更してよろしいですか？\n管理者はメンバーの追加・削除、権限変更などが可能になります。`
+              : `${roleChangeTarget.name}さんを一般メンバーに変更してよろしいですか？\n管理者権限が削除されます。`
+            : ''
+        }
+        confirmText={isChangingRole ? '変更中...' : '変更する'}
+        cancelText="キャンセル"
+        onConfirm={executeRoleChange}
+        onCancel={cancelRoleChange}
+      />
+    </div>
+  );
+}

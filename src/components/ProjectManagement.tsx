@@ -1,0 +1,1877 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { Plus, X, ChevronDown, ChevronRight, Edit2, Trash2, CheckCircle, Clock, AlertCircle, Folder, Calendar, User, List, MapPin, Loader2, Users, ArrowLeft, Send, MessageCircle, Pencil } from 'lucide-react';
+import { createClient } from '../utils/supabase/client';
+import { projectId } from '../utils/supabase/info';
+import { ConfirmDialog } from './ConfirmDialog';
+
+interface Assignee {
+  id: string;
+  name: string;
+}
+
+export interface ProjectTask {
+  id: string;
+  title: string;
+  description: string;
+  completed: boolean;
+  assignees: Assignee[];
+  due_date: string | null;
+  location: string;
+  created_by: string;
+  createdByName?: string;
+}
+
+export interface Project {
+  id: string;
+  title: string;
+  description: string;
+  status: 'planning' | 'in-progress' | 'on-hold' | 'completed';
+  priority: 'low' | 'medium' | 'high';
+  start_date: string | null;
+  due_date: string | null;
+  assignees: Assignee[];
+  tasks: ProjectTask[];
+  progress: number;
+  created_by: string;
+  createdByName?: string;
+}
+
+interface Member {
+  id: string;
+  name: string;
+}
+
+interface ProjectManagementProps {
+  organizationName: string;
+  organizationId: string;
+  organizationMembers: Member[];
+  currentUserId: string;
+  currentUserRole: 'admin' | 'member';
+}
+
+export function ProjectManagement({
+  organizationName,
+  organizationId,
+  organizationMembers,
+  currentUserId,
+  currentUserRole
+}: ProjectManagementProps) {
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [expandedProjects, setExpandedProjects] = useState<Set<string>>(new Set());
+  const [showAddProjectModal, setShowAddProjectModal] = useState(false);
+  const [showEditProjectModal, setShowEditProjectModal] = useState(false);
+  const [showAddTaskModal, setShowAddTaskModal] = useState(false);
+  const [showTaskDetailModal, setShowTaskDetailModal] = useState(false);
+  const [selectedProject, setSelectedProject] = useState<Project | null>(null);
+  const [selectedTask, setSelectedTask] = useState<ProjectTask | null>(null);
+  const [filterStatus, setFilterStatus] = useState<'all' | 'my-projects' | Project['status']>('all');
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{ type: 'project' | 'task'; id: string; projectId?: string; name: string } | null>(null);
+  const supabase = createClient();
+
+  // プロジェクト取得
+  const fetchProjects = async () => {
+    try {
+      setLoading(true);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setProjects(result.projects || []);
+      }
+    } catch (error) {
+      console.error('Failed to fetch projects:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchProjects();
+  }, [organizationId]);
+
+  // プロジェクト作成
+  const createProject = async (projectData: {
+    title: string;
+    description: string;
+    status: string;
+    priority: string;
+    startDate: string;
+    dueDate: string;
+    assigneeIds: string[];
+  }) => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return false;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}`,
+        {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(projectData),
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        await fetchProjects();
+        return true;
+      } else {
+        alert(result.error || 'プロジェクトの作成に失敗しました');
+        return false;
+      }
+    } catch (error) {
+      console.error('Failed to create project:', error);
+      alert('プロジェクトの作成に失敗しました');
+      return false;
+    }
+  };
+
+  // プロジェクト更新
+  const updateProject = async (projectId: string, projectData: {
+    title: string;
+    description: string;
+    status: string;
+    priority: string;
+    startDate: string;
+    dueDate: string;
+    assigneeIds: string[];
+  }) => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return false;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${projectId}`,
+        {
+          method: 'PUT',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(projectData),
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        await fetchProjects();
+        return true;
+      } else {
+        alert(result.error || 'プロジェクトの更新に失敗しました');
+        return false;
+      }
+    } catch (error) {
+      console.error('Failed to update project:', error);
+      alert('プロジェクトの更新に失敗しました');
+      return false;
+    }
+  };
+
+  // プロジェクト削除
+  const deleteProject = async (projectIdToDelete: string) => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return false;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${projectIdToDelete}`,
+        {
+          method: 'DELETE',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        await fetchProjects();
+        return true;
+      } else {
+        alert(result.error || 'プロジェクトの削除に失敗しました');
+        return false;
+      }
+    } catch (error) {
+      console.error('Failed to delete project:', error);
+      alert('プロジェクトの削除に失敗しました');
+      return false;
+    }
+  };
+
+  // タスク作成
+  const createTask = async (projectIdForTask: string, taskData: {
+    title: string;
+    description: string;
+    dueDate: string;
+    location: string;
+    assigneeIds: string[];
+  }) => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return false;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${projectIdForTask}/tasks`,
+        {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(taskData),
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        await fetchProjects();
+        return true;
+      } else {
+        alert(result.error || 'タスクの作成に失敗しました');
+        return false;
+      }
+    } catch (error) {
+      console.error('Failed to create task:', error);
+      alert('タスクの作成に失敗しました');
+      return false;
+    }
+  };
+
+  // タスク更新（完了状態のトグル）- 最適化UI
+  const toggleTaskComplete = async (projectIdForTask: string, taskId: string, completed: boolean) => {
+    // 即座にローカルステートを更新（最適化UI）
+    setProjects(prevProjects => prevProjects.map(project => {
+      if (project.id !== projectIdForTask) return project;
+
+      const updatedTasks = project.tasks.map(task =>
+        task.id === taskId ? { ...task, completed } : task
+      );
+
+      // 進捗を再計算
+      const completedCount = updatedTasks.filter(t => t.completed).length;
+      const progress = updatedTasks.length > 0
+        ? Math.round((completedCount / updatedTasks.length) * 100)
+        : 0;
+
+      return { ...project, tasks: updatedTasks, progress };
+    }));
+
+    // バックグラウンドでAPIを呼び出し
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) {
+        // セッションがない場合はロールバック
+        setProjects(prevProjects => prevProjects.map(project => {
+          if (project.id !== projectIdForTask) return project;
+          const updatedTasks = project.tasks.map(task =>
+            task.id === taskId ? { ...task, completed: !completed } : task
+          );
+          const completedCount = updatedTasks.filter(t => t.completed).length;
+          const progress = updatedTasks.length > 0
+            ? Math.round((completedCount / updatedTasks.length) * 100)
+            : 0;
+          return { ...project, tasks: updatedTasks, progress };
+        }));
+        return false;
+      }
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${projectIdForTask}/tasks/${taskId}`,
+        {
+          method: 'PUT',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ completed }),
+        }
+      );
+
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        // APIエラー時はロールバック
+        setProjects(prevProjects => prevProjects.map(project => {
+          if (project.id !== projectIdForTask) return project;
+          const updatedTasks = project.tasks.map(task =>
+            task.id === taskId ? { ...task, completed: !completed } : task
+          );
+          const completedCount = updatedTasks.filter(t => t.completed).length;
+          const progress = updatedTasks.length > 0
+            ? Math.round((completedCount / updatedTasks.length) * 100)
+            : 0;
+          return { ...project, tasks: updatedTasks, progress };
+        }));
+        return false;
+      }
+      return true;
+    } catch (error) {
+      console.error('Failed to toggle task:', error);
+      // エラー時はロールバック
+      setProjects(prevProjects => prevProjects.map(project => {
+        if (project.id !== projectIdForTask) return project;
+        const updatedTasks = project.tasks.map(task =>
+          task.id === taskId ? { ...task, completed: !completed } : task
+        );
+        const completedCount = updatedTasks.filter(t => t.completed).length;
+        const progress = updatedTasks.length > 0
+          ? Math.round((completedCount / updatedTasks.length) * 100)
+          : 0;
+        return { ...project, tasks: updatedTasks, progress };
+      }));
+      return false;
+    }
+  };
+
+  // タスク削除
+  const deleteTask = async (projectIdForTask: string, taskId: string) => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return false;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${projectIdForTask}/tasks/${taskId}`,
+        {
+          method: 'DELETE',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        await fetchProjects();
+        return true;
+      } else {
+        alert(result.error || 'タスクの削除に失敗しました');
+        return false;
+      }
+    } catch (error) {
+      console.error('Failed to delete task:', error);
+      alert('タスクの削除に失敗しました');
+      return false;
+    }
+  };
+
+  const toggleProjectExpand = (projectIdToToggle: string) => {
+    const newExpanded = new Set(expandedProjects);
+    if (newExpanded.has(projectIdToToggle)) {
+      newExpanded.delete(projectIdToToggle);
+    } else {
+      newExpanded.add(projectIdToToggle);
+    }
+    setExpandedProjects(newExpanded);
+  };
+
+  const handleDeleteConfirm = async () => {
+    if (!deleteTarget) return;
+
+    if (deleteTarget.type === 'project') {
+      await deleteProject(deleteTarget.id);
+    } else if (deleteTarget.type === 'task' && deleteTarget.projectId) {
+      await deleteTask(deleteTarget.projectId, deleteTarget.id);
+    }
+
+    setShowDeleteConfirm(false);
+    setDeleteTarget(null);
+  };
+
+  const getStatusIcon = (status: Project['status']) => {
+    switch (status) {
+      case 'planning':
+        return <Clock className="w-4 h-4 text-blue-600" />;
+      case 'in-progress':
+        return <AlertCircle className="w-4 h-4 text-orange-600" />;
+      case 'on-hold':
+        return <AlertCircle className="w-4 h-4 text-gray-600" />;
+      case 'completed':
+        return <CheckCircle className="w-4 h-4 text-green-600" />;
+    }
+  };
+
+  const getStatusText = (status: Project['status']) => {
+    switch (status) {
+      case 'planning':
+        return '企画中';
+      case 'in-progress':
+        return '進行中';
+      case 'on-hold':
+        return '保留';
+      case 'completed':
+        return '完了';
+    }
+  };
+
+  const getStatusColor = (status: Project['status']) => {
+    switch (status) {
+      case 'planning':
+        return 'bg-blue-100 text-blue-700';
+      case 'in-progress':
+        return 'bg-orange-100 text-orange-700';
+      case 'on-hold':
+        return 'bg-gray-100 text-gray-700';
+      case 'completed':
+        return 'bg-green-100 text-green-700';
+    }
+  };
+
+  const getPriorityColor = (priority: Project['priority']) => {
+    switch (priority) {
+      case 'low':
+        return 'bg-gray-100 text-gray-700';
+      case 'medium':
+        return 'bg-yellow-100 text-yellow-700';
+      case 'high':
+        return 'bg-red-100 text-red-700';
+    }
+  };
+
+  const getPriorityText = (priority: Project['priority']) => {
+    switch (priority) {
+      case 'low':
+        return '低';
+      case 'medium':
+        return '中';
+      case 'high':
+        return '高';
+    }
+  };
+
+  const filteredProjects = filterStatus === 'all'
+    ? projects
+    : filterStatus === 'my-projects'
+    ? projects.filter(p => p.assignees.some(a => a.id === currentUserId))
+    : projects.filter(p => p.status === filterStatus);
+
+  const statusCounts = {
+    all: projects.length,
+    'my-projects': projects.filter(p => p.assignees.some(a => a.id === currentUserId)).length,
+    planning: projects.filter(p => p.status === 'planning').length,
+    'in-progress': projects.filter(p => p.status === 'in-progress').length,
+    'on-hold': projects.filter(p => p.status === 'on-hold').length,
+    completed: projects.filter(p => p.status === 'completed').length,
+  };
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center min-h-[400px]">
+        <div className="text-center">
+          <Loader2 className="w-8 h-8 animate-spin text-indigo-600 mx-auto mb-2" />
+          <p className="text-gray-600">プロジェクトを読み込み中...</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* ヘッダー */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h2 className="text-gray-900 mb-1">案件管理</h2>
+          <p className="text-gray-600">案件の進捗状況とタスクを管理</p>
+        </div>
+        <button
+          onClick={() => setShowAddProjectModal(true)}
+          className="inline-flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md"
+        >
+          <Plus className="w-5 h-5" />
+          新規案件
+        </button>
+      </div>
+
+      {/* フィルター */}
+      <div className="flex flex-wrap gap-2">
+        {(['all', 'my-projects', 'planning', 'in-progress', 'on-hold', 'completed'] as const).map((status) => (
+          <button
+            key={status}
+            onClick={() => setFilterStatus(status)}
+            className={`px-4 py-2 rounded-lg text-sm transition-colors ${
+              filterStatus === status
+                ? 'bg-blue-500 text-white'
+                : 'bg-white text-gray-700 hover:bg-gray-50'
+            }`}
+          >
+            {status === 'all' ? 'すべて' : status === 'my-projects' ? '自分の担当' : getStatusText(status)} ({statusCounts[status]})
+          </button>
+        ))}
+      </div>
+
+      {/* 案件リスト */}
+      <div className="space-y-4">
+        {filteredProjects.length === 0 ? (
+          <div className="bg-white rounded-xl p-12 text-center">
+            <div className="inline-flex items-center justify-center w-16 h-16 bg-gray-100 rounded-full mb-4">
+              <Folder className="w-8 h-8 text-gray-400" />
+            </div>
+            <p className="text-gray-600">案件がありません</p>
+          </div>
+        ) : (
+          filteredProjects.map((project) => (
+            <div key={project.id} className="bg-white rounded-xl shadow-sm overflow-hidden">
+              {/* 案件ヘッダー */}
+              <div className="p-4 sm:p-6">
+                <div className="flex items-start gap-4">
+                  <button
+                    onClick={() => toggleProjectExpand(project.id)}
+                    className={`mt-1 p-1.5 rounded-lg transition-all flex-shrink-0 ${
+                      expandedProjects.has(project.id)
+                        ? 'bg-blue-100 text-blue-600'
+                        : 'bg-gray-100 text-gray-500 hover:bg-gray-200'
+                    }`}
+                    title={expandedProjects.has(project.id) ? 'タスクを非表示' : 'タスクを表示'}
+                  >
+                    {expandedProjects.has(project.id) ? (
+                      <ChevronDown className="w-5 h-5" />
+                    ) : (
+                      <ChevronRight className="w-5 h-5" />
+                    )}
+                  </button>
+
+                  <div className="flex-1 min-w-0">
+                    <div className="flex flex-wrap items-start gap-3 mb-3">
+                      <h3 className="text-gray-900">{project.title}</h3>
+                      <div className="flex flex-wrap gap-2">
+                        <span className={`px-3 py-1 rounded-full text-xs flex items-center gap-1 ${getStatusColor(project.status)}`}>
+                          {getStatusIcon(project.status)}
+                          {getStatusText(project.status)}
+                        </span>
+                        <span className={`px-3 py-1 rounded-full text-xs ${getPriorityColor(project.priority)}`}>
+                          優先度: {getPriorityText(project.priority)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <p className="text-gray-600 text-sm mb-4">{project.description}</p>
+
+                    {/* メタ情報 */}
+                    <div className="flex flex-wrap gap-4 text-sm text-gray-600 mb-4">
+                      <div className="flex items-center gap-2">
+                        <Users className="w-4 h-4" />
+                        <span>
+                          {project.assignees.length > 0
+                            ? project.assignees.map(a => a.name).join(', ')
+                            : '担当者未設定'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Calendar className="w-4 h-4" />
+                        <span>
+                          {project.start_date || '未設定'} 〜 {project.due_date || '未設定'}
+                        </span>
+                      </div>
+                      <button
+                        onClick={() => toggleProjectExpand(project.id)}
+                        className={`flex items-center gap-2 px-2 py-1 rounded-lg transition-colors ${
+                          expandedProjects.has(project.id)
+                            ? 'bg-blue-100 text-blue-700'
+                            : 'hover:bg-gray-100'
+                        }`}
+                      >
+                        <List className="w-4 h-4" />
+                        <span>{project.tasks.filter(t => t.completed).length} / {project.tasks.length} タスク</span>
+                        {!expandedProjects.has(project.id) && (
+                          <span className="text-xs text-blue-500">(クリックで表示)</span>
+                        )}
+                      </button>
+                    </div>
+
+                    {/* 進捗バー */}
+                    <div className="mb-4">
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="text-sm text-gray-600">進捗</span>
+                        <span className={`text-sm font-medium transition-colors duration-300 ${
+                          project.progress === 100
+                            ? 'text-green-600'
+                            : project.progress >= 50
+                              ? 'text-blue-600'
+                              : 'text-gray-900'
+                        }`}>
+                          {project.progress}%
+                        </span>
+                      </div>
+                      <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
+                        <div
+                          className={`h-full transition-all duration-500 ease-out ${
+                            project.progress === 100
+                              ? 'bg-gradient-to-r from-green-400 to-green-600'
+                              : 'bg-gradient-to-r from-blue-500 to-indigo-600'
+                          }`}
+                          style={{ width: `${project.progress}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* アクション */}
+                  <div className="flex gap-2 flex-shrink-0">
+                    <button
+                      onClick={() => {
+                        setSelectedProject(project);
+                        setShowEditProjectModal(true);
+                      }}
+                      className="p-2 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                    >
+                      <Edit2 className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={() => {
+                        setDeleteTarget({ type: 'project', id: project.id, name: project.title });
+                        setShowDeleteConfirm(true);
+                      }}
+                      className="p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* タスクリスト */}
+                {expandedProjects.has(project.id) && (
+                  <div className="mt-6 pt-6 border-t border-gray-200">
+                    <div className="flex items-center justify-between mb-4">
+                      <h4 className="text-gray-900">タスク一覧</h4>
+                    </div>
+
+                    <div className="space-y-2">
+                      {project.tasks.map((task) => (
+                        <div
+                          key={task.id}
+                          className={`flex items-center gap-3 p-3 rounded-lg cursor-pointer transition-all duration-300 ${
+                            task.completed
+                              ? 'bg-green-50 hover:bg-green-100'
+                              : 'bg-gray-50 hover:bg-gray-100'
+                          }`}
+                          onClick={() => {
+                            setSelectedTask(task);
+                            setSelectedProject(project);
+                            setShowTaskDetailModal(true);
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={task.completed}
+                            onChange={(e) => {
+                              e.stopPropagation();
+                              toggleTaskComplete(project.id, task.id, !task.completed);
+                            }}
+                            onClick={(e) => e.stopPropagation()}
+                            className="w-5 h-5 text-blue-600 bg-white border-2 border-gray-300 rounded focus:ring-2 focus:ring-blue-500 focus:ring-offset-0 checked:bg-blue-600 checked:border-blue-600 transition-all duration-200 cursor-pointer"
+                          />
+                          <div className="flex-1 min-w-0">
+                            <p className={`text-sm transition-all duration-300 ${
+                              task.completed
+                                ? 'line-through text-gray-400'
+                                : 'text-gray-900'
+                            }`}>
+                              {task.title}
+                            </p>
+                            <div className="flex flex-wrap gap-3 mt-1 text-xs text-gray-500">
+                              {task.assignees.length > 0 && (
+                                <span className="flex items-center gap-1">
+                                  <User className="w-3 h-3" />
+                                  {task.assignees.map(a => a.name).join(', ')}
+                                </span>
+                              )}
+                              {task.due_date && (
+                                <span className="flex items-center gap-1">
+                                  <Calendar className="w-3 h-3" />
+                                  {task.due_date}
+                                </span>
+                              )}
+                              {task.location && (
+                                <span className="flex items-center gap-1">
+                                  <MapPin className="w-3 h-3" />
+                                  {task.location}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDeleteTarget({
+                                type: 'task',
+                                id: task.id,
+                                projectId: project.id,
+                                name: task.title
+                              });
+                              setShowDeleteConfirm(true);
+                            }}
+                            className="p-1 text-gray-400 hover:text-red-600 transition-colors"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      ))}
+
+                      {/* タスク追加ボタン */}
+                      <div className="pt-2">
+                        <button
+                          onClick={() => {
+                            setSelectedProject(project);
+                            setShowAddTaskModal(true);
+                          }}
+                          className="w-full p-3 border-2 border-dashed border-gray-300 rounded-lg text-gray-600 hover:border-blue-500 hover:text-blue-600 transition-colors text-sm flex items-center justify-center gap-2"
+                        >
+                          <Plus className="w-4 h-4" />
+                          タスクを追加
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* 新規案件追加モーダル */}
+      {showAddProjectModal && (
+        <ProjectModal
+          mode="create"
+          organizationMembers={organizationMembers}
+          onClose={() => setShowAddProjectModal(false)}
+          onSave={async (data) => {
+            const success = await createProject(data);
+            if (success) {
+              setShowAddProjectModal(false);
+            }
+          }}
+        />
+      )}
+
+      {/* 案件編集モーダル */}
+      {showEditProjectModal && selectedProject && (
+        <ProjectModal
+          mode="edit"
+          project={selectedProject}
+          organizationMembers={organizationMembers}
+          onClose={() => {
+            setShowEditProjectModal(false);
+            setSelectedProject(null);
+          }}
+          onSave={async (data) => {
+            const success = await updateProject(selectedProject.id, data);
+            if (success) {
+              setShowEditProjectModal(false);
+              setSelectedProject(null);
+            }
+          }}
+        />
+      )}
+
+      {/* タスク追加モーダル */}
+      {showAddTaskModal && selectedProject && (
+        <TaskModal
+          mode="create"
+          organizationMembers={organizationMembers}
+          onClose={() => {
+            setShowAddTaskModal(false);
+            setSelectedProject(null);
+          }}
+          onSave={async (data) => {
+            const success = await createTask(selectedProject.id, data);
+            if (success) {
+              setShowAddTaskModal(false);
+              setSelectedProject(null);
+            }
+          }}
+        />
+      )}
+
+      {/* タスク詳細全画面表示 */}
+      {showTaskDetailModal && selectedTask && selectedProject && (
+        <TaskDetailView
+          task={selectedTask}
+          project={selectedProject}
+          organizationId={organizationId}
+          organizationMembers={organizationMembers}
+          currentUserId={currentUserId}
+          currentUserRole={currentUserRole}
+          onClose={() => {
+            setShowTaskDetailModal(false);
+            setSelectedTask(null);
+            setSelectedProject(null);
+            fetchProjects();
+          }}
+        />
+      )}
+
+      {/* 削除確認ダイアログ */}
+      <ConfirmDialog
+        isOpen={showDeleteConfirm}
+        title={deleteTarget?.type === 'project' ? '案件の削除' : 'タスクの削除'}
+        message={`「${deleteTarget?.name}」を削除してもよろしいですか？${deleteTarget?.type === 'project' ? '\n関連するすべてのタスクも削除されます。' : ''}`}
+        confirmText="削除"
+        cancelText="キャンセル"
+        onConfirm={handleDeleteConfirm}
+        onCancel={() => {
+          setShowDeleteConfirm(false);
+          setDeleteTarget(null);
+        }}
+      />
+    </div>
+  );
+}
+
+// プロジェクト作成・編集モーダル
+interface ProjectModalProps {
+  mode: 'create' | 'edit';
+  project?: Project;
+  organizationMembers: Member[];
+  onClose: () => void;
+  onSave: (data: {
+    title: string;
+    description: string;
+    status: string;
+    priority: string;
+    startDate: string;
+    dueDate: string;
+    assigneeIds: string[];
+  }) => Promise<void>;
+}
+
+function ProjectModal({ mode, project, organizationMembers, onClose, onSave }: ProjectModalProps) {
+  const [title, setTitle] = useState(project?.title || '');
+  const [description, setDescription] = useState(project?.description || '');
+  const [status, setStatus] = useState(project?.status || 'planning');
+  const [priority, setPriority] = useState(project?.priority || 'medium');
+  const [startDate, setStartDate] = useState(project?.start_date || '');
+  const [dueDate, setDueDate] = useState(project?.due_date || '');
+  const [selectedAssignees, setSelectedAssignees] = useState<string[]>(
+    project?.assignees.map(a => a.id) || []
+  );
+  const [saving, setSaving] = useState(false);
+
+  const toggleAssignee = (memberId: string) => {
+    if (selectedAssignees.includes(memberId)) {
+      setSelectedAssignees(selectedAssignees.filter(id => id !== memberId));
+    } else {
+      setSelectedAssignees([...selectedAssignees, memberId]);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim()) return;
+
+    setSaving(true);
+    await onSave({
+      title,
+      description,
+      status,
+      priority,
+      startDate,
+      dueDate,
+      assigneeIds: selectedAssignees,
+    });
+    setSaving(false);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-black bg-opacity-50" onClick={onClose} />
+      <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto relative z-10 p-6">
+        <div className="flex items-center justify-between mb-6">
+          <h3 className="text-gray-900">{mode === 'create' ? '新規案件追加' : '案件編集'}</h3>
+          <button
+            onClick={onClose}
+            className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+          >
+            <X className="w-5 h-5 text-gray-600" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div>
+            <label className="block text-gray-700 mb-2">案件名 *</label>
+            <input
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              placeholder="案件名を入力"
+              required
+            />
+          </div>
+
+          <div>
+            <label className="block text-gray-700 mb-2">説明</label>
+            <textarea
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 min-h-[100px]"
+              placeholder="案件の説明を入力"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-gray-700 mb-2">ステータス</label>
+              <select
+                value={status}
+                onChange={(e) => setStatus(e.target.value)}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="planning">企画中</option>
+                <option value="in-progress">進行中</option>
+                <option value="on-hold">保留</option>
+                <option value="completed">完了</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-gray-700 mb-2">優先度</label>
+              <select
+                value={priority}
+                onChange={(e) => setPriority(e.target.value)}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="low">低</option>
+                <option value="medium">中</option>
+                <option value="high">高</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-gray-700 mb-2">開始日</label>
+              <input
+                type="date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-gray-700 mb-2">期限</label>
+              <input
+                type="date"
+                value={dueDate}
+                onChange={(e) => setDueDate(e.target.value)}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-gray-700 mb-2 flex items-center gap-2">
+              <Users className="w-4 h-4" />
+              担当者（複数選択可）
+            </label>
+            <div className="border border-gray-300 rounded-lg p-4 max-h-48 overflow-y-auto">
+              {organizationMembers.map((member) => (
+                <label key={member.id} className="flex items-center py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
+                  <input
+                    type="checkbox"
+                    checked={selectedAssignees.includes(member.id)}
+                    onChange={() => toggleAssignee(member.id)}
+                    className="w-4 h-4 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
+                  />
+                  <span className="ml-3 text-gray-700">{member.name}</span>
+                </label>
+              ))}
+            </div>
+            {selectedAssignees.length > 0 && (
+              <div className="mt-2 text-gray-600 text-sm">
+                選択中: {selectedAssignees.length}名
+              </div>
+            )}
+          </div>
+
+          <div className="flex gap-3 pt-4">
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex-1 px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
+            >
+              キャンセル
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="flex-1 px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50"
+            >
+              {saving ? (
+                <span className="flex items-center justify-center gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  保存中...
+                </span>
+              ) : (
+                mode === 'create' ? '追加' : '保存'
+              )}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+// タスク作成モーダル
+interface TaskModalProps {
+  mode: 'create' | 'edit';
+  task?: ProjectTask;
+  organizationMembers: Member[];
+  onClose: () => void;
+  onSave: (data: {
+    title: string;
+    description: string;
+    dueDate: string;
+    location: string;
+    assigneeIds: string[];
+  }) => Promise<void>;
+}
+
+function TaskModal({ mode, task, organizationMembers, onClose, onSave }: TaskModalProps) {
+  const [title, setTitle] = useState(task?.title || '');
+  const [description, setDescription] = useState(task?.description || '');
+  const [dueDate, setDueDate] = useState(task?.due_date || '');
+  const [location, setLocation] = useState(task?.location || '');
+  const [selectedAssignees, setSelectedAssignees] = useState<string[]>(
+    task?.assignees.map(a => a.id) || []
+  );
+  const [saving, setSaving] = useState(false);
+
+  const toggleAssignee = (memberId: string) => {
+    if (selectedAssignees.includes(memberId)) {
+      setSelectedAssignees(selectedAssignees.filter(id => id !== memberId));
+    } else {
+      setSelectedAssignees([...selectedAssignees, memberId]);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim()) return;
+
+    setSaving(true);
+    await onSave({
+      title,
+      description,
+      dueDate,
+      location,
+      assigneeIds: selectedAssignees,
+    });
+    setSaving(false);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-black bg-opacity-50" onClick={onClose} />
+      <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto relative z-10 p-6">
+        <div className="flex items-center justify-between mb-6">
+          <h3 className="text-gray-900">{mode === 'create' ? 'タスク追加' : 'タスク編集'}</h3>
+          <button
+            onClick={onClose}
+            className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+          >
+            <X className="w-5 h-5 text-gray-600" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div>
+            <label className="block text-gray-700 mb-2">タスク名 *</label>
+            <input
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              placeholder="タスク名を入力"
+              required
+            />
+          </div>
+
+          <div>
+            <label className="block text-gray-700 mb-2">説明</label>
+            <textarea
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 min-h-[100px]"
+              placeholder="タスクの説明を入力"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-gray-700 mb-2">期限</label>
+              <input
+                type="date"
+                value={dueDate}
+                onChange={(e) => setDueDate(e.target.value)}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-gray-700 mb-2">場所</label>
+              <input
+                type="text"
+                value={location}
+                onChange={(e) => setLocation(e.target.value)}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                placeholder="場所を入力"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-gray-700 mb-2 flex items-center gap-2">
+              <Users className="w-4 h-4" />
+              担当者（複数選択可）
+            </label>
+            <div className="border border-gray-300 rounded-lg p-4 max-h-48 overflow-y-auto">
+              {organizationMembers.map((member) => (
+                <label key={member.id} className="flex items-center py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
+                  <input
+                    type="checkbox"
+                    checked={selectedAssignees.includes(member.id)}
+                    onChange={() => toggleAssignee(member.id)}
+                    className="w-4 h-4 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
+                  />
+                  <span className="ml-3 text-gray-700">{member.name}</span>
+                </label>
+              ))}
+            </div>
+            {selectedAssignees.length > 0 && (
+              <div className="mt-2 text-gray-600 text-sm">
+                選択中: {selectedAssignees.length}名
+              </div>
+            )}
+          </div>
+
+          <div className="flex gap-3 pt-4">
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex-1 px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
+            >
+              キャンセル
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="flex-1 px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50"
+            >
+              {saving ? (
+                <span className="flex items-center justify-center gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  保存中...
+                </span>
+              ) : (
+                mode === 'create' ? '追加' : '保存'
+              )}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+// タスクコメントの型定義
+interface TaskComment {
+  id: string;
+  task_id: string;
+  user_id: string;
+  content: string;
+  created_at: string;
+  updated_at: string;
+  userName: string;
+  isOwn: boolean;
+}
+
+// タスク詳細全画面表示
+interface TaskDetailViewProps {
+  task: ProjectTask;
+  project: Project;
+  organizationId: string;
+  organizationMembers: Member[];
+  currentUserId: string;
+  currentUserRole: 'admin' | 'member';
+  onClose: () => void;
+}
+
+function TaskDetailView({
+  task,
+  project,
+  organizationId,
+  organizationMembers,
+  currentUserId,
+  currentUserRole,
+  onClose
+}: TaskDetailViewProps) {
+  const [currentTask, setCurrentTask] = useState<ProjectTask>(task);
+  const [comments, setComments] = useState<TaskComment[]>([]);
+  const [loadingComments, setLoadingComments] = useState(true);
+  const [newComment, setNewComment] = useState('');
+  const [sendingComment, setSendingComment] = useState(false);
+  const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
+  const [editingContent, setEditingContent] = useState('');
+  const [showDeleteCommentConfirm, setShowDeleteCommentConfirm] = useState(false);
+  const [deleteCommentTarget, setDeleteCommentTarget] = useState<TaskComment | null>(null);
+  const [isEditingTask, setIsEditingTask] = useState(false);
+  const [editTitle, setEditTitle] = useState(task.title);
+  const [editDescription, setEditDescription] = useState(task.description || '');
+  const [editDueDate, setEditDueDate] = useState(task.due_date?.split('T')[0] || '');
+  const [editLocation, setEditLocation] = useState(task.location || '');
+  const [editAssignees, setEditAssignees] = useState<string[]>(task.assignees.map(a => a.id));
+  const [savingTask, setSavingTask] = useState(false);
+  const commentsEndRef = useRef<HTMLDivElement>(null);
+  const supabase = createClient();
+
+  // コメント取得
+  const fetchComments = async () => {
+    try {
+      setLoadingComments(true);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${project.id}/tasks/${task.id}/comments`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setComments(result.comments || []);
+      }
+    } catch (error) {
+      console.error('Failed to fetch comments:', error);
+    } finally {
+      setLoadingComments(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchComments();
+  }, [task.id]);
+
+  // 初期表示時と追加時に最新コメントにスクロール
+  const scrollToBottom = (behavior: ScrollBehavior = 'smooth') => {
+    if (commentsEndRef.current) {
+      commentsEndRef.current.scrollIntoView({ behavior });
+    }
+  };
+
+  // コメント読み込み完了時に一番下にスクロール（初期表示）
+  useEffect(() => {
+    if (!loadingComments && comments.length > 0) {
+      // 初期表示時は即座にスクロール
+      scrollToBottom('auto');
+    }
+  }, [loadingComments]);
+
+  // コメント追加後にスムーズスクロール
+  const prevCommentsLength = useRef(comments.length);
+  useEffect(() => {
+    if (comments.length > prevCommentsLength.current) {
+      scrollToBottom('smooth');
+    }
+    prevCommentsLength.current = comments.length;
+  }, [comments.length]);
+
+  // コメント送信
+  const handleSendComment = async () => {
+    if (!newComment.trim() || sendingComment) return;
+
+    setSendingComment(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${project.id}/tasks/${task.id}/comments`,
+        {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ content: newComment }),
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setComments([...comments, result.comment]);
+        setNewComment('');
+      } else {
+        alert(result.error || 'コメントの送信に失敗しました');
+      }
+    } catch (error) {
+      console.error('Failed to send comment:', error);
+      alert('コメントの送信に失敗しました');
+    } finally {
+      setSendingComment(false);
+    }
+  };
+
+  // コメント編集
+  const handleEditComment = async (commentId: string) => {
+    if (!editingContent.trim()) return;
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${project.id}/tasks/${task.id}/comments/${commentId}`,
+        {
+          method: 'PUT',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ content: editingContent }),
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setComments(comments.map(c =>
+          c.id === commentId ? { ...c, content: editingContent, updated_at: new Date().toISOString() } : c
+        ));
+        setEditingCommentId(null);
+        setEditingContent('');
+      } else {
+        alert(result.error || 'コメントの更新に失敗しました');
+      }
+    } catch (error) {
+      console.error('Failed to edit comment:', error);
+      alert('コメントの更新に失敗しました');
+    }
+  };
+
+  // コメント削除
+  const handleDeleteComment = async () => {
+    if (!deleteCommentTarget) return;
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${project.id}/tasks/${task.id}/comments/${deleteCommentTarget.id}`,
+        {
+          method: 'DELETE',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setComments(comments.filter(c => c.id !== deleteCommentTarget.id));
+      } else {
+        alert(result.error || 'コメントの削除に失敗しました');
+      }
+    } catch (error) {
+      console.error('Failed to delete comment:', error);
+      alert('コメントの削除に失敗しました');
+    } finally {
+      setShowDeleteCommentConfirm(false);
+      setDeleteCommentTarget(null);
+    }
+  };
+
+  // 日時フォーマット
+  const formatDateTime = (dateString: string) => {
+    const date = new Date(dateString);
+    return date.toLocaleString('ja-JP', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  };
+
+  // 編集モード開始
+  const startEditingTask = () => {
+    setEditTitle(currentTask.title);
+    setEditDescription(currentTask.description || '');
+    setEditDueDate(currentTask.due_date?.split('T')[0] || '');
+    setEditLocation(currentTask.location || '');
+    setEditAssignees(currentTask.assignees.map(a => a.id));
+    setIsEditingTask(true);
+  };
+
+  // 編集キャンセル
+  const cancelEditingTask = () => {
+    setIsEditingTask(false);
+  };
+
+  // 担当者トグル
+  const toggleAssignee = (memberId: string) => {
+    if (editAssignees.includes(memberId)) {
+      setEditAssignees(editAssignees.filter(id => id !== memberId));
+    } else {
+      setEditAssignees([...editAssignees, memberId]);
+    }
+  };
+
+  // タスク更新
+  const handleSaveTask = async () => {
+    if (!editTitle.trim()) {
+      alert('タスク名を入力してください');
+      return;
+    }
+    if (editAssignees.length === 0) {
+      alert('担当者を1人以上選択してください');
+      return;
+    }
+
+    setSavingTask(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${project.id}/tasks/${currentTask.id}`,
+        {
+          method: 'PUT',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            title: editTitle.trim(),
+            description: editDescription.trim(),
+            dueDate: editDueDate || null,
+            location: editLocation.trim(),
+            assigneeIds: editAssignees,
+          }),
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        // 更新後のタスク情報を反映
+        const updatedAssignees = editAssignees.map(id => {
+          const member = organizationMembers.find(m => m.id === id);
+          return { id, name: member?.name || 'Unknown' };
+        });
+        setCurrentTask({
+          ...currentTask,
+          title: editTitle.trim(),
+          description: editDescription.trim(),
+          due_date: editDueDate || null,
+          location: editLocation.trim(),
+          assignees: updatedAssignees,
+        });
+        setIsEditingTask(false);
+      } else {
+        alert(result.error || 'タスクの更新に失敗しました');
+      }
+    } catch (error) {
+      console.error('Failed to update task:', error);
+      alert('タスクの更新に失敗しました');
+    } finally {
+      setSavingTask(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-gray-50 flex flex-col">
+      {/* ヘッダー - 固定 */}
+      <div className="flex-shrink-0 bg-white border-b border-gray-200 px-4 py-4 sm:px-6">
+        <div className="max-w-4xl mx-auto flex items-center gap-4">
+          <button
+            onClick={onClose}
+            className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+          >
+            <ArrowLeft className="w-5 h-5 text-gray-600" />
+          </button>
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center gap-2 text-sm text-gray-500 mb-1">
+              <Folder className="w-4 h-4" />
+              <span>{project.title}</span>
+            </div>
+            <h1 className="text-xl font-bold text-gray-900 truncate">{currentTask.title}</h1>
+          </div>
+          <span className={`flex-shrink-0 inline-flex items-center gap-1 px-3 py-1 rounded-full text-sm ${
+            currentTask.completed
+              ? 'bg-green-100 text-green-700'
+              : 'bg-yellow-100 text-yellow-700'
+          }`}>
+            {currentTask.completed ? (
+              <>
+                <CheckCircle className="w-4 h-4" />
+                完了
+              </>
+            ) : (
+              <>
+                <Clock className="w-4 h-4" />
+                未完了
+              </>
+            )}
+          </span>
+          {!isEditingTask && (
+            <button
+              onClick={startEditingTask}
+              className="flex-shrink-0 p-2 hover:bg-gray-100 rounded-lg transition-colors"
+              title="タスクを編集"
+            >
+              <Edit2 className="w-5 h-5 text-gray-600" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* スクロール可能なコンテンツエリア */}
+      <div className="flex-1 overflow-y-auto">
+        <div className="max-w-4xl mx-auto">
+          {/* タスク情報 */}
+          <div className="p-4 sm:p-6 border-b border-gray-200 bg-white">
+            {isEditingTask ? (
+              /* 編集モード */
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-gray-700 mb-2">タスク名 *</label>
+                  <input
+                    type="text"
+                    value={editTitle}
+                    onChange={(e) => setEditTitle(e.target.value)}
+                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    placeholder="タスク名を入力"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-gray-700 mb-2">説明</label>
+                  <textarea
+                    value={editDescription}
+                    onChange={(e) => setEditDescription(e.target.value)}
+                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 min-h-[100px]"
+                    placeholder="タスクの説明を入力"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-gray-700 mb-2">期限</label>
+                    <input
+                      type="date"
+                      value={editDueDate}
+                      onChange={(e) => setEditDueDate(e.target.value)}
+                      className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-gray-700 mb-2">場所</label>
+                    <input
+                      type="text"
+                      value={editLocation}
+                      onChange={(e) => setEditLocation(e.target.value)}
+                      className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      placeholder="場所を入力"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-gray-700 mb-2 flex items-center gap-2">
+                    <Users className="w-4 h-4" />
+                    担当者 *（複数選択可）
+                  </label>
+                  <div className="border border-gray-300 rounded-lg p-4 max-h-48 overflow-y-auto">
+                    {organizationMembers.map((member) => (
+                      <label key={member.id} className="flex items-center py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
+                        <input
+                          type="checkbox"
+                          checked={editAssignees.includes(member.id)}
+                          onChange={() => toggleAssignee(member.id)}
+                          className="w-4 h-4 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
+                        />
+                        <span className="ml-3 text-gray-700">{member.name}</span>
+                      </label>
+                    ))}
+                  </div>
+                  {editAssignees.length === 0 && (
+                    <p className="text-red-500 text-sm mt-1">担当者を1人以上選択してください</p>
+                  )}
+                </div>
+
+                <div className="flex gap-3 pt-2">
+                  <button
+                    onClick={handleSaveTask}
+                    disabled={savingTask || !editTitle.trim() || editAssignees.length === 0}
+                    className="px-6 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                  >
+                    {savingTask ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        保存中...
+                      </>
+                    ) : (
+                      '保存'
+                    )}
+                  </button>
+                  <button
+                    onClick={cancelEditingTask}
+                    disabled={savingTask}
+                    className="px-6 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
+                  >
+                    キャンセル
+                  </button>
+                </div>
+              </div>
+            ) : (
+              /* 表示モード */
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                {currentTask.description && (
+                  <div className="sm:col-span-2 lg:col-span-4">
+                    <label className="block text-gray-500 text-sm mb-1">説明</label>
+                    <p className="text-gray-700 whitespace-pre-wrap">{currentTask.description}</p>
+                  </div>
+                )}
+
+                {currentTask.assignees.length > 0 && (
+                  <div>
+                    <label className="block text-gray-500 text-sm mb-1">担当者</label>
+                    <div className="flex flex-wrap gap-1">
+                      {currentTask.assignees.map(assignee => (
+                        <span
+                          key={assignee.id}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 bg-blue-100 text-blue-700 rounded-full text-xs"
+                        >
+                          <User className="w-3 h-3" />
+                          {assignee.name}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {currentTask.due_date && (
+                  <div>
+                    <label className="block text-gray-500 text-sm mb-1">期限</label>
+                    <p className="text-gray-700 flex items-center gap-2 text-sm">
+                      <Calendar className="w-4 h-4" />
+                      {currentTask.due_date.split('T')[0]}
+                    </p>
+                  </div>
+                )}
+
+                {currentTask.location && (
+                  <div>
+                    <label className="block text-gray-500 text-sm mb-1">場所</label>
+                    <p className="text-gray-700 flex items-center gap-2 text-sm">
+                      <MapPin className="w-4 h-4" />
+                      {currentTask.location}
+                    </p>
+                  </div>
+                )}
+
+                {currentTask.createdByName && (
+                  <div>
+                    <label className="block text-gray-500 text-sm mb-1">作成者</label>
+                    <p className="text-gray-700 flex items-center gap-2 text-sm">
+                      <User className="w-4 h-4" />
+                      {currentTask.createdByName}
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* コメントセクション */}
+          <div className="bg-white">
+            {/* コメントヘッダー */}
+            <div className="px-4 sm:px-6 py-3 border-b border-gray-200">
+              <h2 className="text-gray-900 flex items-center gap-2">
+                <MessageCircle className="w-5 h-5" />
+                コメント ({comments.length})
+              </h2>
+            </div>
+
+            {/* コメント一覧 */}
+            <div className="px-4 sm:px-6 py-4 space-y-4">
+            {loadingComments ? (
+              <div className="flex items-center justify-center py-8">
+                <Loader2 className="w-6 h-6 animate-spin text-indigo-600" />
+              </div>
+            ) : comments.length === 0 ? (
+              <div className="text-center py-8 text-gray-500">
+                <MessageCircle className="w-12 h-12 mx-auto mb-2 text-gray-300" />
+                <p>まだコメントがありません</p>
+                <p className="text-sm">最初のコメントを投稿しましょう</p>
+              </div>
+            ) : (
+              comments.map((comment) => {
+                // 文字数に応じて最大幅を調整
+                const contentLength = comment.content.length;
+                const hasNewline = comment.content.includes('\n');
+                const maxWidthClass = hasNewline || contentLength > 50
+                  ? 'max-w-[80%]'
+                  : contentLength > 20
+                    ? 'max-w-[60%]'
+                    : 'max-w-fit';
+
+                return (
+                <div
+                  key={comment.id}
+                  className={`flex ${comment.isOwn ? 'justify-end' : 'justify-start'}`}
+                >
+                  <div className={`${maxWidthClass} ${comment.isOwn ? 'order-2' : 'order-1'}`}>
+                    {/* ユーザー名と時間 */}
+                    <div className={`flex items-center gap-2 mb-1 text-xs text-gray-500 ${comment.isOwn ? 'justify-end' : 'justify-start'}`}>
+                      <span className="font-medium">{comment.userName}</span>
+                      <span>{formatDateTime(comment.created_at)}</span>
+                      {comment.updated_at !== comment.created_at && (
+                        <span className="text-gray-400">(編集済み)</span>
+                      )}
+                    </div>
+
+                    {/* コメント本文 */}
+                    {editingCommentId === comment.id ? (
+                      <div className="space-y-2">
+                        <textarea
+                          value={editingContent}
+                          onChange={(e) => setEditingContent(e.target.value)}
+                          className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
+                          rows={3}
+                        />
+                        <div className="flex gap-2">
+                          <button
+                            onClick={() => handleEditComment(comment.id)}
+                            className="px-3 py-1 bg-blue-500 text-white rounded text-sm hover:bg-blue-600"
+                          >
+                            保存
+                          </button>
+                          <button
+                            onClick={() => {
+                              setEditingCommentId(null);
+                              setEditingContent('');
+                            }}
+                            className="px-3 py-1 bg-gray-200 text-gray-700 rounded text-sm hover:bg-gray-300"
+                          >
+                            キャンセル
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div
+                        className={`rounded-2xl px-4 py-2 inline-block ${
+                          comment.isOwn
+                            ? 'bg-blue-500 text-white rounded-tr-sm'
+                            : 'bg-gray-100 text-gray-900 rounded-tl-sm'
+                        }`}
+                      >
+                        <p className="whitespace-pre-wrap text-sm break-words">{comment.content}</p>
+                      </div>
+                    )}
+
+                    {/* アクションボタン */}
+                    {(comment.isOwn || currentUserRole === 'admin') && editingCommentId !== comment.id && (
+                      <div className={`flex gap-2 mt-1 ${comment.isOwn ? 'justify-end' : 'justify-start'}`}>
+                        {comment.isOwn && (
+                          <button
+                            onClick={() => {
+                              setEditingCommentId(comment.id);
+                              setEditingContent(comment.content);
+                            }}
+                            className="text-xs text-gray-400 hover:text-blue-500 flex items-center gap-1"
+                          >
+                            <Pencil className="w-3 h-3" />
+                            編集
+                          </button>
+                        )}
+                        <button
+                          onClick={() => {
+                            setDeleteCommentTarget(comment);
+                            setShowDeleteCommentConfirm(true);
+                          }}
+                          className="text-xs text-gray-400 hover:text-red-500 flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          削除
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+              })
+            )}
+              <div ref={commentsEndRef} />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* コメント入力 - 画面下部に固定 */}
+      <div className="flex-shrink-0 bg-white border-t border-gray-200 px-4 sm:px-6 py-4">
+        <div className="max-w-4xl mx-auto flex gap-3">
+          <textarea
+            value={newComment}
+            onChange={(e) => setNewComment(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                handleSendComment();
+              }
+            }}
+            placeholder="コメントを入力... (Enter で送信、Shift+Enter で改行)"
+            className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none"
+            rows={2}
+          />
+          <button
+            onClick={handleSendComment}
+            disabled={!newComment.trim() || sendingComment}
+            className="px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+          >
+            {sendingComment ? (
+              <Loader2 className="w-5 h-5 animate-spin" />
+            ) : (
+              <Send className="w-5 h-5" />
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* コメント削除確認ダイアログ */}
+      <ConfirmDialog
+        isOpen={showDeleteCommentConfirm}
+        title="コメントの削除"
+        message="このコメントを削除してもよろしいですか？"
+        confirmText="削除"
+        cancelText="キャンセル"
+        onConfirm={handleDeleteComment}
+        onCancel={() => {
+          setShowDeleteCommentConfirm(false);
+          setDeleteCommentTarget(null);
+        }}
+      />
+    </div>
+  );
+}

@@ -1,0 +1,945 @@
+import React, { useState, useEffect } from 'react';
+import { ChevronLeft, ChevronRight, Plus, X, Users as UsersIcon, Building2, MessageCircle, Send, Pencil, Trash2, Loader2, User } from 'lucide-react';
+import { createClient } from '../utils/supabase/client';
+import { projectId } from '../utils/supabase/info';
+
+// 日付文字列（YYYY-MM-DD）をローカルタイムゾーンのDateオブジェクトに変換
+const parseDateString = (dateString: string): Date => {
+  const [year, month, day] = dateString.split('-').map(Number);
+  return new Date(year, month - 1, day);
+};
+
+// DateオブジェクトをYYYY-MM-DD形式の文字列に変換（ローカルタイムゾーン）
+const formatDateToString = (date: Date): string => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+interface Participant {
+  id: string;
+  name: string;
+}
+
+interface Event {
+  id: string;
+  title: string;
+  date: Date;
+  startTime: string;
+  endTime: string;
+  description: string;
+  participants: Participant[];
+  color: string;
+  sharedWith?: string[];
+  createdBy?: string;
+  createdByName?: string;
+  isShared?: boolean;
+  sharedFrom?: string;
+}
+
+interface Comment {
+  id: string;
+  event_id: string;
+  user_id: string;
+  content: string;
+  created_at: string;
+  userName: string;
+  isOwn: boolean;
+}
+
+interface Member {
+  id: string;
+  name: string;
+}
+
+interface SharedCalendarProps {
+  organizationName: string;
+  organizationId: string;
+  organizationMembers: Member[];
+  currentUserId: string;
+}
+
+// 団体リスト（共有先選択用）
+const ORGANIZATIONS = [
+  { id: 'org-001', name: '学友会執行部' },
+  { id: 'org-002', name: '藤龍祭実行委員会' },
+  { id: 'org-003', name: '体育祭実行委員会' },
+  { id: 'org-004', name: 'KPAL' },
+  { id: 'org-005', name: '部長会' },
+];
+
+export function SharedCalendar({ organizationName, organizationId, organizationMembers, currentUserId }: SharedCalendarProps) {
+  const [currentDate, setCurrentDate] = useState(new Date());
+  const [events, setEvents] = useState<Event[]>([]);
+  const [sharedEvents, setSharedEvents] = useState<Event[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [showEventModal, setShowEventModal] = useState(false);
+  const [selectedDate, setSelectedDate] = useState<Date | null>(null);
+  const [selectedEvent, setSelectedEvent] = useState<Event | null>(null);
+  const supabase = createClient();
+
+  // イベント取得
+  const fetchEvents = async () => {
+    try {
+      setLoading(true);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const year = currentDate.getFullYear();
+      const month = currentDate.getMonth() + 1;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}?year=${year}&month=${month}`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        // APIレスポンスをEvent形式に変換
+        const convertedEvents = (result.events || []).map((e: {
+          id: string;
+          title: string;
+          event_date: string;
+          start_time: string;
+          end_time: string;
+          description: string;
+          color: string;
+          created_by: string;
+          createdByName: string;
+          participants: Participant[];
+          sharedWith: string[];
+        }) => ({
+          id: e.id,
+          title: e.title,
+          date: parseDateString(e.event_date),
+          startTime: e.start_time?.substring(0, 5) || '',
+          endTime: e.end_time?.substring(0, 5) || '',
+          description: e.description,
+          color: e.color,
+          createdBy: e.created_by,
+          createdByName: e.createdByName,
+          participants: e.participants || [],
+          sharedWith: e.sharedWith || [],
+        }));
+
+        const convertedSharedEvents = (result.sharedEvents || []).map((e: {
+          id: string;
+          title: string;
+          event_date: string;
+          start_time: string;
+          end_time: string;
+          description: string;
+          color: string;
+          created_by: string;
+          createdByName: string;
+          participants: Participant[];
+          sharedFrom: string;
+        }) => ({
+          id: e.id,
+          title: e.title,
+          date: parseDateString(e.event_date),
+          startTime: e.start_time?.substring(0, 5) || '',
+          endTime: e.end_time?.substring(0, 5) || '',
+          description: e.description,
+          color: e.color,
+          createdBy: e.created_by,
+          createdByName: e.createdByName,
+          participants: e.participants || [],
+          isShared: true,
+          sharedFrom: e.sharedFrom,
+        }));
+
+        setEvents(convertedEvents);
+        setSharedEvents(convertedSharedEvents);
+      }
+    } catch (error) {
+      console.error('Failed to fetch events:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchEvents();
+  }, [currentDate, organizationId]);
+
+  // イベント作成
+  const createEvent = async (eventData: {
+    title: string;
+    date: string;
+    startTime: string;
+    endTime: string;
+    description: string;
+    color: string;
+    participantIds: string[];
+    sharedOrganizationIds: string[];
+  }) => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return false;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}`,
+        {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(eventData),
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        await fetchEvents();
+        return true;
+      } else {
+        alert(result.error || 'イベントの作成に失敗しました');
+        return false;
+      }
+    } catch (error) {
+      console.error('Failed to create event:', error);
+      alert('イベントの作成に失敗しました');
+      return false;
+    }
+  };
+
+  // イベント更新
+  const updateEvent = async (eventId: string, eventData: {
+    title: string;
+    date: string;
+    startTime: string;
+    endTime: string;
+    description: string;
+    color: string;
+    participantIds: string[];
+    sharedOrganizationIds: string[];
+  }) => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return false;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}/${eventId}`,
+        {
+          method: 'PUT',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(eventData),
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        await fetchEvents();
+        return true;
+      } else {
+        alert(result.error || 'イベントの更新に失敗しました');
+        return false;
+      }
+    } catch (error) {
+      console.error('Failed to update event:', error);
+      alert('イベントの更新に失敗しました');
+      return false;
+    }
+  };
+
+  // イベント削除
+  const deleteEvent = async (eventId: string) => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return false;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}/${eventId}`,
+        {
+          method: 'DELETE',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        await fetchEvents();
+        return true;
+      } else {
+        alert(result.error || 'イベントの削除に失敗しました');
+        return false;
+      }
+    } catch (error) {
+      console.error('Failed to delete event:', error);
+      alert('イベントの削除に失敗しました');
+      return false;
+    }
+  };
+
+  // カレンダーの日付配列を生成
+  const generateCalendarDays = () => {
+    const year = currentDate.getFullYear();
+    const month = currentDate.getMonth();
+    const firstDay = new Date(year, month, 1);
+    const startDate = new Date(firstDay);
+    startDate.setDate(startDate.getDate() - firstDay.getDay());
+
+    const days = [];
+    const current = new Date(startDate);
+
+    for (let i = 0; i < 42; i++) {
+      days.push(new Date(current));
+      current.setDate(current.getDate() + 1);
+    }
+
+    return days;
+  };
+
+  const calendarDays = generateCalendarDays();
+
+  const previousMonth = () => {
+    setCurrentDate(new Date(currentDate.getFullYear(), currentDate.getMonth() - 1, 1));
+  };
+
+  const nextMonth = () => {
+    setCurrentDate(new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 1));
+  };
+
+  const getEventsForDate = (date: Date) => {
+    const allEvents = [...events, ...sharedEvents];
+    return allEvents.filter(event =>
+      event.date.getFullYear() === date.getFullYear() &&
+      event.date.getMonth() === date.getMonth() &&
+      event.date.getDate() === date.getDate()
+    );
+  };
+
+  const isToday = (date: Date) => {
+    const today = new Date();
+    return date.getFullYear() === today.getFullYear() &&
+           date.getMonth() === today.getMonth() &&
+           date.getDate() === today.getDate();
+  };
+
+  const isCurrentMonth = (date: Date) => {
+    return date.getMonth() === currentDate.getMonth();
+  };
+
+  const handleDateClick = (date: Date) => {
+    setSelectedDate(date);
+    setSelectedEvent(null);
+    setShowEventModal(true);
+  };
+
+  const handleEventClick = (event: Event, e: React.MouseEvent) => {
+    e.stopPropagation();
+    setSelectedEvent(event);
+    setSelectedDate(event.date);
+    setShowEventModal(true);
+  };
+
+  const weekDays = ['日', '月', '火', '水', '木', '金', '土'];
+  const monthNames = ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月'];
+
+  return (
+    <div className="bg-white rounded-2xl shadow-lg p-6">
+      <div className="flex items-center justify-between mb-6">
+        <h2 className="text-gray-900">{organizationName} 共有カレンダー</h2>
+        <button
+          onClick={() => handleDateClick(new Date())}
+          className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg"
+        >
+          <Plus className="w-4 h-4" />
+          イベント追加
+        </button>
+      </div>
+
+      {/* カレンダーヘッダー */}
+      <div className="flex items-center justify-between mb-6">
+        <button
+          onClick={previousMonth}
+          className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+        >
+          <ChevronLeft className="w-5 h-5 text-gray-600" />
+        </button>
+        <h3 className="text-gray-900">
+          {currentDate.getFullYear()}年 {monthNames[currentDate.getMonth()]}
+        </h3>
+        <button
+          onClick={nextMonth}
+          className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+        >
+          <ChevronRight className="w-5 h-5 text-gray-600" />
+        </button>
+      </div>
+
+      {/* ローディング表示 */}
+      {loading && (
+        <div className="flex justify-center items-center py-8">
+          <Loader2 className="w-8 h-8 animate-spin text-blue-500" />
+        </div>
+      )}
+
+      {!loading && (
+        <>
+          {/* 曜日ヘッダー */}
+          <div className="grid grid-cols-7 gap-2 mb-2">
+            {weekDays.map((day, index) => (
+              <div
+                key={day}
+                className={`text-center py-2 ${
+                  index === 0 ? 'text-red-600' : index === 6 ? 'text-blue-600' : 'text-gray-700'
+                }`}
+              >
+                {day}
+              </div>
+            ))}
+          </div>
+
+          {/* カレンダーグリッド */}
+          <div className="grid grid-cols-7 gap-2">
+            {calendarDays.map((date, index) => {
+              const dayEvents = getEventsForDate(date);
+              const isCurrentMonthDay = isCurrentMonth(date);
+              const isTodayDate = isToday(date);
+
+              return (
+                <div
+                  key={index}
+                  onClick={() => handleDateClick(date)}
+                  className={`min-h-24 p-2 border rounded-lg cursor-pointer transition-all ${
+                    isCurrentMonthDay ? 'bg-white hover:bg-gray-50' : 'bg-gray-50 text-gray-400'
+                  } ${isTodayDate ? 'ring-2 ring-blue-500' : 'border-gray-200'}`}
+                >
+                  <div className={`text-right mb-1 ${
+                    index % 7 === 0 && isCurrentMonthDay ? 'text-red-600' :
+                    index % 7 === 6 && isCurrentMonthDay ? 'text-blue-600' : ''
+                  }`}>
+                    {date.getDate()}
+                  </div>
+                  <div className="space-y-1">
+                    {dayEvents.map((event) => {
+                      const isParticipant = event.participants.some(p => p.id === currentUserId);
+                      return (
+                        <div
+                          key={event.id}
+                          onClick={(e) => handleEventClick(event, e)}
+                          className={`${event.color} text-white px-2 py-1 rounded text-xs truncate hover:opacity-80 transition-opacity flex items-center gap-1 ${
+                            event.isShared ? 'border-2 border-dashed border-white/50' : ''
+                          }`}
+                          title={event.isShared ? `${event.title} (${event.sharedFrom}から共有)` : event.title}
+                        >
+                          {isParticipant && (
+                            <User className="w-3 h-3 flex-shrink-0" />
+                          )}
+                          <span className="truncate">{event.title}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+
+      {/* イベント作成・編集モーダル */}
+      {showEventModal && (
+        <EventModal
+          date={selectedDate}
+          event={selectedEvent}
+          organizationId={organizationId}
+          organizationMembers={organizationMembers}
+          currentUserId={currentUserId}
+          onClose={() => {
+            setShowEventModal(false);
+            setSelectedEvent(null);
+            setSelectedDate(null);
+          }}
+          onSave={async (eventData) => {
+            if (selectedEvent) {
+              await updateEvent(selectedEvent.id, eventData);
+            } else {
+              await createEvent(eventData);
+            }
+            setShowEventModal(false);
+            setSelectedEvent(null);
+            setSelectedDate(null);
+          }}
+          onDelete={async (eventId) => {
+            await deleteEvent(eventId);
+            setShowEventModal(false);
+            setSelectedEvent(null);
+            setSelectedDate(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+interface EventModalProps {
+  date: Date | null;
+  event: Event | null;
+  organizationId: string;
+  organizationMembers: Member[];
+  currentUserId: string;
+  onClose: () => void;
+  onSave: (eventData: {
+    title: string;
+    date: string;
+    startTime: string;
+    endTime: string;
+    description: string;
+    color: string;
+    participantIds: string[];
+    sharedOrganizationIds: string[];
+  }) => Promise<void>;
+  onDelete: (eventId: string) => Promise<void>;
+}
+
+function EventModal({ date, event, organizationId, organizationMembers, currentUserId, onClose, onSave, onDelete }: EventModalProps) {
+  const [title, setTitle] = useState(event?.title || '');
+  const [eventDate, setEventDate] = useState(event?.date || date || new Date());
+  const [startTime, setStartTime] = useState(event?.startTime || '09:00');
+  const [endTime, setEndTime] = useState(event?.endTime || '10:00');
+  const [description, setDescription] = useState(event?.description || '');
+  const [selectedParticipants, setSelectedParticipants] = useState<string[]>(
+    event?.participants?.map(p => p.id) || []
+  );
+  const [color, setColor] = useState(event?.color || 'bg-blue-500');
+  const [sharedWith, setSharedWith] = useState<string[]>(event?.sharedWith || []);
+  const [saving, setSaving] = useState(false);
+
+  // コメント関連
+  const [comments, setComments] = useState<Comment[]>([]);
+  const [newComment, setNewComment] = useState('');
+  const [loadingComments, setLoadingComments] = useState(false);
+  const [sendingComment, setSendingComment] = useState(false);
+  const supabase = createClient();
+
+  // 他の団体リスト（自分の団体を除く）
+  const availableOrganizations = ORGANIZATIONS.filter(org => org.id !== organizationId);
+
+  const colorOptions = [
+    { value: 'bg-blue-500', label: '青' },
+    { value: 'bg-purple-500', label: '紫' },
+    { value: 'bg-green-500', label: '緑' },
+    { value: 'bg-red-500', label: '赤' },
+    { value: 'bg-yellow-500', label: '黄' },
+    { value: 'bg-pink-500', label: 'ピンク' },
+  ];
+
+  // コメント取得
+  const fetchComments = async () => {
+    if (!event) return;
+    try {
+      setLoadingComments(true);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}/${event.id}/comments`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setComments(result.comments || []);
+      }
+    } catch (error) {
+      console.error('Failed to fetch comments:', error);
+    } finally {
+      setLoadingComments(false);
+    }
+  };
+
+  useEffect(() => {
+    if (event) {
+      fetchComments();
+    }
+  }, [event?.id]);
+
+  // コメント追加
+  const addComment = async () => {
+    if (!event || !newComment.trim()) return;
+    try {
+      setSendingComment(true);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}/${event.id}/comments`,
+        {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ content: newComment.trim() }),
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setComments([...comments, result.comment]);
+        setNewComment('');
+      }
+    } catch (error) {
+      console.error('Failed to add comment:', error);
+    } finally {
+      setSendingComment(false);
+    }
+  };
+
+  // コメント削除
+  const deleteComment = async (commentId: string) => {
+    if (!event || !window.confirm('このコメントを削除しますか？')) return;
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}/${event.id}/comments/${commentId}`,
+        {
+          method: 'DELETE',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      if (response.ok) {
+        setComments(comments.filter(c => c.id !== commentId));
+      }
+    } catch (error) {
+      console.error('Failed to delete comment:', error);
+    }
+  };
+
+  const toggleParticipant = (memberId: string) => {
+    if (selectedParticipants.includes(memberId)) {
+      setSelectedParticipants(selectedParticipants.filter(p => p !== memberId));
+    } else {
+      setSelectedParticipants([...selectedParticipants, memberId]);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim()) return;
+
+    setSaving(true);
+    await onSave({
+      title,
+      date: formatDateToString(eventDate),
+      startTime,
+      endTime,
+      description,
+      color,
+      participantIds: selectedParticipants,
+      sharedOrganizationIds: sharedWith,
+    });
+    setSaving(false);
+  };
+
+  const handleDelete = async () => {
+    if (event && window.confirm('このイベントを削除しますか？')) {
+      setSaving(true);
+      await onDelete(event.id);
+      setSaving(false);
+    }
+  };
+
+  const canEdit = !event?.isShared && (!event || event.createdBy === currentUserId);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-black opacity-50" onClick={onClose}></div>
+      <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto relative z-10">
+        <div className="sticky top-0 bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between rounded-t-2xl">
+          <div>
+            <h3 className="text-gray-900">{event ? (event.isShared ? 'イベント詳細' : 'イベント編集') : '新規イベント作成'}</h3>
+            {event?.isShared && (
+              <p className="text-sm text-gray-500">{event.sharedFrom}から共有</p>
+            )}
+          </div>
+          <button onClick={onClose} className="text-gray-500 hover:text-gray-700">
+            <X className="w-6 h-6" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+          {/* イベントタイトル */}
+          <div>
+            <label className="block text-gray-700 mb-2">イベント名</label>
+            <input
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              placeholder="イベント名を入力"
+              required
+              disabled={!canEdit}
+            />
+          </div>
+
+          {/* 日付 */}
+          <div>
+            <label className="block text-gray-700 mb-2">日付</label>
+            <input
+              type="date"
+              value={formatDateToString(eventDate)}
+              onChange={(e) => setEventDate(parseDateString(e.target.value))}
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              required
+              disabled={!canEdit}
+            />
+          </div>
+
+          {/* 時間 */}
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block text-gray-700 mb-2">開始時刻</label>
+              <input
+                type="time"
+                value={startTime}
+                onChange={(e) => setStartTime(e.target.value)}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                required
+                disabled={!canEdit}
+              />
+            </div>
+            <div>
+              <label className="block text-gray-700 mb-2">終了時刻</label>
+              <input
+                type="time"
+                value={endTime}
+                onChange={(e) => setEndTime(e.target.value)}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                required
+                disabled={!canEdit}
+              />
+            </div>
+          </div>
+
+          {/* 説明 */}
+          <div>
+            <label className="block text-gray-700 mb-2">説明</label>
+            <textarea
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              rows={3}
+              placeholder="イベントの詳細を入力"
+              disabled={!canEdit}
+            />
+          </div>
+
+          {/* カラー選択 */}
+          {canEdit && (
+            <div>
+              <label className="block text-gray-700 mb-2">カラー</label>
+              <div className="flex gap-2">
+                {colorOptions.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    onClick={() => setColor(option.value)}
+                    className={`w-10 h-10 rounded-lg ${option.value} ${
+                      color === option.value ? 'ring-2 ring-offset-2 ring-gray-400' : ''
+                    }`}
+                    title={option.label}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 参加者選択 */}
+          <div>
+            <label className="block text-gray-700 mb-2 flex items-center gap-2">
+              <UsersIcon className="w-4 h-4" />
+              参加者{canEdit ? '選択' : ''}
+            </label>
+            <div className="border border-gray-300 rounded-lg p-4 max-h-48 overflow-y-auto">
+              {organizationMembers.map((member) => (
+                <label key={member.id} className={`flex items-center py-2 hover:bg-gray-50 rounded px-2 ${canEdit ? 'cursor-pointer' : ''}`}>
+                  <input
+                    type="checkbox"
+                    checked={selectedParticipants.includes(member.id)}
+                    onChange={() => toggleParticipant(member.id)}
+                    className="w-4 h-4 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
+                    disabled={!canEdit}
+                  />
+                  <span className="ml-3 text-gray-700">{member.name}</span>
+                </label>
+              ))}
+            </div>
+            {selectedParticipants.length > 0 && (
+              <div className="mt-2 text-gray-600">
+                選択中: {selectedParticipants.length}名
+              </div>
+            )}
+          </div>
+
+          {/* 共有する団体選択 */}
+          {canEdit && (
+            <div>
+              <label className="block text-gray-700 mb-2 flex items-center gap-2">
+                <Building2 className="w-4 h-4" />
+                共有する団体選択
+              </label>
+              <div className="border border-gray-300 rounded-lg p-4 max-h-48 overflow-y-auto">
+                {availableOrganizations.map((org) => (
+                  <label key={org.id} className="flex items-center py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
+                    <input
+                      type="checkbox"
+                      checked={sharedWith.includes(org.id)}
+                      onChange={() => {
+                        if (sharedWith.includes(org.id)) {
+                          setSharedWith(sharedWith.filter(o => o !== org.id));
+                        } else {
+                          setSharedWith([...sharedWith, org.id]);
+                        }
+                      }}
+                      className="w-4 h-4 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
+                    />
+                    <span className="ml-3 text-gray-700">{org.name}</span>
+                  </label>
+                ))}
+              </div>
+              {sharedWith.length > 0 && (
+                <div className="mt-2 text-gray-600">
+                  選択中: {sharedWith.length}団体
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* コメントセクション（既存イベントの場合のみ） */}
+          {event && (
+            <div className="border-t pt-4">
+              <label className="block text-gray-700 mb-2 flex items-center gap-2">
+                <MessageCircle className="w-4 h-4" />
+                コメント ({comments.length})
+              </label>
+
+              {/* コメント一覧 */}
+              <div className="border border-gray-300 rounded-lg p-4 max-h-48 overflow-y-auto mb-3 space-y-3">
+                {loadingComments ? (
+                  <div className="flex justify-center py-4">
+                    <Loader2 className="w-5 h-5 animate-spin text-gray-400" />
+                  </div>
+                ) : comments.length === 0 ? (
+                  <p className="text-gray-500 text-center py-4">コメントはありません</p>
+                ) : (
+                  comments.map((comment) => (
+                    <div key={comment.id} className="flex gap-3">
+                      <div className="flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="font-medium text-gray-900">{comment.userName}</span>
+                          <span className="text-xs text-gray-500">
+                            {new Date(comment.created_at).toLocaleString('ja-JP')}
+                          </span>
+                        </div>
+                        <p className="text-gray-700 mt-1">{comment.content}</p>
+                      </div>
+                      {comment.isOwn && (
+                        <button
+                          type="button"
+                          onClick={() => deleteComment(comment.id)}
+                          className="text-gray-400 hover:text-red-500 transition-colors"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* コメント入力 */}
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={newComment}
+                  onChange={(e) => setNewComment(e.target.value)}
+                  placeholder="コメントを入力..."
+                  className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      addComment();
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={addComment}
+                  disabled={!newComment.trim() || sendingComment}
+                  className="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                >
+                  {sendingComment ? (
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                  ) : (
+                    <Send className="w-5 h-5" />
+                  )}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* ボタン */}
+          <div className="flex gap-3 pt-4">
+            {event && canEdit && (
+              <button
+                type="button"
+                onClick={handleDelete}
+                disabled={saving}
+                className="px-6 py-2 border border-red-500 text-red-600 rounded-lg hover:bg-red-50 transition-colors disabled:opacity-50"
+              >
+                削除
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex-1 px-6 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
+            >
+              {event?.isShared ? '閉じる' : 'キャンセル'}
+            </button>
+            {canEdit && (
+              <button
+                type="submit"
+                disabled={saving}
+                className="flex-1 px-6 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg disabled:opacity-50"
+              >
+                {saving ? (
+                  <span className="flex items-center justify-center gap-2">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    保存中...
+                  </span>
+                ) : (
+                  event ? '更新' : '作成'
+                )}
+              </button>
+            )}
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,323 @@
+import React, { useState } from 'react';
+import { Mail, Lock, User, Users, Check, Key } from 'lucide-react';
+import { projectId, publicAnonKey } from '../utils/supabase/info';
+
+interface RegistrationFormProps {
+  onSwitchToLogin: () => void;
+}
+
+const ORGANIZATIONS = [
+  '学友会執行部',
+  '藤龍祭実行委員会',
+  '体育祭実行委員会',
+  '部長会',
+  'KPAL',
+];
+
+export function RegistrationForm({ onSwitchToLogin }: RegistrationFormProps) {
+  const [formData, setFormData] = useState({
+    name: '',
+    email: '',
+    password: '',
+    confirmPassword: '',
+    inviteCode: '',
+    organizations: [] as string[],
+  });
+  const [agreedToTerms, setAgreedToTerms] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrors({});
+
+    // バリデーション
+    const newErrors: Record<string, string> = {};
+    
+    if (formData.password !== formData.confirmPassword) {
+      newErrors.confirmPassword = 'パスワードが一致しません';
+    }
+    
+    if (formData.password.length < 8) {
+      newErrors.password = 'パスワードは8文字以上で入力してください';
+    }
+    
+    if (!formData.inviteCode || formData.inviteCode.trim() === '') {
+      newErrors.inviteCode = '招待コードを入力してください';
+    }
+    
+    if (!agreedToTerms) {
+      newErrors.terms = '利用規約に同意してください';
+    }
+
+    if (Object.keys(newErrors).length > 0) {
+      setErrors(newErrors);
+      return;
+    }
+
+    setIsLoading(true);
+    
+    try {
+      // サーバーに登録リクエストを送信
+      const response = await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/auth/signup`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${publicAnonKey}`,
+        },
+        body: JSON.stringify({
+          name: formData.name,
+          email: formData.email,
+          password: formData.password,
+          inviteCode: formData.inviteCode.trim().toUpperCase(),
+        }),
+      });
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        setErrors({ submit: result.error || '登録に失敗しました' });
+        setIsLoading(false);
+        return;
+      }
+
+      // 登録成功
+      alert('新規登録が完了しました！ログイン画面に戻ります。');
+      onSwitchToLogin();
+      
+    } catch (error) {
+      console.error('Registration error:', error);
+      setErrors({ submit: '登録処理中にエラーが発生しました' });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleChange = (field: string, value: string) => {
+    setFormData({ ...formData, [field]: value });
+    // エラーをクリア
+    if (errors[field]) {
+      setErrors({ ...errors, [field]: '' });
+    }
+  };
+
+  const toggleOrganization = (org: string) => {
+    const newOrganizations = formData.organizations.includes(org)
+      ? formData.organizations.filter(o => o !== org)
+      : [...formData.organizations, org];
+    
+    setFormData({ ...formData, organizations: newOrganizations });
+    
+    // エラーをクリア
+    if (errors.organizations) {
+      setErrors({ ...errors, organizations: '' });
+    }
+  };
+
+  return (
+    <div>
+      {/* タイトル */}
+      <div className="text-center mb-6">
+        <h2 className="text-gray-900 mb-2">新規登録</h2>
+        <p className="text-gray-600">
+          アカウントを作成してチームと繋がりましょう
+        </p>
+      </div>
+
+      {/* 登録カード */}
+      <div className="bg-white rounded-2xl shadow-xl p-8">
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {/* 名前入力 */}
+          <div>
+            <label htmlFor="name" className="block text-gray-700 mb-2">
+              名前
+            </label>
+            <div className="relative">
+              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                <User className="h-5 w-5 text-gray-400" />
+              </div>
+              <input
+                id="name"
+                type="text"
+                value={formData.name}
+                onChange={(e) => handleChange('name', e.target.value)}
+                className="block w-full pl-10 pr-3 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all"
+                placeholder="山田太郎"
+                required
+              />
+            </div>
+          </div>
+
+          {/* メールアドレス入力 */}
+          <div>
+            <label htmlFor="email" className="block text-gray-700 mb-2">
+              メールアドレス
+            </label>
+            <div className="relative">
+              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                <Mail className="h-5 w-5 text-gray-400" />
+              </div>
+              <input
+                id="email"
+                type="email"
+                value={formData.email}
+                onChange={(e) => handleChange('email', e.target.value)}
+                className="block w-full pl-10 pr-3 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all"
+                placeholder="student@example.com"
+                required
+              />
+            </div>
+          </div>
+
+          {/* 招待コード入力 */}
+          <div>
+            <label htmlFor="inviteCode" className="block text-gray-700 mb-2">
+              招待コード
+            </label>
+            <div className="relative">
+              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                <Key className="h-5 w-5 text-gray-400" />
+              </div>
+              <input
+                id="inviteCode"
+                type="text"
+                value={formData.inviteCode}
+                onChange={(e) => handleChange('inviteCode', e.target.value.toUpperCase())}
+                className={`block w-full pl-10 pr-3 py-3 border rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all ${
+                  errors.inviteCode ? 'border-red-500' : 'border-gray-300'
+                }`}
+                placeholder="XXXXXXXX"
+                maxLength={8}
+                required
+              />
+            </div>
+            {errors.inviteCode && (
+              <p className="mt-1 text-red-500">{errors.inviteCode}</p>
+            )}
+            <p className="mt-1 text-sm text-gray-500">
+              管理者から提供された8桁の招待コードを入力してください
+            </p>
+          </div>
+
+          {/* パスワード入力 */}
+          <div>
+            <label htmlFor="password" className="block text-gray-700 mb-2">
+              パスワード
+            </label>
+            <div className="relative">
+              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                <Lock className="h-5 w-5 text-gray-400" />
+              </div>
+              <input
+                id="password"
+                type="password"
+                value={formData.password}
+                onChange={(e) => handleChange('password', e.target.value)}
+                className={`block w-full pl-10 pr-3 py-3 border rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all ${
+                  errors.password ? 'border-red-500' : 'border-gray-300'
+                }`}
+                placeholder="8文字以上"
+                required
+              />
+            </div>
+            {errors.password && (
+              <p className="mt-1 text-red-500">{errors.password}</p>
+            )}
+          </div>
+
+          {/* パスワード確認入力 */}
+          <div>
+            <label htmlFor="confirmPassword" className="block text-gray-700 mb-2">
+              パスワード（確認）
+            </label>
+            <div className="relative">
+              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                <Lock className="h-5 w-5 text-gray-400" />
+              </div>
+              <input
+                id="confirmPassword"
+                type="password"
+                value={formData.confirmPassword}
+                onChange={(e) => handleChange('confirmPassword', e.target.value)}
+                className={`block w-full pl-10 pr-3 py-3 border rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all ${
+                  errors.confirmPassword ? 'border-red-500' : 'border-gray-300'
+                }`}
+                placeholder="パスワードを再入力"
+                required
+              />
+            </div>
+            {errors.confirmPassword && (
+              <p className="mt-1 text-red-500">{errors.confirmPassword}</p>
+            )}
+          </div>
+
+          {/* エラーメッセージ */}
+          {errors.submit && (
+            <div className="bg-red-50 border border-red-200 rounded-lg p-4">
+              <p className="text-red-800">{errors.submit}</p>
+            </div>
+          )}
+
+          {/* 利用規約への同意 */}
+          <div className="flex items-start">
+            <div className="flex items-center h-6 mt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setAgreedToTerms(!agreedToTerms);
+                  if (errors.terms) {
+                    setErrors({ ...errors, terms: '' });
+                  }
+                }}
+                className={`w-5 h-5 rounded border-2 flex items-center justify-center transition-all ${
+                  agreedToTerms
+                    ? 'bg-indigo-600 border-indigo-600'
+                    : 'border-gray-300 bg-white'
+                }`}
+              >
+                {agreedToTerms && <Check className="w-3 h-3 text-white" />}
+              </button>
+            </div>
+            <div className="ml-3">
+              <label className="text-gray-700">
+                <a href="#" className="text-indigo-600 hover:text-indigo-700">
+                  利用規約
+                </a>
+                と
+                <a href="#" className="text-indigo-600 hover:text-indigo-700">
+                  プライバシーポリシー
+                </a>
+                に同意します
+              </label>
+              {errors.terms && (
+                <p className="mt-1 text-red-500">{errors.terms}</p>
+              )}
+            </div>
+          </div>
+
+          {/* 登録ボタン */}
+          <button
+            type="submit"
+            disabled={isLoading}
+            className="w-full bg-gradient-to-r from-blue-500 to-indigo-600 text-white py-3 rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg disabled:opacity-50 disabled:cursor-not-allowed mt-6"
+          >
+            {isLoading ? '登録中...' : 'アカウントを作成'}
+          </button>
+        </form>
+
+        {/* ログインリンク */}
+        <div className="mt-6 text-center">
+          <p className="text-gray-600">
+            すでにアカウントをお持ちの方は{' '}
+            <button
+              onClick={onSwitchToLogin}
+              className="text-indigo-600 hover:text-indigo-700 transition-colors"
+            >
+              ログイン
+            </button>
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}

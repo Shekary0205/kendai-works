@@ -1,0 +1,831 @@
+import React, { useState, useEffect } from 'react';
+import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone } from 'lucide-react';
+import {
+  isPushNotificationSupported,
+  getNotificationPermission,
+  registerServiceWorker,
+  requestNotificationPermission,
+  subscribeToPushNotifications,
+  unsubscribeFromPushNotifications,
+  isPushNotificationEnabled
+} from '../utils/pushNotification';
+import { projectId, publicAnonKey } from '../utils/supabase/info';
+import { createClient } from '../utils/supabase/client';
+
+interface Organization {
+  id: string;
+  name: string;
+  role?: 'admin' | 'member';
+}
+
+interface SettingsProps {
+  organizationName: string;
+  organizationId: string;
+  currentUser: string;
+  currentUserId: string;
+  currentUserRole: 'admin' | 'member';
+  onBack: () => void;
+  onOrganizationJoined?: (org: Organization) => void;
+  onProfileUpdated?: (name: string, profileImageUrl?: string) => void;
+}
+
+export function Settings({
+  organizationName,
+  organizationId,
+  currentUser,
+  currentUserId,
+  currentUserRole,
+  onBack,
+  onOrganizationJoined,
+  onProfileUpdated
+}: SettingsProps) {
+  const [userName, setUserName] = useState(currentUser);
+  const [profileImage, setProfileImage] = useState<string>('');
+  const [profileImageFile, setProfileImageFile] = useState<File | null>(null);
+  const [busynessLevel, setBusynessLevel] = useState(3);
+  const [notifications, setNotifications] = useState({
+    eventReminders: true,
+    todoAssignments: true,
+    chatMessages: true,
+    emailNotifications: false,
+  });
+  const [inviteCodes, setInviteCodes] = useState<any[]>([]);
+  const [isGeneratingCode, setIsGeneratingCode] = useState(false);
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const [joinInviteCode, setJoinInviteCode] = useState('');
+  const [isJoining, setIsJoining] = useState(false);
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [isSavingBusyness, setIsSavingBusyness] = useState(false);
+  const [isResettingPassword, setIsResettingPassword] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [pushNotificationEnabled, setPushNotificationEnabled] = useState(false);
+  const [pushNotificationSupported, setPushNotificationSupported] = useState(false);
+  const [isTogglingPush, setIsTogglingPush] = useState(false);
+
+  const isAdmin = currentUserRole === 'admin';
+  const supabase = createClient();
+
+  // プロフィール情報を取得
+  useEffect(() => {
+    const fetchProfile = async () => {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session) return;
+
+        const response = await fetch(
+          `https://${projectId}.supabase.co/functions/v1/make-server-04680042/users/profile`,
+          {
+            headers: {
+              'Authorization': `Bearer ${session.access_token}`,
+            },
+          }
+        );
+
+        const result = await response.json();
+        if (response.ok && result.success) {
+          setUserName(result.name || currentUser);
+          setProfileImage(result.profileImageUrl || '');
+          setBusynessLevel(result.busynessLevel || 3);
+        }
+      } catch (error) {
+        console.error('Failed to fetch profile:', error);
+      } finally {
+        setIsLoading(false);
+      }
+    };
+
+    fetchProfile();
+  }, [currentUser]);
+
+  // プッシュ通知の状態を初期化
+  useEffect(() => {
+    const initPushNotification = async () => {
+      // ブラウザがプッシュ通知をサポートしているか確認
+      const supported = isPushNotificationSupported();
+      setPushNotificationSupported(supported);
+
+      if (supported) {
+        // Service Workerを登録
+        await registerServiceWorker();
+        // 現在の購読状態を確認
+        const enabled = await isPushNotificationEnabled();
+        setPushNotificationEnabled(enabled);
+      }
+    };
+
+    initPushNotification();
+  }, []);
+
+  // プッシュ通知の有効/無効を切り替え
+  const handleTogglePushNotification = async () => {
+    setIsTogglingPush(true);
+    try {
+      if (pushNotificationEnabled) {
+        // 無効化
+        const success = await unsubscribeFromPushNotifications(currentUserId, organizationId);
+        if (success) {
+          setPushNotificationEnabled(false);
+          alert('プッシュ通知を無効にしました');
+        }
+      } else {
+        // 有効化
+        const permission = await requestNotificationPermission();
+
+        if (permission === 'denied') {
+          alert('通知がブロックされています。ブラウザの設定から通知を許可してください。');
+          return;
+        }
+
+        if (permission === 'granted') {
+          const subscription = await subscribeToPushNotifications(currentUserId, organizationId);
+          if (subscription) {
+            setPushNotificationEnabled(true);
+            alert('プッシュ通知を有効にしました');
+          } else {
+            alert('プッシュ通知の設定に失敗しました');
+          }
+        }
+      }
+    } catch (error) {
+      console.error('Push notification toggle error:', error);
+      alert('プッシュ通知の設定に失敗しました');
+    } finally {
+      setIsTogglingPush(false);
+    }
+  };
+
+  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      setProfileImageFile(file);
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        setProfileImage(reader.result as string);
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
+  const handleSaveProfile = async () => {
+    if (!userName.trim()) {
+      alert('名前を入力してください');
+      return;
+    }
+
+    setIsSavingProfile(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) {
+        alert('ログインセッションが切れています。再度ログインしてください。');
+        return;
+      }
+
+      const formData = new FormData();
+      formData.append('name', userName.trim());
+      if (profileImageFile) {
+        formData.append('profileImage', profileImageFile);
+      }
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/users/profile`,
+        {
+          method: 'PUT',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+          body: formData,
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        alert('プロフィールを保存しました');
+        setProfileImageFile(null);
+        if (onProfileUpdated) {
+          onProfileUpdated(result.name, result.profileImageUrl);
+        }
+      } else {
+        alert(result.error || 'プロフィールの保存に失敗しました');
+      }
+    } catch (error) {
+      console.error('Profile save error:', error);
+      alert('プロフィールの保存に失敗しました');
+    } finally {
+      setIsSavingProfile(false);
+    }
+  };
+
+  const handleSaveBusyness = async (level: number) => {
+    setBusynessLevel(level);
+    setIsSavingBusyness(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/users/busyness`,
+        {
+          method: 'PUT',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ level }),
+        }
+      );
+
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        console.error('Failed to save busyness:', result.error);
+      }
+    } catch (error) {
+      console.error('Busyness save error:', error);
+    } finally {
+      setIsSavingBusyness(false);
+    }
+  };
+
+  const handlePasswordReset = async () => {
+    setIsResettingPassword(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) {
+        alert('ログインセッションが切れています。再度ログインしてください。');
+        return;
+      }
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/auth/password-reset`,
+        {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        alert(result.message);
+      } else {
+        alert(result.error || 'パスワードリセットに失敗しました');
+      }
+    } catch (error) {
+      console.error('Password reset error:', error);
+      alert('パスワードリセットに失敗しました');
+    } finally {
+      setIsResettingPassword(false);
+    }
+  };
+
+  const handleGenerateInviteCode = async () => {
+    setIsGeneratingCode(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+
+      if (!session) {
+        alert('ログインセッションが切れています。再度ログインしてください。');
+        return;
+      }
+
+      const response = await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/invite-codes/generate`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          organizationId: organizationId,
+          organizationName: organizationName,
+        }),
+      });
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        alert(`エラー: ${result.error}`);
+        return;
+      }
+
+      // 招待コードを一覧に追加
+      setInviteCodes([
+        {
+          code: result.inviteCode,
+          expiresAt: result.expiresAt,
+          createdAt: new Date().toISOString(),
+          used: false,
+        },
+        ...inviteCodes
+      ]);
+
+      alert(`招待コードを生成しました: ${result.inviteCode}`);
+    } catch (error) {
+      console.error('Invite code generation error:', error);
+      alert('招待コードの生成に失敗しました');
+    } finally {
+      setIsGeneratingCode(false);
+    }
+  };
+
+  const handleCopyCode = (code: string) => {
+    navigator.clipboard.writeText(code);
+    setCopiedCode(code);
+    setTimeout(() => setCopiedCode(null), 2000);
+  };
+
+  const handleJoinOrganization = async () => {
+    if (!joinInviteCode.trim()) {
+      alert('招待コードを入力してください');
+      return;
+    }
+
+    setIsJoining(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+
+      if (!session) {
+        alert('ログインセッションが切れています。再度ログインしてください。');
+        return;
+      }
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/join`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+          body: JSON.stringify({ inviteCode: joinInviteCode.trim().toUpperCase() }),
+        }
+      );
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        alert(`エラー: ${result.error}`);
+        return;
+      }
+
+      alert(result.message);
+      setJoinInviteCode('');
+
+      // 親コンポーネントに通知
+      if (onOrganizationJoined && result.organization) {
+        onOrganizationJoined({
+          id: result.organization.id,
+          name: result.organization.name,
+          role: 'member',
+        });
+      }
+    } catch (error) {
+      console.error('Join organization error:', error);
+      alert('団体への参加に失敗しました');
+    } finally {
+      setIsJoining(false);
+    }
+  };
+
+  const formatDate = (dateString: string) => {
+    const date = new Date(dateString);
+    return date.toLocaleDateString('ja-JP', {
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric'
+    });
+  };
+
+  const getBusynessLabel = (level: number) => {
+    const labels = ['とても余裕', '余裕', '普通', '忙しい', 'とても忙しい'];
+    return labels[level - 1];
+  };
+
+  const getBusynessColor = (level: number) => {
+    const colors = [
+      'from-green-400 to-green-600',
+      'from-blue-400 to-blue-600',
+      'from-yellow-400 to-yellow-600',
+      'from-orange-400 to-orange-600',
+      'from-red-400 to-red-600',
+    ];
+    return colors[level - 1];
+  };
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center py-12">
+        <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* ヘッダー */}
+      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+        <button
+          onClick={onBack}
+          className="flex items-center gap-2 text-gray-600 hover:text-gray-900 mb-4 transition-colors"
+        >
+          <ArrowLeft className="w-5 h-5" />
+          ダッシュボードに戻る
+        </button>
+        <div>
+          <h2 className="text-gray-900">設定</h2>
+          <p className="text-gray-600 mt-1 text-sm sm:text-base">
+            アカウント情報と通知設定を管理
+          </p>
+        </div>
+      </div>
+
+      {/* プロフィール設定 */}
+      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+        <div className="flex items-center gap-3 mb-6">
+          <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
+            <User className="w-5 h-5 text-white" />
+          </div>
+          <div>
+            <h3 className="text-gray-900">プロフィール設定</h3>
+            <p className="text-gray-600 text-sm mt-1">全ての団体で共通の設定です</p>
+          </div>
+        </div>
+
+        <div className="space-y-6">
+          {/* プロフィール画像 */}
+          <div>
+            <label className="block text-gray-700 mb-3">プロフィール画像</label>
+            <div className="flex items-center gap-4">
+              <div className="relative">
+                <div className="w-20 h-20 rounded-full bg-gradient-to-r from-blue-500 to-indigo-600 flex items-center justify-center overflow-hidden">
+                  {profileImage ? (
+                    <img src={profileImage} alt="Profile" className="w-full h-full object-cover" />
+                  ) : (
+                    <User className="w-10 h-10 text-white" />
+                  )}
+                </div>
+                <label className="absolute bottom-0 right-0 w-7 h-7 bg-white rounded-full shadow-lg flex items-center justify-center cursor-pointer hover:bg-gray-50 transition-colors border-2 border-gray-200">
+                  <Camera className="w-4 h-4 text-gray-600" />
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleImageUpload}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+              <div className="text-sm text-gray-600">
+                <p>クリックして画像を変更</p>
+                <p className="text-xs text-gray-500 mt-1">推奨: 正方形の画像</p>
+              </div>
+            </div>
+          </div>
+
+          {/* 名前 */}
+          <div>
+            <label className="block text-gray-700 mb-2">表示名</label>
+            <input
+              type="text"
+              value={userName}
+              onChange={(e) => setUserName(e.target.value)}
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              placeholder="名前を入力"
+            />
+          </div>
+
+          {/* 所属団体 */}
+          <div>
+            <label className="block text-gray-700 mb-2">現在の団体</label>
+            <div className="px-4 py-2 bg-gray-100 rounded-lg text-gray-700">
+              {organizationName}
+            </div>
+          </div>
+
+          <button
+            onClick={handleSaveProfile}
+            disabled={isSavingProfile}
+            className="w-full sm:w-auto px-6 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg disabled:opacity-50 flex items-center justify-center gap-2"
+          >
+            {isSavingProfile ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                保存中...
+              </>
+            ) : (
+              'プロフィールを保存'
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* 忙しさメーター */}
+      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+        <div className="flex items-center gap-3 mb-6">
+          <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
+            <Activity className="w-5 h-5 text-white" />
+          </div>
+          <div className="flex items-center gap-2">
+            <h3 className="text-gray-900">忙しさメーター</h3>
+            {isSavingBusyness && (
+              <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+            )}
+          </div>
+        </div>
+
+        <div className="space-y-4">
+          <p className="text-gray-600 text-sm sm:text-base">
+            現在の大学生活の忙しさを設定してください。メンバーがあなたの状況を理解するのに役立ちます。
+          </p>
+
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-gray-700">現在のレベル:</span>
+              <span className={`px-4 py-2 bg-gradient-to-r ${getBusynessColor(busynessLevel)} text-white rounded-lg shadow-md`}>
+                {getBusynessLabel(busynessLevel)}
+              </span>
+            </div>
+
+            <input
+              type="range"
+              min="1"
+              max="5"
+              value={busynessLevel}
+              onChange={(e) => handleSaveBusyness(Number(e.target.value))}
+              className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer slider"
+              style={{
+                background: `linear-gradient(to right,
+                  #10b981 0%,
+                  #3b82f6 25%,
+                  #eab308 50%,
+                  #f97316 75%,
+                  #ef4444 100%)`
+              }}
+            />
+
+            <div className="flex justify-between text-xs text-gray-500">
+              <span>余裕</span>
+              <span>普通</span>
+              <span>忙しい</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* プッシュ通知設定 */}
+      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+        <div className="flex items-center gap-3 mb-6">
+          <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
+            <Smartphone className="w-5 h-5 text-white" />
+          </div>
+          <div>
+            <h3 className="text-gray-900">プッシュ通知</h3>
+            <p className="text-gray-500 text-sm">アプリを開いていなくても通知を受け取れます</p>
+          </div>
+        </div>
+
+        {!pushNotificationSupported ? (
+          <div className="p-4 bg-yellow-50 border border-yellow-200 rounded-lg">
+            <p className="text-yellow-800 text-sm">
+              お使いのブラウザはプッシュ通知に対応していません。
+              Chrome、Firefox、Edgeなどの最新ブラウザをご利用ください。
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between p-4 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors">
+              <div className="flex-1">
+                <p className="text-gray-900">プッシュ通知を有効にする</p>
+                <p className="text-gray-600 text-sm mt-1">
+                  チャットメッセージ、タスク割り当て、タスクコメントの通知を受け取ります
+                </p>
+              </div>
+              <button
+                onClick={handleTogglePushNotification}
+                disabled={isTogglingPush}
+                className={`relative w-12 h-6 rounded-full transition-colors ${
+                  pushNotificationEnabled ? 'bg-blue-500' : 'bg-gray-300'
+                } ${isTogglingPush ? 'opacity-50' : ''}`}
+              >
+                {isTogglingPush ? (
+                  <div className="absolute inset-0 flex items-center justify-center">
+                    <Loader2 className="w-4 h-4 animate-spin text-white" />
+                  </div>
+                ) : (
+                  <div
+                    className={`absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full transition-transform ${
+                      pushNotificationEnabled ? 'transform translate-x-6' : ''
+                    }`}
+                  />
+                )}
+              </button>
+            </div>
+
+            {getNotificationPermission() === 'denied' && (
+              <div className="p-4 bg-red-50 border border-red-200 rounded-lg">
+                <p className="text-red-800 text-sm">
+                  通知がブロックされています。ブラウザの設定から通知を許可してください。
+                </p>
+              </div>
+            )}
+
+            {pushNotificationEnabled && (
+              <div className="p-4 bg-green-50 border border-green-200 rounded-lg">
+                <p className="text-green-800 text-sm">
+                  プッシュ通知が有効です。以下の通知を受け取ります:
+                </p>
+                <ul className="mt-2 text-green-700 text-sm list-disc list-inside">
+                  <li>チャットメッセージ</li>
+                  <li>タスクの割り当て</li>
+                  <li>タスクへのコメント</li>
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* 通知設定 */}
+      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+        <div className="flex items-center gap-3 mb-6">
+          <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
+            <Bell className="w-5 h-5 text-white" />
+          </div>
+          <h3 className="text-gray-900">アプリ内通知設定</h3>
+        </div>
+
+        <div className="space-y-4">
+          <ToggleOption
+            label="イベントリマインダー"
+            description="予定されたイベントの通知を受け取る"
+            checked={notifications.eventReminders}
+            onChange={(checked) => setNotifications({ ...notifications, eventReminders: checked })}
+          />
+          <ToggleOption
+            label="Todoタスク割り当て"
+            description="新しいタスクが割り当てられたときに通知"
+            checked={notifications.todoAssignments}
+            onChange={(checked) => setNotifications({ ...notifications, todoAssignments: checked })}
+          />
+          <ToggleOption
+            label="チャットメッセージ"
+            description="新しいメッセージを受信したときに通知"
+            checked={notifications.chatMessages}
+            onChange={(checked) => setNotifications({ ...notifications, chatMessages: checked })}
+          />
+          <ToggleOption
+            label="メール通知"
+            description="重要な更新をメールで受け取る"
+            checked={notifications.emailNotifications}
+            onChange={(checked) => setNotifications({ ...notifications, emailNotifications: checked })}
+          />
+        </div>
+      </div>
+
+      {/* セキュリティ */}
+      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+        <div className="flex items-center gap-3 mb-6">
+          <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
+            <Lock className="w-5 h-5 text-white" />
+          </div>
+          <h3 className="text-gray-900">セキュリティ</h3>
+        </div>
+
+        <div className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-gray-50 rounded-lg">
+            <div>
+              <p className="text-gray-900">パスワード</p>
+              <p className="text-gray-600 text-sm mt-1">
+                パスワードを変更してアカウントのセキュリティを強化
+              </p>
+            </div>
+            <button
+              onClick={handlePasswordReset}
+              disabled={isResettingPassword}
+              className="px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 whitespace-nowrap flex items-center gap-2"
+            >
+              {isResettingPassword ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  送信中...
+                </>
+              ) : (
+                'パスワードリセット'
+              )}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* 他の団体に参加 */}
+      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+        <div className="flex items-center gap-3 mb-6">
+          <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
+            <UserPlus className="w-5 h-5 text-white" />
+          </div>
+          <h3 className="text-gray-900">他の団体に参加</h3>
+        </div>
+
+        <div className="space-y-4">
+          <p className="text-gray-600 text-sm">
+            招待コードを入力して、新しい団体に参加できます
+          </p>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              value={joinInviteCode}
+              onChange={(e) => setJoinInviteCode(e.target.value.toUpperCase())}
+              placeholder="招待コードを入力"
+              maxLength={8}
+              className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent uppercase"
+            />
+            <button
+              onClick={handleJoinOrganization}
+              disabled={isJoining || !joinInviteCode.trim()}
+              className="px-6 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+            >
+              {isJoining ? '参加中...' : '参加'}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* 管理者設定 */}
+      {isAdmin && (
+        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+          <div className="flex items-center gap-3 mb-6">
+            <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
+              <Key className="w-5 h-5 text-white" />
+            </div>
+            <h3 className="text-gray-900">管理者設定</h3>
+          </div>
+
+          <div className="space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-gray-50 rounded-lg">
+              <div>
+                <p className="text-gray-900">招待コード生成</p>
+                <p className="text-gray-600 text-sm mt-1">
+                  新しいメンバーを招待するためのコードを生成
+                </p>
+              </div>
+              <button
+                onClick={handleGenerateInviteCode}
+                className="px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg"
+                disabled={isGeneratingCode}
+              >
+                {isGeneratingCode ? '生成中...' : '招待コード生成'}
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              {inviteCodes.map((code) => (
+                <div key={code.code} className="flex items-center justify-between p-4 bg-gray-50 rounded-lg">
+                  <div>
+                    <p className="text-gray-900">コード: {code.code}</p>
+                    <p className="text-gray-600 text-sm mt-1">
+                      有効期限: {formatDate(code.expiresAt)}
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => handleCopyCode(code.code)}
+                    className="px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg"
+                  >
+                    {copiedCode === code.code ? 'コピーしました' : 'コピー'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface ToggleOptionProps {
+  label: string;
+  description: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}
+
+function ToggleOption({ label, description, checked, onChange }: ToggleOptionProps) {
+  return (
+    <div className="flex items-center justify-between p-4 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors">
+      <div className="flex-1">
+        <p className="text-gray-900">{label}</p>
+        <p className="text-gray-600 text-sm mt-1">{description}</p>
+      </div>
+      <button
+        onClick={() => onChange(!checked)}
+        className={`relative w-12 h-6 rounded-full transition-colors ${
+          checked ? 'bg-blue-500' : 'bg-gray-300'
+        }`}
+      >
+        <div
+          className={`absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full transition-transform ${
+            checked ? 'transform translate-x-6' : ''
+          }`}
+        />
+      </button>
+    </div>
+  );
+}
