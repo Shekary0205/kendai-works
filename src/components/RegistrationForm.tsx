@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Mail, Lock, User, Users, Check, Key } from 'lucide-react';
+import { Mail, Lock, User, Users, Check, Key, Bell } from 'lucide-react';
 import { projectId, publicAnonKey } from '../utils/supabase/info';
+import { isPushNotificationSupported, registerServiceWorker, requestNotificationPermission } from '../utils/pushNotification';
 
 interface RegistrationFormProps {
   onSwitchToLogin: () => void;
@@ -24,8 +25,10 @@ export function RegistrationForm({ onSwitchToLogin }: RegistrationFormProps) {
     organizations: [] as string[],
   });
   const [agreedToTerms, setAgreedToTerms] = useState(false);
+  const [enablePushNotification, setEnablePushNotification] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [pushSupported] = useState(() => isPushNotificationSupported());
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -81,8 +84,26 @@ export function RegistrationForm({ onSwitchToLogin }: RegistrationFormProps) {
         return;
       }
 
-      // 登録成功
-      alert('新規登録が完了しました！ログイン画面に戻ります。');
+      // プッシュ通知を有効にする場合
+      if (enablePushNotification && pushSupported) {
+        try {
+          // Service Workerを登録
+          await registerServiceWorker();
+          // 通知の許可をリクエスト
+          const permission = await requestNotificationPermission();
+          if (permission === 'granted') {
+            alert('新規登録が完了しました！プッシュ通知も有効になりました。ログイン後に通知設定が完了します。');
+          } else {
+            alert('新規登録が完了しました！プッシュ通知の許可が得られませんでした。後から設定画面で有効にできます。');
+          }
+        } catch (error) {
+          console.error('Push notification setup error:', error);
+          alert('新規登録が完了しました！プッシュ通知の設定に失敗しましたが、後から設定画面で有効にできます。');
+        }
+      } else {
+        // 登録成功
+        alert('新規登録が完了しました！ログイン画面に戻ります。');
+      }
       onSwitchToLogin();
       
     } catch (error) {
@@ -255,6 +276,38 @@ export function RegistrationForm({ onSwitchToLogin }: RegistrationFormProps) {
           {errors.submit && (
             <div className="bg-red-50 border border-red-200 rounded-lg p-4">
               <p className="text-red-800">{errors.submit}</p>
+            </div>
+          )}
+
+          {/* プッシュ通知の設定 */}
+          {pushSupported && (
+            <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+              <div className="flex items-start">
+                <div className="flex items-center h-6 mt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setEnablePushNotification(!enablePushNotification)}
+                    className={`w-5 h-5 rounded border-2 flex items-center justify-center transition-all ${
+                      enablePushNotification
+                        ? 'bg-blue-600 border-blue-600'
+                        : 'border-gray-300 bg-white'
+                    }`}
+                  >
+                    {enablePushNotification && <Check className="w-3 h-3 text-white" />}
+                  </button>
+                </div>
+                <div className="ml-3 flex-1">
+                  <div className="flex items-center gap-2">
+                    <Bell className="w-4 h-4 text-blue-600" />
+                    <label className="text-gray-900 font-medium">
+                      プッシュ通知をオンにする
+                    </label>
+                  </div>
+                  <p className="text-sm text-gray-600 mt-1">
+                    メッセージやイベントの通知をリアルタイムで受け取れます。後から設定画面で変更できます。
+                  </p>
+                </div>
+              </div>
             </div>
           )}
 
