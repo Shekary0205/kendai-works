@@ -673,27 +673,20 @@ export function ManualManagement({
               <X className="w-6 h-6" />
             </button>
           </div>
-          {/* PDF表示エリア - スクロール可能な全画面表示 */}
-          <div className="flex-1 overflow-auto bg-gray-800">
-            <div
+          {/* PDF表示エリア - Google Docs Viewerで全ページ表示 */}
+          <div className="flex-1 bg-gray-800 flex flex-col">
+            <iframe
+              src={`https://docs.google.com/viewer?url=${encodeURIComponent(pdfViewerUrl)}&embedded=true`}
+              className="flex-1 w-full border-0"
+              title={pdfViewerTitle}
               style={{
-                width: '100%',
-                height: '100%',
                 transform: `scale(${pdfZoom / 100})`,
                 transformOrigin: 'top center',
+                width: `${10000 / pdfZoom}%`,
+                height: `${10000 / pdfZoom}%`,
+                marginLeft: `${(100 - 10000 / pdfZoom) / 2}%`,
               }}
-            >
-              <iframe
-                src={pdfViewerUrl}
-                className="w-full h-full border-0"
-                style={{
-                  width: `${10000 / pdfZoom}%`,
-                  height: `${10000 / pdfZoom}%`,
-                  marginLeft: `${(100 - 10000 / pdfZoom) / 2}%`,
-                }}
-                title={pdfViewerTitle}
-              />
-            </div>
+            />
           </div>
           {/* ズームコントロール */}
           <div className="flex items-center justify-center gap-4 px-4 py-2 bg-gray-800 border-t border-gray-700">
