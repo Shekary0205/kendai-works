@@ -60,6 +60,8 @@ export function ManualManagement({
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Manual | null>(null);
   const [downloading, setDownloading] = useState<string | null>(null);
+  const [pdfViewerUrl, setPdfViewerUrl] = useState<string | null>(null);
+  const [pdfViewerTitle, setPdfViewerTitle] = useState<string>('');
   const supabaseRef = useRef<ReturnType<typeof createClient> | null>(null);
 
   // supabaseクライアントを遅延初期化
@@ -310,7 +312,13 @@ export function ManualManagement({
     }
   };
 
-  // PDFを表示（スマホ用）- 現在のタブでPDFページに移動
+  // PDFビューワーを閉じる
+  const closePdfViewer = () => {
+    setPdfViewerUrl(null);
+    setPdfViewerTitle('');
+  };
+
+  // PDFを表示（スマホ用）- アプリ内モーダルでPDFを表示（ページ遷移しない）
   const handleViewPdf = async (manual: Manual, e?: React.MouseEvent) => {
     if (e) {
       e.stopPropagation();
@@ -334,15 +342,16 @@ export function ManualManagement({
 
       const result = await response.json();
       if (response.ok && result.success) {
-        // 現在のタブでPDFを開く（ブラウザの戻るボタンで戻れる）
-        window.location.href = result.downloadUrl;
+        // アプリ内モーダルでPDFを表示（ページ遷移しないためホワイトアウトを防ぐ）
+        setPdfViewerTitle(manual.title);
+        setPdfViewerUrl(result.downloadUrl);
       } else {
         alert(result.error || 'ファイルを開けませんでした');
-        setDownloading(null);
       }
     } catch (error) {
       console.error('Failed to view PDF:', error);
       alert('ファイルを開けませんでした');
+    } finally {
       setDownloading(null);
     }
   };
@@ -632,6 +641,40 @@ export function ManualManagement({
           setDeleteTarget(null);
         }}
       />
+
+      {/* PDFビューワーモーダル（スマホ用 - ページ遷移せずアプリ内で表示） */}
+      {pdfViewerUrl && (
+        <div className="fixed inset-0 z-50 flex flex-col bg-black">
+          {/* ヘッダー */}
+          <div className="flex items-center justify-between px-4 py-3 bg-gray-900 text-white">
+            <h3 className="font-medium truncate flex-1 mr-4">{pdfViewerTitle}</h3>
+            <button
+              onClick={closePdfViewer}
+              className="p-2 hover:bg-gray-700 rounded-lg transition-colors flex-shrink-0"
+              aria-label="閉じる"
+            >
+              <X className="w-6 h-6" />
+            </button>
+          </div>
+          {/* PDF表示エリア */}
+          <div className="flex-1 overflow-hidden">
+            <iframe
+              src={pdfViewerUrl}
+              className="w-full h-full border-0"
+              title={pdfViewerTitle}
+            />
+          </div>
+          {/* フッター（戻るボタン） */}
+          <div className="px-4 py-3 bg-gray-900">
+            <button
+              onClick={closePdfViewer}
+              className="w-full py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors font-medium"
+            >
+              一覧に戻る
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
