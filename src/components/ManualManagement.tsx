@@ -310,7 +310,7 @@ export function ManualManagement({
     }
   };
 
-  // PDFを表示（スマホ用）
+  // PDFを表示（スマホ用）- 現在のタブでPDFページに移動
   const handleViewPdf = async (manual: Manual, e?: React.MouseEvent) => {
     if (e) {
       e.stopPropagation();
@@ -334,20 +334,15 @@ export function ManualManagement({
 
       const result = await response.json();
       if (response.ok && result.success) {
-        // 新しいタブでPDFを開く（ブラウザ内蔵ビューワーで表示）
-        window.open(result.downloadUrl, '_blank');
-
-        // Chromeでホワイトアウトするため、少し待ってからページをリロード
-        setTimeout(() => {
-          window.location.reload();
-        }, 500);
+        // 現在のタブでPDFを開く（ブラウザの戻るボタンで戻れる）
+        window.location.href = result.downloadUrl;
       } else {
         alert(result.error || 'ファイルを開けませんでした');
+        setDownloading(null);
       }
     } catch (error) {
       console.error('Failed to view PDF:', error);
       alert('ファイルを開けませんでした');
-    } finally {
       setDownloading(null);
     }
   };
