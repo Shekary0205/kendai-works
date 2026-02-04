@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Plus, X, Search, FileText, Download, Trash2, Loader2, Users, Lock, Globe, Filter, Upload, Eye } from 'lucide-react';
+import { Plus, X, Search, FileText, Download, Trash2, Loader2, Users, Lock, Globe, Filter, Upload, Eye, ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -62,6 +62,7 @@ export function ManualManagement({
   const [downloading, setDownloading] = useState<string | null>(null);
   const [pdfViewerUrl, setPdfViewerUrl] = useState<string | null>(null);
   const [pdfViewerTitle, setPdfViewerTitle] = useState<string>('');
+  const [pdfZoom, setPdfZoom] = useState<number>(100);
   const supabaseRef = useRef<ReturnType<typeof createClient> | null>(null);
 
   // supabaseクライアントを遅延初期化
@@ -316,6 +317,22 @@ export function ManualManagement({
   const closePdfViewer = () => {
     setPdfViewerUrl(null);
     setPdfViewerTitle('');
+    setPdfZoom(100);
+  };
+
+  // ズームイン
+  const handleZoomIn = () => {
+    setPdfZoom(prev => Math.min(prev + 25, 200));
+  };
+
+  // ズームアウト
+  const handleZoomOut = () => {
+    setPdfZoom(prev => Math.max(prev - 25, 50));
+  };
+
+  // ズームリセット
+  const handleZoomReset = () => {
+    setPdfZoom(100);
   };
 
   // PDFを表示（スマホ用）- アプリ内モーダルでPDFを表示（ページ遷移しない）
@@ -657,12 +674,53 @@ export function ManualManagement({
             </button>
           </div>
           {/* PDF表示エリア */}
-          <div className="flex-1 overflow-hidden">
-            <iframe
-              src={pdfViewerUrl}
-              className="w-full h-full border-0"
-              title={pdfViewerTitle}
-            />
+          <div className="flex-1 overflow-auto bg-gray-800">
+            <div
+              style={{
+                transform: `scale(${pdfZoom / 100})`,
+                transformOrigin: 'top center',
+                width: `${10000 / pdfZoom}%`,
+                height: `${10000 / pdfZoom}%`,
+              }}
+            >
+              <iframe
+                src={pdfViewerUrl}
+                className="w-full h-full border-0"
+                title={pdfViewerTitle}
+              />
+            </div>
+          </div>
+          {/* ズームコントロール */}
+          <div className="flex items-center justify-center gap-4 px-4 py-2 bg-gray-800 border-t border-gray-700">
+            <button
+              onClick={handleZoomOut}
+              disabled={pdfZoom <= 50}
+              className="p-2 text-white hover:bg-gray-700 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              aria-label="ズームアウト"
+            >
+              <ZoomOut className="w-5 h-5" />
+            </button>
+            <button
+              onClick={handleZoomReset}
+              className="px-3 py-1 text-white hover:bg-gray-700 rounded-lg transition-colors text-sm font-medium min-w-[60px]"
+            >
+              {pdfZoom}%
+            </button>
+            <button
+              onClick={handleZoomIn}
+              disabled={pdfZoom >= 200}
+              className="p-2 text-white hover:bg-gray-700 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              aria-label="ズームイン"
+            >
+              <ZoomIn className="w-5 h-5" />
+            </button>
+            <button
+              onClick={handleZoomReset}
+              className="p-2 text-white hover:bg-gray-700 rounded-lg transition-colors ml-2"
+              aria-label="リセット"
+            >
+              <RotateCcw className="w-5 h-5" />
+            </button>
           </div>
           {/* フッター（戻るボタン） */}
           <div className="px-4 py-3 bg-gray-900">
