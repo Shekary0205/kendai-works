@@ -349,7 +349,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
   const monthNames = ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月'];
 
   return (
-    <div className="bg-white rounded-2xl shadow-lg p-3 sm:p-6">
+    <div className="h-full flex flex-col">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 sm:mb-6">
         <h2 className="text-gray-900 text-base sm:text-xl font-bold">{organizationName} 共有カレンダー</h2>
         <button
@@ -404,7 +404,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
           </div>
 
           {/* カレンダーグリッド */}
-          <div className="grid grid-cols-7 gap-1 sm:gap-2">
+          <div className="grid grid-cols-7 grid-rows-6 gap-1 sm:gap-2 flex-1">
             {calendarDays.map((date, index) => {
               const dayEvents = getEventsForDate(date);
               const isCurrentMonthDay = isCurrentMonth(date);
@@ -414,7 +414,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                 <div
                   key={index}
                   onClick={() => handleDateClick(date)}
-                  className={`min-h-16 sm:min-h-24 p-1 sm:p-2 border rounded-lg cursor-pointer transition-all ${
+                  className={`p-1 sm:p-2 border rounded-lg cursor-pointer transition-all ${
                     isCurrentMonthDay ? 'bg-white hover:bg-gray-50' : 'bg-gray-50 text-gray-400'
                   } ${isTodayDate ? 'ring-2 ring-blue-500' : 'border-gray-200'}`}
                 >
