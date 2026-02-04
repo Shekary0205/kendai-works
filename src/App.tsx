@@ -135,6 +135,14 @@ export default function App() {
         };
         setUserData(currentUserData);
 
+        // 初回ログインかどうかをチェック（ユーザーIDごとに管理）
+        const firstLoginKey = `firstLoginGuideShown_${session.user.id}`;
+        const hasSeenGuide = localStorage.getItem(firstLoginKey);
+        if (!hasSeenGuide) {
+          setShowFirstLoginGuide(true);
+          localStorage.setItem(firstLoginKey, 'true');
+        }
+
         // 保存された団体情報があり、現在も所属していればダッシュボードへ
         const savedOrg = localStorage.getItem('selectedOrganization');
         if (savedOrg) {
@@ -391,16 +399,22 @@ export default function App() {
   // ダッシュボード画面
   if (currentScreen === 'dashboard' && selectedOrganization) {
     return (
-      <Dashboard
-        organizationName={selectedOrganization.name}
-        organizationId={selectedOrganization.id}
-        userName={userData.name}
-        userId={userData.id}
-        onBackToOrganizationSelector={handleBackToOrganizationSelector}
-        onLogout={handleLogout}
-        onPasswordReset={handlePasswordReset}
-        onOrganizationJoined={handleOrganizationJoined}
-      />
+      <>
+        <Dashboard
+          organizationName={selectedOrganization.name}
+          organizationId={selectedOrganization.id}
+          userName={userData.name}
+          userId={userData.id}
+          onBackToOrganizationSelector={handleBackToOrganizationSelector}
+          onLogout={handleLogout}
+          onPasswordReset={handlePasswordReset}
+          onOrganizationJoined={handleOrganizationJoined}
+        />
+        {/* 初回ログインガイドモーダル */}
+        {showFirstLoginGuide && (
+          <FirstLoginGuideModal onClose={() => setShowFirstLoginGuide(false)} />
+        )}
+      </>
     );
   }
 
