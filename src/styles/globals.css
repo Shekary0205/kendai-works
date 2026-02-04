@@ -183,3 +183,28 @@
 html {
   font-size: var(--font-size);
 }
+
+/* iOS Safari PWA - 画面を上寄りに配置 */
+html, body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+#root {
+  height: 100%;
+  width: 100%;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  /* 下部に余白を追加して画面を上寄りに */
+  padding-bottom: 40px;
+  box-sizing: border-box;
+}
+
+/* PWAモード（スタンドアロン）の場合 */
+@media all and (display-mode: standalone) {
+  #root {
+    padding-bottom: 50px;
+  }
+}
