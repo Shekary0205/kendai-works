@@ -143,7 +143,7 @@ export function ProjectManagement({
   };
 
   // プロジェクト更新
-  const updateProject = async (projectId: string, projectData: {
+  const updateProject = async (targetProjectId: string, projectData: {
     title: string;
     description: string;
     status: string;
@@ -157,7 +157,7 @@ export function ProjectManagement({
       if (!session) return false;
 
       const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${projectId}`,
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${targetProjectId}`,
         {
           method: 'PUT',
           headers: {
