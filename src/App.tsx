@@ -9,6 +9,7 @@ import { Dashboard } from './components/Dashboard';
 import { Calendar, MessageCircle, Users, X, Smartphone, Bell, Check } from 'lucide-react';
 import logoImage from 'figma:asset/338bfdeb86299bc349401f922f97a4d9c57b8c84.png';
 import { projectId } from './utils/supabase/info';
+import { useIOSPWA } from './hooks/useIOSPWA';
 
 type ScreenType = 'login' | 'register' | 'passwordReset' | 'updatePassword' | 'organizationSelector' | 'dashboard';
 
@@ -44,6 +45,7 @@ export default function App() {
   const [isRecoveryMode, setIsRecoveryMode] = useState(false);
   const [showFirstLoginGuide, setShowFirstLoginGuide] = useState(false);
   const supabase = createClient();
+  const { isIOSPWA, viewportHeight } = useIOSPWA();
 
   // userDataの現在の値を参照するためのref（onAuthStateChange内で使用）
   const userDataRef = useRef<UserData | null>(null);
@@ -307,7 +309,10 @@ export default function App() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex items-center justify-center">
+      <div
+        className="bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex items-center justify-center"
+        style={{ minHeight: isIOSPWA ? `${viewportHeight}px` : '100vh' }}
+      >
         <div className="text-center">
           <div className="inline-block animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600"></div>
           <p className="mt-4 text-gray-600">読み込み中...</p>
@@ -319,7 +324,10 @@ export default function App() {
   // ログイン前の画面（パスワード更新画面は一時セッション中でも表示）
   if (!userData || currentScreen === 'updatePassword') {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex items-center justify-center p-4">
+      <div
+        className="bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex items-center justify-center p-4"
+        style={{ minHeight: isIOSPWA ? `${viewportHeight}px` : '100vh' }}
+      >
         <div className="w-full max-w-md">
           {/* ロゴとタイトル */}
           <div className="text-center mb-8">

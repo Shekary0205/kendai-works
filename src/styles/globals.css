@@ -182,10 +182,8 @@
 
 html {
   font-size: var(--font-size);
-  --vh: 1vh;
 }
 
-/* iOS Safari PWA viewport fix */
 html, body {
   height: 100%;
   margin: 0;
@@ -197,13 +195,4 @@ html, body {
   width: 100%;
   overflow: auto;
   -webkit-overflow-scrolling: touch;
-}
-
-/* iOS PWA mode - use actual viewport height */
-html.ios-pwa .min-h-screen {
-  min-height: calc(var(--vh, 1vh) * 100) !important;
-}
-
-html.ios-pwa .h-\[calc\(100vh-73px\)\] {
-  height: calc(var(--vh, 1vh) * 100 - 73px) !important;
 }

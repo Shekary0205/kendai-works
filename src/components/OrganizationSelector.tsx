@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Users, ChevronRight, LogOut, Shield } from 'lucide-react';
 import { ConfirmDialog } from './ConfirmDialog';
+import { useIOSPWA } from '../hooks/useIOSPWA';
 
 interface Organization {
   id: string;
@@ -23,6 +24,7 @@ export function OrganizationSelector({
 }: OrganizationSelectorProps) {
   const [selectedOrg, setSelectedOrg] = useState<string | null>(null);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const { isIOSPWA, viewportHeight } = useIOSPWA();
 
   const handleSelectOrganization = (org: Organization) => {
     setSelectedOrg(org.id);
@@ -46,7 +48,10 @@ export function OrganizationSelector({
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex items-center justify-center p-4">
+    <div
+      className="bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex items-center justify-center p-4"
+      style={{ minHeight: isIOSPWA ? `${viewportHeight}px` : '100vh' }}
+    >
       <div className="w-full max-w-md">
         {/* ヘッダー */}
         <div className="text-center mb-8">

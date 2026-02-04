@@ -12,6 +12,7 @@ import { ManualManagement } from './ManualManagement';
 import { EquipmentManagement } from './EquipmentManagement';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
+import { useIOSPWA } from '../hooks/useIOSPWA';
 
 interface Organization {
   id: string;
@@ -43,6 +44,7 @@ export function Dashboard({
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [currentView, setCurrentView] = useState<'dashboard' | 'calendar' | 'todo' | 'settings' | 'members' | 'chat' | 'projects' | 'manual' | 'equipment'>('dashboard');
   const [currentUserRole, setCurrentUserRole] = useState<'admin' | 'member'>('member');
+  const { isIOSPWA, viewportHeight } = useIOSPWA();
 
   // メンバー情報（APIから取得）
   interface Member {
@@ -448,7 +450,10 @@ export function Dashboard({
   const unreadCount = notifications.filter(n => !n.read).length;
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50">
+    <div
+      className="bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50"
+      style={{ minHeight: isIOSPWA ? `${viewportHeight}px` : '100vh' }}
+    >
       {/* ヘッダー */}
       <header className="bg-white shadow-sm">
         <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">

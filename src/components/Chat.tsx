@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { ArrowLeft, Send, Plus, Users, Activity, X, File, Image as ImageIcon, Video, Download, Search, Loader2, UsersRound, Camera, User } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
+import { useIOSPWA } from '../hooks/useIOSPWA';
 
 interface Message {
   id: string;
@@ -96,6 +97,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const pollingRef = useRef<NodeJS.Timeout | null>(null);
   const supabase = createClient();
+  const { isIOSPWA, viewportHeight } = useIOSPWA();
 
   // 会話一覧を取得
   const fetchConversations = useCallback(async () => {
@@ -810,7 +812,10 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
       </div>
 
       {/* チャットエリア */}
-      <div className="h-[calc(100vh-73px)] flex bg-white">
+      <div
+        className="flex bg-white"
+        style={{ height: isIOSPWA ? `${viewportHeight - 73}px` : 'calc(100vh - 73px)' }}
+      >
         {/* メンバー/グループリスト（デスクトップ） */}
         <div className="hidden lg:flex w-80 border-r border-gray-200 flex-col flex-shrink-0">
           {renderList()}
