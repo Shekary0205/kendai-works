@@ -5611,43 +5611,59 @@ app.get("/make-server-04680042/chats/:organizationId/groups/:groupId/messages", 
 
     // 既読情報を取得
     const messageIds = messages?.map(m => m.id) || [];
-    const { data: readData, error: readError } = await supabase
-      .from('chat_group_message_reads')
-      .select('message_id, user_id')
-      .in('message_id', messageIds.length > 0 ? messageIds : ['']);
-
-    // メッセージIDごとの既読ユーザーIDをマップ
     const readMap = new Map<string, string[]>();
-    readData?.forEach(read => {
-      const readers = readMap.get(read.message_id) || [];
-      readers.push(read.user_id);
-      readMap.set(read.message_id, readers);
-    });
 
-    // 現在のユーザーが閲覧したメッセージを既読として記録
-    const unreadMessageIds = messages
-      ?.filter(msg => msg.sender_id !== user.id && !readMap.get(msg.id)?.includes(user.id))
-      .map(msg => msg.id) || [];
-
-    if (unreadMessageIds.length > 0) {
-      const readRecords = unreadMessageIds.map(messageId => ({
-        message_id: messageId,
-        user_id: user.id,
-        read_at: new Date().toISOString(),
-      }));
-
-      await supabase
+    if (messageIds.length > 0) {
+      console.log('[Read] Fetching read data for messageIds:', messageIds.length);
+      const { data: readData, error: readError } = await supabase
         .from('chat_group_message_reads')
-        .upsert(readRecords, { onConflict: 'message_id,user_id' });
+        .select('message_id, user_id')
+        .in('message_id', messageIds);
 
-      // 既読マップを更新
-      unreadMessageIds.forEach(messageId => {
-        const readers = readMap.get(messageId) || [];
-        if (!readers.includes(user.id)) {
-          readers.push(user.id);
-          readMap.set(messageId, readers);
+      console.log('[Read] Result:', { readDataLength: readData?.length, readError });
+
+      if (readError) {
+        console.error('Read data fetch error (table may not exist):', readError);
+        // テーブルが存在しない場合は空のマップを使用（エラーを無視して続行）
+      } else {
+        // メッセージIDごとの既読ユーザーIDをマップ
+        readData?.forEach(read => {
+          const readers = readMap.get(read.message_id) || [];
+          readers.push(read.user_id);
+          readMap.set(read.message_id, readers);
+        });
+        console.log('[Read] Map populated with', readMap.size, 'entries');
+      }
+
+      // 現在のユーザーが閲覧したメッセージを既読として記録
+      const unreadMessageIds = messages
+        ?.filter(msg => msg.sender_id !== user.id && !readMap.get(msg.id)?.includes(user.id))
+        .map(msg => msg.id) || [];
+
+      if (unreadMessageIds.length > 0) {
+        const readRecords = unreadMessageIds.map(messageId => ({
+          message_id: messageId,
+          user_id: user.id,
+          read_at: new Date().toISOString(),
+        }));
+
+        const { error: upsertError } = await supabase
+          .from('chat_group_message_reads')
+          .upsert(readRecords, { onConflict: 'message_id,user_id' });
+
+        if (upsertError) {
+          console.error('Read record upsert error:', upsertError);
+        } else {
+          // 既読マップを更新
+          unreadMessageIds.forEach(messageId => {
+            const readers = readMap.get(messageId) || [];
+            if (!readers.includes(user.id)) {
+              readers.push(user.id);
+              readMap.set(messageId, readers);
+            }
+          });
         }
-      });
+      }
     }
 
     // ユーザー情報を取得

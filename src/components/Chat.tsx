@@ -229,7 +229,14 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
       );
 
       const result = await response.json();
+      console.log('[Group Messages Response]', result);
       if (response.ok && result.success) {
+        console.log('[Group Messages with Read Info]', result.messages.map((m: Message) => ({
+          id: m.id,
+          senderId: m.senderId,
+          readCount: m.readCount,
+          readBy: m.readBy,
+        })));
         setMessages(result.messages);
       }
     } catch (error) {
