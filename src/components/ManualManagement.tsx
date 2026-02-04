@@ -167,6 +167,22 @@ export function ManualManagement({
     }
   };
 
+  // スマホかどうかを判定
+  const isMobile = () => {
+    return window.innerWidth < 640;
+  };
+
+  // マニュアルクリック時の処理（スマホ: ダウンロード、PC: Google Docs Viewer）
+  const handleManualClick = async (manual: Manual) => {
+    if (isMobile()) {
+      // スマホの場合はダウンロード
+      await handleDownload(manual);
+    } else {
+      // PCの場合はGoogle Docs Viewerで開く
+      await handleOpenPreview(manual);
+    }
+  };
+
   // PDFプレビューを開く（Google Docs Viewerで外部表示）
   const handleOpenPreview = async (manual: Manual) => {
     // iOSのポップアップブロッカー対策: 先に新しいウィンドウを開く
@@ -385,7 +401,7 @@ export function ManualManagement({
               return (
                 <div
                   key={manual.id}
-                  onClick={() => handleOpenPreview(manual)}
+                  onClick={() => handleManualClick(manual)}
                   className="flex items-start gap-4 p-4 rounded-lg bg-gray-50 hover:bg-gray-100 transition-colors cursor-pointer"
                 >
                   {/* アイコン */}
