@@ -430,27 +430,27 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                     {date.getDate()}
                   </div>
                   <div className="space-y-0">
-                    {dayEvents.slice(0, 6).map((event) => {
+                    {dayEvents.slice(0, 3).map((event) => {
                       const isParticipant = event.participants.some(p => p.id === currentUserId);
                       return (
                         <div
                           key={event.id}
                           onClick={(e) => handleEventClick(event, e)}
-                          className={`${event.color} text-white px-0.5 leading-[1] py-0 rounded text-[2px] sm:text-[4px] hover:opacity-80 transition-opacity flex items-center ${
+                          className={`${event.color} text-white px-1 py-0.5 rounded text-[8px] sm:text-[10px] leading-tight hover:opacity-80 transition-opacity flex items-center gap-0.5 ${
                             event.isShared ? 'border border-dashed border-white/50' : ''
                           }`}
                           title={event.isShared ? `${event.title} (${event.sharedFrom}から共有)` : event.title}
                         >
                           {isParticipant && (
-                            <User className="w-0.5 h-0.5 sm:w-1 sm:h-1 flex-shrink-0" />
+                            <User className="w-2 h-2 sm:w-2.5 sm:h-2.5 flex-shrink-0" />
                           )}
                           <span className="truncate min-w-0">{event.title}</span>
                         </div>
                       );
                     })}
-                    {dayEvents.length > 6 && (
-                      <div className="text-[2px] sm:text-[4px] text-gray-500 text-center leading-none">
-                        +{dayEvents.length - 6}
+                    {dayEvents.length > 3 && (
+                      <div className="text-[8px] sm:text-[10px] text-gray-500 text-center">
+                        +{dayEvents.length - 3}
                       </div>
                     )}
                   </div>
