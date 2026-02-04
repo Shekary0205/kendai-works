@@ -90,6 +90,9 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   const [newGroupIconPreview, setNewGroupIconPreview] = useState<string | null>(null);
   const [selectedGroupMembers, setSelectedGroupMembers] = useState<string[]>([]);
   const [creatingGroup, setCreatingGroup] = useState(false);
+  const [showGroupMembersModal, setShowGroupMembersModal] = useState(false);
+  const [groupMembers, setGroupMembers] = useState<OrganizationMember[]>([]);
+  const [loadingGroupMembers, setLoadingGroupMembers] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const pollingRef = useRef<NodeJS.Timeout | null>(null);
   const supabase = createClient();
@@ -245,6 +248,33 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
       }
     } catch (error) {
       console.error('Failed to fetch shared files:', error);
+    }
+  }, [organizationId]);
+
+  // グループメンバーを取得
+  const fetchGroupMembers = useCallback(async (groupId: string) => {
+    try {
+      setLoadingGroupMembers(true);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/groups/${groupId}/members`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setGroupMembers(result.members);
+      }
+    } catch (error) {
+      console.error('Failed to fetch group members:', error);
+    } finally {
+      setLoadingGroupMembers(false);
     }
   }, [organizationId]);
 
@@ -828,20 +858,37 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                     </>
                   ) : (
                     <>
-                      {selectedTarget.data.iconUrl ? (
-                        <img
-                          src={selectedTarget.data.iconUrl}
-                          alt={selectedTarget.data.name}
-                          className="w-8 h-8 sm:w-10 sm:h-10 rounded-full object-cover flex-shrink-0"
-                        />
-                      ) : (
-                        <div className="w-8 h-8 sm:w-10 sm:h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center flex-shrink-0">
-                          <UsersRound className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-                        </div>
-                      )}
+                      <button
+                        onClick={() => {
+                          setShowGroupMembersModal(true);
+                          fetchGroupMembers(selectedTarget.data.id);
+                        }}
+                        className="flex-shrink-0 hover:opacity-80 transition-opacity"
+                        title="メンバーを表示"
+                      >
+                        {selectedTarget.data.iconUrl ? (
+                          <img
+                            src={selectedTarget.data.iconUrl}
+                            alt={selectedTarget.data.name}
+                            className="w-8 h-8 sm:w-10 sm:h-10 rounded-full object-cover"
+                          />
+                        ) : (
+                          <div className="w-8 h-8 sm:w-10 sm:h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center">
+                            <UsersRound className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                          </div>
+                        )}
+                      </button>
                       <div className="min-w-0">
                         <h3 className="text-gray-900 truncate text-sm sm:text-base">{selectedTarget.data.name}</h3>
-                        <p className="text-gray-500 text-xs">{selectedTarget.data.memberCount}人のメンバー</p>
+                        <button
+                          onClick={() => {
+                            setShowGroupMembersModal(true);
+                            fetchGroupMembers(selectedTarget.data.id);
+                          }}
+                          className="text-blue-500 text-xs hover:text-blue-600 hover:underline"
+                        >
+                          {selectedTarget.data.memberCount}人のメンバー
+                        </button>
                       </div>
                     </>
                   )}
@@ -1446,6 +1493,73 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                 <span>送信者: {previewMessage.senderName}</span>
                 <span>送信日時: {new Date(previewMessage.timestamp).toLocaleString('ja-JP')}</span>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* グループメンバー一覧モーダル */}
+      {showGroupMembersModal && selectedTarget?.type === 'group' && (
+        <div className="fixed inset-0 flex items-center justify-center p-4 z-50">
+          <div
+            className="absolute inset-0 bg-black bg-opacity-50"
+            onClick={() => setShowGroupMembersModal(false)}
+          />
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full max-h-[80vh] overflow-hidden relative z-10">
+            <div className="p-4 sm:p-6 border-b border-gray-200 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                {selectedTarget.data.iconUrl ? (
+                  <img
+                    src={selectedTarget.data.iconUrl}
+                    alt={selectedTarget.data.name}
+                    className="w-10 h-10 rounded-full object-cover"
+                  />
+                ) : (
+                  <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center">
+                    <UsersRound className="w-5 h-5 text-white" />
+                  </div>
+                )}
+                <div>
+                  <h3 className="text-gray-900 font-bold">{selectedTarget.data.name}</h3>
+                  <p className="text-gray-500 text-sm">{selectedTarget.data.memberCount}人のメンバー</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowGroupMembersModal(false)}
+                className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+              >
+                <X className="w-5 h-5 text-gray-600" />
+              </button>
+            </div>
+            <div className="p-4 sm:p-6 overflow-y-auto max-h-[calc(80vh-100px)]">
+              {loadingGroupMembers ? (
+                <div className="flex items-center justify-center py-8">
+                  <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
+                </div>
+              ) : groupMembers.length === 0 ? (
+                <div className="text-center py-8 text-gray-500">
+                  メンバーが見つかりません
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {groupMembers.map((member) => (
+                    <div
+                      key={member.id}
+                      className="flex items-center gap-3 p-3 bg-gray-50 rounded-xl"
+                    >
+                      <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center flex-shrink-0">
+                        <User className="w-5 h-5 text-white" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-gray-900 font-medium truncate">{member.name}</p>
+                        {member.id === currentUserId && (
+                          <p className="text-blue-500 text-xs">あなた</p>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>
