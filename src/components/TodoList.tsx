@@ -501,8 +501,54 @@ export function TodoList({
       </div>
 
       {/* フィルター */}
-      <div className="bg-white rounded-2xl shadow-lg p-4">
-        <div className="flex flex-wrap gap-2 items-center">
+      <div className="bg-white rounded-2xl shadow-lg p-3 sm:p-4">
+        {/* モバイル: セレクトボックス */}
+        <div className="sm:hidden space-y-3">
+          <div className="flex gap-2">
+            <select
+              value={filterType === 'all' ? 'all' : `${filterType}:${filterValue || 'none'}`}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (val === 'all') {
+                  setFilterType('all');
+                  setFilterValue(null);
+                } else {
+                  const [type, id] = val.split(':');
+                  setFilterType(type as 'project' | 'category');
+                  setFilterValue(id);
+                }
+              }}
+              className="flex-1 px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              <option value="all">すべて</option>
+              <optgroup label="プロジェクト">
+                {projects.map(project => (
+                  <option key={project.id} value={`project:${project.id}`}>
+                    {project.title}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="カテゴリ">
+                <option value="category:none">カテゴリなし</option>
+                {categories.map(category => (
+                  <option key={category.id} value={`category:${category.id}`}>
+                    {category.name}
+                  </option>
+                ))}
+              </optgroup>
+            </select>
+            <button
+              onClick={() => setShowAddCategoryModal(true)}
+              className="p-2 rounded-lg text-gray-500 hover:bg-gray-100 transition-colors border border-gray-300"
+              title="カテゴリを追加"
+            >
+              <Plus className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* PC: ボタン形式 */}
+        <div className="hidden sm:flex flex-wrap gap-2 items-center">
           {/* すべて */}
           <button
             onClick={() => {
@@ -831,11 +877,11 @@ function TodoModal({ mode, todo, organizationMembers, projects, categories, curr
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4">
       <div className="absolute inset-0 bg-black bg-opacity-50" onClick={onClose} />
-      <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto relative z-10 p-6">
-        <div className="flex items-center justify-between mb-6">
-          <h3 className="text-gray-900">{mode === 'create' ? '新しいタスク' : 'タスク編集'}</h3>
+      <div className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-2xl max-h-[90vh] overflow-y-auto relative z-10 p-4 sm:p-6">
+        <div className="flex items-center justify-between mb-4 sm:mb-6">
+          <h3 className="text-gray-900 text-base sm:text-lg font-medium">{mode === 'create' ? '新しいタスク' : 'タスク編集'}</h3>
           <button
             onClick={onClose}
             className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
@@ -844,36 +890,36 @@ function TodoModal({ mode, todo, organizationMembers, projects, categories, curr
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} className="space-y-3 sm:space-y-4">
           <div>
-            <label className="block text-gray-700 mb-2">タイトル *</label>
+            <label className="block text-gray-700 text-sm sm:text-base mb-1.5 sm:mb-2">タイトル *</label>
             <input
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500"
+              className="w-full px-3 sm:px-4 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500"
               placeholder="タスク名を入力"
               required
             />
           </div>
 
           <div>
-            <label className="block text-gray-700 mb-2">説明</label>
+            <label className="block text-gray-700 text-sm sm:text-base mb-1.5 sm:mb-2">説明</label>
             <textarea
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 min-h-[100px]"
+              className="w-full px-3 sm:px-4 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 min-h-[80px] sm:min-h-[100px]"
               placeholder="タスクの詳細を入力"
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
             <div>
-              <label className="block text-gray-700 mb-2">対応案件</label>
+              <label className="block text-gray-700 text-sm sm:text-base mb-1.5 sm:mb-2">対応案件</label>
               <select
                 value={selectedProjectId || ''}
                 onChange={(e) => setSelectedProjectId(e.target.value || null)}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500"
+                className="w-full px-3 sm:px-4 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500"
               >
                 <option value="">未選択</option>
                 {projects.map(project => (
@@ -885,11 +931,11 @@ function TodoModal({ mode, todo, organizationMembers, projects, categories, curr
             </div>
 
             <div>
-              <label className="block text-gray-700 mb-2">カテゴリ</label>
+              <label className="block text-gray-700 text-sm sm:text-base mb-1.5 sm:mb-2">カテゴリ</label>
               <select
                 value={selectedCategoryId || ''}
                 onChange={(e) => setSelectedCategoryId(e.target.value || null)}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500"
+                className="w-full px-3 sm:px-4 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500"
               >
                 <option value="">未選択</option>
                 {categories.map(category => (
@@ -901,86 +947,86 @@ function TodoModal({ mode, todo, organizationMembers, projects, categories, curr
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
             <div>
-              <label className="block text-gray-700 mb-2">期限</label>
+              <label className="block text-gray-700 text-sm sm:text-base mb-1.5 sm:mb-2">期限</label>
               <input
                 type="date"
                 value={dueDate}
                 onChange={(e) => setDueDate(e.target.value)}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500"
+                className="w-full px-3 sm:px-4 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500"
               />
             </div>
 
             <div>
-              <label className="block text-gray-700 mb-2">場所</label>
+              <label className="block text-gray-700 text-sm sm:text-base mb-1.5 sm:mb-2">場所</label>
               <input
                 type="text"
                 value={location}
                 onChange={(e) => setLocation(e.target.value)}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500"
+                className="w-full px-3 sm:px-4 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500"
                 placeholder="場所を入力"
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-gray-700 mb-2 flex items-center gap-2">
+            <label className="block text-gray-700 text-sm sm:text-base mb-1.5 sm:mb-2 flex items-center gap-2">
               <User className="w-4 h-4" />
               担当者 *（複数選択可）
             </label>
-            <div className={`border rounded-lg p-4 max-h-48 overflow-y-auto ${selectedAssignees.length === 0 ? 'border-red-300' : 'border-gray-300'}`}>
+            <div className={`border rounded-lg p-3 sm:p-4 max-h-36 sm:max-h-48 overflow-y-auto ${selectedAssignees.length === 0 ? 'border-red-300' : 'border-gray-300'}`}>
               {organizationMembers.map((member) => (
-                <label key={member.id} className="flex items-center py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
+                <label key={member.id} className="flex items-center py-1.5 sm:py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
                   <input
                     type="checkbox"
                     checked={selectedAssignees.includes(member.id)}
                     onChange={() => toggleAssignee(member.id)}
                     className="w-4 h-4 text-green-600 rounded focus:ring-2 focus:ring-green-500"
                   />
-                  <span className="ml-3 text-gray-700">{member.name}</span>
+                  <span className="ml-3 text-gray-700 text-sm sm:text-base">{member.name}</span>
                 </label>
               ))}
             </div>
             {selectedAssignees.length === 0 ? (
-              <div className="mt-2 text-red-600 text-sm">
+              <div className="mt-1.5 sm:mt-2 text-red-600 text-xs sm:text-sm">
                 担当者を1人以上選択してください
               </div>
             ) : (
-              <div className="mt-2 text-gray-600 text-sm">
+              <div className="mt-1.5 sm:mt-2 text-gray-600 text-xs sm:text-sm">
                 選択中: {selectedAssignees.length}名
               </div>
             )}
             {/* 自分が担当者でない場合の警告 */}
             {mode === 'create' && selectedAssignees.length > 0 && !selectedAssignees.includes(currentUserId) && (
-              <div className="mt-3 p-3 bg-yellow-50 border border-yellow-200 rounded-lg">
-                <p className="text-yellow-800 text-sm">
+              <div className="mt-2 sm:mt-3 p-2 sm:p-3 bg-yellow-50 border border-yellow-200 rounded-lg">
+                <p className="text-yellow-800 text-xs sm:text-sm">
                   ⚠️ 自分が担当者に含まれていないため、このタスクはあなたのTodoリストには表示されません。
                 </p>
-                <p className="text-yellow-700 text-xs mt-1">
+                <p className="text-yellow-700 text-[10px] sm:text-xs mt-1">
                   選択した担当者のTodoリストに表示されます。
                 </p>
               </div>
             )}
           </div>
 
-          <div className="flex gap-3 pt-4">
+          <div className="flex gap-2 sm:gap-3 pt-3 sm:pt-4">
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
+              className="flex-1 px-4 py-2 text-sm sm:text-base border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
             >
               キャンセル
             </button>
             <button
               type="submit"
               disabled={saving || selectedAssignees.length === 0}
-              className="flex-1 px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-600 text-white rounded-lg hover:from-green-600 hover:to-emerald-700 transition-all disabled:opacity-50"
+              className="flex-1 px-4 py-2 text-sm sm:text-base bg-gradient-to-r from-green-500 to-emerald-600 text-white rounded-lg hover:from-green-600 hover:to-emerald-700 transition-all disabled:opacity-50"
             >
               {saving ? (
                 <span className="flex items-center justify-center gap-2">
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  保存中...
+                  <span className="hidden sm:inline">保存中...</span>
                 </span>
               ) : (
                 mode === 'create' ? '追加' : '保存'
@@ -1016,11 +1062,11 @@ function CategoryModal({ onClose, onSave, onDelete, categories }: CategoryModalP
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4">
       <div className="absolute inset-0 bg-black bg-opacity-50" onClick={onClose} />
-      <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full max-h-[90vh] overflow-y-auto relative z-10 p-6">
-        <div className="flex items-center justify-between mb-6">
-          <h3 className="text-gray-900">カテゴリ管理</h3>
+      <div className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-md max-h-[90vh] overflow-y-auto relative z-10 p-4 sm:p-6">
+        <div className="flex items-center justify-between mb-4 sm:mb-6">
+          <h3 className="text-gray-900 text-base sm:text-lg font-medium">カテゴリ管理</h3>
           <button
             onClick={onClose}
             className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
@@ -1031,15 +1077,15 @@ function CategoryModal({ onClose, onSave, onDelete, categories }: CategoryModalP
 
         {/* 既存カテゴリ一覧 */}
         {categories.length > 0 && (
-          <div className="mb-6">
-            <h4 className="text-gray-700 text-sm mb-3">既存のカテゴリ</h4>
+          <div className="mb-4 sm:mb-6">
+            <h4 className="text-gray-700 text-sm mb-2 sm:mb-3">既存のカテゴリ</h4>
             <div className="space-y-2">
               {categories.map(category => (
                 <div
                   key={category.id}
-                  className="flex items-center justify-between p-3 bg-gray-50 rounded-lg"
+                  className="flex items-center justify-between p-2.5 sm:p-3 bg-gray-50 rounded-lg"
                 >
-                  <span className="text-gray-700">{category.name}</span>
+                  <span className="text-gray-700 text-sm sm:text-base">{category.name}</span>
                   <button
                     onClick={() => onDelete(category.id, category.name)}
                     className="p-1 text-gray-400 hover:text-red-600 transition-colors"
@@ -1053,37 +1099,37 @@ function CategoryModal({ onClose, onSave, onDelete, categories }: CategoryModalP
         )}
 
         {/* 新規カテゴリ追加 */}
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} className="space-y-3 sm:space-y-4">
           <h4 className="text-gray-700 text-sm">新しいカテゴリを追加</h4>
           <div>
-            <label className="block text-gray-700 mb-2">カテゴリ名 *</label>
+            <label className="block text-gray-700 text-sm sm:text-base mb-1.5 sm:mb-2">カテゴリ名 *</label>
             <input
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500"
+              className="w-full px-3 sm:px-4 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500"
               placeholder="カテゴリ名を入力"
               required
             />
           </div>
 
-          <div className="flex gap-3 pt-4">
+          <div className="flex gap-2 sm:gap-3 pt-3 sm:pt-4">
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
+              className="flex-1 px-4 py-2 text-sm sm:text-base border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
             >
               閉じる
             </button>
             <button
               type="submit"
               disabled={saving || !name.trim()}
-              className="flex-1 px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-600 text-white rounded-lg hover:from-green-600 hover:to-emerald-700 transition-all disabled:opacity-50"
+              className="flex-1 px-4 py-2 text-sm sm:text-base bg-gradient-to-r from-green-500 to-emerald-600 text-white rounded-lg hover:from-green-600 hover:to-emerald-700 transition-all disabled:opacity-50"
             >
               {saving ? (
                 <span className="flex items-center justify-center gap-2">
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  追加中...
+                  <span className="hidden sm:inline">追加中...</span>
                 </span>
               ) : (
                 '追加'
