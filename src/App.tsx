@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { createClient } from './utils/supabase/client';
 import { LoginForm } from './components/LoginForm';
 import { RegistrationForm } from './components/RegistrationForm';
@@ -43,6 +43,10 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [isRecoveryMode, setIsRecoveryMode] = useState(false);
   const supabase = createClient();
+
+  // userDataの現在の値を参照するためのref（onAuthStateChange内で使用）
+  const userDataRef = useRef<UserData | null>(null);
+  userDataRef.current = userData;
 
   useEffect(() => {
     // URLからエラーパラメータを検出（期限切れリンクなど）
@@ -172,6 +176,12 @@ export default function App() {
       }
 
       if (event === 'SIGNED_IN' && session?.user) {
+        // 既にユーザーデータがある場合（バックグラウンドから復帰時など）はスキップ
+        // これにより、ダッシュボード表示中に団体選択画面に戻されることを防ぐ
+        if (userDataRef.current) {
+          return;
+        }
+
         const userMetadata = session.user.user_metadata;
 
         // APIから所属団体を取得
@@ -202,6 +212,22 @@ export default function App() {
           organizations,
         };
         setUserData(currentUserData);
+
+        // 保存された団体情報があればダッシュボードへ、なければ団体選択画面へ
+        const savedOrg = localStorage.getItem('selectedOrganization');
+        if (savedOrg) {
+          try {
+            const parsedOrg = JSON.parse(savedOrg);
+            const stillMember = organizations.some((org: Organization) => org.id === parsedOrg.id);
+            if (stillMember) {
+              setSelectedOrganization(parsedOrg);
+              setCurrentScreen('dashboard');
+              return;
+            }
+          } catch {
+            // パースエラーの場合は団体選択画面へ
+          }
+        }
         setCurrentScreen('organizationSelector');
       } else if (event === 'SIGNED_OUT') {
         setUserData(null);
