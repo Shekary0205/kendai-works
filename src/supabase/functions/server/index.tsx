@@ -1184,7 +1184,7 @@ app.post("/make-server-04680042/events/:organizationId", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
     const organizationId = c.req.param('organizationId');
-    const { title, date, startTime, endTime, description, color, participantIds, sharedOrganizationIds } = await c.req.json();
+    const { title, date, startTime, endTime, description, color, participantIds, sharedOrganizationIds, participatingOrganizations } = await c.req.json();
 
     if (!accessToken) {
       return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
@@ -1229,6 +1229,7 @@ app.post("/make-server-04680042/events/:organizationId", async (c) => {
         description: description || '',
         color: color || 'bg-blue-500',
         created_by: user.id,
+        participating_organizations: participatingOrganizations || '',
       })
       .select()
       .single();
@@ -1290,7 +1291,7 @@ app.put("/make-server-04680042/events/:organizationId/:eventId", async (c) => {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
     const organizationId = c.req.param('organizationId');
     const eventId = c.req.param('eventId');
-    const { title, date, startTime, endTime, description, color, participantIds, sharedOrganizationIds } = await c.req.json();
+    const { title, date, startTime, endTime, description, color, participantIds, sharedOrganizationIds, participatingOrganizations } = await c.req.json();
 
     if (!accessToken) {
       return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
@@ -1340,6 +1341,7 @@ app.put("/make-server-04680042/events/:organizationId/:eventId", async (c) => {
         end_time: endTime,
         description: description || '',
         color: color || 'bg-blue-500',
+        participating_organizations: participatingOrganizations || '',
         updated_at: new Date().toISOString(),
       })
       .eq('id', eventId);

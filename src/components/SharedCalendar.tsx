@@ -32,6 +32,7 @@ interface Event {
   participants: Participant[];
   color: string;
   sharedWith?: string[];
+  participatingOrganizations?: string;
   createdBy?: string;
   createdByName?: string;
   isShared?: boolean;
@@ -113,6 +114,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
           createdByName: string;
           participants: Participant[];
           sharedWith: string[];
+          participating_organizations?: string;
         }) => ({
           id: e.id,
           title: e.title,
@@ -125,6 +127,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
           createdByName: e.createdByName,
           participants: e.participants || [],
           sharedWith: e.sharedWith || [],
+          participatingOrganizations: e.participating_organizations || '',
         }));
 
         const convertedSharedEvents = (result.sharedEvents || []).map((e: {
@@ -139,6 +142,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
           createdByName: string;
           participants: Participant[];
           sharedFrom: string;
+          participating_organizations?: string;
         }) => ({
           id: e.id,
           title: e.title,
@@ -152,6 +156,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
           participants: e.participants || [],
           isShared: true,
           sharedFrom: e.sharedFrom,
+          participatingOrganizations: e.participating_organizations || '',
         }));
 
         setEvents(convertedEvents);
@@ -522,6 +527,7 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
   );
   const [color, setColor] = useState(event?.color || 'bg-blue-500');
   const [sharedWith, setSharedWith] = useState<string[]>(event?.sharedWith || []);
+  const [participatingOrganizations, setParticipatingOrganizations] = useState(event?.participatingOrganizations || '');
   const [saving, setSaving] = useState(false);
 
   // コメント関連
@@ -656,6 +662,7 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
       color,
       participantIds: selectedParticipants,
       sharedOrganizationIds: sharedWith,
+      participatingOrganizations,
     });
     setSaving(false);
   };
@@ -800,39 +807,31 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
             )}
           </div>
 
-          {/* 共有する団体選択 */}
-          {canEdit && (
-            <div>
-              <label className="block text-gray-700 text-sm sm:text-base mb-1.5 sm:mb-2 flex items-center gap-2">
-                <Building2 className="w-4 h-4" />
-                共有する団体選択
-              </label>
-              <div className="border border-gray-300 rounded-lg p-3 sm:p-4 max-h-36 sm:max-h-48 overflow-y-auto">
-                {availableOrganizations.map((org) => (
-                  <label key={org.id} className="flex items-center py-1.5 sm:py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
-                    <input
-                      type="checkbox"
-                      checked={sharedWith.includes(org.id)}
-                      onChange={() => {
-                        if (sharedWith.includes(org.id)) {
-                          setSharedWith(sharedWith.filter(o => o !== org.id));
-                        } else {
-                          setSharedWith([...sharedWith, org.id]);
-                        }
-                      }}
-                      className="w-4 h-4 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
-                    />
-                    <span className="ml-3 text-gray-700 text-sm sm:text-base">{org.name}</span>
-                  </label>
-                ))}
-              </div>
-              {sharedWith.length > 0 && (
-                <div className="mt-1.5 sm:mt-2 text-gray-600 text-sm">
-                  選択中: {sharedWith.length}団体
-                </div>
-              )}
-            </div>
-          )}
+          {/* 参加団体 */}
+          <div>
+            <label className="block text-gray-700 text-sm sm:text-base mb-1.5 sm:mb-2 flex items-center gap-2">
+              <Building2 className="w-4 h-4" />
+              参加団体
+            </label>
+            {canEdit ? (
+              <>
+                <input
+                  type="text"
+                  value={participatingOrganizations}
+                  onChange={(e) => setParticipatingOrganizations(e.target.value)}
+                  placeholder="参加団体名を入力（例：〇〇大学、△△サークル）"
+                  className="w-full px-3 sm:px-4 py-2 sm:py-2.5 text-sm sm:text-base border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                <p className="mt-1 text-xs text-gray-500">
+                  複数の場合は読点（、）で区切って入力してください
+                </p>
+              </>
+            ) : (
+              <p className="text-gray-600 text-sm sm:text-base px-3 sm:px-4 py-2 sm:py-2.5 bg-gray-50 rounded-lg">
+                {participatingOrganizations || '（未設定）'}
+              </p>
+            )}
+          </div>
 
           {/* コメントセクション（既存イベントの場合のみ） */}
           {event && (
