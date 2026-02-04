@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Plus, X, Search, FileText, Download, Trash2, Loader2, Users, Lock, Globe, Filter, Upload } from 'lucide-react';
+import { Plus, X, Search, FileText, Download, Trash2, Loader2, Users, Lock, Globe, Filter, Upload, Eye } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -262,8 +262,14 @@ export function ManualManagement({
     return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
   };
 
-  // マニュアルクリック時の処理
+  // マニュアルクリック時の処理 - PCのみダウンロード、スマホは何もしない（ダウンロードボタンを使う）
   const handleManualClick = async (manual: Manual) => {
+    // スマホの場合は何もしない（ダウンロードボタンを使ってもらう）
+    if (isMobile()) {
+      return;
+    }
+
+    // PCの場合のみダウンロード
     try {
       setDownloading(manual.id);
       const { data: { session } } = await supabase.auth.getSession();
@@ -283,22 +289,16 @@ export function ManualManagement({
 
       const result = await response.json();
       if (response.ok && result.success) {
-        if (isMobile()) {
-          // スマホ: 新しいタブでPDFを開く（ブラウザ内蔵ビューワーで表示）
-          window.open(result.downloadUrl, '_blank');
-        } else {
-          // PC: ダウンロード
-          const fileResponse = await fetch(result.downloadUrl);
-          const blob = await fileResponse.blob();
-          const url = window.URL.createObjectURL(blob);
-          const link = document.createElement('a');
-          link.href = url;
-          link.download = result.fileName;
-          document.body.appendChild(link);
-          link.click();
-          document.body.removeChild(link);
-          window.URL.revokeObjectURL(url);
-        }
+        const fileResponse = await fetch(result.downloadUrl);
+        const blob = await fileResponse.blob();
+        const url = window.URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = result.fileName;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        window.URL.revokeObjectURL(url);
       } else {
         alert(result.error || 'ファイルを開けませんでした');
       }
@@ -310,7 +310,44 @@ export function ManualManagement({
     }
   };
 
-  // ダウンロード（端末に保存）- ダウンロードボタン用
+  // PDFを表示（スマホ用）
+  const handleViewPdf = async (manual: Manual, e?: React.MouseEvent) => {
+    if (e) {
+      e.stopPropagation();
+    }
+    try {
+      setDownloading(manual.id);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) {
+        setDownloading(null);
+        return;
+      }
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/manuals/${organizationId}/${manual.id}/download`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        // 新しいタブでPDFを開く（ブラウザ内蔵ビューワーで表示）
+        window.open(result.downloadUrl, '_blank');
+      } else {
+        alert(result.error || 'ファイルを開けませんでした');
+      }
+    } catch (error) {
+      console.error('Failed to view PDF:', error);
+      alert('ファイルを開けませんでした');
+    } finally {
+      setDownloading(null);
+    }
+  };
+
+  // ダウンロード（端末に保存）- ダウンロードボタン用（PC用）
   const handleDownload = async (manual: Manual, e?: React.MouseEvent) => {
     if (e) {
       e.stopPropagation();
@@ -334,22 +371,16 @@ export function ManualManagement({
 
       const result = await response.json();
       if (response.ok && result.success) {
-        if (isMobile()) {
-          // スマホ: 新しいタブでPDFを開く
-          window.open(result.downloadUrl, '_blank');
-        } else {
-          // PC: ダウンロード
-          const fileResponse = await fetch(result.downloadUrl);
-          const blob = await fileResponse.blob();
-          const url = window.URL.createObjectURL(blob);
-          const link = document.createElement('a');
-          link.href = url;
-          link.download = result.fileName;
-          document.body.appendChild(link);
-          link.click();
-          document.body.removeChild(link);
-          window.URL.revokeObjectURL(url);
-        }
+        const fileResponse = await fetch(result.downloadUrl);
+        const blob = await fileResponse.blob();
+        const url = window.URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = result.fileName;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        window.URL.revokeObjectURL(url);
       } else {
         alert(result.error || 'ダウンロードに失敗しました');
       }
@@ -527,10 +558,24 @@ export function ManualManagement({
 
                   {/* アクションボタン */}
                   <div className="flex items-center gap-2 flex-shrink-0">
+                    {/* スマホ: PDF表示ボタン */}
+                    <button
+                      onClick={(e) => handleViewPdf(manual, e)}
+                      disabled={downloading === manual.id}
+                      className="sm:hidden p-2 text-green-600 hover:bg-green-50 rounded-lg transition-colors disabled:opacity-50"
+                      title="PDFを表示"
+                    >
+                      {downloading === manual.id ? (
+                        <Loader2 className="w-5 h-5 animate-spin" />
+                      ) : (
+                        <Eye className="w-5 h-5" />
+                      )}
+                    </button>
+                    {/* PC: ダウンロードボタン */}
                     <button
                       onClick={(e) => handleDownload(manual, e)}
                       disabled={downloading === manual.id}
-                      className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors disabled:opacity-50"
+                      className="hidden sm:block p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors disabled:opacity-50"
                       title="ダウンロード"
                     >
                       {downloading === manual.id ? (
