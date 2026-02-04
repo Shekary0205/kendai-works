@@ -28,7 +28,18 @@ interface UserData {
 export default function App() {
   const [currentScreen, setCurrentScreen] = useState<ScreenType>('login');
   const [userData, setUserData] = useState<UserData | null>(null);
-  const [selectedOrganization, setSelectedOrganization] = useState<Organization | null>(null);
+  const [selectedOrganization, setSelectedOrganization] = useState<Organization | null>(() => {
+    // localStorageから団体情報を復元
+    const saved = localStorage.getItem('selectedOrganization');
+    if (saved) {
+      try {
+        return JSON.parse(saved);
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  });
   const [loading, setLoading] = useState(true);
   const [isRecoveryMode, setIsRecoveryMode] = useState(false);
   const supabase = createClient();
@@ -118,7 +129,28 @@ export default function App() {
           organizations,
         };
         setUserData(currentUserData);
-        setCurrentScreen('organizationSelector');
+
+        // 保存された団体情報があり、現在も所属していればダッシュボードへ
+        const savedOrg = localStorage.getItem('selectedOrganization');
+        if (savedOrg) {
+          try {
+            const parsedOrg = JSON.parse(savedOrg);
+            const stillMember = organizations.some((org: Organization) => org.id === parsedOrg.id);
+            if (stillMember) {
+              setSelectedOrganization(parsedOrg);
+              setCurrentScreen('dashboard');
+            } else {
+              // 所属していない団体なのでクリア
+              localStorage.removeItem('selectedOrganization');
+              setCurrentScreen('organizationSelector');
+            }
+          } catch {
+            localStorage.removeItem('selectedOrganization');
+            setCurrentScreen('organizationSelector');
+          }
+        } else {
+          setCurrentScreen('organizationSelector');
+        }
       }
       setLoading(false);
     };
@@ -174,6 +206,7 @@ export default function App() {
       } else if (event === 'SIGNED_OUT') {
         setUserData(null);
         setSelectedOrganization(null);
+        localStorage.removeItem('selectedOrganization');
         setCurrentScreen('login');
         setIsRecoveryMode(false);
       }
@@ -201,6 +234,7 @@ export default function App() {
 
   const handleSelectOrganization = (organization: Organization) => {
     setSelectedOrganization(organization);
+    localStorage.setItem('selectedOrganization', JSON.stringify(organization));
     setCurrentScreen('dashboard');
   };
 
@@ -220,6 +254,7 @@ export default function App() {
 
   const handleBackToOrganizationSelector = () => {
     setSelectedOrganization(null);
+    localStorage.removeItem('selectedOrganization');
     setCurrentScreen('organizationSelector');
   };
 
