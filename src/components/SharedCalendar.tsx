@@ -431,8 +431,8 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                         <div
                           key={event.id}
                           onClick={(e) => handleEventClick(event, e)}
-                          className={`${event.color} text-white px-px leading-[1] py-0 rounded-none text-[4px] sm:text-[6px] hover:opacity-80 transition-opacity flex items-center ${
-                            event.isShared ? 'border-l border-dashed border-white/50' : ''
+                          className={`${event.color} text-white px-0.5 leading-[1] py-0 rounded text-[3px] sm:text-[5px] hover:opacity-80 transition-opacity flex items-center ${
+                            event.isShared ? 'border border-dashed border-white/50' : ''
                           }`}
                           title={event.isShared ? `${event.title} (${event.sharedFrom}から共有)` : event.title}
                         >
@@ -444,7 +444,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                       );
                     })}
                     {dayEvents.length > 6 && (
-                      <div className="text-[4px] sm:text-[6px] text-gray-500 text-center leading-none">
+                      <div className="text-[3px] sm:text-[5px] text-gray-500 text-center leading-none">
                         +{dayEvents.length - 6}
                       </div>
                     )}
