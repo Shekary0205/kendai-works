@@ -414,7 +414,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                 <div
                   key={index}
                   onClick={() => handleDateClick(date)}
-                  className={`min-h-16 sm:min-h-24 p-1 sm:p-2 border rounded-lg cursor-pointer transition-all ${
+                  className={`min-h-24 sm:min-h-36 p-1 sm:p-2 border rounded-lg cursor-pointer transition-all ${
                     isCurrentMonthDay ? 'bg-white hover:bg-gray-50' : 'bg-gray-50 text-gray-400'
                   } ${isTodayDate ? 'ring-2 ring-blue-500' : 'border-gray-200'}`}
                 >
@@ -424,14 +424,14 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                   }`}>
                     {date.getDate()}
                   </div>
-                  <div className="space-y-0.5">
-                    {dayEvents.slice(0, 3).map((event) => {
+                  <div className="space-y-px">
+                    {dayEvents.slice(0, 4).map((event) => {
                       const isParticipant = event.participants.some(p => p.id === currentUserId);
                       return (
                         <div
                           key={event.id}
                           onClick={(e) => handleEventClick(event, e)}
-                          className={`${event.color} text-white px-0.5 sm:px-1 py-px sm:py-0.5 rounded text-[7px] sm:text-[9px] hover:opacity-80 transition-opacity flex items-center gap-0.5 ${
+                          className={`${event.color} text-white px-0.5 sm:px-1 leading-tight rounded text-[7px] sm:text-[9px] hover:opacity-80 transition-opacity flex items-center gap-0.5 ${
                             event.isShared ? 'border border-dashed border-white/50' : ''
                           }`}
                           title={event.isShared ? `${event.title} (${event.sharedFrom}から共有)` : event.title}
@@ -443,9 +443,9 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                         </div>
                       );
                     })}
-                    {dayEvents.length > 3 && (
-                      <div className="text-[7px] sm:text-[9px] text-gray-500 text-center">
-                        +{dayEvents.length - 3}
+                    {dayEvents.length > 4 && (
+                      <div className="text-[7px] sm:text-[9px] text-gray-500 text-center leading-tight">
+                        +{dayEvents.length - 4}
                       </div>
                     )}
                   </div>
