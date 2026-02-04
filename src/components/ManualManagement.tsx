@@ -76,7 +76,6 @@ export function ManualManagement({
       try {
         if (isMounted) {
           setLoading(true);
-          setError(null);
         }
 
         const { data: { session } } = await supabase.auth.getSession();
