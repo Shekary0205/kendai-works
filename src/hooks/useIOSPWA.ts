@@ -3,6 +3,7 @@ import { useState, useEffect } from 'react';
 export function useIOSPWA() {
   const [viewportHeight, setViewportHeight] = useState(window.innerHeight);
   const [isIOSPWA, setIsIOSPWA] = useState(false);
+  const [isMobile, setIsMobile] = useState(false);
 
   useEffect(() => {
     const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
@@ -10,19 +11,32 @@ export function useIOSPWA() {
     const isPWA = isIOS && isStandalone;
     setIsIOSPWA(isPWA);
 
-    if (isPWA) {
-      const updateHeight = () => {
-        setViewportHeight(window.innerHeight);
-      };
-      updateHeight();
-      window.addEventListener('resize', updateHeight);
-      window.addEventListener('orientationchange', updateHeight);
-      return () => {
-        window.removeEventListener('resize', updateHeight);
-        window.removeEventListener('orientationchange', updateHeight);
-      };
+    // モバイルブラウザ判定（iOS/Android両方）
+    const checkMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+    setIsMobile(checkMobile);
+
+    // モバイルブラウザでは常にビューポート高さを追跡
+    const updateHeight = () => {
+      setViewportHeight(window.innerHeight);
+    };
+
+    updateHeight();
+    window.addEventListener('resize', updateHeight);
+    window.addEventListener('orientationchange', updateHeight);
+
+    // visualViewportを使用してキーボード表示時の高さ変化を追跡
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', updateHeight);
     }
+
+    return () => {
+      window.removeEventListener('resize', updateHeight);
+      window.removeEventListener('orientationchange', updateHeight);
+      if (window.visualViewport) {
+        window.visualViewport.removeEventListener('resize', updateHeight);
+      }
+    };
   }, []);
 
-  return { isIOSPWA, viewportHeight };
+  return { isIOSPWA, viewportHeight, isMobile };
 }

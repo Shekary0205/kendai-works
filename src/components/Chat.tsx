@@ -100,7 +100,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const pollingRef = useRef<NodeJS.Timeout | null>(null);
   const supabase = createClient();
-  const { isIOSPWA, viewportHeight } = useIOSPWA();
+  const { isIOSPWA, viewportHeight, isMobile } = useIOSPWA();
 
   // 会話一覧を取得
   const fetchConversations = useCallback(async () => {
@@ -883,7 +883,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
       {/* チャットエリア */}
       <div
         className="flex bg-white"
-        style={{ height: isIOSPWA ? `${viewportHeight - 73}px` : 'calc(100vh - 73px)' }}
+        style={{ height: (isIOSPWA || isMobile) ? `${viewportHeight - 73}px` : 'calc(100dvh - 73px)' }}
       >
         {/* メンバー/グループリスト（デスクトップ） */}
         <div className="hidden lg:flex w-80 border-r border-gray-200 flex-col flex-shrink-0">
