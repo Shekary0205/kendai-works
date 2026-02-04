@@ -525,10 +525,9 @@ export function ManualManagement({
                 </div>
               ) : previewUrl ? (
                 <iframe
-                  src={`${previewUrl}#view=FitH`}
+                  src={`${previewUrl}#view=Fit&zoom=page-fit`}
                   className="w-full h-full border-0"
                   title={previewManual.title}
-                  style={{ minHeight: '100%' }}
                 />
               ) : (
                 <div className="flex items-center justify-center h-full">
