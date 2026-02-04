@@ -427,25 +427,24 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                   <div className="space-y-0.5">
                     {dayEvents.slice(0, 3).map((event) => {
                       const isParticipant = event.participants.some(p => p.id === currentUserId);
-                      const displayTitle = event.title.length > 5 ? event.title.slice(0, 5) + '…' : event.title;
                       return (
                         <div
                           key={event.id}
                           onClick={(e) => handleEventClick(event, e)}
-                          className={`${event.color} text-white px-0.5 sm:px-1 py-px sm:py-0.5 rounded text-[8px] sm:text-[10px] hover:opacity-80 transition-opacity flex items-center gap-0.5 ${
+                          className={`${event.color} text-white px-0.5 sm:px-1 py-px sm:py-0.5 rounded text-[7px] sm:text-[9px] hover:opacity-80 transition-opacity flex items-center gap-0.5 ${
                             event.isShared ? 'border border-dashed border-white/50' : ''
                           }`}
                           title={event.isShared ? `${event.title} (${event.sharedFrom}から共有)` : event.title}
                         >
                           {isParticipant && (
-                            <User className="w-2 h-2 sm:w-2.5 sm:h-2.5 flex-shrink-0" />
+                            <User className="w-2 h-2 flex-shrink-0" />
                           )}
-                          <span className="truncate">{displayTitle}</span>
+                          <span className="truncate min-w-0">{event.title}</span>
                         </div>
                       );
                     })}
                     {dayEvents.length > 3 && (
-                      <div className="text-[8px] sm:text-[10px] text-gray-500 text-center">
+                      <div className="text-[7px] sm:text-[9px] text-gray-500 text-center">
                         +{dayEvents.length - 3}
                       </div>
                     )}
