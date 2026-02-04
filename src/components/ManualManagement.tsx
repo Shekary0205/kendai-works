@@ -663,7 +663,7 @@ export function ManualManagement({
       {pdfViewerUrl && (
         <div className="fixed inset-0 z-50 flex flex-col bg-black">
           {/* ヘッダー */}
-          <div className="flex items-center justify-between px-4 py-3 bg-gray-900 text-white">
+          <div className="flex items-center justify-between px-4 py-3 bg-gray-900 text-white flex-shrink-0">
             <h3 className="font-medium truncate flex-1 mr-4">{pdfViewerTitle}</h3>
             <button
               onClick={closePdfViewer}
@@ -673,18 +673,24 @@ export function ManualManagement({
               <X className="w-6 h-6" />
             </button>
           </div>
-          {/* PDF表示エリア */}
-          <div className="flex-1 overflow-auto bg-gray-800 flex items-start justify-center">
+          {/* PDF表示エリア - スクロール可能な全画面表示 */}
+          <div className="flex-1 overflow-auto bg-gray-800">
             <div
               style={{
-                width: `${pdfZoom}%`,
+                width: '100%',
                 height: '100%',
-                minWidth: pdfZoom > 100 ? `${pdfZoom}%` : 'auto',
+                transform: `scale(${pdfZoom / 100})`,
+                transformOrigin: 'top center',
               }}
             >
               <iframe
                 src={pdfViewerUrl}
                 className="w-full h-full border-0"
+                style={{
+                  width: `${10000 / pdfZoom}%`,
+                  height: `${10000 / pdfZoom}%`,
+                  marginLeft: `${(100 - 10000 / pdfZoom) / 2}%`,
+                }}
                 title={pdfViewerTitle}
               />
             </div>
