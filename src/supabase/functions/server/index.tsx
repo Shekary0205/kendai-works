@@ -5,6 +5,21 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import webpush from "npm:web-push";
 import * as kv from "./kv_store.tsx";
 
+/*
+ * 必要なテーブル作成SQL（chat_group_message_reads - グループメッセージ既読管理）:
+ *
+ * CREATE TABLE IF NOT EXISTS chat_group_message_reads (
+ *   id uuid DEFAULT gen_random_uuid() PRIMARY KEY,
+ *   message_id uuid NOT NULL REFERENCES chat_group_messages(id) ON DELETE CASCADE,
+ *   user_id uuid NOT NULL,
+ *   read_at timestamp with time zone DEFAULT now(),
+ *   UNIQUE(message_id, user_id)
+ * );
+ *
+ * CREATE INDEX idx_chat_group_message_reads_message_id ON chat_group_message_reads(message_id);
+ * CREATE INDEX idx_chat_group_message_reads_user_id ON chat_group_message_reads(user_id);
+ */
+
 // VAPID keys for Web Push
 // ※これらの値は環境変数に設定することを推奨
 const VAPID_PUBLIC_KEY = Deno.env.get('VAPID_PUBLIC_KEY') || 'BKiOnzw3iKQs54UU214ShCZebkJaDf5-3zYt-tvgOsrC45Vehs5G95UWbAmmDjmHJM4FqInB90hrk6T00FTcnlk';
@@ -5586,11 +5601,65 @@ app.get("/make-server-04680042/chats/:organizationId/groups/:groupId/messages", 
       return c.json({ error: 'メッセージの取得に失敗しました' }, 500);
     }
 
+    // グループのメンバー数を取得
+    const { data: groupMembers, error: groupMembersError } = await supabase
+      .from('chat_group_members')
+      .select('user_id')
+      .eq('group_id', groupId);
+
+    const totalMembers = groupMembers?.length || 0;
+
+    // 既読情報を取得
+    const messageIds = messages?.map(m => m.id) || [];
+    const { data: readData, error: readError } = await supabase
+      .from('chat_group_message_reads')
+      .select('message_id, user_id')
+      .in('message_id', messageIds.length > 0 ? messageIds : ['']);
+
+    // メッセージIDごとの既読ユーザーIDをマップ
+    const readMap = new Map<string, string[]>();
+    readData?.forEach(read => {
+      const readers = readMap.get(read.message_id) || [];
+      readers.push(read.user_id);
+      readMap.set(read.message_id, readers);
+    });
+
+    // 現在のユーザーが閲覧したメッセージを既読として記録
+    const unreadMessageIds = messages
+      ?.filter(msg => msg.sender_id !== user.id && !readMap.get(msg.id)?.includes(user.id))
+      .map(msg => msg.id) || [];
+
+    if (unreadMessageIds.length > 0) {
+      const readRecords = unreadMessageIds.map(messageId => ({
+        message_id: messageId,
+        user_id: user.id,
+        read_at: new Date().toISOString(),
+      }));
+
+      await supabase
+        .from('chat_group_message_reads')
+        .upsert(readRecords, { onConflict: 'message_id,user_id' });
+
+      // 既読マップを更新
+      unreadMessageIds.forEach(messageId => {
+        const readers = readMap.get(messageId) || [];
+        if (!readers.includes(user.id)) {
+          readers.push(user.id);
+          readMap.set(messageId, readers);
+        }
+      });
+    }
+
     // ユーザー情報を取得
     const { data: { users } } = await supabase.auth.admin.listUsers();
+    const userMap = new Map(users.map(u => [u.id, u]));
 
     const formattedMessages = messages?.map(msg => {
-      const sender = users.find(u => u.id === msg.sender_id);
+      const sender = userMap.get(msg.sender_id);
+      const readers = readMap.get(msg.id) || [];
+      // 送信者以外の既読者
+      const readByOthers = readers.filter(id => id !== msg.sender_id);
+
       return {
         id: msg.id,
         senderId: msg.sender_id,
@@ -5601,6 +5670,18 @@ app.get("/make-server-04680042/chats/:organizationId/groups/:groupId/messages", 
         fileName: msg.file_name,
         fileUrl: msg.file_url,
         fileSize: msg.file_size,
+        // 送信者以外のメンバー数（自分を含む）
+        totalRecipients: totalMembers - 1,
+        // 既読者数（送信者以外）
+        readCount: readByOthers.length,
+        // 既読者リスト（送信者自身のメッセージの場合のみ）
+        readBy: msg.sender_id === user.id ? readByOthers.map(id => {
+          const reader = userMap.get(id);
+          return {
+            id: id,
+            name: reader?.user_metadata?.name || reader?.email || '不明',
+          };
+        }) : [],
       };
     }) || [];
 
