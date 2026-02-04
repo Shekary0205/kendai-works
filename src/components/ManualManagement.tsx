@@ -167,45 +167,10 @@ export function ManualManagement({
     }
   };
 
-  // マニュアルクリック時の処理（新しいタブでPDFを直接開く）
+  // マニュアルクリック時の処理（PDFをダウンロード）
   const handleManualClick = async (manual: Manual) => {
-    // ポップアップブロッカー対策: 先に新しいウィンドウを開く
-    const newWindow = window.open('about:blank', '_blank');
-
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) {
-        if (newWindow) newWindow.close();
-        return;
-      }
-
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/manuals/${organizationId}/${manual.id}/download`,
-        {
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-          },
-        }
-      );
-
-      const result = await response.json();
-      if (response.ok && result.success) {
-        // PDFを新しいタブで直接開く
-        if (newWindow) {
-          newWindow.location.href = result.downloadUrl;
-        } else {
-          // ポップアップがブロックされた場合は直接遷移
-          window.open(result.downloadUrl, '_blank');
-        }
-      } else {
-        if (newWindow) newWindow.close();
-        alert(result.error || 'PDFの読み込みに失敗しました');
-      }
-    } catch (error) {
-      console.error('Failed to load preview:', error);
-      if (newWindow) newWindow.close();
-      alert('PDFの読み込みに失敗しました');
-    }
+    // ダウンロード処理を実行
+    await handleDownload(manual);
   };
 
   // ダウンロード（端末に保存）

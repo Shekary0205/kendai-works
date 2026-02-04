@@ -17,7 +17,11 @@
       "Bash(git branch:*)",
       "Bash(git push:*)",
       "Bash(gh api:*)",
-      "Bash(git config:*)"
+      "Bash(git config:*)",
+      "Bash(npm run lint)",
+      "Bash(npx tsc:*)",
+      "Bash(./node_modules/.bin/tsc:*)",
+      "Bash(timeout 10 npm run dev:*)"
     ]
   }
 }
