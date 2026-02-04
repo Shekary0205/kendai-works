@@ -1611,34 +1611,47 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                   <p className="text-white">読み込み中...</p>
                 </div>
               ) : previewUrl ? (
-                <>
-                  {previewMessage.type === 'image' && (
-                    <img
-                      src={previewUrl}
-                      alt={previewMessage.fileName}
-                      className="max-w-full max-h-full object-contain"
-                    />
-                  )}
+                (() => {
+                  const fileName = previewMessage.fileName?.toLowerCase() || '';
+                  const isImageFile = previewMessage.type === 'image' ||
+                    /\.(jpg|jpeg|png|gif|webp|bmp)$/i.test(fileName);
+                  const isVideoFile = previewMessage.type === 'video' ||
+                    /\.(mp4|webm|mov|avi)$/i.test(fileName);
+                  const isPdfFile = fileName.endsWith('.pdf');
 
-                  {previewMessage.type === 'video' && (
-                    <video
-                      src={previewUrl}
-                      controls
-                      className="max-w-full max-h-full"
-                    >
-                      お使いのブラウザは動画再生に対応していません。
-                    </video>
-                  )}
+                  if (isImageFile) {
+                    return (
+                      <img
+                        src={previewUrl}
+                        alt={previewMessage.fileName}
+                        className="max-w-full max-h-full object-contain"
+                      />
+                    );
+                  }
 
-                  {previewMessage.type === 'file' && previewMessage.fileName?.toLowerCase().endsWith('.pdf') && (
-                    <iframe
-                      src={previewUrl}
-                      className="w-full h-full border-0 bg-white"
-                      title={previewMessage.fileName}
-                    />
-                  )}
+                  if (isVideoFile) {
+                    return (
+                      <video
+                        src={previewUrl}
+                        controls
+                        className="max-w-full max-h-full"
+                      >
+                        お使いのブラウザは動画再生に対応していません。
+                      </video>
+                    );
+                  }
 
-                  {previewMessage.type === 'file' && !previewMessage.fileName?.toLowerCase().endsWith('.pdf') && (
+                  if (isPdfFile) {
+                    return (
+                      <iframe
+                        src={previewUrl}
+                        className="w-full h-full border-0 bg-white"
+                        title={previewMessage.fileName}
+                      />
+                    );
+                  }
+
+                  return (
                     <div className="text-center text-white">
                       <File className="w-20 h-20 mx-auto mb-4 opacity-50" />
                       <p className="text-lg mb-2">{previewMessage.fileName}</p>
@@ -1651,8 +1664,8 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                         ダウンロードして開く
                       </button>
                     </div>
-                  )}
-                </>
+                  );
+                })()
               ) : (
                 <div className="text-center text-white">
                   <File className="w-16 h-16 mx-auto mb-3 opacity-50" />
