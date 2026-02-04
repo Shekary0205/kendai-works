@@ -1,13 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { ArrowLeft, Send, Plus, Users, Activity, X, File, Image as ImageIcon, Video, Download, Search, Loader2, UsersRound, Camera, User } from 'lucide-react';
+import { ArrowLeft, Send, Plus, Users, Activity, X, File, Image as ImageIcon, Video, Download, Search, Loader2, UsersRound, Camera, User, Trash2, Check } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { useIOSPWA } from '../hooks/useIOSPWA';
-
-interface ReadInfo {
-  id: string;
-  name: string;
-}
 
 interface Message {
   id: string;
@@ -15,16 +10,12 @@ interface Message {
   senderName: string;
   receiverId?: string;
   content: string;
-  type: 'text' | 'file' | 'image' | 'video';
+  type: 'text' | 'file' | 'image' | 'video' | 'deleted';
   timestamp: string;
   fileUrl?: string;
   fileName?: string;
   fileSize?: number;
   isRead?: boolean;
-  // グループチャット用の既読情報
-  readBy?: ReadInfo[];
-  readCount?: number;
-  totalRecipients?: number;
 }
 
 interface Member {
@@ -103,8 +94,9 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   const [showGroupMembersModal, setShowGroupMembersModal] = useState(false);
   const [groupMembers, setGroupMembers] = useState<OrganizationMember[]>([]);
   const [loadingGroupMembers, setLoadingGroupMembers] = useState(false);
-  const [showReadByModal, setShowReadByModal] = useState(false);
-  const [selectedMessageForReadBy, setSelectedMessageForReadBy] = useState<Message | null>(null);
+  const [isDeleteMode, setIsDeleteMode] = useState(false);
+  const [selectedMessagesForDelete, setSelectedMessagesForDelete] = useState<Set<string>>(new Set());
+  const [deleting, setDeleting] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const pollingRef = useRef<NodeJS.Timeout | null>(null);
   const supabase = createClient();
@@ -229,14 +221,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
       );
 
       const result = await response.json();
-      console.log('[Group Messages Response]', result);
       if (response.ok && result.success) {
-        console.log('[Group Messages with Read Info]', result.messages.map((m: Message) => ({
-          id: m.id,
-          senderId: m.senderId,
-          readCount: m.readCount,
-          readBy: m.readBy,
-        })));
         setMessages(result.messages);
       }
     } catch (error) {
@@ -637,6 +622,72 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     }
   };
 
+  // メッセージ削除モードの切り替え
+  const toggleDeleteMode = () => {
+    if (isDeleteMode) {
+      setIsDeleteMode(false);
+      setSelectedMessagesForDelete(new Set());
+    } else {
+      setIsDeleteMode(true);
+    }
+  };
+
+  // 削除対象のメッセージを選択/選択解除
+  const toggleMessageSelection = (messageId: string) => {
+    const newSelected = new Set(selectedMessagesForDelete);
+    if (newSelected.has(messageId)) {
+      newSelected.delete(messageId);
+    } else {
+      newSelected.add(messageId);
+    }
+    setSelectedMessagesForDelete(newSelected);
+  };
+
+  // メッセージを削除
+  const handleDeleteMessages = async () => {
+    if (selectedMessagesForDelete.size === 0 || !selectedTarget || deleting) return;
+
+    setDeleting(true);
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const messageIds = Array.from(selectedMessagesForDelete);
+      const url = selectedTarget.type === 'group'
+        ? `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/groups/${selectedTarget.data.id}/messages/delete`
+        : `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/${selectedTarget.data.id}/messages/delete`;
+
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${session.access_token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ messageIds }),
+      });
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        // 削除されたメッセージを「送信を取り消しました」に置き換え
+        setMessages(prev => prev.map(msg =>
+          selectedMessagesForDelete.has(msg.id)
+            ? { ...msg, type: 'deleted' as const, content: '送信を取り消しました' }
+            : msg
+        ));
+        setIsDeleteMode(false);
+        setSelectedMessagesForDelete(new Set());
+      } else {
+        alert(result.error || 'メッセージの削除に失敗しました');
+      }
+    } catch (error) {
+      console.error('Failed to delete messages:', error);
+      alert('メッセージの削除に失敗しました');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const filteredMembers = members.filter(member =>
     member.name.toLowerCase().includes(searchQuery.toLowerCase())
   );
@@ -916,16 +967,29 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                     </>
                   )}
                 </div>
-                <button
-                  onClick={() => {
-                    setShowFilesModal(true);
-                    fetchSharedFiles(selectedTarget.data.id, selectedTarget.type === 'group');
-                  }}
-                  className="px-2 sm:px-3 py-1.5 sm:py-2 border-2 border-blue-500 text-blue-500 rounded-lg hover:bg-blue-50 transition-colors text-xs sm:text-sm flex items-center gap-1 sm:gap-2 flex-shrink-0"
-                >
-                  <File className="w-3 h-3 sm:w-4 sm:h-4" />
-                  <span className="hidden sm:inline">ファイル</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => {
+                      setShowFilesModal(true);
+                      fetchSharedFiles(selectedTarget.data.id, selectedTarget.type === 'group');
+                    }}
+                    className="px-2 sm:px-3 py-1.5 sm:py-2 border-2 border-blue-500 text-blue-500 rounded-lg hover:bg-blue-50 transition-colors text-xs sm:text-sm flex items-center gap-1 sm:gap-2 flex-shrink-0"
+                  >
+                    <File className="w-3 h-3 sm:w-4 sm:h-4" />
+                    <span className="hidden sm:inline">ファイル</span>
+                  </button>
+                  <button
+                    onClick={toggleDeleteMode}
+                    className={`px-2 sm:px-3 py-1.5 sm:py-2 border-2 rounded-lg transition-colors text-xs sm:text-sm flex items-center gap-1 sm:gap-2 flex-shrink-0 ${
+                      isDeleteMode
+                        ? 'border-red-500 text-red-500 bg-red-50'
+                        : 'border-gray-400 text-gray-500 hover:bg-gray-50'
+                    }`}
+                  >
+                    <Trash2 className="w-3 h-3 sm:w-4 sm:h-4" />
+                    <span className="hidden sm:inline">{isDeleteMode ? 'キャンセル' : '取り消し'}</span>
+                  </button>
+                </div>
               </div>
 
               {/* メッセージエリア */}
@@ -944,10 +1008,32 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                       key={message.id}
                       className={`flex ${message.senderId === currentUserId ? 'justify-end' : 'justify-start'}`}
                     >
+                      {/* 削除モードで自分のメッセージにチェックボックス表示 */}
+                      {isDeleteMode && message.senderId === currentUserId && message.type !== 'deleted' && (
+                        <button
+                          onClick={() => toggleMessageSelection(message.id)}
+                          className={`flex-shrink-0 w-6 h-6 rounded-full border-2 flex items-center justify-center mr-2 self-center transition-colors ${
+                            selectedMessagesForDelete.has(message.id)
+                              ? 'bg-red-500 border-red-500 text-white'
+                              : 'border-gray-300 hover:border-red-400'
+                          }`}
+                        >
+                          {selectedMessagesForDelete.has(message.id) && (
+                            <Check className="w-4 h-4" />
+                          )}
+                        </button>
+                      )}
                       <div className={`max-w-[85%] sm:max-w-xs md:max-w-md lg:max-w-lg ${message.senderId === currentUserId ? 'order-2' : 'order-1'}`}>
                         {/* グループチャットで自分以外のメッセージに送信者名を表示 */}
                         {selectedTarget.type === 'group' && message.senderId !== currentUserId && (
                           <p className="text-xs text-gray-500 mb-1 px-2">{message.senderName}</p>
+                        )}
+
+                        {/* 削除されたメッセージ */}
+                        {message.type === 'deleted' && (
+                          <div className="px-3 sm:px-4 py-2 rounded-2xl text-sm sm:text-base bg-gray-200 text-gray-500 italic">
+                            <p>送信を取り消しました</p>
+                          </div>
                         )}
 
                         {message.type === 'text' && (
@@ -1046,33 +1132,15 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                         )}
 
                         {/* 時刻と既読表示 */}
-                        <div className={`flex items-center gap-1.5 mt-1 px-2 ${message.senderId === currentUserId ? 'justify-end' : 'justify-start'}`}>
-                          <p className="text-gray-500 text-xs">{formatMessageTime(message.timestamp)}</p>
-                          {/* 自分が送信したメッセージの既読表示 */}
-                          {message.senderId === currentUserId && (
-                            <>
-                              {selectedTarget.type === 'member' ? (
-                                // 個人チャット: 既読かどうか
-                                message.isRead && (
-                                  <span className="text-blue-500 text-xs">既読</span>
-                                )
-                              ) : (
-                                // グループチャット: 既読人数
-                                (message.readCount !== undefined && message.readCount > 0) && (
-                                  <button
-                                    onClick={() => {
-                                      setSelectedMessageForReadBy(message);
-                                      setShowReadByModal(true);
-                                    }}
-                                    className="text-blue-500 text-xs hover:text-blue-600 hover:underline"
-                                  >
-                                    既読 {message.readCount}
-                                  </button>
-                                )
-                              )}
-                            </>
-                          )}
-                        </div>
+                        {message.type !== 'deleted' && (
+                          <div className={`flex items-center gap-1.5 mt-1 px-2 ${message.senderId === currentUserId ? 'justify-end' : 'justify-start'}`}>
+                            <p className="text-gray-500 text-xs">{formatMessageTime(message.timestamp)}</p>
+                            {/* 自分が送信したメッセージの既読表示（個人チャットのみ） */}
+                            {message.senderId === currentUserId && selectedTarget.type === 'member' && message.isRead && (
+                              <span className="text-blue-500 text-xs">既読</span>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </div>
                   ))
@@ -1088,6 +1156,31 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                     <span className="text-sm">ファイルをアップロード中...</span>
                   </div>
                 )}
+                {/* 削除モード時の確定ボタン */}
+                {isDeleteMode ? (
+                  <div className="flex items-center justify-between">
+                    <p className="text-gray-600 text-sm">
+                      {selectedMessagesForDelete.size}件のメッセージを選択中
+                    </p>
+                    <button
+                      onClick={handleDeleteMessages}
+                      disabled={selectedMessagesForDelete.size === 0 || deleting}
+                      className="px-4 py-2 bg-red-500 text-white rounded-lg hover:bg-red-600 transition-colors disabled:opacity-50 flex items-center gap-2"
+                    >
+                      {deleting ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          削除中...
+                        </>
+                      ) : (
+                        <>
+                          <Trash2 className="w-4 h-4" />
+                          取り消す
+                        </>
+                      )}
+                    </button>
+                  </div>
+                ) : (
                 <div className="flex items-end gap-2">
                   {/* 添付メニュー */}
                   <div className="relative">
@@ -1169,6 +1262,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                     )}
                   </button>
                 </div>
+                )}
               </div>
             </>
           ) : (
@@ -1615,58 +1709,6 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
         </div>
       )}
 
-      {/* 既読者一覧モーダル */}
-      {showReadByModal && selectedMessageForReadBy && (
-        <div className="fixed inset-0 flex items-center justify-center p-4 z-50">
-          <div
-            className="absolute inset-0 bg-black bg-opacity-50"
-            onClick={() => {
-              setShowReadByModal(false);
-              setSelectedMessageForReadBy(null);
-            }}
-          />
-          <div className="bg-white rounded-2xl shadow-2xl max-w-sm w-full max-h-[70vh] overflow-hidden relative z-10">
-            <div className="p-4 sm:p-5 border-b border-gray-200 flex items-center justify-between">
-              <div>
-                <h3 className="text-gray-900 font-bold">既読</h3>
-                <p className="text-gray-500 text-sm">
-                  {selectedMessageForReadBy.readCount || 0}人が既読
-                </p>
-              </div>
-              <button
-                onClick={() => {
-                  setShowReadByModal(false);
-                  setSelectedMessageForReadBy(null);
-                }}
-                className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
-              >
-                <X className="w-5 h-5 text-gray-600" />
-              </button>
-            </div>
-            <div className="p-4 overflow-y-auto max-h-[calc(70vh-80px)]">
-              {(!selectedMessageForReadBy.readBy || selectedMessageForReadBy.readBy.length === 0) ? (
-                <div className="text-center py-6 text-gray-500">
-                  まだ誰も既読していません
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {selectedMessageForReadBy.readBy.map((reader) => (
-                    <div
-                      key={reader.id}
-                      className="flex items-center gap-3 p-3 bg-gray-50 rounded-xl"
-                    >
-                      <div className="w-9 h-9 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center flex-shrink-0">
-                        <User className="w-4 h-4 text-white" />
-                      </div>
-                      <p className="text-gray-900 text-sm truncate">{reader.name}</p>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

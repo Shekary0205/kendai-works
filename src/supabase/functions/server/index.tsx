@@ -4866,6 +4866,67 @@ app.post("/make-server-04680042/chats/:organizationId/:partnerId/messages", asyn
   }
 });
 
+// 個人チャットメッセージ削除エンドポイント
+app.post("/make-server-04680042/chats/:organizationId/:partnerId/messages/delete", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const partnerId = c.req.param('partnerId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    const body = await c.req.json();
+    const { messageIds } = body;
+
+    if (!messageIds || !Array.isArray(messageIds) || messageIds.length === 0) {
+      return c.json({ error: '削除するメッセージIDが必要です' }, 400);
+    }
+
+    // メッセージが自分のものか確認し、削除済みに更新
+    const { data: updatedMessages, error: updateError } = await supabase
+      .from('chat_messages')
+      .update({
+        message_type: 'deleted',
+        content: '送信を取り消しました',
+        file_path: null,
+        file_name: null,
+        file_url: null,
+        file_size: null,
+      })
+      .eq('organization_id', organizationId)
+      .eq('sender_id', user.id)
+      .eq('receiver_id', partnerId)
+      .in('id', messageIds)
+      .select();
+
+    if (updateError) {
+      console.error('Message delete error:', updateError);
+      return c.json({ error: 'メッセージの削除に失敗しました' }, 500);
+    }
+
+    return c.json({
+      success: true,
+      deletedCount: updatedMessages?.length || 0,
+    });
+
+  } catch (error) {
+    console.error('Delete message error:', error);
+    return c.json({ error: `メッセージ削除中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
 // 共有ファイル一覧取得エンドポイント
 app.get("/make-server-04680042/chats/:organizationId/:partnerId/files", async (c) => {
   try {
@@ -5897,6 +5958,77 @@ app.post("/make-server-04680042/chats/:organizationId/groups/:groupId/messages",
   } catch (error) {
     console.error('Send group message error:', error);
     return c.json({ error: `メッセージ送信中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// グループメッセージ削除エンドポイント
+app.post("/make-server-04680042/chats/:organizationId/groups/:groupId/messages/delete", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const groupId = c.req.param('groupId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // ユーザーがグループのメンバーか確認
+    const { data: membership, error: membershipError } = await supabase
+      .from('chat_group_members')
+      .select('id')
+      .eq('group_id', groupId)
+      .eq('user_id', user.id)
+      .maybeSingle();
+
+    if (membershipError || !membership) {
+      return c.json({ error: 'このグループのメッセージを削除する権限がありません' }, 403);
+    }
+
+    const body = await c.req.json();
+    const { messageIds } = body;
+
+    if (!messageIds || !Array.isArray(messageIds) || messageIds.length === 0) {
+      return c.json({ error: '削除するメッセージIDが必要です' }, 400);
+    }
+
+    // メッセージが自分のものか確認し、削除済みに更新
+    const { data: updatedMessages, error: updateError } = await supabase
+      .from('chat_group_messages')
+      .update({
+        message_type: 'deleted',
+        content: '送信を取り消しました',
+        file_path: null,
+        file_name: null,
+        file_url: null,
+        file_size: null,
+      })
+      .eq('group_id', groupId)
+      .eq('sender_id', user.id)
+      .in('id', messageIds)
+      .select();
+
+    if (updateError) {
+      console.error('Message delete error:', updateError);
+      return c.json({ error: 'メッセージの削除に失敗しました' }, 500);
+    }
+
+    return c.json({
+      success: true,
+      deletedCount: updatedMessages?.length || 0,
+    });
+
+  } catch (error) {
+    console.error('Delete group message error:', error);
+    return c.json({ error: `メッセージ削除中にエラーが発生しました: ${error.message}` }, 500);
   }
 });
 
