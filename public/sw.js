@@ -35,22 +35,23 @@ self.addEventListener('push', function(event) {
   }
 
   // 通知を表示
+  // Androidでヘッドアップ通知を確実に表示するための設定
   const options = {
     body: data.body,
     icon: data.icon,
     badge: data.badge,
-    vibrate: [200, 100, 200, 100, 200], // より強いバイブレーションパターン
+    vibrate: [300, 100, 300, 100, 300], // より強いバイブレーションパターン
     data: data.data,
     actions: [
       { action: 'open', title: '開く' },
       { action: 'close', title: '閉じる' }
     ],
-    // 通知が複数ある場合にまとめる
-    tag: data.tag || data.data?.tag || 'default',
-    renotify: true,
-    // ヘッドアップ通知（画面上部にポップアップ）を表示するための設定
-    requireInteraction: true, // ユーザーが操作するまで表示を維持
-    silent: false, // サウンドを有効化（ヘッドアップ通知に必要）
+    // 各通知をユニークにして確実に表示
+    tag: data.tag || 'kendai-' + Date.now(),
+    renotify: true, // 同じタグでも再通知
+    // Androidでヘッドアップ通知を表示するための設定
+    requireInteraction: false, // falseの方がAndroidでヘッドアップ表示されやすい
+    silent: false, // サウンドを有効化
     timestamp: Date.now() // 通知の時刻
   };
 

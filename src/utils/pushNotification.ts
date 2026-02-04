@@ -85,7 +85,7 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
 }
 
 /**
- * プッシュ通知を購読
+ * プッシュ通知を購読（単一団体用）
  *
  * 1. Service Workerの登録を取得
  * 2. PushManagerで購読を作成
@@ -122,7 +122,41 @@ export async function subscribeToPushNotifications(
 }
 
 /**
- * 購読情報をサーバーに保存
+ * プッシュ通知を全団体で購読
+ *
+ * ユーザーが所属する全ての団体に対してプッシュ通知の購読を登録します
+ */
+export async function subscribeToPushNotificationsForAllOrganizations(
+  userId: string
+): Promise<PushSubscription | null> {
+  try {
+    // 1. Service Workerの登録を取得
+    const registration = await navigator.serviceWorker.ready;
+
+    // 2. 既存の購読があるかチェック
+    let subscription = await registration.pushManager.getSubscription();
+
+    if (!subscription) {
+      // 3. 新しい購読を作成
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
+      });
+      console.log('New push subscription created:', subscription);
+    }
+
+    // 4. 全団体の購読情報をサーバーに保存
+    await saveSubscriptionToServerForAllOrganizations(subscription, userId);
+
+    return subscription;
+  } catch (error) {
+    console.error('Failed to subscribe to push notifications for all organizations:', error);
+    return null;
+  }
+}
+
+/**
+ * 購読情報をサーバーに保存（単一団体用）
  */
 async function saveSubscriptionToServer(
   subscription: PushSubscription,
@@ -167,7 +201,50 @@ async function saveSubscriptionToServer(
 }
 
 /**
- * プッシュ通知の購読を解除
+ * 購読情報を全団体に対してサーバーに保存
+ */
+async function saveSubscriptionToServerForAllOrganizations(
+  subscription: PushSubscription,
+  userId: string
+): Promise<void> {
+  const supabase = createClient();
+  const { data: { session } } = await supabase.auth.getSession();
+
+  if (!session?.access_token) {
+    throw new Error('Not authenticated');
+  }
+
+  // 購読情報をJSON形式で取得
+  const subscriptionJSON = subscription.toJSON();
+
+  const response = await fetch(
+    `https://${projectId}.supabase.co/functions/v1/make-server-04680042/push-subscriptions/all`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${session.access_token}`,
+      },
+      body: JSON.stringify({
+        userId,
+        subscription: {
+          endpoint: subscriptionJSON.endpoint,
+          keys: subscriptionJSON.keys
+        }
+      }),
+    }
+  );
+
+  if (!response.ok) {
+    const error = await response.json();
+    throw new Error(error.error || 'Failed to save subscription for all organizations');
+  }
+
+  console.log('Subscription saved to server for all organizations');
+}
+
+/**
+ * プッシュ通知の購読を解除（単一団体用）
  */
 export async function unsubscribeFromPushNotifications(
   userId: string,
@@ -196,7 +273,35 @@ export async function unsubscribeFromPushNotifications(
 }
 
 /**
- * サーバーから購読情報を削除
+ * プッシュ通知の購読を全団体から解除
+ */
+export async function unsubscribeFromPushNotificationsForAllOrganizations(
+  userId: string
+): Promise<boolean> {
+  try {
+    const registration = await navigator.serviceWorker.ready;
+    const subscription = await registration.pushManager.getSubscription();
+
+    if (subscription) {
+      // ブラウザ側の購読を解除
+      await subscription.unsubscribe();
+
+      // サーバー側の全団体の購読情報を削除
+      await deleteSubscriptionFromServerForAllOrganizations(userId);
+
+      console.log('Unsubscribed from push notifications for all organizations');
+      return true;
+    }
+
+    return false;
+  } catch (error) {
+    console.error('Failed to unsubscribe from all organizations:', error);
+    return false;
+  }
+}
+
+/**
+ * サーバーから購読情報を削除（単一団体用）
  */
 async function deleteSubscriptionFromServer(
   userId: string,
@@ -222,6 +327,35 @@ async function deleteSubscriptionFromServer(
   if (!response.ok) {
     const error = await response.json();
     throw new Error(error.error || 'Failed to delete subscription');
+  }
+}
+
+/**
+ * サーバーから全団体の購読情報を削除
+ */
+async function deleteSubscriptionFromServerForAllOrganizations(
+  userId: string
+): Promise<void> {
+  const supabase = createClient();
+  const { data: { session } } = await supabase.auth.getSession();
+
+  if (!session?.access_token) {
+    throw new Error('Not authenticated');
+  }
+
+  const response = await fetch(
+    `https://${projectId}.supabase.co/functions/v1/make-server-04680042/push-subscriptions/all`,
+    {
+      method: 'DELETE',
+      headers: {
+        'Authorization': `Bearer ${session.access_token}`,
+      },
+    }
+  );
+
+  if (!response.ok) {
+    const error = await response.json();
+    throw new Error(error.error || 'Failed to delete subscriptions for all organizations');
   }
 }
 

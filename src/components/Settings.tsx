@@ -5,8 +5,8 @@ import {
   getNotificationPermission,
   registerServiceWorker,
   requestNotificationPermission,
-  subscribeToPushNotifications,
-  unsubscribeFromPushNotifications,
+  subscribeToPushNotificationsForAllOrganizations,
+  unsubscribeFromPushNotificationsForAllOrganizations,
   isPushNotificationEnabled
 } from '../utils/pushNotification';
 import { projectId, publicAnonKey } from '../utils/supabase/info';
@@ -116,19 +116,19 @@ export function Settings({
     initPushNotification();
   }, []);
 
-  // プッシュ通知の有効/無効を切り替え
+  // プッシュ通知の有効/無効を切り替え（全団体共通）
   const handleTogglePushNotification = async () => {
     setIsTogglingPush(true);
     try {
       if (pushNotificationEnabled) {
-        // 無効化
-        const success = await unsubscribeFromPushNotifications(currentUserId, organizationId);
+        // 無効化（全団体から）
+        const success = await unsubscribeFromPushNotificationsForAllOrganizations(currentUserId);
         if (success) {
           setPushNotificationEnabled(false);
-          alert('プッシュ通知を無効にしました');
+          alert('プッシュ通知を無効にしました（全ての団体）');
         }
       } else {
-        // 有効化
+        // 有効化（全団体に対して）
         const permission = await requestNotificationPermission();
 
         if (permission === 'denied') {
@@ -137,10 +137,10 @@ export function Settings({
         }
 
         if (permission === 'granted') {
-          const subscription = await subscribeToPushNotifications(currentUserId, organizationId);
+          const subscription = await subscribeToPushNotificationsForAllOrganizations(currentUserId);
           if (subscription) {
             setPushNotificationEnabled(true);
-            alert('プッシュ通知を有効にしました');
+            alert('プッシュ通知を有効にしました（全ての団体）');
           } else {
             alert('プッシュ通知の設定に失敗しました');
           }
@@ -578,7 +578,7 @@ export function Settings({
           </div>
           <div>
             <h3 className="text-gray-900">プッシュ通知</h3>
-            <p className="text-gray-500 text-sm">アプリを開いていなくても通知を受け取れます</p>
+            <p className="text-gray-500 text-sm">アプリを開いていなくても通知を受け取れます（全団体共通）</p>
           </div>
         </div>
 
@@ -630,7 +630,7 @@ export function Settings({
             {pushNotificationEnabled && (
               <div className="p-4 bg-green-50 border border-green-200 rounded-lg">
                 <p className="text-green-800 text-sm">
-                  プッシュ通知が有効です。以下の通知を受け取ります:
+                  プッシュ通知が有効です（所属している全ての団体で通知を受け取ります）:
                 </p>
                 <ul className="mt-2 text-green-700 text-sm list-disc list-inside">
                   <li>チャットメッセージ</li>

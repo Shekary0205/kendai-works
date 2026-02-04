@@ -6881,6 +6881,118 @@ app.delete("/make-server-04680042/push-subscriptions/:organizationId", async (c)
   }
 });
 
+// プッシュ購読を全団体に保存
+app.post("/make-server-04680042/push-subscriptions/all", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const { userId, subscription } = await c.req.json();
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    if (!subscription?.endpoint || !subscription?.keys) {
+      return c.json({ error: '無効な購読情報です' }, 400);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // ユーザーが所属する全団体を取得
+    const { data: memberships, error: membershipError } = await supabase
+      .from('organization_members')
+      .select('organization_id')
+      .eq('user_id', userId);
+
+    if (membershipError) {
+      console.error('Fetch memberships error:', membershipError);
+      return c.json({ error: '団体情報の取得に失敗しました' }, 500);
+    }
+
+    if (!memberships || memberships.length === 0) {
+      return c.json({ error: '所属団体が見つかりません' }, 404);
+    }
+
+    // 各団体に対して購読を保存
+    const upsertPromises = memberships.map((m: { organization_id: string }) =>
+      supabase
+        .from('push_subscriptions')
+        .upsert({
+          user_id: userId,
+          organization_id: m.organization_id,
+          endpoint: subscription.endpoint,
+          p256dh: subscription.keys.p256dh,
+          auth: subscription.keys.auth,
+          updated_at: new Date().toISOString(),
+        }, {
+          onConflict: 'user_id,organization_id'
+        })
+    );
+
+    const results = await Promise.all(upsertPromises);
+    const errors = results.filter(r => r.error);
+
+    if (errors.length > 0) {
+      console.error('Upsert push subscription errors:', errors);
+      return c.json({ error: '一部の購読の保存に失敗しました' }, 500);
+    }
+
+    return c.json({
+      success: true,
+      message: `プッシュ通知を全ての団体(${memberships.length}件)で有効にしました`
+    });
+
+  } catch (error) {
+    console.error('Save push subscription for all organizations error:', error);
+    return c.json({ error: `購読保存中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// プッシュ購読を全団体から削除
+app.delete("/make-server-04680042/push-subscriptions/all", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // ユーザーの全ての購読を削除
+    const { error: deleteError } = await supabase
+      .from('push_subscriptions')
+      .delete()
+      .eq('user_id', user.id);
+
+    if (deleteError) {
+      console.error('Delete push subscriptions error:', deleteError);
+      return c.json({ error: '購読の削除に失敗しました' }, 500);
+    }
+
+    return c.json({ success: true, message: '全ての団体でプッシュ通知を無効にしました' });
+
+  } catch (error) {
+    console.error('Delete push subscriptions for all organizations error:', error);
+    return c.json({ error: `購読削除中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
 // プッシュ通知を送信するヘルパー関数
 async function sendPushNotification(
   supabase: ReturnType<typeof createClient>,
@@ -6923,7 +7035,12 @@ async function sendPushNotification(
         icon: '/icon-192x192.png',
         badge: '/icon-72x72.png',
         data: payload.data || {},
-      })
+        tag: payload.data?.tag || 'kendai-works',
+      }),
+      {
+        urgency: 'high', // Androidでヘッドアップ通知を表示するために必要
+        TTL: 60 * 60 * 24, // 24時間有効
+      }
     );
 
     console.log(`Push notification sent to user ${targetUserId}`);
