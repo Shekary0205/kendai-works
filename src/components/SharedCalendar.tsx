@@ -693,15 +693,15 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-4 sm:p-6 space-y-4 sm:space-y-5">
+        <form onSubmit={handleSubmit} className="p-4 sm:p-6 space-y-3 sm:space-y-4">
           {/* イベントタイトル */}
           <div>
-            <label className="block text-gray-700 text-sm sm:text-base mb-1.5 sm:mb-2">イベント名</label>
+            <label className="block text-gray-700 text-sm sm:text-base mb-1 sm:mb-2">イベント名</label>
             <input
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              className="w-full px-3 sm:px-4 py-3.5 sm:py-4 text-sm sm:text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              className="w-[90%] px-3 sm:px-4 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
               placeholder="イベント名を入力"
               required
               disabled={!canEdit}
@@ -710,37 +710,37 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
 
           {/* 日付 */}
           <div>
-            <label className="block text-gray-700 text-sm sm:text-base mb-1.5 sm:mb-2">日付</label>
+            <label className="block text-gray-700 text-sm sm:text-base mb-1 sm:mb-2">日付</label>
             <input
               type="date"
               value={formatDateToString(eventDate)}
               onChange={(e) => setEventDate(parseDateString(e.target.value))}
-              className="w-full px-3 sm:px-4 py-3.5 sm:py-4 text-sm sm:text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              className="w-[90%] px-3 sm:px-4 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
               required
               disabled={!canEdit}
             />
           </div>
 
           {/* 時間 */}
-          <div className="grid grid-cols-2 gap-3 sm:gap-4">
+          <div className="grid grid-cols-2 gap-2 sm:gap-4 w-[90%]">
             <div>
-              <label className="block text-gray-700 text-sm sm:text-base mb-1.5 sm:mb-2">開始時刻</label>
+              <label className="block text-gray-700 text-sm sm:text-base mb-1 sm:mb-2">開始時刻</label>
               <input
                 type="time"
                 value={startTime}
                 onChange={(e) => setStartTime(e.target.value)}
-                className="w-full px-3 sm:px-4 py-3.5 sm:py-4 text-sm sm:text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                className="w-full px-3 sm:px-4 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                 required
                 disabled={!canEdit}
               />
             </div>
             <div>
-              <label className="block text-gray-700 text-sm sm:text-base mb-1.5 sm:mb-2">終了時刻</label>
+              <label className="block text-gray-700 text-sm sm:text-base mb-1 sm:mb-2">終了時刻</label>
               <input
                 type="time"
                 value={endTime}
                 onChange={(e) => setEndTime(e.target.value)}
-                className="w-full px-3 sm:px-4 py-3.5 sm:py-4 text-sm sm:text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                className="w-full px-3 sm:px-4 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                 required
                 disabled={!canEdit}
               />
@@ -749,11 +749,11 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
 
           {/* 説明 */}
           <div>
-            <label className="block text-gray-700 text-sm sm:text-base mb-1.5 sm:mb-2">説明</label>
+            <label className="block text-gray-700 text-sm sm:text-base mb-1 sm:mb-2">説明</label>
             <textarea
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              className="w-full px-3 sm:px-4 py-3.5 sm:py-4 text-sm sm:text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none"
+              className="w-[90%] px-3 sm:px-4 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none"
               rows={3}
               placeholder="イベントの詳細を入力"
               disabled={!canEdit}
@@ -782,11 +782,11 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
 
           {/* 参加者選択 */}
           <div>
-            <label className="block text-gray-700 text-sm sm:text-base mb-1.5 sm:mb-2 flex items-center gap-2">
+            <label className="block text-gray-700 text-sm sm:text-base mb-1 sm:mb-2 flex items-center gap-2">
               <UsersIcon className="w-4 h-4" />
               参加者{canEdit ? '選択' : ''}
             </label>
-            <div className="border border-gray-300 rounded-lg p-3 sm:p-4 max-h-36 sm:max-h-48 overflow-y-auto">
+            <div className="w-[90%] border border-gray-300 rounded-lg p-3 sm:p-4 max-h-36 sm:max-h-48 overflow-y-auto">
               {organizationMembers.map((member) => (
                 <label key={member.id} className={`flex items-center py-1.5 sm:py-2 hover:bg-gray-50 rounded px-2 ${canEdit ? 'cursor-pointer' : ''}`}>
                   <input
@@ -809,7 +809,7 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
 
           {/* 参加団体 */}
           <div>
-            <label className="block text-gray-700 text-sm sm:text-base mb-1.5 sm:mb-2 flex items-center gap-2">
+            <label className="block text-gray-700 text-sm sm:text-base mb-1 sm:mb-2 flex items-center gap-2">
               <Building2 className="w-4 h-4" />
               参加団体
             </label>
@@ -820,14 +820,14 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
                   value={participatingOrganizations}
                   onChange={(e) => setParticipatingOrganizations(e.target.value)}
                   placeholder="参加団体名を入力（例：〇〇大学、△△サークル）"
-                  className="w-full px-3 sm:px-4 py-3.5 sm:py-4 text-sm sm:text-base border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-[90%] px-3 sm:px-4 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
                 <p className="mt-1 text-xs text-gray-500">
                   複数の場合は読点（、）で区切って入力してください
                 </p>
               </>
             ) : (
-              <p className="text-gray-600 text-sm sm:text-base px-3 sm:px-4 py-3.5 sm:py-4 bg-gray-50 rounded-lg">
+              <p className="w-[90%] text-gray-600 text-sm sm:text-base px-3 sm:px-4 py-2 bg-gray-50 rounded-lg">
                 {participatingOrganizations || '（未設定）'}
               </p>
             )}
