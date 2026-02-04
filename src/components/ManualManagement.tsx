@@ -257,21 +257,20 @@ export function ManualManagement({
     }
   };
 
-  // マニュアルクリック時の処理（PDFをダウンロード）
-  const handleManualClick = async (manual: Manual) => {
-    // ダウンロード処理を実行
-    await handleDownload(manual);
+  // スマホかどうかを判定
+  const isMobile = () => {
+    return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
   };
 
-  // ダウンロード（端末に保存）
-  const handleDownload = async (manual: Manual, e?: React.MouseEvent) => {
-    if (e) {
-      e.stopPropagation();
-    }
+  // マニュアルクリック時の処理
+  const handleManualClick = async (manual: Manual) => {
     try {
       setDownloading(manual.id);
       const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
+      if (!session) {
+        setDownloading(null);
+        return;
+      }
 
       const response = await fetch(
         `https://${projectId}.supabase.co/functions/v1/make-server-04680042/manuals/${organizationId}/${manual.id}/download`,
@@ -284,17 +283,73 @@ export function ManualManagement({
 
       const result = await response.json();
       if (response.ok && result.success) {
-        // ファイルをfetchしてBlobとしてダウンロード
-        const fileResponse = await fetch(result.downloadUrl);
-        const blob = await fileResponse.blob();
-        const url = window.URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = result.fileName;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        window.URL.revokeObjectURL(url);
+        if (isMobile()) {
+          // スマホ: 新しいタブでPDFを開く（ブラウザ内蔵ビューワーで表示）
+          window.open(result.downloadUrl, '_blank');
+        } else {
+          // PC: ダウンロード
+          const fileResponse = await fetch(result.downloadUrl);
+          const blob = await fileResponse.blob();
+          const url = window.URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = result.fileName;
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          window.URL.revokeObjectURL(url);
+        }
+      } else {
+        alert(result.error || 'ファイルを開けませんでした');
+      }
+    } catch (error) {
+      console.error('Failed to open manual:', error);
+      alert('ファイルを開けませんでした');
+    } finally {
+      setDownloading(null);
+    }
+  };
+
+  // ダウンロード（端末に保存）- ダウンロードボタン用
+  const handleDownload = async (manual: Manual, e?: React.MouseEvent) => {
+    if (e) {
+      e.stopPropagation();
+    }
+    try {
+      setDownloading(manual.id);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) {
+        setDownloading(null);
+        return;
+      }
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/manuals/${organizationId}/${manual.id}/download`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        if (isMobile()) {
+          // スマホ: 新しいタブでPDFを開く
+          window.open(result.downloadUrl, '_blank');
+        } else {
+          // PC: ダウンロード
+          const fileResponse = await fetch(result.downloadUrl);
+          const blob = await fileResponse.blob();
+          const url = window.URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = result.fileName;
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          window.URL.revokeObjectURL(url);
+        }
       } else {
         alert(result.error || 'ダウンロードに失敗しました');
       }
