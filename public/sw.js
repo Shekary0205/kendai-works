@@ -11,7 +11,9 @@ self.addEventListener('push', function(event) {
     body: '通知があります',
     icon: '/icon-192x192.png',
     badge: '/icon-72x72.png',
-    data: { url: '/' }
+    data: { url: '/' },
+    tag: 'default',
+    priority: 'high'
   };
 
   // プッシュイベントにデータが含まれている場合
@@ -23,7 +25,9 @@ self.addEventListener('push', function(event) {
         body: payload.body || data.body,
         icon: payload.icon || data.icon,
         badge: payload.badge || data.badge,
-        data: payload.data || data.data
+        data: payload.data || data.data,
+        tag: payload.tag || data.tag,
+        priority: payload.priority || data.priority
       };
     } catch (e) {
       console.error('[Service Worker] Failed to parse push data:', e);
@@ -35,15 +39,19 @@ self.addEventListener('push', function(event) {
     body: data.body,
     icon: data.icon,
     badge: data.badge,
-    vibrate: [100, 50, 100], // バイブレーションパターン
+    vibrate: [200, 100, 200, 100, 200], // より強いバイブレーションパターン
     data: data.data,
     actions: [
       { action: 'open', title: '開く' },
       { action: 'close', title: '閉じる' }
     ],
     // 通知が複数ある場合にまとめる
-    tag: data.data?.tag || 'default',
-    renotify: true
+    tag: data.tag || data.data?.tag || 'default',
+    renotify: true,
+    // ヘッドアップ通知（画面上部にポップアップ）を表示するための設定
+    requireInteraction: true, // ユーザーが操作するまで表示を維持
+    silent: false, // サウンドを有効化（ヘッドアップ通知に必要）
+    timestamp: Date.now() // 通知の時刻
   };
 
   event.waitUntil(
