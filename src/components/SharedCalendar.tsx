@@ -431,20 +431,20 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                         <div
                           key={event.id}
                           onClick={(e) => handleEventClick(event, e)}
-                          className={`${event.color} text-white px-0.5 leading-[1] py-0 rounded text-[3px] sm:text-[5px] hover:opacity-80 transition-opacity flex items-center ${
+                          className={`${event.color} text-white px-0.5 leading-[1] py-0 rounded text-[2px] sm:text-[4px] hover:opacity-80 transition-opacity flex items-center ${
                             event.isShared ? 'border border-dashed border-white/50' : ''
                           }`}
                           title={event.isShared ? `${event.title} (${event.sharedFrom}から共有)` : event.title}
                         >
                           {isParticipant && (
-                            <User className="w-1 h-1 sm:w-1.5 sm:h-1.5 flex-shrink-0" />
+                            <User className="w-0.5 h-0.5 sm:w-1 sm:h-1 flex-shrink-0" />
                           )}
                           <span className="truncate min-w-0">{event.title}</span>
                         </div>
                       );
                     })}
                     {dayEvents.length > 6 && (
-                      <div className="text-[3px] sm:text-[5px] text-gray-500 text-center leading-none">
+                      <div className="text-[2px] sm:text-[4px] text-gray-500 text-center leading-none">
                         +{dayEvents.length - 6}
                       </div>
                     )}
