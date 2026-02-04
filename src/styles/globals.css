@@ -185,27 +185,26 @@ html {
 }
 
 /* iOS Safari PWA viewport fix */
-html, body {
+html {
   height: 100%;
-  overflow: hidden;
+  height: -webkit-fill-available;
+}
+
+body {
+  min-height: 100%;
+  min-height: -webkit-fill-available;
+  margin: 0;
+  padding: 0;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+  box-sizing: border-box;
 }
 
 #root {
   height: 100%;
+  width: 100%;
   overflow: auto;
   -webkit-overflow-scrolling: touch;
-}
-
-/* Use dynamic viewport height for iOS Safari */
-@supports (height: 100dvh) {
-  html, body, #root {
-    height: 100dvh;
-  }
-}
-
-/* iOS Safari PWA safe area support */
-@supports (padding-bottom: env(safe-area-inset-bottom)) {
-  .safe-area-bottom {
-    padding-bottom: env(safe-area-inset-bottom);
-  }
 }
