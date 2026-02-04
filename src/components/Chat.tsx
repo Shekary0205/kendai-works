@@ -810,7 +810,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
       </div>
 
       {/* チャットエリア */}
-      <div className="flex bg-white" style={{ height: 'calc(100dvh - 73px)', minHeight: 'calc(100vh - 73px)' }}>
+      <div className="h-[calc(100vh-73px)] flex bg-white">
         {/* メンバー/グループリスト（デスクトップ） */}
         <div className="hidden lg:flex w-80 border-r border-gray-200 flex-col flex-shrink-0">
           {renderList()}
@@ -1031,7 +1031,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
               </div>
 
               {/* 入力エリア */}
-              <div className="p-3 sm:p-4 border-t border-gray-200 bg-white flex-shrink-0 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pb-[calc(1rem+env(safe-area-inset-bottom))]">
+              <div className="p-3 sm:p-4 border-t border-gray-200 bg-white flex-shrink-0">
                 {uploading && (
                   <div className="flex items-center gap-2 mb-2 text-blue-600">
                     <Loader2 className="w-4 h-4 animate-spin" />

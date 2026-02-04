@@ -183,27 +183,3 @@
 html {
   font-size: var(--font-size);
 }
-
-/* iOS Safari PWA viewport fix */
-html, body {
-  height: 100%;
-  margin: 0;
-  padding: 0;
-}
-
-#root {
-  height: 100%;
-  width: 100%;
-  overflow: auto;
-  -webkit-overflow-scrolling: touch;
-  /* Safari用の下部余白 */
-  padding-bottom: env(safe-area-inset-bottom, 20px);
-  box-sizing: border-box;
-}
-
-/* Safari standalone mode (PWA) detection */
-@media all and (display-mode: standalone) {
-  #root {
-    padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 20px);
-  }
-}
