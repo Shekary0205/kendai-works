@@ -182,6 +182,7 @@
 
 html {
   font-size: var(--font-size);
+  --vh: 1vh;
 }
 
 /* iOS Safari PWA viewport fix */
@@ -198,19 +199,11 @@ html, body {
   -webkit-overflow-scrolling: touch;
 }
 
-/* PWAモード（スタンドアロン）の場合、100vhを調整 */
-@media all and (display-mode: standalone) {
-  :root {
-    --pwa-bottom-offset: 34px;
-  }
+/* iOS PWA mode - use actual viewport height */
+html.ios-pwa .min-h-screen {
+  min-height: calc(var(--vh, 1vh) * 100) !important;
+}
 
-  /* min-h-screenの代わりにcalcで調整 */
-  .min-h-screen {
-    min-height: calc(100vh - var(--pwa-bottom-offset)) !important;
-  }
-
-  /* h-[calc(100vh-XXpx)]のパターンを調整 */
-  [class*="h-[calc(100vh"] {
-    height: calc(100vh - var(--pwa-bottom-offset) - 73px) !important;
-  }
+html.ios-pwa .h-\[calc\(100vh-73px\)\] {
+  height: calc(var(--vh, 1vh) * 100 - 73px) !important;
 }
