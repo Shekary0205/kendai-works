@@ -424,28 +424,29 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                   }`}>
                     {date.getDate()}
                   </div>
-                  <div className="space-y-0.5 sm:space-y-1">
-                    {dayEvents.slice(0, 2).map((event) => {
+                  <div className="space-y-0.5">
+                    {dayEvents.slice(0, 3).map((event) => {
                       const isParticipant = event.participants.some(p => p.id === currentUserId);
+                      const displayTitle = event.title.length > 5 ? event.title.slice(0, 5) + '…' : event.title;
                       return (
                         <div
                           key={event.id}
                           onClick={(e) => handleEventClick(event, e)}
-                          className={`${event.color} text-white px-1 sm:px-2 py-0.5 sm:py-1 rounded text-[10px] sm:text-xs truncate hover:opacity-80 transition-opacity flex items-center gap-0.5 sm:gap-1 ${
+                          className={`${event.color} text-white px-0.5 sm:px-1 py-px sm:py-0.5 rounded text-[8px] sm:text-[10px] hover:opacity-80 transition-opacity flex items-center gap-0.5 ${
                             event.isShared ? 'border border-dashed border-white/50' : ''
                           }`}
                           title={event.isShared ? `${event.title} (${event.sharedFrom}から共有)` : event.title}
                         >
                           {isParticipant && (
-                            <User className="w-2.5 h-2.5 sm:w-3 sm:h-3 flex-shrink-0" />
+                            <User className="w-2 h-2 sm:w-2.5 sm:h-2.5 flex-shrink-0" />
                           )}
-                          <span className="truncate">{event.title}</span>
+                          <span className="truncate">{displayTitle}</span>
                         </div>
                       );
                     })}
-                    {dayEvents.length > 2 && (
-                      <div className="text-[10px] sm:text-xs text-gray-500 text-center">
-                        +{dayEvents.length - 2}
+                    {dayEvents.length > 3 && (
+                      <div className="text-[8px] sm:text-[10px] text-gray-500 text-center">
+                        +{dayEvents.length - 3}
                       </div>
                     )}
                   </div>
