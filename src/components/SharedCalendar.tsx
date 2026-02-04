@@ -701,7 +701,7 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              className="w-[90%] px-3 sm:px-4 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              className="w-full px-3 sm:px-4 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
               placeholder="イベント名を入力"
               required
               disabled={!canEdit}
@@ -722,14 +722,14 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
           </div>
 
           {/* 時間 */}
-          <div className="grid grid-cols-2 gap-2 sm:gap-4 w-[70%]">
+          <div className="grid grid-cols-2 gap-2 sm:gap-4 w-[50%]">
             <div>
               <label className="block text-gray-700 text-sm sm:text-base mb-1 sm:mb-2">開始時刻</label>
               <input
                 type="time"
                 value={startTime}
                 onChange={(e) => setStartTime(e.target.value)}
-                className="w-full px-2 sm:px-3 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                className="w-full px-1 sm:px-2 py-1.5 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                 required
                 disabled={!canEdit}
               />
@@ -740,7 +740,7 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
                 type="time"
                 value={endTime}
                 onChange={(e) => setEndTime(e.target.value)}
-                className="w-full px-2 sm:px-3 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                className="w-full px-1 sm:px-2 py-1.5 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                 required
                 disabled={!canEdit}
               />
@@ -820,14 +820,14 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
                   value={participatingOrganizations}
                   onChange={(e) => setParticipatingOrganizations(e.target.value)}
                   placeholder="参加団体名を入力（例：〇〇大学、△△サークル）"
-                  className="w-[90%] px-3 sm:px-4 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full px-3 sm:px-4 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
                 <p className="mt-1 text-xs text-gray-500">
                   複数の場合は読点（、）で区切って入力してください
                 </p>
               </>
             ) : (
-              <p className="w-[90%] text-gray-600 text-sm sm:text-base px-3 sm:px-4 py-2 bg-gray-50 rounded-lg">
+              <p className="w-full text-gray-600 text-sm sm:text-base px-3 sm:px-4 py-2 bg-gray-50 rounded-lg">
                 {participatingOrganizations || '（未設定）'}
               </p>
             )}
