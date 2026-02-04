@@ -116,6 +116,32 @@ app.post("/make-server-04680042/auth/signup", async (c) => {
       // ユーザーは作成されたが、メンバー登録に失敗した場合も続行
     }
 
+    // 団体の既存メンバーに新メンバー加入を通知
+    if (!memberError) {
+      const { data: existingMembers } = await supabase
+        .from('organization_members')
+        .select('user_id')
+        .eq('organization_id', inviteData.organizationId)
+        .neq('user_id', data.user.id);
+
+      if (existingMembers && existingMembers.length > 0) {
+        for (const member of existingMembers) {
+          await createNotification(
+            supabase,
+            member.user_id,
+            inviteData.organizationId,
+            'new_member',
+            '新メンバーが加入しました',
+            `${name}さんが${inviteData.organizationName}に加入しました`,
+            data.user.id,
+            name,
+            undefined,
+            '/members'
+          );
+        }
+      }
+    }
+
     // 招待コードを削除
     await kv.del(inviteCodeKey);
 
@@ -593,6 +619,17 @@ app.put("/make-server-04680042/organizations/:organizationId/members/:userId", a
       return c.json({ error: '権限がありません' }, 403);
     }
 
+    // ターゲットユーザーの現在のロールを取得
+    const { data: targetMembership } = await supabase
+      .from('organization_members')
+      .select('role, organization_name')
+      .eq('user_id', targetUserId)
+      .eq('organization_id', organizationId)
+      .single();
+
+    const oldRole = targetMembership?.role;
+    const orgName = targetMembership?.organization_name || '団体';
+
     // ターゲットユーザーのロールを更新
     const { error: updateError } = await supabase
       .from('organization_members')
@@ -603,6 +640,29 @@ app.put("/make-server-04680042/organizations/:organizationId/members/:userId", a
     if (updateError) {
       console.error('Role update error:', updateError);
       return c.json({ error: '役割の更新に失敗しました' }, 500);
+    }
+
+    // 権限変更された本人に通知を送信
+    if (oldRole !== role) {
+      const roleLabel = role === 'admin' ? '管理者' : 'メンバー';
+      const oldRoleLabel = oldRole === 'admin' ? '管理者' : 'メンバー';
+
+      // 操作者の名前を取得
+      const { data: requesterData } = await supabase.auth.admin.getUserById(user.id);
+      const requesterName = requesterData?.user?.user_metadata?.name || 'メンバー';
+
+      await createNotification(
+        supabase,
+        targetUserId,
+        organizationId,
+        'role_changed',
+        '権限が変更されました',
+        `${orgName}での権限が「${oldRoleLabel}」から「${roleLabel}」に変更されました`,
+        user.id,
+        requesterName,
+        undefined,
+        '/settings'
+      );
     }
 
     return c.json({ success: true, message: '役割を更新しました' });
@@ -4072,6 +4132,7 @@ app.post("/make-server-04680042/manuals/:organizationId", async (c) => {
     }
 
     // 特定メンバー共有の場合、共有メンバーを登録
+    let notifyMemberIds: string[] = [];
     if (shareType === 'specific') {
       const memberIds = JSON.parse(sharedMemberIds) as string[];
       if (memberIds.length > 0) {
@@ -4086,6 +4147,86 @@ app.post("/make-server-04680042/manuals/:organizationId", async (c) => {
 
         if (sharedError) {
           console.error('Shared members insert error:', sharedError);
+        }
+        notifyMemberIds = memberIds;
+      }
+    }
+
+    // 閲覧可能なメンバーに通知を送信
+    const creatorName = user.user_metadata?.name || 'メンバー';
+    const categoryLabels: { [key: string]: string } = {
+      'manual': 'マニュアル',
+      'notice': '周知文書',
+      'executive': '幹部内共有',
+      'event': 'イベント',
+    };
+    const categoryLabel = categoryLabels[category] || 'マニュアル';
+
+    if (shareType === 'all') {
+      // 全体公開の場合、全メンバーに通知
+      const { data: allMembers } = await supabase
+        .from('organization_members')
+        .select('user_id')
+        .eq('organization_id', organizationId)
+        .neq('user_id', user.id);
+
+      if (allMembers) {
+        for (const member of allMembers) {
+          await createNotification(
+            supabase,
+            member.user_id,
+            organizationId,
+            'manual_added',
+            `新しい${categoryLabel}が追加されました`,
+            `${creatorName}さんが「${title}」を追加しました`,
+            user.id,
+            creatorName,
+            manual.id,
+            '/manuals'
+          );
+        }
+      }
+    } else if (shareType === 'admin') {
+      // 管理者のみの場合、管理者に通知
+      const { data: admins } = await supabase
+        .from('organization_members')
+        .select('user_id')
+        .eq('organization_id', organizationId)
+        .eq('role', 'admin')
+        .neq('user_id', user.id);
+
+      if (admins) {
+        for (const admin of admins) {
+          await createNotification(
+            supabase,
+            admin.user_id,
+            organizationId,
+            'manual_added',
+            `新しい${categoryLabel}が追加されました`,
+            `${creatorName}さんが「${title}」を追加しました`,
+            user.id,
+            creatorName,
+            manual.id,
+            '/manuals'
+          );
+        }
+      }
+    } else if (shareType === 'specific' && notifyMemberIds.length > 0) {
+      // 特定メンバーの場合、そのメンバーに通知
+      for (const memberId of notifyMemberIds) {
+        if (memberId !== user.id) {
+          await createNotification(
+            supabase,
+            memberId,
+            organizationId,
+            'manual_added',
+            `新しい${categoryLabel}が共有されました`,
+            `${creatorName}さんが「${title}」をあなたと共有しました`,
+            user.id,
+            creatorName,
+            manual.id,
+            '/manuals'
+          );
         }
       }
     }
@@ -5841,7 +5982,15 @@ async function createNotification(
 
     // プッシュ通知も送信（バックグラウンドで実行）
     // 通知タイプに応じてプッシュ通知を送信
-    if (type === 'chat_message' || type === 'task_assigned' || type === 'task_comment') {
+    const pushNotificationTypes = [
+      'chat_message',
+      'task_assigned',
+      'task_comment',
+      'role_changed',
+      'new_member',
+      'manual_added'
+    ];
+    if (pushNotificationTypes.includes(type)) {
       sendPushNotification(supabase, userId, organizationId, {
         title,
         body: message,
