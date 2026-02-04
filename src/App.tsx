@@ -6,7 +6,7 @@ import { PasswordResetForm } from './components/PasswordResetForm';
 import { UpdatePasswordForm } from './components/UpdatePasswordForm';
 import { OrganizationSelector } from './components/OrganizationSelector';
 import { Dashboard } from './components/Dashboard';
-import { Calendar, MessageCircle, Users } from 'lucide-react';
+import { Calendar, MessageCircle, Users, X, Smartphone, Bell, Check } from 'lucide-react';
 import logoImage from 'figma:asset/338bfdeb86299bc349401f922f97a4d9c57b8c84.png';
 import { projectId } from './utils/supabase/info';
 
@@ -42,6 +42,7 @@ export default function App() {
   });
   const [loading, setLoading] = useState(true);
   const [isRecoveryMode, setIsRecoveryMode] = useState(false);
+  const [showFirstLoginGuide, setShowFirstLoginGuide] = useState(false);
   const supabase = createClient();
 
   // userDataの現在の値を参照するためのref（onAuthStateChange内で使用）
@@ -213,6 +214,14 @@ export default function App() {
         };
         setUserData(currentUserData);
 
+        // 初回ログインかどうかをチェック（ユーザーIDごとに管理）
+        const firstLoginKey = `firstLoginGuideShown_${session.user.id}`;
+        const hasSeenGuide = localStorage.getItem(firstLoginKey);
+        if (!hasSeenGuide) {
+          setShowFirstLoginGuide(true);
+          localStorage.setItem(firstLoginKey, 'true');
+        }
+
         // 保存された団体情報があればダッシュボードへ、なければ団体選択画面へ
         const savedOrg = localStorage.getItem('selectedOrganization');
         if (savedOrg) {
@@ -364,12 +373,18 @@ export default function App() {
   // 団体選択画面
   if (currentScreen === 'organizationSelector') {
     return (
-      <OrganizationSelector
-        userOrganizations={userData.organizations}
-        onSelectOrganization={handleSelectOrganization}
-        onLogout={handleLogout}
-        userName={userData.name}
-      />
+      <>
+        <OrganizationSelector
+          userOrganizations={userData.organizations}
+          onSelectOrganization={handleSelectOrganization}
+          onLogout={handleLogout}
+          userName={userData.name}
+        />
+        {/* 初回ログインガイドモーダル */}
+        {showFirstLoginGuide && (
+          <FirstLoginGuideModal onClose={() => setShowFirstLoginGuide(false)} />
+        )}
+      </>
     );
   }
 
@@ -390,4 +405,130 @@ export default function App() {
   }
 
   return null;
+}
+
+// 初回ログインガイドモーダル
+function FirstLoginGuideModal({ onClose }: { onClose: () => void }) {
+  const [notificationStatus, setNotificationStatus] = useState<'default' | 'granted' | 'denied' | 'unsupported'>('default');
+  const [requestingPermission, setRequestingPermission] = useState(false);
+
+  useEffect(() => {
+    // 通知APIのサポートチェック
+    if (!('Notification' in window)) {
+      setNotificationStatus('unsupported');
+    } else {
+      setNotificationStatus(Notification.permission as 'default' | 'granted' | 'denied');
+    }
+  }, []);
+
+  const requestNotificationPermission = async () => {
+    if (!('Notification' in window)) {
+      alert('このブラウザはプッシュ通知に対応していません');
+      return;
+    }
+
+    setRequestingPermission(true);
+    try {
+      const permission = await Notification.requestPermission();
+      setNotificationStatus(permission as 'default' | 'granted' | 'denied');
+      if (permission === 'granted') {
+        // 通知許可成功
+        new Notification('KENDAI WORKS', {
+          body: '通知が有効になりました！',
+          icon: '/icon-192.png',
+        });
+      }
+    } catch (error) {
+      console.error('Notification permission error:', error);
+    } finally {
+      setRequestingPermission(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-black bg-opacity-50" />
+      <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full relative z-10 overflow-hidden">
+        {/* ヘッダー */}
+        <div className="bg-gradient-to-r from-blue-500 to-indigo-600 px-6 py-4">
+          <h2 className="text-white text-xl font-bold">ようこそ！</h2>
+          <p className="text-blue-100 text-sm mt-1">KENDAI WORKSをご利用いただきありがとうございます</p>
+        </div>
+
+        {/* コンテンツ */}
+        <div className="p-6 space-y-6">
+          <p className="text-gray-700">
+            快適にご利用いただくため、以下の設定をお願いします。
+          </p>
+
+          {/* ホーム画面への追加 */}
+          <div className="bg-blue-50 rounded-xl p-4">
+            <div className="flex items-start gap-3">
+              <div className="flex-shrink-0 w-10 h-10 bg-blue-500 rounded-full flex items-center justify-center">
+                <Smartphone className="w-5 h-5 text-white" />
+              </div>
+              <div className="flex-1">
+                <h3 className="font-bold text-gray-900 mb-1">ホーム画面に追加</h3>
+                <p className="text-sm text-gray-600">
+                  このアプリを利用する際には、まず<span className="font-semibold text-blue-600">ホーム画面に本アプリを追加</span>し、そこから起動するようにしてください。
+                </p>
+                <p className="text-xs text-gray-500 mt-2">
+                  Safari: 共有ボタン → 「ホーム画面に追加」<br />
+                  Chrome: メニュー → 「ホーム画面に追加」
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* プッシュ通知 */}
+          <div className="bg-indigo-50 rounded-xl p-4">
+            <div className="flex items-start gap-3">
+              <div className="flex-shrink-0 w-10 h-10 bg-indigo-500 rounded-full flex items-center justify-center">
+                <Bell className="w-5 h-5 text-white" />
+              </div>
+              <div className="flex-1">
+                <h3 className="font-bold text-gray-900 mb-1">プッシュ通知を有効にする</h3>
+                <p className="text-sm text-gray-600 mb-3">
+                  メッセージやスケジュールの通知を受け取るために、プッシュ通知を有効にしてください。
+                </p>
+
+                {notificationStatus === 'unsupported' ? (
+                  <p className="text-sm text-orange-600">
+                    このブラウザはプッシュ通知に対応していません
+                  </p>
+                ) : notificationStatus === 'granted' ? (
+                  <div className="flex items-center gap-2 text-green-600">
+                    <Check className="w-5 h-5" />
+                    <span className="text-sm font-medium">通知が有効になっています</span>
+                  </div>
+                ) : notificationStatus === 'denied' ? (
+                  <p className="text-sm text-red-600">
+                    通知がブロックされています。ブラウザの設定から許可してください。
+                  </p>
+                ) : (
+                  <button
+                    onClick={requestNotificationPermission}
+                    disabled={requestingPermission}
+                    className="px-4 py-2 bg-indigo-500 text-white rounded-lg hover:bg-indigo-600 transition-colors text-sm font-medium disabled:opacity-50"
+                  >
+                    {requestingPermission ? '確認中...' : '通知を有効にする'}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* フッター */}
+        <div className="px-6 py-4 bg-gray-50 border-t border-gray-200">
+          <button
+            onClick={onClose}
+            className="w-full py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all font-medium"
+          >
+            はじめる
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }
