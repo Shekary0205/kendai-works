@@ -10,6 +10,7 @@ import { Notifications, NotificationBadge, type Notification } from './Notificat
 import { ProjectManagement } from './ProjectManagement';
 import { ManualManagement } from './ManualManagement';
 import { EquipmentManagement } from './EquipmentManagement';
+import { ErrorBoundary } from './ErrorBoundary';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 
@@ -804,13 +805,15 @@ export function Dashboard({
               <ArrowLeft className="w-4 h-4 mr-2" />
               ダッシュボードに戻る
             </button>
-            <ManualManagement
-              organizationName={organizationName}
-              organizationId={organizationId}
-              organizationMembers={members}
-              currentUserId={userId}
-              currentUserRole={currentUserRole}
-            />
+            <ErrorBoundary fallbackMessage="マニュアル機能の読み込みに失敗しました">
+              <ManualManagement
+                organizationName={organizationName}
+                organizationId={organizationId}
+                organizationMembers={members}
+                currentUserId={userId}
+                currentUserRole={currentUserRole}
+              />
+            </ErrorBoundary>
           </>
         )}
 

@@ -54,18 +54,111 @@ export function ManualManagement({
 }: ManualManagementProps) {
   const [manuals, setManuals] = useState<Manual[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [filterCategory, setFilterCategory] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Manual | null>(null);
   const [downloading, setDownloading] = useState<string | null>(null);
-  const supabase = createClient();
+  const supabaseRef = useRef(createClient());
+  const supabase = supabaseRef.current;
 
   // マニュアル一覧取得
-  const fetchManuals = async () => {
+  useEffect(() => {
+    let isMounted = true;
+
+    const fetchManuals = async () => {
+      try {
+        if (isMounted) {
+          setLoading(true);
+          setError(null);
+        }
+
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session) {
+          if (isMounted) setLoading(false);
+          return;
+        }
+
+        let url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/manuals/${organizationId}`;
+        const params = new URLSearchParams();
+        if (filterCategory) params.append('category', filterCategory);
+        if (searchQuery) params.append('search', searchQuery);
+        if (params.toString()) url += `?${params.toString()}`;
+
+        const response = await fetch(url, {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        });
+
+        const result = await response.json();
+        if (isMounted) {
+          if (response.ok && result.success) {
+            setManuals(result.manuals || []);
+          }
+          setLoading(false);
+        }
+      } catch (err) {
+        console.error('Failed to fetch manuals:', err);
+        if (isMounted) {
+          setError('マニュアルの読み込みに失敗しました');
+          setLoading(false);
+        }
+      }
+    };
+
+    fetchManuals();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [organizationId, filterCategory, supabase]);
+
+  // 検索実行（デバウンス）
+  useEffect(() => {
+    let isMounted = true;
+
+    const fetchManuals = async () => {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session) return;
+
+        let url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/manuals/${organizationId}`;
+        const params = new URLSearchParams();
+        if (filterCategory) params.append('category', filterCategory);
+        if (searchQuery) params.append('search', searchQuery);
+        if (params.toString()) url += `?${params.toString()}`;
+
+        const response = await fetch(url, {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        });
+
+        const result = await response.json();
+        if (isMounted && response.ok && result.success) {
+          setManuals(result.manuals || []);
+        }
+      } catch (err) {
+        console.error('Failed to fetch manuals:', err);
+      }
+    };
+
+    const timer = setTimeout(() => {
+      fetchManuals();
+    }, 300);
+
+    return () => {
+      isMounted = false;
+      clearTimeout(timer);
+    };
+  }, [searchQuery, organizationId, filterCategory, supabase]);
+
+  // マニュアル一覧を再取得するヘルパー
+  const refetchManuals = async () => {
     try {
-      setLoading(true);
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
 
@@ -85,24 +178,10 @@ export function ManualManagement({
       if (response.ok && result.success) {
         setManuals(result.manuals || []);
       }
-    } catch (error) {
-      console.error('Failed to fetch manuals:', error);
-    } finally {
-      setLoading(false);
+    } catch (err) {
+      console.error('Failed to refetch manuals:', err);
     }
   };
-
-  useEffect(() => {
-    fetchManuals();
-  }, [organizationId, filterCategory]);
-
-  // 検索実行（デバウンス）
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      fetchManuals();
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [searchQuery]);
 
   // マニュアル作成
   const createManual = async (formData: FormData) => {
@@ -123,7 +202,7 @@ export function ManualManagement({
 
       const result = await response.json();
       if (response.ok && result.success) {
-        await fetchManuals();
+        await refetchManuals();
         return true;
       } else {
         alert(result.error || 'マニュアルの作成に失敗しました');
@@ -154,7 +233,7 @@ export function ManualManagement({
 
       const result = await response.json();
       if (response.ok && result.success) {
-        await fetchManuals();
+        await refetchManuals();
         return true;
       } else {
         alert(result.error || 'マニュアルの削除に失敗しました');
@@ -261,6 +340,30 @@ export function ManualManagement({
         <div className="text-center">
           <Loader2 className="w-8 h-8 animate-spin text-blue-600 mx-auto mb-2" />
           <p className="text-gray-600">マニュアルを読み込み中...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="flex items-center justify-center min-h-[400px]">
+        <div className="text-center">
+          <div className="inline-flex items-center justify-center w-16 h-16 bg-red-100 rounded-full mb-4">
+            <X className="w-8 h-8 text-red-500" />
+          </div>
+          <p className="text-gray-800 font-medium mb-2">{error}</p>
+          <button
+            onClick={() => {
+              setError(null);
+              setLoading(true);
+              // Re-trigger useEffect by resetting filter
+              setFilterCategory(null);
+            }}
+            className="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors"
+          >
+            再読み込み
+          </button>
         </div>
       </div>
     );
