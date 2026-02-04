@@ -169,9 +169,15 @@ export function ManualManagement({
 
   // PDFプレビューを開く（Google Docs Viewerで外部表示）
   const handleOpenPreview = async (manual: Manual) => {
+    // iOSのポップアップブロッカー対策: 先に新しいウィンドウを開く
+    const newWindow = window.open('about:blank', '_blank');
+
     try {
       const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
+      if (!session) {
+        if (newWindow) newWindow.close();
+        return;
+      }
 
       const response = await fetch(
         `https://${projectId}.supabase.co/functions/v1/make-server-04680042/manuals/${organizationId}/${manual.id}/download`,
@@ -186,12 +192,19 @@ export function ManualManagement({
       if (response.ok && result.success) {
         // Google Docs ViewerでPDFを開く
         const googleViewerUrl = `https://docs.google.com/viewer?url=${encodeURIComponent(result.downloadUrl)}&embedded=false`;
-        window.open(googleViewerUrl, '_blank');
+        if (newWindow) {
+          newWindow.location.href = googleViewerUrl;
+        } else {
+          // ポップアップがブロックされた場合は直接遷移
+          window.location.href = googleViewerUrl;
+        }
       } else {
+        if (newWindow) newWindow.close();
         alert(result.error || 'PDFの読み込みに失敗しました');
       }
     } catch (error) {
       console.error('Failed to load preview:', error);
+      if (newWindow) newWindow.close();
       alert('PDFの読み込みに失敗しました');
     }
   };
