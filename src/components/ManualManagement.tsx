@@ -674,13 +674,12 @@ export function ManualManagement({
             </button>
           </div>
           {/* PDF表示エリア */}
-          <div className="flex-1 overflow-auto bg-gray-800">
+          <div className="flex-1 overflow-auto bg-gray-800 flex items-start justify-center">
             <div
               style={{
-                transform: `scale(${pdfZoom / 100})`,
-                transformOrigin: 'top center',
-                width: `${10000 / pdfZoom}%`,
-                height: `${10000 / pdfZoom}%`,
+                width: `${pdfZoom}%`,
+                height: '100%',
+                minWidth: pdfZoom > 100 ? `${pdfZoom}%` : 'auto',
               }}
             >
               <iframe
