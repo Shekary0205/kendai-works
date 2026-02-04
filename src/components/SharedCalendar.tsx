@@ -414,7 +414,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                 <div
                   key={index}
                   onClick={() => handleDateClick(date)}
-                  className={`min-h-24 sm:min-h-36 p-1 sm:p-2 border rounded-lg cursor-pointer transition-all ${
+                  className={`min-h-16 sm:min-h-24 p-1 sm:p-2 border rounded-lg cursor-pointer transition-all ${
                     isCurrentMonthDay ? 'bg-white hover:bg-gray-50' : 'bg-gray-50 text-gray-400'
                   } ${isTodayDate ? 'ring-2 ring-blue-500' : 'border-gray-200'}`}
                 >
