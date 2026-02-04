@@ -523,7 +523,7 @@ function FirstLoginGuideModal({ onClose }: { onClose: () => void }) {
                   <button
                     onClick={requestNotificationPermission}
                     disabled={requestingPermission}
-                    className="px-4 py-2 bg-indigo-500 text-white rounded-lg hover:bg-indigo-600 transition-colors text-sm font-medium disabled:opacity-50"
+                    className="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors text-sm font-medium disabled:opacity-50 shadow-md"
                   >
                     {requestingPermission ? '確認中...' : '通知を有効にする'}
                   </button>
