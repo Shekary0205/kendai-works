@@ -722,14 +722,14 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
           </div>
 
           {/* 時間 */}
-          <div className="grid grid-cols-2 gap-2 sm:gap-4 w-[90%]">
+          <div className="grid grid-cols-2 gap-2 sm:gap-4 w-[70%]">
             <div>
               <label className="block text-gray-700 text-sm sm:text-base mb-1 sm:mb-2">開始時刻</label>
               <input
                 type="time"
                 value={startTime}
                 onChange={(e) => setStartTime(e.target.value)}
-                className="w-full px-3 sm:px-4 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                className="w-full px-2 sm:px-3 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                 required
                 disabled={!canEdit}
               />
@@ -740,7 +740,7 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
                 type="time"
                 value={endTime}
                 onChange={(e) => setEndTime(e.target.value)}
-                className="w-full px-3 sm:px-4 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                className="w-full px-2 sm:px-3 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                 required
                 disabled={!canEdit}
               />
