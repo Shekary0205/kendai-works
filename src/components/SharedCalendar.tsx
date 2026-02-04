@@ -424,28 +424,28 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                   }`}>
                     {date.getDate()}
                   </div>
-                  <div className="space-y-px">
-                    {dayEvents.slice(0, 4).map((event) => {
+                  <div className="space-y-0">
+                    {dayEvents.slice(0, 5).map((event) => {
                       const isParticipant = event.participants.some(p => p.id === currentUserId);
                       return (
                         <div
                           key={event.id}
                           onClick={(e) => handleEventClick(event, e)}
-                          className={`${event.color} text-white px-0.5 sm:px-1 leading-none py-[1px] rounded text-[6px] sm:text-[8px] hover:opacity-80 transition-opacity flex items-center gap-0.5 ${
+                          className={`${event.color} text-white px-0.5 leading-none py-px rounded-sm text-[5px] sm:text-[7px] hover:opacity-80 transition-opacity flex items-center gap-px ${
                             event.isShared ? 'border border-dashed border-white/50' : ''
                           }`}
                           title={event.isShared ? `${event.title} (${event.sharedFrom}から共有)` : event.title}
                         >
                           {isParticipant && (
-                            <User className="w-2 h-2 flex-shrink-0" />
+                            <User className="w-1.5 h-1.5 sm:w-2 sm:h-2 flex-shrink-0" />
                           )}
                           <span className="truncate min-w-0">{event.title}</span>
                         </div>
                       );
                     })}
-                    {dayEvents.length > 4 && (
-                      <div className="text-[6px] sm:text-[8px] text-gray-500 text-center leading-none">
-                        +{dayEvents.length - 4}
+                    {dayEvents.length > 5 && (
+                      <div className="text-[5px] sm:text-[7px] text-gray-500 text-center leading-none">
+                        +{dayEvents.length - 5}
                       </div>
                     )}
                   </div>
