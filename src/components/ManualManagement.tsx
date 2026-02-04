@@ -336,6 +336,11 @@ export function ManualManagement({
       if (response.ok && result.success) {
         // 新しいタブでPDFを開く（ブラウザ内蔵ビューワーで表示）
         window.open(result.downloadUrl, '_blank');
+
+        // Chromeでホワイトアウトするため、少し待ってからページをリロード
+        setTimeout(() => {
+          window.location.reload();
+        }, 500);
       } else {
         alert(result.error || 'ファイルを開けませんでした');
       }
