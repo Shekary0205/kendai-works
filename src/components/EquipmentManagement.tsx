@@ -1109,7 +1109,7 @@ function EquipmentModal({
                 type="date"
                 value={formData.purchaseDate}
                 onChange={(e) => setFormData({ ...formData, purchaseDate: e.target.value })}
-                className="w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none"
+                className="w-[60%] px-2 py-1.5 text-sm text-center border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none"
               />
             </div>
             <div>
