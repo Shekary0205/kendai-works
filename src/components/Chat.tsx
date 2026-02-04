@@ -4,6 +4,11 @@ import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { useIOSPWA } from '../hooks/useIOSPWA';
 
+interface ReadInfo {
+  id: string;
+  name: string;
+}
+
 interface Message {
   id: string;
   senderId: string;
@@ -16,6 +21,9 @@ interface Message {
   fileName?: string;
   fileSize?: number;
   isRead?: boolean;
+  // グループチャット用の既読情報
+  readBy?: ReadInfo[];
+  readCount?: number;
 }
 
 interface Member {
@@ -97,6 +105,8 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   const [isDeleteMode, setIsDeleteMode] = useState(false);
   const [selectedMessagesForDelete, setSelectedMessagesForDelete] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
+  const [showReadByModal, setShowReadByModal] = useState(false);
+  const [selectedMessageForReadBy, setSelectedMessageForReadBy] = useState<Message | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const pollingRef = useRef<NodeJS.Timeout | null>(null);
   const supabase = createClient();
@@ -1135,9 +1145,29 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                         {message.type !== 'deleted' && (
                           <div className={`flex items-center gap-1.5 mt-1 px-2 ${message.senderId === currentUserId ? 'justify-end' : 'justify-start'}`}>
                             <p className="text-gray-500 text-xs">{formatMessageTime(message.timestamp)}</p>
-                            {/* 自分が送信したメッセージの既読表示（個人チャットのみ） */}
-                            {message.senderId === currentUserId && selectedTarget.type === 'member' && message.isRead && (
-                              <span className="text-blue-500 text-xs">既読</span>
+                            {/* 自分が送信したメッセージの既読表示 */}
+                            {message.senderId === currentUserId && (
+                              <>
+                                {selectedTarget.type === 'member' ? (
+                                  // 個人チャット: 既読かどうか
+                                  message.isRead && (
+                                    <span className="text-blue-500 text-xs">既読</span>
+                                  )
+                                ) : (
+                                  // グループチャット: 既読人数
+                                  (message.readCount !== undefined && message.readCount > 0) && (
+                                    <button
+                                      onClick={() => {
+                                        setSelectedMessageForReadBy(message);
+                                        setShowReadByModal(true);
+                                      }}
+                                      className="text-blue-500 text-xs hover:text-blue-600 hover:underline"
+                                    >
+                                      既読 {message.readCount}
+                                    </button>
+                                  )
+                                )}
+                              </>
                             )}
                           </div>
                         )}
@@ -1700,6 +1730,59 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                           <p className="text-blue-500 text-xs">あなた</p>
                         )}
                       </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 既読者一覧モーダル */}
+      {showReadByModal && selectedMessageForReadBy && (
+        <div className="fixed inset-0 flex items-center justify-center p-4 z-50">
+          <div
+            className="absolute inset-0 bg-black bg-opacity-50"
+            onClick={() => {
+              setShowReadByModal(false);
+              setSelectedMessageForReadBy(null);
+            }}
+          />
+          <div className="bg-white rounded-2xl shadow-2xl max-w-sm w-full max-h-[70vh] overflow-hidden relative z-10">
+            <div className="p-4 sm:p-5 border-b border-gray-200 flex items-center justify-between">
+              <div>
+                <h3 className="text-gray-900 font-bold">既読</h3>
+                <p className="text-gray-500 text-sm">
+                  {selectedMessageForReadBy.readCount || 0}人が既読
+                </p>
+              </div>
+              <button
+                onClick={() => {
+                  setShowReadByModal(false);
+                  setSelectedMessageForReadBy(null);
+                }}
+                className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+              >
+                <X className="w-5 h-5 text-gray-600" />
+              </button>
+            </div>
+            <div className="p-4 overflow-y-auto max-h-[calc(70vh-80px)]">
+              {(!selectedMessageForReadBy.readBy || selectedMessageForReadBy.readBy.length === 0) ? (
+                <div className="text-center py-6 text-gray-500">
+                  まだ誰も既読していません
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {selectedMessageForReadBy.readBy.map((reader) => (
+                    <div
+                      key={reader.id}
+                      className="flex items-center gap-3 p-3 bg-gray-50 rounded-xl"
+                    >
+                      <div className="w-9 h-9 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center flex-shrink-0">
+                        <User className="w-4 h-4 text-white" />
+                      </div>
+                      <p className="text-gray-900 text-sm truncate">{reader.name}</p>
                     </div>
                   ))}
                 </div>
