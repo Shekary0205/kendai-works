@@ -465,39 +465,39 @@ export function ManualManagement({
 
       {/* PDFプレビューモーダル */}
       {showPreviewModal && previewManual && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center sm:p-4">
           <div className="absolute inset-0 bg-black bg-opacity-50" onClick={() => {
             setShowPreviewModal(false);
             setPreviewManual(null);
             setPreviewUrl(null);
           }} />
-          <div className="bg-white rounded-2xl shadow-2xl max-w-5xl w-full h-[90vh] relative z-10 flex flex-col">
+          <div className="bg-white sm:rounded-2xl shadow-2xl max-w-5xl w-full h-full sm:h-[90vh] relative z-10 flex flex-col">
             {/* ヘッダー */}
-            <div className="flex items-center justify-between p-4 border-b border-gray-200">
-              <div className="flex items-center gap-3">
-                <div className={`w-10 h-10 rounded-lg ${getCategoryInfo(previewManual.category).color} flex items-center justify-center`}>
-                  <FileText className="w-5 h-5 text-white" />
+            <div className="flex items-center justify-between p-3 sm:p-4 border-b border-gray-200">
+              <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
+                <div className={`w-8 h-8 sm:w-10 sm:h-10 rounded-lg ${getCategoryInfo(previewManual.category).color} flex items-center justify-center flex-shrink-0`}>
+                  <FileText className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
                 </div>
-                <div>
-                  <h3 className="font-bold text-gray-900">{previewManual.title}</h3>
-                  <p className="text-sm text-gray-500">{previewManual.file_name}</p>
+                <div className="min-w-0 flex-1">
+                  <h3 className="font-bold text-gray-900 text-sm sm:text-base truncate">{previewManual.title}</h3>
+                  <p className="text-xs sm:text-sm text-gray-500 truncate">{previewManual.file_name}</p>
                 </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1 sm:gap-2 flex-shrink-0">
                 <button
                   onClick={() => handleDownload(previewManual)}
                   disabled={downloading === previewManual.id}
-                  className="inline-flex items-center gap-2 px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors disabled:opacity-50"
+                  className="inline-flex items-center gap-1 sm:gap-2 px-2 sm:px-4 py-1.5 sm:py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors disabled:opacity-50 text-xs sm:text-sm"
                 >
                   {downloading === previewManual.id ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
-                      ダウンロード中...
+                      <span className="hidden sm:inline">ダウンロード中...</span>
                     </>
                   ) : (
                     <>
                       <Download className="w-4 h-4" />
-                      ダウンロード
+                      <span className="hidden sm:inline">ダウンロード</span>
                     </>
                   )}
                 </button>
@@ -507,7 +507,7 @@ export function ManualManagement({
                     setPreviewManual(null);
                     setPreviewUrl(null);
                   }}
-                  className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+                  className="p-1.5 sm:p-2 hover:bg-gray-100 rounded-lg transition-colors"
                 >
                   <X className="w-5 h-5 text-gray-600" />
                 </button>
@@ -515,7 +515,7 @@ export function ManualManagement({
             </div>
 
             {/* PDFプレビュー */}
-            <div className="flex-1 bg-gray-100 overflow-hidden">
+            <div className="flex-1 bg-gray-100 overflow-auto">
               {previewLoading ? (
                 <div className="flex items-center justify-center h-full">
                   <div className="text-center">
@@ -525,9 +525,10 @@ export function ManualManagement({
                 </div>
               ) : previewUrl ? (
                 <iframe
-                  src={previewUrl}
+                  src={`${previewUrl}#view=FitH`}
                   className="w-full h-full border-0"
                   title={previewManual.title}
+                  style={{ minHeight: '100%' }}
                 />
               ) : (
                 <div className="flex items-center justify-center h-full">
@@ -540,18 +541,18 @@ export function ManualManagement({
             </div>
 
             {/* フッター情報 */}
-            <div className="p-4 border-t border-gray-200 bg-gray-50">
-              <div className="flex flex-wrap items-center gap-4 text-sm text-gray-500">
+            <div className="p-3 sm:p-4 border-t border-gray-200 bg-gray-50">
+              <div className="flex flex-wrap items-center gap-2 sm:gap-4 text-xs sm:text-sm text-gray-500">
                 <span className="flex items-center gap-1">
                   <ShareTypeIcon shareType={previewManual.share_type} />
                   {SHARE_TYPES.find(t => t.value === previewManual.share_type)?.label}
                 </span>
                 <span>{formatFileSize(previewManual.file_size)}</span>
-                <span>{previewManual.createdByName}</span>
+                <span className="hidden sm:inline">{previewManual.createdByName}</span>
                 <span>{formatDate(previewManual.created_at)}</span>
               </div>
               {previewManual.description && (
-                <p className="mt-2 text-sm text-gray-600 whitespace-pre-wrap">{previewManual.description}</p>
+                <p className="mt-2 text-xs sm:text-sm text-gray-600 whitespace-pre-wrap line-clamp-2 sm:line-clamp-none">{previewManual.description}</p>
               )}
             </div>
           </div>

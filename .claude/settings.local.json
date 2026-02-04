@@ -15,7 +15,9 @@
       "Bash(git remote:*)",
       "Bash(git remote add:*)",
       "Bash(git branch:*)",
-      "Bash(git push:*)"
+      "Bash(git push:*)",
+      "Bash(gh api:*)",
+      "Bash(git config:*)"
     ]
   }
 }
