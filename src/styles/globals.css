@@ -184,16 +184,28 @@ html {
   font-size: var(--font-size);
 }
 
+/* iOS Safari PWA viewport fix */
+html, body {
+  height: 100%;
+  overflow: hidden;
+}
+
+#root {
+  height: 100%;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Use dynamic viewport height for iOS Safari */
+@supports (height: 100dvh) {
+  html, body, #root {
+    height: 100dvh;
+  }
+}
+
 /* iOS Safari PWA safe area support */
 @supports (padding-bottom: env(safe-area-inset-bottom)) {
   .safe-area-bottom {
     padding-bottom: env(safe-area-inset-bottom);
-  }
-}
-
-/* Dynamic viewport height support for iOS Safari */
-@supports (height: 100dvh) {
-  .h-dvh {
-    height: 100dvh;
   }
 }
