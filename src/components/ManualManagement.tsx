@@ -167,25 +167,9 @@ export function ManualManagement({
     }
   };
 
-  // スマホかどうかを判定
-  const isMobile = () => {
-    return window.innerWidth < 640;
-  };
-
-  // マニュアルクリック時の処理（スマホ: ダウンロード、PC: Google Docs Viewer）
+  // マニュアルクリック時の処理（新しいタブでPDFを直接開く）
   const handleManualClick = async (manual: Manual) => {
-    if (isMobile()) {
-      // スマホの場合はダウンロード
-      await handleDownload(manual);
-    } else {
-      // PCの場合はGoogle Docs Viewerで開く
-      await handleOpenPreview(manual);
-    }
-  };
-
-  // PDFプレビューを開く（Google Docs Viewerで外部表示）
-  const handleOpenPreview = async (manual: Manual) => {
-    // iOSのポップアップブロッカー対策: 先に新しいウィンドウを開く
+    // ポップアップブロッカー対策: 先に新しいウィンドウを開く
     const newWindow = window.open('about:blank', '_blank');
 
     try {
@@ -206,13 +190,12 @@ export function ManualManagement({
 
       const result = await response.json();
       if (response.ok && result.success) {
-        // Google Docs ViewerでPDFを開く
-        const googleViewerUrl = `https://docs.google.com/viewer?url=${encodeURIComponent(result.downloadUrl)}&embedded=false`;
+        // PDFを新しいタブで直接開く
         if (newWindow) {
-          newWindow.location.href = googleViewerUrl;
+          newWindow.location.href = result.downloadUrl;
         } else {
           // ポップアップがブロックされた場合は直接遷移
-          window.location.href = googleViewerUrl;
+          window.open(result.downloadUrl, '_blank');
         }
       } else {
         if (newWindow) newWindow.close();
