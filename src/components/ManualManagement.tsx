@@ -55,10 +55,6 @@ export function ManualManagement({
   const [manuals, setManuals] = useState<Manual[]>([]);
   const [loading, setLoading] = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
-  const [showPreviewModal, setShowPreviewModal] = useState(false);
-  const [previewManual, setPreviewManual] = useState<Manual | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [previewLoading, setPreviewLoading] = useState(false);
   const [filterCategory, setFilterCategory] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -171,14 +167,9 @@ export function ManualManagement({
     }
   };
 
-  // PDFプレビューを開く
+  // PDFプレビューを開く（Google Docs Viewerで外部表示）
   const handleOpenPreview = async (manual: Manual) => {
     try {
-      setPreviewManual(manual);
-      setShowPreviewModal(true);
-      setPreviewLoading(true);
-      setPreviewUrl(null);
-
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
 
@@ -193,17 +184,15 @@ export function ManualManagement({
 
       const result = await response.json();
       if (response.ok && result.success) {
-        setPreviewUrl(result.downloadUrl);
+        // Google Docs ViewerでPDFを開く
+        const googleViewerUrl = `https://docs.google.com/viewer?url=${encodeURIComponent(result.downloadUrl)}&embedded=false`;
+        window.open(googleViewerUrl, '_blank');
       } else {
         alert(result.error || 'PDFの読み込みに失敗しました');
-        setShowPreviewModal(false);
       }
     } catch (error) {
       console.error('Failed to load preview:', error);
       alert('PDFの読み込みに失敗しました');
-      setShowPreviewModal(false);
-    } finally {
-      setPreviewLoading(false);
     }
   };
 
@@ -461,101 +450,6 @@ export function ManualManagement({
             }
           }}
         />
-      )}
-
-      {/* PDFプレビューモーダル */}
-      {showPreviewModal && previewManual && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center sm:p-4">
-          <div className="absolute inset-0 bg-black bg-opacity-50" onClick={() => {
-            setShowPreviewModal(false);
-            setPreviewManual(null);
-            setPreviewUrl(null);
-          }} />
-          <div className="bg-white sm:rounded-2xl shadow-2xl max-w-5xl w-full h-full sm:h-[90vh] relative z-10 flex flex-col">
-            {/* ヘッダー */}
-            <div className="flex items-center justify-between p-3 sm:p-4 border-b border-gray-200">
-              <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
-                <div className={`w-8 h-8 sm:w-10 sm:h-10 rounded-lg ${getCategoryInfo(previewManual.category).color} flex items-center justify-center flex-shrink-0`}>
-                  <FileText className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <h3 className="font-bold text-gray-900 text-sm sm:text-base truncate">{previewManual.title}</h3>
-                  <p className="text-xs sm:text-sm text-gray-500 truncate">{previewManual.file_name}</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-1 sm:gap-2 flex-shrink-0">
-                <button
-                  onClick={() => handleDownload(previewManual)}
-                  disabled={downloading === previewManual.id}
-                  className="inline-flex items-center gap-1 sm:gap-2 px-2 sm:px-4 py-1.5 sm:py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors disabled:opacity-50 text-xs sm:text-sm"
-                >
-                  {downloading === previewManual.id ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span className="hidden sm:inline">ダウンロード中...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Download className="w-4 h-4" />
-                      <span className="hidden sm:inline">ダウンロード</span>
-                    </>
-                  )}
-                </button>
-                <button
-                  onClick={() => {
-                    setShowPreviewModal(false);
-                    setPreviewManual(null);
-                    setPreviewUrl(null);
-                  }}
-                  className="p-1.5 sm:p-2 hover:bg-gray-100 rounded-lg transition-colors"
-                >
-                  <X className="w-5 h-5 text-gray-600" />
-                </button>
-              </div>
-            </div>
-
-            {/* PDFプレビュー */}
-            <div className="flex-1 bg-gray-100 overflow-auto">
-              {previewLoading ? (
-                <div className="flex items-center justify-center h-full">
-                  <div className="text-center">
-                    <Loader2 className="w-10 h-10 animate-spin text-blue-600 mx-auto mb-3" />
-                    <p className="text-gray-600">PDFを読み込み中...</p>
-                  </div>
-                </div>
-              ) : previewUrl ? (
-                <iframe
-                  src={`${previewUrl}#view=Fit&zoom=page-fit`}
-                  className="w-full h-full border-0"
-                  title={previewManual.title}
-                />
-              ) : (
-                <div className="flex items-center justify-center h-full">
-                  <div className="text-center">
-                    <FileText className="w-16 h-16 text-gray-400 mx-auto mb-3" />
-                    <p className="text-gray-600">PDFを読み込めませんでした</p>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* フッター情報 */}
-            <div className="p-3 sm:p-4 border-t border-gray-200 bg-gray-50">
-              <div className="flex flex-wrap items-center gap-2 sm:gap-4 text-xs sm:text-sm text-gray-500">
-                <span className="flex items-center gap-1">
-                  <ShareTypeIcon shareType={previewManual.share_type} />
-                  {SHARE_TYPES.find(t => t.value === previewManual.share_type)?.label}
-                </span>
-                <span>{formatFileSize(previewManual.file_size)}</span>
-                <span className="hidden sm:inline">{previewManual.createdByName}</span>
-                <span>{formatDate(previewManual.created_at)}</span>
-              </div>
-              {previewManual.description && (
-                <p className="mt-2 text-xs sm:text-sm text-gray-600 whitespace-pre-wrap line-clamp-2 sm:line-clamp-none">{previewManual.description}</p>
-              )}
-            </div>
-          </div>
-        </div>
       )}
 
       {/* 削除確認ダイアログ */}
