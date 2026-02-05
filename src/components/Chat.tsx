@@ -220,6 +220,8 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   const [crossOrgConversations, setCrossOrgConversations] = useState<Member[]>([]);
   // 管理者かどうか
   const [isAdmin, setIsAdmin] = useState(false);
+  // URL復元が完了したかどうか
+  const [initialRestoreDone, setInitialRestoreDone] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const pollingRef = useRef<NodeJS.Timeout | null>(null);
   const supabase = createClient();
@@ -641,7 +643,6 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   }, [fetchConversations, fetchGroups, fetchOrganizationMembers, fetchConnectedOrganizations, fetchCrossOrgConversations]);
 
   // データ読み込み完了後にURLからチャット相手を復元（初回のみ）
-  const [initialRestoreDone, setInitialRestoreDone] = useState(false);
   useEffect(() => {
     if (!loading && !initialRestoreDone && (members.length > 0 || groups.length > 0 || crossOrgConversations.length > 0)) {
       restoreChatTargetFromUrl();
