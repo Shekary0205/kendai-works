@@ -830,7 +830,7 @@ export function Settings({
           <textarea
             value={goals}
             onChange={(e) => setGoals(e.target.value)}
-            placeholder="例：プログラミングスキルを身につけたい、学会発表を経験したい、資格取得を目指している など"
+            placeholder="ここに入力してください"
             rows={4}
             className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none"
           />
