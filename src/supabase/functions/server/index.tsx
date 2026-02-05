@@ -8178,6 +8178,71 @@ app.get("/make-server-04680042/organizations/:organizationId/connections", async
   }
 });
 
+// 団体接続解除
+app.delete("/make-server-04680042/organizations/:organizationId/connections/:targetOrgId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const targetOrgId = c.req.param('targetOrgId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 管理者確認
+    const { data: membership } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!membership || membership.role !== 'admin') {
+      return c.json({ error: '管理者のみが接続を解除できます' }, 403);
+    }
+
+    // 接続確認
+    const connectionData = await kv.get(`org_connection:${organizationId}:${targetOrgId}`);
+    if (!connectionData) {
+      return c.json({ error: 'この団体とは接続されていません' }, 404);
+    }
+
+    // 双方の接続を削除
+    await kv.delete(`org_connection:${organizationId}:${targetOrgId}`);
+    await kv.delete(`org_connection:${targetOrgId}:${organizationId}`);
+
+    // 接続IDリストから削除
+    const connectionsKey1 = `org_connections:${organizationId}`;
+    const connectionIds1 = await kv.get(connectionsKey1) || [];
+    const updatedIds1 = connectionIds1.filter((id: string) => id !== targetOrgId);
+    await kv.set(connectionsKey1, updatedIds1);
+
+    const connectionsKey2 = `org_connections:${targetOrgId}`;
+    const connectionIds2 = await kv.get(connectionsKey2) || [];
+    const updatedIds2 = connectionIds2.filter((id: string) => id !== organizationId);
+    await kv.set(connectionsKey2, updatedIds2);
+
+    return c.json({
+      success: true,
+      message: '接続を解除しました',
+    });
+
+  } catch (error) {
+    console.error('Disconnect organizations error:', error);
+    return c.json({ error: `接続解除中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
 // 接続済み団体のメンバー一覧取得
 app.get("/make-server-04680042/organizations/:organizationId/connections/:targetOrgId/members", async (c) => {
   try {

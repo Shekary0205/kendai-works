@@ -299,6 +299,41 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     }
   }, [organizationId]);
 
+  // 団体接続を解除
+  const disconnectOrganization = async (targetOrgId: string) => {
+    if (!confirm('この団体との接続を解除しますか？解除すると、この団体のメンバーとのチャットができなくなります。')) {
+      return;
+    }
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/connections/${targetOrgId}`,
+        {
+          method: 'DELETE',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        // 接続済み団体リストを更新
+        setConnectedOrganizations(prev => prev.filter(org => org.id !== targetOrgId));
+        // 該当団体との会話を削除
+        setCrossOrgConversations(prev => prev.filter(conv => conv.organizationId !== targetOrgId));
+      } else {
+        alert(result.error || '接続解除に失敗しました');
+      }
+    } catch (error) {
+      console.error('Failed to disconnect organization:', error);
+      alert('接続解除中にエラーが発生しました');
+    }
+  };
+
   // 団体間チャットのメッセージを取得
   const fetchCrossOrgMessages = useCallback(async (partnerId: string) => {
     try {
@@ -1018,15 +1053,35 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
             className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
           />
         </div>
-        {activeTab === 'groups' && (
-          <button
-            onClick={() => setShowCreateGroupModal(true)}
-            className="w-full py-2 px-4 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all flex items-center justify-center gap-2 text-sm"
-          >
-            <Plus className="w-4 h-4" />
-            グループを作成
-          </button>
-        )}
+        <div className="flex gap-2">
+          {activeTab === 'groups' && (
+            <button
+              onClick={() => setShowCreateGroupModal(true)}
+              className="flex-1 py-2 px-4 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all flex items-center justify-center gap-2 text-sm"
+            >
+              <Plus className="w-4 h-4" />
+              グループを作成
+            </button>
+          )}
+          {isAdmin && (
+            <button
+              onClick={() => setShowConnectionModal(true)}
+              className={`${activeTab === 'groups' ? '' : 'flex-1'} py-2 px-4 border-2 border-purple-500 text-purple-600 rounded-lg hover:bg-purple-50 transition-all flex items-center justify-center gap-2 text-sm`}
+            >
+              <Link2 className="w-4 h-4" />
+              団体接続
+            </button>
+          )}
+          {connectedOrganizations.length > 0 && (
+            <button
+              onClick={() => setShowOrgSelectModal(true)}
+              className={`${activeTab === 'groups' || isAdmin ? '' : 'flex-1'} py-2 px-4 border-2 border-indigo-500 text-indigo-600 rounded-lg hover:bg-indigo-50 transition-all flex items-center justify-center gap-2 text-sm`}
+            >
+              <Building2 className="w-4 h-4" />
+              他団体
+            </button>
+          )}
+        </div>
       </div>
 
       {/* リスト */}
@@ -2356,9 +2411,17 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                     <h4 className="text-gray-900 font-medium mb-3">接続済みの団体</h4>
                     <div className="space-y-2">
                       {connectedOrganizations.map((org) => (
-                        <div key={org.id} className="flex items-center gap-3 p-3 bg-gray-50 rounded-lg">
-                          <Building2 className="w-5 h-5 text-purple-500" />
-                          <span className="text-gray-900">{org.name}</span>
+                        <div key={org.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+                          <div className="flex items-center gap-3">
+                            <Building2 className="w-5 h-5 text-purple-500" />
+                            <span className="text-gray-900">{org.name}</span>
+                          </div>
+                          <button
+                            onClick={() => disconnectOrganization(org.id)}
+                            className="px-3 py-1 text-xs text-red-600 border border-red-300 rounded-lg hover:bg-red-50 transition-colors"
+                          >
+                            解除
+                          </button>
                         </div>
                       ))}
                     </div>
