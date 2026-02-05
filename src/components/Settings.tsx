@@ -45,6 +45,7 @@ export function Settings({
   const [faculty, setFaculty] = useState<string>('');
   const [department, setDepartment] = useState<string>('');
   const [course, setCourse] = useState<string>('');
+  const [grade, setGrade] = useState<string>('');
   const [busynessLevel, setBusynessLevel] = useState(3);
 
   // 学部・学科データ
@@ -106,6 +107,7 @@ export function Settings({
           setFaculty(result.faculty || '');
           setDepartment(result.department || '');
           setCourse(result.course || '');
+          setGrade(result.grade || '');
         }
       } catch (error) {
         console.error('Failed to fetch profile:', error);
@@ -205,6 +207,7 @@ export function Settings({
       formData.append('faculty', faculty);
       formData.append('department', department);
       formData.append('course', course.trim());
+      formData.append('grade', grade);
       if (profileImageFile) {
         formData.append('profileImage', profileImageFile);
       }
@@ -557,15 +560,33 @@ export function Settings({
             </div>
           </div>
 
-          <div>
-            <label className="block text-gray-700 mb-2">コース（任意）</label>
-            <input
-              type="text"
-              value={course}
-              onChange={(e) => setCourse(e.target.value)}
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              placeholder="コース名を入力（例：データサイエンスコース）"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-gray-700 mb-2">コース（任意）</label>
+              <input
+                type="text"
+                value={course}
+                onChange={(e) => setCourse(e.target.value)}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                placeholder="コース名を入力"
+              />
+            </div>
+            <div>
+              <label className="block text-gray-700 mb-2">学年</label>
+              <select
+                value={grade}
+                onChange={(e) => setGrade(e.target.value)}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              >
+                <option value="">選択してください</option>
+                <option value="1">1年</option>
+                <option value="2">2年</option>
+                <option value="3">3年</option>
+                <option value="4">4年</option>
+                <option value="5">5年</option>
+                <option value="6">6年</option>
+              </select>
+            </div>
           </div>
 
           <button

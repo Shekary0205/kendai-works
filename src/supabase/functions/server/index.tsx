@@ -5446,6 +5446,7 @@ app.put("/make-server-04680042/users/profile", async (c) => {
     let faculty: string | undefined;
     let department: string | undefined;
     let course: string | undefined;
+    let grade: string | undefined;
 
     if (contentType.includes('multipart/form-data')) {
       const formData = await c.req.formData();
@@ -5454,12 +5455,14 @@ app.put("/make-server-04680042/users/profile", async (c) => {
       faculty = formData.get('faculty') as string | undefined;
       department = formData.get('department') as string | undefined;
       course = formData.get('course') as string | undefined;
+      grade = formData.get('grade') as string | undefined;
     } else {
       const body = await c.req.json();
       name = body.name;
       faculty = body.faculty;
       department = body.department;
       course = body.course;
+      grade = body.grade;
     }
 
     // プロフィール画像をアップロード
@@ -5508,6 +5511,7 @@ app.put("/make-server-04680042/users/profile", async (c) => {
     if (faculty !== undefined) updateData.faculty = faculty;
     if (department !== undefined) updateData.department = department;
     if (course !== undefined) updateData.course = course;
+    if (grade !== undefined) updateData.grade = grade;
 
     const { error: updateError } = await supabase.auth.admin.updateUserById(user.id, {
       user_metadata: {
@@ -5580,6 +5584,7 @@ app.get("/make-server-04680042/users/profile", async (c) => {
       faculty: user.user_metadata?.faculty || '',
       department: user.user_metadata?.department || '',
       course: user.user_metadata?.course || '',
+      grade: user.user_metadata?.grade || '',
     });
 
   } catch (error) {
