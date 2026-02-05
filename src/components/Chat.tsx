@@ -2372,103 +2372,6 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
         </div>
       )}
 
-      {/* グループにメンバーを追加するモーダル */}
-      {showAddMemberToGroupModal && selectedTarget?.type === 'group' && (
-        <div className="fixed inset-0 flex items-center justify-center p-4 z-[100]">
-          <div
-            className="absolute inset-0 bg-black bg-opacity-50"
-            onClick={() => {
-              setShowAddMemberToGroupModal(false);
-              setSelectedMembersToAdd([]);
-            }}
-          />
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full max-h-[80vh] flex flex-col relative z-[101]">
-            <div className="p-4 sm:p-6 border-b border-gray-200 flex items-center justify-between flex-shrink-0">
-              <div>
-                <h3 className="text-gray-900 font-bold">メンバーを追加</h3>
-                <p className="text-gray-500 text-sm">
-                  {selectedMembersToAdd.length > 0
-                    ? `${selectedMembersToAdd.length}人選択中`
-                    : '追加するメンバーを選択'}
-                </p>
-              </div>
-              <button
-                onClick={() => {
-                  setShowAddMemberToGroupModal(false);
-                  setSelectedMembersToAdd([]);
-                }}
-                className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
-              >
-                <X className="w-5 h-5 text-gray-600" />
-              </button>
-            </div>
-            <div className="p-4 sm:p-6 overflow-y-auto flex-1 min-h-0">
-              <div className="space-y-2">
-                {organizationMembers
-                  .filter(m => m.id !== currentUserId && !groupMembers.some(gm => gm.id === m.id))
-                  .map((member) => (
-                    <button
-                      key={member.id}
-                      onClick={() => {
-                        if (selectedMembersToAdd.includes(member.id)) {
-                          setSelectedMembersToAdd(prev => prev.filter(id => id !== member.id));
-                        } else {
-                          setSelectedMembersToAdd(prev => [...prev, member.id]);
-                        }
-                      }}
-                      className={`w-full flex items-center gap-3 p-3 rounded-xl transition-colors ${
-                        selectedMembersToAdd.includes(member.id)
-                          ? 'bg-blue-50 border-2 border-blue-500'
-                          : 'bg-gray-50 border-2 border-transparent hover:bg-gray-100'
-                      }`}
-                    >
-                      {member.profileImageUrl ? (
-                        <img
-                          src={member.profileImageUrl}
-                          alt={member.name}
-                          className="w-10 h-10 rounded-full object-cover flex-shrink-0"
-                        />
-                      ) : (
-                        <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center flex-shrink-0">
-                          <User className="w-5 h-5 text-white" />
-                        </div>
-                      )}
-                      <span className="text-gray-900 flex-1 text-left truncate">{member.name}</span>
-                      {selectedMembersToAdd.includes(member.id) && (
-                        <Check className="w-5 h-5 text-blue-500 flex-shrink-0" />
-                      )}
-                    </button>
-                  ))}
-                {organizationMembers.filter(m => m.id !== currentUserId && !groupMembers.some(gm => gm.id === m.id)).length === 0 && (
-                  <div className="text-center py-8 text-gray-500">
-                    追加できるメンバーがいません
-                  </div>
-                )}
-              </div>
-            </div>
-            <div className="p-4 border-t border-gray-200 flex-shrink-0">
-              <button
-                onClick={() => addMembersToGroup(selectedTarget.data.id, selectedMembersToAdd)}
-                disabled={addingMembers || selectedMembersToAdd.length === 0}
-                className="w-full py-3 px-4 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-xl hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
-              >
-                {addingMembers ? (
-                  <>
-                    <Loader2 className="w-5 h-5 animate-spin" />
-                    追加中...
-                  </>
-                ) : (
-                  <>
-                    <UserPlus className="w-5 h-5" />
-                    {selectedMembersToAdd.length}人を追加
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* 既読者一覧モーダル */}
       {showReadByModal && selectedMessageForReadBy && (
         <div className="fixed inset-0 flex items-center justify-center p-4 z-50">
@@ -2814,6 +2717,103 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                   </div>
                 )
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* グループにメンバーを追加するモーダル - 最前面に表示するため最後に配置 */}
+      {showAddMemberToGroupModal && selectedTarget?.type === 'group' && (
+        <div className="fixed inset-0 flex items-center justify-center p-4" style={{ zIndex: 9999 }}>
+          <div
+            className="absolute inset-0 bg-black bg-opacity-50"
+            onClick={() => {
+              setShowAddMemberToGroupModal(false);
+              setSelectedMembersToAdd([]);
+            }}
+          />
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full max-h-[80vh] flex flex-col relative" style={{ zIndex: 10000 }}>
+            <div className="p-4 sm:p-6 border-b border-gray-200 flex items-center justify-between flex-shrink-0">
+              <div>
+                <h3 className="text-gray-900 font-bold">メンバーを追加</h3>
+                <p className="text-gray-500 text-sm">
+                  {selectedMembersToAdd.length > 0
+                    ? `${selectedMembersToAdd.length}人選択中`
+                    : '追加するメンバーを選択'}
+                </p>
+              </div>
+              <button
+                onClick={() => {
+                  setShowAddMemberToGroupModal(false);
+                  setSelectedMembersToAdd([]);
+                }}
+                className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+              >
+                <X className="w-5 h-5 text-gray-600" />
+              </button>
+            </div>
+            <div className="p-4 sm:p-6 overflow-y-auto flex-1 min-h-0">
+              <div className="space-y-2">
+                {organizationMembers
+                  .filter(m => m.id !== currentUserId && !groupMembers.some(gm => gm.id === m.id))
+                  .map((member) => (
+                    <button
+                      key={member.id}
+                      onClick={() => {
+                        if (selectedMembersToAdd.includes(member.id)) {
+                          setSelectedMembersToAdd(prev => prev.filter(id => id !== member.id));
+                        } else {
+                          setSelectedMembersToAdd(prev => [...prev, member.id]);
+                        }
+                      }}
+                      className={`w-full flex items-center gap-3 p-3 rounded-xl transition-colors ${
+                        selectedMembersToAdd.includes(member.id)
+                          ? 'bg-blue-50 border-2 border-blue-500'
+                          : 'bg-gray-50 border-2 border-transparent hover:bg-gray-100'
+                      }`}
+                    >
+                      {member.profileImageUrl ? (
+                        <img
+                          src={member.profileImageUrl}
+                          alt={member.name}
+                          className="w-10 h-10 rounded-full object-cover flex-shrink-0"
+                        />
+                      ) : (
+                        <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center flex-shrink-0">
+                          <User className="w-5 h-5 text-white" />
+                        </div>
+                      )}
+                      <span className="text-gray-900 flex-1 text-left truncate">{member.name}</span>
+                      {selectedMembersToAdd.includes(member.id) && (
+                        <Check className="w-5 h-5 text-blue-500 flex-shrink-0" />
+                      )}
+                    </button>
+                  ))}
+                {organizationMembers.filter(m => m.id !== currentUserId && !groupMembers.some(gm => gm.id === m.id)).length === 0 && (
+                  <div className="text-center py-8 text-gray-500">
+                    追加できるメンバーがいません
+                  </div>
+                )}
+              </div>
+            </div>
+            <div className="p-4 border-t border-gray-200 flex-shrink-0">
+              <button
+                onClick={() => addMembersToGroup(selectedTarget.data.id, selectedMembersToAdd)}
+                disabled={addingMembers || selectedMembersToAdd.length === 0}
+                className="w-full py-3 px-4 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-xl hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {addingMembers ? (
+                  <>
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                    追加中...
+                  </>
+                ) : (
+                  <>
+                    <UserPlus className="w-5 h-5" />
+                    {selectedMembersToAdd.length}人を追加
+                  </>
+                )}
+              </button>
             </div>
           </div>
         </div>
