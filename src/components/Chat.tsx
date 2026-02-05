@@ -75,6 +75,7 @@ interface OrganizationMember {
   profileImageUrl?: string;
   organizationId?: string;
   organizationName?: string;
+  role?: string;
 }
 
 interface ChatProps {
@@ -2758,16 +2759,14 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                         )}
                         <div className="flex-1 min-w-0">
                           <p className="text-gray-900 font-medium truncate">{member.name}</p>
-                          <div className="flex items-center gap-1 mt-0.5">
-                            <Activity className="w-3 h-3 text-gray-500" />
-                            <span
-                              className={`px-1.5 py-0.5 bg-gradient-to-r ${getBusynessColor(
-                                member.busynessLevel || 3
-                              )} text-white rounded text-xs`}
-                            >
-                              {getBusynessLabel(member.busynessLevel || 3)}
-                            </span>
-                          </div>
+                          {member.role && member.role !== 'member' && (
+                            <div className="flex items-center gap-1 mt-0.5">
+                              <Crown className="w-3 h-3 text-amber-500" />
+                              <span className="px-1.5 py-0.5 bg-amber-100 text-amber-700 rounded text-xs font-medium">
+                                {member.role === 'admin' ? '管理者' : member.role}
+                              </span>
+                            </div>
+                          )}
                         </div>
                       </button>
                     ))}

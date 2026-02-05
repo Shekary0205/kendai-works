@@ -8448,10 +8448,10 @@ app.get("/make-server-04680042/organizations/:organizationId/connections/:target
       return c.json({ error: 'この団体とは接続されていません' }, 403);
     }
 
-    // ターゲット団体のメンバーを取得
+    // ターゲット団体のメンバーを取得（役職情報も含める）
     const { data: members, error: membersError } = await supabase
       .from('organization_members')
-      .select('user_id')
+      .select('user_id, role')
       .eq('organization_id', targetOrgId);
 
     if (membersError) {
@@ -8485,6 +8485,7 @@ app.get("/make-server-04680042/organizations/:organizationId/connections/:target
           profileImageUrl: profileImageUrl,
           organizationId: targetOrgId,
           organizationName: connectionData.targetOrganizationName,
+          role: member.role || 'member',
         });
       }
     }
