@@ -2260,7 +2260,11 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
         <div className="fixed inset-0 flex items-center justify-center p-4 z-50">
           <div
             className="absolute inset-0 bg-black bg-opacity-50"
-            onClick={() => setShowGroupMembersModal(false)}
+            onClick={() => {
+              if (!showAddMemberToGroupModal) {
+                setShowGroupMembersModal(false);
+              }
+            }}
           />
           <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full max-h-[80vh] overflow-hidden relative z-10">
             <div className="p-4 sm:p-6 border-b border-gray-200 flex items-center justify-between">
@@ -2370,7 +2374,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
 
       {/* グループにメンバーを追加するモーダル */}
       {showAddMemberToGroupModal && selectedTarget?.type === 'group' && (
-        <div className="fixed inset-0 flex items-center justify-center p-4 z-[70]">
+        <div className="fixed inset-0 flex items-center justify-center p-4 z-[100]">
           <div
             className="absolute inset-0 bg-black bg-opacity-50"
             onClick={() => {
@@ -2378,7 +2382,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
               setSelectedMembersToAdd([]);
             }}
           />
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full max-h-[80vh] flex flex-col relative z-10">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full max-h-[80vh] flex flex-col relative z-[101]">
             <div className="p-4 sm:p-6 border-b border-gray-200 flex items-center justify-between flex-shrink-0">
               <div>
                 <h3 className="text-gray-900 font-bold">メンバーを追加</h3>
