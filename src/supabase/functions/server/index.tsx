@@ -5859,13 +5859,22 @@ app.get("/make-server-04680042/users/:userId/profile", async (c) => {
       .select('organization_id, position')
       .eq('user_id', targetUserId);
 
+    console.log('Fetching organizations for user:', targetUserId);
+    console.log('Memberships:', memberships);
+    console.log('Membership error:', membershipError);
+
     let organizations: { id: string; name: string; position?: string }[] = [];
     if (!membershipError && memberships && memberships.length > 0) {
       const orgIds = memberships.map(m => m.organization_id);
-      const { data: orgs } = await supabase
+      console.log('Organization IDs:', orgIds);
+
+      const { data: orgs, error: orgsError } = await supabase
         .from('organizations')
         .select('id, name')
         .in('id', orgIds);
+
+      console.log('Organizations:', orgs);
+      console.log('Organizations error:', orgsError);
 
       // 団体情報と役職を結合
       organizations = (orgs || []).map(org => {
@@ -5877,6 +5886,8 @@ app.get("/make-server-04680042/users/:userId/profile", async (c) => {
         };
       });
     }
+
+    console.log('Final organizations:', organizations);
 
     return c.json({
       success: true,
