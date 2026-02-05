@@ -558,7 +558,7 @@ app.get("/make-server-04680042/organizations/:organizationId/members", async (c)
     // メンバー一覧を取得
     const { data: members, error: membersError } = await supabase
       .from('organization_members')
-      .select('id, user_id, role, joined_at')
+      .select('id, user_id, role, joined_at, position')
       .eq('organization_id', organizationId);
 
     if (membersError) {
@@ -568,7 +568,7 @@ app.get("/make-server-04680042/organizations/:organizationId/members", async (c)
 
     // 各メンバーのユーザー情報を取得
     const memberDetails = await Promise.all(
-      members.map(async (member: { id: string; user_id: string; role: string; joined_at: string }) => {
+      members.map(async (member: { id: string; user_id: string; role: string; joined_at: string; position?: string }) => {
         const { data: userData } = await supabase.auth.admin.getUserById(member.user_id);
 
         // プロフィール画像の署名付きURLを取得
@@ -594,6 +594,7 @@ app.get("/make-server-04680042/organizations/:organizationId/members", async (c)
           joinedDate: member.joined_at,
           busynessLevel: busynessData?.level || 3,
           profileImageUrl,
+          position: member.position || '',
         };
       })
     );
@@ -770,6 +771,62 @@ app.delete("/make-server-04680042/organizations/:organizationId/members/:userId"
   } catch (error) {
     console.error('Remove member error:', error);
     return c.json({ error: `メンバー削除中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// メンバー役職更新エンドポイント
+app.put("/make-server-04680042/organizations/:organizationId/members/:userId/position", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const targetUserId = c.req.param('userId');
+    const { position } = await c.req.json();
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    // ユーザー認証確認
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 管理者権限チェック
+    const { data: requesterMembership } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!requesterMembership || requesterMembership.role !== 'admin') {
+      return c.json({ error: '役職の変更は管理者のみが行えます' }, 403);
+    }
+
+    // 役職を更新
+    const { error: updateError } = await supabase
+      .from('organization_members')
+      .update({ position: position || null })
+      .eq('user_id', targetUserId)
+      .eq('organization_id', organizationId);
+
+    if (updateError) {
+      console.error('Position update error:', updateError);
+      return c.json({ error: '役職の更新に失敗しました' }, 500);
+    }
+
+    return c.json({ success: true, message: '役職を更新しました' });
+
+  } catch (error) {
+    console.error('Update position error:', error);
+    return c.json({ error: `役職更新中にエラーが発生しました: ${error.message}` }, 500);
   }
 });
 

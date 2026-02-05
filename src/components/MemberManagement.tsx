@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Users, Shield, Trash2, Activity, ArrowLeft, Loader2, User } from 'lucide-react';
+import { Users, Shield, Trash2, Activity, ArrowLeft, Loader2, User, Briefcase, Check, X } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -12,6 +12,7 @@ interface Member {
   busynessLevel: number;
   joinedDate: string;
   profileImageUrl?: string;
+  position?: string;
 }
 
 interface MemberManagementProps {
@@ -39,6 +40,11 @@ export function MemberManagement({
   const [showRoleConfirm, setShowRoleConfirm] = useState(false);
   const [roleChangeTarget, setRoleChangeTarget] = useState<{ id: string; name: string; newRole: 'admin' | 'member' } | null>(null);
   const [isChangingRole, setIsChangingRole] = useState(false);
+
+  // 役職編集用の状態
+  const [editingPositionId, setEditingPositionId] = useState<string | null>(null);
+  const [editingPositionValue, setEditingPositionValue] = useState<string>('');
+  const [isSavingPosition, setIsSavingPosition] = useState(false);
 
   const getBusynessLabel = (level: number) => {
     const labels = ['とても余裕', '余裕', '普通', '忙しい', 'とても忙しい'];
@@ -162,6 +168,61 @@ export function MemberManagement({
   const cancelRoleChange = () => {
     setShowRoleConfirm(false);
     setRoleChangeTarget(null);
+  };
+
+  // 役職編集開始
+  const startEditingPosition = (member: Member) => {
+    setEditingPositionId(member.id);
+    setEditingPositionValue(member.position || '');
+  };
+
+  // 役職編集キャンセル
+  const cancelEditingPosition = () => {
+    setEditingPositionId(null);
+    setEditingPositionValue('');
+  };
+
+  // 役職保存
+  const savePosition = async (memberId: string) => {
+    setIsSavingPosition(true);
+    try {
+      const supabase = createClient();
+      const { data: { session } } = await supabase.auth.getSession();
+
+      if (!session?.access_token) {
+        alert('ログインセッションが切れています');
+        return;
+      }
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/members/${memberId}/position`,
+        {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+          body: JSON.stringify({ position: editingPositionValue.trim() }),
+        }
+      );
+
+      const result = await response.json();
+
+      if (response.ok && result.success) {
+        setMembers(members.map(m =>
+          m.id === memberId ? { ...m, position: editingPositionValue.trim() } : m
+        ));
+        setEditingPositionId(null);
+        setEditingPositionValue('');
+      } else {
+        alert(result.error || '役職の更新に失敗しました');
+      }
+    } catch (err) {
+      console.error('Save position error:', err);
+      alert('役職の更新に失敗しました');
+    } finally {
+      setIsSavingPosition(false);
+    }
   };
 
   const handleDeleteMember = async (memberId: string, memberName: string) => {
@@ -358,6 +419,58 @@ export function MemberManagement({
                       </span>
                     </div>
                     <p className="text-gray-600 text-sm mb-2">{member.email}</p>
+
+                    {/* 役職表示・編集 */}
+                    <div className="flex items-center gap-2 mb-2">
+                      <Briefcase className="w-4 h-4 text-gray-400" />
+                      {editingPositionId === member.id ? (
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={editingPositionValue}
+                            onChange={(e) => setEditingPositionValue(e.target.value)}
+                            className="px-2 py-1 text-sm border border-gray-300 rounded focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                            placeholder="役職名を入力"
+                            autoFocus
+                          />
+                          <button
+                            onClick={() => savePosition(member.id)}
+                            disabled={isSavingPosition}
+                            className="p-1 text-green-600 hover:bg-green-50 rounded transition-colors"
+                            title="保存"
+                          >
+                            {isSavingPosition ? (
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                            ) : (
+                              <Check className="w-4 h-4" />
+                            )}
+                          </button>
+                          <button
+                            onClick={cancelEditingPosition}
+                            disabled={isSavingPosition}
+                            className="p-1 text-gray-600 hover:bg-gray-100 rounded transition-colors"
+                            title="キャンセル"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-2">
+                          <span className="text-gray-600 text-sm">
+                            {member.position || '役職未設定'}
+                          </span>
+                          {currentUserRole === 'admin' && (
+                            <button
+                              onClick={() => startEditingPosition(member)}
+                              className="text-blue-500 hover:text-blue-700 text-xs underline"
+                            >
+                              編集
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
                     <p className="text-gray-500 text-xs">
                       参加日: {new Date(member.joinedDate).toLocaleDateString('ja-JP')}
                     </p>
