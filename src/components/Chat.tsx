@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { ArrowLeft, Send, Plus, Users, Activity, X, File, Image as ImageIcon, Video, Download, Search, Loader2, UsersRound, Camera, User, Trash2, Check, Link2, Building2, Copy, CheckCircle2, Lock, UserPlus, UserMinus, Crown, Smile, MessageSquare, AtSign, CornerDownRight } from 'lucide-react';
+import { ArrowLeft, Send, Plus, Users, Activity, X, File, Image as ImageIcon, Video, Download, Search, Loader2, UsersRound, Camera, User, Trash2, Check, Link2, Building2, Copy, CheckCircle2, Lock, UserPlus, UserMinus, Crown } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { useIOSPWA } from '../hooks/useIOSPWA';
@@ -8,11 +8,6 @@ import { UserProfile } from './UserProfile';
 interface ReadInfo {
   id: string;
   name: string;
-}
-
-interface Reaction {
-  emoji: string;
-  users: { id: string; name: string }[];
 }
 
 interface Message {
@@ -30,15 +25,6 @@ interface Message {
   // グループチャット用の既読情報
   readBy?: ReadInfo[];
   readCount?: number;
-  // リアクション
-  reactions?: Reaction[];
-  // メンション
-  mentions?: string[];
-  // スレッド返信
-  replyToId?: string;
-  replyToContent?: string;
-  replyToSenderName?: string;
-  replyCount?: number;
 }
 
 interface Member {
@@ -181,21 +167,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   const [isAdmin, setIsAdmin] = useState(false);
   // URL復元が完了したかどうか
   const [initialRestoreDone, setInitialRestoreDone] = useState(false);
-  // リアクション機能
-  const [showReactionPicker, setShowReactionPicker] = useState<string | null>(null);
-  const REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🎉'];
-  // メンション機能
-  const [showMentionList, setShowMentionList] = useState(false);
-  const [mentionQuery, setMentionQuery] = useState('');
-  const [mentionCursorPosition, setMentionCursorPosition] = useState(0);
-  // スレッド返信機能
-  const [replyingTo, setReplyingTo] = useState<Message | null>(null);
-  const [showThreadModal, setShowThreadModal] = useState(false);
-  const [threadParentMessage, setThreadParentMessage] = useState<Message | null>(null);
-  const [threadReplies, setThreadReplies] = useState<Message[]>([]);
-  const [loadingThreadReplies, setLoadingThreadReplies] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
   const pollingRef = useRef<NodeJS.Timeout | null>(null);
   const supabase = createClient();
   const { isIOSPWA, viewportHeight, isMobile } = useIOSPWA();
@@ -756,131 +728,9 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   };
 
-  // リアクション追加・削除
-  const handleReaction = async (messageId: string, emoji: string) => {
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session || !selectedTarget) return;
-
-      let url: string;
-      if (selectedTarget.type === 'group') {
-        url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/groups/${selectedTarget.data.id}/messages/${messageId}/reactions`;
-      } else if (selectedTarget.type === 'crossOrgMember') {
-        url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/cross-org-chats/${organizationId}/${selectedTarget.data.id}/messages/${messageId}/reactions`;
-      } else {
-        url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/${selectedTarget.data.id}/messages/${messageId}/reactions`;
-      }
-
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${session.access_token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ emoji }),
-      });
-
-      const result = await response.json();
-      if (response.ok && result.success) {
-        // ローカルでリアクションを更新
-        setMessages(prev => prev.map(msg => {
-          if (msg.id === messageId) {
-            return { ...msg, reactions: result.reactions };
-          }
-          return msg;
-        }));
-      }
-    } catch (error) {
-      console.error('Failed to add reaction:', error);
-    }
-    setShowReactionPicker(null);
-  };
-
-  // メンション候補のフィルタリング
-  const filteredMentionMembers = groupMembers.filter(m =>
-    m.name.toLowerCase().includes(mentionQuery.toLowerCase()) && m.id !== currentUserId
-  );
-
-  // メンション挿入
-  const insertMention = (member: OrganizationMember) => {
-    const input = messageInput;
-    const beforeMention = input.slice(0, mentionCursorPosition - mentionQuery.length - 1);
-    const afterMention = input.slice(mentionCursorPosition);
-    setMessageInput(`${beforeMention}@${member.name} ${afterMention}`);
-    setShowMentionList(false);
-    setMentionQuery('');
-    inputRef.current?.focus();
-  };
-
-  // 入力変更時のメンション検出
-  const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    const value = e.target.value;
-    const cursorPos = e.target.selectionStart || 0;
-    setMessageInput(value);
-
-    // @の後の文字を検出
-    const textBeforeCursor = value.slice(0, cursorPos);
-    const mentionMatch = textBeforeCursor.match(/@(\w*)$/);
-
-    if (mentionMatch && selectedTarget?.type === 'group') {
-      setMentionQuery(mentionMatch[1]);
-      setMentionCursorPosition(cursorPos);
-      setShowMentionList(true);
-    } else {
-      setShowMentionList(false);
-      setMentionQuery('');
-    }
-  };
-
-  // スレッドの返信を取得
-  const fetchThreadReplies = async (parentMessageId: string) => {
-    if (!selectedTarget) return;
-
-    setLoadingThreadReplies(true);
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-
-      let url: string;
-      if (selectedTarget.type === 'group') {
-        url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/groups/${selectedTarget.data.id}/messages/${parentMessageId}/replies`;
-      } else if (selectedTarget.type === 'crossOrgMember') {
-        url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/cross-org-chats/${organizationId}/${selectedTarget.data.id}/messages/${parentMessageId}/replies`;
-      } else {
-        url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/${selectedTarget.data.id}/messages/${parentMessageId}/replies`;
-      }
-
-      const response = await fetch(url, {
-        headers: {
-          'Authorization': `Bearer ${session.access_token}`,
-        },
-      });
-
-      const result = await response.json();
-      if (response.ok && result.success) {
-        setThreadReplies(result.replies);
-      }
-    } catch (error) {
-      console.error('Failed to fetch thread replies:', error);
-    } finally {
-      setLoadingThreadReplies(false);
-    }
-  };
-
-  // スレッドを開く
-  const openThread = (message: Message) => {
-    setThreadParentMessage(message);
-    setShowThreadModal(true);
-    fetchThreadReplies(message.id);
-  };
-
   // メッセージ送信
   const handleSendMessage = async () => {
     if (!messageInput.trim() || !selectedTarget || sending) return;
-
-    // メンションを抽出
-    const mentionMatches = messageInput.match(/@(\S+)/g);
-    const mentions = mentionMatches ? mentionMatches.map(m => m.slice(1)) : [];
 
     const tempMessage: Message = {
       id: `temp-${Date.now()}`,
@@ -889,16 +739,11 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
       content: messageInput,
       type: 'text',
       timestamp: new Date().toISOString(),
-      mentions: mentions.length > 0 ? mentions : undefined,
-      replyToId: replyingTo?.id,
-      replyToContent: replyingTo?.content,
-      replyToSenderName: replyingTo?.senderName,
     };
 
     setMessages(prev => [...prev, tempMessage]);
     const inputContent = messageInput;
     setMessageInput('');
-    setReplyingTo(null);
     setSending(true);
 
     try {
@@ -923,8 +768,6 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
         body: JSON.stringify({
           type: 'text',
           content: inputContent,
-          mentions: mentions.length > 0 ? mentions : undefined,
-          replyToId: replyingTo?.id,
         }),
       });
 
@@ -933,10 +776,6 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
         setMessages(prev => prev.map(msg =>
           msg.id === tempMessage.id ? result.message : msg
         ));
-        // スレッドモーダルが開いていたら返信リストを更新
-        if (showThreadModal && threadParentMessage && replyingTo?.id === threadParentMessage.id) {
-          setThreadReplies(prev => [...prev, result.message]);
-        }
       } else {
         setMessages(prev => prev.filter(msg => msg.id !== tempMessage.id));
         alert(result.error || 'メッセージの送信に失敗しました');
@@ -1788,89 +1627,14 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                         )}
 
                         {message.type === 'text' && (
-                          <div className="relative group">
-                            {/* 返信先の表示 */}
-                            {message.replyToId && message.replyToContent && (
-                              <div
-                                onClick={() => {
-                                  const parentMsg = messages.find(m => m.id === message.replyToId);
-                                  if (parentMsg) openThread(parentMsg);
-                                }}
-                                className={`text-xs px-2 py-1 mb-1 rounded-lg cursor-pointer ${
-                                  message.senderId === currentUserId
-                                    ? 'bg-blue-400/30 text-blue-100'
-                                    : 'bg-gray-100 text-gray-500'
-                                }`}
-                              >
-                                <div className="flex items-center gap-1">
-                                  <CornerDownRight className="w-3 h-3" />
-                                  <span className="font-medium">{message.replyToSenderName}</span>
-                                </div>
-                                <p className="truncate">{message.replyToContent}</p>
-                              </div>
-                            )}
-                            <div
-                              className={`px-3 sm:px-4 py-2 rounded-2xl text-sm sm:text-base ${
-                                message.senderId === currentUserId
-                                  ? 'bg-gradient-to-r from-blue-500 to-indigo-600 text-white'
-                                  : 'bg-white text-gray-900'
-                              }`}
-                            >
-                              {/* メンションのハイライト表示 */}
-                              <p className="break-words">
-                                {message.content.split(/(@\S+)/g).map((part, i) =>
-                                  part.startsWith('@') ? (
-                                    <span key={i} className={`font-semibold ${message.senderId === currentUserId ? 'text-yellow-200' : 'text-blue-600'}`}>
-                                      {part}
-                                    </span>
-                                  ) : (
-                                    part
-                                  )
-                                )}
-                              </p>
-                            </div>
-                            {/* アクションボタン（ホバー時に表示） */}
-                            {message.type !== 'deleted' && !isDeleteMode && (
-                              <div className={`absolute top-0 ${message.senderId === currentUserId ? 'left-0 -translate-x-full pr-1' : 'right-0 translate-x-full pl-1'} opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-0.5`}>
-                                <button
-                                  onClick={() => setShowReactionPicker(showReactionPicker === message.id ? null : message.id)}
-                                  className="p-1 hover:bg-gray-100 rounded-full"
-                                  title="リアクション"
-                                >
-                                  <Smile className="w-4 h-4 text-gray-500" />
-                                </button>
-                                <button
-                                  onClick={() => setReplyingTo(message)}
-                                  className="p-1 hover:bg-gray-100 rounded-full"
-                                  title="返信"
-                                >
-                                  <CornerDownRight className="w-4 h-4 text-gray-500" />
-                                </button>
-                                {message.replyCount && message.replyCount > 0 && (
-                                  <button
-                                    onClick={() => openThread(message)}
-                                    className="p-1 hover:bg-gray-100 rounded-full"
-                                    title="スレッドを表示"
-                                  >
-                                    <MessageSquare className="w-4 h-4 text-gray-500" />
-                                  </button>
-                                )}
-                              </div>
-                            )}
-                            {/* リアクションピッカー */}
-                            {showReactionPicker === message.id && (
-                              <div className={`absolute ${message.senderId === currentUserId ? 'right-0' : 'left-0'} top-full mt-1 z-10 bg-white rounded-full shadow-lg border border-gray-200 px-2 py-1 flex gap-1`}>
-                                {REACTION_EMOJIS.map((emoji) => (
-                                  <button
-                                    key={emoji}
-                                    onClick={() => handleReaction(message.id, emoji)}
-                                    className="hover:bg-gray-100 rounded-full p-1 text-lg transition-transform hover:scale-125"
-                                  >
-                                    {emoji}
-                                  </button>
-                                ))}
-                              </div>
-                            )}
+                          <div
+                            className={`px-3 sm:px-4 py-2 rounded-2xl text-sm sm:text-base ${
+                              message.senderId === currentUserId
+                                ? 'bg-gradient-to-r from-blue-500 to-indigo-600 text-white'
+                                : 'bg-white text-gray-900'
+                            }`}
+                          >
+                            <p className="break-words">{message.content}</p>
                           </div>
                         )}
 
@@ -1955,38 +1719,6 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                               </button>
                             </div>
                           </div>
-                        )}
-
-                        {/* リアクション表示 */}
-                        {message.reactions && message.reactions.length > 0 && (
-                          <div className={`flex flex-wrap gap-1 mt-1 ${message.senderId === currentUserId ? 'justify-end' : 'justify-start'}`}>
-                            {message.reactions.map((reaction, idx) => (
-                              <button
-                                key={idx}
-                                onClick={() => handleReaction(message.id, reaction.emoji)}
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition-colors ${
-                                  reaction.users.some(u => u.id === currentUserId)
-                                    ? 'bg-blue-100 border-blue-300 text-blue-700'
-                                    : 'bg-white border-gray-200 hover:bg-gray-50'
-                                }`}
-                                title={reaction.users.map(u => u.name).join(', ')}
-                              >
-                                <span>{reaction.emoji}</span>
-                                <span>{reaction.users.length}</span>
-                              </button>
-                            ))}
-                          </div>
-                        )}
-
-                        {/* スレッド返信数の表示 */}
-                        {message.replyCount && message.replyCount > 0 && (
-                          <button
-                            onClick={() => openThread(message)}
-                            className={`flex items-center gap-1 mt-1 px-2 py-0.5 text-xs text-blue-600 hover:text-blue-700 hover:underline ${message.senderId === currentUserId ? 'ml-auto' : ''}`}
-                          >
-                            <MessageSquare className="w-3 h-3" />
-                            <span>{message.replyCount}件の返信</span>
-                          </button>
                         )}
 
                         {/* 時刻と既読表示 */}
@@ -2119,67 +1851,15 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                     )}
                   </div>
 
-                  <div className="flex-1 relative">
-                    {/* 返信先の表示 */}
-                    {replyingTo && (
-                      <div className="absolute bottom-full left-0 right-0 mb-1 bg-gray-100 rounded-lg px-3 py-2 flex items-center justify-between">
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-1 text-xs text-blue-600">
-                            <CornerDownRight className="w-3 h-3" />
-                            <span>{replyingTo.senderName}に返信</span>
-                          </div>
-                          <p className="text-xs text-gray-600 truncate">{replyingTo.content}</p>
-                        </div>
-                        <button
-                          onClick={() => setReplyingTo(null)}
-                          className="p-1 hover:bg-gray-200 rounded"
-                        >
-                          <X className="w-4 h-4 text-gray-500" />
-                        </button>
-                      </div>
-                    )}
-                    {/* メンション候補リスト */}
-                    {showMentionList && filteredMentionMembers.length > 0 && selectedTarget?.type === 'group' && (
-                      <div className="absolute bottom-full left-0 right-0 mb-1 bg-white rounded-lg shadow-lg border border-gray-200 max-h-40 overflow-y-auto">
-                        {filteredMentionMembers.slice(0, 5).map((member) => (
-                          <button
-                            key={member.id}
-                            onClick={() => insertMention(member)}
-                            className="w-full flex items-center gap-2 px-3 py-2 hover:bg-gray-50 text-left"
-                          >
-                            <div className="w-6 h-6 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center">
-                              <span className="text-white text-xs">{member.name[0]}</span>
-                            </div>
-                            <span className="text-sm text-gray-700">{member.name}</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    <input
-                      ref={inputRef as React.RefObject<HTMLInputElement>}
-                      type="text"
-                      value={messageInput}
-                      onChange={(e) => {
-                        setMessageInput(e.target.value);
-                        // メンション検出
-                        const cursorPos = e.target.selectionStart || 0;
-                        const textBeforeCursor = e.target.value.slice(0, cursorPos);
-                        const mentionMatch = textBeforeCursor.match(/@(\S*)$/);
-                        if (mentionMatch && selectedTarget?.type === 'group') {
-                          setMentionQuery(mentionMatch[1]);
-                          setMentionCursorPosition(cursorPos);
-                          setShowMentionList(true);
-                        } else {
-                          setShowMentionList(false);
-                          setMentionQuery('');
-                        }
-                      }}
-                      onKeyPress={(e) => e.key === 'Enter' && !showMentionList && handleSendMessage()}
-                      placeholder={selectedTarget?.type === 'group' ? "メッセージを入力... (@でメンション)" : "メッセージを入力..."}
-                      disabled={sending || uploading}
-                      className="w-full px-3 sm:px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-base disabled:opacity-50"
-                    />
-                  </div>
+                  <input
+                    type="text"
+                    value={messageInput}
+                    onChange={(e) => setMessageInput(e.target.value)}
+                    onKeyPress={(e) => e.key === 'Enter' && handleSendMessage()}
+                    placeholder="メッセージを入力..."
+                    disabled={sending || uploading}
+                    className="flex-1 px-3 sm:px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-base disabled:opacity-50"
+                  />
                   <button
                     onClick={handleSendMessage}
                     disabled={!messageInput.trim() || sending || uploading}
@@ -2828,120 +2508,6 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                   ))}
                 </div>
               )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* スレッドモーダル */}
-      {showThreadModal && threadParentMessage && (
-        <div className="fixed inset-0 flex items-center justify-center p-4 z-50">
-          <div
-            className="absolute inset-0 bg-black bg-opacity-50"
-            onClick={() => {
-              setShowThreadModal(false);
-              setThreadParentMessage(null);
-              setThreadReplies([]);
-            }}
-          />
-          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full relative z-10 max-h-[90vh] flex flex-col">
-            {/* ヘッダー */}
-            <div className="flex items-center gap-3 p-4 border-b">
-              <MessageSquare className="w-5 h-5 text-blue-600" />
-              <h3 className="text-lg font-semibold text-gray-900">スレッド</h3>
-              <button
-                onClick={() => {
-                  setShowThreadModal(false);
-                  setThreadParentMessage(null);
-                  setThreadReplies([]);
-                }}
-                className="ml-auto p-2 hover:bg-gray-100 rounded-lg"
-              >
-                <X className="w-5 h-5 text-gray-500" />
-              </button>
-            </div>
-
-            {/* 親メッセージ */}
-            <div className="p-4 bg-gray-50 border-b">
-              <div className="flex items-start gap-3">
-                <div className="w-8 h-8 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center flex-shrink-0">
-                  <span className="text-white text-sm">{threadParentMessage.senderName[0]}</span>
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="font-medium text-gray-900">{threadParentMessage.senderName}</span>
-                    <span className="text-xs text-gray-500">{formatMessageTime(threadParentMessage.timestamp)}</span>
-                  </div>
-                  <p className="text-gray-700 mt-1 break-words">{threadParentMessage.content}</p>
-                </div>
-              </div>
-            </div>
-
-            {/* 返信一覧 */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-3">
-              {loadingThreadReplies ? (
-                <div className="flex items-center justify-center py-8">
-                  <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
-                </div>
-              ) : threadReplies.length === 0 ? (
-                <div className="text-center py-8 text-gray-500">
-                  まだ返信はありません
-                </div>
-              ) : (
-                threadReplies.map((reply) => (
-                  <div key={reply.id} className="flex items-start gap-3">
-                    <div className="w-7 h-7 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center flex-shrink-0">
-                      <span className="text-white text-xs">{reply.senderName[0]}</span>
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="font-medium text-gray-900 text-sm">{reply.senderName}</span>
-                        <span className="text-xs text-gray-500">{formatMessageTime(reply.timestamp)}</span>
-                      </div>
-                      <p className="text-gray-700 text-sm mt-0.5 break-words">
-                        {reply.content.split(/(@\S+)/g).map((part, i) =>
-                          part.startsWith('@') ? (
-                            <span key={i} className="font-semibold text-blue-600">{part}</span>
-                          ) : (
-                            part
-                          )
-                        )}
-                      </p>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-
-            {/* 返信入力 */}
-            <div className="p-4 border-t">
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={messageInput}
-                  onChange={(e) => setMessageInput(e.target.value)}
-                  onKeyPress={(e) => {
-                    if (e.key === 'Enter' && messageInput.trim()) {
-                      setReplyingTo(threadParentMessage);
-                      handleSendMessage();
-                    }
-                  }}
-                  placeholder="返信を入力..."
-                  className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
-                />
-                <button
-                  onClick={() => {
-                    if (messageInput.trim()) {
-                      setReplyingTo(threadParentMessage);
-                      handleSendMessage();
-                    }
-                  }}
-                  disabled={!messageInput.trim() || sending}
-                  className="p-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg disabled:opacity-50"
-                >
-                  <Send className="w-4 h-4" />
-                </button>
-              </div>
             </div>
           </div>
         </div>
