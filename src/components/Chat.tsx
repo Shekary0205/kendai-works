@@ -2370,7 +2370,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
 
       {/* グループにメンバーを追加するモーダル */}
       {showAddMemberToGroupModal && selectedTarget?.type === 'group' && (
-        <div className="fixed inset-0 flex items-center justify-center p-4 z-[60]">
+        <div className="fixed inset-0 flex items-center justify-center p-4 z-[70]">
           <div
             className="absolute inset-0 bg-black bg-opacity-50"
             onClick={() => {
@@ -2378,8 +2378,8 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
               setSelectedMembersToAdd([]);
             }}
           />
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full max-h-[80vh] overflow-hidden relative z-10">
-            <div className="p-4 sm:p-6 border-b border-gray-200 flex items-center justify-between">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full max-h-[80vh] flex flex-col relative z-10">
+            <div className="p-4 sm:p-6 border-b border-gray-200 flex items-center justify-between flex-shrink-0">
               <div>
                 <h3 className="text-gray-900 font-bold">メンバーを追加</h3>
                 <p className="text-gray-500 text-sm">
@@ -2398,7 +2398,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                 <X className="w-5 h-5 text-gray-600" />
               </button>
             </div>
-            <div className="p-4 sm:p-6 overflow-y-auto max-h-[calc(80vh-180px)]">
+            <div className="p-4 sm:p-6 overflow-y-auto flex-1 min-h-0">
               <div className="space-y-2">
                 {organizationMembers
                   .filter(m => m.id !== currentUserId && !groupMembers.some(gm => gm.id === m.id))
@@ -2442,7 +2442,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                 )}
               </div>
             </div>
-            <div className="p-4 border-t border-gray-200">
+            <div className="p-4 border-t border-gray-200 flex-shrink-0">
               <button
                 onClick={() => addMembersToGroup(selectedTarget.data.id, selectedMembersToAdd)}
                 disabled={addingMembers || selectedMembersToAdd.length === 0}
