@@ -5643,6 +5643,7 @@ app.get("/make-server-04680042/users/profile", async (c) => {
       course: user.user_metadata?.course || '',
       grade: user.user_metadata?.grade || '',
       externalOrganizations: user.user_metadata?.externalOrganizations || [],
+      goals: user.user_metadata?.goals || '',
     });
 
   } catch (error) {
@@ -5755,6 +5756,140 @@ app.put("/make-server-04680042/users/external-organizations", async (c) => {
   } catch (error) {
     console.error('Save external organizations error:', error);
     return c.json({ error: `所属団体の保存中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// 目標・やりたいことの保存
+app.put("/make-server-04680042/users/goals", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    const { goals } = await c.req.json();
+
+    if (typeof goals !== 'string') {
+      return c.json({ error: '無効なデータ形式です' }, 400);
+    }
+
+    // ユーザーメタデータを更新
+    const { error: updateError } = await supabase.auth.admin.updateUserById(user.id, {
+      user_metadata: {
+        ...user.user_metadata,
+        goals,
+      },
+    });
+
+    if (updateError) {
+      throw updateError;
+    }
+
+    return c.json({
+      success: true,
+      message: '目標を保存しました',
+    });
+
+  } catch (error) {
+    console.error('Save goals error:', error);
+    return c.json({ error: `目標の保存中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// 特定ユーザーのプロフィール取得（他のユーザーから閲覧用）
+app.get("/make-server-04680042/users/:userId/profile", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const targetUserId = c.req.param('userId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    // リクエストしたユーザーの認証確認
+    const { data: { user: requestingUser }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !requestingUser) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // ターゲットユーザーの情報を取得
+    const { data: targetUserData, error: userError } = await supabase.auth.admin.getUserById(targetUserId);
+    if (userError || !targetUserData?.user) {
+      return c.json({ error: 'ユーザーが見つかりません' }, 404);
+    }
+
+    const targetUser = targetUserData.user;
+
+    // 忙しさレベルを取得
+    const busynessData = await kv.get(`busyness:${targetUserId}`);
+
+    // プロフィール画像のURLを取得
+    let profileImageUrl = targetUser.user_metadata?.profileImageUrl || '';
+    const profileImagePath = targetUser.user_metadata?.profileImagePath;
+
+    if (profileImagePath) {
+      const { data: signedUrlData } = await supabase.storage
+        .from('chat-files')
+        .createSignedUrl(profileImagePath, 3600);
+
+      if (signedUrlData?.signedUrl) {
+        profileImageUrl = signedUrlData.signedUrl;
+      }
+    }
+
+    // ユーザーが参加している団体を取得
+    const { data: memberships, error: membershipError } = await supabase
+      .from('organization_members')
+      .select('organization_id')
+      .eq('user_id', targetUserId);
+
+    let organizations: { id: string; name: string }[] = [];
+    if (!membershipError && memberships && memberships.length > 0) {
+      const orgIds = memberships.map(m => m.organization_id);
+      const { data: orgs } = await supabase
+        .from('organizations')
+        .select('id, name')
+        .in('id', orgIds);
+      organizations = orgs || [];
+    }
+
+    return c.json({
+      success: true,
+      profile: {
+        id: targetUser.id,
+        email: targetUser.email,
+        name: targetUser.user_metadata?.name || '',
+        profileImageUrl,
+        busynessLevel: busynessData?.level || 3,
+        faculty: targetUser.user_metadata?.faculty || '',
+        department: targetUser.user_metadata?.department || '',
+        course: targetUser.user_metadata?.course || '',
+        grade: targetUser.user_metadata?.grade || '',
+        goals: targetUser.user_metadata?.goals || '',
+        externalOrganizations: targetUser.user_metadata?.externalOrganizations || [],
+        organizations,
+      },
+    });
+
+  } catch (error) {
+    console.error('Get user profile error:', error);
+    return c.json({ error: `プロフィール取得中にエラーが発生しました: ${error.message}` }, 500);
   }
 });
 

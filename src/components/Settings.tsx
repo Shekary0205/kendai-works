@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X } from 'lucide-react';
+import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X, Target } from 'lucide-react';
 import {
   isPushNotificationSupported,
   getNotificationPermission,
@@ -85,6 +85,10 @@ export function Settings({
   const [externalOrganizations, setExternalOrganizations] = useState<string[]>([]);
   const [newExternalOrg, setNewExternalOrg] = useState('');
 
+  // 目標・やりたいこと
+  const [goals, setGoals] = useState<string>('');
+  const [isSavingGoals, setIsSavingGoals] = useState(false);
+
   const isAdmin = currentUserRole === 'admin';
   const supabase = createClient();
 
@@ -114,6 +118,7 @@ export function Settings({
           setCourse(result.course || '');
           setGrade(result.grade || '');
           setExternalOrganizations(result.externalOrganizations || []);
+          setGoals(result.goals || '');
         }
       } catch (error) {
         console.error('Failed to fetch profile:', error);
@@ -493,6 +498,41 @@ export function Settings({
     }
   };
 
+  const handleSaveGoals = async () => {
+    setIsSavingGoals(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) {
+        alert('ログインセッションが切れています。再度ログインしてください。');
+        return;
+      }
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/users/goals`,
+        {
+          method: 'PUT',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ goals: goals.trim() }),
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        alert('目標を保存しました');
+      } else {
+        alert(result.error || '目標の保存に失敗しました');
+      }
+    } catch (error) {
+      console.error('Save goals error:', error);
+      alert('目標の保存に失敗しました');
+    } finally {
+      setIsSavingGoals(false);
+    }
+  };
+
   const formatDate = (dateString: string) => {
     const date = new Date(dateString);
     return date.toLocaleDateString('ja-JP', {
@@ -770,6 +810,43 @@ export function Settings({
             className="w-full sm:w-auto px-6 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg"
           >
             所属団体を保存
+          </button>
+        </div>
+      </div>
+
+      {/* 目標・やりたいこと */}
+      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+        <div className="flex items-center gap-3 mb-6">
+          <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
+            <Target className="w-5 h-5 text-white" />
+          </div>
+          <div>
+            <h3 className="text-gray-900">目標・やりたいこと</h3>
+            <p className="text-gray-600 text-sm mt-1">あなたの目標や挑戦したいことを設定</p>
+          </div>
+        </div>
+
+        <div className="space-y-4">
+          <textarea
+            value={goals}
+            onChange={(e) => setGoals(e.target.value)}
+            placeholder="例：プログラミングスキルを身につけたい、学会発表を経験したい、資格取得を目指している など"
+            rows={4}
+            className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none"
+          />
+          <button
+            onClick={handleSaveGoals}
+            disabled={isSavingGoals}
+            className="w-full sm:w-auto px-6 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg disabled:opacity-50 flex items-center justify-center gap-2"
+          >
+            {isSavingGoals ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                保存中...
+              </>
+            ) : (
+              '目標を保存'
+            )}
           </button>
         </div>
       </div>

@@ -3,6 +3,7 @@ import { Users, Shield, Trash2, Activity, ArrowLeft, Loader2, User, Briefcase, C
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
+import { UserProfile } from './UserProfile';
 
 interface Member {
   id: string;
@@ -45,6 +46,9 @@ export function MemberManagement({
   const [editingPositionId, setEditingPositionId] = useState<string | null>(null);
   const [editingPositionValue, setEditingPositionValue] = useState<string>('');
   const [isSavingPosition, setIsSavingPosition] = useState(false);
+
+  // プロフィール表示用の状態
+  const [selectedMember, setSelectedMember] = useState<{ id: string; name: string } | null>(null);
 
   const getBusynessLabel = (level: number) => {
     const labels = ['とても余裕', '余裕', '普通', '忙しい', 'とても忙しい'];
@@ -306,6 +310,17 @@ export function MemberManagement({
     );
   }
 
+  // プロフィール画面を表示
+  if (selectedMember) {
+    return (
+      <UserProfile
+        userId={selectedMember.id}
+        userName={selectedMember.name}
+        onBack={() => setSelectedMember(null)}
+      />
+    );
+  }
+
   return (
     <div className="space-y-6">
       {/* ヘッダー */}
@@ -381,7 +396,8 @@ export function MemberManagement({
             {members.map((member) => (
               <div
                 key={member.id}
-                className="border-2 border-gray-200 rounded-lg p-4 hover:border-blue-300 transition-colors"
+                className="border-2 border-gray-200 rounded-lg p-4 hover:border-blue-300 transition-colors cursor-pointer"
+                onClick={() => setSelectedMember({ id: member.id, name: member.name })}
               >
                 <div className="flex flex-col lg:flex-row lg:items-center gap-4">
                   {/* プロフィール画像 */}
@@ -421,7 +437,7 @@ export function MemberManagement({
                     <p className="text-gray-600 text-sm mb-2">{member.email}</p>
 
                     {/* 役職表示・編集 */}
-                    <div className="flex items-center gap-2 mb-2">
+                    <div className="flex items-center gap-2 mb-2" onClick={(e) => e.stopPropagation()}>
                       <Briefcase className="w-4 h-4 text-gray-400" />
                       {editingPositionId === member.id ? (
                         <div className="flex items-center gap-2">
@@ -492,7 +508,7 @@ export function MemberManagement({
                   </div>
 
                   {/* アクション */}
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
                     {currentUserRole === 'admin' && member.id !== currentUserId && (
                       <button
                         onClick={() => handleToggleRole(member.id)}

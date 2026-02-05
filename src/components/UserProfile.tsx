@@ -1,0 +1,249 @@
+import React, { useState, useEffect } from 'react';
+import { User, ArrowLeft, Activity, Mail, GraduationCap, Building2, Target, Loader2 } from 'lucide-react';
+import { createClient } from '../utils/supabase/client';
+import { projectId } from '../utils/supabase/info';
+
+interface UserProfileProps {
+  userId: string;
+  userName: string;
+  onBack: () => void;
+}
+
+interface UserProfileData {
+  id: string;
+  name: string;
+  email: string;
+  profileImageUrl?: string;
+  busynessLevel: number;
+  faculty?: string;
+  department?: string;
+  course?: string;
+  grade?: string;
+  goals?: string;
+  externalOrganizations?: string[];
+  organizations?: { id: string; name: string }[];
+}
+
+export function UserProfile({ userId, userName, onBack }: UserProfileProps) {
+  const [profile, setProfile] = useState<UserProfileData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const supabase = createClient();
+
+  useEffect(() => {
+    const fetchUserProfile = async () => {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session) {
+          setError('ログインセッションが切れています');
+          return;
+        }
+
+        const response = await fetch(
+          `https://${projectId}.supabase.co/functions/v1/make-server-04680042/users/${userId}/profile`,
+          {
+            headers: {
+              'Authorization': `Bearer ${session.access_token}`,
+            },
+          }
+        );
+
+        const result = await response.json();
+        if (response.ok && result.success) {
+          setProfile(result.profile);
+        } else {
+          setError(result.error || 'プロフィールの取得に失敗しました');
+        }
+      } catch (err) {
+        console.error('Fetch user profile error:', err);
+        setError('プロフィールの取得に失敗しました');
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchUserProfile();
+  }, [userId]);
+
+  const getBusynessLabel = (level: number) => {
+    const labels = ['とても余裕', '余裕', '普通', '忙しい', 'とても忙しい'];
+    return labels[level - 1] || '普通';
+  };
+
+  const getBusynessColor = (level: number) => {
+    const colors = [
+      'from-green-400 to-green-600',
+      'from-blue-400 to-blue-600',
+      'from-yellow-400 to-yellow-600',
+      'from-orange-400 to-orange-600',
+      'from-red-400 to-red-600',
+    ];
+    return colors[level - 1] || colors[2];
+  };
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center py-12">
+        <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="space-y-6">
+        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+          <button
+            onClick={onBack}
+            className="flex items-center gap-2 text-gray-600 hover:text-gray-900 mb-4 transition-colors"
+          >
+            <ArrowLeft className="w-5 h-5" />
+            戻る
+          </button>
+          <div className="text-center py-8">
+            <p className="text-red-500">{error}</p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!profile) {
+    return null;
+  }
+
+  // 所属団体を統合（アプリ内 + 外部）
+  const allOrganizations = [
+    ...(profile.organizations || []).map(org => org.name),
+    ...(profile.externalOrganizations || []),
+  ];
+
+  return (
+    <div className="space-y-6">
+      {/* ヘッダー */}
+      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+        <button
+          onClick={onBack}
+          className="flex items-center gap-2 text-gray-600 hover:text-gray-900 mb-4 transition-colors"
+        >
+          <ArrowLeft className="w-5 h-5" />
+          メンバー一覧に戻る
+        </button>
+        <div>
+          <h2 className="text-gray-900">プロフィール</h2>
+          <p className="text-gray-600 mt-1 text-sm sm:text-base">
+            {profile.name}さんの詳細情報
+          </p>
+        </div>
+      </div>
+
+      {/* プロフィール情報 */}
+      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+        {/* アイコンと基本情報 */}
+        <div className="flex flex-col sm:flex-row items-center sm:items-start gap-6 mb-8">
+          <div className="w-24 h-24 rounded-full bg-gradient-to-r from-blue-500 to-indigo-600 flex items-center justify-center overflow-hidden flex-shrink-0">
+            {profile.profileImageUrl ? (
+              <img src={profile.profileImageUrl} alt={profile.name} className="w-full h-full object-cover" />
+            ) : (
+              <User className="w-12 h-12 text-white" />
+            )}
+          </div>
+          <div className="text-center sm:text-left">
+            <h3 className="text-2xl font-bold text-gray-900">{profile.name}</h3>
+            <div className="flex items-center justify-center sm:justify-start gap-2 mt-2 text-gray-600">
+              <Mail className="w-4 h-4" />
+              <span className="text-sm">{profile.email}</span>
+            </div>
+            {/* 忙しさメーター */}
+            <div className="mt-3">
+              <span className={`inline-flex items-center gap-2 px-4 py-2 bg-gradient-to-r ${getBusynessColor(profile.busynessLevel)} text-white rounded-lg shadow-md text-sm`}>
+                <Activity className="w-4 h-4" />
+                {getBusynessLabel(profile.busynessLevel)}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* 詳細情報 */}
+        <div className="space-y-6">
+          {/* 学部・学科・コース・学年 */}
+          {(profile.faculty || profile.department || profile.course || profile.grade) && (
+            <div className="border-t border-gray-200 pt-6">
+              <div className="flex items-center gap-2 mb-4">
+                <GraduationCap className="w-5 h-5 text-blue-500" />
+                <h4 className="font-medium text-gray-900">学籍情報</h4>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {profile.faculty && (
+                  <div className="bg-gray-50 rounded-lg p-4">
+                    <p className="text-xs text-gray-500 mb-1">学部</p>
+                    <p className="text-gray-900">{profile.faculty}</p>
+                  </div>
+                )}
+                {profile.department && (
+                  <div className="bg-gray-50 rounded-lg p-4">
+                    <p className="text-xs text-gray-500 mb-1">学科</p>
+                    <p className="text-gray-900">{profile.department}</p>
+                  </div>
+                )}
+                {profile.course && (
+                  <div className="bg-gray-50 rounded-lg p-4">
+                    <p className="text-xs text-gray-500 mb-1">コース</p>
+                    <p className="text-gray-900">{profile.course}</p>
+                  </div>
+                )}
+                {profile.grade && (
+                  <div className="bg-gray-50 rounded-lg p-4">
+                    <p className="text-xs text-gray-500 mb-1">学年</p>
+                    <p className="text-gray-900">{profile.grade}年</p>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* 目標・やりたいこと */}
+          {profile.goals && (
+            <div className="border-t border-gray-200 pt-6">
+              <div className="flex items-center gap-2 mb-4">
+                <Target className="w-5 h-5 text-blue-500" />
+                <h4 className="font-medium text-gray-900">目標・やりたいこと</h4>
+              </div>
+              <div className="bg-gray-50 rounded-lg p-4">
+                <p className="text-gray-700 whitespace-pre-wrap">{profile.goals}</p>
+              </div>
+            </div>
+          )}
+
+          {/* 所属団体 */}
+          {allOrganizations.length > 0 && (
+            <div className="border-t border-gray-200 pt-6">
+              <div className="flex items-center gap-2 mb-4">
+                <Building2 className="w-5 h-5 text-blue-500" />
+                <h4 className="font-medium text-gray-900">所属団体</h4>
+              </div>
+              <div className="space-y-2">
+                {allOrganizations.map((org, index) => (
+                  <div key={index} className="flex items-center gap-3 px-4 py-3 bg-gray-50 rounded-lg">
+                    <Building2 className="w-5 h-5 text-blue-500" />
+                    <span className="text-gray-900">{org}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 情報がない場合のメッセージ */}
+          {!profile.faculty && !profile.department && !profile.course && !profile.grade && !profile.goals && allOrganizations.length === 0 && (
+            <div className="border-t border-gray-200 pt-6">
+              <p className="text-gray-500 text-center py-4">
+                詳細なプロフィール情報はまだ設定されていません
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
