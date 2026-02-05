@@ -1000,68 +1000,45 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   // メンバー/グループリストのレンダリング
   const renderList = () => (
     <>
-      {/* タブとアイコンボタン */}
-      <div className="flex items-center border-b border-gray-200">
-        <div className="flex flex-1">
+      {/* タブ */}
+      <div className="flex border-b border-gray-200">
+        <button
+          onClick={() => setActiveTab('members')}
+          className={`flex-1 py-3 text-sm font-medium transition-colors ${
+            activeTab === 'members'
+              ? 'text-blue-600 border-b-2 border-blue-600'
+              : 'text-gray-500 hover:text-gray-700'
+          }`}
+        >
+          メンバー
+        </button>
+        <button
+          onClick={() => setActiveTab('groups')}
+          className={`flex-1 py-3 text-sm font-medium transition-colors ${
+            activeTab === 'groups'
+              ? 'text-blue-600 border-b-2 border-blue-600'
+              : 'text-gray-500 hover:text-gray-700'
+          }`}
+        >
+          グループ
+        </button>
+        {connectedOrganizations.length > 0 && (
           <button
-            onClick={() => setActiveTab('members')}
-            className={`flex-1 py-3 text-sm font-medium transition-colors ${
-              activeTab === 'members'
+            onClick={() => setActiveTab('crossOrg')}
+            className={`flex-1 py-3 text-sm font-medium transition-colors relative ${
+              activeTab === 'crossOrg'
                 ? 'text-blue-600 border-b-2 border-blue-600'
                 : 'text-gray-500 hover:text-gray-700'
             }`}
           >
-            メンバー
+            他団体
+            {crossOrgConversations.reduce((sum, c) => sum + (c.unreadCount || 0), 0) > 0 && (
+              <span className="ml-1 px-1.5 py-0.5 bg-red-500 text-white rounded-full text-xs">
+                {crossOrgConversations.reduce((sum, c) => sum + (c.unreadCount || 0), 0)}
+              </span>
+            )}
           </button>
-          <button
-            onClick={() => setActiveTab('groups')}
-            className={`flex-1 py-3 text-sm font-medium transition-colors ${
-              activeTab === 'groups'
-                ? 'text-blue-600 border-b-2 border-blue-600'
-                : 'text-gray-500 hover:text-gray-700'
-            }`}
-          >
-            グループ
-          </button>
-          {connectedOrganizations.length > 0 && (
-            <button
-              onClick={() => setActiveTab('crossOrg')}
-              className={`flex-1 py-3 text-sm font-medium transition-colors relative ${
-                activeTab === 'crossOrg'
-                  ? 'text-blue-600 border-b-2 border-blue-600'
-                  : 'text-gray-500 hover:text-gray-700'
-              }`}
-            >
-              他団体
-              {crossOrgConversations.reduce((sum, c) => sum + (c.unreadCount || 0), 0) > 0 && (
-                <span className="ml-1 px-1.5 py-0.5 bg-red-500 text-white rounded-full text-xs">
-                  {crossOrgConversations.reduce((sum, c) => sum + (c.unreadCount || 0), 0)}
-                </span>
-              )}
-            </button>
-          )}
-        </div>
-        {/* 右上のアイコンボタン */}
-        <div className="flex items-center gap-1 px-2">
-          {connectedOrganizations.length > 0 && (
-            <button
-              onClick={() => setShowOrgSelectModal(true)}
-              className="p-2 text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
-              title="他団体のメンバーを選択"
-            >
-              <Building2 className="w-5 h-5" />
-            </button>
-          )}
-          {isAdmin && (
-            <button
-              onClick={() => setShowConnectionModal(true)}
-              className="p-2 text-purple-600 hover:bg-purple-50 rounded-lg transition-colors"
-              title="団体間接続"
-            >
-              <Link2 className="w-5 h-5" />
-            </button>
-          )}
-        </div>
+        )}
       </div>
 
       {/* 検索とグループ作成ボタン */}
@@ -1286,14 +1263,16 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                 </span>
               </button>
             )}
-            {/* 団体接続ボタン */}
-            <button
-              onClick={() => setShowConnectionModal(true)}
-              className="p-2 rounded-lg hover:bg-gray-100 transition-colors"
-              title="団体接続"
-            >
-              <Link2 className="w-5 h-5 text-gray-600" />
-            </button>
+            {/* 団体接続ボタン（管理者のみ） */}
+            {isAdmin && (
+              <button
+                onClick={() => setShowConnectionModal(true)}
+                className="p-2 rounded-lg hover:bg-gray-100 transition-colors"
+                title="団体接続"
+              >
+                <Link2 className="w-5 h-5 text-gray-600" />
+              </button>
+            )}
           </div>
         </div>
       </div>
