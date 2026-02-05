@@ -4945,8 +4945,35 @@ app.get("/make-server-04680042/chats/:organizationId/:partnerId/messages", async
     const { data: { users } } = await supabase.auth.admin.listUsers();
     const userMap = new Map(users.map(u => [u.id, u]));
 
-    const formattedMessages = messages.map(msg => {
+    // リアクションと返信情報を取得
+    const formattedMessages = await Promise.all(messages.map(async (msg) => {
       const sender = userMap.get(msg.sender_id);
+
+      // リアクションを取得
+      const reactions = await kv.get(`reactions:${msg.id}`) || [];
+
+      // 返信数を取得
+      const { count: replyCount } = await supabase
+        .from('chat_messages')
+        .select('*', { count: 'exact', head: true })
+        .eq('reply_to_id', msg.id);
+
+      // 返信先の情報を取得
+      let replyToContent = null;
+      let replyToSenderName = null;
+      if (msg.reply_to_id) {
+        const { data: replyToMsg } = await supabase
+          .from('chat_messages')
+          .select('content, sender_id')
+          .eq('id', msg.reply_to_id)
+          .single();
+        if (replyToMsg) {
+          replyToContent = replyToMsg.content;
+          const replyToUser = userMap.get(replyToMsg.sender_id);
+          replyToSenderName = replyToUser?.user_metadata?.name || replyToUser?.email;
+        }
+      }
+
       return {
         id: msg.id,
         senderId: msg.sender_id,
@@ -4965,12 +4992,18 @@ app.get("/make-server-04680042/chats/:organizationId/:partnerId/messages", async
         taskDueDate: msg.task_due_date,
         taskLocation: msg.task_location,
         isRead: msg.is_read,
+        reactions,
+        mentions: msg.mentions,
+        replyToId: msg.reply_to_id,
+        replyToContent,
+        replyToSenderName,
+        replyCount: replyCount || 0,
       };
-    }).reverse();
+    }));
 
     return c.json({
       success: true,
-      messages: formattedMessages,
+      messages: formattedMessages.reverse(),
     });
 
   } catch (error) {
@@ -5114,6 +5147,8 @@ app.post("/make-server-04680042/chats/:organizationId/:partnerId/messages", asyn
           return c.json({ error: 'メッセージが必要です' }, 400);
         }
 
+        const { mentions, replyToId } = body;
+
         messageData = {
           organization_id: organizationId,
           sender_id: user.id,
@@ -5121,6 +5156,8 @@ app.post("/make-server-04680042/chats/:organizationId/:partnerId/messages", asyn
           message_type: 'text',
           content: content.trim(),
           is_read: false,
+          mentions: mentions || null,
+          reply_to_id: replyToId || null,
         };
       }
     }
@@ -5131,6 +5168,24 @@ app.post("/make-server-04680042/chats/:organizationId/:partnerId/messages", asyn
       .insert(messageData)
       .select()
       .single();
+
+    // 返信先の情報を取得
+    let replyToContent = null;
+    let replyToSenderName = null;
+    if (message?.reply_to_id) {
+      const { data: replyToMsg } = await supabase
+        .from('chat_messages')
+        .select('content, sender_id')
+        .eq('id', message.reply_to_id)
+        .single();
+      if (replyToMsg) {
+        replyToContent = replyToMsg.content;
+        const { data: { user: replyToUser } } = await supabase.auth.admin.getUserById(replyToMsg.sender_id);
+        replyToSenderName = replyToUser?.user_metadata?.name || replyToUser?.email;
+      }
+      // 返信数を更新
+      await supabase.rpc('increment_reply_count', { message_id: message.reply_to_id });
+    }
 
     if (insertError) {
       console.error('Message insert error:', insertError);
@@ -5195,12 +5250,143 @@ app.post("/make-server-04680042/chats/:organizationId/:partnerId/messages", asyn
         taskDueDate: message.task_due_date,
         taskLocation: message.task_location,
         isRead: message.is_read,
+        mentions: message.mentions,
+        replyToId: message.reply_to_id,
+        replyToContent,
+        replyToSenderName,
       },
     });
 
   } catch (error) {
     console.error('Send message error:', error);
     return c.json({ error: `メッセージ送信中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// リアクション追加・削除エンドポイント
+app.post("/make-server-04680042/chats/:organizationId/:partnerId/messages/:messageId/reactions", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const messageId = c.req.param('messageId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    const { emoji } = await c.req.json();
+    if (!emoji) {
+      return c.json({ error: '絵文字が必要です' }, 400);
+    }
+
+    const userName = user.user_metadata?.name || user.email;
+
+    // 現在のリアクションを取得
+    const reactionsKey = `reactions:${messageId}`;
+    let reactions: { emoji: string; users: { id: string; name: string }[] }[] = await kv.get(reactionsKey) || [];
+
+    // 該当の絵文字のリアクションを検索
+    const existingReaction = reactions.find(r => r.emoji === emoji);
+
+    if (existingReaction) {
+      // 既にこのユーザーがリアクションしているか確認
+      const userIndex = existingReaction.users.findIndex(u => u.id === user.id);
+      if (userIndex >= 0) {
+        // リアクションを削除
+        existingReaction.users.splice(userIndex, 1);
+        if (existingReaction.users.length === 0) {
+          reactions = reactions.filter(r => r.emoji !== emoji);
+        }
+      } else {
+        // リアクションを追加
+        existingReaction.users.push({ id: user.id, name: userName });
+      }
+    } else {
+      // 新しいリアクションを追加
+      reactions.push({ emoji, users: [{ id: user.id, name: userName }] });
+    }
+
+    // リアクションを保存
+    await kv.set(reactionsKey, reactions);
+
+    return c.json({
+      success: true,
+      reactions,
+    });
+
+  } catch (error) {
+    console.error('Reaction error:', error);
+    return c.json({ error: `リアクション処理中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// スレッド返信取得エンドポイント
+app.get("/make-server-04680042/chats/:organizationId/:partnerId/messages/:messageId/replies", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const messageId = c.req.param('messageId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 返信を取得
+    const { data: replies, error: repliesError } = await supabase
+      .from('chat_messages')
+      .select('*')
+      .eq('reply_to_id', messageId)
+      .order('created_at', { ascending: true });
+
+    if (repliesError) {
+      throw repliesError;
+    }
+
+    // ユーザー名を取得
+    const { data: { users } } = await supabase.auth.admin.listUsers();
+    const userMap = new Map(users.map(u => [u.id, u]));
+
+    const formattedReplies = replies.map(reply => {
+      const sender = userMap.get(reply.sender_id);
+      return {
+        id: reply.id,
+        senderId: reply.sender_id,
+        senderName: sender?.user_metadata?.name || sender?.email || 'Unknown',
+        content: reply.content,
+        type: reply.message_type,
+        timestamp: reply.created_at,
+        mentions: reply.mentions,
+      };
+    });
+
+    return c.json({
+      success: true,
+      replies: formattedReplies,
+    });
+
+  } catch (error) {
+    console.error('Get replies error:', error);
+    return c.json({ error: `返信取得中にエラーが発生しました: ${error.message}` }, 500);
   }
 });
 
@@ -6517,11 +6703,34 @@ app.get("/make-server-04680042/chats/:organizationId/groups/:groupId/messages", 
     const { data: { users } } = await supabase.auth.admin.listUsers();
     const userMap = new Map(users.map(u => [u.id, u]));
 
-    const formattedMessages = messages?.map(msg => {
+    const formattedMessages = await Promise.all((messages || []).map(async (msg) => {
       const sender = userMap.get(msg.sender_id);
       const readers = readMap.get(msg.id) || [];
       // 送信者以外の既読者
       const readByOthers = readers.filter(id => id !== msg.sender_id);
+
+      // リアクションを取得
+      const reactions = await kv.get(`reactions:group:${msg.id}`) || [];
+
+      // 返信数を取得
+      const replyCountKey = `reply_count:${msg.id}`;
+      const replyCount = await kv.get(replyCountKey) || 0;
+
+      // 返信先の情報を取得
+      let replyToContent = null;
+      let replyToSenderName = null;
+      if (msg.reply_to_id) {
+        const { data: replyToMsg } = await supabase
+          .from('chat_group_messages')
+          .select('content, sender_id')
+          .eq('id', msg.reply_to_id)
+          .single();
+        if (replyToMsg) {
+          replyToContent = replyToMsg.content;
+          const replyToUser = userMap.get(replyToMsg.sender_id);
+          replyToSenderName = replyToUser?.user_metadata?.name || replyToUser?.email;
+        }
+      }
 
       return {
         id: msg.id,
@@ -6545,8 +6754,14 @@ app.get("/make-server-04680042/chats/:organizationId/groups/:groupId/messages", 
             name: reader?.user_metadata?.name || reader?.email || '不明',
           };
         }) : [],
+        reactions,
+        mentions: msg.mentions,
+        replyToId: msg.reply_to_id,
+        replyToContent,
+        replyToSenderName,
+        replyCount,
       };
-    }) || [];
+    }));
 
     return c.json({
       success: true,
@@ -6640,7 +6855,7 @@ app.post("/make-server-04680042/chats/:organizationId/groups/:groupId/messages",
     } else {
       // テキストメッセージ
       const body = await c.req.json();
-      const { content } = body;
+      const { content, mentions, replyToId } = body;
 
       if (!content || !content.trim()) {
         return c.json({ error: 'メッセージが必要です' }, 400);
@@ -6651,6 +6866,8 @@ app.post("/make-server-04680042/chats/:organizationId/groups/:groupId/messages",
         sender_id: user.id,
         message_type: 'text',
         content: content.trim(),
+        mentions: mentions || null,
+        reply_to_id: replyToId || null,
       };
     }
 
@@ -6660,6 +6877,26 @@ app.post("/make-server-04680042/chats/:organizationId/groups/:groupId/messages",
       .insert(messageData)
       .select()
       .single();
+
+    // 返信先の情報を取得
+    let replyToContent = null;
+    let replyToSenderName = null;
+    if (message?.reply_to_id) {
+      const { data: replyToMsg } = await supabase
+        .from('chat_group_messages')
+        .select('content, sender_id')
+        .eq('id', message.reply_to_id)
+        .single();
+      if (replyToMsg) {
+        replyToContent = replyToMsg.content;
+        const { data: { user: replyToUser } } = await supabase.auth.admin.getUserById(replyToMsg.sender_id);
+        replyToSenderName = replyToUser?.user_metadata?.name || replyToUser?.email;
+      }
+      // 返信数を更新（KVに保存）
+      const replyCountKey = `reply_count:${message.reply_to_id}`;
+      const currentCount = await kv.get(replyCountKey) || 0;
+      await kv.set(replyCountKey, currentCount + 1);
+    }
 
     if (insertError) {
       console.error('Message insert error:', insertError);
@@ -6738,12 +6975,135 @@ app.post("/make-server-04680042/chats/:organizationId/groups/:groupId/messages",
         fileName: message.file_name,
         fileUrl: message.file_url,
         fileSize: message.file_size,
+        mentions: message.mentions,
+        replyToId: message.reply_to_id,
+        replyToContent,
+        replyToSenderName,
       },
     });
 
   } catch (error) {
     console.error('Send group message error:', error);
     return c.json({ error: `メッセージ送信中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// グループチャットリアクション追加・削除エンドポイント
+app.post("/make-server-04680042/chats/:organizationId/groups/:groupId/messages/:messageId/reactions", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const messageId = c.req.param('messageId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    const { emoji } = await c.req.json();
+    if (!emoji) {
+      return c.json({ error: '絵文字が必要です' }, 400);
+    }
+
+    const userName = user.user_metadata?.name || user.email;
+
+    // 現在のリアクションを取得
+    const reactionsKey = `reactions:group:${messageId}`;
+    let reactions: { emoji: string; users: { id: string; name: string }[] }[] = await kv.get(reactionsKey) || [];
+
+    // 該当の絵文字のリアクションを検索
+    const existingReaction = reactions.find(r => r.emoji === emoji);
+
+    if (existingReaction) {
+      const userIndex = existingReaction.users.findIndex(u => u.id === user.id);
+      if (userIndex >= 0) {
+        existingReaction.users.splice(userIndex, 1);
+        if (existingReaction.users.length === 0) {
+          reactions = reactions.filter(r => r.emoji !== emoji);
+        }
+      } else {
+        existingReaction.users.push({ id: user.id, name: userName });
+      }
+    } else {
+      reactions.push({ emoji, users: [{ id: user.id, name: userName }] });
+    }
+
+    await kv.set(reactionsKey, reactions);
+
+    return c.json({
+      success: true,
+      reactions,
+    });
+
+  } catch (error) {
+    console.error('Reaction error:', error);
+    return c.json({ error: `リアクション処理中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// グループチャットスレッド返信取得エンドポイント
+app.get("/make-server-04680042/chats/:organizationId/groups/:groupId/messages/:messageId/replies", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const messageId = c.req.param('messageId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 返信を取得
+    const { data: replies, error: repliesError } = await supabase
+      .from('chat_group_messages')
+      .select('*')
+      .eq('reply_to_id', messageId)
+      .order('created_at', { ascending: true });
+
+    if (repliesError) {
+      throw repliesError;
+    }
+
+    const { data: { users } } = await supabase.auth.admin.listUsers();
+    const userMap = new Map(users.map(u => [u.id, u]));
+
+    const formattedReplies = replies.map(reply => {
+      const sender = userMap.get(reply.sender_id);
+      return {
+        id: reply.id,
+        senderId: reply.sender_id,
+        senderName: sender?.user_metadata?.name || sender?.email || 'Unknown',
+        content: reply.content,
+        type: reply.message_type,
+        timestamp: reply.created_at,
+        mentions: reply.mentions,
+      };
+    });
+
+    return c.json({
+      success: true,
+      replies: formattedReplies,
+    });
+
+  } catch (error) {
+    console.error('Get replies error:', error);
+    return c.json({ error: `返信取得中にエラーが発生しました: ${error.message}` }, 500);
   }
 });
 
