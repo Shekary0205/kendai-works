@@ -42,9 +42,58 @@ export function Dashboard({
   onOrganizationJoined
 }: DashboardProps) {
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
-  const [currentView, setCurrentView] = useState<'dashboard' | 'calendar' | 'todo' | 'settings' | 'members' | 'chat' | 'projects' | 'manual' | 'equipment'>('dashboard');
+  const [currentView, setCurrentViewState] = useState<'dashboard' | 'calendar' | 'todo' | 'settings' | 'members' | 'chat' | 'projects' | 'manual' | 'equipment'>(() => {
+    // URLから初期ビューを取得
+    const params = new URLSearchParams(window.location.search);
+    const view = params.get('view');
+    if (view && ['dashboard', 'calendar', 'todo', 'settings', 'members', 'chat', 'projects', 'manual', 'equipment'].includes(view)) {
+      return view as typeof currentView;
+    }
+    return 'dashboard';
+  });
   const [currentUserRole, setCurrentUserRole] = useState<'admin' | 'member'>('member');
   const { isIOSPWA, viewportHeight } = useIOSPWA();
+
+  // ビュー変更時にブラウザ履歴を更新
+  const setCurrentView = (view: typeof currentView) => {
+    setCurrentViewState(view);
+    const url = new URL(window.location.href);
+    if (view === 'dashboard') {
+      url.searchParams.delete('view');
+    } else {
+      url.searchParams.set('view', view);
+    }
+    window.history.pushState({ view }, '', url.toString());
+  };
+
+  // ブラウザの戻る・進むボタンに対応
+  useEffect(() => {
+    const handlePopState = (event: PopStateEvent) => {
+      if (event.state?.view) {
+        setCurrentViewState(event.state.view);
+      } else {
+        // viewがない場合はURLから取得
+        const params = new URLSearchParams(window.location.search);
+        const view = params.get('view');
+        if (view && ['dashboard', 'calendar', 'todo', 'settings', 'members', 'chat', 'projects', 'manual', 'equipment'].includes(view)) {
+          setCurrentViewState(view as typeof currentView);
+        } else {
+          setCurrentViewState('dashboard');
+        }
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+
+    // 初回ロード時に現在の状態を履歴に追加
+    const params = new URLSearchParams(window.location.search);
+    const view = params.get('view') || 'dashboard';
+    window.history.replaceState({ view }, '', window.location.href);
+
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, []);
 
   // メンバー情報（APIから取得）
   interface Member {

@@ -27,7 +27,7 @@ interface UserData {
 }
 
 export default function App() {
-  const [currentScreen, setCurrentScreen] = useState<ScreenType>('login');
+  const [currentScreen, setCurrentScreenState] = useState<ScreenType>('login');
   const [userData, setUserData] = useState<UserData | null>(null);
   const [selectedOrganization, setSelectedOrganization] = useState<Organization | null>(() => {
     // localStorageから団体情報を復元
@@ -45,6 +45,43 @@ export default function App() {
   const [isRecoveryMode, setIsRecoveryMode] = useState(false);
   const [showFirstLoginGuide, setShowFirstLoginGuide] = useState(false);
   const supabase = createClient();
+
+  // 画面変更時にブラウザ履歴を更新（ログイン前の画面のみ）
+  const setCurrentScreen = (screen: ScreenType, addToHistory = true) => {
+    setCurrentScreenState(screen);
+    if (addToHistory && ['login', 'register', 'passwordReset'].includes(screen)) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('view'); // ダッシュボード用のパラメータをクリア
+      if (screen !== 'login') {
+        url.searchParams.set('screen', screen);
+      } else {
+        url.searchParams.delete('screen');
+      }
+      window.history.pushState({ screen }, '', url.toString());
+    }
+  };
+
+  // ブラウザの戻る・進むボタンに対応
+  useEffect(() => {
+    const handlePopState = (event: PopStateEvent) => {
+      if (event.state?.screen) {
+        setCurrentScreenState(event.state.screen);
+      } else {
+        // URLからスクリーンを取得
+        const params = new URLSearchParams(window.location.search);
+        const screen = params.get('screen') as ScreenType;
+        if (screen && ['login', 'register', 'passwordReset'].includes(screen)) {
+          setCurrentScreenState(screen);
+        }
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, []);
   const { isIOSPWA, viewportHeight } = useIOSPWA();
 
   // userDataの現在の値を参照するためのref（onAuthStateChange内で使用）
@@ -94,7 +131,7 @@ export default function App() {
       if (hasRecoveryToken) {
         // リカバリーモードをセット
         setIsRecoveryMode(true);
-        setCurrentScreen('updatePassword');
+        setCurrentScreenState('updatePassword');
         setLoading(false);
         // URLのハッシュをクリア（見た目を綺麗に）
         window.history.replaceState(null, '', window.location.pathname);
@@ -153,18 +190,18 @@ export default function App() {
             const stillMember = organizations.some((org: Organization) => org.id === parsedOrg.id);
             if (stillMember) {
               setSelectedOrganization(parsedOrg);
-              setCurrentScreen('dashboard');
+              setCurrentScreenState('dashboard');
             } else {
               // 所属していない団体なのでクリア
               localStorage.removeItem('selectedOrganization');
-              setCurrentScreen('organizationSelector');
+              setCurrentScreenState('organizationSelector');
             }
           } catch {
             localStorage.removeItem('selectedOrganization');
-            setCurrentScreen('organizationSelector');
+            setCurrentScreenState('organizationSelector');
           }
         } else {
-          setCurrentScreen('organizationSelector');
+          setCurrentScreenState('organizationSelector');
         }
       }
       setLoading(false);
@@ -177,7 +214,7 @@ export default function App() {
       // パスワードリカバリーイベントを検出
       if (event === 'PASSWORD_RECOVERY') {
         setIsRecoveryMode(true);
-        setCurrentScreen('updatePassword');
+        setCurrentScreenState('updatePassword');
         return;
       }
 
@@ -240,19 +277,19 @@ export default function App() {
             const stillMember = organizations.some((org: Organization) => org.id === parsedOrg.id);
             if (stillMember) {
               setSelectedOrganization(parsedOrg);
-              setCurrentScreen('dashboard');
+              setCurrentScreenState('dashboard');
               return;
             }
           } catch {
             // パースエラーの場合は団体選択画面へ
           }
         }
-        setCurrentScreen('organizationSelector');
+        setCurrentScreenState('organizationSelector');
       } else if (event === 'SIGNED_OUT') {
         setUserData(null);
         setSelectedOrganization(null);
         localStorage.removeItem('selectedOrganization');
-        setCurrentScreen('login');
+        setCurrentScreenState('login');
         setIsRecoveryMode(false);
       }
     });
@@ -280,7 +317,9 @@ export default function App() {
   const handleSelectOrganization = (organization: Organization) => {
     setSelectedOrganization(organization);
     localStorage.setItem('selectedOrganization', JSON.stringify(organization));
-    setCurrentScreen('dashboard');
+    setCurrentScreenState('dashboard');
+    // ダッシュボードに移動時にURLをクリア
+    window.history.pushState({ screen: 'dashboard' }, '', window.location.pathname);
   };
 
   const handleOrganizationJoined = (org: Organization) => {
@@ -300,7 +339,9 @@ export default function App() {
   const handleBackToOrganizationSelector = () => {
     setSelectedOrganization(null);
     localStorage.removeItem('selectedOrganization');
-    setCurrentScreen('organizationSelector');
+    setCurrentScreenState('organizationSelector');
+    // URLをクリア
+    window.history.pushState({ screen: 'organizationSelector' }, '', window.location.pathname);
   };
 
   const handlePasswordReset = () => {
