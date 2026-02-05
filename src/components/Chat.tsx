@@ -113,17 +113,50 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     window.history.replaceState({}, '', url.toString());
   };
 
+  // URLパラメータからチャット相手を復元する関数
+  const restoreChatTargetFromUrl = useCallback(() => {
+    const url = new URL(window.location.href);
+    const chatTargetParam = url.searchParams.get('chatTarget');
+    if (chatTargetParam) {
+      const [type, id] = chatTargetParam.split(':');
+      if (type === 'group') {
+        const group = groups.find(g => g.id === id);
+        if (group) {
+          setSelectedTargetState({ type: 'group', data: group });
+          setShowMemberList(false);
+          return true;
+        }
+      } else if (type === 'member') {
+        // まず通常のメンバーから検索
+        const member = members.find(m => m.id === id);
+        if (member) {
+          setSelectedTargetState({ type: 'member', data: member });
+          setShowMemberList(false);
+          return true;
+        }
+        // 次に他団体メンバーから検索
+        const crossOrgMember = crossOrgConversations.find(m => m.id === id);
+        if (crossOrgMember) {
+          setSelectedTargetState({ type: 'crossOrgMember', data: crossOrgMember });
+          setShowMemberList(false);
+          return true;
+        }
+      }
+    }
+    return false;
+  }, [members, groups, crossOrgConversations]);
+
   // ブラウザの戻る・進むボタンに対応
   useEffect(() => {
     const handlePopState = (event: PopStateEvent) => {
       if (event.state?.chatTarget) {
         // チャット相手が保存されている場合は復元
         setSelectedTargetState(event.state.chatTarget);
+        setShowMemberList(false);
       } else {
-        // チャット相手がない場合は選択画面に戻る
-        const url = new URL(window.location.href);
-        const chatTargetParam = url.searchParams.get('chatTarget');
-        if (!chatTargetParam) {
+        // チャット相手がない場合はURLから復元を試みる
+        const restored = restoreChatTargetFromUrl();
+        if (!restored) {
           setSelectedTargetState(null);
           setShowMemberList(true);
         }
@@ -135,7 +168,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     return () => {
       window.removeEventListener('popstate', handlePopState);
     };
-  }, []);
+  }, [restoreChatTargetFromUrl]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [sharedFiles, setSharedFiles] = useState<SharedFile[]>([]);
@@ -606,6 +639,13 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     };
     init();
   }, [fetchConversations, fetchGroups, fetchOrganizationMembers, fetchConnectedOrganizations, fetchCrossOrgConversations]);
+
+  // データ読み込み完了後にURLからチャット相手を復元
+  useEffect(() => {
+    if (!loading && members.length > 0 || groups.length > 0 || crossOrgConversations.length > 0) {
+      restoreChatTargetFromUrl();
+    }
+  }, [loading, members, groups, crossOrgConversations, restoreChatTargetFromUrl]);
 
   // ターゲット選択時にメッセージを取得
   useEffect(() => {
