@@ -8218,8 +8218,8 @@ app.delete("/make-server-04680042/organizations/:organizationId/connections/:tar
     }
 
     // 双方の接続を削除
-    await kv.delete(`org_connection:${organizationId}:${targetOrgId}`);
-    await kv.delete(`org_connection:${targetOrgId}:${organizationId}`);
+    await kv.del(`org_connection:${organizationId}:${targetOrgId}`);
+    await kv.del(`org_connection:${targetOrgId}:${organizationId}`);
 
     // 接続IDリストから削除
     const connectionsKey1 = `org_connections:${organizationId}`;
