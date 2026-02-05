@@ -21,7 +21,7 @@ interface UserProfileData {
   grade?: string;
   goals?: string;
   externalOrganizations?: string[];
-  organizations?: { id: string; name: string }[];
+  organizations?: { id: string; name: string; position?: string }[];
 }
 
 export function UserProfile({ userId, userName, onBack }: UserProfileProps) {
@@ -114,9 +114,9 @@ export function UserProfile({ userId, userName, onBack }: UserProfileProps) {
   }
 
   // 所属団体を統合（アプリ内 + 外部）
-  const allOrganizations = [
-    ...(profile.organizations || []).map(org => org.name),
-    ...(profile.externalOrganizations || []),
+  const allOrganizations: { name: string; position?: string }[] = [
+    ...(profile.organizations || []).map(org => ({ name: org.name, position: org.position })),
+    ...(profile.externalOrganizations || []).map(name => ({ name })),
   ];
 
   return (
@@ -231,7 +231,12 @@ export function UserProfile({ userId, userName, onBack }: UserProfileProps) {
                 {allOrganizations.map((org, index) => (
                   <div key={index} className="flex items-center gap-3 px-4 py-3 bg-gray-50 rounded-lg">
                     <Building2 className="w-5 h-5 text-blue-500" />
-                    <span className="text-gray-900">{org}</span>
+                    <span className="text-gray-900">{org.name}</span>
+                    {org.position && (
+                      <span className="px-2 py-1 bg-blue-100 text-blue-700 rounded text-xs">
+                        {org.position}
+                      </span>
+                    )}
                   </div>
                 ))}
               </div>

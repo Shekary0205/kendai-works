@@ -5853,20 +5853,29 @@ app.get("/make-server-04680042/users/:userId/profile", async (c) => {
       }
     }
 
-    // ユーザーが参加している団体を取得
+    // ユーザーが参加している団体を取得（役職情報も含む）
     const { data: memberships, error: membershipError } = await supabase
       .from('organization_members')
-      .select('organization_id')
+      .select('organization_id, position')
       .eq('user_id', targetUserId);
 
-    let organizations: { id: string; name: string }[] = [];
+    let organizations: { id: string; name: string; position?: string }[] = [];
     if (!membershipError && memberships && memberships.length > 0) {
       const orgIds = memberships.map(m => m.organization_id);
       const { data: orgs } = await supabase
         .from('organizations')
         .select('id, name')
         .in('id', orgIds);
-      organizations = orgs || [];
+
+      // 団体情報と役職を結合
+      organizations = (orgs || []).map(org => {
+        const membership = memberships.find(m => m.organization_id === org.id);
+        return {
+          id: org.id,
+          name: org.name,
+          position: membership?.position || undefined,
+        };
+      });
     }
 
     return c.json({
