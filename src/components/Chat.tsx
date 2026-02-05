@@ -92,7 +92,50 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   const [groups, setGroups] = useState<Group[]>([]);
   const [organizationMembers, setOrganizationMembers] = useState<OrganizationMember[]>([]);
   const [loading, setLoading] = useState(true);
-  const [selectedTarget, setSelectedTarget] = useState<ChatTarget>(null);
+  const [selectedTarget, setSelectedTargetState] = useState<ChatTarget>(null);
+
+  // チャット相手選択時にブラウザ履歴を更新
+  const setSelectedTarget = (target: ChatTarget) => {
+    setSelectedTargetState(target);
+    if (target) {
+      // チャット画面に遷移時に履歴を追加
+      const url = new URL(window.location.href);
+      url.searchParams.set('chatTarget', target.type === 'group' ? `group:${target.data.id}` : `member:${target.data.id}`);
+      window.history.pushState({ chatTarget: target }, '', url.toString());
+    }
+  };
+
+  // チャット相手選択を解除（履歴に追加しない内部用）
+  const clearSelectedTarget = () => {
+    setSelectedTargetState(null);
+    const url = new URL(window.location.href);
+    url.searchParams.delete('chatTarget');
+    window.history.replaceState({}, '', url.toString());
+  };
+
+  // ブラウザの戻る・進むボタンに対応
+  useEffect(() => {
+    const handlePopState = (event: PopStateEvent) => {
+      if (event.state?.chatTarget) {
+        // チャット相手が保存されている場合は復元
+        setSelectedTargetState(event.state.chatTarget);
+      } else {
+        // チャット相手がない場合は選択画面に戻る
+        const url = new URL(window.location.href);
+        const chatTargetParam = url.searchParams.get('chatTarget');
+        if (!chatTargetParam) {
+          setSelectedTargetState(null);
+          setShowMemberList(true);
+        }
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, []);
   const [messages, setMessages] = useState<Message[]>([]);
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [sharedFiles, setSharedFiles] = useState<SharedFile[]>([]);
