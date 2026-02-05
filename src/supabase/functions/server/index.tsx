@@ -5642,11 +5642,119 @@ app.get("/make-server-04680042/users/profile", async (c) => {
       department: user.user_metadata?.department || '',
       course: user.user_metadata?.course || '',
       grade: user.user_metadata?.grade || '',
+      externalOrganizations: user.user_metadata?.externalOrganizations || [],
     });
 
   } catch (error) {
     console.error('Get profile error:', error);
     return c.json({ error: `プロフィール取得中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// ユーザーが参加しているアプリ内団体を取得
+app.get("/make-server-04680042/users/organizations", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // ユーザーが参加している団体を取得
+    const { data: memberships, error: membershipError } = await supabase
+      .from('organization_members')
+      .select('organization_id')
+      .eq('user_id', user.id);
+
+    if (membershipError) {
+      throw membershipError;
+    }
+
+    if (!memberships || memberships.length === 0) {
+      return c.json({
+        success: true,
+        organizations: [],
+      });
+    }
+
+    const orgIds = memberships.map(m => m.organization_id);
+
+    // 団体の詳細を取得
+    const { data: organizations, error: orgError } = await supabase
+      .from('organizations')
+      .select('id, name')
+      .in('id', orgIds);
+
+    if (orgError) {
+      throw orgError;
+    }
+
+    return c.json({
+      success: true,
+      organizations: organizations || [],
+    });
+
+  } catch (error) {
+    console.error('Get user organizations error:', error);
+    return c.json({ error: `団体取得中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// 外部団体の保存
+app.put("/make-server-04680042/users/external-organizations", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    const { externalOrganizations } = await c.req.json();
+
+    if (!Array.isArray(externalOrganizations)) {
+      return c.json({ error: '無効なデータ形式です' }, 400);
+    }
+
+    // ユーザーメタデータを更新
+    const { error: updateError } = await supabase.auth.admin.updateUserById(user.id, {
+      user_metadata: {
+        ...user.user_metadata,
+        externalOrganizations,
+      },
+    });
+
+    if (updateError) {
+      throw updateError;
+    }
+
+    return c.json({
+      success: true,
+      message: '所属団体を保存しました',
+    });
+
+  } catch (error) {
+    console.error('Save external organizations error:', error);
+    return c.json({ error: `所属団体の保存中にエラーが発生しました: ${error.message}` }, 500);
   }
 });
 

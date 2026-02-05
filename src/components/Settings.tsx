@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone } from 'lucide-react';
+import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X } from 'lucide-react';
 import {
   isPushNotificationSupported,
   getNotificationPermission,
@@ -80,6 +80,11 @@ export function Settings({
   const [pushNotificationSupported, setPushNotificationSupported] = useState(false);
   const [isTogglingPush, setIsTogglingPush] = useState(false);
 
+  // 所属団体関連
+  const [userOrganizations, setUserOrganizations] = useState<{ id: string; name: string }[]>([]);
+  const [externalOrganizations, setExternalOrganizations] = useState<string[]>([]);
+  const [newExternalOrg, setNewExternalOrg] = useState('');
+
   const isAdmin = currentUserRole === 'admin';
   const supabase = createClient();
 
@@ -108,6 +113,7 @@ export function Settings({
           setDepartment(result.department || '');
           setCourse(result.course || '');
           setGrade(result.grade || '');
+          setExternalOrganizations(result.externalOrganizations || []);
         }
       } catch (error) {
         console.error('Failed to fetch profile:', error);
@@ -118,6 +124,34 @@ export function Settings({
 
     fetchProfile();
   }, [currentUser]);
+
+  // ユーザーが参加しているアプリ内団体を取得
+  useEffect(() => {
+    const fetchUserOrganizations = async () => {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session) return;
+
+        const response = await fetch(
+          `https://${projectId}.supabase.co/functions/v1/make-server-04680042/users/organizations`,
+          {
+            headers: {
+              'Authorization': `Bearer ${session.access_token}`,
+            },
+          }
+        );
+
+        const result = await response.json();
+        if (response.ok && result.success) {
+          setUserOrganizations(result.organizations || []);
+        }
+      } catch (error) {
+        console.error('Failed to fetch user organizations:', error);
+      }
+    };
+
+    fetchUserOrganizations();
+  }, []);
 
   // プッシュ通知の状態を初期化
   useEffect(() => {
@@ -412,6 +446,53 @@ export function Settings({
     }
   };
 
+  const handleAddExternalOrg = () => {
+    const trimmed = newExternalOrg.trim();
+    if (!trimmed) return;
+    if (externalOrganizations.includes(trimmed)) {
+      alert('この団体は既に追加されています');
+      return;
+    }
+    setExternalOrganizations([...externalOrganizations, trimmed]);
+    setNewExternalOrg('');
+  };
+
+  const handleRemoveExternalOrg = (org: string) => {
+    setExternalOrganizations(externalOrganizations.filter(o => o !== org));
+  };
+
+  const handleSaveExternalOrganizations = async () => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) {
+        alert('ログインセッションが切れています。再度ログインしてください。');
+        return;
+      }
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/users/external-organizations`,
+        {
+          method: 'PUT',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ externalOrganizations }),
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        alert('所属団体を保存しました');
+      } else {
+        alert(result.error || '所属団体の保存に失敗しました');
+      }
+    } catch (error) {
+      console.error('Save external organizations error:', error);
+      alert('所属団体の保存に失敗しました');
+    }
+  };
+
   const formatDate = (dateString: string) => {
     const date = new Date(dateString);
     return date.toLocaleDateString('ja-JP', {
@@ -611,6 +692,94 @@ export function Settings({
             ) : (
               'プロフィールを保存'
             )}
+          </button>
+        </div>
+      </div>
+
+      {/* 所属団体 */}
+      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+        <div className="flex items-center gap-3 mb-6">
+          <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
+            <Building2 className="w-5 h-5 text-white" />
+          </div>
+          <div>
+            <h3 className="text-gray-900">所属団体</h3>
+            <p className="text-gray-600 text-sm mt-1">アプリ内の団体と外部団体を管理</p>
+          </div>
+        </div>
+
+        <div className="space-y-6">
+          {/* アプリ内団体 */}
+          <div>
+            <label className="block text-gray-700 mb-2 font-medium">アプリ内の団体</label>
+            <p className="text-gray-500 text-sm mb-3">このアプリで参加している団体</p>
+            {userOrganizations.length > 0 ? (
+              <div className="space-y-2">
+                {userOrganizations.map((org) => (
+                  <div key={org.id} className="flex items-center gap-3 px-4 py-3 bg-gray-50 rounded-lg">
+                    <Building2 className="w-5 h-5 text-blue-500" />
+                    <span className="text-gray-900">{org.name}</span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-gray-500 text-sm px-4 py-3 bg-gray-50 rounded-lg">
+                参加している団体はありません
+              </p>
+            )}
+          </div>
+
+          {/* 外部団体 */}
+          <div>
+            <label className="block text-gray-700 mb-2 font-medium">外部団体</label>
+            <p className="text-gray-500 text-sm mb-3">このアプリで対応していない団体を追加できます</p>
+
+            {/* 外部団体一覧 */}
+            {externalOrganizations.length > 0 && (
+              <div className="space-y-2 mb-4">
+                {externalOrganizations.map((org) => (
+                  <div key={org} className="flex items-center justify-between px-4 py-3 bg-gray-50 rounded-lg">
+                    <div className="flex items-center gap-3">
+                      <Building2 className="w-5 h-5 text-gray-400" />
+                      <span className="text-gray-900">{org}</span>
+                    </div>
+                    <button
+                      onClick={() => handleRemoveExternalOrg(org)}
+                      className="p-1 text-gray-400 hover:text-red-500 transition-colors"
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* 新規追加フォーム */}
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={newExternalOrg}
+                onChange={(e) => setNewExternalOrg(e.target.value)}
+                onKeyPress={(e) => e.key === 'Enter' && handleAddExternalOrg()}
+                placeholder="団体名を入力"
+                className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              />
+              <button
+                onClick={handleAddExternalOrg}
+                disabled={!newExternalOrg.trim()}
+                className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1"
+              >
+                <Plus className="w-4 h-4" />
+                追加
+              </button>
+            </div>
+          </div>
+
+          <button
+            onClick={handleSaveExternalOrganizations}
+            className="w-full sm:w-auto px-6 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg"
+          >
+            所属団体を保存
           </button>
         </div>
       </div>
