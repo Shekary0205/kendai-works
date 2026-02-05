@@ -3,6 +3,7 @@ import { ArrowLeft, Send, Plus, Users, Activity, X, File, Image as ImageIcon, Vi
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { useIOSPWA } from '../hooks/useIOSPWA';
+import { UserProfile } from './UserProfile';
 
 interface ReadInfo {
   id: string;
@@ -107,6 +108,8 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   const [deleting, setDeleting] = useState(false);
   const [showReadByModal, setShowReadByModal] = useState(false);
   const [selectedMessageForReadBy, setSelectedMessageForReadBy] = useState<Message | null>(null);
+  const [showUserProfile, setShowUserProfile] = useState(false);
+  const [selectedUserForProfile, setSelectedUserForProfile] = useState<{ id: string; name: string } | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const pollingRef = useRef<NodeJS.Timeout | null>(null);
   const supabase = createClient();
@@ -915,18 +918,34 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                   </button>
                   {selectedTarget.type === 'member' ? (
                     <>
-                      {selectedTarget.data.profileImageUrl ? (
-                        <img
-                          src={selectedTarget.data.profileImageUrl}
-                          alt={selectedTarget.data.name}
-                          className="w-8 h-8 sm:w-10 sm:h-10 rounded-full object-cover flex-shrink-0"
-                        />
-                      ) : (
-                        <div className="w-8 h-8 sm:w-10 sm:h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center flex-shrink-0">
-                          <User className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-                        </div>
-                      )}
-                      <div className="min-w-0">
+                      <button
+                        onClick={() => {
+                          setSelectedUserForProfile({ id: selectedTarget.data.id, name: selectedTarget.data.name });
+                          setShowUserProfile(true);
+                        }}
+                        className="flex-shrink-0 hover:opacity-80 transition-opacity"
+                        title="プロフィールを表示"
+                      >
+                        {selectedTarget.data.profileImageUrl ? (
+                          <img
+                            src={selectedTarget.data.profileImageUrl}
+                            alt={selectedTarget.data.name}
+                            className="w-8 h-8 sm:w-10 sm:h-10 rounded-full object-cover"
+                          />
+                        ) : (
+                          <div className="w-8 h-8 sm:w-10 sm:h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center">
+                            <User className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                          </div>
+                        )}
+                      </button>
+                      <button
+                        onClick={() => {
+                          setSelectedUserForProfile({ id: selectedTarget.data.id, name: selectedTarget.data.name });
+                          setShowUserProfile(true);
+                        }}
+                        className="min-w-0 text-left hover:opacity-80 transition-opacity"
+                        title="プロフィールを表示"
+                      >
                         <h3 className="text-gray-900 truncate text-sm sm:text-base">{selectedTarget.data.name}</h3>
                         <div className="flex items-center gap-1 sm:gap-2 mt-0.5 sm:mt-1">
                           <Activity className="w-3 h-3 text-gray-500 flex-shrink-0" />
@@ -938,7 +957,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                             {getBusynessLabel(selectedTarget.data.busynessLevel)}
                           </span>
                         </div>
-                      </div>
+                      </button>
                     </>
                   ) : (
                     <>
@@ -1730,9 +1749,19 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
               ) : (
                 <div className="space-y-3">
                   {groupMembers.map((member) => (
-                    <div
+                    <button
                       key={member.id}
-                      className="flex items-center gap-3 p-3 bg-gray-50 rounded-xl"
+                      onClick={() => {
+                        if (member.id !== currentUserId) {
+                          setShowGroupMembersModal(false);
+                          setSelectedUserForProfile({ id: member.id, name: member.name });
+                          setShowUserProfile(true);
+                        }
+                      }}
+                      disabled={member.id === currentUserId}
+                      className={`w-full flex items-center gap-3 p-3 bg-gray-50 rounded-xl text-left transition-colors ${
+                        member.id !== currentUserId ? 'hover:bg-gray-100 cursor-pointer' : 'cursor-default'
+                      }`}
                     >
                       <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center flex-shrink-0">
                         <User className="w-5 h-5 text-white" />
@@ -1743,7 +1772,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                           <p className="text-blue-500 text-xs">あなた</p>
                         )}
                       </div>
-                    </div>
+                    </button>
                   ))}
                 </div>
               )}
@@ -1801,6 +1830,22 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                 </div>
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ユーザープロフィールモーダル */}
+      {showUserProfile && selectedUserForProfile && (
+        <div className="fixed inset-0 z-50 flex flex-col bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 overflow-y-auto">
+          <div className="max-w-2xl mx-auto w-full p-4">
+            <UserProfile
+              userId={selectedUserForProfile.id}
+              userName={selectedUserForProfile.name}
+              onBack={() => {
+                setShowUserProfile(false);
+                setSelectedUserForProfile(null);
+              }}
+            />
           </div>
         </div>
       )}
