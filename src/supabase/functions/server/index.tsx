@@ -20,6 +20,22 @@ import * as kv from "./kv_store.tsx";
  * CREATE INDEX idx_chat_group_message_reads_user_id ON chat_group_message_reads(user_id);
  */
 
+/*
+ * 必要なテーブル作成SQL（subtasks - サブタスク管理）:
+ *
+ * CREATE TABLE IF NOT EXISTS subtasks (
+ *   id uuid DEFAULT gen_random_uuid() PRIMARY KEY,
+ *   todo_id uuid NOT NULL REFERENCES todos(id) ON DELETE CASCADE,
+ *   title text NOT NULL,
+ *   description text,
+ *   completed boolean DEFAULT false,
+ *   created_at timestamp with time zone DEFAULT now(),
+ *   updated_at timestamp with time zone DEFAULT now()
+ * );
+ *
+ * CREATE INDEX idx_subtasks_todo_id ON subtasks(todo_id);
+ */
+
 // VAPID keys for Web Push
 // ※これらの値は環境変数に設定することを推奨
 const VAPID_PUBLIC_KEY = Deno.env.get('VAPID_PUBLIC_KEY') || 'BKiOnzw3iKQs54UU214ShCZebkJaDf5-3zYt-tvgOsrC45Vehs5G95UWbAmmDjmHJM4FqInB90hrk6T00FTcnlk';
@@ -3923,6 +3939,271 @@ app.delete("/make-server-04680042/todos/:organizationId/:todoId/comments/:commen
   } catch (error) {
     console.error('Delete todo comment error:', error);
     return c.json({ error: `コメント削除中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// =====================
+// サブタスク機能API
+// =====================
+
+// サブタスク一覧取得
+app.get("/make-server-04680042/todos/:organizationId/:todoId/subtasks", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const todoId = c.req.param('todoId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 組織メンバーシップ確認
+    const { data: membership } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!membership) {
+      return c.json({ error: 'この組織のメンバーではありません' }, 403);
+    }
+
+    // サブタスク一覧取得
+    const { data: subtasks, error: subtasksError } = await supabase
+      .from('subtasks')
+      .select('*')
+      .eq('todo_id', todoId)
+      .order('created_at', { ascending: true });
+
+    if (subtasksError) {
+      console.error('Subtasks fetch error:', subtasksError);
+      return c.json({ error: 'サブタスクの取得に失敗しました' }, 500);
+    }
+
+    return c.json({
+      success: true,
+      subtasks: subtasks || [],
+    });
+
+  } catch (error) {
+    console.error('Get subtasks error:', error);
+    return c.json({ error: `サブタスク取得中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// サブタスク作成
+app.post("/make-server-04680042/todos/:organizationId/:todoId/subtasks", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const todoId = c.req.param('todoId');
+    const { title, description } = await c.req.json();
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    if (!title || !title.trim()) {
+      return c.json({ error: 'タイトルは必須です' }, 400);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 組織メンバーシップ確認
+    const { data: membership } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!membership) {
+      return c.json({ error: 'この組織のメンバーではありません' }, 403);
+    }
+
+    // タスクの存在確認
+    const { data: todo, error: todoError } = await supabase
+      .from('todos')
+      .select('id')
+      .eq('id', todoId)
+      .single();
+
+    if (todoError || !todo) {
+      return c.json({ error: 'タスクが見つかりません' }, 404);
+    }
+
+    // サブタスク作成
+    const { data: subtask, error: createError } = await supabase
+      .from('subtasks')
+      .insert({
+        todo_id: todoId,
+        title: title.trim(),
+        description: description?.trim() || null,
+        completed: false,
+      })
+      .select()
+      .single();
+
+    if (createError) {
+      console.error('Subtask create error:', createError);
+      return c.json({ error: 'サブタスクの作成に失敗しました' }, 500);
+    }
+
+    return c.json({
+      success: true,
+      subtask,
+    });
+
+  } catch (error) {
+    console.error('Create subtask error:', error);
+    return c.json({ error: `サブタスク作成中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// サブタスク更新（完了状態の切り替え）
+app.put("/make-server-04680042/todos/:organizationId/:todoId/subtasks/:subtaskId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const subtaskId = c.req.param('subtaskId');
+    const { completed, title, description } = await c.req.json();
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 組織メンバーシップ確認
+    const { data: membership } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!membership) {
+      return c.json({ error: 'この組織のメンバーではありません' }, 403);
+    }
+
+    // 更新データ作成
+    const updateData: { completed?: boolean; title?: string; description?: string; updated_at: string } = {
+      updated_at: new Date().toISOString(),
+    };
+
+    if (typeof completed === 'boolean') {
+      updateData.completed = completed;
+    }
+    if (title !== undefined) {
+      updateData.title = title.trim();
+    }
+    if (description !== undefined) {
+      updateData.description = description?.trim() || null;
+    }
+
+    // サブタスク更新
+    const { data: subtask, error: updateError } = await supabase
+      .from('subtasks')
+      .update(updateData)
+      .eq('id', subtaskId)
+      .select()
+      .single();
+
+    if (updateError) {
+      console.error('Subtask update error:', updateError);
+      return c.json({ error: 'サブタスクの更新に失敗しました' }, 500);
+    }
+
+    return c.json({
+      success: true,
+      subtask,
+    });
+
+  } catch (error) {
+    console.error('Update subtask error:', error);
+    return c.json({ error: `サブタスク更新中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// サブタスク削除
+app.delete("/make-server-04680042/todos/:organizationId/:todoId/subtasks/:subtaskId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const subtaskId = c.req.param('subtaskId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 組織メンバーシップ確認
+    const { data: membership } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!membership) {
+      return c.json({ error: 'この組織のメンバーではありません' }, 403);
+    }
+
+    // サブタスク削除
+    const { error: deleteError } = await supabase
+      .from('subtasks')
+      .delete()
+      .eq('id', subtaskId);
+
+    if (deleteError) {
+      console.error('Subtask delete error:', deleteError);
+      return c.json({ error: 'サブタスクの削除に失敗しました' }, 500);
+    }
+
+    return c.json({
+      success: true,
+      message: 'サブタスクを削除しました',
+    });
+
+  } catch (error) {
+    console.error('Delete subtask error:', error);
+    return c.json({ error: `サブタスク削除中にエラーが発生しました: ${error.message}` }, 500);
   }
 });
 

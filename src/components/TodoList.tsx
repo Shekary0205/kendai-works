@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Plus, X, User, Calendar, Trash2, MapPin, Loader2, Folder, Tag, ArrowLeft, Send, MessageCircle, Pencil, CheckCircle, Clock, Edit2, Users } from 'lucide-react';
+import { Plus, X, User, Calendar, Trash2, MapPin, Loader2, Folder, Tag, ArrowLeft, Send, MessageCircle, Pencil, CheckCircle, Clock, Edit2, Users, ListTodo, Square, CheckSquare } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -46,6 +46,16 @@ interface TodoComment {
   updated_at: string;
   userName: string;
   isOwn: boolean;
+}
+
+interface Subtask {
+  id: string;
+  todo_id: string;
+  title: string;
+  description: string | null;
+  completed: boolean;
+  created_at: string;
+  updated_at: string;
 }
 
 interface Member {
@@ -1185,6 +1195,151 @@ function TodoDetailView({
   const commentsEndRef = useRef<HTMLDivElement>(null);
   const supabase = createClient();
 
+  // サブタスク関連state
+  const [subtasks, setSubtasks] = useState<Subtask[]>([]);
+  const [loadingSubtasks, setLoadingSubtasks] = useState(true);
+  const [showAddSubtaskForm, setShowAddSubtaskForm] = useState(false);
+  const [newSubtaskTitle, setNewSubtaskTitle] = useState('');
+  const [newSubtaskDescription, setNewSubtaskDescription] = useState('');
+  const [savingSubtask, setSavingSubtask] = useState(false);
+  const [showDeleteSubtaskConfirm, setShowDeleteSubtaskConfirm] = useState(false);
+  const [deleteSubtaskTarget, setDeleteSubtaskTarget] = useState<Subtask | null>(null);
+
+  // サブタスク取得
+  const fetchSubtasks = async () => {
+    try {
+      setLoadingSubtasks(true);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/todos/${organizationId}/${todo.id}/subtasks`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setSubtasks(result.subtasks || []);
+      }
+    } catch (error) {
+      console.error('Failed to fetch subtasks:', error);
+    } finally {
+      setLoadingSubtasks(false);
+    }
+  };
+
+  // サブタスク作成
+  const handleCreateSubtask = async () => {
+    if (!newSubtaskTitle.trim() || savingSubtask) return;
+
+    setSavingSubtask(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/todos/${organizationId}/${todo.id}/subtasks`,
+        {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            title: newSubtaskTitle.trim(),
+            description: newSubtaskDescription.trim() || null,
+          }),
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setSubtasks([...subtasks, result.subtask]);
+        setNewSubtaskTitle('');
+        setNewSubtaskDescription('');
+        setShowAddSubtaskForm(false);
+      } else {
+        alert(result.error || 'サブタスクの作成に失敗しました');
+      }
+    } catch (error) {
+      console.error('Failed to create subtask:', error);
+      alert('サブタスクの作成に失敗しました');
+    } finally {
+      setSavingSubtask(false);
+    }
+  };
+
+  // サブタスク完了状態切り替え
+  const handleToggleSubtask = async (subtask: Subtask) => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/todos/${organizationId}/${todo.id}/subtasks/${subtask.id}`,
+        {
+          method: 'PUT',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            completed: !subtask.completed,
+          }),
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setSubtasks(subtasks.map(s =>
+          s.id === subtask.id ? { ...s, completed: !s.completed } : s
+        ));
+      } else {
+        alert(result.error || 'サブタスクの更新に失敗しました');
+      }
+    } catch (error) {
+      console.error('Failed to toggle subtask:', error);
+      alert('サブタスクの更新に失敗しました');
+    }
+  };
+
+  // サブタスク削除
+  const handleDeleteSubtask = async () => {
+    if (!deleteSubtaskTarget) return;
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/todos/${organizationId}/${todo.id}/subtasks/${deleteSubtaskTarget.id}`,
+        {
+          method: 'DELETE',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setSubtasks(subtasks.filter(s => s.id !== deleteSubtaskTarget.id));
+      } else {
+        alert(result.error || 'サブタスクの削除に失敗しました');
+      }
+    } catch (error) {
+      console.error('Failed to delete subtask:', error);
+      alert('サブタスクの削除に失敗しました');
+    } finally {
+      setShowDeleteSubtaskConfirm(false);
+      setDeleteSubtaskTarget(null);
+    }
+  };
+
   // コメント取得
   const fetchComments = async () => {
     try {
@@ -1214,6 +1369,7 @@ function TodoDetailView({
 
   useEffect(() => {
     fetchComments();
+    fetchSubtasks();
   }, [todo.id]);
 
   // スクロール処理
@@ -1686,6 +1842,135 @@ function TodoDetailView({
             )}
           </div>
 
+          {/* サブタスクセクション */}
+          <div className="bg-white border-b border-gray-200">
+            <div className="px-4 sm:px-6 py-3 border-b border-gray-200 flex items-center justify-between">
+              <h2 className="text-gray-900 flex items-center gap-2">
+                <ListTodo className="w-5 h-5" />
+                サブタスク ({subtasks.length})
+              </h2>
+              {!showAddSubtaskForm && (
+                <button
+                  onClick={() => setShowAddSubtaskForm(true)}
+                  className="flex items-center gap-1 px-3 py-1.5 text-sm bg-gradient-to-r from-green-500 to-emerald-600 text-white rounded-lg hover:from-green-600 hover:to-emerald-700 transition-all"
+                >
+                  <Plus className="w-4 h-4" />
+                  追加
+                </button>
+              )}
+            </div>
+
+            <div className="px-4 sm:px-6 py-4">
+              {/* サブタスク追加フォーム */}
+              {showAddSubtaskForm && (
+                <div className="mb-4 p-4 bg-gray-50 rounded-lg border border-gray-200">
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-gray-700 text-sm mb-1">タイトル *</label>
+                      <input
+                        type="text"
+                        value={newSubtaskTitle}
+                        onChange={(e) => setNewSubtaskTitle(e.target.value)}
+                        className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500"
+                        placeholder="サブタスクのタイトル"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-gray-700 text-sm mb-1">説明</label>
+                      <textarea
+                        value={newSubtaskDescription}
+                        onChange={(e) => setNewSubtaskDescription(e.target.value)}
+                        className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500"
+                        placeholder="サブタスクの説明（任意）"
+                        rows={2}
+                      />
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        onClick={handleCreateSubtask}
+                        disabled={savingSubtask || !newSubtaskTitle.trim()}
+                        className="px-4 py-2 text-sm bg-gradient-to-r from-green-500 to-emerald-600 text-white rounded-lg hover:from-green-600 hover:to-emerald-700 transition-all disabled:opacity-50 flex items-center gap-2"
+                      >
+                        {savingSubtask ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            作成中...
+                          </>
+                        ) : (
+                          '作成'
+                        )}
+                      </button>
+                      <button
+                        onClick={() => {
+                          setShowAddSubtaskForm(false);
+                          setNewSubtaskTitle('');
+                          setNewSubtaskDescription('');
+                        }}
+                        disabled={savingSubtask}
+                        className="px-4 py-2 text-sm border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
+                      >
+                        キャンセル
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* サブタスク一覧 */}
+              {loadingSubtasks ? (
+                <div className="flex items-center justify-center py-8">
+                  <Loader2 className="w-6 h-6 animate-spin text-green-600" />
+                </div>
+              ) : subtasks.length === 0 ? (
+                <div className="text-center py-6 text-gray-500">
+                  <ListTodo className="w-10 h-10 mx-auto mb-2 text-gray-300" />
+                  <p className="text-sm">サブタスクはありません</p>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {subtasks.map((subtask) => (
+                    <div
+                      key={subtask.id}
+                      className={`flex items-start gap-3 p-3 rounded-lg border ${
+                        subtask.completed ? 'bg-gray-50 border-gray-200' : 'bg-white border-gray-200'
+                      }`}
+                    >
+                      <button
+                        onClick={() => handleToggleSubtask(subtask)}
+                        className="flex-shrink-0 mt-0.5"
+                      >
+                        {subtask.completed ? (
+                          <CheckSquare className="w-5 h-5 text-green-600" />
+                        ) : (
+                          <Square className="w-5 h-5 text-gray-400 hover:text-green-500" />
+                        )}
+                      </button>
+                      <div className="flex-1 min-w-0">
+                        <p className={`text-sm ${subtask.completed ? 'text-gray-500 line-through' : 'text-gray-900'}`}>
+                          {subtask.title}
+                        </p>
+                        {subtask.description && (
+                          <p className={`text-xs mt-1 ${subtask.completed ? 'text-gray-400' : 'text-gray-500'}`}>
+                            {subtask.description}
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        onClick={() => {
+                          setDeleteSubtaskTarget(subtask);
+                          setShowDeleteSubtaskConfirm(true);
+                        }}
+                        className="flex-shrink-0 p-1 text-gray-400 hover:text-red-500 transition-colors"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
           {/* コメントセクション */}
           <div className="bg-white">
             <div className="px-4 sm:px-6 py-3 border-b border-gray-200">
@@ -1846,6 +2131,20 @@ function TodoDetailView({
         onCancel={() => {
           setShowDeleteCommentConfirm(false);
           setDeleteCommentTarget(null);
+        }}
+      />
+
+      {/* サブタスク削除確認ダイアログ */}
+      <ConfirmDialog
+        isOpen={showDeleteSubtaskConfirm}
+        title="サブタスクの削除"
+        message="このサブタスクを削除してもよろしいですか？"
+        confirmText="削除"
+        cancelText="キャンセル"
+        onConfirm={handleDeleteSubtask}
+        onCancel={() => {
+          setShowDeleteSubtaskConfirm(false);
+          setDeleteSubtaskTarget(null);
         }}
       />
     </div>
