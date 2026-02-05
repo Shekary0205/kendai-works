@@ -50,6 +50,8 @@ export function UserProfile({ userId, userName, onBack }: UserProfileProps) {
         );
 
         const result = await response.json();
+        console.log('UserProfile API response:', result);
+        console.log('Organizations from API:', result.profile?.organizations);
         if (response.ok && result.success) {
           setProfile(result.profile);
         } else {
