@@ -704,57 +704,47 @@ export function Settings({
           </div>
           <div>
             <h3 className="text-gray-900">所属団体</h3>
-            <p className="text-gray-600 text-sm mt-1">アプリ内の団体と外部団体を管理</p>
+            <p className="text-gray-600 text-sm mt-1">参加している団体を管理</p>
           </div>
         </div>
 
-        <div className="space-y-6">
-          {/* アプリ内団体 */}
-          <div>
-            <label className="block text-gray-700 mb-2 font-medium">アプリ内の団体</label>
-            <p className="text-gray-500 text-sm mb-3">このアプリで参加している団体</p>
-            {userOrganizations.length > 0 ? (
-              <div className="space-y-2">
-                {userOrganizations.map((org) => (
-                  <div key={org.id} className="flex items-center gap-3 px-4 py-3 bg-gray-50 rounded-lg">
+        <div className="space-y-4">
+          {/* 所属団体一覧 */}
+          {(userOrganizations.length > 0 || externalOrganizations.length > 0) ? (
+            <div className="space-y-2">
+              {/* アプリ内団体 */}
+              {userOrganizations.map((org) => (
+                <div key={`app-${org.id}`} className="flex items-center gap-3 px-4 py-3 bg-gray-50 rounded-lg">
+                  <Building2 className="w-5 h-5 text-blue-500" />
+                  <span className="text-gray-900">{org.name}</span>
+                </div>
+              ))}
+              {/* 外部団体 */}
+              {externalOrganizations.map((org) => (
+                <div key={`ext-${org}`} className="flex items-center justify-between px-4 py-3 bg-gray-50 rounded-lg">
+                  <div className="flex items-center gap-3">
                     <Building2 className="w-5 h-5 text-blue-500" />
-                    <span className="text-gray-900">{org.name}</span>
+                    <span className="text-gray-900">{org}</span>
                   </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-gray-500 text-sm px-4 py-3 bg-gray-50 rounded-lg">
-                参加している団体はありません
-              </p>
-            )}
-          </div>
+                  <button
+                    onClick={() => handleRemoveExternalOrg(org)}
+                    className="p-1 text-gray-400 hover:text-red-500 transition-colors"
+                    title="削除"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-gray-500 text-sm px-4 py-3 bg-gray-50 rounded-lg">
+              所属団体はありません
+            </p>
+          )}
 
-          {/* 外部団体 */}
+          {/* 団体追加フォーム */}
           <div>
-            <label className="block text-gray-700 mb-2 font-medium">外部団体</label>
-            <p className="text-gray-500 text-sm mb-3">このアプリで対応していない団体を追加できます</p>
-
-            {/* 外部団体一覧 */}
-            {externalOrganizations.length > 0 && (
-              <div className="space-y-2 mb-4">
-                {externalOrganizations.map((org) => (
-                  <div key={org} className="flex items-center justify-between px-4 py-3 bg-gray-50 rounded-lg">
-                    <div className="flex items-center gap-3">
-                      <Building2 className="w-5 h-5 text-gray-400" />
-                      <span className="text-gray-900">{org}</span>
-                    </div>
-                    <button
-                      onClick={() => handleRemoveExternalOrg(org)}
-                      className="p-1 text-gray-400 hover:text-red-500 transition-colors"
-                    >
-                      <X className="w-5 h-5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* 新規追加フォーム */}
+            <p className="text-gray-500 text-sm mb-2">団体を追加</p>
             <div className="flex gap-2">
               <input
                 type="text"
