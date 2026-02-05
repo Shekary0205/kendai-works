@@ -640,12 +640,14 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     init();
   }, [fetchConversations, fetchGroups, fetchOrganizationMembers, fetchConnectedOrganizations, fetchCrossOrgConversations]);
 
-  // データ読み込み完了後にURLからチャット相手を復元
+  // データ読み込み完了後にURLからチャット相手を復元（初回のみ）
+  const [initialRestoreDone, setInitialRestoreDone] = useState(false);
   useEffect(() => {
-    if (!loading && members.length > 0 || groups.length > 0 || crossOrgConversations.length > 0) {
+    if (!loading && !initialRestoreDone && (members.length > 0 || groups.length > 0 || crossOrgConversations.length > 0)) {
       restoreChatTargetFromUrl();
+      setInitialRestoreDone(true);
     }
-  }, [loading, members, groups, crossOrgConversations, restoreChatTargetFromUrl]);
+  }, [loading, members, groups, crossOrgConversations, initialRestoreDone, restoreChatTargetFromUrl]);
 
   // ターゲット選択時にメッセージを取得
   useEffect(() => {
