@@ -21,7 +21,9 @@
       "Bash(npm run lint)",
       "Bash(npx tsc:*)",
       "Bash(./node_modules/.bin/tsc:*)",
-      "Bash(timeout 10 npm run dev:*)"
+      "Bash(timeout 10 npm run dev:*)",
+      "Bash(npm run deploy:*)",
+      "Bash(brew list:*)"
     ]
   }
 }

@@ -5854,9 +5854,10 @@ app.get("/make-server-04680042/users/:userId/profile", async (c) => {
     }
 
     // ユーザーが参加している団体を取得（役職情報も含む）
+    // organization_membersテーブルから直接organization_nameを取得（organizationsテーブルに依存しない）
     const { data: memberships, error: membershipError } = await supabase
       .from('organization_members')
-      .select('organization_id, position')
+      .select('organization_id, organization_name, position')
       .eq('user_id', targetUserId);
 
     console.log('Fetching organizations for user:', targetUserId);
@@ -5865,26 +5866,12 @@ app.get("/make-server-04680042/users/:userId/profile", async (c) => {
 
     let organizations: { id: string; name: string; position?: string }[] = [];
     if (!membershipError && memberships && memberships.length > 0) {
-      const orgIds = memberships.map(m => m.organization_id);
-      console.log('Organization IDs:', orgIds);
-
-      const { data: orgs, error: orgsError } = await supabase
-        .from('organizations')
-        .select('id, name')
-        .in('id', orgIds);
-
-      console.log('Organizations:', orgs);
-      console.log('Organizations error:', orgsError);
-
-      // 団体情報と役職を結合
-      organizations = (orgs || []).map(org => {
-        const membership = memberships.find(m => m.organization_id === org.id);
-        return {
-          id: org.id,
-          name: org.name,
-          position: membership?.position || undefined,
-        };
-      });
+      // organization_membersから直接団体情報を取得
+      organizations = memberships.map(m => ({
+        id: m.organization_id,
+        name: m.organization_name || '不明な団体',
+        position: m.position || undefined,
+      }));
     }
 
     console.log('Final organizations:', organizations);
