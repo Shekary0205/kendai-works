@@ -1273,11 +1273,24 @@ function TodoDetailView({
     }
   };
 
-  // サブタスク完了状態切り替え
+  // サブタスク完了状態切り替え（楽観的UI更新）
   const handleToggleSubtask = async (subtask: Subtask) => {
+    const newCompleted = !subtask.completed;
+
+    // 即座にローカルステートを更新
+    setSubtasks(prevSubtasks => prevSubtasks.map(s =>
+      s.id === subtask.id ? { ...s, completed: newCompleted } : s
+    ));
+
     try {
       const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
+      if (!session) {
+        // ロールバック
+        setSubtasks(prevSubtasks => prevSubtasks.map(s =>
+          s.id === subtask.id ? { ...s, completed: !newCompleted } : s
+        ));
+        return;
+      }
 
       const response = await fetch(
         `https://${projectId}.supabase.co/functions/v1/make-server-04680042/todos/${organizationId}/${todo.id}/subtasks/${subtask.id}`,
@@ -1288,22 +1301,25 @@ function TodoDetailView({
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            completed: !subtask.completed,
+            completed: newCompleted,
           }),
         }
       );
 
       const result = await response.json();
-      if (response.ok && result.success) {
-        setSubtasks(subtasks.map(s =>
-          s.id === subtask.id ? { ...s, completed: !s.completed } : s
+      if (!response.ok || !result.success) {
+        // ロールバック
+        setSubtasks(prevSubtasks => prevSubtasks.map(s =>
+          s.id === subtask.id ? { ...s, completed: !newCompleted } : s
         ));
-      } else {
-        alert(result.error || 'サブタスクの更新に失敗しました');
+        console.error('Failed to toggle subtask:', result.error);
       }
     } catch (error) {
+      // ロールバック
+      setSubtasks(prevSubtasks => prevSubtasks.map(s =>
+        s.id === subtask.id ? { ...s, completed: !newCompleted } : s
+      ));
       console.error('Failed to toggle subtask:', error);
-      alert('サブタスクの更新に失敗しました');
     }
   };
 
