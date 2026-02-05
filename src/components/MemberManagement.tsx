@@ -457,7 +457,7 @@ export function MemberManagement({
                       ) : (
                         <div className="flex items-center gap-2">
                           <span className="text-gray-600 text-sm">
-                            {member.position || '役職未設定'}
+                            {member.position || '一般メンバー'}
                           </span>
                           {currentUserRole === 'admin' && (
                             <button
