@@ -42,7 +42,21 @@ export function Settings({
   const [userName, setUserName] = useState(currentUser);
   const [profileImage, setProfileImage] = useState<string>('');
   const [profileImageFile, setProfileImageFile] = useState<File | null>(null);
+  const [faculty, setFaculty] = useState<string>('');
+  const [department, setDepartment] = useState<string>('');
+  const [course, setCourse] = useState<string>('');
   const [busynessLevel, setBusynessLevel] = useState(3);
+
+  // 学部・学科データ
+  const facultyDepartments: { [key: string]: string[] } = {
+    '健康福祉学部': ['医療情報学科', '社会福祉学科', '健康栄養学科'],
+    '人間発達学部': ['子ども教育学科', '心理学科'],
+    '農学部': ['農学科'],
+    '薬学部': ['薬学科'],
+    '保健医療学部': ['看護学科', '理学療法学科'],
+  };
+
+  const faculties = Object.keys(facultyDepartments);
   const [notifications, setNotifications] = useState({
     chatMessages: true,
     chatGroupMessages: true,
@@ -89,6 +103,9 @@ export function Settings({
           setUserName(result.name || currentUser);
           setProfileImage(result.profileImageUrl || '');
           setBusynessLevel(result.busynessLevel || 3);
+          setFaculty(result.faculty || '');
+          setDepartment(result.department || '');
+          setCourse(result.course || '');
         }
       } catch (error) {
         console.error('Failed to fetch profile:', error);
@@ -185,6 +202,9 @@ export function Settings({
 
       const formData = new FormData();
       formData.append('name', userName.trim());
+      formData.append('faculty', faculty);
+      formData.append('department', department);
+      formData.append('course', course.trim());
       if (profileImageFile) {
         formData.append('profileImage', profileImageFile);
       }
@@ -501,6 +521,51 @@ export function Settings({
             <div className="px-4 py-2 bg-gray-100 rounded-lg text-gray-700">
               {organizationName}
             </div>
+          </div>
+
+          {/* 学部・学科・コース */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-gray-700 mb-2">学部</label>
+              <select
+                value={faculty}
+                onChange={(e) => {
+                  setFaculty(e.target.value);
+                  setDepartment(''); // 学部変更時は学科をリセット
+                }}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              >
+                <option value="">選択してください</option>
+                {faculties.map((f) => (
+                  <option key={f} value={f}>{f}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-gray-700 mb-2">学科</label>
+              <select
+                value={department}
+                onChange={(e) => setDepartment(e.target.value)}
+                disabled={!faculty}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:bg-gray-100 disabled:text-gray-500"
+              >
+                <option value="">選択してください</option>
+                {faculty && facultyDepartments[faculty]?.map((d) => (
+                  <option key={d} value={d}>{d}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-gray-700 mb-2">コース（任意）</label>
+            <input
+              type="text"
+              value={course}
+              onChange={(e) => setCourse(e.target.value)}
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              placeholder="コース名を入力（例：データサイエンスコース）"
+            />
           </div>
 
           <button
