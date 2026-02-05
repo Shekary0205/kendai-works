@@ -7899,4 +7899,618 @@ async function sendPushNotification(
   }
 }
 
+// =====================================================
+// 団体間接続機能
+// =====================================================
+
+// 団体接続コード生成
+app.post("/make-server-04680042/organizations/:organizationId/connection-code", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 管理者権限チェック
+    const { data: membership } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!membership || membership.role !== 'admin') {
+      return c.json({ error: '管理者権限が必要です' }, 403);
+    }
+
+    // 団体名を取得
+    const { data: orgMember } = await supabase
+      .from('organization_members')
+      .select('organization_name')
+      .eq('organization_id', organizationId)
+      .limit(1)
+      .single();
+
+    const organizationName = orgMember?.organization_name || '不明な団体';
+
+    // ランダムな接続コードを生成（10文字の英数字）
+    const generateCode = () => {
+      const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+      let code = '';
+      for (let i = 0; i < 10; i++) {
+        code += chars.charAt(Math.floor(Math.random() * chars.length));
+      }
+      return code;
+    };
+
+    let connectionCode = generateCode();
+    let attempts = 0;
+
+    // コードの重複チェック
+    while (attempts < 10) {
+      const existingCode = await kv.get(`org_connection_code:${connectionCode}`);
+      if (!existingCode) break;
+      connectionCode = generateCode();
+      attempts++;
+    }
+
+    if (attempts >= 10) {
+      return c.json({ error: '接続コードの生成に失敗しました。もう一度お試しください。' }, 500);
+    }
+
+    // 有効期限を24時間後に設定
+    const expiresAt = new Date();
+    expiresAt.setHours(expiresAt.getHours() + 24);
+
+    // 接続コードを保存
+    const codeData = {
+      code: connectionCode,
+      organizationId: organizationId,
+      organizationName: organizationName,
+      createdBy: user.id,
+      createdAt: new Date().toISOString(),
+      expiresAt: expiresAt.toISOString(),
+    };
+
+    await kv.set(`org_connection_code:${connectionCode}`, codeData);
+
+    console.log('Organization connection code generated:', connectionCode, 'for organization:', organizationId);
+
+    return c.json({
+      success: true,
+      connectionCode: connectionCode,
+      expiresAt: expiresAt.toISOString(),
+    });
+
+  } catch (error) {
+    console.error('Generate connection code error:', error);
+    return c.json({ error: `接続コード生成中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// 団体接続（接続コードで他団体と接続）
+app.post("/make-server-04680042/organizations/:organizationId/connect", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const { connectionCode } = await c.req.json();
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    if (!connectionCode) {
+      return c.json({ error: '接続コードを入力してください' }, 400);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 管理者権限チェック
+    const { data: membership } = await supabase
+      .from('organization_members')
+      .select('role, organization_name')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!membership || membership.role !== 'admin') {
+      return c.json({ error: '管理者権限が必要です' }, 403);
+    }
+
+    // 接続コードの検証
+    const codeKey = `org_connection_code:${connectionCode.trim().toUpperCase()}`;
+    const codeData = await kv.get(codeKey);
+
+    if (!codeData) {
+      return c.json({ error: '無効な接続コードです' }, 400);
+    }
+
+    if (new Date(codeData.expiresAt) < new Date()) {
+      return c.json({ error: 'この接続コードは有効期限切れです' }, 400);
+    }
+
+    // 自分の団体のコードかチェック
+    if (codeData.organizationId === organizationId) {
+      return c.json({ error: '自分の団体の接続コードは使用できません' }, 400);
+    }
+
+    const targetOrganizationId = codeData.organizationId;
+    const targetOrganizationName = codeData.organizationName;
+    const myOrganizationName = membership.organization_name || '不明な団体';
+
+    // 既に接続済みかチェック
+    const existingConnection = await kv.get(`org_connection:${organizationId}:${targetOrganizationId}`);
+    if (existingConnection) {
+      return c.json({ error: 'この団体とは既に接続済みです' }, 400);
+    }
+
+    // 双方向の接続を保存
+    const connectionData = {
+      connectedAt: new Date().toISOString(),
+      connectedBy: user.id,
+    };
+
+    // 接続情報を双方向で保存
+    await kv.set(`org_connection:${organizationId}:${targetOrganizationId}`, {
+      ...connectionData,
+      targetOrganizationId: targetOrganizationId,
+      targetOrganizationName: targetOrganizationName,
+    });
+
+    await kv.set(`org_connection:${targetOrganizationId}:${organizationId}`, {
+      ...connectionData,
+      targetOrganizationId: organizationId,
+      targetOrganizationName: myOrganizationName,
+    });
+
+    // 接続済み団体リストを更新
+    const myConnectionsKey = `org_connections:${organizationId}`;
+    const myConnections = await kv.get(myConnectionsKey) || [];
+    if (!myConnections.includes(targetOrganizationId)) {
+      myConnections.push(targetOrganizationId);
+      await kv.set(myConnectionsKey, myConnections);
+    }
+
+    const targetConnectionsKey = `org_connections:${targetOrganizationId}`;
+    const targetConnections = await kv.get(targetConnectionsKey) || [];
+    if (!targetConnections.includes(organizationId)) {
+      targetConnections.push(organizationId);
+      await kv.set(targetConnectionsKey, targetConnections);
+    }
+
+    // 接続コードを削除
+    await kv.del(codeKey);
+
+    console.log('Organizations connected:', organizationId, '<->', targetOrganizationId);
+
+    return c.json({
+      success: true,
+      message: `${targetOrganizationName}と接続しました`,
+      connectedOrganization: {
+        id: targetOrganizationId,
+        name: targetOrganizationName,
+      },
+    });
+
+  } catch (error) {
+    console.error('Connect organizations error:', error);
+    return c.json({ error: `団体接続中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// 接続済み団体一覧取得
+app.get("/make-server-04680042/organizations/:organizationId/connections", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 所属確認
+    const { data: membership } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!membership) {
+      return c.json({ error: 'この団体に所属していません' }, 403);
+    }
+
+    // 接続済み団体IDリストを取得
+    const connectionsKey = `org_connections:${organizationId}`;
+    const connectionIds = await kv.get(connectionsKey) || [];
+
+    // 各接続の詳細情報を取得
+    const connections = [];
+    for (const targetOrgId of connectionIds) {
+      const connectionData = await kv.get(`org_connection:${organizationId}:${targetOrgId}`);
+      if (connectionData) {
+        connections.push({
+          id: targetOrgId,
+          name: connectionData.targetOrganizationName,
+          connectedAt: connectionData.connectedAt,
+        });
+      }
+    }
+
+    return c.json({
+      success: true,
+      connections: connections,
+    });
+
+  } catch (error) {
+    console.error('Get connections error:', error);
+    return c.json({ error: `接続団体取得中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// 接続済み団体のメンバー一覧取得
+app.get("/make-server-04680042/organizations/:organizationId/connections/:targetOrgId/members", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const targetOrgId = c.req.param('targetOrgId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 接続確認
+    const connectionData = await kv.get(`org_connection:${organizationId}:${targetOrgId}`);
+    if (!connectionData) {
+      return c.json({ error: 'この団体とは接続されていません' }, 403);
+    }
+
+    // ターゲット団体のメンバーを取得
+    const { data: members, error: membersError } = await supabase
+      .from('organization_members')
+      .select('user_id')
+      .eq('organization_id', targetOrgId);
+
+    if (membersError) {
+      throw membersError;
+    }
+
+    // 各メンバーの詳細情報を取得
+    const memberDetails = [];
+    for (const member of members || []) {
+      const { data: userData } = await supabase.auth.admin.getUserById(member.user_id);
+      if (userData?.user) {
+        // 忙しさレベルを取得
+        const busynessData = await kv.get(`busyness:${member.user_id}`);
+
+        // プロフィール画像のURLを取得
+        let profileImageUrl = '';
+        const profileImagePath = userData.user.user_metadata?.profileImagePath;
+        if (profileImagePath) {
+          const { data: signedUrlData } = await supabase.storage
+            .from('chat-files')
+            .createSignedUrl(profileImagePath, 3600);
+          if (signedUrlData?.signedUrl) {
+            profileImageUrl = signedUrlData.signedUrl;
+          }
+        }
+
+        memberDetails.push({
+          id: member.user_id,
+          name: userData.user.user_metadata?.name || userData.user.email,
+          busynessLevel: busynessData?.level || 3,
+          profileImageUrl: profileImageUrl,
+          organizationId: targetOrgId,
+          organizationName: connectionData.targetOrganizationName,
+        });
+      }
+    }
+
+    return c.json({
+      success: true,
+      organizationName: connectionData.targetOrganizationName,
+      members: memberDetails,
+    });
+
+  } catch (error) {
+    console.error('Get connected org members error:', error);
+    return c.json({ error: `メンバー取得中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// 団体間個人チャットのメッセージ取得
+app.get("/make-server-04680042/cross-org-chats/:organizationId/:partnerId/messages", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const partnerId = c.req.param('partnerId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // チャットキーを生成（ユーザーIDをソートして一意のキーを作成）
+    const chatKey = [user.id, partnerId].sort().join(':');
+    const messagesKey = `cross_org_chat:${chatKey}:messages`;
+
+    // メッセージを取得
+    const messages = await kv.get(messagesKey) || [];
+
+    // 既読処理
+    const updatedMessages = messages.map((msg: any) => {
+      if (msg.senderId === partnerId && !msg.isRead) {
+        return { ...msg, isRead: true };
+      }
+      return msg;
+    });
+    await kv.set(messagesKey, updatedMessages);
+
+    return c.json({
+      success: true,
+      messages: updatedMessages,
+    });
+
+  } catch (error) {
+    console.error('Get cross-org chat messages error:', error);
+    return c.json({ error: `メッセージ取得中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// 団体間個人チャットのメッセージ送信
+app.post("/make-server-04680042/cross-org-chats/:organizationId/:partnerId/messages", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const partnerId = c.req.param('partnerId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    const contentType = c.req.header('Content-Type') || '';
+    let type = 'text';
+    let content = '';
+    let fileUrl = '';
+    let fileName = '';
+    let fileSize = 0;
+
+    if (contentType.includes('multipart/form-data')) {
+      // ファイルアップロード
+      const formData = await c.req.formData();
+      const file = formData.get('file') as File;
+      type = formData.get('type') as string || 'file';
+
+      if (!file) {
+        return c.json({ error: 'ファイルが必要です' }, 400);
+      }
+
+      // ファイルをStorageにアップロード
+      const fileExt = file.name.split('.').pop();
+      const filePath = `cross-org-chats/${user.id}/${Date.now()}.${fileExt}`;
+
+      const arrayBuffer = await file.arrayBuffer();
+      const { error: uploadError } = await supabase.storage
+        .from('chat-files')
+        .upload(filePath, arrayBuffer, {
+          contentType: file.type,
+          upsert: false,
+        });
+
+      if (uploadError) {
+        throw uploadError;
+      }
+
+      // 署名付きURLを取得
+      const { data: signedUrlData } = await supabase.storage
+        .from('chat-files')
+        .createSignedUrl(filePath, 3600 * 24 * 7);
+
+      fileUrl = signedUrlData?.signedUrl || '';
+      fileName = file.name;
+      fileSize = file.size;
+      content = file.name;
+    } else {
+      // テキストメッセージ
+      const body = await c.req.json();
+      type = body.type || 'text';
+      content = body.content;
+
+      if (!content) {
+        return c.json({ error: 'メッセージ内容が必要です' }, 400);
+      }
+    }
+
+    // チャットキーを生成
+    const chatKey = [user.id, partnerId].sort().join(':');
+    const messagesKey = `cross_org_chat:${chatKey}:messages`;
+
+    // 新しいメッセージを作成
+    const newMessage = {
+      id: crypto.randomUUID(),
+      senderId: user.id,
+      senderName: user.user_metadata?.name || user.email,
+      receiverId: partnerId,
+      content: content,
+      type: type,
+      timestamp: new Date().toISOString(),
+      fileUrl: fileUrl || undefined,
+      fileName: fileName || undefined,
+      fileSize: fileSize || undefined,
+      isRead: false,
+    };
+
+    // メッセージを保存
+    const messages = await kv.get(messagesKey) || [];
+    messages.push(newMessage);
+    await kv.set(messagesKey, messages);
+
+    return c.json({
+      success: true,
+      message: newMessage,
+    });
+
+  } catch (error) {
+    console.error('Send cross-org chat message error:', error);
+    return c.json({ error: `メッセージ送信中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// 団体間チャットの会話一覧取得
+app.get("/make-server-04680042/cross-org-chats/:organizationId/conversations", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 接続済み団体を取得
+    const connectionsKey = `org_connections:${organizationId}`;
+    const connectionIds = await kv.get(connectionsKey) || [];
+
+    const conversations = [];
+
+    // 各接続団体のメンバーとの会話を確認
+    for (const targetOrgId of connectionIds) {
+      const connectionData = await kv.get(`org_connection:${organizationId}:${targetOrgId}`);
+      if (!connectionData) continue;
+
+      // ターゲット団体のメンバーを取得
+      const { data: members } = await supabase
+        .from('organization_members')
+        .select('user_id')
+        .eq('organization_id', targetOrgId);
+
+      for (const member of members || []) {
+        const chatKey = [user.id, member.user_id].sort().join(':');
+        const messagesKey = `cross_org_chat:${chatKey}:messages`;
+        const messages = await kv.get(messagesKey) || [];
+
+        if (messages.length > 0) {
+          const lastMessage = messages[messages.length - 1];
+          const unreadCount = messages.filter((m: any) => m.senderId === member.user_id && !m.isRead).length;
+
+          // ユーザー情報を取得
+          const { data: userData } = await supabase.auth.admin.getUserById(member.user_id);
+          if (userData?.user) {
+            // 忙しさレベルを取得
+            const busynessData = await kv.get(`busyness:${member.user_id}`);
+
+            // プロフィール画像のURLを取得
+            let profileImageUrl = '';
+            const profileImagePath = userData.user.user_metadata?.profileImagePath;
+            if (profileImagePath) {
+              const { data: signedUrlData } = await supabase.storage
+                .from('chat-files')
+                .createSignedUrl(profileImagePath, 3600);
+              if (signedUrlData?.signedUrl) {
+                profileImageUrl = signedUrlData.signedUrl;
+              }
+            }
+
+            conversations.push({
+              id: member.user_id,
+              name: userData.user.user_metadata?.name || userData.user.email,
+              busynessLevel: busynessData?.level || 3,
+              profileImageUrl: profileImageUrl,
+              lastMessage: lastMessage.content,
+              lastMessageTime: lastMessage.timestamp,
+              lastMessageType: lastMessage.type,
+              unreadCount: unreadCount,
+              organizationId: targetOrgId,
+              organizationName: connectionData.targetOrganizationName,
+              isCrossOrg: true,
+            });
+          }
+        }
+      }
+    }
+
+    // 最終メッセージ時刻でソート
+    conversations.sort((a, b) =>
+      new Date(b.lastMessageTime).getTime() - new Date(a.lastMessageTime).getTime()
+    );
+
+    return c.json({
+      success: true,
+      conversations: conversations,
+    });
+
+  } catch (error) {
+    console.error('Get cross-org conversations error:', error);
+    return c.json({ error: `会話一覧取得中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
 Deno.serve(app.fetch);

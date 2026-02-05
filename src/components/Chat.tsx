@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { ArrowLeft, Send, Plus, Users, Activity, X, File, Image as ImageIcon, Video, Download, Search, Loader2, UsersRound, Camera, User, Trash2, Check } from 'lucide-react';
+import { ArrowLeft, Send, Plus, Users, Activity, X, File, Image as ImageIcon, Video, Download, Search, Loader2, UsersRound, Camera, User, Trash2, Check, Link2, Building2, Copy, CheckCircle2, Lock } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { useIOSPWA } from '../hooks/useIOSPWA';
@@ -36,6 +36,16 @@ interface Member {
   lastMessageType?: string;
   unreadCount?: number;
   profileImageUrl?: string;
+  // 団体間チャット用
+  organizationId?: string;
+  organizationName?: string;
+  isCrossOrg?: boolean;
+}
+
+interface ConnectedOrganization {
+  id: string;
+  name: string;
+  connectedAt: string;
 }
 
 interface Group {
@@ -61,6 +71,10 @@ interface SharedFile {
 interface OrganizationMember {
   id: string;
   name: string;
+  busynessLevel?: number;
+  profileImageUrl?: string;
+  organizationId?: string;
+  organizationName?: string;
 }
 
 interface ChatProps {
@@ -71,7 +85,7 @@ interface ChatProps {
   onBack: () => void;
 }
 
-type ChatTarget = { type: 'member'; data: Member } | { type: 'group'; data: Group } | null;
+type ChatTarget = { type: 'member'; data: Member } | { type: 'group'; data: Group } | { type: 'crossOrgMember'; data: Member } | null;
 
 export function Chat({ organizationName, organizationId, currentUserId, currentUserName, onBack }: ChatProps) {
   const [members, setMembers] = useState<Member[]>([]);
@@ -93,7 +107,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   const [previewMessage, setPreviewMessage] = useState<Message | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState<'members' | 'groups'>('members');
+  const [activeTab, setActiveTab] = useState<'members' | 'groups' | 'crossOrg'>('members');
   const [showCreateGroupModal, setShowCreateGroupModal] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
   const [newGroupIcon, setNewGroupIcon] = useState<File | null>(null);
@@ -110,6 +124,21 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   const [selectedMessageForReadBy, setSelectedMessageForReadBy] = useState<Message | null>(null);
   const [showUserProfile, setShowUserProfile] = useState(false);
   const [selectedUserForProfile, setSelectedUserForProfile] = useState<{ id: string; name: string } | null>(null);
+  // 団体間接続機能
+  const [showConnectionModal, setShowConnectionModal] = useState(false);
+  const [connectedOrganizations, setConnectedOrganizations] = useState<ConnectedOrganization[]>([]);
+  const [connectionCode, setConnectionCode] = useState('');
+  const [connectionCodeInput, setConnectionCodeInput] = useState('');
+  const [generatingCode, setGeneratingCode] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+  const [codeCopied, setCodeCopied] = useState(false);
+  const [showOrgSelectModal, setShowOrgSelectModal] = useState(false);
+  const [selectedConnectedOrg, setSelectedConnectedOrg] = useState<ConnectedOrganization | null>(null);
+  const [connectedOrgMembers, setConnectedOrgMembers] = useState<OrganizationMember[]>([]);
+  const [loadingConnectedOrgMembers, setLoadingConnectedOrgMembers] = useState(false);
+  const [crossOrgConversations, setCrossOrgConversations] = useState<Member[]>([]);
+  // 管理者かどうか
+  const [isAdmin, setIsAdmin] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const pollingRef = useRef<NodeJS.Timeout | null>(null);
   const supabase = createClient();
@@ -184,9 +213,116 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
           id: m.id,
           name: m.name,
         })));
+        // 自分が管理者かチェック
+        const myMembership = result.members.find((m: { id: string; role?: string }) => m.id === currentUserId);
+        if (myMembership?.role === 'admin') {
+          setIsAdmin(true);
+        }
       }
     } catch (error) {
       console.error('Failed to fetch organization members:', error);
+    }
+  }, [organizationId, currentUserId]);
+
+  // 接続済み団体一覧を取得
+  const fetchConnectedOrganizations = useCallback(async () => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/connections`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setConnectedOrganizations(result.connections);
+      }
+    } catch (error) {
+      console.error('Failed to fetch connected organizations:', error);
+    }
+  }, [organizationId]);
+
+  // 団体間チャットの会話一覧を取得
+  const fetchCrossOrgConversations = useCallback(async () => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/cross-org-chats/${organizationId}/conversations`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setCrossOrgConversations(result.conversations);
+      }
+    } catch (error) {
+      console.error('Failed to fetch cross-org conversations:', error);
+    }
+  }, [organizationId]);
+
+  // 接続済み団体のメンバー一覧を取得
+  const fetchConnectedOrgMembers = useCallback(async (targetOrgId: string) => {
+    try {
+      setLoadingConnectedOrgMembers(true);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/connections/${targetOrgId}/members`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setConnectedOrgMembers(result.members);
+      }
+    } catch (error) {
+      console.error('Failed to fetch connected org members:', error);
+    } finally {
+      setLoadingConnectedOrgMembers(false);
+    }
+  }, [organizationId]);
+
+  // 団体間チャットのメッセージを取得
+  const fetchCrossOrgMessages = useCallback(async (partnerId: string) => {
+    try {
+      setMessagesLoading(true);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/cross-org-chats/${organizationId}/${partnerId}/messages`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setMessages(result.messages);
+      }
+    } catch (error) {
+      console.error('Failed to fetch cross-org messages:', error);
+    } finally {
+      setMessagesLoading(false);
     }
   }, [organizationId]);
 
@@ -303,11 +439,13 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
         fetchConversations(),
         fetchGroups(),
         fetchOrganizationMembers(),
+        fetchConnectedOrganizations(),
+        fetchCrossOrgConversations(),
       ]);
       setLoading(false);
     };
     init();
-  }, [fetchConversations, fetchGroups, fetchOrganizationMembers]);
+  }, [fetchConversations, fetchGroups, fetchOrganizationMembers, fetchConnectedOrganizations, fetchCrossOrgConversations]);
 
   // ターゲット選択時にメッセージを取得
   useEffect(() => {
@@ -317,10 +455,15 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
         pollingRef.current = setInterval(() => {
           fetchMessages(selectedTarget.data.id);
         }, 3000);
-      } else {
+      } else if (selectedTarget.type === 'group') {
         fetchGroupMessages(selectedTarget.data.id);
         pollingRef.current = setInterval(() => {
           fetchGroupMessages(selectedTarget.data.id);
+        }, 3000);
+      } else if (selectedTarget.type === 'crossOrgMember') {
+        fetchCrossOrgMessages(selectedTarget.data.id);
+        pollingRef.current = setInterval(() => {
+          fetchCrossOrgMessages(selectedTarget.data.id);
         }, 3000);
       }
     }
@@ -330,7 +473,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
         clearInterval(pollingRef.current);
       }
     };
-  }, [selectedTarget, fetchMessages, fetchGroupMessages]);
+  }, [selectedTarget, fetchMessages, fetchGroupMessages, fetchCrossOrgMessages]);
 
   // メッセージが更新されたらスクロール
   useEffect(() => {
@@ -402,9 +545,14 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
 
-      const url = selectedTarget.type === 'group'
-        ? `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/groups/${selectedTarget.data.id}/messages`
-        : `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/${selectedTarget.data.id}/messages`;
+      let url: string;
+      if (selectedTarget.type === 'group') {
+        url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/groups/${selectedTarget.data.id}/messages`;
+      } else if (selectedTarget.type === 'crossOrgMember') {
+        url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/cross-org-chats/${organizationId}/${selectedTarget.data.id}/messages`;
+      } else {
+        url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/${selectedTarget.data.id}/messages`;
+      }
 
       const response = await fetch(url, {
         method: 'POST',
@@ -452,9 +600,14 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
       formData.append('file', file);
       formData.append('type', type);
 
-      const url = selectedTarget.type === 'group'
-        ? `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/groups/${selectedTarget.data.id}/messages`
-        : `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/${selectedTarget.data.id}/messages`;
+      let url: string;
+      if (selectedTarget.type === 'group') {
+        url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/groups/${selectedTarget.data.id}/messages`;
+      } else if (selectedTarget.type === 'crossOrgMember') {
+        url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/cross-org-chats/${organizationId}/${selectedTarget.data.id}/messages`;
+      } else {
+        url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/${selectedTarget.data.id}/messages`;
+      }
 
       const response = await fetch(url, {
         method: 'POST',
@@ -635,6 +788,95 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     }
   };
 
+  // 団体接続コード生成
+  const handleGenerateConnectionCode = async () => {
+    if (!isAdmin) {
+      alert('管理者権限が必要です');
+      return;
+    }
+
+    setGeneratingCode(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/connection-code`,
+        {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setConnectionCode(result.connectionCode);
+      } else {
+        alert(result.error || '接続コードの生成に失敗しました');
+      }
+    } catch (error) {
+      console.error('Failed to generate connection code:', error);
+      alert('接続コードの生成に失敗しました');
+    } finally {
+      setGeneratingCode(false);
+    }
+  };
+
+  // 団体接続
+  const handleConnectOrganization = async () => {
+    if (!connectionCodeInput.trim()) {
+      alert('接続コードを入力してください');
+      return;
+    }
+
+    if (!isAdmin) {
+      alert('管理者権限が必要です');
+      return;
+    }
+
+    setConnecting(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/connect`,
+        {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ connectionCode: connectionCodeInput.trim() }),
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        alert(result.message);
+        setConnectionCodeInput('');
+        setShowConnectionModal(false);
+        await fetchConnectedOrganizations();
+      } else {
+        alert(result.error || '団体との接続に失敗しました');
+      }
+    } catch (error) {
+      console.error('Failed to connect organization:', error);
+      alert('団体との接続に失敗しました');
+    } finally {
+      setConnecting(false);
+    }
+  };
+
+  // 接続コードをコピー
+  const handleCopyConnectionCode = () => {
+    navigator.clipboard.writeText(connectionCode);
+    setCodeCopied(true);
+    setTimeout(() => setCodeCopied(false), 2000);
+  };
+
   // メッセージ削除モードの切り替え
   const toggleDeleteMode = () => {
     if (isDeleteMode) {
@@ -745,6 +987,23 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
         >
           グループ
         </button>
+        {connectedOrganizations.length > 0 && (
+          <button
+            onClick={() => setActiveTab('crossOrg')}
+            className={`flex-1 py-3 text-sm font-medium transition-colors relative ${
+              activeTab === 'crossOrg'
+                ? 'text-blue-600 border-b-2 border-blue-600'
+                : 'text-gray-500 hover:text-gray-700'
+            }`}
+          >
+            他団体
+            {crossOrgConversations.reduce((sum, c) => sum + (c.unreadCount || 0), 0) > 0 && (
+              <span className="ml-1 px-1.5 py-0.5 bg-red-500 text-white rounded-full text-xs">
+                {crossOrgConversations.reduce((sum, c) => sum + (c.unreadCount || 0), 0)}
+              </span>
+            )}
+          </button>
+        )}
       </div>
 
       {/* 検索とグループ作成ボタン */}
@@ -753,7 +1012,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
           <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-gray-400" />
           <input
             type="text"
-            placeholder={activeTab === 'members' ? 'メンバーを検索' : 'グループを検索'}
+            placeholder={activeTab === 'members' ? 'メンバーを検索' : activeTab === 'groups' ? 'グループを検索' : '他団体メンバーを検索'}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
@@ -822,7 +1081,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
               </button>
             ))
           )
-        ) : (
+        ) : activeTab === 'groups' ? (
           filteredGroups.length === 0 ? (
             <div className="p-4 text-center text-gray-500">
               グループが見つかりません
@@ -866,6 +1125,71 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
               </button>
             ))
           )
+        ) : (
+          // 他団体タブ
+          crossOrgConversations.filter(c => c.name.toLowerCase().includes(searchQuery.toLowerCase())).length === 0 ? (
+            <div className="p-4 text-center text-gray-500">
+              {crossOrgConversations.length === 0 ? (
+                <>
+                  <p className="mb-2">他団体との会話がありません</p>
+                  <p className="text-xs">右上の団体選択ボタンから他団体のメンバーを選択してチャットを始めましょう</p>
+                </>
+              ) : (
+                '該当するメンバーが見つかりません'
+              )}
+            </div>
+          ) : (
+            crossOrgConversations
+              .filter(c => c.name.toLowerCase().includes(searchQuery.toLowerCase()))
+              .map((member) => (
+                <button
+                  key={member.id}
+                  onClick={() => {
+                    setSelectedTarget({ type: 'crossOrgMember', data: member });
+                    setShowMemberList(false);
+                  }}
+                  className={`w-full p-4 flex items-center gap-3 hover:bg-gray-50 transition-colors border-b border-gray-100 ${
+                    selectedTarget?.type === 'crossOrgMember' && selectedTarget.data.id === member.id ? 'bg-blue-50' : ''
+                  }`}
+                >
+                  {member.profileImageUrl ? (
+                    <img
+                      src={member.profileImageUrl}
+                      alt={member.name}
+                      className="w-12 h-12 rounded-full object-cover flex-shrink-0"
+                    />
+                  ) : (
+                    <div className="w-12 h-12 bg-gradient-to-r from-purple-500 to-pink-600 rounded-full flex items-center justify-center flex-shrink-0">
+                      <User className="w-6 h-6 text-white" />
+                    </div>
+                  )}
+                  <div className="flex-1 text-left min-w-0">
+                    <div className="flex items-center justify-between mb-1">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <p className="text-gray-900 truncate">{member.name}</p>
+                        <span className="px-1.5 py-0.5 bg-purple-100 text-purple-700 rounded text-xs flex-shrink-0">
+                          {member.organizationName}
+                        </span>
+                      </div>
+                      {(member.unreadCount ?? 0) > 0 && (
+                        <span className="ml-2 px-2 py-0.5 bg-red-500 text-white rounded-full text-xs flex-shrink-0">
+                          {member.unreadCount}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-gray-500 text-sm truncate">
+                      {member.lastMessageType === 'image' ? '画像' :
+                       member.lastMessageType === 'video' ? '動画' :
+                       member.lastMessageType === 'file' ? 'ファイル' :
+                       member.lastMessage || 'メッセージなし'}
+                    </p>
+                    {member.lastMessageTime && (
+                      <p className="text-gray-400 text-xs mt-1">{formatTime(member.lastMessageTime)}</p>
+                    )}
+                  </div>
+                </button>
+              ))
+          )
         )}
       </div>
     </>
@@ -889,6 +1213,29 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                 {organizationName}
               </p>
             </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {/* 団体選択ボタン */}
+            {connectedOrganizations.length > 0 && (
+              <button
+                onClick={() => setShowOrgSelectModal(true)}
+                className="p-2 rounded-lg hover:bg-gray-100 transition-colors relative"
+                title="接続済み団体"
+              >
+                <Building2 className="w-5 h-5 text-gray-600" />
+                <span className="absolute -top-1 -right-1 w-4 h-4 bg-blue-500 text-white text-xs rounded-full flex items-center justify-center">
+                  {connectedOrganizations.length}
+                </span>
+              </button>
+            )}
+            {/* 団体接続ボタン */}
+            <button
+              onClick={() => setShowConnectionModal(true)}
+              className="p-2 rounded-lg hover:bg-gray-100 transition-colors"
+              title="団体接続"
+            >
+              <Link2 className="w-5 h-5 text-gray-600" />
+            </button>
           </div>
         </div>
       </div>
@@ -916,7 +1263,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                   >
                     <Users className="w-5 h-5 text-gray-600" />
                   </button>
-                  {selectedTarget.type === 'member' ? (
+                  {selectedTarget.type === 'member' || selectedTarget.type === 'crossOrgMember' ? (
                     <>
                       <button
                         onClick={() => {
@@ -933,7 +1280,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                             className="w-8 h-8 sm:w-10 sm:h-10 rounded-full object-cover"
                           />
                         ) : (
-                          <div className="w-8 h-8 sm:w-10 sm:h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center">
+                          <div className={`w-8 h-8 sm:w-10 sm:h-10 bg-gradient-to-r ${selectedTarget.type === 'crossOrgMember' ? 'from-purple-500 to-pink-600' : 'from-blue-500 to-indigo-600'} rounded-full flex items-center justify-center`}>
                             <User className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
                           </div>
                         )}
@@ -946,7 +1293,14 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                         className="min-w-0 text-left hover:opacity-80 transition-opacity"
                         title="プロフィールを表示"
                       >
-                        <h3 className="text-gray-900 truncate text-sm sm:text-base">{selectedTarget.data.name}</h3>
+                        <div className="flex items-center gap-2">
+                          <h3 className="text-gray-900 truncate text-sm sm:text-base">{selectedTarget.data.name}</h3>
+                          {selectedTarget.type === 'crossOrgMember' && selectedTarget.data.organizationName && (
+                            <span className="px-1.5 py-0.5 bg-purple-100 text-purple-700 rounded text-xs flex-shrink-0">
+                              {selectedTarget.data.organizationName}
+                            </span>
+                          )}
+                        </div>
                         <div className="flex items-center gap-1 sm:gap-2 mt-0.5 sm:mt-1">
                           <Activity className="w-3 h-3 text-gray-500 flex-shrink-0" />
                           <span
@@ -959,7 +1313,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                         </div>
                       </button>
                     </>
-                  ) : (
+                  ) : selectedTarget.type === 'group' ? (
                     <>
                       <button
                         onClick={() => {
@@ -1167,7 +1521,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                             {/* 自分が送信したメッセージの既読表示 */}
                             {message.senderId === currentUserId && (
                               <>
-                                {selectedTarget.type === 'member' ? (
+                                {selectedTarget.type === 'member' || selectedTarget.type === 'crossOrgMember' ? (
                                   // 個人チャット: 既読かどうか
                                   message.isRead && (
                                     <span className="text-blue-500 text-xs">既読</span>
@@ -1513,6 +1867,8 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                   参加メンバー <span className="text-red-500">*</span>
                 </label>
                 <div className="border border-gray-300 rounded-lg p-3 max-h-48 overflow-y-auto">
+                  {/* 自分の団体のメンバー */}
+                  <p className="text-xs text-gray-500 mb-2 font-medium">{organizationName}</p>
                   {organizationMembers
                     .filter(m => m.id !== currentUserId)
                     .map((member) => (
@@ -1538,6 +1894,55 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                         <span className="text-gray-700 text-sm">{member.name}</span>
                       </label>
                     ))}
+
+                  {/* 接続済み団体のメンバー */}
+                  {connectedOrganizations.length > 0 && (
+                    <div className="mt-4 pt-4 border-t border-gray-200">
+                      <p className="text-xs text-gray-500 mb-2 font-medium flex items-center gap-1">
+                        <Building2 className="w-3 h-3" />
+                        接続済み団体からメンバーを追加
+                      </p>
+                      {connectedOrganizations.map((org) => (
+                        <div key={org.id} className="mb-3">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              // この団体のメンバーを取得
+                              await fetchConnectedOrgMembers(org.id);
+                            }}
+                            className="text-xs text-purple-600 hover:text-purple-800 flex items-center gap-1 mb-1"
+                          >
+                            <span className="px-1.5 py-0.5 bg-purple-100 rounded">{org.name}</span>
+                            <span className="text-gray-400">のメンバーを表示</span>
+                          </button>
+                          {connectedOrgMembers.filter(m => m.organizationId === org.id).map((member) => (
+                            <label
+                              key={member.id}
+                              className="flex items-center gap-3 p-2 hover:bg-purple-50 rounded-lg cursor-pointer ml-2"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={selectedGroupMembers.includes(member.id)}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setSelectedGroupMembers([...selectedGroupMembers, member.id]);
+                                  } else {
+                                    setSelectedGroupMembers(selectedGroupMembers.filter(id => id !== member.id));
+                                  }
+                                }}
+                                className="w-4 h-4 text-purple-600 rounded focus:ring-purple-500"
+                              />
+                              <div className="w-8 h-8 bg-gradient-to-r from-purple-500 to-pink-600 rounded-full flex items-center justify-center flex-shrink-0">
+                                <span className="text-white text-sm">{member.name[0]}</span>
+                              </div>
+                              <span className="text-gray-700 text-sm">{member.name}</span>
+                              <span className="text-xs text-purple-500 px-1 py-0.5 bg-purple-50 rounded">{org.name}</span>
+                            </label>
+                          ))}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 {selectedGroupMembers.length > 0 && (
                   <p className="text-sm text-gray-500 mt-1">
@@ -1846,6 +2251,279 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                 setSelectedUserForProfile(null);
               }}
             />
+          </div>
+        </div>
+      )}
+
+      {/* 団体接続モーダル */}
+      {showConnectionModal && (
+        <div className="fixed inset-0 flex items-center justify-center p-4 z-50">
+          <div
+            className="absolute inset-0 bg-black bg-opacity-50"
+            onClick={() => {
+              setShowConnectionModal(false);
+              setConnectionCode('');
+              setConnectionCodeInput('');
+            }}
+          />
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full relative z-10 p-4 sm:p-6 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center gap-3 mb-6">
+              <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
+                <Link2 className="w-5 h-5 text-white" />
+              </div>
+              <div>
+                <h3 className="text-gray-900 font-bold">団体間接続</h3>
+                <p className="text-gray-500 text-sm">他の団体とチャットできるようになります</p>
+              </div>
+            </div>
+
+            {isAdmin ? (
+              <div className="space-y-6">
+                {/* 接続コード生成 */}
+                <div className="border-2 border-gray-200 rounded-xl p-4">
+                  <h4 className="text-gray-900 font-medium mb-2">接続コードを生成</h4>
+                  <p className="text-gray-500 text-sm mb-4">他の団体に共有して、接続してもらいましょう</p>
+
+                  {connectionCode ? (
+                    <div className="space-y-3">
+                      <div className="flex items-center gap-2 p-3 bg-gray-100 rounded-lg">
+                        <code className="flex-1 font-mono text-lg text-gray-900">{connectionCode}</code>
+                        <button
+                          onClick={handleCopyConnectionCode}
+                          className="p-2 hover:bg-gray-200 rounded-lg transition-colors"
+                        >
+                          {codeCopied ? (
+                            <CheckCircle2 className="w-5 h-5 text-green-500" />
+                          ) : (
+                            <Copy className="w-5 h-5 text-gray-600" />
+                          )}
+                        </button>
+                      </div>
+                      <p className="text-xs text-gray-500">このコードは24時間有効です</p>
+                    </div>
+                  ) : (
+                    <button
+                      onClick={handleGenerateConnectionCode}
+                      disabled={generatingCode}
+                      className="w-full py-2 px-4 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+                    >
+                      {generatingCode ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          生成中...
+                        </>
+                      ) : (
+                        '接続コードを生成'
+                      )}
+                    </button>
+                  )}
+                </div>
+
+                {/* 接続コード入力 */}
+                <div className="border-2 border-gray-200 rounded-xl p-4">
+                  <h4 className="text-gray-900 font-medium mb-2">接続コードを入力</h4>
+                  <p className="text-gray-500 text-sm mb-4">他の団体から受け取った接続コードを入力</p>
+
+                  <div className="space-y-3">
+                    <input
+                      type="text"
+                      value={connectionCodeInput}
+                      onChange={(e) => setConnectionCodeInput(e.target.value.toUpperCase())}
+                      placeholder="接続コードを入力"
+                      className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono text-center text-lg uppercase"
+                      maxLength={10}
+                    />
+                    <button
+                      onClick={handleConnectOrganization}
+                      disabled={connecting || !connectionCodeInput.trim()}
+                      className="w-full py-2 px-4 bg-gradient-to-r from-purple-500 to-pink-600 text-white rounded-lg hover:from-purple-600 hover:to-pink-700 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+                    >
+                      {connecting ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          接続中...
+                        </>
+                      ) : (
+                        '接続する'
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {/* 接続済み団体リスト */}
+                {connectedOrganizations.length > 0 && (
+                  <div>
+                    <h4 className="text-gray-900 font-medium mb-3">接続済みの団体</h4>
+                    <div className="space-y-2">
+                      {connectedOrganizations.map((org) => (
+                        <div key={org.id} className="flex items-center gap-3 p-3 bg-gray-50 rounded-lg">
+                          <Building2 className="w-5 h-5 text-purple-500" />
+                          <span className="text-gray-900">{org.name}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="text-center py-8">
+                <Lock className="w-12 h-12 text-gray-300 mx-auto mb-4" />
+                <p className="text-gray-600">団体接続機能は管理者のみ利用できます</p>
+              </div>
+            )}
+
+            <button
+              onClick={() => {
+                setShowConnectionModal(false);
+                setConnectionCode('');
+                setConnectionCodeInput('');
+              }}
+              className="w-full mt-6 py-2 px-4 border-2 border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
+            >
+              閉じる
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 団体選択モーダル */}
+      {showOrgSelectModal && (
+        <div className="fixed inset-0 flex items-center justify-center p-4 z-50">
+          <div
+            className="absolute inset-0 bg-black bg-opacity-50"
+            onClick={() => {
+              setShowOrgSelectModal(false);
+              setSelectedConnectedOrg(null);
+              setConnectedOrgMembers([]);
+            }}
+          />
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full relative z-10 max-h-[80vh] overflow-hidden flex flex-col">
+            <div className="p-4 sm:p-6 border-b border-gray-200 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 bg-gradient-to-r from-purple-500 to-pink-600 rounded-xl flex items-center justify-center">
+                  <Building2 className="w-5 h-5 text-white" />
+                </div>
+                <div>
+                  <h3 className="text-gray-900 font-bold">
+                    {selectedConnectedOrg ? selectedConnectedOrg.name : '接続済み団体'}
+                  </h3>
+                  <p className="text-gray-500 text-sm">
+                    {selectedConnectedOrg ? 'メンバーを選択してチャット' : '団体を選択'}
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => {
+                  if (selectedConnectedOrg) {
+                    setSelectedConnectedOrg(null);
+                    setConnectedOrgMembers([]);
+                  } else {
+                    setShowOrgSelectModal(false);
+                  }
+                }}
+                className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+              >
+                {selectedConnectedOrg ? <ArrowLeft className="w-5 h-5 text-gray-600" /> : <X className="w-5 h-5 text-gray-600" />}
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+              {selectedConnectedOrg ? (
+                // メンバー一覧
+                loadingConnectedOrgMembers ? (
+                  <div className="flex items-center justify-center py-8">
+                    <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
+                  </div>
+                ) : connectedOrgMembers.length === 0 ? (
+                  <div className="text-center py-8 text-gray-500">
+                    メンバーが見つかりません
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {connectedOrgMembers.map((member) => (
+                      <button
+                        key={member.id}
+                        onClick={() => {
+                          setShowOrgSelectModal(false);
+                          setSelectedConnectedOrg(null);
+                          setConnectedOrgMembers([]);
+                          setSelectedTarget({
+                            type: 'crossOrgMember',
+                            data: {
+                              id: member.id,
+                              name: member.name,
+                              busynessLevel: member.busynessLevel || 3,
+                              profileImageUrl: member.profileImageUrl,
+                              organizationId: member.organizationId,
+                              organizationName: member.organizationName,
+                              isCrossOrg: true,
+                            },
+                          });
+                          setShowMemberList(false);
+                          setActiveTab('crossOrg');
+                        }}
+                        className="w-full flex items-center gap-3 p-3 bg-gray-50 rounded-xl hover:bg-gray-100 transition-colors text-left"
+                      >
+                        {member.profileImageUrl ? (
+                          <img
+                            src={member.profileImageUrl}
+                            alt={member.name}
+                            className="w-10 h-10 rounded-full object-cover flex-shrink-0"
+                          />
+                        ) : (
+                          <div className="w-10 h-10 bg-gradient-to-r from-purple-500 to-pink-600 rounded-full flex items-center justify-center flex-shrink-0">
+                            <User className="w-5 h-5 text-white" />
+                          </div>
+                        )}
+                        <div className="flex-1 min-w-0">
+                          <p className="text-gray-900 font-medium truncate">{member.name}</p>
+                          <div className="flex items-center gap-1 mt-0.5">
+                            <Activity className="w-3 h-3 text-gray-500" />
+                            <span
+                              className={`px-1.5 py-0.5 bg-gradient-to-r ${getBusynessColor(
+                                member.busynessLevel || 3
+                              )} text-white rounded text-xs`}
+                            >
+                              {getBusynessLabel(member.busynessLevel || 3)}
+                            </span>
+                          </div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )
+              ) : (
+                // 団体一覧
+                connectedOrganizations.length === 0 ? (
+                  <div className="text-center py-8 text-gray-500">
+                    <Building2 className="w-12 h-12 text-gray-300 mx-auto mb-4" />
+                    <p className="mb-2">接続済みの団体がありません</p>
+                    <p className="text-xs">団体接続ボタンから他の団体と接続しましょう</p>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {connectedOrganizations.map((org) => (
+                      <button
+                        key={org.id}
+                        onClick={() => {
+                          setSelectedConnectedOrg(org);
+                          fetchConnectedOrgMembers(org.id);
+                        }}
+                        className="w-full flex items-center gap-3 p-4 bg-gray-50 rounded-xl hover:bg-gray-100 transition-colors text-left"
+                      >
+                        <div className="w-12 h-12 bg-gradient-to-r from-purple-500 to-pink-600 rounded-full flex items-center justify-center flex-shrink-0">
+                          <Building2 className="w-6 h-6 text-white" />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-gray-900 font-medium truncate">{org.name}</p>
+                          <p className="text-gray-500 text-sm">クリックしてメンバーを表示</p>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )
+              )}
+            </div>
           </div>
         </div>
       )}
