@@ -6192,6 +6192,13 @@ app.get("/make-server-04680042/chats/:organizationId/groups/:groupId/members", a
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
 
+    // グループ情報を取得（作成者ID）
+    const { data: group } = await supabase
+      .from('chat_groups')
+      .select('created_by')
+      .eq('id', groupId)
+      .single();
+
     // グループメンバーを取得
     const { data: members, error: membersError } = await supabase
       .from('chat_group_members')
@@ -6217,11 +6224,182 @@ app.get("/make-server-04680042/chats/:organizationId/groups/:groupId/members", a
     return c.json({
       success: true,
       members: memberDetails,
+      createdBy: group?.created_by || null,
     });
 
   } catch (error) {
     console.error('Get group members error:', error);
     return c.json({ error: `メンバー一覧取得中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// グループにメンバーを追加
+app.post("/make-server-04680042/chats/:organizationId/groups/:groupId/members", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const groupId = c.req.param('groupId');
+    const { memberIds } = await c.req.json();
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    if (!memberIds || !Array.isArray(memberIds) || memberIds.length === 0) {
+      return c.json({ error: '追加するメンバーを選択してください' }, 400);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // ユーザーがグループのメンバーか確認
+    const { data: membership } = await supabase
+      .from('chat_group_members')
+      .select('id')
+      .eq('group_id', groupId)
+      .eq('user_id', user.id)
+      .maybeSingle();
+
+    if (!membership) {
+      return c.json({ error: 'このグループにアクセスする権限がありません' }, 403);
+    }
+
+    // 既存のメンバーを取得
+    const { data: existingMembers } = await supabase
+      .from('chat_group_members')
+      .select('user_id')
+      .eq('group_id', groupId);
+
+    const existingMemberIds = existingMembers?.map(m => m.user_id) || [];
+
+    // 新しいメンバーのみをフィルタ
+    const newMemberIds = memberIds.filter((id: string) => !existingMemberIds.includes(id));
+
+    if (newMemberIds.length === 0) {
+      return c.json({ error: '選択されたメンバーは既にグループに参加しています' }, 400);
+    }
+
+    // メンバーを追加
+    const membersToInsert = newMemberIds.map((memberId: string) => ({
+      group_id: groupId,
+      user_id: memberId,
+    }));
+
+    const { error: insertError } = await supabase
+      .from('chat_group_members')
+      .insert(membersToInsert);
+
+    if (insertError) {
+      console.error('Insert members error:', insertError);
+      return c.json({ error: 'メンバーの追加に失敗しました' }, 500);
+    }
+
+    // メンバー数を更新
+    const { count: memberCount } = await supabase
+      .from('chat_group_members')
+      .select('id', { count: 'exact', head: true })
+      .eq('group_id', groupId);
+
+    await supabase
+      .from('chat_groups')
+      .update({ member_count: memberCount })
+      .eq('id', groupId);
+
+    return c.json({
+      success: true,
+      message: `${newMemberIds.length}人のメンバーを追加しました`,
+      addedCount: newMemberIds.length,
+    });
+
+  } catch (error) {
+    console.error('Add group members error:', error);
+    return c.json({ error: `メンバー追加中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// グループからメンバーを削除
+app.delete("/make-server-04680042/chats/:organizationId/groups/:groupId/members/:memberId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const groupId = c.req.param('groupId');
+    const memberId = c.req.param('memberId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // ユーザーがグループのメンバーか確認
+    const { data: membership } = await supabase
+      .from('chat_group_members')
+      .select('id')
+      .eq('group_id', groupId)
+      .eq('user_id', user.id)
+      .maybeSingle();
+
+    if (!membership) {
+      return c.json({ error: 'このグループにアクセスする権限がありません' }, 403);
+    }
+
+    // グループの作成者を取得
+    const { data: group } = await supabase
+      .from('chat_groups')
+      .select('created_by')
+      .eq('id', groupId)
+      .single();
+
+    // 作成者は削除できない
+    if (group?.created_by === memberId) {
+      return c.json({ error: 'グループの作成者は削除できません' }, 400);
+    }
+
+    // メンバーを削除
+    const { error: deleteError } = await supabase
+      .from('chat_group_members')
+      .delete()
+      .eq('group_id', groupId)
+      .eq('user_id', memberId);
+
+    if (deleteError) {
+      console.error('Delete member error:', deleteError);
+      return c.json({ error: 'メンバーの削除に失敗しました' }, 500);
+    }
+
+    // メンバー数を更新
+    const { count: memberCount } = await supabase
+      .from('chat_group_members')
+      .select('id', { count: 'exact', head: true })
+      .eq('group_id', groupId);
+
+    await supabase
+      .from('chat_groups')
+      .update({ member_count: memberCount })
+      .eq('id', groupId);
+
+    return c.json({
+      success: true,
+      message: 'メンバーを削除しました',
+    });
+
+  } catch (error) {
+    console.error('Remove group member error:', error);
+    return c.json({ error: `メンバー削除中にエラーが発生しました: ${error.message}` }, 500);
   }
 });
 
