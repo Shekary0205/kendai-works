@@ -141,28 +141,32 @@ export function UserProfile({ userId, userName, onBack }: UserProfileProps) {
       {/* プロフィール情報 */}
       <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
         {/* アイコンと基本情報 */}
-        <div className="flex flex-col sm:flex-row items-center sm:items-start gap-6 mb-8">
-          <div className="w-24 h-24 rounded-full bg-gradient-to-r from-blue-500 to-indigo-600 flex items-center justify-center overflow-hidden flex-shrink-0">
+        <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4 mb-6">
+          <div className="w-16 h-16 rounded-full bg-gradient-to-r from-blue-500 to-indigo-600 flex items-center justify-center overflow-hidden flex-shrink-0">
             {profile.profileImageUrl ? (
               <img src={profile.profileImageUrl} alt={profile.name} className="w-full h-full object-cover" />
             ) : (
-              <User className="w-12 h-12 text-white" />
+              <User className="w-8 h-8 text-white" />
             )}
           </div>
           <div className="text-center sm:text-left">
-            <h3 className="text-2xl font-bold text-gray-900">{profile.name}</h3>
-            <div className="flex items-center justify-center sm:justify-start gap-2 mt-2 text-gray-600">
+            <h3 className="text-xl font-bold text-gray-900">{profile.name}</h3>
+            <div className="flex items-center justify-center sm:justify-start gap-2 mt-1 text-gray-600">
               <Mail className="w-4 h-4" />
               <span className="text-sm">{profile.email}</span>
             </div>
-            {/* 忙しさメーター */}
-            <div className="mt-3">
-              <span className={`inline-flex items-center gap-2 px-4 py-2 bg-gradient-to-r ${getBusynessColor(profile.busynessLevel)} text-white rounded-lg shadow-md text-sm`}>
-                <Activity className="w-4 h-4" />
-                {getBusynessLabel(profile.busynessLevel)}
-              </span>
-            </div>
           </div>
+        </div>
+
+        {/* 忙しさメーター */}
+        <div className="border-t border-gray-200 pt-6 mb-6">
+          <div className="flex items-center gap-2 mb-3">
+            <Activity className="w-5 h-5 text-blue-500" />
+            <h4 className="font-medium text-gray-900">忙しさ</h4>
+          </div>
+          <span className={`inline-flex items-center gap-2 px-4 py-2 bg-gradient-to-r ${getBusynessColor(profile.busynessLevel)} text-white rounded-lg shadow-md text-sm`}>
+            {getBusynessLabel(profile.busynessLevel)}
+          </span>
         </div>
 
         {/* 詳細情報 */}
@@ -217,12 +221,12 @@ export function UserProfile({ userId, userName, onBack }: UserProfileProps) {
           )}
 
           {/* 所属団体 */}
-          {allOrganizations.length > 0 && (
-            <div className="border-t border-gray-200 pt-6">
-              <div className="flex items-center gap-2 mb-4">
-                <Building2 className="w-5 h-5 text-blue-500" />
-                <h4 className="font-medium text-gray-900">所属団体</h4>
-              </div>
+          <div className="border-t border-gray-200 pt-6">
+            <div className="flex items-center gap-2 mb-4">
+              <Building2 className="w-5 h-5 text-blue-500" />
+              <h4 className="font-medium text-gray-900">所属団体</h4>
+            </div>
+            {allOrganizations.length > 0 ? (
               <div className="space-y-2">
                 {allOrganizations.map((org, index) => (
                   <div key={index} className="flex items-center gap-3 px-4 py-3 bg-gray-50 rounded-lg">
@@ -231,17 +235,12 @@ export function UserProfile({ userId, userName, onBack }: UserProfileProps) {
                   </div>
                 ))}
               </div>
-            </div>
-          )}
-
-          {/* 情報がない場合のメッセージ */}
-          {!profile.faculty && !profile.department && !profile.course && !profile.grade && !profile.goals && allOrganizations.length === 0 && (
-            <div className="border-t border-gray-200 pt-6">
-              <p className="text-gray-500 text-center py-4">
-                詳細なプロフィール情報はまだ設定されていません
+            ) : (
+              <p className="text-gray-500 text-sm px-4 py-3 bg-gray-50 rounded-lg">
+                所属団体は設定されていません
               </p>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </div>
     </div>
