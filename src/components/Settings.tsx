@@ -451,30 +451,24 @@ export function Settings({
     }
   };
 
-  const handleAddExternalOrg = () => {
+  const handleAddExternalOrg = async () => {
     const trimmed = newExternalOrg.trim();
     if (!trimmed) return;
     if (externalOrganizations.includes(trimmed)) {
       alert('この団体は既に追加されています');
       return;
     }
-    setExternalOrganizations([...externalOrganizations, trimmed]);
+
+    const newOrgs = [...externalOrganizations, trimmed];
+    setExternalOrganizations(newOrgs);
     setNewExternalOrg('');
-  };
 
-  const handleRemoveExternalOrg = (org: string) => {
-    setExternalOrganizations(externalOrganizations.filter(o => o !== org));
-  };
-
-  const handleSaveExternalOrganizations = async () => {
+    // 即座に保存
     try {
       const { data: { session } } = await supabase.auth.getSession();
-      if (!session) {
-        alert('ログインセッションが切れています。再度ログインしてください。');
-        return;
-      }
+      if (!session) return;
 
-      const response = await fetch(
+      await fetch(
         `https://${projectId}.supabase.co/functions/v1/make-server-04680042/users/external-organizations`,
         {
           method: 'PUT',
@@ -482,21 +476,39 @@ export function Settings({
             'Authorization': `Bearer ${session.access_token}`,
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({ externalOrganizations }),
+          body: JSON.stringify({ externalOrganizations: newOrgs }),
         }
       );
-
-      const result = await response.json();
-      if (response.ok && result.success) {
-        alert('所属団体を保存しました');
-      } else {
-        alert(result.error || '所属団体の保存に失敗しました');
-      }
     } catch (error) {
       console.error('Save external organizations error:', error);
-      alert('所属団体の保存に失敗しました');
     }
   };
+
+  const handleRemoveExternalOrg = async (org: string) => {
+    const newOrgs = externalOrganizations.filter(o => o !== org);
+    setExternalOrganizations(newOrgs);
+
+    // 即座に保存
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/users/external-organizations`,
+        {
+          method: 'PUT',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ externalOrganizations: newOrgs }),
+        }
+      );
+    } catch (error) {
+      console.error('Save external organizations error:', error);
+    }
+  };
+
 
   const handleSaveGoals = async () => {
     setIsSavingGoals(true);
@@ -805,12 +817,6 @@ export function Settings({
             </div>
           </div>
 
-          <button
-            onClick={handleSaveExternalOrganizations}
-            className="w-full sm:w-auto px-6 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg"
-          >
-            所属団体を保存
-          </button>
         </div>
       </div>
 
