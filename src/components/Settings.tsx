@@ -533,8 +533,13 @@ export function Settings({
               <select
                 value={faculty}
                 onChange={(e) => {
-                  setFaculty(e.target.value);
+                  const newFaculty = e.target.value;
+                  setFaculty(newFaculty);
                   setDepartment(''); // 学部変更時は学科をリセット
+                  // 薬学部以外で5年・6年が選択されていた場合はリセット
+                  if (newFaculty !== '薬学部' && (grade === '5' || grade === '6')) {
+                    setGrade('');
+                  }
                 }}
                 className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
               >
@@ -583,8 +588,12 @@ export function Settings({
                 <option value="2">2年</option>
                 <option value="3">3年</option>
                 <option value="4">4年</option>
-                <option value="5">5年</option>
-                <option value="6">6年</option>
+                {faculty === '薬学部' && (
+                  <>
+                    <option value="5">5年</option>
+                    <option value="6">6年</option>
+                  </>
+                )}
               </select>
             </div>
           </div>
