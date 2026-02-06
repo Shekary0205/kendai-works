@@ -1409,10 +1409,11 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
             <button
               onClick={() => {
                 if (selectedTarget) {
-                  // チャット画面から相手選択画面に戻る
+                  // チャット画面からメンバーリストに戻る
                   clearSelectedTarget();
+                  setShowMemberList(true);
                 } else {
-                  // 相手選択画面からダッシュボードに戻る
+                  // メンバーリストからダッシュボードに戻る
                   onBack();
                 }
               }}
