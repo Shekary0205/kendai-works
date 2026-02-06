@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Plus, X, ChevronDown, ChevronRight, Edit2, Trash2, CheckCircle, Clock, AlertCircle, Folder, Calendar, User, List, MapPin, Loader2, Users, ArrowLeft, Send, MessageCircle, Pencil, History, FileText, StickyNote } from 'lucide-react';
+import { Plus, X, ChevronDown, ChevronRight, Edit2, Trash2, CheckCircle, Clock, AlertCircle, Folder, Calendar, User, List, MapPin, Loader2, Users, ArrowLeft, Send, MessageCircle, Pencil, History, FileText, NotebookText } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -903,7 +903,7 @@ export function ProjectManagement({
                       className="p-2 text-gray-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors"
                       title="ノート"
                     >
-                      <StickyNote className="w-4 h-4" />
+                      <NotebookText className="w-4 h-4" />
                     </button>
                     <button
                       onClick={(e) => {
@@ -2208,7 +2208,7 @@ function TaskDetailView({
           <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[80vh] overflow-hidden relative z-10">
             <div className="flex items-center justify-between p-4 border-b border-gray-200">
               <h3 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
-                <StickyNote className="w-5 h-5 text-amber-500" />
+                <NotebookText className="w-5 h-5 text-amber-500" />
                 {selectedProject.title} のノート
               </h3>
               <button
@@ -2225,7 +2225,7 @@ function TaskDetailView({
                 </div>
               ) : notes.length === 0 ? (
                 <div className="text-center py-8 text-gray-500">
-                  <StickyNote className="w-12 h-12 mx-auto mb-2 text-gray-300" />
+                  <NotebookText className="w-12 h-12 mx-auto mb-2 text-gray-300" />
                   <p>ノートがありません</p>
                 </div>
               ) : (
@@ -2557,7 +2557,7 @@ function NoteDetailModal({
         {/* ヘッダー */}
         <div className="flex items-center justify-between p-4 border-b border-gray-200 flex-shrink-0">
           <h3 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
-            <StickyNote className="w-5 h-5 text-amber-500" />
+            <NotebookText className="w-5 h-5 text-amber-500" />
             ノート詳細
           </h3>
           <div className="flex items-center gap-2">
