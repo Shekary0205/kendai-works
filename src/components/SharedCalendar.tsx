@@ -193,12 +193,19 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
 
-      const year = currentDate.getFullYear();
-      const month = currentDate.getMonth() + 1;
+      // 自分のTodoリストの期限を取得
+      const myTodosResponse = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/todos/${organizationId}?filter=my`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
 
-      // Todoリストの期限を取得
-      const todosResponse = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/todos/${organizationId}?filter=all`,
+      // 割り当て済みTodoリストの期限を取得
+      const assignedTodosResponse = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/todos/${organizationId}?filter=assigned`,
         {
           headers: {
             'Authorization': `Bearer ${session.access_token}`,
@@ -217,13 +224,34 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       );
 
       const deadlines: TaskDeadline[] = [];
+      const addedTodoIds = new Set<string>();
 
-      // Todoリストの期限を追加
-      const todosResult = await todosResponse.json();
-      if (todosResponse.ok && todosResult.success) {
-        const todos = todosResult.todos || [];
+      // 自分のTodoリストの期限を追加
+      const myTodosResult = await myTodosResponse.json();
+      if (myTodosResponse.ok && myTodosResult.success) {
+        const todos = myTodosResult.todos || [];
         todos.forEach((todo: { id: string; title: string; due_date: string | null; completed: boolean }) => {
-          if (todo.due_date) {
+          if (todo.due_date && !addedTodoIds.has(todo.id)) {
+            addedTodoIds.add(todo.id);
+            const dueDate = todo.due_date.split('T')[0];
+            deadlines.push({
+              id: todo.id,
+              title: todo.title,
+              due_date: dueDate,
+              type: 'todo',
+              completed: todo.completed,
+            });
+          }
+        });
+      }
+
+      // 割り当て済みTodoリストの期限を追加（重複を避ける）
+      const assignedTodosResult = await assignedTodosResponse.json();
+      if (assignedTodosResponse.ok && assignedTodosResult.success) {
+        const todos = assignedTodosResult.todos || [];
+        todos.forEach((todo: { id: string; title: string; due_date: string | null; completed: boolean }) => {
+          if (todo.due_date && !addedTodoIds.has(todo.id)) {
+            addedTodoIds.add(todo.id);
             const dueDate = todo.due_date.split('T')[0];
             deadlines.push({
               id: todo.id,
