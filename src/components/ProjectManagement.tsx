@@ -409,20 +409,27 @@ export function ProjectManagement({
     try {
       setLoadingProjectNotes(true);
       const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
+      if (!session) {
+        console.error('No session found');
+        return;
+      }
 
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${targetProjectId}/comments`,
-        {
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-          },
-        }
-      );
+      const url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${targetProjectId}/comments`;
+      console.log('Fetching notes from:', url);
+
+      const response = await fetch(url, {
+        headers: {
+          'Authorization': `Bearer ${session.access_token}`,
+        },
+      });
 
       const result = await response.json();
+      console.log('Notes fetch result:', result);
+
       if (response.ok && result.success) {
         setProjectNotes(result.comments || []);
+      } else {
+        console.error('Notes fetch error:', result.error);
       }
     } catch (error) {
       console.error('Failed to fetch project notes:', error);
@@ -440,23 +447,26 @@ export function ProjectManagement({
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
 
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${notesProject.id}/comments`,
-        {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ content: newProjectNote }),
-        }
-      );
+      const url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${notesProject.id}/comments`;
+      console.log('Sending note to:', url);
+
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${session.access_token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ content: newProjectNote }),
+      });
 
       const result = await response.json();
+      console.log('Send note result:', result);
+
       if (response.ok && result.success) {
         setProjectNotes([...projectNotes, result.comment]);
         setNewProjectNote('');
       } else {
+        console.error('Send note error:', result.error);
         alert(result.error || 'ノートの送信に失敗しました');
       }
     } catch (error) {
@@ -1053,20 +1063,12 @@ export function ProjectManagement({
             ) : (
               <div className="max-w-3xl mx-auto space-y-4">
                 {projectNotes.map((note) => {
-                  const contentLength = note.content.length;
-                  const hasNewline = note.content.includes('\n');
-                  const maxWidthClass = hasNewline || contentLength > 50
-                    ? 'max-w-[80%]'
-                    : contentLength > 20
-                      ? 'max-w-[60%]'
-                      : 'max-w-fit';
-
                   return (
                     <div
                       key={note.id}
                       className={`flex ${note.isOwn ? 'justify-end' : 'justify-start'}`}
                     >
-                      <div className={`${maxWidthClass} ${note.isOwn ? 'order-2' : 'order-1'}`}>
+                      <div className={`max-w-[80%] ${note.isOwn ? 'order-2' : 'order-1'}`}>
                         <div className={`flex items-center gap-2 mb-1 text-xs text-gray-500 ${note.isOwn ? 'justify-end' : 'justify-start'}`}>
                           <span className="font-medium">{note.userName}</span>
                           <span>
@@ -1110,7 +1112,7 @@ export function ProjectManagement({
                         ) : (
                           <div className="group relative">
                             <div
-                              className={`rounded-2xl px-4 py-2 inline-block ${
+                              className={`rounded-2xl px-4 py-2 ${
                                 note.isOwn
                                   ? 'bg-amber-500 text-white rounded-tr-sm'
                                   : 'bg-white text-gray-900 rounded-tl-sm shadow-sm'
