@@ -228,6 +228,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
 
       // 自分のTodoリストの期限を追加
       const myTodosResult = await myTodosResponse.json();
+      console.log('myTodosResult:', myTodosResult);
       if (myTodosResponse.ok && myTodosResult.success) {
         const todos = myTodosResult.todos || [];
         todos.forEach((todo: { id: string; title: string; due_date: string | null; completed: boolean }) => {
@@ -247,6 +248,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
 
       // 割り当て済みTodoリストの期限を追加（重複を避ける）
       const assignedTodosResult = await assignedTodosResponse.json();
+      console.log('assignedTodosResult:', assignedTodosResult);
       if (assignedTodosResponse.ok && assignedTodosResult.success) {
         const todos = assignedTodosResult.todos || [];
         todos.forEach((todo: { id: string; title: string; due_date: string | null; completed: boolean }) => {
@@ -266,6 +268,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
 
       // プロジェクトタスクの期限を追加
       const projectsResult = await projectsResponse.json();
+      console.log('projectsResult:', projectsResult);
       if (projectsResponse.ok && projectsResult.success) {
         const projects = projectsResult.projects || [];
         projects.forEach((project: { id: string; title: string; tasks: Array<{ id: string; title: string; due_date: string | null; completed: boolean }> }) => {
