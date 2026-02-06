@@ -958,30 +958,39 @@ export function ProjectManagement({
         }}
       />
 
-      {/* 案件コメントモーダル */}
+      {/* 案件コメントモーダル - 下からスライドアップ */}
       {showProjectCommentsModal && commentsProject && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black bg-opacity-50" onClick={closeProjectCommentsModal} />
-          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[80vh] overflow-hidden relative z-10 flex flex-col">
-            {/* ヘッダー */}
-            <div className="flex items-center justify-between p-4 border-b border-gray-200 flex-shrink-0">
-              <div>
-                <h3 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
-                  <MessageCircle className="w-5 h-5" />
-                  コメント
-                </h3>
-                <p className="text-sm text-gray-500 mt-1">{commentsProject.title}</p>
+        <div className="fixed inset-x-0 bottom-0 z-50 flex justify-center pointer-events-none">
+          <div
+            className="bg-white rounded-t-2xl shadow-2xl max-w-2xl w-full max-h-[70vh] overflow-hidden flex flex-col pointer-events-auto animate-slide-up"
+            style={{
+              animation: 'slideUp 0.3s ease-out',
+            }}
+          >
+            {/* ヘッダー - ドラッグハンドル風 */}
+            <div className="flex flex-col border-b border-gray-200 flex-shrink-0">
+              <div className="flex justify-center pt-2 pb-1">
+                <div className="w-10 h-1 bg-gray-300 rounded-full" />
               </div>
-              <button
-                onClick={closeProjectCommentsModal}
-                className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
-              >
-                <X className="w-5 h-5 text-gray-600" />
-              </button>
+              <div className="flex items-center justify-between px-4 pb-3">
+                <div>
+                  <h3 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
+                    <MessageCircle className="w-5 h-5 text-indigo-600" />
+                    コメント
+                  </h3>
+                  <p className="text-sm text-gray-500 mt-0.5">{commentsProject.title}</p>
+                </div>
+                <button
+                  onClick={closeProjectCommentsModal}
+                  className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+                >
+                  <X className="w-5 h-5 text-gray-600" />
+                </button>
+              </div>
             </div>
 
             {/* コメント一覧 */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-gray-50">
               {loadingProjectComments ? (
                 <div className="flex items-center justify-center py-8">
                   <Loader2 className="w-6 h-6 animate-spin text-indigo-600" />
@@ -1024,7 +1033,7 @@ export function ProjectManagement({
                           className={`rounded-2xl px-4 py-2 inline-block ${
                             comment.isOwn
                               ? 'bg-blue-500 text-white rounded-tr-sm'
-                              : 'bg-gray-100 text-gray-900 rounded-tl-sm'
+                              : 'bg-white text-gray-900 rounded-tl-sm shadow-sm'
                           }`}
                         >
                           <p className="whitespace-pre-wrap text-sm break-words">{comment.content}</p>
@@ -1037,7 +1046,7 @@ export function ProjectManagement({
             </div>
 
             {/* コメント入力 */}
-            <div className="border-t border-gray-200 p-4 flex-shrink-0">
+            <div className="border-t border-gray-200 p-4 flex-shrink-0 bg-white">
               <div className="flex gap-3">
                 <textarea
                   value={newProjectComment}
