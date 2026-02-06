@@ -117,6 +117,37 @@ export default function App() {
       return isRecoveryFromHash || isRecoveryFromQuery;
     };
 
+    // PKCEフローのcodeパラメータを処理
+    const handlePKCECode = async () => {
+      const params = new URLSearchParams(window.location.search);
+      const code = params.get('code');
+
+      if (!code) return null;
+
+      try {
+        // コードをセッションに交換
+        const { data, error } = await supabase.auth.exchangeCodeForSession(code);
+
+        if (error) {
+          console.error('Code exchange error:', error);
+          // コードが無効または期限切れの場合
+          if (error.message.includes('expired') || error.message.includes('invalid')) {
+            alert('リセットリンクの有効期限が切れています。再度パスワードリセットを行ってください。');
+          }
+          window.history.replaceState(null, '', window.location.pathname);
+          return null;
+        }
+
+        // URLをクリーンアップ
+        window.history.replaceState(null, '', window.location.pathname);
+        return data;
+      } catch (error) {
+        console.error('PKCE code exchange failed:', error);
+        window.history.replaceState(null, '', window.location.pathname);
+        return null;
+      }
+    };
+
     // セッションの確認
     const checkSession = async () => {
       // まずエラーをチェック
@@ -125,7 +156,26 @@ export default function App() {
         return;
       }
 
-      // リカバリートークンが検出された場合
+      // PKCEコードがある場合は処理
+      const params = new URLSearchParams(window.location.search);
+      const hasCode = params.has('code');
+
+      if (hasCode) {
+        const result = await handlePKCECode();
+        if (result?.session) {
+          // パスワードリセットの場合はパスワード更新画面へ
+          // (Supabaseではrecoveryセッションの判定が難しいため、codeパラメータがあればリカバリーと判断)
+          setIsRecoveryMode(true);
+          setCurrentScreenState('updatePassword');
+          setLoading(false);
+          return;
+        }
+        // コード交換失敗時はログイン画面へ
+        setLoading(false);
+        return;
+      }
+
+      // リカバリートークンが検出された場合（従来のハッシュベースのフロー）
       const hasRecoveryToken = checkForRecoveryToken();
 
       if (hasRecoveryToken) {
