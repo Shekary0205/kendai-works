@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { createPortal } from 'react-dom';
-import { Plus, X, ChevronDown, ChevronRight, Edit2, Trash2, CheckCircle, Clock, AlertCircle, Folder, Calendar, User, List, MapPin, Loader2, Users, ArrowLeft, Send, MessageCircle, Pencil, History, FileText, NotebookText } from 'lucide-react';
+import { Plus, X, ChevronDown, ChevronRight, Edit2, Trash2, CheckCircle, Clock, AlertCircle, Folder, Calendar, User, List, MapPin, Loader2, Users, ArrowLeft, Send, MessageCircle, Pencil, History, FileText, StickyNote } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -103,11 +102,12 @@ export function ProjectManagement({
 
   // ノート関連ステート
   const [showNotesModal, setShowNotesModal] = useState(false);
+  const [notesProject, setNotesProject] = useState<Project | null>(null);
   const [notes, setNotes] = useState<ProjectNote[]>([]);
   const [loadingNotes, setLoadingNotes] = useState(false);
   const [showAddNoteModal, setShowAddNoteModal] = useState(false);
-  const [selectedNote, setSelectedNote] = useState<ProjectNote | null>(null);
   const [showNoteDetailModal, setShowNoteDetailModal] = useState(false);
+  const [selectedNote, setSelectedNote] = useState<ProjectNote | null>(null);
   const [noteComments, setNoteComments] = useState<NoteComment[]>([]);
   const [loadingNoteComments, setLoadingNoteComments] = useState(false);
   const [isEditingNote, setIsEditingNote] = useState(false);
@@ -145,11 +145,6 @@ export function ProjectManagement({
     fetchProjects();
   }, [organizationId]);
 
-  // デバッグ用: showNotesModalの状態を監視
-  useEffect(() => {
-    console.log('showNotesModal changed to:', showNotesModal);
-    console.log('selectedProject:', selectedProject);
-  }, [showNotesModal, selectedProject]);
 
   // プロジェクト作成
   const createProject = async (projectData: {
@@ -424,31 +419,22 @@ export function ProjectManagement({
   // ノート一覧取得
   const fetchNotes = async (targetProjectId: string) => {
     try {
-      console.log('fetchNotes called for project:', targetProjectId);
       setLoadingNotes(true);
       const { data: { session } } = await supabase.auth.getSession();
-      if (!session) {
-        console.error('No session found');
-        return;
-      }
+      if (!session) return;
 
-      const url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${targetProjectId}/notes`;
-      console.log('Fetching notes from:', url);
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${targetProjectId}/notes`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
 
-      const response = await fetch(url, {
-        headers: {
-          'Authorization': `Bearer ${session.access_token}`,
-        },
-      });
-
-      console.log('Response status:', response.status);
       const result = await response.json();
-      console.log('Response result:', result);
-
       if (response.ok && result.success) {
         setNotes(result.notes || []);
-      } else {
-        console.error('API error:', result.error);
       }
     } catch (error) {
       console.error('Failed to fetch notes:', error);
@@ -459,14 +445,14 @@ export function ProjectManagement({
 
   // ノート作成
   const createNote = async (title: string, content: string) => {
-    if (!selectedProject) return false;
+    if (!notesProject) return false;
 
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return false;
 
       const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${selectedProject.id}/notes`,
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${notesProject.id}/notes`,
         {
           method: 'POST',
           headers: {
@@ -479,7 +465,7 @@ export function ProjectManagement({
 
       const result = await response.json();
       if (response.ok && result.success) {
-        await fetchNotes(selectedProject.id);
+        await fetchNotes(notesProject.id);
         return true;
       } else {
         alert(result.error || 'ノートの作成に失敗しました');
@@ -494,14 +480,14 @@ export function ProjectManagement({
 
   // ノート更新
   const updateNote = async (noteId: string, title: string, content: string) => {
-    if (!selectedProject) return false;
+    if (!notesProject) return false;
 
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return false;
 
       const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${selectedProject.id}/notes/${noteId}`,
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${notesProject.id}/notes/${noteId}`,
         {
           method: 'PUT',
           headers: {
@@ -514,7 +500,7 @@ export function ProjectManagement({
 
       const result = await response.json();
       if (response.ok && result.success) {
-        await fetchNotes(selectedProject.id);
+        await fetchNotes(notesProject.id);
         return true;
       } else {
         alert(result.error || 'ノートの更新に失敗しました');
@@ -529,14 +515,14 @@ export function ProjectManagement({
 
   // ノート削除
   const deleteNote = async (noteId: string) => {
-    if (!selectedProject) return false;
+    if (!notesProject) return false;
 
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return false;
 
       const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${selectedProject.id}/notes/${noteId}`,
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${notesProject.id}/notes/${noteId}`,
         {
           method: 'DELETE',
           headers: {
@@ -547,7 +533,7 @@ export function ProjectManagement({
 
       const result = await response.json();
       if (response.ok && result.success) {
-        await fetchNotes(selectedProject.id);
+        await fetchNotes(notesProject.id);
         return true;
       } else {
         alert(result.error || 'ノートの削除に失敗しました');
@@ -562,7 +548,7 @@ export function ProjectManagement({
 
   // ノートコメント取得
   const fetchNoteComments = async (noteId: string) => {
-    if (!selectedProject) return;
+    if (!notesProject) return;
 
     try {
       setLoadingNoteComments(true);
@@ -570,7 +556,7 @@ export function ProjectManagement({
       if (!session) return;
 
       const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${selectedProject.id}/notes/${noteId}/comments`,
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${notesProject.id}/notes/${noteId}/comments`,
         {
           headers: {
             'Authorization': `Bearer ${session.access_token}`,
@@ -591,14 +577,14 @@ export function ProjectManagement({
 
   // ノートコメント作成
   const createNoteComment = async (noteId: string, content: string) => {
-    if (!selectedProject) return false;
+    if (!notesProject) return false;
 
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return false;
 
       const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${selectedProject.id}/notes/${noteId}/comments`,
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${notesProject.id}/notes/${noteId}/comments`,
         {
           method: 'POST',
           headers: {
@@ -626,14 +612,14 @@ export function ProjectManagement({
 
   // ノートコメント削除
   const deleteNoteComment = async (noteId: string, commentId: string) => {
-    if (!selectedProject) return false;
+    if (!notesProject) return false;
 
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return false;
 
       const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${selectedProject.id}/notes/${noteId}/comments/${commentId}`,
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${notesProject.id}/notes/${noteId}/comments/${commentId}`,
         {
           method: 'DELETE',
           headers: {
@@ -655,6 +641,21 @@ export function ProjectManagement({
       alert('コメントの削除に失敗しました');
       return false;
     }
+  };
+
+  // ノートモーダルを開く
+  const openNotesModal = (project: Project) => {
+    setNotesProject(project);
+    setNotes([]);
+    fetchNotes(project.id);
+    setShowNotesModal(true);
+  };
+
+  // ノートモーダルを閉じる
+  const closeNotesModal = () => {
+    setShowNotesModal(false);
+    setNotesProject(null);
+    setNotes([]);
   };
 
   const toggleProjectExpand = (projectIdToToggle: string) => {
@@ -910,20 +911,15 @@ export function ProjectManagement({
                   {/* アクション */}
                   <div className="flex gap-2 flex-shrink-0">
                     <button
+                      type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        console.log('Notes button clicked for project:', project.id);
-                        console.log('Setting selectedProject to:', project);
-                        setSelectedProject(project);
-                        fetchNotes(project.id);
-                        console.log('Setting showNotesModal to true');
-                        setShowNotesModal(true);
+                        openNotesModal(project);
                       }}
-                      className="p-2 text-gray-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors cursor-pointer"
+                      className="p-2 text-gray-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors"
                       title="ノート"
-                      type="button"
                     >
-                      <NotebookText className="w-4 h-4" />
+                      <StickyNote className="w-4 h-4" />
                     </button>
                     <button
                       onClick={(e) => {
@@ -2222,17 +2218,18 @@ function TaskDetailView({
       />
 
       {/* ノート一覧モーダル */}
-      {showNotesModal && selectedProject && createPortal(
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black bg-opacity-50" onClick={() => setShowNotesModal(false)} />
+      {showNotesModal && notesProject && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black bg-opacity-50" onClick={closeNotesModal} />
           <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[80vh] overflow-hidden relative z-10">
             <div className="flex items-center justify-between p-4 border-b border-gray-200">
               <h3 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
-                <NotebookText className="w-5 h-5 text-amber-500" />
-                {selectedProject.title} のノート
+                <StickyNote className="w-5 h-5 text-amber-500" />
+                {notesProject.title} のノート
               </h3>
               <button
-                onClick={() => setShowNotesModal(false)}
+                type="button"
+                onClick={closeNotesModal}
                 className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
               >
                 <X className="w-5 h-5 text-gray-600" />
@@ -2245,7 +2242,7 @@ function TaskDetailView({
                 </div>
               ) : notes.length === 0 ? (
                 <div className="text-center py-8 text-gray-500">
-                  <NotebookText className="w-12 h-12 mx-auto mb-2 text-gray-300" />
+                  <StickyNote className="w-12 h-12 mx-auto mb-2 text-gray-300" />
                   <p>ノートがありません</p>
                 </div>
               ) : (
@@ -2280,6 +2277,7 @@ function TaskDetailView({
             </div>
             <div className="p-4 border-t border-gray-200">
               <button
+                type="button"
                 onClick={() => setShowAddNoteModal(true)}
                 className="w-full px-4 py-3 bg-gradient-to-r from-amber-500 to-orange-600 text-white rounded-lg hover:from-amber-600 hover:to-orange-700 transition-all flex items-center justify-center gap-2"
               >
@@ -2288,8 +2286,7 @@ function TaskDetailView({
               </button>
             </div>
           </div>
-        </div>,
-        document.body
+        </div>
       )}
 
       {/* ノート追加モーダル */}
@@ -2306,7 +2303,7 @@ function TaskDetailView({
       )}
 
       {/* ノート詳細モーダル */}
-      {showNoteDetailModal && selectedNote && selectedProject && (
+      {showNoteDetailModal && selectedNote && notesProject && (
         <NoteDetailModal
           note={selectedNote}
           comments={noteComments}
@@ -2578,7 +2575,7 @@ function NoteDetailModal({
         {/* ヘッダー */}
         <div className="flex items-center justify-between p-4 border-b border-gray-200 flex-shrink-0">
           <h3 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
-            <NotebookText className="w-5 h-5 text-amber-500" />
+            <StickyNote className="w-5 h-5 text-amber-500" />
             ノート詳細
           </h3>
           <div className="flex items-center gap-2">
