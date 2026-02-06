@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
-import { Users, ChevronRight, LogOut, Shield } from 'lucide-react';
+import { Users, ChevronRight, LogOut, Shield, Plus, Loader2, X } from 'lucide-react';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useIOSPWA } from '../hooks/useIOSPWA';
+import { createClient } from '../utils/supabase/client';
+import { projectId } from '../utils/supabase/info';
 
 interface Organization {
   id: string;
@@ -12,6 +14,7 @@ interface Organization {
 interface OrganizationSelectorProps {
   userOrganizations: Organization[];
   onSelectOrganization: (organization: Organization) => void;
+  onOrganizationCreated: (organization: Organization) => void;
   onLogout: () => void;
   userName: string;
 }
@@ -19,12 +22,18 @@ interface OrganizationSelectorProps {
 export function OrganizationSelector({
   userOrganizations,
   onSelectOrganization,
+  onOrganizationCreated,
   onLogout,
   userName
 }: OrganizationSelectorProps) {
   const [selectedOrg, setSelectedOrg] = useState<string | null>(null);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [newOrgName, setNewOrgName] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState('');
   const { isIOSPWA, viewportHeight } = useIOSPWA();
+  const supabase = createClient();
 
   const handleSelectOrganization = (org: Organization) => {
     setSelectedOrg(org.id);
@@ -45,6 +54,57 @@ export function OrganizationSelector({
 
   const handleCancelLogout = () => {
     setShowLogoutConfirm(false);
+  };
+
+  const handleCreateOrganization = async () => {
+    if (!newOrgName.trim()) {
+      setCreateError('団体名を入力してください');
+      return;
+    }
+
+    if (newOrgName.trim().length > 50) {
+      setCreateError('団体名は50文字以内で入力してください');
+      return;
+    }
+
+    setCreating(true);
+    setCreateError('');
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) {
+        setCreateError('認証エラーが発生しました');
+        setCreating(false);
+        return;
+      }
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/create`,
+        {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ name: newOrgName.trim() }),
+        }
+      );
+
+      const result = await response.json();
+
+      if (response.ok && result.success) {
+        setShowCreateModal(false);
+        setNewOrgName('');
+        onOrganizationCreated(result.organization);
+      } else {
+        setCreateError(result.error || '団体の作成に失敗しました');
+      }
+    } catch (error) {
+      console.error('Create organization error:', error);
+      setCreateError('団体の作成に失敗しました');
+    } finally {
+      setCreating(false);
+    }
   };
 
   return (
@@ -105,6 +165,19 @@ export function OrganizationSelector({
               ))}
             </div>
           )}
+
+          {/* 団体作成ボタン */}
+          <button
+            onClick={() => {
+              setShowCreateModal(true);
+              setNewOrgName('');
+              setCreateError('');
+            }}
+            className="w-full flex items-center justify-center gap-2 p-4 mt-4 rounded-xl border-2 border-dashed border-gray-300 text-gray-600 hover:border-indigo-400 hover:text-indigo-600 hover:bg-indigo-50 transition-all"
+          >
+            <Plus className="w-5 h-5" />
+            新しい団体を作成
+          </button>
         </div>
 
         {/* ログアウトボタン */}
@@ -116,6 +189,84 @@ export function OrganizationSelector({
           ログアウト
         </button>
       </div>
+
+      {/* 団体作成モーダル */}
+      {showCreateModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="absolute inset-0 bg-black bg-opacity-50"
+            onClick={() => !creating && setShowCreateModal(false)}
+          />
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full relative z-10 p-6">
+            <div className="flex items-center justify-between mb-6">
+              <h3 className="text-lg font-bold text-gray-900">新しい団体を作成</h3>
+              <button
+                onClick={() => !creating && setShowCreateModal(false)}
+                className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+                disabled={creating}
+              >
+                <X className="w-5 h-5 text-gray-600" />
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <label className="block text-gray-700 mb-2">団体名 *</label>
+                <input
+                  type="text"
+                  value={newOrgName}
+                  onChange={(e) => {
+                    setNewOrgName(e.target.value);
+                    setCreateError('');
+                  }}
+                  placeholder="例: サークル名、会社名など"
+                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  disabled={creating}
+                  maxLength={50}
+                />
+                <p className="text-xs text-gray-500 mt-1">
+                  {newOrgName.length}/50文字
+                </p>
+              </div>
+
+              {createError && (
+                <p className="text-red-500 text-sm">{createError}</p>
+              )}
+
+              <div className="bg-blue-50 rounded-lg p-4">
+                <p className="text-sm text-blue-700">
+                  <strong>ヒント:</strong> 団体を作成すると、あなたは自動的に管理者になります。
+                  招待コードを発行してメンバーを招待できます。
+                </p>
+              </div>
+
+              <div className="flex gap-3 pt-2">
+                <button
+                  onClick={() => setShowCreateModal(false)}
+                  className="flex-1 px-4 py-3 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
+                  disabled={creating}
+                >
+                  キャンセル
+                </button>
+                <button
+                  onClick={handleCreateOrganization}
+                  disabled={creating || !newOrgName.trim()}
+                  className="flex-1 px-4 py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+                >
+                  {creating ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      作成中...
+                    </>
+                  ) : (
+                    '作成する'
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <ConfirmDialog
         isOpen={showLogoutConfirm}

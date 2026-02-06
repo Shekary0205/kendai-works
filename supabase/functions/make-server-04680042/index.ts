@@ -521,6 +521,98 @@ app.post("/make-server-04680042/organizations/join", async (c) => {
   }
 });
 
+// 団体作成エンドポイント
+app.post("/make-server-04680042/organizations/create", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const { name } = await c.req.json();
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    if (!name || !name.trim()) {
+      return c.json({ error: '団体名を入力してください' }, 400);
+    }
+
+    const organizationName = name.trim();
+
+    if (organizationName.length > 50) {
+      return c.json({ error: '団体名は50文字以内で入力してください' }, 400);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    // ユーザー認証確認
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    const userName = user.user_metadata?.name || user.email || 'Unknown';
+
+    // 新しい団体IDを生成
+    const organizationId = `org-${crypto.randomUUID().slice(0, 8)}`;
+
+    // organization_members に作成者を管理者として追加
+    const { error: insertError } = await supabase
+      .from('organization_members')
+      .insert({
+        user_id: user.id,
+        organization_id: organizationId,
+        organization_name: organizationName,
+        role: 'admin',
+        user_name: userName,
+        invited_by: null,
+      });
+
+    if (insertError) {
+      console.error('Create organization error:', insertError);
+      return c.json({ error: '団体の作成に失敗しました' }, 500);
+    }
+
+    // user_metadata.organizations を更新
+    const currentOrgs = user.user_metadata?.organizations || [];
+    const { error: updateError } = await supabase.auth.admin.updateUserById(
+      user.id,
+      {
+        user_metadata: {
+          ...user.user_metadata,
+          organizations: [...currentOrgs, organizationId],
+        },
+      }
+    );
+
+    if (updateError) {
+      console.error('User metadata update error:', updateError);
+    }
+
+    console.log('Organization created:', {
+      organizationId,
+      organizationName,
+      createdBy: user.id,
+    });
+
+    return c.json({
+      success: true,
+      message: `「${organizationName}」を作成しました`,
+      organization: {
+        id: organizationId,
+        name: organizationName,
+        role: 'admin',
+      },
+    });
+
+  } catch (error) {
+    console.error('Create organization error:', error);
+    return c.json({ error: `団体作成中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
 // 団体メンバー一覧取得エンドポイント
 app.get("/make-server-04680042/organizations/:organizationId/members", async (c) => {
   try {

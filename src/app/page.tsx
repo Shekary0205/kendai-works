@@ -114,6 +114,18 @@ export default function Page() {
     setCurrentScreen('organizationSelector');
   };
 
+  const handleOrganizationCreated = (org: { id: string; name: string; role?: 'admin' | 'member' }) => {
+    if (userData) {
+      // 組織リストに追加
+      setUserData({
+        ...userData,
+        organizations: [...userData.organizations, org],
+      });
+      // 作成した団体を選択してダッシュボードに移動
+      handleSelectOrganization(org.name);
+    }
+  };
+
   const handlePasswordReset = () => {
     setCurrentScreen('passwordReset');
   };
@@ -194,6 +206,7 @@ export default function Page() {
       <OrganizationSelector
         userOrganizations={userData.organizations}
         onSelectOrganization={handleSelectOrganization}
+        onOrganizationCreated={handleOrganizationCreated}
         onLogout={handleLogout}
         userName={userData.name}
       />

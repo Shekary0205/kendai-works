@@ -331,6 +331,18 @@ export default function App() {
     }
   };
 
+  const handleOrganizationCreated = (org: Organization) => {
+    if (userData) {
+      // 組織リストに追加
+      setUserData({
+        ...userData,
+        organizations: [...userData.organizations, org],
+      });
+      // 作成した団体を選択してダッシュボードに移動
+      handleSelectOrganization(org);
+    }
+  };
+
   const handleLogout = async () => {
     await supabase.auth.signOut();
     // サインアウト後の処理はonAuthStateChangeで処理される
@@ -434,6 +446,7 @@ export default function App() {
         <OrganizationSelector
           userOrganizations={userData.organizations}
           onSelectOrganization={handleSelectOrganization}
+          onOrganizationCreated={handleOrganizationCreated}
           onLogout={handleLogout}
           userName={userData.name}
         />
