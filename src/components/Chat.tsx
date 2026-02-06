@@ -1407,7 +1407,15 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
         <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <button
-              onClick={onBack}
+              onClick={() => {
+                if (selectedTarget) {
+                  // チャット画面から相手選択画面に戻る
+                  clearSelectedTarget();
+                } else {
+                  // 相手選択画面からダッシュボードに戻る
+                  onBack();
+                }
+              }}
               className="text-gray-600 hover:text-gray-900 transition-colors"
             >
               <ArrowLeft className="w-5 h-5" />
