@@ -117,6 +117,42 @@ export default function App() {
       return isRecoveryFromHash || isRecoveryFromQuery;
     };
 
+    // トークンベースのリカバリーフロー（メールリンクからのリダイレクト）を処理
+    const handleTokenRecovery = async () => {
+      const params = new URLSearchParams(window.location.search);
+      const token = params.get('token');
+      const type = params.get('type');
+
+      if (!token || type !== 'recovery') return null;
+
+      try {
+        // verifyOtpでトークンを検証してセッションを取得
+        const { data, error } = await supabase.auth.verifyOtp({
+          token_hash: token,
+          type: 'recovery',
+        });
+
+        if (error) {
+          console.error('Token verification error:', error);
+          if (error.message.includes('expired') || error.message.includes('invalid')) {
+            alert('リセットリンクの有効期限が切れています。再度パスワードリセットを行ってください。');
+          } else {
+            alert('リンクの検証に失敗しました: ' + error.message);
+          }
+          window.history.replaceState(null, '', window.location.pathname);
+          return null;
+        }
+
+        // URLをクリーンアップ
+        window.history.replaceState(null, '', window.location.pathname);
+        return data;
+      } catch (error) {
+        console.error('Token recovery failed:', error);
+        window.history.replaceState(null, '', window.location.pathname);
+        return null;
+      }
+    };
+
     // PKCEフローのcodeパラメータを処理
     const handlePKCECode = async () => {
       const params = new URLSearchParams(window.location.search);
@@ -156,15 +192,29 @@ export default function App() {
         return;
       }
 
-      // PKCEコードがある場合は処理
       const params = new URLSearchParams(window.location.search);
-      const hasCode = params.has('code');
 
+      // トークンベースのリカバリー（Supabaseからのリダイレクト）を処理
+      const hasToken = params.has('token') && params.get('type') === 'recovery';
+      if (hasToken) {
+        const result = await handleTokenRecovery();
+        if (result?.session) {
+          setIsRecoveryMode(true);
+          setCurrentScreenState('updatePassword');
+          setLoading(false);
+          return;
+        }
+        // トークン検証失敗時はログイン画面へ
+        setLoading(false);
+        return;
+      }
+
+      // PKCEコードがある場合は処理
+      const hasCode = params.has('code');
       if (hasCode) {
         const result = await handlePKCECode();
         if (result?.session) {
           // パスワードリセットの場合はパスワード更新画面へ
-          // (Supabaseではrecoveryセッションの判定が難しいため、codeパラメータがあればリカバリーと判断)
           setIsRecoveryMode(true);
           setCurrentScreenState('updatePassword');
           setLoading(false);
