@@ -648,8 +648,8 @@ export function Dashboard({
                 onClick={() => setCurrentView('survey')}
                 className="bg-white rounded-2xl shadow-lg p-6 hover:shadow-xl transition-shadow cursor-pointer"
               >
-                <div className="w-12 h-12 bg-orange-100 rounded-xl flex items-center justify-center mb-4">
-                  <ClipboardList className="w-6 h-6 text-orange-600" />
+                <div className="w-12 h-12 bg-red-100 rounded-xl flex items-center justify-center mb-4">
+                  <ClipboardList className="w-6 h-6 text-red-600" />
                 </div>
                 <h3 className="text-gray-900 mb-2">アンケート</h3>
                 <p className="text-gray-600">
