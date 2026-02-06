@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { User, ArrowLeft, Activity, Mail, GraduationCap, Building2, Target, Loader2 } from 'lucide-react';
+import { User, ArrowLeft, Activity, Mail, GraduationCap, Building2, Target, Loader2, Calendar } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 
@@ -22,6 +22,7 @@ interface UserProfileData {
   goals?: string;
   externalOrganizations?: string[];
   organizations?: { id: string; name: string; position?: string }[];
+  timetable?: { [key: string]: string };
 }
 
 export function UserProfile({ userId, userName, onBack }: UserProfileProps) {
@@ -30,6 +31,10 @@ export function UserProfile({ userId, userName, onBack }: UserProfileProps) {
   const [error, setError] = useState<string | null>(null);
 
   const supabase = createClient();
+
+  // 時間割表示用
+  const days = ['月', '火', '水', '木', '金'];
+  const periods = [1, 2, 3, 4, 5, 6];
 
   useEffect(() => {
     const fetchUserProfile = async () => {
@@ -248,6 +253,58 @@ export function UserProfile({ userId, userName, onBack }: UserProfileProps) {
               </p>
             )}
           </div>
+
+          {/* 時間割 */}
+          {profile.timetable && Object.keys(profile.timetable).length > 0 && (
+            <div className="border-t border-gray-200 pt-6">
+              <div className="flex items-center gap-2 mb-4">
+                <Calendar className="w-5 h-5 text-blue-500" />
+                <h4 className="font-medium text-gray-900">時間割</h4>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-sm">
+                  <thead>
+                    <tr>
+                      <th className="w-12 p-2 bg-gray-100 border border-gray-300 text-gray-700 text-xs">時限</th>
+                      {days.map(day => (
+                        <th key={day} className="p-2 bg-gray-100 border border-gray-300 text-gray-700 text-xs min-w-[70px]">
+                          {day}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {periods.map(period => (
+                      <tr key={period}>
+                        <td className="p-2 bg-gray-50 border border-gray-300 text-center text-gray-700 font-medium text-xs">
+                          {period}限
+                        </td>
+                        {days.map(day => {
+                          const cellKey = `${day}-${period}`;
+                          const value = profile.timetable?.[cellKey] || '';
+
+                          return (
+                            <td
+                              key={cellKey}
+                              className="p-1 border border-gray-300"
+                            >
+                              <div className="min-h-[32px] px-1 py-1 flex items-center justify-center">
+                                {value ? (
+                                  <span className="text-gray-900 text-xs text-center">{value}</span>
+                                ) : (
+                                  <span className="text-gray-300 text-xs">-</span>
+                                )}
+                              </div>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

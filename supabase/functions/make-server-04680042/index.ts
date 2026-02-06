@@ -6134,6 +6134,7 @@ app.get("/make-server-04680042/users/:userId/profile", async (c) => {
         goals: targetUser.user_metadata?.goals || '',
         externalOrganizations: targetUser.user_metadata?.externalOrganizations || [],
         organizations,
+        timetable: targetUser.user_metadata?.timetable || {},
       },
     });
 

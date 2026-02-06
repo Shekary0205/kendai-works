@@ -93,6 +93,18 @@ export function Settings({
   const isAdmin = currentUserRole === 'admin';
   const supabase = createClient();
 
+  // モーダル表示中は背景スクロールを無効化
+  useEffect(() => {
+    if (showTimetable) {
+      document.body.style.overflow = 'hidden';
+    } else {
+      document.body.style.overflow = '';
+    }
+    return () => {
+      document.body.style.overflow = '';
+    };
+  }, [showTimetable]);
+
   // プロフィール情報を取得
   useEffect(() => {
     const fetchProfile = async () => {
