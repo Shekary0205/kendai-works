@@ -2275,18 +2275,24 @@ function TodoDetailView({
                         {item.action === 'create' ? (
                           <span className="flex items-center gap-2">
                             <span className="px-2 py-0.5 bg-green-100 text-green-700 rounded text-xs">作成</span>
-                            タスク「{item.newValue}」を作成しました
+                            タスクを作成しました
                           </span>
                         ) : item.action === 'status_change' ? (
                           <span className="flex items-center gap-2">
                             <span className="px-2 py-0.5 bg-purple-100 text-purple-700 rounded text-xs">状態変更</span>
-                            {item.field}: {item.oldValue} → {item.newValue}
+                            {item.oldValue === 'true' ? '完了' : '未完了'} → {item.newValue === 'true' ? '完了' : '未完了'}
                           </span>
                         ) : (
                           <div>
                             <span className="flex items-center gap-2 mb-1">
                               <span className="px-2 py-0.5 bg-blue-100 text-blue-700 rounded text-xs">編集</span>
-                              {item.field}を変更
+                              {item.field === 'title' && 'タイトル'}
+                              {item.field === 'description' && '説明'}
+                              {item.field === 'due_date' && '期限'}
+                              {item.field === 'location' && '場所'}
+                              {item.field === 'assignees' && '担当者'}
+                              {item.field === 'completed' && '完了状態'}
+                              を変更
                             </span>
                             <div className="text-sm mt-1 ml-2">
                               <div className="text-gray-500 line-through">{item.oldValue || '（なし）'}</div>

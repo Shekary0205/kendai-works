@@ -1986,12 +1986,11 @@ function TaskDetailView({
                             {item.field === 'due_date' && '期限'}
                             {item.field === 'location' && '場所'}
                             {item.field === 'assignees' && '担当者'}
+                            {item.field === 'completed' && '完了状態'}
                             を変更:
-                            {item.oldValue && (
-                              <span className="line-through text-gray-400 mx-1">{item.oldValue}</span>
-                            )}
+                            <span className="line-through text-gray-400 mx-1">{item.oldValue || '（なし）'}</span>
                             →
-                            <span className="font-medium text-blue-600 ml-1">{item.newValue || '(未設定)'}</span>
+                            <span className="font-medium text-blue-600 ml-1">{item.newValue || '（なし）'}</span>
                           </span>
                         )}
                       </div>
