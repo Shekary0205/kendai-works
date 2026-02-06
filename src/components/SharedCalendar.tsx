@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { ChevronLeft, ChevronRight, Plus, X, Users as UsersIcon, Building2, MessageCircle, Send, Pencil, Trash2, Loader2, User, ListTodo, Folder } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, X, Users as UsersIcon, Building2, MessageCircle, Send, Pencil, Trash2, Loader2, User } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 
@@ -70,16 +70,6 @@ const ORGANIZATIONS = [
   { id: 'org-005', name: '部長会' },
 ];
 
-// タスク期限情報の型定義
-interface TaskDeadline {
-  id: string;
-  title: string;
-  due_date: string;
-  type: 'todo' | 'project_task';
-  projectTitle?: string;
-  completed: boolean;
-}
-
 export function SharedCalendar({ organizationName, organizationId, organizationMembers, currentUserId }: SharedCalendarProps) {
   const [currentDate, setCurrentDate] = useState(new Date());
   const [events, setEvents] = useState<Event[]>([]);
@@ -88,9 +78,6 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
   const [showEventModal, setShowEventModal] = useState(false);
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<Event | null>(null);
-  const [showTaskDeadlines, setShowTaskDeadlines] = useState(false);
-  const [taskDeadlines, setTaskDeadlines] = useState<TaskDeadline[]>([]);
-  const [loadingDeadlines, setLoadingDeadlines] = useState(false);
   const supabase = createClient();
 
   // イベント取得
@@ -185,140 +172,6 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
   useEffect(() => {
     fetchEvents();
   }, [currentDate, organizationId]);
-
-  // タスク期限を取得
-  const fetchTaskDeadlines = async () => {
-    try {
-      setLoadingDeadlines(true);
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-
-      // 自分のTodoリストの期限を取得
-      const myTodosResponse = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/todos/${organizationId}?filter=my`,
-        {
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-          },
-        }
-      );
-
-      // 割り当て済みTodoリストの期限を取得
-      const assignedTodosResponse = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/todos/${organizationId}?filter=assigned`,
-        {
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-          },
-        }
-      );
-
-      // プロジェクト管理のタスクを取得
-      const projectsResponse = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}`,
-        {
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-          },
-        }
-      );
-
-      const deadlines: TaskDeadline[] = [];
-      const addedTodoIds = new Set<string>();
-
-      // 自分のTodoリストの期限を追加
-      const myTodosResult = await myTodosResponse.json();
-      console.log('myTodosResult:', myTodosResult);
-      if (myTodosResponse.ok && myTodosResult.success) {
-        const todos = myTodosResult.todos || [];
-        todos.forEach((todo: { id: string; title: string; due_date: string | null; completed: boolean }) => {
-          if (todo.due_date && !addedTodoIds.has(todo.id)) {
-            addedTodoIds.add(todo.id);
-            // due_dateをYYYY-MM-DD形式に統一
-            let dueDate = todo.due_date;
-            if (dueDate.includes('T')) {
-              dueDate = dueDate.split('T')[0];
-            }
-            console.log(`Todo ${todo.title}: due_date = ${dueDate}`);
-            deadlines.push({
-              id: todo.id,
-              title: todo.title,
-              due_date: dueDate,
-              type: 'todo',
-              completed: todo.completed,
-            });
-          }
-        });
-      }
-
-      // 割り当て済みTodoリストの期限を追加（重複を避ける）
-      const assignedTodosResult = await assignedTodosResponse.json();
-      console.log('assignedTodosResult:', assignedTodosResult);
-      if (assignedTodosResponse.ok && assignedTodosResult.success) {
-        const todos = assignedTodosResult.todos || [];
-        todos.forEach((todo: { id: string; title: string; due_date: string | null; completed: boolean }) => {
-          if (todo.due_date && !addedTodoIds.has(todo.id)) {
-            addedTodoIds.add(todo.id);
-            // due_dateをYYYY-MM-DD形式に統一
-            let dueDate = todo.due_date;
-            if (dueDate.includes('T')) {
-              dueDate = dueDate.split('T')[0];
-            }
-            deadlines.push({
-              id: todo.id,
-              title: todo.title,
-              due_date: dueDate,
-              type: 'todo',
-              completed: todo.completed,
-            });
-          }
-        });
-      }
-
-      // プロジェクトタスクの期限を追加
-      const projectsResult = await projectsResponse.json();
-      console.log('projectsResult:', projectsResult);
-      if (projectsResponse.ok && projectsResult.success) {
-        const projects = projectsResult.projects || [];
-        projects.forEach((project: { id: string; title: string; tasks: Array<{ id: string; title: string; due_date: string | null; completed: boolean }> }) => {
-          if (project.tasks) {
-            project.tasks.forEach((task) => {
-              if (task.due_date) {
-                // due_dateをYYYY-MM-DD形式に統一
-                let dueDate = task.due_date;
-                if (dueDate.includes('T')) {
-                  dueDate = dueDate.split('T')[0];
-                }
-                console.log(`Project task ${task.title}: due_date = ${dueDate}`);
-                deadlines.push({
-                  id: task.id,
-                  title: task.title,
-                  due_date: dueDate,
-                  type: 'project_task',
-                  projectTitle: project.title,
-                  completed: task.completed,
-                });
-              }
-            });
-          }
-        });
-      }
-
-      console.log('Fetched task deadlines:', deadlines);
-      setTaskDeadlines(deadlines);
-    } catch (error) {
-      console.error('Failed to fetch task deadlines:', error);
-    } finally {
-      setLoadingDeadlines(false);
-    }
-  };
-
-  // タスク期限表示切り替え時に取得
-  useEffect(() => {
-    if (showTaskDeadlines) {
-      fetchTaskDeadlines();
-    }
-  }, [showTaskDeadlines, currentDate, organizationId]);
 
   // イベント作成
   const createEvent = async (eventData: {
@@ -473,17 +326,6 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     );
   };
 
-  // 指定日のタスク期限を取得
-  const getDeadlinesForDate = (date: Date) => {
-    if (!showTaskDeadlines) return [];
-    const dateString = formatDateToString(date);
-    const matched = taskDeadlines.filter(task => task.due_date === dateString);
-    if (matched.length > 0) {
-      console.log(`Date ${dateString}: found ${matched.length} deadlines`, matched);
-    }
-    return matched;
-  };
-
   const isToday = (date: Date) => {
     const today = new Date();
     return date.getFullYear() === today.getFullYear() &&
@@ -516,18 +358,6 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 sm:mb-6">
         <h2 className="text-gray-900 text-base sm:text-xl font-bold">{organizationName} 共有カレンダー</h2>
         <div className="flex items-center gap-2">
-          <button
-            onClick={() => setShowTaskDeadlines(!showTaskDeadlines)}
-            className={`flex items-center justify-center gap-2 px-4 py-2 rounded-lg transition-all shadow-md hover:shadow-lg text-sm sm:text-base ${
-              showTaskDeadlines
-                ? 'bg-gradient-to-r from-orange-500 to-amber-600 text-white hover:from-orange-600 hover:to-amber-700'
-                : 'bg-white text-gray-700 border border-gray-300 hover:bg-gray-50'
-            }`}
-          >
-            <ListTodo className="w-4 h-4" />
-            タスク期限
-            {loadingDeadlines && <Loader2 className="w-3 h-3 animate-spin" />}
-          </button>
           <button
             onClick={() => handleDateClick(new Date())}
             className="flex items-center justify-center gap-2 px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg text-sm sm:text-base"
@@ -584,10 +414,8 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
           <div className="grid grid-cols-7 grid-rows-6 gap-1 sm:gap-2 flex-1">
             {calendarDays.map((date, index) => {
               const dayEvents = getEventsForDate(date);
-              const dayDeadlines = getDeadlinesForDate(date);
               const isCurrentMonthDay = isCurrentMonth(date);
               const isTodayDate = isToday(date);
-              const totalItems = dayEvents.length + dayDeadlines.length;
               const maxVisibleItems = 3;
 
               return (
@@ -625,29 +453,6 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                         </div>
                       );
                     })}
-                    {/* タスク期限表示 */}
-                    {dayDeadlines.map((task) => (
-                      <div
-                        key={`task-${task.id}`}
-                        onClick={(e) => e.stopPropagation()}
-                        className={`px-1 py-0.5 rounded leading-tight flex items-center gap-0.5 ${
-                          task.completed
-                            ? 'bg-gray-300 text-gray-600 line-through'
-                            : task.type === 'todo'
-                              ? 'bg-orange-500 text-white'
-                              : 'bg-emerald-500 text-white'
-                        }`}
-                        style={{ fontSize: '9px' }}
-                        title={task.type === 'project_task' ? `${task.projectTitle}: ${task.title}` : task.title}
-                      >
-                        {task.type === 'todo' ? (
-                          <ListTodo className="flex-shrink-0" style={{ width: '9px', height: '9px' }} />
-                        ) : (
-                          <Folder className="flex-shrink-0" style={{ width: '9px', height: '9px' }} />
-                        )}
-                        <span className="truncate min-w-0" style={{ fontSize: '9px' }}>{task.title}</span>
-                      </div>
-                    ))}
                     {dayEvents.length > maxVisibleItems && (
                       <div className="text-gray-500 text-center" style={{ fontSize: '8px' }}>
                         +{dayEvents.length - maxVisibleItems}件のイベント
