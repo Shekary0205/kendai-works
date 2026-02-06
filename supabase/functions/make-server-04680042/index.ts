@@ -5838,6 +5838,7 @@ app.get("/make-server-04680042/users/profile", async (c) => {
       grade: user.user_metadata?.grade || '',
       externalOrganizations: user.user_metadata?.externalOrganizations || [],
       goals: user.user_metadata?.goals || '',
+      timetable: user.user_metadata?.timetable || {},
     });
 
   } catch (error) {
@@ -5998,6 +5999,54 @@ app.put("/make-server-04680042/users/goals", async (c) => {
   } catch (error) {
     console.error('Save goals error:', error);
     return c.json({ error: `目標の保存中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// 時間割の保存
+app.put("/make-server-04680042/users/timetable", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    const { timetable } = await c.req.json();
+
+    if (typeof timetable !== 'object' || timetable === null) {
+      return c.json({ error: '無効なデータ形式です' }, 400);
+    }
+
+    // ユーザーメタデータを更新
+    const { error: updateError } = await supabase.auth.admin.updateUserById(user.id, {
+      user_metadata: {
+        ...user.user_metadata,
+        timetable,
+      },
+    });
+
+    if (updateError) {
+      throw updateError;
+    }
+
+    return c.json({
+      success: true,
+      message: '時間割を保存しました',
+    });
+
+  } catch (error) {
+    console.error('Save timetable error:', error);
+    return c.json({ error: `時間割の保存中にエラーが発生しました: ${error.message}` }, 500);
   }
 });
 

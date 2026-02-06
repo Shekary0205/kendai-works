@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X, Target } from 'lucide-react';
+import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X, Target, Calendar } from 'lucide-react';
 import {
   isPushNotificationSupported,
   getNotificationPermission,
@@ -80,6 +80,16 @@ export function Settings({
   const [goals, setGoals] = useState<string>('');
   const [isSavingGoals, setIsSavingGoals] = useState(false);
 
+  // 時間割機能
+  const [showTimetable, setShowTimetable] = useState(false);
+  const [timetable, setTimetable] = useState<{ [key: string]: string }>({});
+  const [isSavingTimetable, setIsSavingTimetable] = useState(false);
+  const [editingCell, setEditingCell] = useState<string | null>(null);
+  const [editValue, setEditValue] = useState('');
+
+  const days = ['月', '火', '水', '木', '金'];
+  const periods = [1, 2, 3, 4, 5, 6];
+
   const isAdmin = currentUserRole === 'admin';
   const supabase = createClient();
 
@@ -110,6 +120,7 @@ export function Settings({
           setGrade(result.grade || '');
           setExternalOrganizations(result.externalOrganizations || []);
           setGoals(result.goals || '');
+          setTimetable(result.timetable || {});
         }
       } catch (error) {
         console.error('Failed to fetch profile:', error);
@@ -536,6 +547,71 @@ export function Settings({
     }
   };
 
+  // 時間割を保存
+  const handleSaveTimetable = async () => {
+    setIsSavingTimetable(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) {
+        alert('ログインセッションが切れています。再度ログインしてください。');
+        return;
+      }
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/users/timetable`,
+        {
+          method: 'PUT',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ timetable }),
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        alert('時間割を保存しました');
+      } else {
+        alert(result.error || '時間割の保存に失敗しました');
+      }
+    } catch (error) {
+      console.error('Save timetable error:', error);
+      alert('時間割の保存に失敗しました');
+    } finally {
+      setIsSavingTimetable(false);
+    }
+  };
+
+  // 時間割セルの編集開始
+  const handleCellClick = (day: string, period: number) => {
+    const key = `${day}-${period}`;
+    setEditingCell(key);
+    setEditValue(timetable[key] || '');
+  };
+
+  // 時間割セルの編集確定
+  const handleCellBlur = () => {
+    if (editingCell) {
+      setTimetable(prev => ({
+        ...prev,
+        [editingCell]: editValue.trim()
+      }));
+      setEditingCell(null);
+      setEditValue('');
+    }
+  };
+
+  // Enter キーで確定
+  const handleCellKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter') {
+      handleCellBlur();
+    } else if (e.key === 'Escape') {
+      setEditingCell(null);
+      setEditValue('');
+    }
+  };
+
   const formatDate = (dateString: string) => {
     const date = new Date(dateString);
     return date.toLocaleDateString('ja-JP', {
@@ -722,22 +798,143 @@ export function Settings({
             </div>
           </div>
 
-          <button
-            onClick={handleSaveProfile}
-            disabled={isSavingProfile}
-            className="w-full sm:w-auto px-6 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg disabled:opacity-50 flex items-center justify-center gap-2"
-          >
-            {isSavingProfile ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                保存中...
-              </>
-            ) : (
-              'プロフィールを保存'
-            )}
-          </button>
+          <div className="flex flex-col sm:flex-row gap-3">
+            <button
+              onClick={handleSaveProfile}
+              disabled={isSavingProfile}
+              className="w-full sm:w-auto px-6 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg disabled:opacity-50 flex items-center justify-center gap-2"
+            >
+              {isSavingProfile ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  保存中...
+                </>
+              ) : (
+                'プロフィールを保存'
+              )}
+            </button>
+            <button
+              onClick={() => setShowTimetable(true)}
+              className="w-full sm:w-auto px-6 py-2 bg-white border-2 border-blue-500 text-blue-600 rounded-lg hover:bg-blue-50 transition-all flex items-center justify-center gap-2"
+            >
+              <Calendar className="w-4 h-4" />
+              時間割を設定
+            </button>
+          </div>
         </div>
       </div>
+
+      {/* 時間割設定モーダル */}
+      {showTimetable && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-4xl max-h-[90vh] overflow-auto">
+            <div className="p-4 sm:p-6">
+              <div className="flex items-center justify-between mb-6">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
+                    <Calendar className="w-5 h-5 text-white" />
+                  </div>
+                  <div>
+                    <h3 className="text-gray-900 font-semibold text-lg">時間割設定</h3>
+                    <p className="text-gray-600 text-sm">月曜日〜金曜日の講義科目を設定</p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setShowTimetable(false)}
+                  className="p-2 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* 時間割テーブル */}
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse">
+                  <thead>
+                    <tr>
+                      <th className="w-16 p-2 bg-gray-100 border border-gray-300 text-gray-700 text-sm">時限</th>
+                      {days.map(day => (
+                        <th key={day} className="p-2 bg-gray-100 border border-gray-300 text-gray-700 text-sm min-w-[100px]">
+                          {day}曜日
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {periods.map(period => (
+                      <tr key={period}>
+                        <td className="p-2 bg-gray-50 border border-gray-300 text-center text-gray-700 font-medium">
+                          {period}限
+                        </td>
+                        {days.map(day => {
+                          const cellKey = `${day}-${period}`;
+                          const isEditing = editingCell === cellKey;
+                          const value = timetable[cellKey] || '';
+
+                          return (
+                            <td
+                              key={cellKey}
+                              className="p-1 border border-gray-300 cursor-pointer hover:bg-blue-50 transition-colors"
+                              onClick={() => !isEditing && handleCellClick(day, period)}
+                            >
+                              {isEditing ? (
+                                <input
+                                  type="text"
+                                  value={editValue}
+                                  onChange={(e) => setEditValue(e.target.value)}
+                                  onBlur={handleCellBlur}
+                                  onKeyDown={handleCellKeyDown}
+                                  autoFocus
+                                  className="w-full px-2 py-1 border border-blue-500 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
+                                  placeholder="科目名を入力"
+                                />
+                              ) : (
+                                <div className="min-h-[40px] px-2 py-1 flex items-center justify-center">
+                                  {value ? (
+                                    <span className="text-gray-900 text-sm text-center">{value}</span>
+                                  ) : (
+                                    <span className="text-gray-400 text-xs">クリックして入力</span>
+                                  )}
+                                </div>
+                              )}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="mt-6 flex flex-col sm:flex-row gap-3 justify-end">
+                <button
+                  onClick={() => setShowTimetable(false)}
+                  className="px-6 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors"
+                >
+                  キャンセル
+                </button>
+                <button
+                  onClick={async () => {
+                    await handleSaveTimetable();
+                    setShowTimetable(false);
+                  }}
+                  disabled={isSavingTimetable}
+                  className="px-6 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg disabled:opacity-50 flex items-center justify-center gap-2"
+                >
+                  {isSavingTimetable ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      保存中...
+                    </>
+                  ) : (
+                    '時間割を保存'
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 所属団体 */}
       <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
