@@ -838,17 +838,17 @@ export function Settings({
 
       {/* 時間割設定モーダル */}
       {showTimetable && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-4xl max-h-[90vh] overflow-auto">
-            <div className="p-4 sm:p-6">
-              <div className="flex items-center justify-between mb-6">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
-                    <Calendar className="w-5 h-5 text-white" />
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-2 sm:p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-4xl max-h-[95vh] overflow-auto">
+            <div className="p-3 sm:p-6">
+              <div className="flex items-center justify-between mb-4 sm:mb-6">
+                <div className="flex items-center gap-2 sm:gap-3">
+                  <div className="w-8 h-8 sm:w-10 sm:h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
+                    <Calendar className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
                   </div>
                   <div>
-                    <h3 className="text-gray-900 font-semibold text-lg">時間割設定</h3>
-                    <p className="text-gray-600 text-sm">月曜日〜金曜日の講義科目を設定</p>
+                    <h3 className="text-gray-900 font-semibold text-base sm:text-lg">時間割設定</h3>
+                    <p className="text-gray-600 text-xs sm:text-sm">月〜金の講義科目を設定</p>
                   </div>
                 </div>
                 <button
@@ -860,14 +860,14 @@ export function Settings({
               </div>
 
               {/* 時間割テーブル */}
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse">
+              <div className="overflow-x-auto -mx-3 px-3 sm:mx-0 sm:px-0">
+                <table className="w-full border-collapse" style={{ minWidth: '320px' }}>
                   <thead>
                     <tr>
-                      <th className="w-16 p-2 bg-gray-100 border border-gray-300 text-gray-700 text-sm">時限</th>
+                      <th className="w-10 sm:w-16 p-1 sm:p-2 bg-gray-100 border border-gray-300 text-gray-700 text-xs sm:text-sm"></th>
                       {days.map(day => (
-                        <th key={day} className="p-2 bg-gray-100 border border-gray-300 text-gray-700 text-sm min-w-[100px]">
-                          {day}曜日
+                        <th key={day} className="p-1 sm:p-2 bg-gray-100 border border-gray-300 text-gray-700 text-xs sm:text-sm min-w-[50px] sm:min-w-[80px]">
+                          {day}
                         </th>
                       ))}
                     </tr>
@@ -875,8 +875,8 @@ export function Settings({
                   <tbody>
                     {periods.map(period => (
                       <tr key={period}>
-                        <td className="p-2 bg-gray-50 border border-gray-300 text-center text-gray-700 font-medium">
-                          {period}限
+                        <td className="p-1 sm:p-2 bg-gray-50 border border-gray-300 text-center text-gray-700 font-medium text-xs sm:text-sm">
+                          {period}
                         </td>
                         {days.map(day => {
                           const cellKey = `${day}-${period}`;
@@ -886,7 +886,7 @@ export function Settings({
                           return (
                             <td
                               key={cellKey}
-                              className="p-1 border border-gray-300 cursor-pointer hover:bg-blue-50 transition-colors"
+                              className="p-0.5 sm:p-1 border border-gray-300 cursor-pointer hover:bg-blue-50 active:bg-blue-100 transition-colors"
                               onClick={() => !isEditing && handleCellClick(day, period)}
                             >
                               {isEditing ? (
@@ -897,15 +897,15 @@ export function Settings({
                                   onBlur={handleCellBlur}
                                   onKeyDown={handleCellKeyDown}
                                   autoFocus
-                                  className="w-full px-2 py-1 border border-blue-500 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
-                                  placeholder="科目名を入力"
+                                  className="w-full px-1 sm:px-2 py-1 border border-blue-500 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 text-xs sm:text-sm"
+                                  placeholder="科目名"
                                 />
                               ) : (
-                                <div className="min-h-[40px] px-2 py-1 flex items-center justify-center">
+                                <div className="min-h-[36px] sm:min-h-[40px] px-1 py-1 flex items-center justify-center">
                                   {value ? (
-                                    <span className="text-gray-900 text-sm text-center">{value}</span>
+                                    <span className="text-gray-900 text-xs sm:text-sm text-center break-all leading-tight">{value}</span>
                                   ) : (
-                                    <span className="text-gray-400 text-xs">クリックして入力</span>
+                                    <span className="text-gray-300 text-xs">+</span>
                                   )}
                                 </div>
                               )}
@@ -918,10 +918,12 @@ export function Settings({
                 </table>
               </div>
 
-              <div className="mt-6 flex flex-col sm:flex-row gap-3 justify-end">
+              <p className="text-gray-500 text-xs mt-3 sm:hidden">※ セルをタップして科目名を入力</p>
+
+              <div className="mt-4 sm:mt-6 flex flex-col sm:flex-row gap-2 sm:gap-3 justify-end">
                 <button
                   onClick={() => setShowTimetable(false)}
-                  className="px-6 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors"
+                  className="px-4 sm:px-6 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors text-sm sm:text-base"
                 >
                   キャンセル
                 </button>
@@ -931,7 +933,7 @@ export function Settings({
                     setShowTimetable(false);
                   }}
                   disabled={isSavingTimetable}
-                  className="px-6 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg disabled:opacity-50 flex items-center justify-center gap-2"
+                  className="px-4 sm:px-6 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg disabled:opacity-50 flex items-center justify-center gap-2 text-sm sm:text-base"
                 >
                   {isSavingTimetable ? (
                     <>
