@@ -36,6 +36,33 @@ import * as kv from "./kv_store.ts";
  * CREATE INDEX idx_subtasks_todo_id ON subtasks(todo_id);
  */
 
+/*
+ * 必要なテーブル作成SQL（project_notes - プロジェクトノート管理）:
+ *
+ * CREATE TABLE IF NOT EXISTS project_notes (
+ *   id uuid DEFAULT gen_random_uuid() PRIMARY KEY,
+ *   project_id uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+ *   title text NOT NULL,
+ *   content text,
+ *   created_by uuid NOT NULL,
+ *   created_at timestamp with time zone DEFAULT now(),
+ *   updated_at timestamp with time zone DEFAULT now()
+ * );
+ *
+ * CREATE INDEX idx_project_notes_project_id ON project_notes(project_id);
+ *
+ * CREATE TABLE IF NOT EXISTS project_note_comments (
+ *   id uuid DEFAULT gen_random_uuid() PRIMARY KEY,
+ *   note_id uuid NOT NULL REFERENCES project_notes(id) ON DELETE CASCADE,
+ *   user_id uuid NOT NULL,
+ *   content text NOT NULL,
+ *   created_at timestamp with time zone DEFAULT now(),
+ *   updated_at timestamp with time zone DEFAULT now()
+ * );
+ *
+ * CREATE INDEX idx_project_note_comments_note_id ON project_note_comments(note_id);
+ */
+
 // VAPID keys for Web Push
 // ※これらの値は環境変数に設定することを推奨
 const VAPID_PUBLIC_KEY = Deno.env.get('VAPID_PUBLIC_KEY') || 'BKiOnzw3iKQs54UU214ShCZebkJaDf5-3zYt-tvgOsrC45Vehs5G95UWbAmmDjmHJM4FqInB90hrk6T00FTcnlk';
@@ -3601,6 +3628,474 @@ app.delete("/make-server-04680042/projects/:organizationId/:projectId/tasks/:tas
 
   } catch (error) {
     console.error('Delete task comment error:', error);
+    return c.json({ error: `コメント削除中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// =====================
+// プロジェクトノートAPI
+// =====================
+
+// ノート一覧取得
+app.get("/make-server-04680042/projects/:organizationId/:projectId/notes", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const projectId = c.req.param('projectId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 組織メンバーか確認
+    const { data: membership } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!membership) {
+      return c.json({ error: 'この組織のメンバーではありません' }, 403);
+    }
+
+    // ノート一覧取得
+    const { data: notes, error: notesError } = await supabase
+      .from('project_notes')
+      .select('*')
+      .eq('project_id', projectId)
+      .order('created_at', { ascending: false });
+
+    if (notesError) {
+      console.error('Fetch notes error:', notesError);
+      return c.json({ error: 'ノートの取得に失敗しました' }, 500);
+    }
+
+    // 作成者名を取得
+    const notesWithCreator = await Promise.all((notes || []).map(async (note) => {
+      const { data: creatorData } = await supabase.auth.admin.getUserById(note.created_by);
+      return {
+        ...note,
+        createdByName: creatorData?.user?.user_metadata?.name || 'Unknown',
+      };
+    }));
+
+    return c.json({
+      success: true,
+      notes: notesWithCreator,
+    });
+
+  } catch (error) {
+    console.error('Get notes error:', error);
+    return c.json({ error: `ノート取得中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// ノート作成
+app.post("/make-server-04680042/projects/:organizationId/:projectId/notes", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const projectId = c.req.param('projectId');
+    const { title, content } = await c.req.json();
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    if (!title) {
+      return c.json({ error: 'タイトルは必須です' }, 400);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 組織メンバーか確認
+    const { data: membership } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!membership) {
+      return c.json({ error: 'この組織のメンバーではありません' }, 403);
+    }
+
+    // ノート作成
+    const { data: note, error: createError } = await supabase
+      .from('project_notes')
+      .insert({
+        project_id: projectId,
+        title,
+        content: content || '',
+        created_by: user.id,
+      })
+      .select()
+      .single();
+
+    if (createError) {
+      console.error('Create note error:', createError);
+      return c.json({ error: 'ノートの作成に失敗しました' }, 500);
+    }
+
+    return c.json({
+      success: true,
+      message: 'ノートを作成しました',
+      note: {
+        ...note,
+        createdByName: user.user_metadata?.name || 'Unknown',
+      },
+    });
+
+  } catch (error) {
+    console.error('Create note error:', error);
+    return c.json({ error: `ノート作成中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// ノート更新
+app.put("/make-server-04680042/projects/:organizationId/:projectId/notes/:noteId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const noteId = c.req.param('noteId');
+    const { title, content } = await c.req.json();
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 組織メンバーか確認
+    const { data: membership } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!membership) {
+      return c.json({ error: 'この組織のメンバーではありません' }, 403);
+    }
+
+    // ノート更新
+    const updateData: any = { updated_at: new Date().toISOString() };
+    if (title !== undefined) updateData.title = title;
+    if (content !== undefined) updateData.content = content;
+
+    const { data: note, error: updateError } = await supabase
+      .from('project_notes')
+      .update(updateData)
+      .eq('id', noteId)
+      .select()
+      .single();
+
+    if (updateError) {
+      console.error('Update note error:', updateError);
+      return c.json({ error: 'ノートの更新に失敗しました' }, 500);
+    }
+
+    return c.json({
+      success: true,
+      message: 'ノートを更新しました',
+      note,
+    });
+
+  } catch (error) {
+    console.error('Update note error:', error);
+    return c.json({ error: `ノート更新中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// ノート削除
+app.delete("/make-server-04680042/projects/:organizationId/:projectId/notes/:noteId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const noteId = c.req.param('noteId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // ノート取得
+    const { data: note } = await supabase
+      .from('project_notes')
+      .select('created_by')
+      .eq('id', noteId)
+      .single();
+
+    if (!note) {
+      return c.json({ error: 'ノートが見つかりません' }, 404);
+    }
+
+    // 削除権限チェック（作成者または管理者）
+    const { data: membership } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (note.created_by !== user.id && membership?.role !== 'admin') {
+      return c.json({ error: '削除権限がありません' }, 403);
+    }
+
+    // ノート削除
+    const { error: deleteError } = await supabase
+      .from('project_notes')
+      .delete()
+      .eq('id', noteId);
+
+    if (deleteError) {
+      console.error('Delete note error:', deleteError);
+      return c.json({ error: 'ノートの削除に失敗しました' }, 500);
+    }
+
+    return c.json({
+      success: true,
+      message: 'ノートを削除しました',
+    });
+
+  } catch (error) {
+    console.error('Delete note error:', error);
+    return c.json({ error: `ノート削除中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// ノートコメント一覧取得
+app.get("/make-server-04680042/projects/:organizationId/:projectId/notes/:noteId/comments", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const noteId = c.req.param('noteId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 組織メンバーか確認
+    const { data: membership } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!membership) {
+      return c.json({ error: 'この組織のメンバーではありません' }, 403);
+    }
+
+    // コメント一覧取得
+    const { data: comments, error: commentsError } = await supabase
+      .from('project_note_comments')
+      .select('*')
+      .eq('note_id', noteId)
+      .order('created_at', { ascending: true });
+
+    if (commentsError) {
+      console.error('Fetch note comments error:', commentsError);
+      return c.json({ error: 'コメントの取得に失敗しました' }, 500);
+    }
+
+    // ユーザー名を取得
+    const commentsWithUser = await Promise.all((comments || []).map(async (comment) => {
+      const { data: userData } = await supabase.auth.admin.getUserById(comment.user_id);
+      return {
+        ...comment,
+        userName: userData?.user?.user_metadata?.name || 'Unknown',
+      };
+    }));
+
+    return c.json({
+      success: true,
+      comments: commentsWithUser,
+    });
+
+  } catch (error) {
+    console.error('Get note comments error:', error);
+    return c.json({ error: `コメント取得中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// ノートコメント作成
+app.post("/make-server-04680042/projects/:organizationId/:projectId/notes/:noteId/comments", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const noteId = c.req.param('noteId');
+    const { content } = await c.req.json();
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    if (!content || !content.trim()) {
+      return c.json({ error: 'コメント内容は必須です' }, 400);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 組織メンバーか確認
+    const { data: membership } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!membership) {
+      return c.json({ error: 'この組織のメンバーではありません' }, 403);
+    }
+
+    // コメント作成
+    const { data: comment, error: createError } = await supabase
+      .from('project_note_comments')
+      .insert({
+        note_id: noteId,
+        user_id: user.id,
+        content: content.trim(),
+      })
+      .select()
+      .single();
+
+    if (createError) {
+      console.error('Create note comment error:', createError);
+      return c.json({ error: 'コメントの作成に失敗しました' }, 500);
+    }
+
+    return c.json({
+      success: true,
+      message: 'コメントを追加しました',
+      comment: {
+        ...comment,
+        userName: user.user_metadata?.name || 'Unknown',
+      },
+    });
+
+  } catch (error) {
+    console.error('Create note comment error:', error);
+    return c.json({ error: `コメント作成中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// ノートコメント削除
+app.delete("/make-server-04680042/projects/:organizationId/:projectId/notes/:noteId/comments/:commentId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const commentId = c.req.param('commentId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // コメント取得
+    const { data: comment } = await supabase
+      .from('project_note_comments')
+      .select('user_id')
+      .eq('id', commentId)
+      .single();
+
+    if (!comment) {
+      return c.json({ error: 'コメントが見つかりません' }, 404);
+    }
+
+    // 削除権限チェック（作成者または管理者）
+    const { data: membership } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (comment.user_id !== user.id && membership?.role !== 'admin') {
+      return c.json({ error: '削除権限がありません' }, 403);
+    }
+
+    // コメント削除
+    const { error: deleteError } = await supabase
+      .from('project_note_comments')
+      .delete()
+      .eq('id', commentId);
+
+    if (deleteError) {
+      console.error('Delete note comment error:', deleteError);
+      return c.json({ error: 'コメントの削除に失敗しました' }, 500);
+    }
+
+    return c.json({
+      success: true,
+      message: 'コメントを削除しました',
+    });
+
+  } catch (error) {
+    console.error('Delete note comment error:', error);
     return c.json({ error: `コメント削除中にエラーが発生しました: ${error.message}` }, 500);
   }
 });

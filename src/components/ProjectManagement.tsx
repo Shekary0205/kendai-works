@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Plus, X, ChevronDown, ChevronRight, Edit2, Trash2, CheckCircle, Clock, AlertCircle, Folder, Calendar, User, List, MapPin, Loader2, Users, ArrowLeft, Send, MessageCircle, Pencil, History } from 'lucide-react';
+import { Plus, X, ChevronDown, ChevronRight, Edit2, Trash2, CheckCircle, Clock, AlertCircle, Folder, Calendar, User, List, MapPin, Loader2, Users, ArrowLeft, Send, MessageCircle, Pencil, History, FileText, StickyNote } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -52,6 +52,26 @@ interface TaskHistory {
   changedAt: string;
 }
 
+interface ProjectNote {
+  id: string;
+  project_id: string;
+  title: string;
+  content: string;
+  created_by: string;
+  createdByName: string;
+  created_at: string;
+  updated_at: string;
+}
+
+interface NoteComment {
+  id: string;
+  note_id: string;
+  user_id: string;
+  userName: string;
+  content: string;
+  created_at: string;
+}
+
 interface ProjectManagementProps {
   organizationName: string;
   organizationId: string;
@@ -79,6 +99,18 @@ export function ProjectManagement({
   const [filterStatus, setFilterStatus] = useState<'all' | 'my-projects' | Project['status']>('all');
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<{ type: 'project' | 'task'; id: string; projectId?: string; name: string } | null>(null);
+
+  // ノート関連ステート
+  const [showNotesModal, setShowNotesModal] = useState(false);
+  const [notes, setNotes] = useState<ProjectNote[]>([]);
+  const [loadingNotes, setLoadingNotes] = useState(false);
+  const [showAddNoteModal, setShowAddNoteModal] = useState(false);
+  const [selectedNote, setSelectedNote] = useState<ProjectNote | null>(null);
+  const [showNoteDetailModal, setShowNoteDetailModal] = useState(false);
+  const [noteComments, setNoteComments] = useState<NoteComment[]>([]);
+  const [loadingNoteComments, setLoadingNoteComments] = useState(false);
+  const [isEditingNote, setIsEditingNote] = useState(false);
+
   const supabase = createClient();
 
   // プロジェクト取得
@@ -380,6 +412,235 @@ export function ProjectManagement({
     }
   };
 
+  // ===== ノート関連関数 =====
+
+  // ノート一覧取得
+  const fetchNotes = async (targetProjectId: string) => {
+    try {
+      setLoadingNotes(true);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${targetProjectId}/notes`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setNotes(result.notes || []);
+      }
+    } catch (error) {
+      console.error('Failed to fetch notes:', error);
+    } finally {
+      setLoadingNotes(false);
+    }
+  };
+
+  // ノート作成
+  const createNote = async (title: string, content: string) => {
+    if (!selectedProject) return false;
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return false;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${selectedProject.id}/notes`,
+        {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ title, content }),
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        await fetchNotes(selectedProject.id);
+        return true;
+      } else {
+        alert(result.error || 'ノートの作成に失敗しました');
+        return false;
+      }
+    } catch (error) {
+      console.error('Failed to create note:', error);
+      alert('ノートの作成に失敗しました');
+      return false;
+    }
+  };
+
+  // ノート更新
+  const updateNote = async (noteId: string, title: string, content: string) => {
+    if (!selectedProject) return false;
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return false;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${selectedProject.id}/notes/${noteId}`,
+        {
+          method: 'PUT',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ title, content }),
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        await fetchNotes(selectedProject.id);
+        return true;
+      } else {
+        alert(result.error || 'ノートの更新に失敗しました');
+        return false;
+      }
+    } catch (error) {
+      console.error('Failed to update note:', error);
+      alert('ノートの更新に失敗しました');
+      return false;
+    }
+  };
+
+  // ノート削除
+  const deleteNote = async (noteId: string) => {
+    if (!selectedProject) return false;
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return false;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${selectedProject.id}/notes/${noteId}`,
+        {
+          method: 'DELETE',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        await fetchNotes(selectedProject.id);
+        return true;
+      } else {
+        alert(result.error || 'ノートの削除に失敗しました');
+        return false;
+      }
+    } catch (error) {
+      console.error('Failed to delete note:', error);
+      alert('ノートの削除に失敗しました');
+      return false;
+    }
+  };
+
+  // ノートコメント取得
+  const fetchNoteComments = async (noteId: string) => {
+    if (!selectedProject) return;
+
+    try {
+      setLoadingNoteComments(true);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${selectedProject.id}/notes/${noteId}/comments`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setNoteComments(result.comments || []);
+      }
+    } catch (error) {
+      console.error('Failed to fetch note comments:', error);
+    } finally {
+      setLoadingNoteComments(false);
+    }
+  };
+
+  // ノートコメント作成
+  const createNoteComment = async (noteId: string, content: string) => {
+    if (!selectedProject) return false;
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return false;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${selectedProject.id}/notes/${noteId}/comments`,
+        {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ content }),
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        await fetchNoteComments(noteId);
+        return true;
+      } else {
+        alert(result.error || 'コメントの追加に失敗しました');
+        return false;
+      }
+    } catch (error) {
+      console.error('Failed to create note comment:', error);
+      alert('コメントの追加に失敗しました');
+      return false;
+    }
+  };
+
+  // ノートコメント削除
+  const deleteNoteComment = async (noteId: string, commentId: string) => {
+    if (!selectedProject) return false;
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return false;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${selectedProject.id}/notes/${noteId}/comments/${commentId}`,
+        {
+          method: 'DELETE',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        await fetchNoteComments(noteId);
+        return true;
+      } else {
+        alert(result.error || 'コメントの削除に失敗しました');
+        return false;
+      }
+    } catch (error) {
+      console.error('Failed to delete note comment:', error);
+      alert('コメントの削除に失敗しました');
+      return false;
+    }
+  };
+
   const toggleProjectExpand = (projectIdToToggle: string) => {
     const newExpanded = new Set(expandedProjects);
     if (newExpanded.has(projectIdToToggle)) {
@@ -632,6 +893,17 @@ export function ProjectManagement({
 
                   {/* アクション */}
                   <div className="flex gap-2 flex-shrink-0">
+                    <button
+                      onClick={() => {
+                        setSelectedProject(project);
+                        fetchNotes(project.id);
+                        setShowNotesModal(true);
+                      }}
+                      className="p-2 text-gray-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors"
+                      title="ノート"
+                    >
+                      <StickyNote className="w-4 h-4" />
+                    </button>
                     <button
                       onClick={() => {
                         setSelectedProject(project);
@@ -1926,6 +2198,133 @@ function TaskDetailView({
         }}
       />
 
+      {/* ノート一覧モーダル */}
+      {showNotesModal && selectedProject && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black bg-opacity-50" onClick={() => setShowNotesModal(false)} />
+          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[80vh] overflow-hidden relative z-10">
+            <div className="flex items-center justify-between p-4 border-b border-gray-200">
+              <h3 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
+                <StickyNote className="w-5 h-5 text-amber-500" />
+                {selectedProject.title} のノート
+              </h3>
+              <button
+                onClick={() => setShowNotesModal(false)}
+                className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+              >
+                <X className="w-5 h-5 text-gray-600" />
+              </button>
+            </div>
+            <div className="p-4 overflow-y-auto max-h-[calc(80vh-140px)]">
+              {loadingNotes ? (
+                <div className="flex items-center justify-center py-8">
+                  <Loader2 className="w-6 h-6 animate-spin text-indigo-600" />
+                </div>
+              ) : notes.length === 0 ? (
+                <div className="text-center py-8 text-gray-500">
+                  <StickyNote className="w-12 h-12 mx-auto mb-2 text-gray-300" />
+                  <p>ノートがありません</p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {notes.map((note) => (
+                    <div
+                      key={note.id}
+                      className="p-4 bg-amber-50 border border-amber-200 rounded-lg cursor-pointer hover:bg-amber-100 transition-colors"
+                      onClick={() => {
+                        setSelectedNote(note);
+                        fetchNoteComments(note.id);
+                        setShowNoteDetailModal(true);
+                      }}
+                    >
+                      <h4 className="font-medium text-gray-900 mb-1">{note.title}</h4>
+                      {note.content && (
+                        <p className="text-gray-600 text-sm line-clamp-2">{note.content}</p>
+                      )}
+                      <div className="flex items-center gap-4 mt-2 text-xs text-gray-500">
+                        <span className="flex items-center gap-1">
+                          <User className="w-3 h-3" />
+                          {note.createdByName}
+                        </span>
+                        <span>
+                          {new Date(note.created_at).toLocaleDateString('ja-JP')}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="p-4 border-t border-gray-200">
+              <button
+                onClick={() => setShowAddNoteModal(true)}
+                className="w-full px-4 py-3 bg-gradient-to-r from-amber-500 to-orange-600 text-white rounded-lg hover:from-amber-600 hover:to-orange-700 transition-all flex items-center justify-center gap-2"
+              >
+                <Plus className="w-4 h-4" />
+                ノートを追加
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ノート追加モーダル */}
+      {showAddNoteModal && (
+        <AddNoteModal
+          onClose={() => setShowAddNoteModal(false)}
+          onSave={async (title, content) => {
+            const success = await createNote(title, content);
+            if (success) {
+              setShowAddNoteModal(false);
+            }
+          }}
+        />
+      )}
+
+      {/* ノート詳細モーダル */}
+      {showNoteDetailModal && selectedNote && selectedProject && (
+        <NoteDetailModal
+          note={selectedNote}
+          comments={noteComments}
+          loadingComments={loadingNoteComments}
+          isEditing={isEditingNote}
+          currentUserId={currentUserId}
+          currentUserRole={currentUserRole}
+          onClose={() => {
+            setShowNoteDetailModal(false);
+            setSelectedNote(null);
+            setIsEditingNote(false);
+          }}
+          onEdit={() => setIsEditingNote(true)}
+          onCancelEdit={() => setIsEditingNote(false)}
+          onSave={async (title, content) => {
+            const success = await updateNote(selectedNote.id, title, content);
+            if (success) {
+              setIsEditingNote(false);
+              // 更新後のノートを反映
+              setSelectedNote({ ...selectedNote, title, content });
+            }
+          }}
+          onDelete={async () => {
+            if (confirm('このノートを削除してもよろしいですか？')) {
+              const success = await deleteNote(selectedNote.id);
+              if (success) {
+                setShowNoteDetailModal(false);
+                setSelectedNote(null);
+              }
+            }
+          }}
+          onAddComment={async (content) => {
+            await createNoteComment(selectedNote.id, content);
+          }}
+          onDeleteComment={async (commentId) => {
+            if (confirm('このコメントを削除してもよろしいですか？')) {
+              await deleteNoteComment(selectedNote.id, commentId);
+            }
+          }}
+        />
+      )}
+
       {/* 編集履歴モーダル */}
       {showHistoryModal && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
@@ -2002,6 +2401,337 @@ function TaskDetailView({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+// ノート追加モーダルコンポーネント
+function AddNoteModal({
+  onClose,
+  onSave,
+}: {
+  onClose: () => void;
+  onSave: (title: string, content: string) => Promise<void>;
+}) {
+  const [title, setTitle] = useState('');
+  const [content, setContent] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const handleSave = async () => {
+    if (!title.trim()) {
+      alert('タイトルを入力してください');
+      return;
+    }
+    setSaving(true);
+    await onSave(title.trim(), content.trim());
+    setSaving(false);
+  };
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-black bg-opacity-50" onClick={onClose} />
+      <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full relative z-10">
+        <div className="flex items-center justify-between p-4 border-b border-gray-200">
+          <h3 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
+            <Plus className="w-5 h-5 text-amber-500" />
+            ノートを追加
+          </h3>
+          <button
+            onClick={onClose}
+            className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+          >
+            <X className="w-5 h-5 text-gray-600" />
+          </button>
+        </div>
+        <div className="p-4 space-y-4">
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">タイトル *</label>
+            <input
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="ノートのタイトル"
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:border-amber-500 outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">内容</label>
+            <textarea
+              value={content}
+              onChange={(e) => setContent(e.target.value)}
+              placeholder="ノートの内容を入力..."
+              rows={6}
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:border-amber-500 outline-none resize-none"
+            />
+          </div>
+        </div>
+        <div className="flex gap-3 p-4 border-t border-gray-200">
+          <button
+            onClick={onClose}
+            className="flex-1 px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
+          >
+            キャンセル
+          </button>
+          <button
+            onClick={handleSave}
+            disabled={saving || !title.trim()}
+            className="flex-1 px-4 py-2 bg-gradient-to-r from-amber-500 to-orange-600 text-white rounded-lg hover:from-amber-600 hover:to-orange-700 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+          >
+            {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+            作成
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ノート詳細モーダルコンポーネント
+function NoteDetailModal({
+  note,
+  comments,
+  loadingComments,
+  isEditing,
+  currentUserId,
+  currentUserRole,
+  onClose,
+  onEdit,
+  onCancelEdit,
+  onSave,
+  onDelete,
+  onAddComment,
+  onDeleteComment,
+}: {
+  note: ProjectNote;
+  comments: NoteComment[];
+  loadingComments: boolean;
+  isEditing: boolean;
+  currentUserId: string;
+  currentUserRole: 'admin' | 'member';
+  onClose: () => void;
+  onEdit: () => void;
+  onCancelEdit: () => void;
+  onSave: (title: string, content: string) => Promise<void>;
+  onDelete: () => Promise<void>;
+  onAddComment: (content: string) => Promise<void>;
+  onDeleteComment: (commentId: string) => Promise<void>;
+}) {
+  const [editTitle, setEditTitle] = useState(note.title);
+  const [editContent, setEditContent] = useState(note.content);
+  const [saving, setSaving] = useState(false);
+  const [newComment, setNewComment] = useState('');
+  const [sendingComment, setSendingComment] = useState(false);
+  const commentsEndRef = useRef<HTMLDivElement>(null);
+
+  const handleSave = async () => {
+    if (!editTitle.trim()) {
+      alert('タイトルを入力してください');
+      return;
+    }
+    setSaving(true);
+    await onSave(editTitle.trim(), editContent.trim());
+    setSaving(false);
+  };
+
+  const handleSendComment = async () => {
+    if (!newComment.trim()) return;
+    setSendingComment(true);
+    await onAddComment(newComment.trim());
+    setNewComment('');
+    setSendingComment(false);
+    // コメント追加後に最下部にスクロール
+    setTimeout(() => {
+      commentsEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }, 100);
+  };
+
+  const canEdit = note.created_by === currentUserId || currentUserRole === 'admin';
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-black bg-opacity-50" onClick={onClose} />
+      <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-hidden relative z-10 flex flex-col">
+        {/* ヘッダー */}
+        <div className="flex items-center justify-between p-4 border-b border-gray-200 flex-shrink-0">
+          <h3 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
+            <StickyNote className="w-5 h-5 text-amber-500" />
+            ノート詳細
+          </h3>
+          <div className="flex items-center gap-2">
+            {canEdit && !isEditing && (
+              <>
+                <button
+                  onClick={onEdit}
+                  className="p-2 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                  title="編集"
+                >
+                  <Edit2 className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={onDelete}
+                  className="p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                  title="削除"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </>
+            )}
+            <button
+              onClick={onClose}
+              className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+            >
+              <X className="w-5 h-5 text-gray-600" />
+            </button>
+          </div>
+        </div>
+
+        {/* ノート本文 */}
+        <div className="p-4 border-b border-gray-200 flex-shrink-0">
+          {isEditing ? (
+            <div className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">タイトル *</label>
+                <input
+                  type="text"
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:border-amber-500 outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">内容</label>
+                <textarea
+                  value={editContent}
+                  onChange={(e) => setEditContent(e.target.value)}
+                  rows={6}
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:border-amber-500 outline-none resize-none"
+                />
+              </div>
+              <div className="flex gap-3">
+                <button
+                  onClick={onCancelEdit}
+                  className="flex-1 px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
+                >
+                  キャンセル
+                </button>
+                <button
+                  onClick={handleSave}
+                  disabled={saving || !editTitle.trim()}
+                  className="flex-1 px-4 py-2 bg-gradient-to-r from-amber-500 to-orange-600 text-white rounded-lg hover:from-amber-600 hover:to-orange-700 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+                >
+                  {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                  保存
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div>
+              <h4 className="text-xl font-semibold text-gray-900 mb-2">{note.title}</h4>
+              {note.content ? (
+                <p className="text-gray-700 whitespace-pre-wrap">{note.content}</p>
+              ) : (
+                <p className="text-gray-400 italic">内容なし</p>
+              )}
+              <div className="flex items-center gap-4 mt-4 text-sm text-gray-500">
+                <span className="flex items-center gap-1">
+                  <User className="w-4 h-4" />
+                  {note.createdByName}
+                </span>
+                <span>
+                  作成: {new Date(note.created_at).toLocaleString('ja-JP')}
+                </span>
+                {note.updated_at !== note.created_at && (
+                  <span>
+                    更新: {new Date(note.updated_at).toLocaleString('ja-JP')}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* コメントセクション */}
+        <div className="flex-1 overflow-hidden flex flex-col min-h-0">
+          <div className="px-4 py-3 border-b border-gray-200 flex-shrink-0">
+            <h4 className="text-gray-900 flex items-center gap-2">
+              <MessageCircle className="w-4 h-4" />
+              コメント ({comments.length})
+            </h4>
+          </div>
+          <div className="flex-1 overflow-y-auto p-4">
+            {loadingComments ? (
+              <div className="flex items-center justify-center py-8">
+                <Loader2 className="w-6 h-6 animate-spin text-indigo-600" />
+              </div>
+            ) : comments.length === 0 ? (
+              <div className="text-center py-8 text-gray-500">
+                <MessageCircle className="w-8 h-8 mx-auto mb-2 text-gray-300" />
+                <p className="text-sm">コメントはありません</p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {comments.map((comment) => (
+                  <div key={comment.id} className="flex gap-3">
+                    <div className="w-8 h-8 bg-indigo-100 rounded-full flex items-center justify-center flex-shrink-0">
+                      <User className="w-4 h-4 text-indigo-600" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 mb-1">
+                        <span className="font-medium text-gray-900 text-sm">{comment.userName}</span>
+                        <span className="text-xs text-gray-500">
+                          {new Date(comment.created_at).toLocaleString('ja-JP', {
+                            month: 'numeric',
+                            day: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                        {(comment.user_id === currentUserId || currentUserRole === 'admin') && (
+                          <button
+                            onClick={() => onDeleteComment(comment.id)}
+                            className="p-1 text-gray-400 hover:text-red-600 rounded transition-colors"
+                            title="削除"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                      <p className="text-gray-700 text-sm whitespace-pre-wrap">{comment.content}</p>
+                    </div>
+                  </div>
+                ))}
+                <div ref={commentsEndRef} />
+              </div>
+            )}
+          </div>
+
+          {/* コメント入力 */}
+          <div className="p-4 border-t border-gray-200 flex-shrink-0">
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={newComment}
+                onChange={(e) => setNewComment(e.target.value)}
+                placeholder="コメントを入力..."
+                className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    handleSendComment();
+                  }
+                }}
+              />
+              <button
+                onClick={handleSendComment}
+                disabled={sendingComment || !newComment.trim()}
+                className="px-4 py-2 bg-gradient-to-r from-indigo-500 to-purple-600 text-white rounded-lg hover:from-indigo-600 hover:to-purple-700 transition-all disabled:opacity-50"
+              >
+                {sendingComment ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
