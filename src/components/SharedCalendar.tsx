@@ -286,6 +286,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
         });
       }
 
+      console.log('Fetched task deadlines:', deadlines);
       setTaskDeadlines(deadlines);
     } catch (error) {
       console.error('Failed to fetch task deadlines:', error);
