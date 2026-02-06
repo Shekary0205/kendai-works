@@ -234,8 +234,13 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
 
+      // 共有アンケートの場合は元の団体IDを使用
+      const surveyOrgId = selectedSurvey.is_shared && selectedSurvey.source_organization_id
+        ? selectedSurvey.source_organization_id
+        : organizationId;
+
       const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/surveys/${organizationId}/${selectedSurvey.id}/respond`,
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/surveys/${surveyOrgId}/${selectedSurvey.id}/respond`,
         {
           method: 'POST',
           headers: {
@@ -265,14 +270,19 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
   };
 
   // 回答一覧を取得
-  const fetchResponses = async (surveyId: string) => {
+  const fetchResponses = async (survey: Survey) => {
     setResponsesLoading(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
 
+      // 共有アンケートの場合は元の団体IDを使用
+      const surveyOrgId = survey.is_shared && survey.source_organization_id
+        ? survey.source_organization_id
+        : organizationId;
+
       const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/surveys/${organizationId}/${surveyId}/responses`,
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/surveys/${surveyOrgId}/${survey.id}/responses`,
         {
           headers: {
             'Authorization': `Bearer ${session.access_token}`,
@@ -580,7 +590,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                           <button
                             onClick={() => {
                               setSelectedSurvey(survey);
-                              fetchResponses(survey.id);
+                              fetchResponses(survey);
                               setView('results');
                             }}
                             className="p-2 text-gray-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
