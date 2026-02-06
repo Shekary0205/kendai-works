@@ -10775,36 +10775,55 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
 
     // 外部団体との共有処理
     if (sharedOrganizations && sharedOrganizations.length > 0) {
+      // 元団体の名前を先に取得
+      const { data: sourceOrgMember } = await supabase
+        .from('organization_members')
+        .select('organization_name')
+        .eq('organization_id', organizationId)
+        .limit(1)
+        .single();
+
+      const sourceOrgName = sourceOrgMember?.organization_name || organizationId;
+
       // 共有レコードを作成
       for (const targetOrgId of sharedOrganizations) {
-        await supabase
+        // 共有先団体の名前を取得
+        const { data: targetOrgMember } = await supabase
+          .from('organization_members')
+          .select('organization_name')
+          .eq('organization_id', targetOrgId)
+          .limit(1)
+          .single();
+
+        const targetOrgName = targetOrgMember?.organization_name || targetOrgId;
+
+        const { error: shareError } = await supabase
           .from('shared_surveys')
           .insert({
             survey_id: newSurvey.id,
             source_organization_id: organizationId,
+            source_organization_name: sourceOrgName,
             target_organization_id: targetOrgId,
+            target_organization_name: targetOrgName,
+            shared_by: user.id,
           });
+
+        if (shareError) {
+          console.error('Failed to insert shared_surveys:', shareError);
+        } else {
+          console.log('Successfully shared survey', newSurvey.id, 'with organization', targetOrgId);
+        }
       }
 
       // 共有先団体のメンバーに通知を送信
       for (const targetOrgId of sharedOrganizations) {
-        // 共有先団体の名前を取得
+        // 共有先団体のメンバーを取得
         const { data: targetOrgMembers } = await supabase
           .from('organization_members')
           .select('user_id, organization_name')
           .eq('organization_id', targetOrgId);
 
         if (targetOrgMembers && targetOrgMembers.length > 0) {
-          // 元団体の名前を取得
-          const { data: sourceOrgMember } = await supabase
-            .from('organization_members')
-            .select('organization_name')
-            .eq('organization_id', organizationId)
-            .limit(1)
-            .single();
-
-          const sourceOrgName = sourceOrgMember?.organization_name || organizationId;
-
           // 各メンバーに通知を作成
           for (const member of targetOrgMembers) {
             await createNotification(supabase, {
