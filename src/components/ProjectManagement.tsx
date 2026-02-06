@@ -1068,7 +1068,7 @@ export function ProjectManagement({
                       key={note.id}
                       className={`flex ${note.isOwn ? 'justify-end' : 'justify-start'}`}
                     >
-                      <div className={`max-w-[80%] ${note.isOwn ? 'order-2' : 'order-1'}`}>
+                      <div className={`max-w-[80%] ${note.isOwn ? 'text-right' : 'text-left'}`}>
                         <div className={`flex items-center gap-2 mb-1 text-xs text-gray-500 ${note.isOwn ? 'justify-end' : 'justify-start'}`}>
                           <span className="font-medium">{note.userName}</span>
                           <span>
@@ -1085,7 +1085,7 @@ export function ProjectManagement({
                           )}
                         </div>
                         {editingNoteId === note.id ? (
-                          <div className="space-y-2">
+                          <div className="space-y-2 text-left">
                             <textarea
                               value={editingNoteContent}
                               onChange={(e) => setEditingNoteContent(e.target.value)}
@@ -1110,9 +1110,9 @@ export function ProjectManagement({
                             </div>
                           </div>
                         ) : (
-                          <div className="group relative">
+                          <div className="group inline-block text-left">
                             <div
-                              className={`rounded-2xl px-4 py-2 ${
+                              className={`rounded-2xl px-4 py-2 inline-block ${
                                 note.isOwn
                                   ? 'bg-blue-500 text-white rounded-tr-sm'
                                   : 'bg-gray-200 text-gray-900 rounded-tl-sm'
@@ -1121,13 +1121,15 @@ export function ProjectManagement({
                               <p className="whitespace-pre-wrap text-sm break-words">{note.content}</p>
                             </div>
                             {note.isOwn && (
-                              <button
-                                onClick={() => startEditingNote(note)}
-                                className={`absolute -top-1 ${note.isOwn ? '-left-8' : '-right-8'} p-1 rounded-full bg-white shadow-sm opacity-0 group-hover:opacity-100 transition-opacity hover:bg-gray-100`}
-                                title="編集"
-                              >
-                                <Pencil className="w-3 h-3 text-gray-500" />
-                              </button>
+                              <div className="flex justify-end mt-1">
+                                <button
+                                  onClick={() => startEditingNote(note)}
+                                  className="p-1 rounded text-gray-400 opacity-0 group-hover:opacity-100 transition-opacity hover:text-gray-600 hover:bg-gray-200"
+                                  title="編集"
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                </button>
+                              </div>
                             )}
                           </div>
                         )}
