@@ -4479,9 +4479,30 @@ app.get("/make-server-04680042/todos/:organizationId/:todoId/history", async (c)
       return c.json({ error: 'この組織のメンバーではありません' }, 403);
     }
 
+    // todoIdがproject_tasksのIDかどうかを確認し、todo_idを取得
+    let historyTodoId = todoId;
+
+    // まずproject_tasksテーブルでtodo_idを探す
+    const { data: projectTask } = await supabase
+      .from('project_tasks')
+      .select('todo_id')
+      .eq('id', todoId)
+      .single();
+
+    if (projectTask?.todo_id) {
+      // project_taskに紐付くtodo_idがある場合はそれを使用
+      historyTodoId = projectTask.todo_id;
+    }
+
     // KVから編集履歴を取得
-    const historyKey = `task_history:${organizationId}:${todoId}`;
-    const history = await kv.get(historyKey) || [];
+    const historyKey = `task_history:${organizationId}:${historyTodoId}`;
+    let history = await kv.get(historyKey) || [];
+
+    // もし履歴が見つからず、project_taskの場合はtaskId自体でも検索
+    if (history.length === 0 && projectTask) {
+      const taskHistoryKey = `task_history:${organizationId}:${todoId}`;
+      history = await kv.get(taskHistoryKey) || [];
+    }
 
     return c.json({
       success: true,
