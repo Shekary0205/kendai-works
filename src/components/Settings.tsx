@@ -23,6 +23,7 @@ interface DeleteRequest {
   organizationName: string;
   requestedBy: string;
   requestedAt: string;
+  expiresAt?: string;
   requiredApprovals: string[];
   approvals: string[];
   status: 'pending' | 'ready';
@@ -1581,6 +1582,17 @@ export function Settings({
                         ? '全員の承認が完了しました。削除を実行できます。'
                         : `承認待ち: ${deleteRequest.approvals.length}/${deleteRequest.requiredApprovals.length}人が承認済み`}
                     </p>
+                    {deleteRequest.expiresAt && (
+                      <p className="text-blue-600 text-sm mt-2 flex items-center gap-1">
+                        <Clock className="w-4 h-4" />
+                        有効期限: {new Date(deleteRequest.expiresAt).toLocaleString('ja-JP', {
+                          month: 'numeric',
+                          day: 'numeric',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}まで（24時間以内に全員の承認が必要）
+                      </p>
+                    )}
                   </div>
 
                   {/* 承認状況 */}

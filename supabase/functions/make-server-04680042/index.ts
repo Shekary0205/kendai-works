@@ -670,12 +670,15 @@ app.post("/make-server-04680042/organizations/:organizationId/delete-request", a
       }, 400);
     }
 
-    // 削除リクエストを作成
+    // 削除リクエストを作成（24時間の有効期限付き）
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000); // 24時間後
     const deleteRequest = {
       organizationId,
       organizationName: membership.organization_name,
       requestedBy: user.id,
-      requestedAt: new Date().toISOString(),
+      requestedAt: now.toISOString(),
+      expiresAt: expiresAt.toISOString(),
       requiredApprovals: adminIds,
       approvals: [user.id], // リクエスト者は自動承認
       status: adminIds.length === 1 ? 'ready' : 'pending', // 管理者が1人なら即実行可能
@@ -736,7 +739,18 @@ app.get("/make-server-04680042/organizations/:organizationId/delete-request", as
     }
 
     const deleteRequestKey = `org_delete_request:${organizationId}`;
-    const deleteRequest = await kv.get(deleteRequestKey);
+    let deleteRequest = await kv.get(deleteRequestKey);
+
+    // 有効期限チェック（24時間経過していたら自動削除）
+    if (deleteRequest && deleteRequest.expiresAt) {
+      const expiresAt = new Date(deleteRequest.expiresAt);
+      if (new Date() > expiresAt) {
+        // 期限切れのため削除
+        await kv.del(deleteRequestKey);
+        console.log('Expired delete request removed:', organizationId);
+        deleteRequest = null;
+      }
+    }
 
     // 承認者の名前を取得
     let approverNames: string[] = [];
@@ -812,6 +826,16 @@ app.post("/make-server-04680042/organizations/:organizationId/delete-approve", a
 
     if (!deleteRequest) {
       return c.json({ error: '削除リクエストが見つかりません' }, 404);
+    }
+
+    // 有効期限チェック
+    if (deleteRequest.expiresAt) {
+      const expiresAt = new Date(deleteRequest.expiresAt);
+      if (new Date() > expiresAt) {
+        // 期限切れのため削除
+        await kv.del(deleteRequestKey);
+        return c.json({ error: '削除リクエストの有効期限（24時間）が切れました。再度リクエストしてください。' }, 400);
+      }
     }
 
     if (deleteRequest.approvals.includes(user.id)) {
@@ -928,6 +952,16 @@ app.post("/make-server-04680042/organizations/:organizationId/delete-execute", a
 
     if (!deleteRequest) {
       return c.json({ error: '削除リクエストが見つかりません' }, 404);
+    }
+
+    // 有効期限チェック
+    if (deleteRequest.expiresAt) {
+      const expiresAt = new Date(deleteRequest.expiresAt);
+      if (new Date() > expiresAt) {
+        // 期限切れのため削除
+        await kv.del(deleteRequestKey);
+        return c.json({ error: '削除リクエストの有効期限（24時間）が切れました。再度リクエストしてください。' }, 400);
+      }
     }
 
     if (deleteRequest.status !== 'ready') {
