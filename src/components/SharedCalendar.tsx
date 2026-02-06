@@ -604,7 +604,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                   }`}>
                     {date.getDate()}
                   </div>
-                  <div className="space-y-0">
+                  <div className="space-y-0.5">
                     {/* イベント表示 */}
                     {dayEvents.slice(0, maxVisibleItems).map((event) => {
                       const isParticipant = event.participants.some(p => p.id === currentUserId);
@@ -626,7 +626,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                       );
                     })}
                     {/* タスク期限表示 */}
-                    {showTaskDeadlines && dayDeadlines.slice(0, Math.max(0, maxVisibleItems - dayEvents.length)).map((task) => (
+                    {dayDeadlines.slice(0, Math.max(0, maxVisibleItems - dayEvents.length)).map((task) => (
                       <div
                         key={`task-${task.id}`}
                         onClick={(e) => e.stopPropagation()}
