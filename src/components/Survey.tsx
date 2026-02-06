@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { ClipboardList, Plus, ArrowLeft, Loader2, X, ChevronRight, Check, BarChart3, Trash2, Edit3, Users, Share2, Building2 } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -61,8 +61,43 @@ interface SurveyResponse {
 export function Survey({ organizationName, organizationId, currentUserId, currentUserName, onBack }: SurveyProps) {
   const [surveys, setSurveys] = useState<Survey[]>([]);
   const [loading, setLoading] = useState(true);
-  const [view, setView] = useState<'list' | 'create' | 'respond' | 'results'>('list');
+  const [viewState, setViewState] = useState<'list' | 'create' | 'respond' | 'results'>('list');
   const [selectedSurvey, setSelectedSurvey] = useState<Survey | null>(null);
+
+  // スクロール位置を管理するためのスタック
+  const scrollStackRef = useRef<{ view: string; scrollY: number }[]>([]);
+
+  // ビュー変更時にスクロール位置を保存
+  const setView = useCallback((newView: typeof viewState, saveScroll = true) => {
+    if (saveScroll && viewState !== newView) {
+      scrollStackRef.current.push({
+        view: viewState,
+        scrollY: window.scrollY,
+      });
+    }
+    setViewState(newView);
+    if (saveScroll) {
+      requestAnimationFrame(() => {
+        window.scrollTo(0, 0);
+      });
+    }
+  }, [viewState]);
+
+  // 前の画面に戻る（スクロール位置を復元）
+  const goBackWithScroll = useCallback(() => {
+    const previous = scrollStackRef.current.pop();
+    if (previous) {
+      setViewState(previous.view as typeof viewState);
+      requestAnimationFrame(() => {
+        window.scrollTo(0, previous.scrollY);
+      });
+    } else {
+      onBack();
+    }
+  }, [onBack]);
+
+  // view変数を使用する部分のためにエイリアス
+  const view = viewState;
   const [responses, setResponses] = useState<SurveyResponse[]>([]);
   const [responsesLoading, setResponsesLoading] = useState(false);
 
@@ -486,10 +521,13 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
             if (view === 'list') {
               onBack();
             } else {
-              setView('list');
-              setSelectedSurvey(null);
-              setAnswers({});
-              resetCreateForm();
+              // 内部ビューからリストに戻る場合はスクロール位置を復元
+              goBackWithScroll();
+              if (view !== 'list') {
+                setSelectedSurvey(null);
+                setAnswers({});
+                resetCreateForm();
+              }
             }
           }}
           className="flex items-center gap-2 text-gray-600 hover:text-gray-900 mb-4 transition-colors"

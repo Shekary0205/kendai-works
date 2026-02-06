@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Calendar, MessageCircle, Users, Settings, LogOut, ArrowLeft, ListTodo, Plus, Folder, BookOpen, Megaphone, X, Check, Trash2, Clock, Loader2, Package, ClipboardList, Building2 } from 'lucide-react';
 import { ConfirmDialog } from './ConfirmDialog';
 import { SharedCalendar } from './SharedCalendar';
@@ -55,8 +55,18 @@ export function Dashboard({
   const [currentUserRole, setCurrentUserRole] = useState<'admin' | 'member'>('member');
   const { isIOSPWA, viewportHeight } = useIOSPWA();
 
-  // ビュー変更時にブラウザ履歴を更新
-  const setCurrentView = (view: typeof currentView) => {
+  // スクロール位置を管理するためのスタック
+  const scrollStackRef = useRef<{ view: string; scrollY: number }[]>([]);
+
+  // ビュー変更時にブラウザ履歴を更新（スクロール位置を保存）
+  const setCurrentView = useCallback((view: typeof currentView, saveScroll = true) => {
+    if (saveScroll && currentView !== view) {
+      // 現在のスクロール位置を保存
+      scrollStackRef.current.push({
+        view: currentView,
+        scrollY: window.scrollY,
+      });
+    }
     setCurrentViewState(view);
     const url = new URL(window.location.href);
     if (view === 'dashboard') {
@@ -65,7 +75,33 @@ export function Dashboard({
       url.searchParams.set('view', view);
     }
     window.history.pushState({ view }, '', url.toString());
-  };
+    // 新しいビューに遷移したら画面トップへ
+    if (saveScroll) {
+      requestAnimationFrame(() => {
+        window.scrollTo(0, 0);
+      });
+    }
+  }, [currentView]);
+
+  // 前の画面に戻る（スクロール位置を復元）
+  const goBackWithScroll = useCallback(() => {
+    const previous = scrollStackRef.current.pop();
+    if (previous) {
+      setCurrentViewState(previous.view as typeof currentView);
+      const url = new URL(window.location.href);
+      if (previous.view === 'dashboard') {
+        url.searchParams.delete('view');
+      } else {
+        url.searchParams.set('view', previous.view);
+      }
+      window.history.replaceState({ view: previous.view }, '', url.toString());
+      requestAnimationFrame(() => {
+        window.scrollTo(0, previous.scrollY);
+      });
+    } else {
+      setCurrentView('dashboard', false);
+    }
+  }, [setCurrentView]);
 
   // ブラウザの戻る・進むボタンに対応
   useEffect(() => {
@@ -511,7 +547,7 @@ export function Dashboard({
             {/* 前の画面に戻るボタン（ダッシュボード以外で表示） */}
             {currentView !== 'dashboard' && (
               <button
-                onClick={() => setCurrentView('dashboard')}
+                onClick={goBackWithScroll}
                 className="mr-2 p-2 text-gray-500 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors"
                 title="ダッシュボードに戻る"
               >
@@ -790,7 +826,7 @@ export function Dashboard({
         {currentView === 'calendar' && (
           <>
             <button
-              onClick={() => setCurrentView('dashboard')}
+              onClick={goBackWithScroll}
               className="mb-4 flex items-center text-gray-600 hover:text-gray-900 transition-colors"
             >
               <ArrowLeft className="w-4 h-4 mr-2" />
@@ -808,7 +844,7 @@ export function Dashboard({
         {currentView === 'todo' && (
           <>
             <button
-              onClick={() => setCurrentView('dashboard')}
+              onClick={goBackWithScroll}
               className="mb-4 flex items-center text-gray-600 hover:text-gray-900 transition-colors"
             >
               <ArrowLeft className="w-4 h-4 mr-2" />
@@ -831,7 +867,7 @@ export function Dashboard({
             currentUser={userName}
             currentUserId={userId}
             currentUserRole={currentUserRole}
-            onBack={() => setCurrentView('dashboard')}
+            onBack={goBackWithScroll}
             onOrganizationJoined={onOrganizationJoined}
             onOrganizationDeleted={onBackToOrganizationSelector}
           />
@@ -844,7 +880,7 @@ export function Dashboard({
             currentUser={userName}
             currentUserId={userId}
             currentUserRole={currentUserRole}
-            onBack={() => setCurrentView('dashboard')}
+            onBack={goBackWithScroll}
           />
         )}
 
@@ -854,14 +890,14 @@ export function Dashboard({
             organizationId={organizationId}
             currentUserId={userId}
             currentUserName={userName}
-            onBack={() => setCurrentView('dashboard')}
+            onBack={goBackWithScroll}
           />
         )}
 
         {currentView === 'projects' && (
           <>
             <button
-              onClick={() => setCurrentView('dashboard')}
+              onClick={goBackWithScroll}
               className="mb-4 flex items-center text-gray-600 hover:text-gray-900 transition-colors"
             >
               <ArrowLeft className="w-4 h-4 mr-2" />
@@ -880,7 +916,7 @@ export function Dashboard({
         {currentView === 'manual' && (
           <>
             <button
-              onClick={() => setCurrentView('dashboard')}
+              onClick={goBackWithScroll}
               className="mb-4 flex items-center text-gray-600 hover:text-gray-900 transition-colors"
             >
               <ArrowLeft className="w-4 h-4 mr-2" />
@@ -900,7 +936,7 @@ export function Dashboard({
           <EquipmentManagement
             organizationName={organizationName}
             organizationId={organizationId}
-            onBack={() => setCurrentView('dashboard')}
+            onBack={goBackWithScroll}
           />
         )}
 
@@ -910,7 +946,7 @@ export function Dashboard({
             organizationId={organizationId}
             currentUserId={userId}
             currentUserName={userName}
-            onBack={() => setCurrentView('dashboard')}
+            onBack={goBackWithScroll}
           />
         )}
       </main>

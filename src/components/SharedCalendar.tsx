@@ -234,7 +234,12 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
         todos.forEach((todo: { id: string; title: string; due_date: string | null; completed: boolean }) => {
           if (todo.due_date && !addedTodoIds.has(todo.id)) {
             addedTodoIds.add(todo.id);
-            const dueDate = todo.due_date.split('T')[0];
+            // due_dateをYYYY-MM-DD形式に統一
+            let dueDate = todo.due_date;
+            if (dueDate.includes('T')) {
+              dueDate = dueDate.split('T')[0];
+            }
+            console.log(`Todo ${todo.title}: due_date = ${dueDate}`);
             deadlines.push({
               id: todo.id,
               title: todo.title,
@@ -254,7 +259,11 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
         todos.forEach((todo: { id: string; title: string; due_date: string | null; completed: boolean }) => {
           if (todo.due_date && !addedTodoIds.has(todo.id)) {
             addedTodoIds.add(todo.id);
-            const dueDate = todo.due_date.split('T')[0];
+            // due_dateをYYYY-MM-DD形式に統一
+            let dueDate = todo.due_date;
+            if (dueDate.includes('T')) {
+              dueDate = dueDate.split('T')[0];
+            }
             deadlines.push({
               id: todo.id,
               title: todo.title,
@@ -275,10 +284,16 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
           if (project.tasks) {
             project.tasks.forEach((task) => {
               if (task.due_date) {
+                // due_dateをYYYY-MM-DD形式に統一
+                let dueDate = task.due_date;
+                if (dueDate.includes('T')) {
+                  dueDate = dueDate.split('T')[0];
+                }
+                console.log(`Project task ${task.title}: due_date = ${dueDate}`);
                 deadlines.push({
                   id: task.id,
                   title: task.title,
-                  due_date: task.due_date,
+                  due_date: dueDate,
                   type: 'project_task',
                   projectTitle: project.title,
                   completed: task.completed,
@@ -462,7 +477,11 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
   const getDeadlinesForDate = (date: Date) => {
     if (!showTaskDeadlines) return [];
     const dateString = formatDateToString(date);
-    return taskDeadlines.filter(task => task.due_date === dateString);
+    const matched = taskDeadlines.filter(task => task.due_date === dateString);
+    if (matched.length > 0) {
+      console.log(`Date ${dateString}: found ${matched.length} deadlines`, matched);
+    }
+    return matched;
   };
 
   const isToday = (date: Date) => {
