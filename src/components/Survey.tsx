@@ -129,14 +129,12 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
 
       const result = await response.json();
       if (response.ok && result.connections) {
-        // 承認済みの接続のみを取得
-        const approvedConnections = result.connections
-          .filter((c: any) => c.status === 'accepted')
-          .map((c: any) => ({
-            id: c.connected_organization_id,
-            name: c.connected_organization_name,
-          }));
-        setConnectedOrganizations(approvedConnections);
+        // 接続済み団体を取得（APIは id と name を返す）
+        const connectedOrgs = result.connections.map((c: any) => ({
+          id: c.id,
+          name: c.name,
+        }));
+        setConnectedOrganizations(connectedOrgs);
       }
     } catch (error) {
       console.error('Failed to fetch connected organizations:', error);
