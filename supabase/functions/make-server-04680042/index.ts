@@ -7004,6 +7004,7 @@ app.get("/make-server-04680042/users/:userId/profile", async (c) => {
 app.post("/make-server-04680042/auth/password-reset", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const origin = c.req.header('Origin') || c.req.header('Referer')?.replace(/\/$/, '') || 'https://kendai-works.vercel.app';
 
     if (!accessToken) {
       return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
@@ -7023,9 +7024,9 @@ app.post("/make-server-04680042/auth/password-reset", async (c) => {
       return c.json({ error: 'メールアドレスが登録されていません' }, 400);
     }
 
-    // パスワードリセットメールを送信
+    // パスワードリセットメールを送信（クライアントのOriginを使用）
     const { error: resetError } = await supabase.auth.resetPasswordForEmail(user.email, {
-      redirectTo: `${Deno.env.get('SITE_URL') || 'http://localhost:5173'}/reset-password`,
+      redirectTo: origin,
     });
 
     if (resetError) {
