@@ -10924,7 +10924,7 @@ app.post("/make-server-04680042/surveys/:organizationId/:surveyId/respond", asyn
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
 
-    const { answers } = await c.req.json();
+    const { answers, respondentOrganizationId } = await c.req.json();
 
     // アンケートの存在確認
     const surveysKey = `surveys:${organizationId}`;
@@ -10944,12 +10944,31 @@ app.post("/make-server-04680042/surveys/:organizationId/:surveyId/respond", asyn
       return c.json({ error: '既に回答済みです' }, 400);
     }
 
+    // 回答者の団体情報を取得
+    let respondentOrgName = null;
+    const actualRespondentOrgId = respondentOrganizationId || organizationId;
+
+    const { data: respondentOrgMember } = await supabase
+      .from('organization_members')
+      .select('organization_name')
+      .eq('organization_id', actualRespondentOrgId)
+      .eq('user_id', user.id)
+      .limit(1)
+      .single();
+
+    if (respondentOrgMember) {
+      respondentOrgName = respondentOrgMember.organization_name;
+    }
+
     // 回答を保存
     const newResponse = {
       id: crypto.randomUUID(),
       survey_id: surveyId,
       user_id: user.id,
       user_name: user.user_metadata?.name || user.email,
+      user_avatar_url: user.user_metadata?.avatar_url || null,
+      organization_id: actualRespondentOrgId,
+      organization_name: respondentOrgName,
       answers,
       submitted_at: new Date().toISOString(),
     };

@@ -51,6 +51,9 @@ interface SurveyResponse {
   survey_id: string;
   user_id: string;
   user_name: string;
+  user_avatar_url?: string;
+  organization_id?: string;
+  organization_name?: string;
   answers: { [questionId: string]: string | string[] };
   submitted_at: string;
 }
@@ -247,7 +250,10 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
             'Authorization': `Bearer ${session.access_token}`,
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({ answers }),
+          body: JSON.stringify({
+            answers,
+            respondentOrganizationId: organizationId,
+          }),
         }
       );
 
@@ -962,14 +968,30 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
             </div>
           ) : (
             <div className="space-y-6">
-              {responses.map((response, responseIndex) => (
+              {responses.map((response) => (
                 <div key={response.id} className="border border-gray-200 rounded-xl p-4">
                   <div className="flex items-center justify-between mb-4">
-                    <div className="flex items-center gap-2">
-                      <span className="w-8 h-8 bg-blue-100 text-blue-600 rounded-full flex items-center justify-center text-sm font-medium">
-                        {responseIndex + 1}
-                      </span>
-                      <span className="font-medium text-gray-900">{response.user_name}</span>
+                    <div className="flex items-center gap-3">
+                      {response.user_avatar_url ? (
+                        <img
+                          src={response.user_avatar_url}
+                          alt={response.user_name}
+                          className="w-10 h-10 rounded-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-10 h-10 bg-gradient-to-br from-blue-400 to-indigo-500 rounded-full flex items-center justify-center text-white font-medium">
+                          {response.user_name.charAt(0).toUpperCase()}
+                        </div>
+                      )}
+                      <div>
+                        <span className="font-medium text-gray-900">{response.user_name}</span>
+                        {response.organization_name && response.organization_id !== organizationId && (
+                          <div className="flex items-center gap-1 text-sm text-purple-600">
+                            <Building2 className="w-3 h-3" />
+                            <span>{response.organization_name}</span>
+                          </div>
+                        )}
+                      </div>
                     </div>
                     <span className="text-sm text-gray-500">{formatDate(response.submitted_at)}</span>
                   </div>
