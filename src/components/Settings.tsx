@@ -58,15 +58,6 @@ export function Settings({
   };
 
   const faculties = Object.keys(facultyDepartments);
-  const [notifications, setNotifications] = useState({
-    chatMessages: true,
-    chatGroupMessages: true,
-    todoAssignments: true,
-    todoComments: true,
-    calendarEvents: true,
-    manualUpdates: true,
-    projectUpdates: true,
-  });
   const [inviteCodes, setInviteCodes] = useState<any[]>([]);
   const [isGeneratingCode, setIsGeneratingCode] = useState(false);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
@@ -983,79 +974,6 @@ export function Settings({
         )}
       </div>
 
-      {/* 通知設定 */}
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
-            <Bell className="w-5 h-5 text-white" />
-          </div>
-          <div>
-            <h3 className="text-gray-900">通知設定</h3>
-            <p className="text-gray-500 text-sm">受信する通知の種類を選択できます</p>
-          </div>
-        </div>
-
-        <div className="space-y-4">
-          <div className="border-b border-gray-200 pb-2 mb-2">
-            <p className="text-sm font-medium text-gray-700">チャット</p>
-          </div>
-          <ToggleOption
-            label="個人チャットメッセージ"
-            description="個人チャットで新しいメッセージを受信したときに通知"
-            checked={notifications.chatMessages}
-            onChange={(checked) => setNotifications({ ...notifications, chatMessages: checked })}
-          />
-          <ToggleOption
-            label="グループチャットメッセージ"
-            description="グループチャットで新しいメッセージを受信したときに通知"
-            checked={notifications.chatGroupMessages}
-            onChange={(checked) => setNotifications({ ...notifications, chatGroupMessages: checked })}
-          />
-
-          <div className="border-b border-gray-200 pb-2 mb-2 mt-6">
-            <p className="text-sm font-medium text-gray-700">タスク</p>
-          </div>
-          <ToggleOption
-            label="タスク割り当て"
-            description="新しいタスクが割り当てられたときに通知"
-            checked={notifications.todoAssignments}
-            onChange={(checked) => setNotifications({ ...notifications, todoAssignments: checked })}
-          />
-          <ToggleOption
-            label="タスクコメント"
-            description="タスクに新しいコメントが追加されたときに通知"
-            checked={notifications.todoComments}
-            onChange={(checked) => setNotifications({ ...notifications, todoComments: checked })}
-          />
-
-          <div className="border-b border-gray-200 pb-2 mb-2 mt-6">
-            <p className="text-sm font-medium text-gray-700">カレンダー・イベント</p>
-          </div>
-          <ToggleOption
-            label="カレンダーイベント"
-            description="カレンダーにイベントが追加・更新されたときに通知"
-            checked={notifications.calendarEvents}
-            onChange={(checked) => setNotifications({ ...notifications, calendarEvents: checked })}
-          />
-
-          <div className="border-b border-gray-200 pb-2 mb-2 mt-6">
-            <p className="text-sm font-medium text-gray-700">その他</p>
-          </div>
-          <ToggleOption
-            label="マニュアル更新"
-            description="新しいマニュアルが追加されたときに通知"
-            checked={notifications.manualUpdates}
-            onChange={(checked) => setNotifications({ ...notifications, manualUpdates: checked })}
-          />
-          <ToggleOption
-            label="案件更新"
-            description="案件が追加・更新されたときに通知"
-            checked={notifications.projectUpdates}
-            onChange={(checked) => setNotifications({ ...notifications, projectUpdates: checked })}
-          />
-        </div>
-      </div>
-
       {/* セキュリティ */}
       <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
         <div className="flex items-center gap-3 mb-6">
@@ -1172,36 +1090,6 @@ export function Settings({
           </div>
         </div>
       )}
-    </div>
-  );
-}
-
-interface ToggleOptionProps {
-  label: string;
-  description: string;
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-}
-
-function ToggleOption({ label, description, checked, onChange }: ToggleOptionProps) {
-  return (
-    <div className="flex items-center justify-between p-4 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors">
-      <div className="flex-1">
-        <p className="text-gray-900">{label}</p>
-        <p className="text-gray-600 text-sm mt-1">{description}</p>
-      </div>
-      <button
-        onClick={() => onChange(!checked)}
-        className={`relative w-12 h-6 rounded-full transition-colors ${
-          checked ? 'bg-blue-500' : 'bg-gray-300'
-        }`}
-      >
-        <div
-          className={`absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full transition-transform ${
-            checked ? 'transform translate-x-6' : ''
-          }`}
-        />
-      </button>
     </div>
   );
 }

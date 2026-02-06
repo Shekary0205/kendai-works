@@ -942,23 +942,6 @@ function CategoryManageModal({ categories, currentUserRole, onClose, onAdd, onDe
           {/* カテゴリ追加フォーム */}
           <div className="space-y-3">
             <label className="block text-gray-700 font-medium">カテゴリを追加</label>
-            {/* カラー選択 */}
-            <div>
-              <p className="text-sm text-gray-500 mb-2">カラーを選択</p>
-              <div className="flex flex-wrap gap-2">
-                {CATEGORY_COLORS.map(color => (
-                  <button
-                    key={color}
-                    type="button"
-                    onClick={() => setSelectedColor(color)}
-                    className={`w-8 h-8 rounded-full transition-all ${
-                      selectedColor === color ? 'ring-2 ring-offset-2 ring-blue-500 scale-110' : 'hover:scale-105'
-                    }`}
-                    style={{ backgroundColor: color }}
-                  />
-                ))}
-              </div>
-            </div>
             {/* カテゴリ名入力 */}
             <div className="flex gap-2">
               <input
@@ -982,6 +965,23 @@ function CategoryManageModal({ categories, currentUserRole, onClose, onAdd, onDe
                 {adding ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
                 追加
               </button>
+            </div>
+            {/* カラー選択 */}
+            <div>
+              <p className="text-sm text-gray-500 mb-2">カラーを選択</p>
+              <div className="flex flex-wrap gap-2">
+                {CATEGORY_COLORS.map(color => (
+                  <button
+                    key={color}
+                    type="button"
+                    onClick={() => setSelectedColor(color)}
+                    className={`w-8 h-8 rounded-full transition-all ${
+                      selectedColor === color ? 'ring-2 ring-offset-2 ring-blue-500 scale-110' : 'hover:scale-105'
+                    }`}
+                    style={{ backgroundColor: color }}
+                  />
+                ))}
+              </div>
             </div>
           </div>
 
