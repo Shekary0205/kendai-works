@@ -417,22 +417,31 @@ export function ProjectManagement({
   // ノート一覧取得
   const fetchNotes = async (targetProjectId: string) => {
     try {
+      console.log('fetchNotes called for project:', targetProjectId);
       setLoadingNotes(true);
       const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
+      if (!session) {
+        console.error('No session found');
+        return;
+      }
 
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${targetProjectId}/notes`,
-        {
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-          },
-        }
-      );
+      const url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${targetProjectId}/notes`;
+      console.log('Fetching notes from:', url);
 
+      const response = await fetch(url, {
+        headers: {
+          'Authorization': `Bearer ${session.access_token}`,
+        },
+      });
+
+      console.log('Response status:', response.status);
       const result = await response.json();
+      console.log('Response result:', result);
+
       if (response.ok && result.success) {
         setNotes(result.notes || []);
+      } else {
+        console.error('API error:', result.error);
       }
     } catch (error) {
       console.error('Failed to fetch notes:', error);
@@ -897,8 +906,10 @@ export function ProjectManagement({
                       onClick={(e) => {
                         e.stopPropagation();
                         console.log('Notes button clicked for project:', project.id);
+                        console.log('Setting selectedProject to:', project);
                         setSelectedProject(project);
                         fetchNotes(project.id);
+                        console.log('Setting showNotesModal to true');
                         setShowNotesModal(true);
                       }}
                       className="p-2 text-gray-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors cursor-pointer"
