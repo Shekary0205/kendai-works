@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Plus, X, ChevronDown, ChevronRight, Edit2, Trash2, CheckCircle, Clock, AlertCircle, Folder, Calendar, User, List, MapPin, Loader2, Users, ArrowLeft, Send, MessageCircle, Pencil, History, FileText } from 'lucide-react';
+import { Plus, X, ChevronDown, ChevronRight, Edit2, Trash2, CheckCircle, Clock, AlertCircle, Folder, Calendar, User, List, MapPin, Loader2, Users, ArrowLeft, Send, StickyNote, Pencil, History, FileText } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -52,7 +52,7 @@ interface TaskHistory {
   changedAt: string;
 }
 
-interface ProjectComment {
+interface ProjectNote {
   id: string;
   project_id: string;
   user_id: string;
@@ -91,13 +91,15 @@ export function ProjectManagement({
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<{ type: 'project' | 'task'; id: string; projectId?: string; name: string } | null>(null);
 
-  // 案件コメント関連ステート
-  const [showProjectCommentsModal, setShowProjectCommentsModal] = useState(false);
-  const [commentsProject, setCommentsProject] = useState<Project | null>(null);
-  const [projectComments, setProjectComments] = useState<ProjectComment[]>([]);
-  const [loadingProjectComments, setLoadingProjectComments] = useState(false);
-  const [newProjectComment, setNewProjectComment] = useState('');
-  const [sendingProjectComment, setSendingProjectComment] = useState(false);
+  // 案件ノート関連ステート
+  const [showProjectNotesModal, setShowProjectNotesModal] = useState(false);
+  const [notesProject, setNotesProject] = useState<Project | null>(null);
+  const [projectNotes, setProjectNotes] = useState<ProjectNote[]>([]);
+  const [loadingProjectNotes, setLoadingProjectNotes] = useState(false);
+  const [newProjectNote, setNewProjectNote] = useState('');
+  const [sendingProjectNote, setSendingProjectNote] = useState(false);
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [editingNoteContent, setEditingNoteContent] = useState('');
 
   const supabase = createClient();
 
@@ -400,12 +402,12 @@ export function ProjectManagement({
     }
   };
 
-  // ===== 案件コメント関連関数 =====
+  // ===== 案件ノート関連関数 =====
 
-  // 案件コメント取得
-  const fetchProjectComments = async (targetProjectId: string) => {
+  // 案件ノート取得
+  const fetchProjectNotes = async (targetProjectId: string) => {
     try {
-      setLoadingProjectComments(true);
+      setLoadingProjectNotes(true);
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
 
@@ -420,65 +422,115 @@ export function ProjectManagement({
 
       const result = await response.json();
       if (response.ok && result.success) {
-        setProjectComments(result.comments || []);
+        setProjectNotes(result.comments || []);
       }
     } catch (error) {
-      console.error('Failed to fetch project comments:', error);
+      console.error('Failed to fetch project notes:', error);
     } finally {
-      setLoadingProjectComments(false);
+      setLoadingProjectNotes(false);
     }
   };
 
-  // 案件コメント送信
-  const sendProjectComment = async () => {
-    if (!commentsProject || !newProjectComment.trim() || sendingProjectComment) return;
+  // 案件ノート送信
+  const sendProjectNote = async () => {
+    if (!notesProject || !newProjectNote.trim() || sendingProjectNote) return;
 
-    setSendingProjectComment(true);
+    setSendingProjectNote(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
 
       const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${commentsProject.id}/comments`,
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${notesProject.id}/comments`,
         {
           method: 'POST',
           headers: {
             'Authorization': `Bearer ${session.access_token}`,
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({ content: newProjectComment }),
+          body: JSON.stringify({ content: newProjectNote }),
         }
       );
 
       const result = await response.json();
       if (response.ok && result.success) {
-        setProjectComments([...projectComments, result.comment]);
-        setNewProjectComment('');
+        setProjectNotes([...projectNotes, result.comment]);
+        setNewProjectNote('');
       } else {
-        alert(result.error || 'コメントの送信に失敗しました');
+        alert(result.error || 'ノートの送信に失敗しました');
       }
     } catch (error) {
-      console.error('Failed to send project comment:', error);
-      alert('コメントの送信に失敗しました');
+      console.error('Failed to send project note:', error);
+      alert('ノートの送信に失敗しました');
     } finally {
-      setSendingProjectComment(false);
+      setSendingProjectNote(false);
     }
   };
 
-  // 案件コメントモーダルを開く
-  const openProjectCommentsModal = (project: Project) => {
-    setCommentsProject(project);
-    setProjectComments([]);
-    fetchProjectComments(project.id);
-    setShowProjectCommentsModal(true);
+  // 案件ノート編集
+  const updateProjectNote = async (noteId: string) => {
+    if (!notesProject || !editingNoteContent.trim()) return;
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${notesProject.id}/comments/${noteId}`,
+        {
+          method: 'PUT',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ content: editingNoteContent }),
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setProjectNotes(projectNotes.map(note =>
+          note.id === noteId ? { ...note, content: editingNoteContent, updated_at: new Date().toISOString() } : note
+        ));
+        setEditingNoteId(null);
+        setEditingNoteContent('');
+      } else {
+        alert(result.error || 'ノートの更新に失敗しました');
+      }
+    } catch (error) {
+      console.error('Failed to update project note:', error);
+      alert('ノートの更新に失敗しました');
+    }
   };
 
-  // 案件コメントモーダルを閉じる
-  const closeProjectCommentsModal = () => {
-    setShowProjectCommentsModal(false);
-    setCommentsProject(null);
-    setProjectComments([]);
-    setNewProjectComment('');
+  // ノート編集開始
+  const startEditingNote = (note: ProjectNote) => {
+    setEditingNoteId(note.id);
+    setEditingNoteContent(note.content);
+  };
+
+  // ノート編集キャンセル
+  const cancelEditingNote = () => {
+    setEditingNoteId(null);
+    setEditingNoteContent('');
+  };
+
+  // 案件ノートモーダルを開く
+  const openProjectNotesModal = (project: Project) => {
+    setNotesProject(project);
+    setProjectNotes([]);
+    fetchProjectNotes(project.id);
+    setShowProjectNotesModal(true);
+  };
+
+  // 案件ノートモーダルを閉じる
+  const closeProjectNotesModal = () => {
+    setShowProjectNotesModal(false);
+    setNotesProject(null);
+    setProjectNotes([]);
+    setNewProjectNote('');
+    setEditingNoteId(null);
+    setEditingNoteContent('');
   };
 
   const toggleProjectExpand = (projectIdToToggle: string) => {
@@ -737,12 +789,12 @@ export function ProjectManagement({
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        openProjectCommentsModal(project);
+                        openProjectNotesModal(project);
                       }}
-                      className="p-2 text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
-                      title="コメント"
+                      className="p-2 text-gray-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors"
+                      title="ノート"
                     >
-                      <MessageCircle className="w-4 h-4" />
+                      <StickyNote className="w-4 h-4" />
                     </button>
                     <button
                       type="button"
@@ -958,8 +1010,8 @@ export function ProjectManagement({
         }}
       />
 
-      {/* 案件コメントモーダル - 下からスライドアップ */}
-      {showProjectCommentsModal && commentsProject && (
+      {/* 案件ノートモーダル - 下からスライドアップ */}
+      {showProjectNotesModal && notesProject && (
         <div className="fixed inset-x-0 bottom-0 z-50 flex justify-center pointer-events-none">
           <div
             className="bg-white rounded-t-2xl shadow-2xl max-w-2xl w-full max-h-[70vh] overflow-hidden flex flex-col pointer-events-auto animate-slide-up"
@@ -975,13 +1027,13 @@ export function ProjectManagement({
               <div className="flex items-center justify-between px-4 pb-3">
                 <div>
                   <h3 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
-                    <MessageCircle className="w-5 h-5 text-indigo-600" />
-                    コメント
+                    <StickyNote className="w-5 h-5 text-amber-600" />
+                    ノート
                   </h3>
-                  <p className="text-sm text-gray-500 mt-0.5">{commentsProject.title}</p>
+                  <p className="text-sm text-gray-500 mt-0.5">{notesProject.title}</p>
                 </div>
                 <button
-                  onClick={closeProjectCommentsModal}
+                  onClick={closeProjectNotesModal}
                   className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
                 >
                   <X className="w-5 h-5 text-gray-600" />
@@ -989,22 +1041,22 @@ export function ProjectManagement({
               </div>
             </div>
 
-            {/* コメント一覧 */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-gray-50">
-              {loadingProjectComments ? (
+            {/* ノート一覧 */}
+            <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-amber-50/50">
+              {loadingProjectNotes ? (
                 <div className="flex items-center justify-center py-8">
-                  <Loader2 className="w-6 h-6 animate-spin text-indigo-600" />
+                  <Loader2 className="w-6 h-6 animate-spin text-amber-600" />
                 </div>
-              ) : projectComments.length === 0 ? (
+              ) : projectNotes.length === 0 ? (
                 <div className="text-center py-8 text-gray-500">
-                  <MessageCircle className="w-12 h-12 mx-auto mb-2 text-gray-300" />
-                  <p>まだコメントがありません</p>
-                  <p className="text-sm">最初のコメントを投稿しましょう</p>
+                  <StickyNote className="w-12 h-12 mx-auto mb-2 text-gray-300" />
+                  <p>まだノートがありません</p>
+                  <p className="text-sm">最初のノートを投稿しましょう</p>
                 </div>
               ) : (
-                projectComments.map((comment) => {
-                  const contentLength = comment.content.length;
-                  const hasNewline = comment.content.includes('\n');
+                projectNotes.map((note) => {
+                  const contentLength = note.content.length;
+                  const hasNewline = note.content.includes('\n');
                   const maxWidthClass = hasNewline || contentLength > 50
                     ? 'max-w-[80%]'
                     : contentLength > 20
@@ -1013,14 +1065,14 @@ export function ProjectManagement({
 
                   return (
                     <div
-                      key={comment.id}
-                      className={`flex ${comment.isOwn ? 'justify-end' : 'justify-start'}`}
+                      key={note.id}
+                      className={`flex ${note.isOwn ? 'justify-end' : 'justify-start'}`}
                     >
-                      <div className={`${maxWidthClass} ${comment.isOwn ? 'order-2' : 'order-1'}`}>
-                        <div className={`flex items-center gap-2 mb-1 text-xs text-gray-500 ${comment.isOwn ? 'justify-end' : 'justify-start'}`}>
-                          <span className="font-medium">{comment.userName}</span>
+                      <div className={`${maxWidthClass} ${note.isOwn ? 'order-2' : 'order-1'}`}>
+                        <div className={`flex items-center gap-2 mb-1 text-xs text-gray-500 ${note.isOwn ? 'justify-end' : 'justify-start'}`}>
+                          <span className="font-medium">{note.userName}</span>
                           <span>
-                            {new Date(comment.created_at).toLocaleString('ja-JP', {
+                            {new Date(note.created_at).toLocaleString('ja-JP', {
                               year: 'numeric',
                               month: '2-digit',
                               day: '2-digit',
@@ -1028,16 +1080,57 @@ export function ProjectManagement({
                               minute: '2-digit',
                             })}
                           </span>
+                          {note.updated_at !== note.created_at && (
+                            <span className="text-gray-400">(編集済み)</span>
+                          )}
                         </div>
-                        <div
-                          className={`rounded-2xl px-4 py-2 inline-block ${
-                            comment.isOwn
-                              ? 'bg-blue-500 text-white rounded-tr-sm'
-                              : 'bg-white text-gray-900 rounded-tl-sm shadow-sm'
-                          }`}
-                        >
-                          <p className="whitespace-pre-wrap text-sm break-words">{comment.content}</p>
-                        </div>
+                        {editingNoteId === note.id ? (
+                          <div className="space-y-2">
+                            <textarea
+                              value={editingNoteContent}
+                              onChange={(e) => setEditingNoteContent(e.target.value)}
+                              className="w-full px-3 py-2 border border-amber-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 resize-none text-sm"
+                              rows={3}
+                              autoFocus
+                            />
+                            <div className="flex gap-2 justify-end">
+                              <button
+                                onClick={cancelEditingNote}
+                                className="px-3 py-1 text-sm text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
+                              >
+                                キャンセル
+                              </button>
+                              <button
+                                onClick={() => updateProjectNote(note.id)}
+                                disabled={!editingNoteContent.trim()}
+                                className="px-3 py-1 text-sm bg-amber-500 text-white rounded-lg hover:bg-amber-600 transition-colors disabled:opacity-50"
+                              >
+                                保存
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="group relative">
+                            <div
+                              className={`rounded-2xl px-4 py-2 inline-block ${
+                                note.isOwn
+                                  ? 'bg-amber-500 text-white rounded-tr-sm'
+                                  : 'bg-white text-gray-900 rounded-tl-sm shadow-sm'
+                              }`}
+                            >
+                              <p className="whitespace-pre-wrap text-sm break-words">{note.content}</p>
+                            </div>
+                            {note.isOwn && (
+                              <button
+                                onClick={() => startEditingNote(note)}
+                                className={`absolute -top-1 ${note.isOwn ? '-left-8' : '-right-8'} p-1 rounded-full bg-white shadow-sm opacity-0 group-hover:opacity-100 transition-opacity hover:bg-gray-100`}
+                                title="編集"
+                              >
+                                <Pencil className="w-3 h-3 text-gray-500" />
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </div>
                   );
@@ -1045,28 +1138,28 @@ export function ProjectManagement({
               )}
             </div>
 
-            {/* コメント入力 */}
+            {/* ノート入力 */}
             <div className="border-t border-gray-200 p-4 flex-shrink-0 bg-white">
               <div className="flex gap-3">
                 <textarea
-                  value={newProjectComment}
-                  onChange={(e) => setNewProjectComment(e.target.value)}
+                  value={newProjectNote}
+                  onChange={(e) => setNewProjectNote(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.shiftKey) {
                       e.preventDefault();
-                      sendProjectComment();
+                      sendProjectNote();
                     }
                   }}
-                  placeholder="コメントを入力... (Enter で送信、Shift+Enter で改行)"
-                  className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none"
+                  placeholder="ノートを入力... (Enter で送信、Shift+Enter で改行)"
+                  className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 resize-none"
                   rows={2}
                 />
                 <button
-                  onClick={sendProjectComment}
-                  disabled={!newProjectComment.trim() || sendingProjectComment}
-                  className="px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                  onClick={sendProjectNote}
+                  disabled={!newProjectNote.trim() || sendingProjectNote}
+                  className="px-4 py-2 bg-gradient-to-r from-amber-500 to-orange-500 text-white rounded-lg hover:from-amber-600 hover:to-orange-600 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                 >
-                  {sendingProjectComment ? (
+                  {sendingProjectNote ? (
                     <Loader2 className="w-5 h-5 animate-spin" />
                   ) : (
                     <Send className="w-5 h-5" />

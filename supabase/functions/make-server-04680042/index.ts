@@ -2968,6 +2968,74 @@ app.post("/make-server-04680042/projects/:organizationId/:projectId/comments", a
   }
 });
 
+// 案件コメント（ノート）編集
+app.put("/make-server-04680042/projects/:organizationId/:projectId/comments/:commentId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const commentId = c.req.param('commentId');
+    const { content } = await c.req.json();
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    if (!content || content.trim() === '') {
+      return c.json({ error: 'ノート内容を入力してください' }, 400);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    // ユーザー認証確認
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // コメントの所有者確認
+    const { data: existingComment, error: fetchError } = await supabase
+      .from('project_comments')
+      .select('user_id')
+      .eq('id', commentId)
+      .single();
+
+    if (fetchError || !existingComment) {
+      return c.json({ error: 'ノートが見つかりません' }, 404);
+    }
+
+    if (existingComment.user_id !== user.id) {
+      return c.json({ error: '自分のノートのみ編集できます' }, 403);
+    }
+
+    // コメント更新
+    const { data: updatedComment, error: updateError } = await supabase
+      .from('project_comments')
+      .update({
+        content: content.trim(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', commentId)
+      .select()
+      .single();
+
+    if (updateError) {
+      console.error('Project comment update error:', updateError);
+      return c.json({ error: 'ノートの更新に失敗しました' }, 500);
+    }
+
+    return c.json({
+      success: true,
+      comment: updatedComment,
+    });
+
+  } catch (error) {
+    console.error('Update project comment error:', error);
+    return c.json({ error: `ノート更新中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
 // =====================================================
 // タスク API
 // =====================================================
