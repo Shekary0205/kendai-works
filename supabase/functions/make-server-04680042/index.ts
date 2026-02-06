@@ -4370,24 +4370,12 @@ app.get("/make-server-04680042/todos/:organizationId/:todoId/history", async (c)
     }
 
     // KVから編集履歴を取得
-    const kv = await Deno.openKv();
-    const historyKey = ['task_history', organizationId, todoId];
-    const result = await kv.get<Array<{
-      id: string;
-      action: string;
-      field?: string;
-      oldValue?: string;
-      newValue?: string;
-      userId: string;
-      userName: string;
-      changedAt: string;
-    }>>(historyKey);
-
-    const history = result.value || [];
+    const historyKey = `task_history:${organizationId}:${todoId}`;
+    const history = await kv.get(historyKey) || [];
 
     return c.json({
       success: true,
-      history: history.sort((a, b) => new Date(b.changedAt).getTime() - new Date(a.changedAt).getTime()),
+      history: history.sort((a: { changedAt: string }, b: { changedAt: string }) => new Date(b.changedAt).getTime() - new Date(a.changedAt).getTime()),
     });
 
   } catch (error) {
@@ -4408,20 +4396,8 @@ async function recordTaskHistory(
   newValue?: string
 ) {
   try {
-    const kv = await Deno.openKv();
-    const historyKey = ['task_history', organizationId, todoId];
-    const result = await kv.get<Array<{
-      id: string;
-      action: string;
-      field?: string;
-      oldValue?: string;
-      newValue?: string;
-      userId: string;
-      userName: string;
-      changedAt: string;
-    }>>(historyKey);
-
-    const history = result.value || [];
+    const historyKey = `task_history:${organizationId}:${todoId}`;
+    const history = await kv.get(historyKey) || [];
 
     const newEntry = {
       id: crypto.randomUUID(),
