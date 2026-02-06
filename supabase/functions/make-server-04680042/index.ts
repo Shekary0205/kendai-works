@@ -9000,4 +9000,287 @@ app.get("/make-server-04680042/cross-org-chats/:organizationId/conversations", a
   }
 });
 
+// ========================================
+// アンケート機能
+// ========================================
+
+// アンケート一覧取得
+app.get("/make-server-04680042/surveys/:organizationId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // KVからアンケート一覧を取得
+    const surveysKey = `surveys:${organizationId}`;
+    const surveysData = await kv.get(surveysKey) || [];
+
+    // 各アンケートの回答数と回答済みかどうかを確認
+    const surveysWithStats = await Promise.all(surveysData.map(async (survey: any) => {
+      const responsesKey = `survey_responses:${survey.id}`;
+      const responses = await kv.get(responsesKey) || [];
+      const hasResponded = responses.some((r: any) => r.user_id === user.id);
+
+      return {
+        ...survey,
+        response_count: responses.length,
+        has_responded: hasResponded,
+      };
+    }));
+
+    // 作成日時の新しい順にソート
+    surveysWithStats.sort((a: any, b: any) =>
+      new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    );
+
+    return c.json({
+      success: true,
+      surveys: surveysWithStats,
+    });
+
+  } catch (error) {
+    console.error('Get surveys error:', error);
+    return c.json({ error: `アンケート一覧取得中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// アンケート作成
+app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    const { title, description, sections } = await c.req.json();
+
+    if (!title || !sections || sections.length === 0) {
+      return c.json({ error: 'タイトルとセクションは必須です' }, 400);
+    }
+
+    // 新しいアンケートを作成
+    const newSurvey = {
+      id: crypto.randomUUID(),
+      title,
+      description: description || '',
+      sections,
+      created_by: user.id,
+      created_by_name: user.user_metadata?.name || user.email,
+      created_at: new Date().toISOString(),
+      is_active: true,
+    };
+
+    // KVに保存
+    const surveysKey = `surveys:${organizationId}`;
+    const existingSurveys = await kv.get(surveysKey) || [];
+    await kv.set(surveysKey, [newSurvey, ...existingSurveys]);
+
+    return c.json({
+      success: true,
+      survey: newSurvey,
+    });
+
+  } catch (error) {
+    console.error('Create survey error:', error);
+    return c.json({ error: `アンケート作成中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// アンケート削除
+app.delete("/make-server-04680042/surveys/:organizationId/:surveyId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const surveyId = c.req.param('surveyId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // アンケートを取得
+    const surveysKey = `surveys:${organizationId}`;
+    const surveys = await kv.get(surveysKey) || [];
+    const survey = surveys.find((s: any) => s.id === surveyId);
+
+    if (!survey) {
+      return c.json({ error: 'アンケートが見つかりません' }, 404);
+    }
+
+    // 作成者のみ削除可能
+    if (survey.created_by !== user.id) {
+      return c.json({ error: '作成者のみ削除できます' }, 403);
+    }
+
+    // アンケートを削除
+    const updatedSurveys = surveys.filter((s: any) => s.id !== surveyId);
+    await kv.set(surveysKey, updatedSurveys);
+
+    // 回答データも削除
+    const responsesKey = `survey_responses:${surveyId}`;
+    await kv.delete(responsesKey);
+
+    return c.json({
+      success: true,
+      message: 'アンケートを削除しました',
+    });
+
+  } catch (error) {
+    console.error('Delete survey error:', error);
+    return c.json({ error: `アンケート削除中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// アンケート回答
+app.post("/make-server-04680042/surveys/:organizationId/:surveyId/respond", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const surveyId = c.req.param('surveyId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    const { answers } = await c.req.json();
+
+    // アンケートの存在確認
+    const surveysKey = `surveys:${organizationId}`;
+    const surveys = await kv.get(surveysKey) || [];
+    const survey = surveys.find((s: any) => s.id === surveyId);
+
+    if (!survey) {
+      return c.json({ error: 'アンケートが見つかりません' }, 404);
+    }
+
+    // 既に回答済みかチェック
+    const responsesKey = `survey_responses:${surveyId}`;
+    const responses = await kv.get(responsesKey) || [];
+    const existingResponse = responses.find((r: any) => r.user_id === user.id);
+
+    if (existingResponse) {
+      return c.json({ error: '既に回答済みです' }, 400);
+    }
+
+    // 回答を保存
+    const newResponse = {
+      id: crypto.randomUUID(),
+      survey_id: surveyId,
+      user_id: user.id,
+      user_name: user.user_metadata?.name || user.email,
+      answers,
+      submitted_at: new Date().toISOString(),
+    };
+
+    await kv.set(responsesKey, [...responses, newResponse]);
+
+    return c.json({
+      success: true,
+      message: '回答を送信しました',
+    });
+
+  } catch (error) {
+    console.error('Submit survey response error:', error);
+    return c.json({ error: `回答送信中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// アンケート回答一覧取得（作成者のみ）
+app.get("/make-server-04680042/surveys/:organizationId/:surveyId/responses", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const surveyId = c.req.param('surveyId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // アンケートの存在確認と作成者チェック
+    const surveysKey = `surveys:${organizationId}`;
+    const surveys = await kv.get(surveysKey) || [];
+    const survey = surveys.find((s: any) => s.id === surveyId);
+
+    if (!survey) {
+      return c.json({ error: 'アンケートが見つかりません' }, 404);
+    }
+
+    if (survey.created_by !== user.id) {
+      return c.json({ error: '作成者のみ回答を閲覧できます' }, 403);
+    }
+
+    // 回答一覧を取得
+    const responsesKey = `survey_responses:${surveyId}`;
+    const responses = await kv.get(responsesKey) || [];
+
+    // 回答日時の新しい順にソート
+    responses.sort((a: any, b: any) =>
+      new Date(b.submitted_at).getTime() - new Date(a.submitted_at).getTime()
+    );
+
+    return c.json({
+      success: true,
+      responses,
+    });
+
+  } catch (error) {
+    console.error('Get survey responses error:', error);
+    return c.json({ error: `回答一覧取得中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
 Deno.serve(app.fetch);

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Calendar, MessageCircle, Users, Settings, LogOut, ArrowLeft, ListTodo, Plus, Folder, BookOpen, Megaphone, X, Check, Trash2, Clock, Loader2, Package } from 'lucide-react';
+import { Calendar, MessageCircle, Users, Settings, LogOut, ArrowLeft, ListTodo, Plus, Folder, BookOpen, Megaphone, X, Check, Trash2, Clock, Loader2, Package, ClipboardList } from 'lucide-react';
 import { ConfirmDialog } from './ConfirmDialog';
 import { SharedCalendar } from './SharedCalendar';
 import { TodoList } from './TodoList';
@@ -10,6 +10,7 @@ import { Notifications, NotificationBadge, type Notification } from './Notificat
 import { ProjectManagement } from './ProjectManagement';
 import { ManualManagement } from './ManualManagement';
 import { EquipmentManagement } from './EquipmentManagement';
+import { Survey } from './Survey';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { useIOSPWA } from '../hooks/useIOSPWA';
@@ -42,11 +43,11 @@ export function Dashboard({
   onOrganizationJoined
 }: DashboardProps) {
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
-  const [currentView, setCurrentViewState] = useState<'dashboard' | 'calendar' | 'todo' | 'settings' | 'members' | 'chat' | 'projects' | 'manual' | 'equipment'>(() => {
+  const [currentView, setCurrentViewState] = useState<'dashboard' | 'calendar' | 'todo' | 'settings' | 'members' | 'chat' | 'projects' | 'manual' | 'equipment' | 'survey'>(() => {
     // URLから初期ビューを取得
     const params = new URLSearchParams(window.location.search);
     const view = params.get('view');
-    if (view && ['dashboard', 'calendar', 'todo', 'settings', 'members', 'chat', 'projects', 'manual', 'equipment'].includes(view)) {
+    if (view && ['dashboard', 'calendar', 'todo', 'settings', 'members', 'chat', 'projects', 'manual', 'equipment', 'survey'].includes(view)) {
       return view as typeof currentView;
     }
     return 'dashboard';
@@ -75,7 +76,7 @@ export function Dashboard({
         // viewがない場合はURLから取得
         const params = new URLSearchParams(window.location.search);
         const view = params.get('view');
-        if (view && ['dashboard', 'calendar', 'todo', 'settings', 'members', 'chat', 'projects', 'manual', 'equipment'].includes(view)) {
+        if (view && ['dashboard', 'calendar', 'todo', 'settings', 'members', 'chat', 'projects', 'manual', 'equipment', 'survey'].includes(view)) {
           setCurrentViewState(view as typeof currentView);
         } else {
           setCurrentViewState('dashboard');
@@ -642,6 +643,20 @@ export function Dashboard({
                 </p>
               </div>
 
+              {/* アンケート */}
+              <div
+                onClick={() => setCurrentView('survey')}
+                className="bg-white rounded-2xl shadow-lg p-6 hover:shadow-xl transition-shadow cursor-pointer"
+              >
+                <div className="w-12 h-12 bg-teal-100 rounded-xl flex items-center justify-center mb-4">
+                  <ClipboardList className="w-6 h-6 text-teal-600" />
+                </div>
+                <h3 className="text-gray-900 mb-2">アンケート</h3>
+                <p className="text-gray-600">
+                  メンバーにアンケートを実施できます
+                </p>
+              </div>
+
               {/* 設定 */}
               <div 
                 onClick={() => setCurrentView('settings')}
@@ -872,6 +887,16 @@ export function Dashboard({
           <EquipmentManagement
             organizationName={organizationName}
             organizationId={organizationId}
+            onBack={() => setCurrentView('dashboard')}
+          />
+        )}
+
+        {currentView === 'survey' && (
+          <Survey
+            organizationName={organizationName}
+            organizationId={organizationId}
+            currentUserId={userId}
+            currentUserName={userName}
             onBack={() => setCurrentView('dashboard')}
           />
         )}

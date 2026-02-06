@@ -1,0 +1,868 @@
+import React, { useState, useEffect } from 'react';
+import { ClipboardList, Plus, ArrowLeft, Loader2, X, ChevronRight, Check, BarChart3, Trash2, Edit3, Users } from 'lucide-react';
+import { createClient } from '../utils/supabase/client';
+import { projectId } from '../utils/supabase/info';
+
+interface SurveyProps {
+  organizationName: string;
+  organizationId: string;
+  currentUserId: string;
+  currentUserName: string;
+  onBack: () => void;
+}
+
+interface SurveyQuestion {
+  id: string;
+  type: 'text' | 'single' | 'multiple';
+  question: string;
+  options?: string[];
+  required: boolean;
+}
+
+interface SurveySection {
+  id: string;
+  title: string;
+  questions: SurveyQuestion[];
+}
+
+interface Survey {
+  id: string;
+  title: string;
+  description?: string;
+  sections: SurveySection[];
+  created_by: string;
+  created_by_name: string;
+  created_at: string;
+  is_active: boolean;
+  response_count: number;
+  has_responded?: boolean;
+}
+
+interface SurveyResponse {
+  id: string;
+  survey_id: string;
+  user_id: string;
+  user_name: string;
+  answers: { [questionId: string]: string | string[] };
+  submitted_at: string;
+}
+
+export function Survey({ organizationName, organizationId, currentUserId, currentUserName, onBack }: SurveyProps) {
+  const [surveys, setSurveys] = useState<Survey[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [view, setView] = useState<'list' | 'create' | 'respond' | 'results'>('list');
+  const [selectedSurvey, setSelectedSurvey] = useState<Survey | null>(null);
+  const [responses, setResponses] = useState<SurveyResponse[]>([]);
+  const [responsesLoading, setResponsesLoading] = useState(false);
+
+  // アンケート作成用の状態
+  const [newSurveyTitle, setNewSurveyTitle] = useState('');
+  const [newSurveyDescription, setNewSurveyDescription] = useState('');
+  const [newSurveySections, setNewSurveySections] = useState<SurveySection[]>([]);
+  const [isCreating, setIsCreating] = useState(false);
+
+  // アンケート回答用の状態
+  const [answers, setAnswers] = useState<{ [questionId: string]: string | string[] }>({});
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const supabase = createClient();
+
+  // アンケート一覧を取得
+  const fetchSurveys = async () => {
+    try {
+      setLoading(true);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/surveys/${organizationId}`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setSurveys(result.surveys || []);
+      }
+    } catch (error) {
+      console.error('Failed to fetch surveys:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchSurveys();
+  }, [organizationId]);
+
+  // アンケートを作成
+  const handleCreateSurvey = async () => {
+    if (!newSurveyTitle.trim()) {
+      alert('アンケート名を入力してください');
+      return;
+    }
+
+    if (newSurveySections.length === 0) {
+      alert('セクションを追加してください');
+      return;
+    }
+
+    // 各セクションに少なくとも1つの質問があるか確認
+    const hasEmptySection = newSurveySections.some(s => s.questions.length === 0);
+    if (hasEmptySection) {
+      alert('各セクションに少なくとも1つの質問を追加してください');
+      return;
+    }
+
+    setIsCreating(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/surveys/${organizationId}`,
+        {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            title: newSurveyTitle.trim(),
+            description: newSurveyDescription.trim(),
+            sections: newSurveySections,
+          }),
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        alert('アンケートを作成しました');
+        resetCreateForm();
+        setView('list');
+        fetchSurveys();
+      } else {
+        alert(result.error || 'アンケートの作成に失敗しました');
+      }
+    } catch (error) {
+      console.error('Failed to create survey:', error);
+      alert('アンケートの作成に失敗しました');
+    } finally {
+      setIsCreating(false);
+    }
+  };
+
+  // アンケートに回答
+  const handleSubmitResponse = async () => {
+    if (!selectedSurvey) return;
+
+    // 必須質問のチェック
+    for (const section of selectedSurvey.sections) {
+      for (const question of section.questions) {
+        if (question.required) {
+          const answer = answers[question.id];
+          if (!answer || (Array.isArray(answer) && answer.length === 0)) {
+            alert(`「${question.question}」は必須項目です`);
+            return;
+          }
+        }
+      }
+    }
+
+    setIsSubmitting(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/surveys/${organizationId}/${selectedSurvey.id}/respond`,
+        {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ answers }),
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        alert('回答を送信しました');
+        setView('list');
+        setSelectedSurvey(null);
+        setAnswers({});
+        fetchSurveys();
+      } else {
+        alert(result.error || '回答の送信に失敗しました');
+      }
+    } catch (error) {
+      console.error('Failed to submit response:', error);
+      alert('回答の送信に失敗しました');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  // 回答一覧を取得
+  const fetchResponses = async (surveyId: string) => {
+    setResponsesLoading(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/surveys/${organizationId}/${surveyId}/responses`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setResponses(result.responses || []);
+      }
+    } catch (error) {
+      console.error('Failed to fetch responses:', error);
+    } finally {
+      setResponsesLoading(false);
+    }
+  };
+
+  // アンケートを削除
+  const handleDeleteSurvey = async (surveyId: string) => {
+    if (!confirm('このアンケートを削除しますか？回答データもすべて削除されます。')) return;
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/surveys/${organizationId}/${surveyId}`,
+        {
+          method: 'DELETE',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      if (response.ok) {
+        setSurveys(surveys.filter(s => s.id !== surveyId));
+        if (selectedSurvey?.id === surveyId) {
+          setSelectedSurvey(null);
+          setView('list');
+        }
+      }
+    } catch (error) {
+      console.error('Failed to delete survey:', error);
+    }
+  };
+
+  // フォームをリセット
+  const resetCreateForm = () => {
+    setNewSurveyTitle('');
+    setNewSurveyDescription('');
+    setNewSurveySections([]);
+  };
+
+  // セクションを追加
+  const addSection = () => {
+    const newSection: SurveySection = {
+      id: `section-${Date.now()}`,
+      title: `セクション ${newSurveySections.length + 1}`,
+      questions: [],
+    };
+    setNewSurveySections([...newSurveySections, newSection]);
+  };
+
+  // セクションを削除
+  const removeSection = (sectionId: string) => {
+    setNewSurveySections(newSurveySections.filter(s => s.id !== sectionId));
+  };
+
+  // セクションタイトルを更新
+  const updateSectionTitle = (sectionId: string, title: string) => {
+    setNewSurveySections(newSurveySections.map(s =>
+      s.id === sectionId ? { ...s, title } : s
+    ));
+  };
+
+  // 質問を追加
+  const addQuestion = (sectionId: string, type: 'text' | 'single' | 'multiple') => {
+    const newQuestion: SurveyQuestion = {
+      id: `question-${Date.now()}`,
+      type,
+      question: '',
+      options: type !== 'text' ? [''] : undefined,
+      required: false,
+    };
+
+    setNewSurveySections(newSurveySections.map(s =>
+      s.id === sectionId
+        ? { ...s, questions: [...s.questions, newQuestion] }
+        : s
+    ));
+  };
+
+  // 質問を削除
+  const removeQuestion = (sectionId: string, questionId: string) => {
+    setNewSurveySections(newSurveySections.map(s =>
+      s.id === sectionId
+        ? { ...s, questions: s.questions.filter(q => q.id !== questionId) }
+        : s
+    ));
+  };
+
+  // 質問を更新
+  const updateQuestion = (sectionId: string, questionId: string, updates: Partial<SurveyQuestion>) => {
+    setNewSurveySections(newSurveySections.map(s =>
+      s.id === sectionId
+        ? {
+            ...s,
+            questions: s.questions.map(q =>
+              q.id === questionId ? { ...q, ...updates } : q
+            ),
+          }
+        : s
+    ));
+  };
+
+  // 選択肢を追加
+  const addOption = (sectionId: string, questionId: string) => {
+    setNewSurveySections(newSurveySections.map(s =>
+      s.id === sectionId
+        ? {
+            ...s,
+            questions: s.questions.map(q =>
+              q.id === questionId
+                ? { ...q, options: [...(q.options || []), ''] }
+                : q
+            ),
+          }
+        : s
+    ));
+  };
+
+  // 選択肢を更新
+  const updateOption = (sectionId: string, questionId: string, optionIndex: number, value: string) => {
+    setNewSurveySections(newSurveySections.map(s =>
+      s.id === sectionId
+        ? {
+            ...s,
+            questions: s.questions.map(q =>
+              q.id === questionId
+                ? {
+                    ...q,
+                    options: q.options?.map((opt, i) => i === optionIndex ? value : opt),
+                  }
+                : q
+            ),
+          }
+        : s
+    ));
+  };
+
+  // 選択肢を削除
+  const removeOption = (sectionId: string, questionId: string, optionIndex: number) => {
+    setNewSurveySections(newSurveySections.map(s =>
+      s.id === sectionId
+        ? {
+            ...s,
+            questions: s.questions.map(q =>
+              q.id === questionId
+                ? { ...q, options: q.options?.filter((_, i) => i !== optionIndex) }
+                : q
+            ),
+          }
+        : s
+    ));
+  };
+
+  // 日付フォーマット
+  const formatDate = (dateString: string) => {
+    const date = new Date(dateString);
+    return date.toLocaleDateString('ja-JP', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    });
+  };
+
+  // ローディング表示
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center py-12">
+        <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* ヘッダー */}
+      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+        <button
+          onClick={() => {
+            if (view === 'list') {
+              onBack();
+            } else {
+              setView('list');
+              setSelectedSurvey(null);
+              setAnswers({});
+              resetCreateForm();
+            }
+          }}
+          className="flex items-center gap-2 text-gray-600 hover:text-gray-900 mb-4 transition-colors"
+        >
+          <ArrowLeft className="w-5 h-5" />
+          {view === 'list' ? 'ダッシュボードに戻る' : 'アンケート一覧に戻る'}
+        </button>
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-gray-900">
+              {view === 'list' && 'アンケート'}
+              {view === 'create' && 'アンケート作成'}
+              {view === 'respond' && selectedSurvey?.title}
+              {view === 'results' && `${selectedSurvey?.title} - 回答一覧`}
+            </h2>
+            <p className="text-gray-600 mt-1 text-sm sm:text-base">
+              {view === 'list' && 'メンバーにアンケートを実施できます'}
+              {view === 'create' && 'セクションと質問を追加してください'}
+              {view === 'respond' && selectedSurvey?.description}
+              {view === 'results' && `${responses.length}件の回答`}
+            </p>
+          </div>
+          {view === 'list' && (
+            <button
+              onClick={() => setView('create')}
+              className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md"
+            >
+              <Plus className="w-5 h-5" />
+              <span className="hidden sm:inline">作成</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* アンケート一覧 */}
+      {view === 'list' && (
+        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+          {surveys.length === 0 ? (
+            <div className="text-center py-12">
+              <ClipboardList className="w-16 h-16 text-gray-300 mx-auto mb-4" />
+              <p className="text-gray-500">アンケートはまだありません</p>
+              <button
+                onClick={() => setView('create')}
+                className="mt-4 px-6 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all"
+              >
+                最初のアンケートを作成
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {surveys.map(survey => (
+                <div
+                  key={survey.id}
+                  className="border border-gray-200 rounded-xl p-4 hover:border-blue-300 transition-colors"
+                >
+                  <div className="flex items-start justify-between">
+                    <div className="flex-1 min-w-0">
+                      <h3 className="text-gray-900 font-medium truncate">{survey.title}</h3>
+                      {survey.description && (
+                        <p className="text-gray-500 text-sm mt-1 line-clamp-2">{survey.description}</p>
+                      )}
+                      <div className="flex items-center gap-4 mt-2 text-sm text-gray-500">
+                        <span>作成者: {survey.created_by_name}</span>
+                        <span>{formatDate(survey.created_at)}</span>
+                        <span className="flex items-center gap-1">
+                          <Users className="w-4 h-4" />
+                          {survey.response_count}件の回答
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 ml-4">
+                      {survey.has_responded ? (
+                        <span className="px-3 py-1 bg-green-100 text-green-700 rounded-lg text-sm flex items-center gap-1">
+                          <Check className="w-4 h-4" />
+                          回答済み
+                        </span>
+                      ) : (
+                        <button
+                          onClick={() => {
+                            setSelectedSurvey(survey);
+                            setView('respond');
+                          }}
+                          className="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors text-sm"
+                        >
+                          回答する
+                        </button>
+                      )}
+                      {survey.created_by === currentUserId && (
+                        <>
+                          <button
+                            onClick={() => {
+                              setSelectedSurvey(survey);
+                              fetchResponses(survey.id);
+                              setView('results');
+                            }}
+                            className="p-2 text-gray-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                            title="回答一覧"
+                          >
+                            <BarChart3 className="w-5 h-5" />
+                          </button>
+                          <button
+                            onClick={() => handleDeleteSurvey(survey.id)}
+                            className="p-2 text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                            title="削除"
+                          >
+                            <Trash2 className="w-5 h-5" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* アンケート作成 */}
+      {view === 'create' && (
+        <div className="space-y-6">
+          {/* 基本情報 */}
+          <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+            <h3 className="text-gray-900 font-medium mb-4">基本情報</h3>
+            <div className="space-y-4">
+              <div>
+                <label className="block text-gray-700 text-sm mb-2">
+                  アンケート名 <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={newSurveyTitle}
+                  onChange={(e) => setNewSurveyTitle(e.target.value)}
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  placeholder="例：活動満足度アンケート"
+                />
+              </div>
+              <div>
+                <label className="block text-gray-700 text-sm mb-2">説明</label>
+                <textarea
+                  value={newSurveyDescription}
+                  onChange={(e) => setNewSurveyDescription(e.target.value)}
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none"
+                  rows={3}
+                  placeholder="アンケートの説明を入力（任意）"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* セクション一覧 */}
+          {newSurveySections.map((section, sectionIndex) => (
+            <div key={section.id} className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+              <div className="flex items-center justify-between mb-4">
+                <input
+                  type="text"
+                  value={section.title}
+                  onChange={(e) => updateSectionTitle(section.id, e.target.value)}
+                  className="text-lg font-medium text-gray-900 bg-transparent border-b border-transparent hover:border-gray-300 focus:border-blue-500 focus:outline-none px-1 py-1"
+                />
+                <button
+                  onClick={() => removeSection(section.id)}
+                  className="p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors"
+                >
+                  <Trash2 className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* 質問一覧 */}
+              <div className="space-y-4">
+                {section.questions.map((question, questionIndex) => (
+                  <div key={question.id} className="border border-gray-200 rounded-lg p-4">
+                    <div className="flex items-start gap-3">
+                      <span className="text-gray-400 text-sm mt-2">Q{questionIndex + 1}</span>
+                      <div className="flex-1">
+                        <div className="flex items-center gap-2 mb-2">
+                          <input
+                            type="text"
+                            value={question.question}
+                            onChange={(e) => updateQuestion(section.id, question.id, { question: e.target.value })}
+                            className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                            placeholder="質問を入力"
+                          />
+                          <button
+                            onClick={() => removeQuestion(section.id, question.id)}
+                            className="p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        <div className="flex items-center gap-4 mb-3">
+                          <label className="flex items-center gap-2 text-sm">
+                            <input
+                              type="checkbox"
+                              checked={question.required}
+                              onChange={(e) => updateQuestion(section.id, question.id, { required: e.target.checked })}
+                              className="rounded"
+                            />
+                            必須
+                          </label>
+                          <span className="text-sm text-gray-500">
+                            {question.type === 'text' && '記述式'}
+                            {question.type === 'single' && '単一選択'}
+                            {question.type === 'multiple' && '複数選択'}
+                          </span>
+                        </div>
+
+                        {/* 選択肢（単一/複数選択の場合） */}
+                        {question.type !== 'text' && (
+                          <div className="space-y-2 pl-4">
+                            {question.options?.map((option, optionIndex) => (
+                              <div key={optionIndex} className="flex items-center gap-2">
+                                <span className="w-6 h-6 flex items-center justify-center text-gray-400">
+                                  {question.type === 'single' ? '○' : '☐'}
+                                </span>
+                                <input
+                                  type="text"
+                                  value={option}
+                                  onChange={(e) => updateOption(section.id, question.id, optionIndex, e.target.value)}
+                                  className="flex-1 px-3 py-1 border border-gray-200 rounded focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
+                                  placeholder={`選択肢 ${optionIndex + 1}`}
+                                />
+                                {question.options && question.options.length > 1 && (
+                                  <button
+                                    onClick={() => removeOption(section.id, question.id, optionIndex)}
+                                    className="p-1 text-gray-400 hover:text-red-500"
+                                  >
+                                    <X className="w-4 h-4" />
+                                  </button>
+                                )}
+                              </div>
+                            ))}
+                            <button
+                              onClick={() => addOption(section.id, question.id)}
+                              className="flex items-center gap-1 text-blue-500 hover:text-blue-600 text-sm ml-6"
+                            >
+                              <Plus className="w-4 h-4" />
+                              選択肢を追加
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+
+                {/* 質問追加ボタン */}
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    onClick={() => addQuestion(section.id, 'text')}
+                    className="px-3 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors text-sm flex items-center gap-1"
+                  >
+                    <Plus className="w-4 h-4" />
+                    記述式
+                  </button>
+                  <button
+                    onClick={() => addQuestion(section.id, 'single')}
+                    className="px-3 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors text-sm flex items-center gap-1"
+                  >
+                    <Plus className="w-4 h-4" />
+                    単一選択
+                  </button>
+                  <button
+                    onClick={() => addQuestion(section.id, 'multiple')}
+                    className="px-3 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors text-sm flex items-center gap-1"
+                  >
+                    <Plus className="w-4 h-4" />
+                    複数選択
+                  </button>
+                </div>
+              </div>
+            </div>
+          ))}
+
+          {/* セクション追加・作成ボタン */}
+          <div className="flex flex-col sm:flex-row gap-3">
+            <button
+              onClick={addSection}
+              className="flex-1 px-6 py-3 border-2 border-dashed border-gray-300 text-gray-600 rounded-xl hover:border-blue-500 hover:text-blue-500 transition-colors flex items-center justify-center gap-2"
+            >
+              <Plus className="w-5 h-5" />
+              セクションを追加
+            </button>
+            <button
+              onClick={handleCreateSurvey}
+              disabled={isCreating || !newSurveyTitle.trim() || newSurveySections.length === 0}
+              className="flex-1 px-6 py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-xl hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md disabled:opacity-50 flex items-center justify-center gap-2"
+            >
+              {isCreating ? (
+                <>
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                  作成中...
+                </>
+              ) : (
+                <>
+                  <Check className="w-5 h-5" />
+                  アンケートを作成
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* アンケート回答 */}
+      {view === 'respond' && selectedSurvey && (
+        <div className="space-y-6">
+          {selectedSurvey.sections.map((section, sectionIndex) => (
+            <div key={section.id} className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+              <h3 className="text-lg font-medium text-gray-900 mb-4">{section.title}</h3>
+              <div className="space-y-6">
+                {section.questions.map((question, questionIndex) => (
+                  <div key={question.id}>
+                    <label className="block text-gray-700 mb-2">
+                      Q{questionIndex + 1}. {question.question}
+                      {question.required && <span className="text-red-500 ml-1">*</span>}
+                    </label>
+
+                    {question.type === 'text' && (
+                      <textarea
+                        value={(answers[question.id] as string) || ''}
+                        onChange={(e) => setAnswers({ ...answers, [question.id]: e.target.value })}
+                        className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none"
+                        rows={3}
+                        placeholder="回答を入力"
+                      />
+                    )}
+
+                    {question.type === 'single' && (
+                      <div className="space-y-2">
+                        {question.options?.map((option, optionIndex) => (
+                          <label key={optionIndex} className="flex items-center gap-3 p-3 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer">
+                            <input
+                              type="radio"
+                              name={question.id}
+                              value={option}
+                              checked={answers[question.id] === option}
+                              onChange={(e) => setAnswers({ ...answers, [question.id]: e.target.value })}
+                              className="w-4 h-4 text-blue-500"
+                            />
+                            <span className="text-gray-700">{option}</span>
+                          </label>
+                        ))}
+                      </div>
+                    )}
+
+                    {question.type === 'multiple' && (
+                      <div className="space-y-2">
+                        {question.options?.map((option, optionIndex) => (
+                          <label key={optionIndex} className="flex items-center gap-3 p-3 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              value={option}
+                              checked={(answers[question.id] as string[] || []).includes(option)}
+                              onChange={(e) => {
+                                const currentAnswers = (answers[question.id] as string[]) || [];
+                                if (e.target.checked) {
+                                  setAnswers({ ...answers, [question.id]: [...currentAnswers, option] });
+                                } else {
+                                  setAnswers({ ...answers, [question.id]: currentAnswers.filter(a => a !== option) });
+                                }
+                              }}
+                              className="w-4 h-4 text-blue-500 rounded"
+                            />
+                            <span className="text-gray-700">{option}</span>
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+
+          {/* 送信ボタン */}
+          <button
+            onClick={handleSubmitResponse}
+            disabled={isSubmitting}
+            className="w-full px-6 py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-xl hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md disabled:opacity-50 flex items-center justify-center gap-2"
+          >
+            {isSubmitting ? (
+              <>
+                <Loader2 className="w-5 h-5 animate-spin" />
+                送信中...
+              </>
+            ) : (
+              <>
+                <Check className="w-5 h-5" />
+                回答を送信
+              </>
+            )}
+          </button>
+        </div>
+      )}
+
+      {/* 回答一覧 */}
+      {view === 'results' && selectedSurvey && (
+        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+          {responsesLoading ? (
+            <div className="flex items-center justify-center py-12">
+              <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
+            </div>
+          ) : responses.length === 0 ? (
+            <div className="text-center py-12">
+              <BarChart3 className="w-16 h-16 text-gray-300 mx-auto mb-4" />
+              <p className="text-gray-500">まだ回答がありません</p>
+            </div>
+          ) : (
+            <div className="space-y-6">
+              {responses.map((response, responseIndex) => (
+                <div key={response.id} className="border border-gray-200 rounded-xl p-4">
+                  <div className="flex items-center justify-between mb-4">
+                    <div className="flex items-center gap-2">
+                      <span className="w-8 h-8 bg-blue-100 text-blue-600 rounded-full flex items-center justify-center text-sm font-medium">
+                        {responseIndex + 1}
+                      </span>
+                      <span className="font-medium text-gray-900">{response.user_name}</span>
+                    </div>
+                    <span className="text-sm text-gray-500">{formatDate(response.submitted_at)}</span>
+                  </div>
+
+                  <div className="space-y-4">
+                    {selectedSurvey.sections.map(section => (
+                      <div key={section.id}>
+                        <h4 className="text-sm font-medium text-gray-500 mb-2">{section.title}</h4>
+                        {section.questions.map(question => {
+                          const answer = response.answers[question.id];
+                          return (
+                            <div key={question.id} className="mb-3">
+                              <p className="text-sm text-gray-600">{question.question}</p>
+                              <p className="text-gray-900 mt-1">
+                                {Array.isArray(answer) ? answer.join(', ') : answer || '(未回答)'}
+                              </p>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
