@@ -2216,7 +2216,7 @@ function TaskDetailView({
 
       {/* ノート一覧モーダル */}
       {showNotesModal && selectedProject && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
           <div className="absolute inset-0 bg-black bg-opacity-50" onClick={() => setShowNotesModal(false)} />
           <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[80vh] overflow-hidden relative z-10">
             <div className="flex items-center justify-between p-4 border-b border-gray-200">
