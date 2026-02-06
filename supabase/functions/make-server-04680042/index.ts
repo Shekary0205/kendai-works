@@ -10960,13 +10960,25 @@ app.post("/make-server-04680042/surveys/:organizationId/:surveyId/respond", asyn
       respondentOrgName = respondentOrgMember.organization_name;
     }
 
+    // プロフィール画像の署名付きURLを取得
+    let userAvatarUrl = null;
+    const profileImagePath = user.user_metadata?.profileImagePath;
+    if (profileImagePath) {
+      const { data: signedUrlData } = await supabase.storage
+        .from('chat-files')
+        .createSignedUrl(profileImagePath, 86400 * 30); // 30日間有効
+      if (signedUrlData?.signedUrl) {
+        userAvatarUrl = signedUrlData.signedUrl;
+      }
+    }
+
     // 回答を保存
     const newResponse = {
       id: crypto.randomUUID(),
       survey_id: surveyId,
       user_id: user.id,
       user_name: user.user_metadata?.name || user.email,
-      user_avatar_url: user.user_metadata?.avatar_url || null,
+      user_avatar_url: userAvatarUrl,
       organization_id: actualRespondentOrgId,
       organization_name: respondentOrgName,
       answers,

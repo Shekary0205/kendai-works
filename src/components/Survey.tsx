@@ -979,7 +979,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                           className="w-10 h-10 rounded-full object-cover"
                         />
                       ) : (
-                        <div className="w-10 h-10 bg-gradient-to-br from-blue-400 to-indigo-500 rounded-full flex items-center justify-center text-white font-medium">
+                        <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-blue-600 rounded-full flex items-center justify-center text-white font-medium">
                           {response.user_name.charAt(0).toUpperCase()}
                         </div>
                       )}
