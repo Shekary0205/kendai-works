@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Plus, X, ChevronDown, ChevronRight, Edit2, Trash2, CheckCircle, Clock, AlertCircle, Folder, Calendar, User, List, MapPin, Loader2, Users, ArrowLeft, Send, MessageCircle, Pencil } from 'lucide-react';
+import { Plus, X, ChevronDown, ChevronRight, Edit2, Trash2, CheckCircle, Clock, AlertCircle, Folder, Calendar, User, List, MapPin, Loader2, Users, ArrowLeft, Send, MessageCircle, Pencil, History } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -39,6 +39,17 @@ export interface Project {
 interface Member {
   id: string;
   name: string;
+}
+
+interface TaskHistory {
+  id: string;
+  action: 'create' | 'edit' | 'status_change';
+  field?: string;
+  oldValue?: string;
+  newValue?: string;
+  userId: string;
+  userName: string;
+  changedAt: string;
 }
 
 interface ProjectManagementProps {
@@ -1238,8 +1249,38 @@ function TaskDetailView({
   const [editLocation, setEditLocation] = useState(task.location || '');
   const [editAssignees, setEditAssignees] = useState<string[]>(task.assignees.map(a => a.id));
   const [savingTask, setSavingTask] = useState(false);
+  const [showHistoryModal, setShowHistoryModal] = useState(false);
+  const [history, setHistory] = useState<TaskHistory[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
   const commentsEndRef = useRef<HTMLDivElement>(null);
   const supabase = createClient();
+
+  // 編集履歴取得
+  const fetchHistory = async () => {
+    try {
+      setLoadingHistory(true);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/todos/${organizationId}/${task.id}/history`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setHistory(result.history || []);
+      }
+    } catch (error) {
+      console.error('Failed to fetch history:', error);
+    } finally {
+      setLoadingHistory(false);
+    }
+  };
 
   // コメント取得
   const fetchComments = async () => {
@@ -1534,13 +1575,25 @@ function TaskDetailView({
             )}
           </span>
           {!isEditingTask && (
-            <button
-              onClick={startEditingTask}
-              className="flex-shrink-0 p-2 hover:bg-gray-100 rounded-lg transition-colors"
-              title="タスクを編集"
-            >
-              <Edit2 className="w-5 h-5 text-gray-600" />
-            </button>
+            <>
+              <button
+                onClick={() => {
+                  fetchHistory();
+                  setShowHistoryModal(true);
+                }}
+                className="flex-shrink-0 p-2 hover:bg-gray-100 rounded-lg transition-colors"
+                title="編集履歴を表示"
+              >
+                <History className="w-5 h-5 text-gray-600" />
+              </button>
+              <button
+                onClick={startEditingTask}
+                className="flex-shrink-0 p-2 hover:bg-gray-100 rounded-lg transition-colors"
+                title="タスクを編集"
+              >
+                <Edit2 className="w-5 h-5 text-gray-600" />
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -1872,6 +1925,84 @@ function TaskDetailView({
           setDeleteCommentTarget(null);
         }}
       />
+
+      {/* 編集履歴モーダル */}
+      {showHistoryModal && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black bg-opacity-50" onClick={() => setShowHistoryModal(false)} />
+          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[80vh] overflow-hidden relative z-10">
+            <div className="flex items-center justify-between p-4 border-b border-gray-200">
+              <h3 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
+                <History className="w-5 h-5" />
+                編集履歴
+              </h3>
+              <button
+                onClick={() => setShowHistoryModal(false)}
+                className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+              >
+                <X className="w-5 h-5 text-gray-600" />
+              </button>
+            </div>
+            <div className="p-4 overflow-y-auto max-h-[calc(80vh-80px)]">
+              {loadingHistory ? (
+                <div className="flex items-center justify-center py-8">
+                  <Loader2 className="w-6 h-6 animate-spin text-indigo-600" />
+                </div>
+              ) : history.length === 0 ? (
+                <div className="text-center py-8 text-gray-500">
+                  <History className="w-12 h-12 mx-auto mb-2 text-gray-300" />
+                  <p>編集履歴がありません</p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {history.map((item) => (
+                    <div key={item.id} className="p-3 bg-gray-50 rounded-lg">
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="font-medium text-gray-900">{item.userName}</span>
+                        <span className="text-sm text-gray-500">
+                          {new Date(item.changedAt).toLocaleString('ja-JP', {
+                            year: 'numeric',
+                            month: '2-digit',
+                            day: '2-digit',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                      </div>
+                      <div className="text-sm text-gray-700">
+                        {item.action === 'create' ? (
+                          <span className="text-green-600">タスクを作成しました</span>
+                        ) : item.action === 'status_change' ? (
+                          <span>
+                            ステータスを変更:
+                            <span className="line-through text-gray-400 mx-1">{item.oldValue === 'true' ? '完了' : '未完了'}</span>
+                            →
+                            <span className="font-medium text-blue-600 ml-1">{item.newValue === 'true' ? '完了' : '未完了'}</span>
+                          </span>
+                        ) : (
+                          <span>
+                            {item.field === 'title' && 'タイトル'}
+                            {item.field === 'description' && '説明'}
+                            {item.field === 'due_date' && '期限'}
+                            {item.field === 'location' && '場所'}
+                            {item.field === 'assignees' && '担当者'}
+                            を変更:
+                            {item.oldValue && (
+                              <span className="line-through text-gray-400 mx-1">{item.oldValue}</span>
+                            )}
+                            →
+                            <span className="font-medium text-blue-600 ml-1">{item.newValue || '(未設定)'}</span>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

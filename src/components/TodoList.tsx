@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Plus, X, User, Calendar, Trash2, MapPin, Loader2, Folder, Tag, ArrowLeft, Send, MessageCircle, Pencil, CheckCircle, Clock, Edit2, Users, ListTodo, Square, CheckSquare } from 'lucide-react';
+import { Plus, X, User, Calendar, Trash2, MapPin, Loader2, Folder, Tag, ArrowLeft, Send, MessageCircle, Pencil, CheckCircle, Clock, Edit2, Users, ListTodo, Square, CheckSquare, History } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -56,6 +56,17 @@ interface Subtask {
   completed: boolean;
   created_at: string;
   updated_at: string;
+}
+
+interface TaskHistory {
+  id: string;
+  action: 'create' | 'edit' | 'status_change';
+  field?: string;
+  oldValue?: string;
+  newValue?: string;
+  userId: string;
+  userName: string;
+  changedAt: string;
 }
 
 interface Member {
@@ -1205,6 +1216,38 @@ function TodoDetailView({
   const [showDeleteSubtaskConfirm, setShowDeleteSubtaskConfirm] = useState(false);
   const [deleteSubtaskTarget, setDeleteSubtaskTarget] = useState<Subtask | null>(null);
 
+  // 編集履歴関連state
+  const [showHistoryModal, setShowHistoryModal] = useState(false);
+  const [history, setHistory] = useState<TaskHistory[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+
+  // 編集履歴取得
+  const fetchHistory = async () => {
+    try {
+      setLoadingHistory(true);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/todos/${organizationId}/${todo.id}/history`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setHistory(result.history || []);
+      }
+    } catch (error) {
+      console.error('Failed to fetch history:', error);
+    } finally {
+      setLoadingHistory(false);
+    }
+  };
+
   // サブタスク取得
   const fetchSubtasks = async () => {
     try {
@@ -1663,13 +1706,25 @@ function TodoDetailView({
               )}
             </span>
             {!isEditingTodo && (
-              <button
-                onClick={startEditingTodo}
-                className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
-                title="タスクを編集"
-              >
-                <Edit2 className="w-5 h-5 text-gray-600" />
-              </button>
+              <>
+                <button
+                  onClick={() => {
+                    fetchHistory();
+                    setShowHistoryModal(true);
+                  }}
+                  className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+                  title="編集履歴"
+                >
+                  <History className="w-5 h-5 text-gray-600" />
+                </button>
+                <button
+                  onClick={startEditingTodo}
+                  className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+                  title="タスクを編集"
+                >
+                  <Edit2 className="w-5 h-5 text-gray-600" />
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -2163,6 +2218,91 @@ function TodoDetailView({
           setDeleteSubtaskTarget(null);
         }}
       />
+
+      {/* 編集履歴モーダル */}
+      {showHistoryModal && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
+          <div
+            className="absolute inset-0 bg-black bg-opacity-50"
+            onClick={() => setShowHistoryModal(false)}
+          />
+          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full relative z-10 max-h-[80vh] flex flex-col">
+            <div className="p-4 sm:p-6 border-b border-gray-200 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
+                  <History className="w-5 h-5 text-white" />
+                </div>
+                <div>
+                  <h3 className="text-gray-900 font-bold">編集履歴</h3>
+                  <p className="text-gray-500 text-sm">タスクの変更記録</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowHistoryModal(false)}
+                className="p-2 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+              {loadingHistory ? (
+                <div className="flex items-center justify-center py-8">
+                  <Loader2 className="w-6 h-6 animate-spin text-blue-500" />
+                </div>
+              ) : history.length === 0 ? (
+                <div className="text-center py-8">
+                  <History className="w-12 h-12 text-gray-300 mx-auto mb-2" />
+                  <p className="text-gray-500">編集履歴はありません</p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {history.map((item) => (
+                    <div key={item.id} className="border-l-4 border-blue-500 pl-4 py-2">
+                      <div className="flex items-center gap-2 text-sm text-gray-500 mb-1">
+                        <User className="w-4 h-4" />
+                        <span className="font-medium text-gray-700">{item.userName}</span>
+                        <span>•</span>
+                        <span>{new Date(item.changedAt).toLocaleString('ja-JP', {
+                          year: 'numeric',
+                          month: 'short',
+                          day: 'numeric',
+                          hour: '2-digit',
+                          minute: '2-digit'
+                        })}</span>
+                      </div>
+                      <div className="text-gray-900">
+                        {item.action === 'create' ? (
+                          <span className="flex items-center gap-2">
+                            <span className="px-2 py-0.5 bg-green-100 text-green-700 rounded text-xs">作成</span>
+                            タスク「{item.newValue}」を作成しました
+                          </span>
+                        ) : item.action === 'status_change' ? (
+                          <span className="flex items-center gap-2">
+                            <span className="px-2 py-0.5 bg-purple-100 text-purple-700 rounded text-xs">状態変更</span>
+                            {item.field}: {item.oldValue} → {item.newValue}
+                          </span>
+                        ) : (
+                          <div>
+                            <span className="flex items-center gap-2 mb-1">
+                              <span className="px-2 py-0.5 bg-blue-100 text-blue-700 rounded text-xs">編集</span>
+                              {item.field}を変更
+                            </span>
+                            <div className="text-sm mt-1 ml-2">
+                              <div className="text-gray-500 line-through">{item.oldValue || '（なし）'}</div>
+                              <div className="text-gray-900">{item.newValue || '（なし）'}</div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

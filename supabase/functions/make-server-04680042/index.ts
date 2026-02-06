@@ -3396,6 +3396,9 @@ app.post("/make-server-04680042/todos/:organizationId", async (c) => {
 
     console.log('Todo created:', todo.id);
 
+    // タスク作成履歴を記録
+    await recordTaskHistory(organizationId, todo.id, 'create', user.id, creatorName, undefined, undefined, title);
+
     return c.json({
       success: true,
       todo,
@@ -3441,6 +3444,23 @@ app.put("/make-server-04680042/todos/:organizationId/:todoId", async (c) => {
       return c.json({ error: 'この団体のメンバーではありません' }, 403);
     }
 
+    // ユーザー名を取得
+    const userName = user.user_metadata?.name || user.email || 'Unknown';
+
+    // 現在のタスク情報を取得（履歴記録用）
+    const { data: currentTodo } = await supabase
+      .from('todos')
+      .select('title, description, due_date, location, completed, project_id, category_id')
+      .eq('id', todoId)
+      .single();
+
+    // 現在の担当者を取得
+    const { data: currentAssignees } = await supabase
+      .from('todo_assignees')
+      .select('user_id, users(name)')
+      .eq('todo_id', todoId);
+    const currentAssigneeNames = currentAssignees?.map((a: { users: { name: string } }) => a.users?.name).filter(Boolean) || [];
+
     // 更新データを構築
     const updateData: Record<string, unknown> = {};
 
@@ -3462,6 +3482,34 @@ app.put("/make-server-04680042/todos/:organizationId/:todoId", async (c) => {
     if (updateError) {
       console.error('Todo update error:', updateError);
       return c.json({ error: 'タスクの更新に失敗しました' }, 500);
+    }
+
+    // 編集履歴を記録
+    if (currentTodo) {
+      // タイトル変更
+      if (title !== undefined && title.trim() !== currentTodo.title) {
+        await recordTaskHistory(organizationId, todoId, 'edit', user.id, userName, 'タイトル', currentTodo.title, title.trim());
+      }
+      // 説明変更
+      if (description !== undefined && description.trim() !== (currentTodo.description || '')) {
+        await recordTaskHistory(organizationId, todoId, 'edit', user.id, userName, '説明', currentTodo.description || '（なし）', description.trim() || '（なし）');
+      }
+      // 期限変更
+      if (dueDate !== undefined && dueDate !== currentTodo.due_date) {
+        const oldDate = currentTodo.due_date ? new Date(currentTodo.due_date).toLocaleDateString('ja-JP') : '（なし）';
+        const newDate = dueDate ? new Date(dueDate).toLocaleDateString('ja-JP') : '（なし）';
+        await recordTaskHistory(organizationId, todoId, 'edit', user.id, userName, '期限', oldDate, newDate);
+      }
+      // 場所変更
+      if (location !== undefined && location.trim() !== (currentTodo.location || '')) {
+        await recordTaskHistory(organizationId, todoId, 'edit', user.id, userName, '場所', currentTodo.location || '（なし）', location.trim() || '（なし）');
+      }
+      // 達成状況変更
+      if (completed !== undefined && completed !== currentTodo.completed) {
+        const oldStatus = currentTodo.completed ? '完了' : '未完了';
+        const newStatus = completed ? '完了' : '未完了';
+        await recordTaskHistory(organizationId, todoId, 'status_change', user.id, userName, '達成状況', oldStatus, newStatus);
+      }
     }
 
     // 担当者更新（指定された場合）
@@ -3515,6 +3563,26 @@ app.put("/make-server-04680042/todos/:organizationId/:todoId", async (c) => {
             'todo'
           );
         }
+      }
+
+      // 担当者変更の履歴を記録
+      const { data: newAssigneeUsers } = await supabase
+        .from('users')
+        .select('name')
+        .in('id', assigneeIds.length > 0 ? assigneeIds : ['none']);
+      const newAssigneeNames = newAssigneeUsers?.map((u: { name: string }) => u.name).filter(Boolean) || [];
+
+      if (JSON.stringify(currentAssigneeNames.sort()) !== JSON.stringify(newAssigneeNames.sort())) {
+        await recordTaskHistory(
+          organizationId,
+          todoId,
+          'edit',
+          user.id,
+          userName,
+          '担当者',
+          currentAssigneeNames.length > 0 ? currentAssigneeNames.join(', ') : '（なし）',
+          newAssigneeNames.length > 0 ? newAssigneeNames.join(', ') : '（なし）'
+        );
       }
     }
 
@@ -4263,6 +4331,119 @@ app.delete("/make-server-04680042/todos/:organizationId/:todoId/subtasks/:subtas
     return c.json({ error: `サブタスク削除中にエラーが発生しました: ${error.message}` }, 500);
   }
 });
+
+// =====================
+// タスク編集履歴API
+// =====================
+
+// 編集履歴取得
+app.get("/make-server-04680042/todos/:organizationId/:todoId/history", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const todoId = c.req.param('todoId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 組織メンバーシップ確認
+    const { data: membership } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!membership) {
+      return c.json({ error: 'この組織のメンバーではありません' }, 403);
+    }
+
+    // KVから編集履歴を取得
+    const kv = await Deno.openKv();
+    const historyKey = ['task_history', organizationId, todoId];
+    const result = await kv.get<Array<{
+      id: string;
+      action: string;
+      field?: string;
+      oldValue?: string;
+      newValue?: string;
+      userId: string;
+      userName: string;
+      changedAt: string;
+    }>>(historyKey);
+
+    const history = result.value || [];
+
+    return c.json({
+      success: true,
+      history: history.sort((a, b) => new Date(b.changedAt).getTime() - new Date(a.changedAt).getTime()),
+    });
+
+  } catch (error) {
+    console.error('Get task history error:', error);
+    return c.json({ error: `編集履歴取得中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// 編集履歴を記録するヘルパー関数
+async function recordTaskHistory(
+  organizationId: string,
+  todoId: string,
+  action: string,
+  userId: string,
+  userName: string,
+  field?: string,
+  oldValue?: string,
+  newValue?: string
+) {
+  try {
+    const kv = await Deno.openKv();
+    const historyKey = ['task_history', organizationId, todoId];
+    const result = await kv.get<Array<{
+      id: string;
+      action: string;
+      field?: string;
+      oldValue?: string;
+      newValue?: string;
+      userId: string;
+      userName: string;
+      changedAt: string;
+    }>>(historyKey);
+
+    const history = result.value || [];
+
+    const newEntry = {
+      id: crypto.randomUUID(),
+      action,
+      field,
+      oldValue,
+      newValue,
+      userId,
+      userName,
+      changedAt: new Date().toISOString(),
+    };
+
+    history.push(newEntry);
+
+    // 最新100件のみ保持
+    const trimmedHistory = history.slice(-100);
+
+    await kv.set(historyKey, trimmedHistory);
+  } catch (error) {
+    console.error('Record task history error:', error);
+  }
+}
 
 // =====================
 // マニュアル機能API
