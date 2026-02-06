@@ -52,6 +52,17 @@ interface TaskHistory {
   changedAt: string;
 }
 
+interface ProjectComment {
+  id: string;
+  project_id: string;
+  user_id: string;
+  content: string;
+  created_at: string;
+  updated_at: string;
+  userName: string;
+  isOwn: boolean;
+}
+
 interface ProjectManagementProps {
   organizationName: string;
   organizationId: string;
@@ -79,6 +90,14 @@ export function ProjectManagement({
   const [filterStatus, setFilterStatus] = useState<'all' | 'my-projects' | Project['status']>('all');
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<{ type: 'project' | 'task'; id: string; projectId?: string; name: string } | null>(null);
+
+  // 案件コメント関連ステート
+  const [showProjectCommentsModal, setShowProjectCommentsModal] = useState(false);
+  const [commentsProject, setCommentsProject] = useState<Project | null>(null);
+  const [projectComments, setProjectComments] = useState<ProjectComment[]>([]);
+  const [loadingProjectComments, setLoadingProjectComments] = useState(false);
+  const [newProjectComment, setNewProjectComment] = useState('');
+  const [sendingProjectComment, setSendingProjectComment] = useState(false);
 
   const supabase = createClient();
 
@@ -381,6 +400,87 @@ export function ProjectManagement({
     }
   };
 
+  // ===== 案件コメント関連関数 =====
+
+  // 案件コメント取得
+  const fetchProjectComments = async (targetProjectId: string) => {
+    try {
+      setLoadingProjectComments(true);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${targetProjectId}/comments`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setProjectComments(result.comments || []);
+      }
+    } catch (error) {
+      console.error('Failed to fetch project comments:', error);
+    } finally {
+      setLoadingProjectComments(false);
+    }
+  };
+
+  // 案件コメント送信
+  const sendProjectComment = async () => {
+    if (!commentsProject || !newProjectComment.trim() || sendingProjectComment) return;
+
+    setSendingProjectComment(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${commentsProject.id}/comments`,
+        {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ content: newProjectComment }),
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setProjectComments([...projectComments, result.comment]);
+        setNewProjectComment('');
+      } else {
+        alert(result.error || 'コメントの送信に失敗しました');
+      }
+    } catch (error) {
+      console.error('Failed to send project comment:', error);
+      alert('コメントの送信に失敗しました');
+    } finally {
+      setSendingProjectComment(false);
+    }
+  };
+
+  // 案件コメントモーダルを開く
+  const openProjectCommentsModal = (project: Project) => {
+    setCommentsProject(project);
+    setProjectComments([]);
+    fetchProjectComments(project.id);
+    setShowProjectCommentsModal(true);
+  };
+
+  // 案件コメントモーダルを閉じる
+  const closeProjectCommentsModal = () => {
+    setShowProjectCommentsModal(false);
+    setCommentsProject(null);
+    setProjectComments([]);
+    setNewProjectComment('');
+  };
+
   const toggleProjectExpand = (projectIdToToggle: string) => {
     const newExpanded = new Set(expandedProjects);
     if (newExpanded.has(projectIdToToggle)) {
@@ -637,6 +737,17 @@ export function ProjectManagement({
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
+                        openProjectCommentsModal(project);
+                      }}
+                      className="p-2 text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
+                      title="コメント"
+                    >
+                      <MessageCircle className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
                         setSelectedProject(project);
                         setShowEditProjectModal(true);
                       }}
@@ -846,6 +957,117 @@ export function ProjectManagement({
           setDeleteTarget(null);
         }}
       />
+
+      {/* 案件コメントモーダル */}
+      {showProjectCommentsModal && commentsProject && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black bg-opacity-50" onClick={closeProjectCommentsModal} />
+          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[80vh] overflow-hidden relative z-10 flex flex-col">
+            {/* ヘッダー */}
+            <div className="flex items-center justify-between p-4 border-b border-gray-200 flex-shrink-0">
+              <div>
+                <h3 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
+                  <MessageCircle className="w-5 h-5" />
+                  コメント
+                </h3>
+                <p className="text-sm text-gray-500 mt-1">{commentsProject.title}</p>
+              </div>
+              <button
+                onClick={closeProjectCommentsModal}
+                className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+              >
+                <X className="w-5 h-5 text-gray-600" />
+              </button>
+            </div>
+
+            {/* コメント一覧 */}
+            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+              {loadingProjectComments ? (
+                <div className="flex items-center justify-center py-8">
+                  <Loader2 className="w-6 h-6 animate-spin text-indigo-600" />
+                </div>
+              ) : projectComments.length === 0 ? (
+                <div className="text-center py-8 text-gray-500">
+                  <MessageCircle className="w-12 h-12 mx-auto mb-2 text-gray-300" />
+                  <p>まだコメントがありません</p>
+                  <p className="text-sm">最初のコメントを投稿しましょう</p>
+                </div>
+              ) : (
+                projectComments.map((comment) => {
+                  const contentLength = comment.content.length;
+                  const hasNewline = comment.content.includes('\n');
+                  const maxWidthClass = hasNewline || contentLength > 50
+                    ? 'max-w-[80%]'
+                    : contentLength > 20
+                      ? 'max-w-[60%]'
+                      : 'max-w-fit';
+
+                  return (
+                    <div
+                      key={comment.id}
+                      className={`flex ${comment.isOwn ? 'justify-end' : 'justify-start'}`}
+                    >
+                      <div className={`${maxWidthClass} ${comment.isOwn ? 'order-2' : 'order-1'}`}>
+                        <div className={`flex items-center gap-2 mb-1 text-xs text-gray-500 ${comment.isOwn ? 'justify-end' : 'justify-start'}`}>
+                          <span className="font-medium">{comment.userName}</span>
+                          <span>
+                            {new Date(comment.created_at).toLocaleString('ja-JP', {
+                              year: 'numeric',
+                              month: '2-digit',
+                              day: '2-digit',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                        </div>
+                        <div
+                          className={`rounded-2xl px-4 py-2 inline-block ${
+                            comment.isOwn
+                              ? 'bg-blue-500 text-white rounded-tr-sm'
+                              : 'bg-gray-100 text-gray-900 rounded-tl-sm'
+                          }`}
+                        >
+                          <p className="whitespace-pre-wrap text-sm break-words">{comment.content}</p>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* コメント入力 */}
+            <div className="border-t border-gray-200 p-4 flex-shrink-0">
+              <div className="flex gap-3">
+                <textarea
+                  value={newProjectComment}
+                  onChange={(e) => setNewProjectComment(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      sendProjectComment();
+                    }
+                  }}
+                  placeholder="コメントを入力... (Enter で送信、Shift+Enter で改行)"
+                  className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none"
+                  rows={2}
+                />
+                <button
+                  onClick={sendProjectComment}
+                  disabled={!newProjectComment.trim() || sendingProjectComment}
+                  className="px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                >
+                  {sendingProjectComment ? (
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                  ) : (
+                    <Send className="w-5 h-5" />
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -37,6 +37,22 @@ import * as kv from "./kv_store.ts";
  */
 
 /*
+ * 必要なテーブル作成SQL（project_comments - 案件コメント管理）:
+ *
+ * CREATE TABLE IF NOT EXISTS project_comments (
+ *   id uuid DEFAULT gen_random_uuid() PRIMARY KEY,
+ *   project_id uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+ *   user_id uuid NOT NULL,
+ *   content text NOT NULL,
+ *   created_at timestamp with time zone DEFAULT now(),
+ *   updated_at timestamp with time zone DEFAULT now()
+ * );
+ *
+ * CREATE INDEX idx_project_comments_project_id ON project_comments(project_id);
+ * CREATE INDEX idx_project_comments_user_id ON project_comments(user_id);
+ */
+
+/*
  * 必要なテーブル作成SQL（project_notes - プロジェクトノート管理）:
  *
  * CREATE TABLE IF NOT EXISTS project_notes (
@@ -2761,6 +2777,194 @@ app.delete("/make-server-04680042/projects/:organizationId/:projectId", async (c
   } catch (error) {
     console.error('Delete project error:', error);
     return c.json({ error: `プロジェクト削除中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// =====================================================
+// 案件コメント API
+// =====================================================
+
+// 案件コメント一覧取得
+app.get("/make-server-04680042/projects/:organizationId/:projectId/comments", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const projectId = c.req.param('projectId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    // ユーザー認証確認
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // コメント取得
+    const { data: comments, error: commentsError } = await supabase
+      .from('project_comments')
+      .select('*')
+      .eq('project_id', projectId)
+      .order('created_at', { ascending: true });
+
+    if (commentsError) {
+      console.error('Project comments fetch error:', commentsError);
+      return c.json({ error: 'コメントの取得に失敗しました' }, 500);
+    }
+
+    // 各コメントにユーザー名を追加
+    const commentsWithUser = await Promise.all(
+      (comments || []).map(async (comment) => {
+        const { data: userData } = await supabase.auth.admin.getUserById(comment.user_id);
+        return {
+          id: comment.id,
+          project_id: comment.project_id,
+          user_id: comment.user_id,
+          content: comment.content,
+          created_at: comment.created_at,
+          updated_at: comment.updated_at || comment.created_at,
+          userName: userData?.user?.user_metadata?.name || 'Unknown',
+          isOwn: comment.user_id === user.id,
+        };
+      })
+    );
+
+    return c.json({
+      success: true,
+      comments: commentsWithUser,
+    });
+
+  } catch (error) {
+    console.error('Get project comments error:', error);
+    return c.json({ error: `コメント取得中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// 案件コメント追加
+app.post("/make-server-04680042/projects/:organizationId/:projectId/comments", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const projectId = c.req.param('projectId');
+    const { content } = await c.req.json();
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    if (!content || content.trim() === '') {
+      return c.json({ error: 'コメント内容を入力してください' }, 400);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    // ユーザー認証確認
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // プロジェクト情報取得
+    const { data: project } = await supabase
+      .from('projects')
+      .select('title')
+      .eq('id', projectId)
+      .single();
+
+    if (!project) {
+      return c.json({ error: '案件が見つかりません' }, 404);
+    }
+
+    // コメント作成
+    const { data: comment, error: commentError } = await supabase
+      .from('project_comments')
+      .insert({
+        project_id: projectId,
+        user_id: user.id,
+        content: content.trim(),
+      })
+      .select()
+      .single();
+
+    if (commentError) {
+      console.error('Project comment creation error:', commentError);
+      return c.json({ error: 'コメントの追加に失敗しました' }, 500);
+    }
+
+    // ユーザー名を取得
+    const { data: userData } = await supabase.auth.admin.getUserById(user.id);
+    const commenterName = userData?.user?.user_metadata?.name || 'Unknown';
+
+    // プロジェクト担当者と作成者に通知を送信
+    const { data: projectData } = await supabase
+      .from('projects')
+      .select('created_by')
+      .eq('id', projectId)
+      .single();
+
+    const { data: assignees } = await supabase
+      .from('project_assignees')
+      .select('user_id')
+      .eq('project_id', projectId);
+
+    // 通知を送信する対象者を集める（コメント者自身を除く）
+    const notificationTargets = new Set<string>();
+
+    if (projectData?.created_by && projectData.created_by !== user.id) {
+      notificationTargets.add(projectData.created_by);
+    }
+
+    if (assignees) {
+      for (const assignee of assignees) {
+        if (assignee.user_id !== user.id) {
+          notificationTargets.add(assignee.user_id);
+        }
+      }
+    }
+
+    // 通知を送信
+    const notificationMessage = content.trim().length > 50
+      ? content.trim().substring(0, 50) + '...'
+      : content.trim();
+
+    for (const targetUserId of notificationTargets) {
+      await createNotification(
+        supabase,
+        targetUserId,
+        organizationId,
+        'project_comment',
+        '案件にコメントが追加されました',
+        `${commenterName}さんが「${project.title}」にコメントしました: ${notificationMessage}`,
+        user.id,
+        `/projects/${projectId}`
+      );
+    }
+
+    return c.json({
+      success: true,
+      comment: {
+        id: comment.id,
+        project_id: comment.project_id,
+        user_id: comment.user_id,
+        content: comment.content,
+        created_at: comment.created_at,
+        updated_at: comment.updated_at || comment.created_at,
+        userName: commenterName,
+        isOwn: true,
+      },
+    });
+
+  } catch (error) {
+    console.error('Create project comment error:', error);
+    return c.json({ error: `コメント作成中にエラーが発生しました: ${error.message}` }, 500);
   }
 });
 
