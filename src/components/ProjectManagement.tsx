@@ -896,12 +896,14 @@ export function ProjectManagement({
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
+                        console.log('Notes button clicked for project:', project.id);
                         setSelectedProject(project);
                         fetchNotes(project.id);
                         setShowNotesModal(true);
                       }}
-                      className="p-2 text-gray-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors"
+                      className="p-2 text-gray-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors cursor-pointer"
                       title="ノート"
+                      type="button"
                     >
                       <NotebookText className="w-4 h-4" />
                     </button>
