@@ -79,24 +79,27 @@ import * as kv from "./kv_store.ts";
  * CREATE INDEX idx_project_note_comments_note_id ON project_note_comments(note_id);
  */
 
-// VAPID keys for Web Push
-// ※これらの値は環境変数に設定することを推奨
-const VAPID_PUBLIC_KEY = Deno.env.get('VAPID_PUBLIC_KEY') || 'BKiOnzw3iKQs54UU214ShCZebkJaDf5-3zYt-tvgOsrC45Vehs5G95UWbAmmDjmHJM4FqInB90hrk6T00FTcnlk';
-const VAPID_PRIVATE_KEY = Deno.env.get('VAPID_PRIVATE_KEY') || 'goc1lq0xkQ2JvS5GZg9ka6EKqUgoY8zMVvRulgdhy98';
-const VAPID_SUBJECT = 'mailto:admin@example.com';
+// VAPID keys for Web Push（環境変数必須）
+const VAPID_PUBLIC_KEY = Deno.env.get('VAPID_PUBLIC_KEY');
+const VAPID_PRIVATE_KEY = Deno.env.get('VAPID_PRIVATE_KEY');
+const VAPID_SUBJECT = Deno.env.get('VAPID_SUBJECT') || 'mailto:admin@example.com';
 
-// Web Push設定
-webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
+// Web Push設定（環境変数が設定されている場合のみ有効化）
+if (VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY) {
+  webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
+}
 const app = new Hono();
 
 // Enable logger
 app.use('*', logger(console.log));
 
 // Enable CORS for all routes and methods
+// 本番環境では許可するオリジンを環境変数で設定
+const ALLOWED_ORIGINS = Deno.env.get('ALLOWED_ORIGINS')?.split(',') || ['*'];
 app.use(
   "/*",
   cors({
-    origin: "*",
+    origin: ALLOWED_ORIGINS.length === 1 && ALLOWED_ORIGINS[0] === '*' ? '*' : ALLOWED_ORIGINS,
     allowHeaders: ["Content-Type", "Authorization"],
     allowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     exposeHeaders: ["Content-Length"],
