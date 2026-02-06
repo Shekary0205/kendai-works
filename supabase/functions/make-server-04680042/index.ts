@@ -610,6 +610,451 @@ app.post("/make-server-04680042/organizations/create", async (c) => {
   }
 });
 
+// =====================
+// 団体削除機能API
+// =====================
+
+// 団体削除リクエスト（管理者のみ）
+app.post("/make-server-04680042/organizations/:organizationId/delete-request", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 管理者権限確認
+    const { data: membership } = await supabase
+      .from('organization_members')
+      .select('role, organization_name')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!membership || membership.role !== 'admin') {
+      return c.json({ error: '管理者権限が必要です' }, 403);
+    }
+
+    // すべての管理者を取得
+    const { data: admins } = await supabase
+      .from('organization_members')
+      .select('user_id')
+      .eq('organization_id', organizationId)
+      .eq('role', 'admin');
+
+    if (!admins || admins.length === 0) {
+      return c.json({ error: '管理者が見つかりません' }, 400);
+    }
+
+    const adminIds = admins.map(a => a.user_id);
+
+    // 既存の削除リクエストを確認
+    const deleteRequestKey = `org_delete_request:${organizationId}`;
+    const existingRequest = await kv.get(deleteRequestKey);
+
+    if (existingRequest) {
+      return c.json({
+        error: '既に削除リクエストが進行中です',
+        existingRequest
+      }, 400);
+    }
+
+    // 削除リクエストを作成
+    const deleteRequest = {
+      organizationId,
+      organizationName: membership.organization_name,
+      requestedBy: user.id,
+      requestedAt: new Date().toISOString(),
+      requiredApprovals: adminIds,
+      approvals: [user.id], // リクエスト者は自動承認
+      status: adminIds.length === 1 ? 'ready' : 'pending', // 管理者が1人なら即実行可能
+    };
+
+    await kv.set(deleteRequestKey, deleteRequest);
+
+    console.log('Organization delete request created:', {
+      organizationId,
+      requestedBy: user.id,
+      totalAdmins: adminIds.length,
+    });
+
+    return c.json({
+      success: true,
+      message: adminIds.length === 1
+        ? '削除の準備ができました。確認後、削除を実行してください。'
+        : `削除リクエストを作成しました。残り${adminIds.length - 1}人の管理者の承認が必要です。`,
+      deleteRequest,
+    });
+
+  } catch (error) {
+    console.error('Delete request error:', error);
+    return c.json({ error: `削除リクエスト中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// 削除リクエスト状態取得
+app.get("/make-server-04680042/organizations/:organizationId/delete-request", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 管理者権限確認
+    const { data: membership } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!membership || membership.role !== 'admin') {
+      return c.json({ error: '管理者権限が必要です' }, 403);
+    }
+
+    const deleteRequestKey = `org_delete_request:${organizationId}`;
+    const deleteRequest = await kv.get(deleteRequestKey);
+
+    // 承認者の名前を取得
+    let approverNames: string[] = [];
+    let pendingApproverNames: string[] = [];
+
+    if (deleteRequest) {
+      const { data: allAdmins } = await supabase
+        .from('organization_members')
+        .select('user_id, user_name')
+        .eq('organization_id', organizationId)
+        .eq('role', 'admin');
+
+      if (allAdmins) {
+        for (const admin of allAdmins) {
+          const name = admin.user_name || 'Unknown';
+          if (deleteRequest.approvals.includes(admin.user_id)) {
+            approverNames.push(name);
+          } else {
+            pendingApproverNames.push(name);
+          }
+        }
+      }
+    }
+
+    return c.json({
+      success: true,
+      deleteRequest: deleteRequest || null,
+      approverNames,
+      pendingApproverNames,
+      hasUserApproved: deleteRequest ? deleteRequest.approvals.includes(user.id) : false,
+    });
+
+  } catch (error) {
+    console.error('Get delete request error:', error);
+    return c.json({ error: `削除リクエスト取得中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// 削除リクエスト承認
+app.post("/make-server-04680042/organizations/:organizationId/delete-approve", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 管理者権限確認
+    const { data: membership } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!membership || membership.role !== 'admin') {
+      return c.json({ error: '管理者権限が必要です' }, 403);
+    }
+
+    const deleteRequestKey = `org_delete_request:${organizationId}`;
+    const deleteRequest = await kv.get(deleteRequestKey);
+
+    if (!deleteRequest) {
+      return c.json({ error: '削除リクエストが見つかりません' }, 404);
+    }
+
+    if (deleteRequest.approvals.includes(user.id)) {
+      return c.json({ error: '既に承認済みです' }, 400);
+    }
+
+    // 承認を追加
+    deleteRequest.approvals.push(user.id);
+
+    // 全員が承認したかチェック
+    if (deleteRequest.approvals.length >= deleteRequest.requiredApprovals.length) {
+      deleteRequest.status = 'ready';
+    }
+
+    await kv.set(deleteRequestKey, deleteRequest);
+
+    const remaining = deleteRequest.requiredApprovals.length - deleteRequest.approvals.length;
+
+    return c.json({
+      success: true,
+      message: remaining === 0
+        ? '全員の承認が完了しました。削除を実行できます。'
+        : `承認しました。残り${remaining}人の承認が必要です。`,
+      deleteRequest,
+    });
+
+  } catch (error) {
+    console.error('Approve delete error:', error);
+    return c.json({ error: `承認中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// 削除リクエストキャンセル
+app.delete("/make-server-04680042/organizations/:organizationId/delete-request", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 管理者権限確認
+    const { data: membership } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!membership || membership.role !== 'admin') {
+      return c.json({ error: '管理者権限が必要です' }, 403);
+    }
+
+    const deleteRequestKey = `org_delete_request:${organizationId}`;
+    await kv.del(deleteRequestKey);
+
+    return c.json({
+      success: true,
+      message: '削除リクエストをキャンセルしました',
+    });
+
+  } catch (error) {
+    console.error('Cancel delete request error:', error);
+    return c.json({ error: `キャンセル中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// 団体削除実行
+app.post("/make-server-04680042/organizations/:organizationId/delete-execute", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 管理者権限確認
+    const { data: membership } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!membership || membership.role !== 'admin') {
+      return c.json({ error: '管理者権限が必要です' }, 403);
+    }
+
+    // 削除リクエスト確認
+    const deleteRequestKey = `org_delete_request:${organizationId}`;
+    const deleteRequest = await kv.get(deleteRequestKey);
+
+    if (!deleteRequest) {
+      return c.json({ error: '削除リクエストが見つかりません' }, 404);
+    }
+
+    if (deleteRequest.status !== 'ready') {
+      return c.json({ error: 'まだ全員の承認が完了していません' }, 400);
+    }
+
+    // 団体に関連するすべてのデータを削除
+    console.log(`Starting organization deletion: ${organizationId}`);
+
+    // 1. 団体メンバーのuser_metadataからorganizationIdを削除
+    const { data: members } = await supabase
+      .from('organization_members')
+      .select('user_id')
+      .eq('organization_id', organizationId);
+
+    if (members) {
+      for (const member of members) {
+        const { data: { user: memberUser } } = await supabase.auth.admin.getUserById(member.user_id);
+        if (memberUser) {
+          const currentOrgs = memberUser.user_metadata?.organizations || [];
+          const newOrgs = currentOrgs.filter((id: string) => id !== organizationId);
+          await supabase.auth.admin.updateUserById(member.user_id, {
+            user_metadata: {
+              ...memberUser.user_metadata,
+              organizations: newOrgs,
+            },
+          });
+        }
+      }
+    }
+
+    // 2. todos関連データ削除
+    await supabase.from('todo_comments').delete().eq('todo_id',
+      supabase.from('todos').select('id').eq('organization_id', organizationId)
+    );
+    await supabase.from('todo_assignees').delete().eq('todo_id',
+      supabase.from('todos').select('id').eq('organization_id', organizationId)
+    );
+    await supabase.from('subtasks').delete().eq('todo_id',
+      supabase.from('todos').select('id').eq('organization_id', organizationId)
+    );
+    await supabase.from('todos').delete().eq('organization_id', organizationId);
+
+    // 3. プロジェクト関連データ削除
+    const { data: projects } = await supabase
+      .from('projects')
+      .select('id')
+      .eq('organization_id', organizationId);
+
+    if (projects) {
+      for (const project of projects) {
+        await supabase.from('task_assignees').delete().eq('task_id',
+          supabase.from('project_tasks').select('id').eq('project_id', project.id)
+        );
+        await supabase.from('task_comments').delete().eq('task_id',
+          supabase.from('project_tasks').select('id').eq('project_id', project.id)
+        );
+        await supabase.from('project_tasks').delete().eq('project_id', project.id);
+      }
+    }
+    await supabase.from('projects').delete().eq('organization_id', organizationId);
+
+    // 4. イベント削除
+    await supabase.from('events').delete().eq('organization_id', organizationId);
+
+    // 5. 備品削除
+    await supabase.from('equipment').delete().eq('organization_id', organizationId);
+
+    // 6. マニュアル削除
+    await supabase.from('manuals').delete().eq('organization_id', organizationId);
+
+    // 7. アンケート削除
+    await supabase.from('survey_responses').delete().eq('survey_id',
+      supabase.from('surveys').select('id').eq('organization_id', organizationId)
+    );
+    await supabase.from('surveys').delete().eq('organization_id', organizationId);
+
+    // 8. チャットメッセージ削除
+    await supabase.from('chat_messages').delete().eq('organization_id', organizationId);
+
+    // 9. グループチャット関連削除
+    const { data: groups } = await supabase
+      .from('chat_groups')
+      .select('id')
+      .eq('organization_id', organizationId);
+
+    if (groups) {
+      for (const group of groups) {
+        await supabase.from('chat_group_members').delete().eq('group_id', group.id);
+        await supabase.from('chat_group_messages').delete().eq('group_id', group.id);
+      }
+    }
+    await supabase.from('chat_groups').delete().eq('organization_id', organizationId);
+
+    // 10. 通知削除
+    await supabase.from('notifications').delete().eq('organization_id', organizationId);
+
+    // 11. カテゴリー削除
+    await supabase.from('categories').delete().eq('organization_id', organizationId);
+
+    // 12. 招待コード削除
+    const orgCodesKey = `org_invite_codes:${organizationId}`;
+    const orgCodes = await kv.get(orgCodesKey) || [];
+    for (const code of orgCodes) {
+      await kv.del(`invite_code:${code}`);
+    }
+    await kv.del(orgCodesKey);
+
+    // 13. 団体メンバー削除（最後に実行）
+    await supabase.from('organization_members').delete().eq('organization_id', organizationId);
+
+    // 14. 削除リクエストを削除
+    await kv.del(deleteRequestKey);
+
+    console.log(`Organization deleted: ${organizationId}`);
+
+    return c.json({
+      success: true,
+      message: '団体を削除しました',
+    });
+
+  } catch (error) {
+    console.error('Execute delete error:', error);
+    return c.json({ error: `削除実行中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
 // 団体メンバー一覧取得エンドポイント
 app.get("/make-server-04680042/organizations/:organizationId/members", async (c) => {
   try {

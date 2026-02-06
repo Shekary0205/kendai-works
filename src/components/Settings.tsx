@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X, Target, Calendar } from 'lucide-react';
+import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X, Target, Calendar, Trash2, AlertTriangle } from 'lucide-react';
 import {
   isPushNotificationSupported,
   getNotificationPermission,
@@ -18,6 +18,16 @@ interface Organization {
   role?: 'admin' | 'member';
 }
 
+interface DeleteRequest {
+  organizationId: string;
+  organizationName: string;
+  requestedBy: string;
+  requestedAt: string;
+  requiredApprovals: string[];
+  approvals: string[];
+  status: 'pending' | 'ready';
+}
+
 interface SettingsProps {
   organizationName: string;
   organizationId: string;
@@ -27,6 +37,7 @@ interface SettingsProps {
   onBack: () => void;
   onOrganizationJoined?: (org: Organization) => void;
   onProfileUpdated?: (name: string, profileImageUrl?: string) => void;
+  onOrganizationDeleted?: () => void;
 }
 
 export function Settings({
@@ -37,7 +48,8 @@ export function Settings({
   currentUserRole,
   onBack,
   onOrganizationJoined,
-  onProfileUpdated
+  onProfileUpdated,
+  onOrganizationDeleted
 }: SettingsProps) {
   const [userName, setUserName] = useState(currentUser);
   const [profileImage, setProfileImage] = useState<string>('');
@@ -86,6 +98,19 @@ export function Settings({
   const [isSavingTimetable, setIsSavingTimetable] = useState(false);
   const [editingCell, setEditingCell] = useState<string | null>(null);
   const [editValue, setEditValue] = useState('');
+
+  // 団体削除機能
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deleteRequest, setDeleteRequest] = useState<DeleteRequest | null>(null);
+  const [isLoadingDeleteStatus, setIsLoadingDeleteStatus] = useState(false);
+  const [isRequestingDelete, setIsRequestingDelete] = useState(false);
+  const [isApprovingDelete, setIsApprovingDelete] = useState(false);
+  const [isExecutingDelete, setIsExecutingDelete] = useState(false);
+  const [isCancellingDelete, setIsCancellingDelete] = useState(false);
+  const [hasUserApproved, setHasUserApproved] = useState(false);
+  const [approverNames, setApproverNames] = useState<string[]>([]);
+  const [pendingApproverNames, setPendingApproverNames] = useState<string[]>([]);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
 
   const days = ['月', '火', '水', '木', '金'];
   const periods = [1, 2, 3, 4, 5, 6];
@@ -462,6 +487,169 @@ export function Settings({
       alert('団体への参加に失敗しました');
     } finally {
       setIsJoining(false);
+    }
+  };
+
+  // 団体削除関連の関数
+  const fetchDeleteStatus = async () => {
+    setIsLoadingDeleteStatus(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/delete-request`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setDeleteRequest(result.deleteRequest);
+        setHasUserApproved(result.hasUserApproved);
+        setApproverNames(result.approverNames || []);
+        setPendingApproverNames(result.pendingApproverNames || []);
+      }
+    } catch (error) {
+      console.error('Fetch delete status error:', error);
+    } finally {
+      setIsLoadingDeleteStatus(false);
+    }
+  };
+
+  const handleRequestDelete = async () => {
+    setIsRequestingDelete(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/delete-request`,
+        {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        alert(result.message);
+        await fetchDeleteStatus();
+      } else {
+        alert(result.error || '削除リクエストに失敗しました');
+      }
+    } catch (error) {
+      console.error('Request delete error:', error);
+      alert('削除リクエストに失敗しました');
+    } finally {
+      setIsRequestingDelete(false);
+    }
+  };
+
+  const handleApproveDelete = async () => {
+    setIsApprovingDelete(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/delete-approve`,
+        {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        alert(result.message);
+        await fetchDeleteStatus();
+      } else {
+        alert(result.error || '承認に失敗しました');
+      }
+    } catch (error) {
+      console.error('Approve delete error:', error);
+      alert('承認に失敗しました');
+    } finally {
+      setIsApprovingDelete(false);
+    }
+  };
+
+  const handleCancelDelete = async () => {
+    setIsCancellingDelete(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/delete-request`,
+        {
+          method: 'DELETE',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        alert(result.message);
+        setDeleteRequest(null);
+        setShowDeleteModal(false);
+      } else {
+        alert(result.error || 'キャンセルに失敗しました');
+      }
+    } catch (error) {
+      console.error('Cancel delete error:', error);
+      alert('キャンセルに失敗しました');
+    } finally {
+      setIsCancellingDelete(false);
+    }
+  };
+
+  const handleExecuteDelete = async () => {
+    if (deleteConfirmText !== organizationName) {
+      alert('団体名が一致しません');
+      return;
+    }
+
+    setIsExecutingDelete(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/delete-execute`,
+        {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        alert('団体を削除しました');
+        setShowDeleteModal(false);
+        if (onOrganizationDeleted) {
+          onOrganizationDeleted();
+        }
+      } else {
+        alert(result.error || '削除に失敗しました');
+      }
+    } catch (error) {
+      console.error('Execute delete error:', error);
+      alert('削除に失敗しました');
+    } finally {
+      setIsExecutingDelete(false);
     }
   };
 
@@ -1308,6 +1496,235 @@ export function Settings({
                   </button>
                 </div>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 団体削除（管理者のみ） */}
+      {isAdmin && (
+        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 border-2 border-red-200">
+          <div className="flex items-center gap-3 mb-6">
+            <div className="w-10 h-10 bg-gradient-to-r from-red-500 to-red-600 rounded-xl flex items-center justify-center">
+              <Trash2 className="w-5 h-5 text-white" />
+            </div>
+            <h3 className="text-red-600">団体削除</h3>
+          </div>
+
+          <div className="space-y-4">
+            <div className="p-4 bg-red-50 rounded-lg">
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="w-5 h-5 text-red-600 flex-shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-red-800 font-medium">この操作は取り消せません</p>
+                  <p className="text-red-600 text-sm mt-1">
+                    団体を削除すると、すべてのタスク、プロジェクト、チャット履歴、備品情報など、
+                    この団体に関連するすべてのデータが完全に削除されます。
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-gray-50 rounded-lg">
+              <div>
+                <p className="text-gray-900">団体の削除</p>
+                <p className="text-gray-600 text-sm mt-1">
+                  すべての管理者の承認が必要です
+                </p>
+              </div>
+              <button
+                onClick={() => {
+                  setShowDeleteModal(true);
+                  fetchDeleteStatus();
+                }}
+                className="px-4 py-2 bg-red-500 text-white rounded-lg hover:bg-red-600 transition-all whitespace-nowrap"
+              >
+                削除手続きを開始
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 団体削除モーダル */}
+      {showDeleteModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="absolute inset-0 bg-black bg-opacity-50"
+            onClick={() => !isExecutingDelete && setShowDeleteModal(false)}
+          />
+          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full relative z-10 max-h-[90vh] overflow-y-auto">
+            <div className="p-6 border-b border-gray-200">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 bg-red-100 rounded-full flex items-center justify-center">
+                  <Trash2 className="w-5 h-5 text-red-600" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold text-gray-900">団体削除</h3>
+                  <p className="text-gray-500 text-sm">{organizationName}</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="p-6 space-y-6">
+              {isLoadingDeleteStatus ? (
+                <div className="flex items-center justify-center py-8">
+                  <Loader2 className="w-6 h-6 animate-spin text-gray-400" />
+                </div>
+              ) : deleteRequest ? (
+                <>
+                  {/* 削除リクエスト状態表示 */}
+                  <div className="bg-yellow-50 rounded-lg p-4">
+                    <p className="text-yellow-800 font-medium mb-2">削除リクエスト進行中</p>
+                    <p className="text-yellow-700 text-sm">
+                      {deleteRequest.status === 'ready'
+                        ? '全員の承認が完了しました。削除を実行できます。'
+                        : `承認待ち: ${deleteRequest.approvals.length}/${deleteRequest.requiredApprovals.length}人が承認済み`}
+                    </p>
+                  </div>
+
+                  {/* 承認状況 */}
+                  <div className="space-y-2">
+                    <p className="text-gray-700 font-medium">承認状況:</p>
+                    {approverNames.length > 0 && (
+                      <div className="flex flex-wrap gap-2">
+                        {approverNames.map((name, i) => (
+                          <span key={i} className="px-3 py-1 bg-green-100 text-green-700 rounded-full text-sm flex items-center gap-1">
+                            <CheckCircle2 className="w-4 h-4" />
+                            {name}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {pendingApproverNames.length > 0 && (
+                      <div className="flex flex-wrap gap-2">
+                        {pendingApproverNames.map((name, i) => (
+                          <span key={i} className="px-3 py-1 bg-gray-100 text-gray-600 rounded-full text-sm flex items-center gap-1">
+                            <Clock className="w-4 h-4" />
+                            {name}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 承認ボタン（まだ承認していない場合） */}
+                  {!hasUserApproved && deleteRequest.status !== 'ready' && (
+                    <button
+                      onClick={handleApproveDelete}
+                      disabled={isApprovingDelete}
+                      className="w-full px-4 py-3 bg-yellow-500 text-white rounded-lg hover:bg-yellow-600 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+                    >
+                      {isApprovingDelete ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          承認中...
+                        </>
+                      ) : (
+                        '削除を承認する'
+                      )}
+                    </button>
+                  )}
+
+                  {/* 削除実行（全員承認済みの場合） */}
+                  {deleteRequest.status === 'ready' && (
+                    <div className="space-y-4 pt-4 border-t border-gray-200">
+                      <div className="bg-red-50 rounded-lg p-4">
+                        <p className="text-red-800 font-medium mb-2">最終確認</p>
+                        <p className="text-red-600 text-sm">
+                          削除を実行するには、団体名「{organizationName}」を入力してください。
+                        </p>
+                      </div>
+                      <input
+                        type="text"
+                        value={deleteConfirmText}
+                        onChange={(e) => setDeleteConfirmText(e.target.value)}
+                        placeholder={`「${organizationName}」と入力`}
+                        className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-500"
+                      />
+                      <button
+                        onClick={handleExecuteDelete}
+                        disabled={isExecutingDelete || deleteConfirmText !== organizationName}
+                        className="w-full px-4 py-3 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+                      >
+                        {isExecutingDelete ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            削除中...
+                          </>
+                        ) : (
+                          '団体を完全に削除する'
+                        )}
+                      </button>
+                    </div>
+                  )}
+
+                  {/* キャンセルボタン */}
+                  <div className="flex gap-3 pt-4 border-t border-gray-200">
+                    <button
+                      onClick={handleCancelDelete}
+                      disabled={isCancellingDelete || isExecutingDelete}
+                      className="flex-1 px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors disabled:opacity-50"
+                    >
+                      {isCancellingDelete ? '処理中...' : '削除リクエストをキャンセル'}
+                    </button>
+                    <button
+                      onClick={() => setShowDeleteModal(false)}
+                      disabled={isExecutingDelete}
+                      className="flex-1 px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors disabled:opacity-50"
+                    >
+                      閉じる
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  {/* 削除リクエスト開始 */}
+                  <div className="bg-red-50 rounded-lg p-4">
+                    <div className="flex items-start gap-3">
+                      <AlertTriangle className="w-5 h-5 text-red-600 flex-shrink-0 mt-0.5" />
+                      <div>
+                        <p className="text-red-800 font-medium">この操作は取り消せません</p>
+                        <p className="text-red-600 text-sm mt-1">
+                          団体「{organizationName}」を削除すると、すべてのデータが完全に失われます。
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="bg-blue-50 rounded-lg p-4">
+                    <p className="text-blue-800 font-medium mb-2">削除の流れ</p>
+                    <ol className="text-blue-700 text-sm space-y-1 list-decimal list-inside">
+                      <li>削除リクエストを作成</li>
+                      <li>すべての管理者が承認</li>
+                      <li>団体名を入力して削除を実行</li>
+                    </ol>
+                  </div>
+
+                  <div className="flex gap-3">
+                    <button
+                      onClick={() => setShowDeleteModal(false)}
+                      className="flex-1 px-4 py-3 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
+                    >
+                      キャンセル
+                    </button>
+                    <button
+                      onClick={handleRequestDelete}
+                      disabled={isRequestingDelete}
+                      className="flex-1 px-4 py-3 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+                    >
+                      {isRequestingDelete ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          処理中...
+                        </>
+                      ) : (
+                        '削除リクエストを作成'
+                      )}
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           </div>
         </div>

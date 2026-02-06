@@ -821,6 +821,7 @@ export function Dashboard({
             currentUserRole={currentUserRole}
             onBack={() => setCurrentView('dashboard')}
             onOrganizationJoined={onOrganizationJoined}
+            onOrganizationDeleted={onBackToOrganizationSelector}
           />
         )}
 
