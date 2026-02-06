@@ -1503,21 +1503,21 @@ export function Settings({
 
       {/* 団体削除（管理者のみ） */}
       {isAdmin && (
-        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 border-2 border-red-200">
+        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
           <div className="flex items-center gap-3 mb-6">
-            <div className="w-10 h-10 bg-gradient-to-r from-red-500 to-red-600 rounded-xl flex items-center justify-center">
+            <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
               <Trash2 className="w-5 h-5 text-white" />
             </div>
-            <h3 className="text-red-600">団体削除</h3>
+            <h3 className="text-gray-900">団体削除</h3>
           </div>
 
           <div className="space-y-4">
-            <div className="p-4 bg-red-50 rounded-lg">
+            <div className="p-4 bg-blue-50 rounded-lg">
               <div className="flex items-start gap-3">
-                <AlertTriangle className="w-5 h-5 text-red-600 flex-shrink-0 mt-0.5" />
+                <AlertTriangle className="w-5 h-5 text-blue-600 flex-shrink-0 mt-0.5" />
                 <div>
-                  <p className="text-red-800 font-medium">この操作は取り消せません</p>
-                  <p className="text-red-600 text-sm mt-1">
+                  <p className="text-blue-800 font-medium">この操作は取り消せません</p>
+                  <p className="text-blue-600 text-sm mt-1">
                     団体を削除すると、すべてのタスク、プロジェクト、チャット履歴、備品情報など、
                     この団体に関連するすべてのデータが完全に削除されます。
                   </p>
@@ -1537,7 +1537,7 @@ export function Settings({
                   setShowDeleteModal(true);
                   fetchDeleteStatus();
                 }}
-                className="px-4 py-2 bg-red-500 text-white rounded-lg hover:bg-red-600 transition-all whitespace-nowrap"
+                className="px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all whitespace-nowrap"
               >
                 削除手続きを開始
               </button>
@@ -1556,8 +1556,8 @@ export function Settings({
           <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full relative z-10 max-h-[90vh] overflow-y-auto">
             <div className="p-6 border-b border-gray-200">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 bg-red-100 rounded-full flex items-center justify-center">
-                  <Trash2 className="w-5 h-5 text-red-600" />
+                <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center">
+                  <Trash2 className="w-5 h-5 text-white" />
                 </div>
                 <div>
                   <h3 className="text-lg font-bold text-gray-900">団体削除</h3>
@@ -1569,14 +1569,14 @@ export function Settings({
             <div className="p-6 space-y-6">
               {isLoadingDeleteStatus ? (
                 <div className="flex items-center justify-center py-8">
-                  <Loader2 className="w-6 h-6 animate-spin text-gray-400" />
+                  <Loader2 className="w-6 h-6 animate-spin text-indigo-600" />
                 </div>
               ) : deleteRequest ? (
                 <>
                   {/* 削除リクエスト状態表示 */}
-                  <div className="bg-yellow-50 rounded-lg p-4">
-                    <p className="text-yellow-800 font-medium mb-2">削除リクエスト進行中</p>
-                    <p className="text-yellow-700 text-sm">
+                  <div className="bg-blue-50 rounded-lg p-4">
+                    <p className="text-blue-800 font-medium mb-2">削除リクエスト進行中</p>
+                    <p className="text-blue-700 text-sm">
                       {deleteRequest.status === 'ready'
                         ? '全員の承認が完了しました。削除を実行できます。'
                         : `承認待ち: ${deleteRequest.approvals.length}/${deleteRequest.requiredApprovals.length}人が承認済み`}
@@ -1613,7 +1613,7 @@ export function Settings({
                     <button
                       onClick={handleApproveDelete}
                       disabled={isApprovingDelete}
-                      className="w-full px-4 py-3 bg-yellow-500 text-white rounded-lg hover:bg-yellow-600 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+                      className="w-full px-4 py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
                     >
                       {isApprovingDelete ? (
                         <>
@@ -1629,9 +1629,9 @@ export function Settings({
                   {/* 削除実行（全員承認済みの場合） */}
                   {deleteRequest.status === 'ready' && (
                     <div className="space-y-4 pt-4 border-t border-gray-200">
-                      <div className="bg-red-50 rounded-lg p-4">
-                        <p className="text-red-800 font-medium mb-2">最終確認</p>
-                        <p className="text-red-600 text-sm">
+                      <div className="bg-blue-50 rounded-lg p-4">
+                        <p className="text-blue-800 font-medium mb-2">最終確認</p>
+                        <p className="text-blue-600 text-sm">
                           削除を実行するには、団体名「{organizationName}」を入力してください。
                         </p>
                       </div>
@@ -1640,12 +1640,12 @@ export function Settings({
                         value={deleteConfirmText}
                         onChange={(e) => setDeleteConfirmText(e.target.value)}
                         placeholder={`「${organizationName}」と入力`}
-                        className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-500"
+                        className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
                       />
                       <button
                         onClick={handleExecuteDelete}
                         disabled={isExecutingDelete || deleteConfirmText !== organizationName}
-                        className="w-full px-4 py-3 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+                        className="w-full px-4 py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
                       >
                         {isExecutingDelete ? (
                           <>
@@ -1680,21 +1680,21 @@ export function Settings({
               ) : (
                 <>
                   {/* 削除リクエスト開始 */}
-                  <div className="bg-red-50 rounded-lg p-4">
+                  <div className="bg-blue-50 rounded-lg p-4">
                     <div className="flex items-start gap-3">
-                      <AlertTriangle className="w-5 h-5 text-red-600 flex-shrink-0 mt-0.5" />
+                      <AlertTriangle className="w-5 h-5 text-blue-600 flex-shrink-0 mt-0.5" />
                       <div>
-                        <p className="text-red-800 font-medium">この操作は取り消せません</p>
-                        <p className="text-red-600 text-sm mt-1">
+                        <p className="text-blue-800 font-medium">この操作は取り消せません</p>
+                        <p className="text-blue-600 text-sm mt-1">
                           団体「{organizationName}」を削除すると、すべてのデータが完全に失われます。
                         </p>
                       </div>
                     </div>
                   </div>
 
-                  <div className="bg-blue-50 rounded-lg p-4">
-                    <p className="text-blue-800 font-medium mb-2">削除の流れ</p>
-                    <ol className="text-blue-700 text-sm space-y-1 list-decimal list-inside">
+                  <div className="bg-indigo-50 rounded-lg p-4">
+                    <p className="text-indigo-800 font-medium mb-2">削除の流れ</p>
+                    <ol className="text-indigo-700 text-sm space-y-1 list-decimal list-inside">
                       <li>削除リクエストを作成</li>
                       <li>すべての管理者が承認</li>
                       <li>団体名を入力して削除を実行</li>
@@ -1711,7 +1711,7 @@ export function Settings({
                     <button
                       onClick={handleRequestDelete}
                       disabled={isRequestingDelete}
-                      className="flex-1 px-4 py-3 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+                      className="flex-1 px-4 py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
                     >
                       {isRequestingDelete ? (
                         <>
