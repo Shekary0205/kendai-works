@@ -894,7 +894,8 @@ export function ProjectManagement({
                   {/* アクション */}
                   <div className="flex gap-2 flex-shrink-0">
                     <button
-                      onClick={() => {
+                      onClick={(e) => {
+                        e.stopPropagation();
                         setSelectedProject(project);
                         fetchNotes(project.id);
                         setShowNotesModal(true);
@@ -905,7 +906,8 @@ export function ProjectManagement({
                       <StickyNote className="w-4 h-4" />
                     </button>
                     <button
-                      onClick={() => {
+                      onClick={(e) => {
+                        e.stopPropagation();
                         setSelectedProject(project);
                         setShowEditProjectModal(true);
                       }}
@@ -914,7 +916,8 @@ export function ProjectManagement({
                       <Edit2 className="w-4 h-4" />
                     </button>
                     <button
-                      onClick={() => {
+                      onClick={(e) => {
+                        e.stopPropagation();
                         setDeleteTarget({ type: 'project', id: project.id, name: project.title });
                         setShowDeleteConfirm(true);
                       }}

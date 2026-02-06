@@ -508,14 +508,6 @@ export function Dashboard({
       <header className="bg-white shadow-sm">
         <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
           <div className="flex items-center">
-            {/* 団体選択に戻るボタン */}
-            <button
-              onClick={onBackToOrganizationSelector}
-              className="mr-2 p-2 text-gray-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
-              title="団体選択に戻る"
-            >
-              <Building2 className="w-5 h-5" />
-            </button>
             {/* 前の画面に戻るボタン（ダッシュボード以外で表示） */}
             {currentView !== 'dashboard' && (
               <button
@@ -526,6 +518,14 @@ export function Dashboard({
                 <ArrowLeft className="w-5 h-5" />
               </button>
             )}
+            {/* 団体選択に戻るボタン */}
+            <button
+              onClick={onBackToOrganizationSelector}
+              className="mr-3 p-2 text-gray-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
+              title="団体選択に戻る"
+            >
+              <Building2 className="w-5 h-5" />
+            </button>
             <h1 className="text-gray-900">{organizationName}</h1>
           </div>
           <div className="flex items-center gap-4">
