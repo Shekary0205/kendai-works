@@ -4509,13 +4509,18 @@ app.post("/make-server-04680042/manuals/:organizationId", async (c) => {
 
     // 閲覧可能なメンバーに通知を送信
     const creatorName = user.user_metadata?.name || 'メンバー';
-    const categoryLabels: { [key: string]: string } = {
-      'manual': 'マニュアル',
-      'notice': '周知文書',
-      'executive': '幹部内共有',
-      'event': 'イベント',
-    };
-    const categoryLabel = categoryLabels[category] || 'マニュアル';
+    // カテゴリ名を取得（カテゴリIDからDB参照）
+    let categoryLabel = 'マニュアル';
+    if (category) {
+      const { data: catData } = await supabase
+        .from('manual_categories')
+        .select('name')
+        .eq('id', category)
+        .single();
+      if (catData) {
+        categoryLabel = catData.name;
+      }
+    }
 
     if (shareType === 'all') {
       // 全体公開の場合、全メンバーに通知
@@ -4768,6 +4773,195 @@ app.get("/make-server-04680042/manuals/:organizationId/:manualId/download", asyn
   } catch (error) {
     console.error('Get download URL error:', error);
     return c.json({ error: `ダウンロードURL取得中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// マニュアルカテゴリ一覧取得
+app.get("/make-server-04680042/manual-categories/:organizationId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 組織メンバーか確認
+    const { data: membership } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!membership) {
+      return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    }
+
+    const { data: categories, error: catError } = await supabase
+      .from('manual_categories')
+      .select('*')
+      .eq('organization_id', organizationId)
+      .order('created_at', { ascending: true });
+
+    if (catError) {
+      console.error('Manual categories fetch error:', catError);
+      return c.json({ error: 'カテゴリの取得に失敗しました' }, 500);
+    }
+
+    return c.json({ success: true, categories: categories || [] });
+  } catch (error) {
+    console.error('Get manual categories error:', error);
+    return c.json({ error: `カテゴリ取得中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// マニュアルカテゴリ作成
+app.post("/make-server-04680042/manual-categories/:organizationId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 組織メンバーか確認
+    const { data: membership } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!membership) {
+      return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    }
+
+    const body = await c.req.json();
+    const { name, color } = body;
+
+    if (!name || !name.trim()) {
+      return c.json({ error: 'カテゴリ名を入力してください' }, 400);
+    }
+
+    const { data: category, error: insertError } = await supabase
+      .from('manual_categories')
+      .insert({
+        organization_id: organizationId,
+        name: name.trim(),
+        color: color || '#3B82F6',
+        created_by: user.id,
+      })
+      .select()
+      .single();
+
+    if (insertError) {
+      if (insertError.code === '23505') {
+        return c.json({ error: '同じ名前のカテゴリが既に存在します' }, 409);
+      }
+      console.error('Manual category insert error:', insertError);
+      return c.json({ error: 'カテゴリの作成に失敗しました' }, 500);
+    }
+
+    return c.json({ success: true, category });
+  } catch (error) {
+    console.error('Create manual category error:', error);
+    return c.json({ error: `カテゴリ作成中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// マニュアルカテゴリ削除
+app.delete("/make-server-04680042/manual-categories/:organizationId/:categoryId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const categoryId = c.req.param('categoryId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 組織メンバーか確認（管理者のみ削除可能）
+    const { data: membership } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!membership || membership.role !== 'admin') {
+      return c.json({ error: 'カテゴリを削除する権限がありません' }, 403);
+    }
+
+    // カテゴリを取得
+    const { data: category } = await supabase
+      .from('manual_categories')
+      .select('*')
+      .eq('id', categoryId)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!category) {
+      return c.json({ error: 'カテゴリが見つかりません' }, 404);
+    }
+
+    // このカテゴリを使っているマニュアルがあるか確認
+    const { data: manualsUsingCategory } = await supabase
+      .from('manuals')
+      .select('id')
+      .eq('organization_id', organizationId)
+      .eq('category', categoryId)
+      .limit(1);
+
+    if (manualsUsingCategory && manualsUsingCategory.length > 0) {
+      return c.json({ error: 'このカテゴリを使用しているマニュアルがあるため削除できません' }, 400);
+    }
+
+    const { error: deleteError } = await supabase
+      .from('manual_categories')
+      .delete()
+      .eq('id', categoryId);
+
+    if (deleteError) {
+      console.error('Manual category delete error:', deleteError);
+      return c.json({ error: 'カテゴリの削除に失敗しました' }, 500);
+    }
+
+    return c.json({ success: true, message: 'カテゴリを削除しました' });
+  } catch (error) {
+    console.error('Delete manual category error:', error);
+    return c.json({ error: `カテゴリ削除中にエラーが発生しました: ${error.message}` }, 500);
   }
 });
 
@@ -8448,10 +8642,10 @@ app.get("/make-server-04680042/organizations/:organizationId/connections/:target
       return c.json({ error: 'この団体とは接続されていません' }, 403);
     }
 
-    // ターゲット団体のメンバーを取得（役職情報も含める）
+    // ターゲット団体のメンバーを取得
     const { data: members, error: membersError } = await supabase
       .from('organization_members')
-      .select('user_id, role')
+      .select('user_id')
       .eq('organization_id', targetOrgId);
 
     if (membersError) {
@@ -8485,7 +8679,6 @@ app.get("/make-server-04680042/organizations/:organizationId/connections/:target
           profileImageUrl: profileImageUrl,
           organizationId: targetOrgId,
           organizationName: connectionData.targetOrganizationName,
-          role: member.role || 'member',
         });
       }
     }

@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Plus, X, Search, FileText, Download, Trash2, Loader2, Users, Lock, Globe, Filter, Upload, Eye, ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { Plus, X, Search, FileText, Download, Trash2, Loader2, Users, Lock, Globe, Filter, Upload, Eye, ZoomIn, ZoomOut, RotateCcw, Tag } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -9,11 +9,20 @@ interface Member {
   name: string;
 }
 
+interface ManualCategory {
+  id: string;
+  organization_id: string;
+  name: string;
+  color: string;
+  created_by: string;
+  created_at: string;
+}
+
 interface Manual {
   id: string;
   title: string;
   description: string;
-  category: 'manual' | 'notice' | 'executive' | 'event';
+  category: string;
   share_type: 'all' | 'admin' | 'specific';
   file_path: string;
   file_name: string;
@@ -32,11 +41,8 @@ interface ManualManagementProps {
   currentUserRole: 'admin' | 'member';
 }
 
-const CATEGORIES = [
-  { value: 'manual', label: 'マニュアル', color: 'bg-blue-500' },
-  { value: 'notice', label: '周知文書', color: 'bg-green-500' },
-  { value: 'executive', label: '幹部内共有', color: 'bg-purple-500' },
-  { value: 'event', label: 'イベント', color: 'bg-yellow-500' },
+const CATEGORY_COLORS = [
+  '#3B82F6', '#10B981', '#8B5CF6', '#F59E0B', '#EF4444', '#EC4899', '#06B6D4', '#6366F1',
 ];
 
 const SHARE_TYPES = [
@@ -53,12 +59,16 @@ export function ManualManagement({
   currentUserRole
 }: ManualManagementProps) {
   const [manuals, setManuals] = useState<Manual[]>([]);
+  const [categories, setCategories] = useState<ManualCategory[]>([]);
   const [loading, setLoading] = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
+  const [showCategoryModal, setShowCategoryModal] = useState(false);
   const [filterCategory, setFilterCategory] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Manual | null>(null);
+  const [showDeleteCategoryConfirm, setShowDeleteCategoryConfirm] = useState(false);
+  const [deleteCategoryTarget, setDeleteCategoryTarget] = useState<ManualCategory | null>(null);
   const [downloading, setDownloading] = useState<string | null>(null);
   const [pdfViewerUrl, setPdfViewerUrl] = useState<string | null>(null);
   const [pdfViewerTitle, setPdfViewerTitle] = useState<string>('');
@@ -70,6 +80,30 @@ export function ManualManagement({
     supabaseRef.current = createClient();
   }
   const supabase = supabaseRef.current;
+
+  // カテゴリ一覧取得
+  const fetchCategories = useCallback(async () => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/manual-categories/${organizationId}`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setCategories(result.categories || []);
+      }
+    } catch (err) {
+      console.error('Failed to fetch categories:', err);
+    }
+  }, [organizationId, supabase]);
 
   // マニュアル一覧取得
   useEffect(() => {
@@ -117,7 +151,6 @@ export function ManualManagement({
       } catch (err) {
         console.error('Failed to fetch manuals:', err);
         if (isMounted) {
-          // セッションエラーの場合は無視（ログイン処理中の可能性）
           setLoading(false);
         }
       }
@@ -129,6 +162,11 @@ export function ManualManagement({
       isMounted = false;
     };
   }, [organizationId, filterCategory, supabase]);
+
+  // 初回ロード時にカテゴリ取得
+  useEffect(() => {
+    fetchCategories();
+  }, [fetchCategories]);
 
   // 検索実行（デバウンス）
   useEffect(() => {
@@ -256,6 +294,73 @@ export function ManualManagement({
     } catch (error) {
       console.error('Failed to delete manual:', error);
       alert('マニュアルの削除に失敗しました');
+      return false;
+    }
+  };
+
+  // カテゴリ追加
+  const addCategory = async (name: string, color: string) => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return false;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/manual-categories/${organizationId}`,
+        {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ name, color }),
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        await fetchCategories();
+        return true;
+      } else {
+        alert(result.error || 'カテゴリの追加に失敗しました');
+        return false;
+      }
+    } catch (error) {
+      console.error('Failed to add category:', error);
+      alert('カテゴリの追加に失敗しました');
+      return false;
+    }
+  };
+
+  // カテゴリ削除
+  const deleteCategory = async (categoryId: string) => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return false;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/manual-categories/${organizationId}/${categoryId}`,
+        {
+          method: 'DELETE',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        await fetchCategories();
+        if (filterCategory === categoryId) {
+          setFilterCategory(null);
+        }
+        return true;
+      } else {
+        alert(result.error || 'カテゴリの削除に失敗しました');
+        return false;
+      }
+    } catch (error) {
+      console.error('Failed to delete category:', error);
+      alert('カテゴリの削除に失敗しました');
       return false;
     }
   };
@@ -427,6 +532,15 @@ export function ManualManagement({
     setDeleteTarget(null);
   };
 
+  // カテゴリ削除確認
+  const handleDeleteCategoryConfirm = async () => {
+    if (deleteCategoryTarget) {
+      await deleteCategory(deleteCategoryTarget.id);
+    }
+    setShowDeleteCategoryConfirm(false);
+    setDeleteCategoryTarget(null);
+  };
+
   // ファイルサイズフォーマット
   const formatFileSize = (bytes: number) => {
     if (bytes < 1024) return `${bytes} B`;
@@ -444,9 +558,13 @@ export function ManualManagement({
     });
   };
 
-  // カテゴリ情報取得
-  const getCategoryInfo = (category: string) => {
-    return CATEGORIES.find(c => c.value === category) || CATEGORIES[0];
+  // カテゴリ情報取得（IDから）
+  const getCategoryInfo = (categoryId: string) => {
+    const cat = categories.find(c => c.id === categoryId);
+    if (cat) {
+      return { name: cat.name, color: cat.color };
+    }
+    return { name: 'マニュアル', color: '#3B82F6' };
   };
 
   // 共有タイプアイコン
@@ -476,13 +594,22 @@ export function ManualManagement({
           <h2 className="text-gray-900">マニュアル</h2>
           <p className="text-gray-600 mt-1">{organizationName}の共有文書</p>
         </div>
-        <button
-          onClick={() => setShowAddModal(true)}
-          className="inline-flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md"
-        >
-          <Plus className="w-5 h-5" />
-          マニュアルを追加
-        </button>
+        <div className="flex gap-2">
+          <button
+            onClick={() => setShowCategoryModal(true)}
+            className="inline-flex items-center gap-2 px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-all"
+          >
+            <Tag className="w-4 h-4" />
+            カテゴリ管理
+          </button>
+          <button
+            onClick={() => setShowAddModal(true)}
+            className="inline-flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md"
+          >
+            <Plus className="w-5 h-5" />
+            マニュアルを追加
+          </button>
+        </div>
       </div>
 
       {/* 検索・フィルター */}
@@ -513,17 +640,18 @@ export function ManualManagement({
             >
               すべて
             </button>
-            {CATEGORIES.map(cat => (
+            {categories.map(cat => (
               <button
-                key={cat.value}
-                onClick={() => setFilterCategory(cat.value)}
+                key={cat.id}
+                onClick={() => setFilterCategory(cat.id)}
                 className={`px-3 py-1.5 rounded-lg text-sm transition-colors ${
-                  filterCategory === cat.value
-                    ? 'bg-blue-500 text-white'
+                  filterCategory === cat.id
+                    ? 'text-white'
                     : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
                 }`}
+                style={filterCategory === cat.id ? { backgroundColor: cat.color } : undefined}
               >
-                {cat.label}
+                {cat.name}
               </button>
             ))}
           </div>
@@ -555,7 +683,10 @@ export function ManualManagement({
                   className="flex items-start gap-4 p-4 rounded-lg bg-gray-50 hover:bg-gray-100 transition-colors cursor-pointer"
                 >
                   {/* アイコン */}
-                  <div className={`flex-shrink-0 w-12 h-12 rounded-lg ${categoryInfo.color} flex items-center justify-center`}>
+                  <div
+                    className="flex-shrink-0 w-12 h-12 rounded-lg flex items-center justify-center"
+                    style={{ backgroundColor: categoryInfo.color }}
+                  >
                     <FileText className="w-6 h-6 text-white" />
                   </div>
 
@@ -563,8 +694,11 @@ export function ManualManagement({
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 mb-1 flex-wrap">
                       <h3 className="font-medium text-gray-900">{manual.title}</h3>
-                      <span className={`px-2 py-0.5 rounded-full text-xs text-white ${categoryInfo.color}`}>
-                        {categoryInfo.label}
+                      <span
+                        className="px-2 py-0.5 rounded-full text-xs text-white"
+                        style={{ backgroundColor: categoryInfo.color }}
+                      >
+                        {categoryInfo.name}
                       </span>
                     </div>
                     {manual.description && (
@@ -631,16 +765,31 @@ export function ManualManagement({
         )}
       </div>
 
-      {/* 追加モーダル */}
+      {/* マニュアル追加モーダル */}
       {showAddModal && (
         <ManualModal
           organizationMembers={organizationMembers}
+          categories={categories}
           onClose={() => setShowAddModal(false)}
           onSave={async (formData) => {
             const success = await createManual(formData);
             if (success) {
               setShowAddModal(false);
             }
+          }}
+        />
+      )}
+
+      {/* カテゴリ管理モーダル */}
+      {showCategoryModal && (
+        <CategoryManageModal
+          categories={categories}
+          currentUserRole={currentUserRole}
+          onClose={() => setShowCategoryModal(false)}
+          onAdd={addCategory}
+          onDelete={(cat) => {
+            setDeleteCategoryTarget(cat);
+            setShowDeleteCategoryConfirm(true);
           }}
         />
       )}
@@ -656,6 +805,20 @@ export function ManualManagement({
         onCancel={() => {
           setShowDeleteConfirm(false);
           setDeleteTarget(null);
+        }}
+      />
+
+      {/* カテゴリ削除確認ダイアログ */}
+      <ConfirmDialog
+        isOpen={showDeleteCategoryConfirm}
+        title="カテゴリの削除"
+        message={`カテゴリ「${deleteCategoryTarget?.name}」を削除してもよろしいですか？\nこのカテゴリを使用しているマニュアルがある場合は削除できません。`}
+        confirmText="削除"
+        cancelText="キャンセル"
+        onConfirm={handleDeleteCategoryConfirm}
+        onCancel={() => {
+          setShowDeleteCategoryConfirm(false);
+          setDeleteCategoryTarget(null);
         }}
       />
 
@@ -735,17 +898,142 @@ export function ManualManagement({
   );
 }
 
+// カテゴリ管理モーダル
+interface CategoryManageModalProps {
+  categories: ManualCategory[];
+  currentUserRole: 'admin' | 'member';
+  onClose: () => void;
+  onAdd: (name: string, color: string) => Promise<boolean>;
+  onDelete: (category: ManualCategory) => void;
+}
+
+function CategoryManageModal({ categories, currentUserRole, onClose, onAdd, onDelete }: CategoryManageModalProps) {
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [selectedColor, setSelectedColor] = useState(CATEGORY_COLORS[0]);
+  const [adding, setAdding] = useState(false);
+
+  const handleAdd = async () => {
+    if (!newCategoryName.trim()) return;
+    setAdding(true);
+    const success = await onAdd(newCategoryName.trim(), selectedColor);
+    if (success) {
+      setNewCategoryName('');
+      setSelectedColor(CATEGORY_COLORS[0]);
+    }
+    setAdding(false);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-black bg-opacity-50" onClick={onClose} />
+      <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto relative z-10">
+        {/* ヘッダー */}
+        <div className="sticky top-0 bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between">
+          <h3 className="text-gray-900 font-bold">カテゴリ管理</h3>
+          <button
+            onClick={onClose}
+            className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+          >
+            <X className="w-5 h-5 text-gray-600" />
+          </button>
+        </div>
+
+        <div className="p-6 space-y-6">
+          {/* カテゴリ追加フォーム */}
+          <div>
+            <label className="block text-gray-700 mb-2 font-medium">カテゴリを追加</label>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={newCategoryName}
+                onChange={(e) => setNewCategoryName(e.target.value)}
+                placeholder="カテゴリ名"
+                className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAdd();
+                  }
+                }}
+              />
+              <button
+                onClick={handleAdd}
+                disabled={adding || !newCategoryName.trim()}
+                className="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+              >
+                {adding ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+                追加
+              </button>
+            </div>
+            {/* カラー選択 */}
+            <div className="flex gap-2 mt-3">
+              {CATEGORY_COLORS.map(color => (
+                <button
+                  key={color}
+                  type="button"
+                  onClick={() => setSelectedColor(color)}
+                  className={`w-8 h-8 rounded-full transition-all ${
+                    selectedColor === color ? 'ring-2 ring-offset-2 ring-blue-500 scale-110' : 'hover:scale-105'
+                  }`}
+                  style={{ backgroundColor: color }}
+                />
+              ))}
+            </div>
+          </div>
+
+          {/* カテゴリ一覧 */}
+          <div>
+            <label className="block text-gray-700 mb-2 font-medium">
+              カテゴリ一覧（{categories.length}件）
+            </label>
+            {categories.length === 0 ? (
+              <p className="text-gray-400 text-sm py-4 text-center">カテゴリがありません</p>
+            ) : (
+              <div className="space-y-2">
+                {categories.map(cat => (
+                  <div
+                    key={cat.id}
+                    className="flex items-center justify-between p-3 bg-gray-50 rounded-lg"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div
+                        className="w-4 h-4 rounded-full flex-shrink-0"
+                        style={{ backgroundColor: cat.color }}
+                      />
+                      <span className="text-gray-900">{cat.name}</span>
+                    </div>
+                    {currentUserRole === 'admin' && (
+                      <button
+                        onClick={() => onDelete(cat)}
+                        className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg transition-colors"
+                        title="カテゴリを削除"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // マニュアル追加モーダル
 interface ManualModalProps {
   organizationMembers: Member[];
+  categories: ManualCategory[];
   onClose: () => void;
   onSave: (formData: FormData) => Promise<void>;
 }
 
-function ManualModal({ organizationMembers, onClose, onSave }: ManualModalProps) {
+function ManualModal({ organizationMembers, categories, onClose, onSave }: ManualModalProps) {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [category, setCategory] = useState('manual');
+  const [category, setCategory] = useState(categories.length > 0 ? categories[0].id : '');
   const [shareType, setShareType] = useState('all');
   const [selectedMembers, setSelectedMembers] = useState<string[]>([]);
   const [file, setFile] = useState<File | null>(null);
@@ -787,7 +1075,7 @@ function ManualModal({ organizationMembers, onClose, onSave }: ManualModalProps)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || !file) return;
+    if (!title.trim() || !file || !category) return;
 
     setSaving(true);
     const formData = new FormData();
@@ -845,22 +1133,27 @@ function ManualModal({ organizationMembers, onClose, onSave }: ManualModalProps)
           {/* カテゴリ */}
           <div>
             <label className="block text-gray-700 mb-2">カテゴリ *</label>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {CATEGORIES.map(cat => (
-                <button
-                  key={cat.value}
-                  type="button"
-                  onClick={() => setCategory(cat.value)}
-                  className={`px-3 py-2 rounded-lg text-sm transition-colors ${
-                    category === cat.value
-                      ? `${cat.color} text-white`
-                      : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                  }`}
-                >
-                  {cat.label}
-                </button>
-              ))}
-            </div>
+            {categories.length === 0 ? (
+              <p className="text-gray-400 text-sm">カテゴリがありません。先に「カテゴリ管理」からカテゴリを追加してください。</p>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {categories.map(cat => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setCategory(cat.id)}
+                    className={`px-3 py-2 rounded-lg text-sm transition-colors ${
+                      category === cat.id
+                        ? 'text-white'
+                        : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                    }`}
+                    style={category === cat.id ? { backgroundColor: cat.color } : undefined}
+                  >
+                    {cat.name}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* 共有対象 */}
@@ -990,7 +1283,7 @@ function ManualModal({ organizationMembers, onClose, onSave }: ManualModalProps)
             </button>
             <button
               type="submit"
-              disabled={saving || !title.trim() || !file || (shareType === 'specific' && selectedMembers.length === 0)}
+              disabled={saving || !title.trim() || !file || !category || (shareType === 'specific' && selectedMembers.length === 0)}
               className="px-6 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
             >
               {saving ? (

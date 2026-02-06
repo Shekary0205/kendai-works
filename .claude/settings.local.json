@@ -23,7 +23,15 @@
       "Bash(./node_modules/.bin/tsc:*)",
       "Bash(timeout 10 npm run dev:*)",
       "Bash(npm run deploy:*)",
-      "Bash(brew list:*)"
+      "Bash(brew list:*)",
+      "Bash(git revert:*)",
+      "Bash(find:*)",
+      "Bash(xargs:*)",
+      "mcp__32bb4591-0a1a-4486-84e0-02c6864e4e44__list_tables",
+      "mcp__32bb4591-0a1a-4486-84e0-02c6864e4e44__apply_migration",
+      "mcp__32bb4591-0a1a-4486-84e0-02c6864e4e44__execute_sql",
+      "Bash(python3:*)",
+      "mcp__32bb4591-0a1a-4486-84e0-02c6864e4e44__deploy_edge_function"
     ]
   }
 }
