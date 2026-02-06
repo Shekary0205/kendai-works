@@ -626,7 +626,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                       );
                     })}
                     {/* タスク期限表示 */}
-                    {dayDeadlines.slice(0, Math.max(0, maxVisibleItems - dayEvents.length)).map((task) => (
+                    {dayDeadlines.map((task) => (
                       <div
                         key={`task-${task.id}`}
                         onClick={(e) => e.stopPropagation()}
@@ -637,20 +637,20 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                               ? 'bg-orange-500 text-white'
                               : 'bg-emerald-500 text-white'
                         }`}
-                        style={{ fontSize: '8px' }}
+                        style={{ fontSize: '9px' }}
                         title={task.type === 'project_task' ? `${task.projectTitle}: ${task.title}` : task.title}
                       >
                         {task.type === 'todo' ? (
-                          <ListTodo className="flex-shrink-0" style={{ width: '8px', height: '8px' }} />
+                          <ListTodo className="flex-shrink-0" style={{ width: '9px', height: '9px' }} />
                         ) : (
-                          <Folder className="flex-shrink-0" style={{ width: '8px', height: '8px' }} />
+                          <Folder className="flex-shrink-0" style={{ width: '9px', height: '9px' }} />
                         )}
-                        <span className="truncate min-w-0" style={{ fontSize: '8px' }}>{task.title}</span>
+                        <span className="truncate min-w-0" style={{ fontSize: '9px' }}>{task.title}</span>
                       </div>
                     ))}
-                    {totalItems > maxVisibleItems && (
+                    {dayEvents.length > maxVisibleItems && (
                       <div className="text-gray-500 text-center" style={{ fontSize: '8px' }}>
-                        +{totalItems - maxVisibleItems}
+                        +{dayEvents.length - maxVisibleItems}件のイベント
                       </div>
                     )}
                   </div>
