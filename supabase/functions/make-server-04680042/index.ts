@@ -2386,12 +2386,19 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
 
-    // タスクを取得してtodo_idを確認
+    // タスクを取得してtodo_idを確認（履歴記録用に現在の値も取得）
     const { data: task } = await supabase
       .from('project_tasks')
-      .select('todo_id')
+      .select('todo_id, title, description, completed, due_date, location')
       .eq('id', taskId)
       .single();
+
+    // 組織IDを取得
+    const organizationId = c.req.param('organizationId');
+    const userName = user.user_metadata?.name || user.email || 'Unknown';
+
+    // 履歴記録用のtodoId（todo_idがある場合はそれを使用、ない場合はtaskIdを使用）
+    const historyTodoId = task?.todo_id || taskId;
 
     // 更新データを構築
     const updateData: Record<string, unknown> = {};
@@ -2412,6 +2419,79 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId
       return c.json({ error: 'タスクの更新に失敗しました' }, 500);
     }
 
+    // 編集履歴を記録
+    if (task) {
+      // completedの変更（ステータス変更）
+      if (completed !== undefined && task.completed !== completed) {
+        await recordTaskHistory(
+          organizationId,
+          historyTodoId,
+          'status_change',
+          user.id,
+          userName,
+          'completed',
+          String(task.completed),
+          String(completed)
+        );
+      }
+
+      // タイトルの変更
+      if (title !== undefined && task.title !== title) {
+        await recordTaskHistory(
+          organizationId,
+          historyTodoId,
+          'edit',
+          user.id,
+          userName,
+          'title',
+          task.title || '',
+          title
+        );
+      }
+
+      // 説明の変更
+      if (description !== undefined && task.description !== description) {
+        await recordTaskHistory(
+          organizationId,
+          historyTodoId,
+          'edit',
+          user.id,
+          userName,
+          'description',
+          task.description || '',
+          description
+        );
+      }
+
+      // 期限の変更
+      if (dueDate !== undefined && task.due_date !== dueDate) {
+        await recordTaskHistory(
+          organizationId,
+          historyTodoId,
+          'edit',
+          user.id,
+          userName,
+          'due_date',
+          task.due_date?.split('T')[0] || '',
+          dueDate || ''
+        );
+      }
+
+      // 場所の変更
+      if (location !== undefined && task.location !== location) {
+        await recordTaskHistory(
+          organizationId,
+          historyTodoId,
+          'edit',
+          user.id,
+          userName,
+          'location',
+          task.location || '',
+          location
+        );
+      }
+    }
+
     // 紐付けられたTodoも同期更新
     if (task?.todo_id) {
       const todoUpdateData: Record<string, unknown> = {};
@@ -2429,12 +2509,29 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId
 
     // 担当者を更新（assigneeIdsが指定された場合のみ）
     if (assigneeIds !== undefined) {
-      // 既存の担当者を取得
+      // 既存の担当者を取得（履歴記録用に名前も取得）
       const { data: existingAssignees } = await supabase
         .from('task_assignees')
         .select('user_id')
         .eq('task_id', taskId);
       const existingIds = (existingAssignees || []).map(a => a.user_id);
+
+      // 担当者名を取得する関数
+      const getAssigneeNames = async (userIds: string[]) => {
+        if (userIds.length === 0) return [];
+        const { data: users } = await supabase
+          .from('organization_members')
+          .select('user_id, user_name')
+          .in('user_id', userIds);
+        return users?.map(u => u.user_name) || [];
+      };
+
+      // 履歴記録用：変更前後の担当者名を取得
+      const oldAssigneeNames = await getAssigneeNames(existingIds);
+      const newAssigneeNames = await getAssigneeNames(assigneeIds);
+
+      // 担当者が変更されたか確認
+      const assigneesChanged = JSON.stringify(existingIds.sort()) !== JSON.stringify([...assigneeIds].sort());
 
       // project_task_assignees
       await supabase.from('task_assignees').delete().eq('task_id', taskId);
@@ -2458,8 +2555,21 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId
         }
       }
 
+      // 担当者変更の履歴を記録
+      if (assigneesChanged) {
+        await recordTaskHistory(
+          organizationId,
+          historyTodoId,
+          'edit',
+          user.id,
+          userName,
+          'assignees',
+          oldAssigneeNames.join(', ') || '(未設定)',
+          newAssigneeNames.join(', ') || '(未設定)'
+        );
+      }
+
       // 新しく追加された担当者に通知を送信
-      const organizationId = c.req.param('organizationId');
       const assignerName = user.user_metadata?.name || user.email;
       const taskTitle = title || '（タスク）';
 
