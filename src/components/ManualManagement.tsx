@@ -940,14 +940,32 @@ function CategoryManageModal({ categories, currentUserRole, onClose, onAdd, onDe
 
         <div className="p-6 space-y-6">
           {/* カテゴリ追加フォーム */}
-          <div>
-            <label className="block text-gray-700 mb-2 font-medium">カテゴリを追加</label>
+          <div className="space-y-3">
+            <label className="block text-gray-700 font-medium">カテゴリを追加</label>
+            {/* カラー選択 */}
+            <div>
+              <p className="text-sm text-gray-500 mb-2">カラーを選択</p>
+              <div className="flex flex-wrap gap-2">
+                {CATEGORY_COLORS.map(color => (
+                  <button
+                    key={color}
+                    type="button"
+                    onClick={() => setSelectedColor(color)}
+                    className={`w-8 h-8 rounded-full transition-all ${
+                      selectedColor === color ? 'ring-2 ring-offset-2 ring-blue-500 scale-110' : 'hover:scale-105'
+                    }`}
+                    style={{ backgroundColor: color }}
+                  />
+                ))}
+              </div>
+            </div>
+            {/* カテゴリ名入力 */}
             <div className="flex gap-2">
               <input
                 type="text"
                 value={newCategoryName}
                 onChange={(e) => setNewCategoryName(e.target.value)}
-                placeholder="カテゴリ名"
+                placeholder="カテゴリ名を入力"
                 className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
@@ -964,20 +982,6 @@ function CategoryManageModal({ categories, currentUserRole, onClose, onAdd, onDe
                 {adding ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
                 追加
               </button>
-            </div>
-            {/* カラー選択 */}
-            <div className="flex gap-2 mt-3">
-              {CATEGORY_COLORS.map(color => (
-                <button
-                  key={color}
-                  type="button"
-                  onClick={() => setSelectedColor(color)}
-                  className={`w-8 h-8 rounded-full transition-all ${
-                    selectedColor === color ? 'ring-2 ring-offset-2 ring-blue-500 scale-110' : 'hover:scale-105'
-                  }`}
-                  style={{ backgroundColor: color }}
-                />
-              ))}
             </div>
           </div>
 
