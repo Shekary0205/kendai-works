@@ -144,6 +144,12 @@ export function ProjectManagement({
     fetchProjects();
   }, [organizationId]);
 
+  // デバッグ用: showNotesModalの状態を監視
+  useEffect(() => {
+    console.log('showNotesModal changed to:', showNotesModal);
+    console.log('selectedProject:', selectedProject);
+  }, [showNotesModal, selectedProject]);
+
   // プロジェクト作成
   const createProject = async (projectData: {
     title: string;
