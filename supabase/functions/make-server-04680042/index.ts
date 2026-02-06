@@ -553,8 +553,6 @@ app.post("/make-server-04680042/organizations/create", async (c) => {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
 
-    const userName = user.user_metadata?.name || user.email || 'Unknown';
-
     // 新しい団体IDを生成
     const organizationId = `org-${crypto.randomUUID().slice(0, 8)}`;
 
@@ -566,7 +564,6 @@ app.post("/make-server-04680042/organizations/create", async (c) => {
         organization_id: organizationId,
         organization_name: organizationName,
         role: 'admin',
-        user_name: userName,
         invited_by: null,
       });
 
