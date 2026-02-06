@@ -10662,8 +10662,57 @@ app.get("/make-server-04680042/surveys/:organizationId", async (c) => {
         ...survey,
         response_count: responses.length,
         has_responded: hasResponded,
+        is_shared: false,
       };
     }));
+
+    // 共有されたアンケートを取得
+    const { data: sharedSurveys } = await supabase
+      .from('shared_surveys')
+      .select('survey_id, source_organization_id')
+      .eq('target_organization_id', organizationId);
+
+    if (sharedSurveys && sharedSurveys.length > 0) {
+      // 共有元団体ごとにアンケートを取得
+      const sourceOrgIds = [...new Set(sharedSurveys.map(s => s.source_organization_id))];
+
+      for (const sourceOrgId of sourceOrgIds) {
+        const sourceKey = `surveys:${sourceOrgId}`;
+        const sourceSurveys = await kv.get(sourceKey) || [];
+
+        // 共有元団体の名前を取得
+        const { data: sourceOrgMember } = await supabase
+          .from('organization_members')
+          .select('organization_name')
+          .eq('organization_id', sourceOrgId)
+          .limit(1)
+          .single();
+
+        const sourceOrgName = sourceOrgMember?.organization_name || sourceOrgId;
+
+        // 共有されたアンケートのIDリスト
+        const sharedSurveyIds = sharedSurveys
+          .filter(s => s.source_organization_id === sourceOrgId)
+          .map(s => s.survey_id);
+
+        for (const sourceSurvey of sourceSurveys) {
+          if (sharedSurveyIds.includes(sourceSurvey.id)) {
+            const responsesKey = `survey_responses:${sourceSurvey.id}`;
+            const responses = await kv.get(responsesKey) || [];
+            const hasResponded = responses.some((r: any) => r.user_id === user.id);
+
+            surveysWithStats.push({
+              ...sourceSurvey,
+              response_count: responses.length,
+              has_responded: hasResponded,
+              is_shared: true,
+              source_organization_id: sourceOrgId,
+              source_organization_name: sourceOrgName,
+            });
+          }
+        }
+      }
+    }
 
     // 作成日時の新しい順にソート
     surveysWithStats.sort((a: any, b: any) =>
@@ -10701,7 +10750,7 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
 
-    const { title, description, sections } = await c.req.json();
+    const { title, description, sections, sharedOrganizations } = await c.req.json();
 
     if (!title || !sections || sections.length === 0) {
       return c.json({ error: 'タイトルとセクションは必須です' }, 400);
@@ -10723,6 +10772,52 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
     const surveysKey = `surveys:${organizationId}`;
     const existingSurveys = await kv.get(surveysKey) || [];
     await kv.set(surveysKey, [newSurvey, ...existingSurveys]);
+
+    // 外部団体との共有処理
+    if (sharedOrganizations && sharedOrganizations.length > 0) {
+      // 共有レコードを作成
+      for (const targetOrgId of sharedOrganizations) {
+        await supabase
+          .from('shared_surveys')
+          .insert({
+            survey_id: newSurvey.id,
+            source_organization_id: organizationId,
+            target_organization_id: targetOrgId,
+          });
+      }
+
+      // 共有先団体のメンバーに通知を送信
+      for (const targetOrgId of sharedOrganizations) {
+        // 共有先団体の名前を取得
+        const { data: targetOrgMembers } = await supabase
+          .from('organization_members')
+          .select('user_id, organization_name')
+          .eq('organization_id', targetOrgId);
+
+        if (targetOrgMembers && targetOrgMembers.length > 0) {
+          // 元団体の名前を取得
+          const { data: sourceOrgMember } = await supabase
+            .from('organization_members')
+            .select('organization_name')
+            .eq('organization_id', organizationId)
+            .limit(1)
+            .single();
+
+          const sourceOrgName = sourceOrgMember?.organization_name || organizationId;
+
+          // 各メンバーに通知を作成
+          for (const member of targetOrgMembers) {
+            await createNotification(supabase, {
+              user_id: member.user_id,
+              organization_id: targetOrgId,
+              type: 'survey',
+              title: 'アンケートが共有されました',
+              message: `${sourceOrgName}から「${title}」というアンケートが共有されました`,
+            });
+          }
+        }
+      }
+    }
 
     return c.json({
       success: true,

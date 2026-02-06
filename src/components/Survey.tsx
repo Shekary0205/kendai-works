@@ -1,7 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { ClipboardList, Plus, ArrowLeft, Loader2, X, ChevronRight, Check, BarChart3, Trash2, Edit3, Users } from 'lucide-react';
+import { ClipboardList, Plus, ArrowLeft, Loader2, X, ChevronRight, Check, BarChart3, Trash2, Edit3, Users, Share2, Building2 } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
+
+interface ConnectedOrganization {
+  id: string;
+  name: string;
+}
 
 interface SurveyProps {
   organizationName: string;
@@ -36,6 +41,9 @@ interface Survey {
   is_active: boolean;
   response_count: number;
   has_responded?: boolean;
+  is_shared?: boolean;
+  source_organization_id?: string;
+  source_organization_name?: string;
 }
 
 interface SurveyResponse {
@@ -64,6 +72,11 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
   // アンケート回答用の状態
   const [answers, setAnswers] = useState<{ [questionId: string]: string | string[] }>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // 外部団体共有用の状態
+  const [connectedOrganizations, setConnectedOrganizations] = useState<ConnectedOrganization[]>([]);
+  const [selectedSharedOrgs, setSelectedSharedOrgs] = useState<string[]>([]);
+  const [loadingConnectedOrgs, setLoadingConnectedOrgs] = useState(false);
 
   const supabase = createClient();
 
@@ -97,6 +110,48 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
   useEffect(() => {
     fetchSurveys();
   }, [organizationId]);
+
+  // 接続済み外部団体を取得
+  const fetchConnectedOrganizations = async () => {
+    try {
+      setLoadingConnectedOrgs(true);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/connections`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.connections) {
+        // 承認済みの接続のみを取得
+        const approvedConnections = result.connections
+          .filter((c: any) => c.status === 'accepted')
+          .map((c: any) => ({
+            id: c.connected_organization_id,
+            name: c.connected_organization_name,
+          }));
+        setConnectedOrganizations(approvedConnections);
+      }
+    } catch (error) {
+      console.error('Failed to fetch connected organizations:', error);
+    } finally {
+      setLoadingConnectedOrgs(false);
+    }
+  };
+
+  // 作成画面に移動したときに接続済み団体を取得
+  useEffect(() => {
+    if (view === 'create') {
+      fetchConnectedOrganizations();
+      setSelectedSharedOrgs([]);
+    }
+  }, [view]);
 
   // アンケートを作成
   const handleCreateSurvey = async () => {
@@ -134,13 +189,17 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
             title: newSurveyTitle.trim(),
             description: newSurveyDescription.trim(),
             sections: newSurveySections,
+            sharedOrganizations: selectedSharedOrgs,
           }),
         }
       );
 
       const result = await response.json();
       if (response.ok && result.success) {
-        alert('アンケートを作成しました');
+        const sharedMessage = selectedSharedOrgs.length > 0
+          ? `アンケートを作成し、${selectedSharedOrgs.length}つの団体と共有しました`
+          : 'アンケートを作成しました';
+        alert(sharedMessage);
         resetCreateForm();
         setView('list');
         fetchSurveys();
@@ -269,6 +328,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
     setNewSurveyTitle('');
     setNewSurveyDescription('');
     setNewSurveySections([]);
+    setSelectedSharedOrgs([]);
   };
 
   // セクションを追加
@@ -473,12 +533,26 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                 >
                   <div className="flex items-start justify-between">
                     <div className="flex-1 min-w-0">
-                      <h3 className="text-gray-900 font-medium truncate">{survey.title}</h3>
+                      <div className="flex items-center gap-2">
+                        <h3 className="text-gray-900 font-medium truncate">{survey.title}</h3>
+                        {survey.is_shared && (
+                          <span className="px-2 py-0.5 bg-purple-100 text-purple-700 rounded-full text-xs flex items-center gap-1">
+                            <Share2 className="w-3 h-3" />
+                            共有
+                          </span>
+                        )}
+                      </div>
                       {survey.description && (
                         <p className="text-gray-500 text-sm mt-1 line-clamp-2">{survey.description}</p>
                       )}
-                      <div className="flex items-center gap-4 mt-2 text-sm text-gray-500">
-                        <span>作成者: {survey.created_by_name}</span>
+                      <div className="flex items-center gap-4 mt-2 text-sm text-gray-500 flex-wrap">
+                        {survey.is_shared ? (
+                          <span className="text-purple-600">
+                            {survey.source_organization_name}から共有
+                          </span>
+                        ) : (
+                          <span>作成者: {survey.created_by_name}</span>
+                        )}
                         <span>{formatDate(survey.created_at)}</span>
                         <span className="flex items-center gap-1">
                           <Users className="w-4 h-4" />
@@ -564,6 +638,59 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                 />
               </div>
             </div>
+          </div>
+
+          {/* 外部団体との共有 */}
+          <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+            <div className="flex items-center gap-2 mb-4">
+              <Share2 className="w-5 h-5 text-purple-600" />
+              <h3 className="text-gray-900 font-medium">外部団体と共有</h3>
+            </div>
+            {loadingConnectedOrgs ? (
+              <div className="flex items-center justify-center py-4">
+                <Loader2 className="w-5 h-5 animate-spin text-gray-400" />
+              </div>
+            ) : connectedOrganizations.length === 0 ? (
+              <p className="text-gray-500 text-sm">
+                接続済みの外部団体がありません。設定から外部団体を追加できます。
+              </p>
+            ) : (
+              <div className="space-y-2">
+                <p className="text-gray-600 text-sm mb-3">
+                  アンケートを共有する団体を選択してください
+                </p>
+                {connectedOrganizations.map((org) => (
+                  <label
+                    key={org.id}
+                    className={`flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${
+                      selectedSharedOrgs.includes(org.id)
+                        ? 'border-purple-500 bg-purple-50'
+                        : 'border-gray-200 hover:border-purple-300 hover:bg-purple-50/50'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={selectedSharedOrgs.includes(org.id)}
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setSelectedSharedOrgs([...selectedSharedOrgs, org.id]);
+                        } else {
+                          setSelectedSharedOrgs(selectedSharedOrgs.filter(id => id !== org.id));
+                        }
+                      }}
+                      className="w-4 h-4 text-purple-600 rounded focus:ring-purple-500"
+                    />
+                    <Building2 className="w-5 h-5 text-gray-500" />
+                    <span className="text-gray-800">{org.name}</span>
+                  </label>
+                ))}
+                {selectedSharedOrgs.length > 0 && (
+                  <p className="text-purple-600 text-sm mt-2">
+                    {selectedSharedOrgs.length}つの団体と共有します
+                  </p>
+                )}
+              </div>
+            )}
           </div>
 
           {/* セクション一覧 */}

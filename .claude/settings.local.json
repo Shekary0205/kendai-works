@@ -36,7 +36,8 @@
       "Bash(npx vercel:*)",
       "Bash(grep:*)",
       "Bash(npx netlify deploy:*)",
-      "mcp__32bb4591-0a1a-4486-84e0-02c6864e4e44__list_edge_functions"
+      "mcp__32bb4591-0a1a-4486-84e0-02c6864e4e44__list_edge_functions",
+      "mcp__32bb4591-0a1a-4486-84e0-02c6864e4e44__get_project"
     ]
   }
 }
