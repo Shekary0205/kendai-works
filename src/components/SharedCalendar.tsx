@@ -729,16 +729,6 @@ function EventDetailModal({ event, organizationId, organizationMembers, currentU
   // 共有イベントでなく、他団体のイベントでなく、作成者が自分か作成者が不明な場合は編集可能
   const canEdit = !event.isShared && !event.fromOrganizationId && (!event.createdBy || event.createdBy === currentUserId);
 
-  // デバッグ用
-  console.log('canEdit debug:', JSON.stringify({
-    canEdit,
-    isShared: event.isShared,
-    fromOrganizationId: event.fromOrganizationId,
-    createdBy: event.createdBy,
-    currentUserId,
-    createdByMatch: event.createdBy === currentUserId
-  }));
-
   // 日付フォーマット
   const formatEventDate = (date: Date) => {
     const weekDays = ['日', '月', '火', '水', '木', '金', '土'];
