@@ -159,6 +159,10 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   // リアクション機能
   const [showReactionPicker, setShowReactionPicker] = useState<string | null>(null);
   const [addingReaction, setAddingReaction] = useState(false);
+  // リアクション詳細モーダル（グループチャット用）
+  const [showReactionDetailModal, setShowReactionDetailModal] = useState(false);
+  const [selectedReactionEmoji, setSelectedReactionEmoji] = useState<string | null>(null);
+  const [selectedReactionUsers, setSelectedReactionUsers] = useState<Array<{ userId: string; userName: string }>>([]);
   const [showUserProfile, setShowUserProfile] = useState(false);
   const [selectedUserForProfile, setSelectedUserForProfile] = useState<{ id: string; name: string } | null>(null);
   // 団体間接続機能
@@ -1800,7 +1804,18 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                               return Object.entries(emojiGroups).map(([emoji, users]) => (
                                 <button
                                   key={emoji}
-                                  onClick={() => toggleReaction(message.id, emoji, selectedTarget?.type === 'group')}
+                                  onClick={(e) => {
+                                    // グループチャットの場合はリアクション詳細モーダルを表示
+                                    if (selectedTarget?.type === 'group') {
+                                      e.stopPropagation();
+                                      setSelectedReactionEmoji(emoji);
+                                      setSelectedReactionUsers(users.map(u => ({ userId: u.userId, userName: u.userName })));
+                                      setShowReactionDetailModal(true);
+                                    } else {
+                                      // 個人チャットの場合はトグル
+                                      toggleReaction(message.id, emoji, false);
+                                    }
+                                  }}
                                   className={`flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-xs border transition-colors ${
                                     users.some(u => u.userId === currentUserId)
                                       ? 'bg-blue-100 border-blue-300 text-blue-700'
@@ -2652,6 +2667,64 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                         <User className="w-4 h-4 text-white" />
                       </div>
                       <p className="text-gray-900 text-sm truncate">{reader.name}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* リアクション詳細モーダル（グループチャット用） */}
+      {showReactionDetailModal && selectedReactionEmoji && (
+        <div className="fixed inset-0 flex items-center justify-center p-4 z-50">
+          <div
+            className="absolute inset-0 bg-black bg-opacity-50"
+            onClick={() => {
+              setShowReactionDetailModal(false);
+              setSelectedReactionEmoji(null);
+              setSelectedReactionUsers([]);
+            }}
+          />
+          <div className="bg-white rounded-2xl shadow-2xl max-w-sm w-full max-h-[70vh] overflow-hidden relative z-10">
+            <div className="p-4 sm:p-5 border-b border-gray-200 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <span className="text-2xl">{selectedReactionEmoji}</span>
+                <div>
+                  <h3 className="text-gray-900 font-bold">リアクション</h3>
+                  <p className="text-gray-500 text-sm">
+                    {selectedReactionUsers.length}人がリアクション
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => {
+                  setShowReactionDetailModal(false);
+                  setSelectedReactionEmoji(null);
+                  setSelectedReactionUsers([]);
+                }}
+                className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+              >
+                <X className="w-5 h-5 text-gray-600" />
+              </button>
+            </div>
+            <div className="p-4 overflow-y-auto max-h-[calc(70vh-80px)]">
+              {selectedReactionUsers.length === 0 ? (
+                <div className="text-center py-6 text-gray-500">
+                  リアクションがありません
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {selectedReactionUsers.map((user) => (
+                    <div
+                      key={user.userId}
+                      className="flex items-center gap-3 p-3 bg-gray-50 rounded-xl"
+                    >
+                      <div className="w-9 h-9 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center flex-shrink-0">
+                        <User className="w-4 h-4 text-white" />
+                      </div>
+                      <p className="text-gray-900 text-sm truncate">{user.userName}</p>
                     </div>
                   ))}
                 </div>
