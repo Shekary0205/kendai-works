@@ -1870,12 +1870,16 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                                 }, 1500);
                               }
                             }}
-                            className="flex items-start gap-2 mb-1 px-3 py-2 rounded-2xl text-xs transition-colors bg-gray-200 hover:bg-gray-300 text-gray-700 border border-gray-300 shadow-sm"
+                            className="flex items-start gap-2 mb-1 px-3 py-2 rounded-2xl text-xs transition-colors bg-gray-200 hover:bg-gray-300 text-gray-700 border border-gray-300 shadow-sm max-w-full"
                           >
                             <CornerUpLeft className="w-3 h-3 flex-shrink-0 mt-0.5 text-gray-500" />
-                            <div className="min-w-0 text-left">
+                            <div className="min-w-0 text-left overflow-hidden">
                               <p className="font-medium truncate text-gray-600">{message.replyToSenderName}</p>
-                              <p className="truncate text-gray-500">{message.replyToContent}</p>
+                              <p className="text-gray-500 line-clamp-2">
+                                {message.replyToContent.length > 50
+                                  ? message.replyToContent.substring(0, 50) + '...'
+                                  : message.replyToContent}
+                              </p>
                             </div>
                           </button>
                         )}
