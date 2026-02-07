@@ -167,7 +167,8 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       const month = currentDate.getMonth() + 1;
 
       const allTasks: Task[] = [];
-      const todoTaskIds = new Set<string>(); // Todoリストのタスクを優先するため、IDを記録
+      // Todoリストのタスクを優先するため、プロジェクトIDとタイトルの組み合わせを記録
+      const todoProjectTaskKeys = new Set<string>();
 
       // Todoリストからタスクを取得（filter=allですべてのタスクを取得）
       const todoResponse = await fetch(
@@ -183,9 +184,11 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       if (todoResponse.ok && todoResult.success) {
         const todoTasks = (todoResult.todos || [])
           .filter((t: { due_date?: string }) => t.due_date)
-          .map((t: { id: string; title: string; due_date: string; completed: boolean }) => {
-            // TodoリストのタスクIDを記録
-            todoTaskIds.add(t.id);
+          .map((t: { id: string; title: string; due_date: string; completed: boolean; project?: { id: string } }) => {
+            // プロジェクトに関連するTodoタスクの場合、プロジェクトIDとタイトルの組み合わせを記録
+            if (t.project?.id) {
+              todoProjectTaskKeys.add(`${t.project.id}:${t.title}`);
+            }
             return {
               id: t.id,
               title: t.title,
@@ -212,7 +215,12 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
         for (const project of projectResult.projects || []) {
           // プロジェクトに含まれるタスクを取得（Todoリストに既にあるタスクは除外）
           const projectTasks = (project.tasks || [])
-            .filter((t: { id: string; due_date?: string }) => t.due_date && !todoTaskIds.has(t.id))
+            .filter((t: { id: string; title: string; due_date?: string }) => {
+              if (!t.due_date) return false;
+              // プロジェクトIDとタイトルの組み合わせでTodoリストに既に存在するか確認
+              const key = `${project.id}:${t.title}`;
+              return !todoProjectTaskKeys.has(key);
+            })
             .map((t: { id: string; title: string; due_date: string; completed: boolean }) => ({
               id: t.id,
               title: t.title,
@@ -250,7 +258,8 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       for (const orgId of orgIds) {
         const org = userOrganizations.find(o => o.id === orgId);
         const orgName = org?.name || '他団体';
-        const todoTaskIds = new Set<string>();
+        // プロジェクトIDとタイトルの組み合わせを記録
+        const todoProjectTaskKeys = new Set<string>();
 
         // Todoリストからタスクを取得
         const todoResponse = await fetch(
@@ -266,8 +275,11 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
         if (todoResponse.ok && todoResult.success) {
           const todoTasks = (todoResult.todos || [])
             .filter((t: { due_date?: string }) => t.due_date)
-            .map((t: { id: string; title: string; due_date: string; completed: boolean; description?: string; assignees?: { id: string; name: string }[] }) => {
-              todoTaskIds.add(t.id);
+            .map((t: { id: string; title: string; due_date: string; completed: boolean; description?: string; assignees?: { id: string; name: string }[]; project?: { id: string } }) => {
+              // プロジェクトに関連するTodoタスクの場合、プロジェクトIDとタイトルの組み合わせを記録
+              if (t.project?.id) {
+                todoProjectTaskKeys.add(`${t.project.id}:${t.title}`);
+              }
               return {
                 id: t.id,
                 title: t.title,
@@ -297,7 +309,12 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
         if (projectResponse.ok && projectResult.success) {
           for (const project of projectResult.projects || []) {
             const projectTasks = (project.tasks || [])
-              .filter((t: { id: string; due_date?: string }) => t.due_date && !todoTaskIds.has(t.id))
+              .filter((t: { id: string; title: string; due_date?: string }) => {
+                if (!t.due_date) return false;
+                // プロジェクトIDとタイトルの組み合わせでTodoリストに既に存在するか確認
+                const key = `${project.id}:${t.title}`;
+                return !todoProjectTaskKeys.has(key);
+              })
               .map((t: { id: string; title: string; due_date: string; completed: boolean; description?: string; assignees?: { id: string; name: string }[] }) => ({
                 id: t.id,
                 title: t.title,
