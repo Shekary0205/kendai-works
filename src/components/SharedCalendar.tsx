@@ -58,6 +58,11 @@ interface Task {
   completed: boolean;
   projectName?: string;
   projectId?: string;
+  description?: string;
+  assignees?: { id: string; name: string }[];
+  // 他団体タスク用
+  fromOrganizationId?: string;
+  fromOrganizationName?: string;
 }
 
 interface Comment {
@@ -111,7 +116,10 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
   // タスク表示用
   const [showTasks, setShowTasksState] = useState(initialShowTasks);
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [otherOrgTasks, setOtherOrgTasks] = useState<Task[]>([]);
   const [loadingTasks, setLoadingTasks] = useState(false);
+  // 他団体タスク簡易モーダル用
+  const [selectedOtherOrgTask, setSelectedOtherOrgTask] = useState<Task | null>(null);
   const supabase = createClient();
 
   // showTasksの変更をラップ
@@ -159,6 +167,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       const month = currentDate.getMonth() + 1;
 
       const allTasks: Task[] = [];
+      const todoTaskIds = new Set<string>(); // Todoリストのタスクを優先するため、IDを記録
 
       // Todoリストからタスクを取得（filter=allですべてのタスクを取得）
       const todoResponse = await fetch(
@@ -174,13 +183,17 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       if (todoResponse.ok && todoResult.success) {
         const todoTasks = (todoResult.todos || [])
           .filter((t: { due_date?: string }) => t.due_date)
-          .map((t: { id: string; title: string; due_date: string; completed: boolean }) => ({
-            id: t.id,
-            title: t.title,
-            dueDate: parseDateString(t.due_date),
-            type: 'todo' as const,
-            completed: t.completed,
-          }));
+          .map((t: { id: string; title: string; due_date: string; completed: boolean }) => {
+            // TodoリストのタスクIDを記録
+            todoTaskIds.add(t.id);
+            return {
+              id: t.id,
+              title: t.title,
+              dueDate: parseDateString(t.due_date),
+              type: 'todo' as const,
+              completed: t.completed,
+            };
+          });
         allTasks.push(...todoTasks);
       }
 
@@ -197,9 +210,9 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       const projectResult = await projectResponse.json();
       if (projectResponse.ok && projectResult.success) {
         for (const project of projectResult.projects || []) {
-          // プロジェクトに含まれるタスクを取得
+          // プロジェクトに含まれるタスクを取得（Todoリストに既にあるタスクは除外）
           const projectTasks = (project.tasks || [])
-            .filter((t: { due_date?: string }) => t.due_date)
+            .filter((t: { id: string; due_date?: string }) => t.due_date && !todoTaskIds.has(t.id))
             .map((t: { id: string; title: string; due_date: string; completed: boolean }) => ({
               id: t.id,
               title: t.title,
@@ -221,12 +234,109 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     }
   };
 
+  // 他団体のタスクを取得
+  const fetchOtherOrgTasks = async (orgIds: string[]) => {
+    if (orgIds.length === 0) {
+      setOtherOrgTasks([]);
+      return;
+    }
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const allOtherTasks: Task[] = [];
+
+      for (const orgId of orgIds) {
+        const org = userOrganizations.find(o => o.id === orgId);
+        const orgName = org?.name || '他団体';
+        const todoTaskIds = new Set<string>();
+
+        // Todoリストからタスクを取得
+        const todoResponse = await fetch(
+          `https://${projectId}.supabase.co/functions/v1/make-server-04680042/todos/${orgId}?filter=all`,
+          {
+            headers: {
+              'Authorization': `Bearer ${session.access_token}`,
+            },
+          }
+        );
+
+        const todoResult = await todoResponse.json();
+        if (todoResponse.ok && todoResult.success) {
+          const todoTasks = (todoResult.todos || [])
+            .filter((t: { due_date?: string }) => t.due_date)
+            .map((t: { id: string; title: string; due_date: string; completed: boolean; description?: string; assignees?: { id: string; name: string }[] }) => {
+              todoTaskIds.add(t.id);
+              return {
+                id: t.id,
+                title: t.title,
+                dueDate: parseDateString(t.due_date),
+                type: 'todo' as const,
+                completed: t.completed,
+                description: t.description,
+                assignees: t.assignees,
+                fromOrganizationId: orgId,
+                fromOrganizationName: orgName,
+              };
+            });
+          allOtherTasks.push(...todoTasks);
+        }
+
+        // プロジェクト管理からタスクを取得
+        const projectResponse = await fetch(
+          `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${orgId}`,
+          {
+            headers: {
+              'Authorization': `Bearer ${session.access_token}`,
+            },
+          }
+        );
+
+        const projectResult = await projectResponse.json();
+        if (projectResponse.ok && projectResult.success) {
+          for (const project of projectResult.projects || []) {
+            const projectTasks = (project.tasks || [])
+              .filter((t: { id: string; due_date?: string }) => t.due_date && !todoTaskIds.has(t.id))
+              .map((t: { id: string; title: string; due_date: string; completed: boolean; description?: string; assignees?: { id: string; name: string }[] }) => ({
+                id: t.id,
+                title: t.title,
+                dueDate: parseDateString(t.due_date),
+                type: 'project' as const,
+                completed: t.completed,
+                projectName: project.name,
+                projectId: project.id,
+                description: t.description,
+                assignees: t.assignees,
+                fromOrganizationId: orgId,
+                fromOrganizationName: orgName,
+              }));
+            allOtherTasks.push(...projectTasks);
+          }
+        }
+      }
+
+      setOtherOrgTasks(allOtherTasks);
+    } catch (error) {
+      console.error('Failed to fetch other org tasks:', error);
+    }
+  };
+
   // タスク表示がオンになったらタスクを取得
   useEffect(() => {
     if (showTasks) {
       fetchTasks();
     }
   }, [showTasks, currentDate, organizationId]);
+
+  // 他団体のタスク取得（タスク表示がオンで他団体が選択されている場合）
+  useEffect(() => {
+    if (showTasks && selectedOtherOrgs.size > 0) {
+      fetchOtherOrgTasks(Array.from(selectedOtherOrgs));
+    } else {
+      setOtherOrgTasks([]);
+    }
+  }, [showTasks, selectedOtherOrgs, currentDate]);
 
   // 他団体のイベントを取得
   const fetchOtherOrgEvents = async (orgIds: string[]) => {
@@ -580,7 +690,8 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
 
   const getTasksForDate = (date: Date) => {
     if (!showTasks) return [];
-    return tasks.filter(task =>
+    const allTasks = [...tasks, ...otherOrgTasks];
+    return allTasks.filter(task =>
       task.dueDate.getFullYear() === date.getFullYear() &&
       task.dueDate.getMonth() === date.getMonth() &&
       task.dueDate.getDate() === date.getDate()
@@ -773,18 +884,30 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                     {/* タスク表示 */}
                     {dayEvents.length < maxVisibleItems && dayTasks.slice(0, maxVisibleItems - dayEvents.length).map((task) => (
                       <div
-                        key={`task-${task.id}`}
-                        className="text-white px-1 py-0.5 rounded leading-tight flex items-center gap-0.5 cursor-pointer hover:opacity-80 transition-opacity"
+                        key={`task-${task.id}-${task.fromOrganizationId || 'own'}`}
+                        className={`text-white px-1 py-0.5 rounded leading-tight flex items-center gap-0.5 cursor-pointer hover:opacity-80 transition-opacity ${
+                          task.fromOrganizationId ? 'border border-white/70' : ''
+                        }`}
                         style={{
                           fontSize: '8px',
                           backgroundColor: task.completed ? '#9ca3af' : '#10b981',
                           textDecoration: task.completed ? 'line-through' : 'none',
                           opacity: task.completed ? 0.7 : 1
                         }}
-                        title={task.projectName ? `${task.title} (${task.projectName})` : task.title}
+                        title={
+                          task.fromOrganizationName
+                            ? `${task.title} (${task.fromOrganizationName})`
+                            : task.projectName
+                              ? `${task.title} (${task.projectName})`
+                              : task.title
+                        }
                         onClick={(e) => {
                           e.stopPropagation();
-                          if (onNavigateToTask) {
+                          if (task.fromOrganizationId) {
+                            // 他団体のタスクは簡易モーダルを表示
+                            setSelectedOtherOrgTask(task);
+                          } else if (onNavigateToTask) {
+                            // 自分の団体のタスクは詳細画面に遷移
                             onNavigateToTask(task.type, task.id, task.projectId);
                           }
                         }}
@@ -863,6 +986,141 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
           }}
         />
       )}
+
+      {/* 他団体タスク簡易モーダル */}
+      {selectedOtherOrgTask && (
+        <OtherOrgTaskModal
+          task={selectedOtherOrgTask}
+          onClose={() => setSelectedOtherOrgTask(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+// 他団体タスク簡易モーダル
+interface OtherOrgTaskModalProps {
+  task: Task;
+  onClose: () => void;
+}
+
+function OtherOrgTaskModal({ task, onClose }: OtherOrgTaskModalProps) {
+  const formatDate = (date: Date) => {
+    const weekDays = ['日', '月', '火', '水', '木', '金', '土'];
+    return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日（${weekDays[date.getDay()]}）`;
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-black opacity-50" onClick={onClose}></div>
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md relative z-10">
+        {/* ヘッダー */}
+        <div className="bg-emerald-500 px-4 sm:px-6 py-4 rounded-t-2xl">
+          <div className="flex items-start justify-between">
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-2 mb-1">
+                {task.completed ? (
+                  <CheckSquare className="w-5 h-5 text-white" />
+                ) : (
+                  <Square className="w-5 h-5 text-white" />
+                )}
+                <span className={`text-white text-lg font-bold ${task.completed ? 'line-through opacity-70' : ''}`}>
+                  {task.title}
+                </span>
+              </div>
+              <p className="text-white/80 text-sm">{task.fromOrganizationName}のタスク</p>
+            </div>
+            <button onClick={onClose} className="text-white/80 hover:text-white p-1">
+              <X className="w-6 h-6" />
+            </button>
+          </div>
+        </div>
+
+        <div className="p-4 sm:p-6 space-y-4">
+          {/* タスク種別 */}
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 bg-emerald-100 rounded-lg flex items-center justify-center flex-shrink-0">
+              <CheckSquare className="w-5 h-5 text-emerald-600" />
+            </div>
+            <div>
+              <p className="text-gray-500 text-sm">種別</p>
+              <p className="text-gray-900">
+                {task.type === 'todo' ? 'Todoリスト' : 'プロジェクト管理'}
+                {task.projectName && ` (${task.projectName})`}
+              </p>
+            </div>
+          </div>
+
+          {/* 締切日 */}
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 bg-blue-100 rounded-lg flex items-center justify-center flex-shrink-0">
+              <CalendarIcon className="w-5 h-5 text-blue-600" />
+            </div>
+            <div>
+              <p className="text-gray-500 text-sm">締切日</p>
+              <p className="text-gray-900">{formatDate(task.dueDate)}</p>
+            </div>
+          </div>
+
+          {/* ステータス */}
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center flex-shrink-0">
+              <Clock className="w-5 h-5 text-gray-600" />
+            </div>
+            <div>
+              <p className="text-gray-500 text-sm">ステータス</p>
+              <p className={`font-medium ${task.completed ? 'text-gray-500' : 'text-emerald-600'}`}>
+                {task.completed ? '完了' : '未完了'}
+              </p>
+            </div>
+          </div>
+
+          {/* 説明 */}
+          {task.description && (
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center flex-shrink-0">
+                <FileText className="w-5 h-5 text-gray-600" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-gray-500 text-sm">説明</p>
+                <p className="text-gray-900 whitespace-pre-wrap">{task.description}</p>
+              </div>
+            </div>
+          )}
+
+          {/* 担当者 */}
+          {task.assignees && task.assignees.length > 0 && (
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 bg-purple-100 rounded-lg flex items-center justify-center flex-shrink-0">
+                <UsersIcon className="w-5 h-5 text-purple-600" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-gray-500 text-sm">担当者（{task.assignees.length}名）</p>
+                <div className="flex flex-wrap gap-2 mt-1">
+                  {task.assignees.map((assignee) => (
+                    <span
+                      key={assignee.id}
+                      className="px-3 py-1 rounded-full text-sm bg-gray-100 text-gray-700"
+                    >
+                      {assignee.name}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 閉じるボタン */}
+          <div className="pt-2">
+            <button
+              onClick={onClose}
+              className="w-full px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
+            >
+              閉じる
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
