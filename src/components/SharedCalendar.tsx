@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { ChevronLeft, ChevronRight, Plus, X, Users as UsersIcon, Building2, MessageCircle, Send, Pencil, Trash2, Loader2, User, Clock, Calendar as CalendarIcon, MapPin, FileText, CheckSquare } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, X, Users as UsersIcon, Building2, MessageCircle, Send, Pencil, Trash2, Loader2, User, Clock, Calendar as CalendarIcon, MapPin, FileText, CheckSquare, Square } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 
@@ -772,7 +772,11 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                         title={task.projectName ? `${task.title} (${task.projectName})` : task.title}
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <CheckSquare className="flex-shrink-0" style={{ width: '8px', height: '8px' }} />
+                        {task.completed ? (
+                          <CheckSquare className="flex-shrink-0" style={{ width: '8px', height: '8px' }} />
+                        ) : (
+                          <Square className="flex-shrink-0" style={{ width: '8px', height: '8px' }} />
+                        )}
                         <span className="truncate min-w-0" style={{ fontSize: '8px' }}>{task.title}</span>
                       </div>
                     ))}
