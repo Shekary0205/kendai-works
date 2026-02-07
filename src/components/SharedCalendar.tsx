@@ -28,6 +28,7 @@ interface Event {
   date: Date;
   startTime: string;
   endTime: string;
+  location?: string;
   description: string;
   participants: Participant[];
   color: string;
@@ -109,6 +110,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
           event_date: string;
           start_time: string;
           end_time: string;
+          location?: string;
           description: string;
           color: string;
           created_by: string;
@@ -122,6 +124,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
           date: parseDateString(e.event_date),
           startTime: e.start_time?.substring(0, 5) || '',
           endTime: e.end_time?.substring(0, 5) || '',
+          location: e.location || '',
           description: e.description,
           color: e.color,
           createdBy: e.created_by,
@@ -137,6 +140,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
           event_date: string;
           start_time: string;
           end_time: string;
+          location?: string;
           description: string;
           color: string;
           created_by: string;
@@ -150,6 +154,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
           date: parseDateString(e.event_date),
           startTime: e.start_time?.substring(0, 5) || '',
           endTime: e.end_time?.substring(0, 5) || '',
+          location: e.location || '',
           description: e.description,
           color: e.color,
           createdBy: e.created_by,
@@ -180,6 +185,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     date: string;
     startTime: string;
     endTime: string;
+    location: string;
     description: string;
     color: string;
     participantIds: string[];
@@ -222,6 +228,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     date: string;
     startTime: string;
     endTime: string;
+    location: string;
     description: string;
     color: string;
     participantIds: string[];
@@ -548,7 +555,8 @@ function EventDetailModal({ event, organizationId, organizationMembers, currentU
   const [deleting, setDeleting] = useState(false);
   const supabase = createClient();
 
-  const canEdit = !event.isShared && event.createdBy === currentUserId;
+  // 共有イベントでなく、作成者が自分か、作成者が不明な場合は編集可能
+  const canEdit = !event.isShared && (!event.createdBy || event.createdBy === currentUserId);
 
   // 日付フォーマット
   const formatEventDate = (date: Date) => {
@@ -683,6 +691,19 @@ function EventDetailModal({ event, organizationId, organizationMembers, currentU
               <p className="text-gray-700">{event.startTime} 〜 {event.endTime}</p>
             </div>
           </div>
+
+          {/* 場所 */}
+          {event.location && (
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 bg-orange-100 rounded-lg flex items-center justify-center flex-shrink-0">
+                <MapPin className="w-5 h-5 text-orange-600" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-gray-500 text-sm">場所</p>
+                <p className="text-gray-900">{event.location}</p>
+              </div>
+            </div>
+          )}
 
           {/* 説明 */}
           {event.description && (
@@ -864,6 +885,7 @@ interface EventModalProps {
     date: string;
     startTime: string;
     endTime: string;
+    location: string;
     description: string;
     color: string;
     participantIds: string[];
@@ -877,6 +899,7 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
   const [eventDate, setEventDate] = useState(event?.date || date || new Date());
   const [startTime, setStartTime] = useState(event?.startTime || '09:00');
   const [endTime, setEndTime] = useState(event?.endTime || '10:00');
+  const [location, setLocation] = useState(event?.location || '');
   const [description, setDescription] = useState(event?.description || '');
   const [selectedParticipants, setSelectedParticipants] = useState<string[]>(
     event?.participants?.map(p => p.id) || []
@@ -913,6 +936,7 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
       date: formatDateToString(eventDate),
       startTime,
       endTime,
+      location,
       description,
       color,
       participantIds: selectedParticipants,
@@ -991,6 +1015,21 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
                 required
               />
             </div>
+          </div>
+
+          {/* 場所 */}
+          <div>
+            <label className="block text-gray-700 text-sm sm:text-base mb-1 sm:mb-2 flex items-center gap-2">
+              <MapPin className="w-4 h-4" />
+              場所
+            </label>
+            <input
+              type="text"
+              value={location}
+              onChange={(e) => setLocation(e.target.value)}
+              className="w-full px-3 sm:px-4 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              placeholder="開催場所を入力（例：会議室A、体育館）"
+            />
           </div>
 
           {/* 説明 */}
