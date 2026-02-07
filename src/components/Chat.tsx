@@ -877,16 +877,24 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
         const mentionText = match[0];
         const mentionName = match[1];
         const isMentionedMember = groupMembers.some(m => m.name === mentionName);
+        // 自分がメンションされているかチェック
+        const isMentioningMe = mentionName === currentUserName;
 
         if (isMentionedMember) {
+          // 自分がメンションされている場合は赤色、それ以外は青色
+          let mentionColorClass = '';
+          if (isMentioningMe) {
+            // 自分へのメンション: 赤色
+            mentionColorClass = isOwnMessage ? 'text-red-300' : 'text-red-600';
+          } else {
+            // 他のメンバーへのメンション: 青色
+            mentionColorClass = isOwnMessage ? 'text-cyan-200' : 'text-blue-600';
+          }
+
           parts.push(
             <span
               key={`${lineIndex}-${match.index}`}
-              className={`font-semibold ${
-                isOwnMessage
-                  ? 'text-yellow-200'
-                  : 'text-blue-600'
-              }`}
+              className={`font-semibold ${mentionColorClass}`}
             >
               {mentionText}
             </span>
