@@ -9991,11 +9991,11 @@ app.put("/make-server-04680042/equipment/:organizationId/:equipmentId", async (c
     // ユーザー名を取得
     const { data: userData } = await supabase
       .from('profiles')
-      .select('display_name')
-      .eq('id', user.id)
+      .select('user_name')
+      .eq('user_id', user.id)
       .single();
 
-    const userName = userData?.display_name || 'Unknown';
+    const userName = userData?.user_name || user.user_metadata?.name || 'Unknown';
 
     // 現在の備品情報を取得（履歴用）
     const { data: oldEquipment } = await supabase
@@ -10147,11 +10147,11 @@ app.patch("/make-server-04680042/equipment/:organizationId/:equipmentId/status",
     // ユーザー名を取得
     const { data: userData } = await supabase
       .from('profiles')
-      .select('display_name')
-      .eq('id', user.id)
+      .select('user_name')
+      .eq('user_id', user.id)
       .single();
 
-    const userName = userData?.display_name || 'Unknown';
+    const userName = userData?.user_name || user.user_metadata?.name || 'Unknown';
 
     // 現在の備品情報を取得（履歴用）
     const { data: oldEquipment } = await supabase
