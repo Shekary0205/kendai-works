@@ -79,6 +79,40 @@ import * as kv from "./kv_store.ts";
  * CREATE INDEX idx_project_note_comments_note_id ON project_note_comments(note_id);
  */
 
+/*
+ * 必要なテーブル作成SQL（chat_message_reactions - 個人チャットメッセージリアクション）:
+ *
+ * CREATE TABLE IF NOT EXISTS chat_message_reactions (
+ *   id uuid DEFAULT gen_random_uuid() PRIMARY KEY,
+ *   message_id uuid NOT NULL REFERENCES chat_messages(id) ON DELETE CASCADE,
+ *   user_id uuid NOT NULL,
+ *   emoji text NOT NULL,
+ *   created_at timestamp with time zone DEFAULT now(),
+ *   updated_at timestamp with time zone DEFAULT now(),
+ *   UNIQUE(message_id, user_id)
+ * );
+ *
+ * CREATE INDEX idx_chat_message_reactions_message_id ON chat_message_reactions(message_id);
+ * CREATE INDEX idx_chat_message_reactions_user_id ON chat_message_reactions(user_id);
+ */
+
+/*
+ * 必要なテーブル作成SQL（chat_group_message_reactions - グループチャットメッセージリアクション）:
+ *
+ * CREATE TABLE IF NOT EXISTS chat_group_message_reactions (
+ *   id uuid DEFAULT gen_random_uuid() PRIMARY KEY,
+ *   message_id uuid NOT NULL REFERENCES chat_group_messages(id) ON DELETE CASCADE,
+ *   user_id uuid NOT NULL,
+ *   emoji text NOT NULL,
+ *   created_at timestamp with time zone DEFAULT now(),
+ *   updated_at timestamp with time zone DEFAULT now(),
+ *   UNIQUE(message_id, user_id)
+ * );
+ *
+ * CREATE INDEX idx_chat_group_message_reactions_message_id ON chat_group_message_reactions(message_id);
+ * CREATE INDEX idx_chat_group_message_reactions_user_id ON chat_group_message_reactions(user_id);
+ */
+
 // VAPID keys for Web Push（環境変数必須）
 const VAPID_PUBLIC_KEY = Deno.env.get('VAPID_PUBLIC_KEY');
 const VAPID_PRIVATE_KEY = Deno.env.get('VAPID_PRIVATE_KEY');
@@ -6770,6 +6804,30 @@ app.get("/make-server-04680042/chats/:organizationId/:partnerId/messages", async
     const { data: { users } } = await supabase.auth.admin.listUsers();
     const userMap = new Map(users.map(u => [u.id, u]));
 
+    // メッセージIDを収集してリアクションを一括取得
+    const messageIds = messages.map(msg => msg.id);
+    const { data: reactions } = await supabase
+      .from('chat_message_reactions')
+      .select('message_id, emoji, user_id')
+      .in('message_id', messageIds);
+
+    // メッセージIDごとにリアクションをグループ化
+    const reactionsMap = new Map<string, Array<{ emoji: string; userId: string; userName: string }>>();
+    if (reactions) {
+      for (const r of reactions) {
+        const reactionUser = userMap.get(r.user_id);
+        const reaction = {
+          emoji: r.emoji,
+          userId: r.user_id,
+          userName: reactionUser?.user_metadata?.name || reactionUser?.email || '不明',
+        };
+        if (!reactionsMap.has(r.message_id)) {
+          reactionsMap.set(r.message_id, []);
+        }
+        reactionsMap.get(r.message_id)!.push(reaction);
+      }
+    }
+
     const formattedMessages = messages.map(msg => {
       const sender = userMap.get(msg.sender_id);
       return {
@@ -6790,6 +6848,7 @@ app.get("/make-server-04680042/chats/:organizationId/:partnerId/messages", async
         taskDueDate: msg.task_due_date,
         taskLocation: msg.task_location,
         isRead: msg.is_read,
+        reactions: reactionsMap.get(msg.id) || [],
       };
     }).reverse();
 
@@ -7087,6 +7146,119 @@ app.post("/make-server-04680042/chats/:organizationId/:partnerId/messages/delete
   } catch (error) {
     console.error('Delete message error:', error);
     return c.json({ error: `メッセージ削除中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// リアクション追加/削除（トグル）エンドポイント（個人チャット）
+app.post("/make-server-04680042/chats/:organizationId/:partnerId/messages/:messageId/reactions", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const partnerId = c.req.param('partnerId');
+    const messageId = c.req.param('messageId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    const body = await c.req.json();
+    const { emoji } = body;
+
+    if (!emoji) {
+      return c.json({ error: '絵文字が必要です' }, 400);
+    }
+
+    // メッセージが存在し、ユーザーがアクセス可能か確認
+    const { data: message, error: messageError } = await supabase
+      .from('chat_messages')
+      .select('id, sender_id, receiver_id')
+      .eq('id', messageId)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (messageError || !message) {
+      return c.json({ error: 'メッセージが見つかりません' }, 404);
+    }
+
+    // ユーザーがこの会話の参加者か確認
+    const isParticipant = (message.sender_id === user.id && message.receiver_id === partnerId) ||
+                         (message.sender_id === partnerId && message.receiver_id === user.id);
+    if (!isParticipant) {
+      return c.json({ error: 'このメッセージにアクセスできません' }, 403);
+    }
+
+    // 既存のリアクションを確認
+    const { data: existingReaction } = await supabase
+      .from('chat_message_reactions')
+      .select('id, emoji')
+      .eq('message_id', messageId)
+      .eq('user_id', user.id)
+      .single();
+
+    if (existingReaction) {
+      if (existingReaction.emoji === emoji) {
+        // 同じ絵文字なら削除（トグル）
+        await supabase
+          .from('chat_message_reactions')
+          .delete()
+          .eq('id', existingReaction.id);
+      } else {
+        // 違う絵文字なら更新
+        await supabase
+          .from('chat_message_reactions')
+          .update({ emoji, updated_at: new Date().toISOString() })
+          .eq('id', existingReaction.id);
+      }
+    } else {
+      // 新規リアクション追加
+      await supabase
+        .from('chat_message_reactions')
+        .insert({
+          message_id: messageId,
+          user_id: user.id,
+          emoji,
+        });
+    }
+
+    // 更新後のリアクション一覧を取得
+    const { data: reactions, error: reactionsError } = await supabase
+      .from('chat_message_reactions')
+      .select('emoji, user_id')
+      .eq('message_id', messageId);
+
+    if (reactionsError) {
+      console.error('Reactions fetch error:', reactionsError);
+      return c.json({ error: 'リアクション取得エラー' }, 500);
+    }
+
+    // ユーザー名を取得
+    const { data: { users } } = await supabase.auth.admin.listUsers();
+    const userMap = new Map(users.map(u => [u.id, u.user_metadata?.name || u.email || '不明']));
+
+    const formattedReactions = reactions.map(r => ({
+      emoji: r.emoji,
+      userId: r.user_id,
+      userName: userMap.get(r.user_id) || '不明',
+    }));
+
+    return c.json({
+      success: true,
+      reactions: formattedReactions,
+    });
+
+  } catch (error) {
+    console.error('Toggle reaction error:', error);
+    return c.json({ error: `リアクション処理中にエラーが発生しました: ${error.message}` }, 500);
   }
 });
 
@@ -8393,6 +8565,29 @@ app.get("/make-server-04680042/chats/:organizationId/groups/:groupId/messages", 
     const { data: { users } } = await supabase.auth.admin.listUsers();
     const userMap = new Map(users.map(u => [u.id, u]));
 
+    // リアクションを一括取得
+    const { data: reactions } = await supabase
+      .from('chat_group_message_reactions')
+      .select('message_id, emoji, user_id')
+      .in('message_id', messageIds);
+
+    // メッセージIDごとにリアクションをグループ化
+    const reactionsMap = new Map<string, Array<{ emoji: string; userId: string; userName: string }>>();
+    if (reactions) {
+      for (const r of reactions) {
+        const reactionUser = userMap.get(r.user_id);
+        const reaction = {
+          emoji: r.emoji,
+          userId: r.user_id,
+          userName: reactionUser?.user_metadata?.name || reactionUser?.email || '不明',
+        };
+        if (!reactionsMap.has(r.message_id)) {
+          reactionsMap.set(r.message_id, []);
+        }
+        reactionsMap.get(r.message_id)!.push(reaction);
+      }
+    }
+
     const formattedMessages = messages?.map(msg => {
       const sender = userMap.get(msg.sender_id);
       const readers = readMap.get(msg.id) || [];
@@ -8421,6 +8616,7 @@ app.get("/make-server-04680042/chats/:organizationId/groups/:groupId/messages", 
             name: reader?.user_metadata?.name || reader?.email || '不明',
           };
         }) : [],
+        reactions: reactionsMap.get(msg.id) || [],
       };
     }) || [];
 
@@ -8691,6 +8887,123 @@ app.post("/make-server-04680042/chats/:organizationId/groups/:groupId/messages/d
   } catch (error) {
     console.error('Delete group message error:', error);
     return c.json({ error: `メッセージ削除中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// リアクション追加/削除（トグル）エンドポイント（グループチャット）
+app.post("/make-server-04680042/chats/:organizationId/groups/:groupId/messages/:messageId/reactions", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const groupId = c.req.param('groupId');
+    const messageId = c.req.param('messageId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    const body = await c.req.json();
+    const { emoji } = body;
+
+    if (!emoji) {
+      return c.json({ error: '絵文字が必要です' }, 400);
+    }
+
+    // ユーザーがグループのメンバーか確認
+    const { data: membership } = await supabase
+      .from('chat_group_members')
+      .select('id')
+      .eq('group_id', groupId)
+      .eq('user_id', user.id)
+      .maybeSingle();
+
+    if (!membership) {
+      return c.json({ error: 'このグループにアクセスできません' }, 403);
+    }
+
+    // メッセージが存在するか確認
+    const { data: message, error: messageError } = await supabase
+      .from('chat_group_messages')
+      .select('id')
+      .eq('id', messageId)
+      .eq('group_id', groupId)
+      .single();
+
+    if (messageError || !message) {
+      return c.json({ error: 'メッセージが見つかりません' }, 404);
+    }
+
+    // 既存のリアクションを確認
+    const { data: existingReaction } = await supabase
+      .from('chat_group_message_reactions')
+      .select('id, emoji')
+      .eq('message_id', messageId)
+      .eq('user_id', user.id)
+      .single();
+
+    if (existingReaction) {
+      if (existingReaction.emoji === emoji) {
+        // 同じ絵文字なら削除（トグル）
+        await supabase
+          .from('chat_group_message_reactions')
+          .delete()
+          .eq('id', existingReaction.id);
+      } else {
+        // 違う絵文字なら更新
+        await supabase
+          .from('chat_group_message_reactions')
+          .update({ emoji, updated_at: new Date().toISOString() })
+          .eq('id', existingReaction.id);
+      }
+    } else {
+      // 新規リアクション追加
+      await supabase
+        .from('chat_group_message_reactions')
+        .insert({
+          message_id: messageId,
+          user_id: user.id,
+          emoji,
+        });
+    }
+
+    // 更新後のリアクション一覧を取得
+    const { data: reactions, error: reactionsError } = await supabase
+      .from('chat_group_message_reactions')
+      .select('emoji, user_id')
+      .eq('message_id', messageId);
+
+    if (reactionsError) {
+      console.error('Reactions fetch error:', reactionsError);
+      return c.json({ error: 'リアクション取得エラー' }, 500);
+    }
+
+    // ユーザー名を取得
+    const { data: { users } } = await supabase.auth.admin.listUsers();
+    const userMap = new Map(users.map(u => [u.id, u.user_metadata?.name || u.email || '不明']));
+
+    const formattedReactions = reactions.map(r => ({
+      emoji: r.emoji,
+      userId: r.user_id,
+      userName: userMap.get(r.user_id) || '不明',
+    }));
+
+    return c.json({
+      success: true,
+      reactions: formattedReactions,
+    });
+
+  } catch (error) {
+    console.error('Toggle group reaction error:', error);
+    return c.json({ error: `リアクション処理中にエラーが発生しました: ${error.message}` }, 500);
   }
 });
 

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { ArrowLeft, Send, Plus, Users, Activity, X, File, Image as ImageIcon, Video, Download, Search, Loader2, UsersRound, Camera, User, Trash2, Check, Link2, Building2, Copy, CheckCircle2, Lock, UserPlus, UserMinus, Crown } from 'lucide-react';
+import { ArrowLeft, Send, Plus, Users, Activity, X, File, Image as ImageIcon, Video, Download, Search, Loader2, UsersRound, Camera, User, Trash2, Check, Link2, Building2, Copy, CheckCircle2, Lock, UserPlus, UserMinus, Crown, Smile } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { useIOSPWA } from '../hooks/useIOSPWA';
@@ -8,6 +8,12 @@ import { UserProfile } from './UserProfile';
 interface ReadInfo {
   id: string;
   name: string;
+}
+
+interface Reaction {
+  emoji: string;
+  userId: string;
+  userName: string;
 }
 
 interface Message {
@@ -25,6 +31,8 @@ interface Message {
   // グループチャット用の既読情報
   readBy?: ReadInfo[];
   readCount?: number;
+  // リアクション
+  reactions?: Reaction[];
 }
 
 interface Member {
@@ -148,6 +156,9 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   const [deleting, setDeleting] = useState(false);
   const [showReadByModal, setShowReadByModal] = useState(false);
   const [selectedMessageForReadBy, setSelectedMessageForReadBy] = useState<Message | null>(null);
+  // リアクション機能
+  const [showReactionPicker, setShowReactionPicker] = useState<string | null>(null);
+  const [addingReaction, setAddingReaction] = useState(false);
   const [showUserProfile, setShowUserProfile] = useState(false);
   const [selectedUserForProfile, setSelectedUserForProfile] = useState<{ id: string; name: string } | null>(null);
   // 団体間接続機能
@@ -552,6 +563,49 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
       setLoadingGroupMembers(false);
     }
   }, [organizationId]);
+
+  // リアクション追加/削除（トグル）
+  const REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '👏'];
+
+  const toggleReaction = async (messageId: string, emoji: string, isGroup: boolean) => {
+    try {
+      setAddingReaction(true);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const targetId = selectedTarget?.data.id;
+      if (!targetId) return;
+
+      const url = isGroup
+        ? `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/groups/${targetId}/messages/${messageId}/reactions`
+        : `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/${targetId}/messages/${messageId}/reactions`;
+
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${session.access_token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ emoji }),
+      });
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        // メッセージ一覧を更新
+        setMessages(prev => prev.map(msg => {
+          if (msg.id === messageId) {
+            return { ...msg, reactions: result.reactions };
+          }
+          return msg;
+        }));
+      }
+      setShowReactionPicker(null);
+    } catch (error) {
+      console.error('Failed to toggle reaction:', error);
+    } finally {
+      setAddingReaction(false);
+    }
+  };
 
   // グループにメンバーを追加
   const addMembersToGroup = async (groupId: string, memberIds: string[]) => {
@@ -1730,9 +1784,68 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                           </div>
                         )}
 
-                        {/* 時刻と既読表示 */}
+                        {/* リアクション表示 */}
+                        {message.type !== 'deleted' && message.reactions && message.reactions.length > 0 && (
+                          <div className={`flex flex-wrap gap-1 mt-1 px-2 ${message.senderId === currentUserId ? 'justify-end' : 'justify-start'}`}>
+                            {(() => {
+                              // 絵文字ごとにグループ化
+                              const emojiGroups = message.reactions.reduce((acc, r) => {
+                                if (!acc[r.emoji]) {
+                                  acc[r.emoji] = [];
+                                }
+                                acc[r.emoji].push(r);
+                                return acc;
+                              }, {} as Record<string, typeof message.reactions>);
+
+                              return Object.entries(emojiGroups).map(([emoji, users]) => (
+                                <button
+                                  key={emoji}
+                                  onClick={() => toggleReaction(message.id, emoji, selectedTarget?.type === 'group')}
+                                  className={`flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-xs border transition-colors ${
+                                    users.some(u => u.userId === currentUserId)
+                                      ? 'bg-blue-100 border-blue-300 text-blue-700'
+                                      : 'bg-gray-100 border-gray-200 text-gray-700 hover:bg-gray-200'
+                                  }`}
+                                  title={users.map(u => u.userName).join(', ')}
+                                  disabled={addingReaction}
+                                >
+                                  <span>{emoji}</span>
+                                  <span>{users.length}</span>
+                                </button>
+                              ));
+                            })()}
+                          </div>
+                        )}
+
+                        {/* 時刻と既読表示、リアクションボタン */}
                         {message.type !== 'deleted' && (
                           <div className={`flex items-center gap-1.5 mt-1 px-2 ${message.senderId === currentUserId ? 'justify-end' : 'justify-start'}`}>
+                            {/* リアクションボタン（相手のメッセージの左側に表示） */}
+                            {message.senderId !== currentUserId && (
+                              <div className="relative">
+                                <button
+                                  onClick={() => setShowReactionPicker(showReactionPicker === message.id ? null : message.id)}
+                                  className="p-1 rounded-full hover:bg-gray-200 transition-colors"
+                                  disabled={addingReaction}
+                                >
+                                  <Smile className="w-3.5 h-3.5 text-gray-400" />
+                                </button>
+                                {showReactionPicker === message.id && (
+                                  <div className="absolute bottom-full left-0 mb-1 bg-white rounded-lg shadow-lg border border-gray-200 p-1 flex gap-0.5 z-10">
+                                    {REACTION_EMOJIS.map((emoji) => (
+                                      <button
+                                        key={emoji}
+                                        onClick={() => toggleReaction(message.id, emoji, selectedTarget?.type === 'group')}
+                                        className="w-7 h-7 flex items-center justify-center rounded hover:bg-gray-100 text-base transition-colors"
+                                        disabled={addingReaction}
+                                      >
+                                        {emoji}
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            )}
                             <p className="text-gray-500 text-xs">{formatMessageTime(message.timestamp)}</p>
                             {/* 自分が送信したメッセージの既読表示 */}
                             {message.senderId === currentUserId && (
@@ -1757,6 +1870,32 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                                   )
                                 )}
                               </>
+                            )}
+                            {/* リアクションボタン（自分のメッセージの右側に表示） */}
+                            {message.senderId === currentUserId && (
+                              <div className="relative">
+                                <button
+                                  onClick={() => setShowReactionPicker(showReactionPicker === message.id ? null : message.id)}
+                                  className="p-1 rounded-full hover:bg-gray-200 transition-colors"
+                                  disabled={addingReaction}
+                                >
+                                  <Smile className="w-3.5 h-3.5 text-gray-400" />
+                                </button>
+                                {showReactionPicker === message.id && (
+                                  <div className="absolute bottom-full right-0 mb-1 bg-white rounded-lg shadow-lg border border-gray-200 p-1 flex gap-0.5 z-10">
+                                    {REACTION_EMOJIS.map((emoji) => (
+                                      <button
+                                        key={emoji}
+                                        onClick={() => toggleReaction(message.id, emoji, selectedTarget?.type === 'group')}
+                                        className="w-7 h-7 flex items-center justify-center rounded hover:bg-gray-100 text-base transition-colors"
+                                        disabled={addingReaction}
+                                      >
+                                        {emoji}
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
                             )}
                           </div>
                         )}
