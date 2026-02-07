@@ -851,10 +851,10 @@ function EventDetailModal({ event, organizationId, organizationMembers, currentU
               {canEdit && (
                 <button
                   onClick={onEdit}
-                  className="bg-white/20 hover:bg-white/30 text-white p-2 rounded-lg transition-colors"
+                  className="bg-white p-2 rounded-lg transition-colors shadow-md hover:bg-blue-50"
                   title="編集"
                 >
-                  <Pencil className="w-5 h-5" />
+                  <Pencil className="w-5 h-5 text-blue-500" />
                 </button>
               )}
               <button onClick={onClose} className="text-white/80 hover:text-white p-1">
