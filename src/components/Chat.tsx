@@ -1872,8 +1872,8 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                             }}
                             className={`flex items-start gap-2 mb-1 px-3 py-1.5 rounded-xl text-xs transition-colors ${
                               message.senderId === currentUserId
-                                ? 'bg-white/20 hover:bg-white/30 text-white/80'
-                                : 'bg-gray-200/80 hover:bg-gray-300/80 text-gray-600'
+                                ? 'bg-blue-700 hover:bg-blue-800 text-white/90'
+                                : 'bg-gray-300 hover:bg-gray-400 text-gray-700'
                             }`}
                           >
                             <CornerUpLeft className="w-3 h-3 flex-shrink-0 mt-0.5" />
