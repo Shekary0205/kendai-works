@@ -627,8 +627,8 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
           onClick={() => setShowTasks(!showTasks)}
           className={`flex items-center gap-2 px-4 py-2 text-sm rounded-lg border transition-all ${
             showTasks
-              ? 'bg-green-500 text-white border-green-500'
-              : 'bg-white text-gray-700 border-gray-300 hover:border-green-400'
+              ? 'bg-emerald-500 text-white border-emerald-500'
+              : 'bg-white text-gray-700 border-gray-300 hover:border-emerald-400'
           }`}
         >
           <CheckSquare className="w-4 h-4" />
@@ -760,12 +760,10 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                     {dayEvents.length < maxVisibleItems && dayTasks.slice(0, maxVisibleItems - dayEvents.length).map((task) => (
                       <div
                         key={`task-${task.id}`}
-                        className={`px-1 py-0.5 rounded leading-tight flex items-center gap-0.5 ${
+                        className={`text-white px-1 py-0.5 rounded leading-tight flex items-center gap-0.5 ${
                           task.completed
-                            ? 'bg-gray-300 text-gray-600 line-through'
-                            : task.type === 'project'
-                              ? 'bg-orange-400 text-white'
-                              : 'bg-green-500 text-white'
+                            ? 'bg-gray-400 line-through opacity-70'
+                            : 'bg-emerald-500'
                         }`}
                         style={{ fontSize: '8px' }}
                         title={task.projectName ? `${task.title} (${task.projectName})` : task.title}
