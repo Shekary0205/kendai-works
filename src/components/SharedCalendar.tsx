@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { ChevronLeft, ChevronRight, Plus, X, Users as UsersIcon, Building2, MessageCircle, Send, Pencil, Trash2, Loader2, User, Clock, Calendar as CalendarIcon, MapPin, FileText } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, X, Users as UsersIcon, Building2, MessageCircle, Send, Pencil, Trash2, Loader2, User, Clock, Calendar as CalendarIcon, MapPin, FileText, CheckSquare } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 
@@ -48,6 +48,15 @@ interface UserOrganization {
   name: string;
 }
 
+interface Task {
+  id: string;
+  title: string;
+  dueDate: Date;
+  type: 'todo' | 'project';
+  completed: boolean;
+  projectName?: string;
+}
+
 interface Comment {
   id: string;
   event_id: string;
@@ -93,6 +102,10 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
   const [userOrganizations, setUserOrganizations] = useState<UserOrganization[]>([]);
   const [selectedOtherOrgs, setSelectedOtherOrgs] = useState<Set<string>>(new Set());
   const [loadingOtherOrgs, setLoadingOtherOrgs] = useState(false);
+  // タスク表示用
+  const [showTasks, setShowTasks] = useState(false);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [loadingTasks, setLoadingTasks] = useState(false);
   const supabase = createClient();
 
   // ユーザーが所属する他の団体を取得
@@ -122,6 +135,97 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       console.error('Failed to fetch user organizations:', error);
     }
   };
+
+  // タスク（Todoとプロジェクト管理）を取得
+  const fetchTasks = async () => {
+    try {
+      setLoadingTasks(true);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const year = currentDate.getFullYear();
+      const month = currentDate.getMonth() + 1;
+
+      const allTasks: Task[] = [];
+
+      // Todoリストからタスクを取得
+      const todoResponse = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/todos/${organizationId}`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const todoResult = await todoResponse.json();
+      if (todoResponse.ok && todoResult.success) {
+        const todoTasks = (todoResult.todos || [])
+          .filter((t: { due_date?: string }) => t.due_date)
+          .map((t: { id: string; title: string; due_date: string; completed: boolean }) => ({
+            id: t.id,
+            title: t.title,
+            dueDate: parseDateString(t.due_date),
+            type: 'todo' as const,
+            completed: t.completed,
+          }));
+        allTasks.push(...todoTasks);
+      }
+
+      // プロジェクト管理からタスクを取得
+      const projectResponse = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const projectResult = await projectResponse.json();
+      if (projectResponse.ok && projectResult.success) {
+        for (const project of projectResult.projects || []) {
+          // 各プロジェクトのタスクを取得
+          const taskResponse = await fetch(
+            `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${project.id}/todos`,
+            {
+              headers: {
+                'Authorization': `Bearer ${session.access_token}`,
+              },
+            }
+          );
+
+          const taskResult = await taskResponse.json();
+          if (taskResponse.ok && taskResult.success) {
+            const projectTasks = (taskResult.todos || [])
+              .filter((t: { due_date?: string }) => t.due_date)
+              .map((t: { id: string; title: string; due_date: string; completed: boolean }) => ({
+                id: t.id,
+                title: t.title,
+                dueDate: parseDateString(t.due_date),
+                type: 'project' as const,
+                completed: t.completed,
+                projectName: project.name,
+              }));
+            allTasks.push(...projectTasks);
+          }
+        }
+      }
+
+      setTasks(allTasks);
+    } catch (error) {
+      console.error('Failed to fetch tasks:', error);
+    } finally {
+      setLoadingTasks(false);
+    }
+  };
+
+  // タスク表示がオンになったらタスクを取得
+  useEffect(() => {
+    if (showTasks) {
+      fetchTasks();
+    }
+  }, [showTasks, currentDate, organizationId]);
 
   // 他団体のイベントを取得
   const fetchOtherOrgEvents = async (orgIds: string[]) => {
@@ -473,6 +577,15 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     );
   };
 
+  const getTasksForDate = (date: Date) => {
+    if (!showTasks) return [];
+    return tasks.filter(task =>
+      task.dueDate.getFullYear() === date.getFullYear() &&
+      task.dueDate.getMonth() === date.getMonth() &&
+      task.dueDate.getDate() === date.getDate()
+    );
+  };
+
   const isToday = (date: Date) => {
     const today = new Date();
     return date.getFullYear() === today.getFullYear() &&
@@ -518,6 +631,22 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
             イベント追加
           </button>
         </div>
+      </div>
+
+      {/* タスク表示ボタン */}
+      <div className="mb-4">
+        <button
+          onClick={() => setShowTasks(!showTasks)}
+          className={`flex items-center gap-2 px-4 py-2 text-sm rounded-lg border transition-all ${
+            showTasks
+              ? 'bg-green-500 text-white border-green-500'
+              : 'bg-white text-gray-700 border-gray-300 hover:border-green-400'
+          }`}
+        >
+          <CheckSquare className="w-4 h-4" />
+          タスク締切を表示
+          {loadingTasks && <Loader2 className="w-4 h-4 animate-spin" />}
+        </button>
       </div>
 
       {/* 他団体表示ボタン */}
@@ -592,8 +721,10 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
           <div className="grid grid-cols-7 grid-rows-6 gap-1 sm:gap-2 flex-1">
             {calendarDays.map((date, index) => {
               const dayEvents = getEventsForDate(date);
+              const dayTasks = getTasksForDate(date);
               const isCurrentMonthDay = isCurrentMonth(date);
               const isTodayDate = isToday(date);
+              const totalItems = dayEvents.length + dayTasks.length;
               const maxVisibleItems = 3;
 
               return (
@@ -637,9 +768,28 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                         </div>
                       );
                     })}
-                    {dayEvents.length > maxVisibleItems && (
+                    {/* タスク表示 */}
+                    {dayEvents.length < maxVisibleItems && dayTasks.slice(0, maxVisibleItems - dayEvents.length).map((task) => (
+                      <div
+                        key={`task-${task.id}`}
+                        className={`px-1 py-0.5 rounded leading-tight flex items-center gap-0.5 ${
+                          task.completed
+                            ? 'bg-gray-300 text-gray-600 line-through'
+                            : task.type === 'project'
+                              ? 'bg-orange-400 text-white'
+                              : 'bg-green-500 text-white'
+                        }`}
+                        style={{ fontSize: '8px' }}
+                        title={task.projectName ? `${task.title} (${task.projectName})` : task.title}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <CheckSquare className="flex-shrink-0" style={{ width: '8px', height: '8px' }} />
+                        <span className="truncate min-w-0" style={{ fontSize: '8px' }}>{task.title}</span>
+                      </div>
+                    ))}
+                    {totalItems > maxVisibleItems && (
                       <div className="text-gray-500 text-center" style={{ fontSize: '8px' }}>
-                        +{dayEvents.length - maxVisibleItems}件のイベント
+                        +{totalItems - maxVisibleItems}件
                       </div>
                     )}
                   </div>
