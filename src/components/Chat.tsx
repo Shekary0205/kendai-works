@@ -1870,16 +1870,12 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                                 }, 1500);
                               }
                             }}
-                            className={`flex items-start gap-2 mb-1 px-3 py-1.5 rounded-xl text-xs transition-colors ${
-                              message.senderId === currentUserId
-                                ? 'bg-blue-700 hover:bg-blue-800 text-white/90'
-                                : 'bg-gray-300 hover:bg-gray-400 text-gray-700'
-                            }`}
+                            className="flex items-start gap-2 mb-1 px-3 py-2 rounded-2xl text-xs transition-colors bg-gray-200 hover:bg-gray-300 text-gray-700 border border-gray-300 shadow-sm"
                           >
-                            <CornerUpLeft className="w-3 h-3 flex-shrink-0 mt-0.5" />
+                            <CornerUpLeft className="w-3 h-3 flex-shrink-0 mt-0.5 text-gray-500" />
                             <div className="min-w-0 text-left">
-                              <p className="font-medium truncate">{message.replyToSenderName}</p>
-                              <p className="truncate opacity-80">{message.replyToContent}</p>
+                              <p className="font-medium truncate text-gray-600">{message.replyToSenderName}</p>
+                              <p className="truncate text-gray-500">{message.replyToContent}</p>
                             </div>
                           </button>
                         )}
@@ -1899,10 +1895,15 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                                 : 'bg-white text-gray-900'
                             }`}
                           >
-                            <p className="break-words">
+                            <p className="break-words whitespace-pre-wrap">
                               {selectedTarget?.type === 'group'
                                 ? renderMessageWithMentions(message.content, message.senderId === currentUserId)
-                                : message.content
+                                : message.content.split('\n').map((line, index, arr) => (
+                                    <span key={index}>
+                                      {line}
+                                      {index < arr.length - 1 && <br />}
+                                    </span>
+                                  ))
                               }
                             </p>
                           </div>
