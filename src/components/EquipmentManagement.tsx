@@ -769,7 +769,7 @@ export function EquipmentManagement({
                           </div>
                         )}
                         {showLendingToInput === item.id && (
-                          <div className="absolute top-full left-0 mt-1 bg-white rounded-lg shadow-xl border border-gray-200 z-20 p-3 min-w-[200px]">
+                          <div className="absolute top-full left-0 mt-1 bg-white rounded-lg shadow-xl border border-gray-200 z-20 p-4 min-w-[280px]">
                             <p className="text-xs text-gray-600 mb-2">貸し出し先団体</p>
                             <input
                               type="text"
@@ -936,7 +936,7 @@ export function EquipmentManagement({
                             </div>
                           )}
                           {showLendingToInput === item.id && (
-                            <div className="absolute top-full left-1/2 -translate-x-1/2 mt-1 bg-white rounded-lg shadow-xl border border-gray-200 z-20 p-3 min-w-[220px]">
+                            <div className="absolute top-full left-1/2 -translate-x-1/2 mt-1 bg-white rounded-lg shadow-xl border border-gray-200 z-20 p-4 min-w-[280px]">
                               <p className="text-xs text-gray-600 mb-2">貸し出し先団体</p>
                               <input
                                 type="text"
