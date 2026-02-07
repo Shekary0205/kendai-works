@@ -113,6 +113,22 @@ import * as kv from "./kv_store.ts";
  * CREATE INDEX idx_chat_group_message_reactions_user_id ON chat_group_message_reactions(user_id);
  */
 
+/*
+ * 必要なカラム追加SQL（リプライ機能 - chat_messages）:
+ *
+ * ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS reply_to_id uuid REFERENCES chat_messages(id) ON DELETE SET NULL;
+ * ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS reply_to_content text;
+ * ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS reply_to_sender_name text;
+ */
+
+/*
+ * 必要なカラム追加SQL（リプライ機能 - chat_group_messages）:
+ *
+ * ALTER TABLE chat_group_messages ADD COLUMN IF NOT EXISTS reply_to_id uuid REFERENCES chat_group_messages(id) ON DELETE SET NULL;
+ * ALTER TABLE chat_group_messages ADD COLUMN IF NOT EXISTS reply_to_content text;
+ * ALTER TABLE chat_group_messages ADD COLUMN IF NOT EXISTS reply_to_sender_name text;
+ */
+
 // VAPID keys for Web Push（環境変数必須）
 const VAPID_PUBLIC_KEY = Deno.env.get('VAPID_PUBLIC_KEY');
 const VAPID_PRIVATE_KEY = Deno.env.get('VAPID_PRIVATE_KEY');
@@ -6850,6 +6866,9 @@ app.get("/make-server-04680042/chats/:organizationId/:partnerId/messages", async
         taskLocation: msg.task_location,
         isRead: msg.is_read,
         reactions: reactionsMap.get(msg.id) || [],
+        replyToId: msg.reply_to_id,
+        replyToContent: msg.reply_to_content,
+        replyToSenderName: msg.reply_to_sender_name,
       };
     }).reverse();
 
@@ -7006,6 +7025,9 @@ app.post("/make-server-04680042/chats/:organizationId/:partnerId/messages", asyn
           message_type: 'text',
           content: content.trim(),
           is_read: false,
+          reply_to_id: body.replyToId || null,
+          reply_to_content: body.replyToContent || null,
+          reply_to_sender_name: body.replyToSenderName || null,
         };
       }
     }
@@ -7080,6 +7102,9 @@ app.post("/make-server-04680042/chats/:organizationId/:partnerId/messages", asyn
         taskDueDate: message.task_due_date,
         taskLocation: message.task_location,
         isRead: message.is_read,
+        replyToId: message.reply_to_id,
+        replyToContent: message.reply_to_content,
+        replyToSenderName: message.reply_to_sender_name,
       },
     });
 
@@ -8627,6 +8652,9 @@ app.get("/make-server-04680042/chats/:organizationId/groups/:groupId/messages", 
           };
         }) : [],
         reactions: reactionsMap.get(msg.id) || [],
+        replyToId: msg.reply_to_id,
+        replyToContent: msg.reply_to_content,
+        replyToSenderName: msg.reply_to_sender_name,
       };
     }) || [];
 
@@ -8722,7 +8750,7 @@ app.post("/make-server-04680042/chats/:organizationId/groups/:groupId/messages",
     } else {
       // テキストメッセージ
       const body = await c.req.json();
-      const { content } = body;
+      const { content, replyToId, replyToContent, replyToSenderName } = body;
 
       if (!content || !content.trim()) {
         return c.json({ error: 'メッセージが必要です' }, 400);
@@ -8733,6 +8761,9 @@ app.post("/make-server-04680042/chats/:organizationId/groups/:groupId/messages",
         sender_id: user.id,
         message_type: 'text',
         content: content.trim(),
+        reply_to_id: replyToId || null,
+        reply_to_content: replyToContent || null,
+        reply_to_sender_name: replyToSenderName || null,
       };
     }
 
@@ -8862,6 +8893,9 @@ app.post("/make-server-04680042/chats/:organizationId/groups/:groupId/messages",
         fileName: message.file_name,
         fileUrl: message.file_url,
         fileSize: message.file_size,
+        replyToId: message.reply_to_id,
+        replyToContent: message.reply_to_content,
+        replyToSenderName: message.reply_to_sender_name,
       },
     });
 

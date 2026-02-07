@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { ArrowLeft, Send, Plus, Users, Activity, X, File, Image as ImageIcon, Video, Download, Search, Loader2, UsersRound, Camera, User, Trash2, Check, Link2, Building2, Copy, CheckCircle2, Lock, UserPlus, UserMinus, Crown, Smile } from 'lucide-react';
+import { ArrowLeft, Send, Plus, Users, Activity, X, File, Image as ImageIcon, Video, Download, Search, Loader2, UsersRound, Camera, User, Trash2, Check, Link2, Building2, Copy, CheckCircle2, Lock, UserPlus, UserMinus, Crown, Smile, Reply, CornerUpLeft } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { useIOSPWA } from '../hooks/useIOSPWA';
@@ -34,6 +34,10 @@ interface Message {
   readCount?: number;
   // リアクション
   reactions?: Reaction[];
+  // リプライ
+  replyToId?: string;
+  replyToContent?: string;
+  replyToSenderName?: string;
 }
 
 interface Member {
@@ -169,6 +173,9 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [selectedReactionEmoji, setSelectedReactionEmoji] = useState<string | null>(null);
   const [selectedReactionUsers, setSelectedReactionUsers] = useState<Array<{ userId: string; userName: string; profileImageUrl?: string }>>([]);
+  // リプライ機能
+  const [replyingTo, setReplyingTo] = useState<Message | null>(null);
+  const messageRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const [showUserProfile, setShowUserProfile] = useState(false);
   const [selectedUserForProfile, setSelectedUserForProfile] = useState<{ id: string; name: string } | null>(null);
   // 団体間接続機能
@@ -937,12 +944,32 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
       content: messageInput,
       type: 'text',
       timestamp: new Date().toISOString(),
+      replyToId: replyingTo?.id,
+      replyToContent: replyingTo?.type === 'text' ? replyingTo?.content :
+                      replyingTo?.type === 'image' ? '📷 画像' :
+                      replyingTo?.type === 'video' ? '🎥 動画' :
+                      replyingTo?.type === 'file' ? '📎 ファイル' : undefined,
+      replyToSenderName: replyingTo?.senderName,
     };
 
     setMessages(prev => [...prev, tempMessage]);
     const inputContent = messageInput;
+    const replyInfo = replyingTo ? {
+      replyToId: replyingTo.id,
+      replyToContent: replyingTo.type === 'text' ? replyingTo.content :
+                      replyingTo.type === 'image' ? '📷 画像' :
+                      replyingTo.type === 'video' ? '🎥 動画' :
+                      replyingTo.type === 'file' ? '📎 ファイル' : 'メッセージ',
+      replyToSenderName: replyingTo.senderName,
+    } : null;
     setMessageInput('');
+    setReplyingTo(null);
     setSending(true);
+
+    // textareaの高さをリセット
+    if (inputRef.current) {
+      inputRef.current.style.height = 'auto';
+    }
 
     try {
       const { data: { session } } = await supabase.auth.getSession();
@@ -966,6 +993,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
         body: JSON.stringify({
           type: 'text',
           content: inputContent,
+          ...(replyInfo && { replyToId: replyInfo.replyToId, replyToContent: replyInfo.replyToContent, replyToSenderName: replyInfo.replyToSenderName }),
         }),
       });
 
@@ -1803,6 +1831,9 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                   messages.map((message) => (
                     <div
                       key={message.id}
+                      ref={(el) => {
+                        if (el) messageRefs.current.set(message.id, el);
+                      }}
                       className={`flex ${message.senderId === currentUserId ? 'justify-end' : 'justify-start'}`}
                     >
                       {/* 削除モードで自分のメッセージにチェックボックス表示 */}
@@ -1824,6 +1855,33 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                         {/* グループチャットで自分以外のメッセージに送信者名を表示 */}
                         {selectedTarget.type === 'group' && message.senderId !== currentUserId && (
                           <p className="text-xs text-gray-500 mb-1 px-2">{message.senderName}</p>
+                        )}
+
+                        {/* リプライ元の表示 */}
+                        {message.replyToId && message.replyToContent && (
+                          <button
+                            onClick={() => {
+                              const replyElement = messageRefs.current.get(message.replyToId!);
+                              if (replyElement) {
+                                replyElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                replyElement.classList.add('bg-yellow-100');
+                                setTimeout(() => {
+                                  replyElement.classList.remove('bg-yellow-100');
+                                }, 1500);
+                              }
+                            }}
+                            className={`flex items-start gap-2 mb-1 px-3 py-1.5 rounded-xl text-xs transition-colors ${
+                              message.senderId === currentUserId
+                                ? 'bg-blue-400/50 hover:bg-blue-400/70 text-white/90'
+                                : 'bg-gray-100 hover:bg-gray-200 text-gray-600'
+                            }`}
+                          >
+                            <CornerUpLeft className="w-3 h-3 flex-shrink-0 mt-0.5" />
+                            <div className="min-w-0 text-left">
+                              <p className="font-medium truncate">{message.replyToSenderName}</p>
+                              <p className="truncate opacity-80">{message.replyToContent}</p>
+                            </div>
+                          </button>
                         )}
 
                         {/* 削除されたメッセージ */}
@@ -1976,34 +2034,48 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                           </div>
                         )}
 
-                        {/* 時刻と既読表示、リアクションボタン */}
+                        {/* 時刻と既読表示、リアクション・リプライボタン */}
                         {message.type !== 'deleted' && (
                           <div className={`flex items-center gap-1.5 mt-1 px-2 ${message.senderId === currentUserId ? 'justify-end' : 'justify-start'}`}>
-                            {/* リアクションボタン（相手のメッセージの左側に表示） */}
+                            {/* リアクション・リプライボタン（相手のメッセージの左側に表示） */}
                             {message.senderId !== currentUserId && (
-                              <div className="relative">
+                              <>
+                                {/* リプライボタン */}
                                 <button
-                                  onClick={() => setShowReactionPicker(showReactionPicker === message.id ? null : message.id)}
+                                  onClick={() => {
+                                    setReplyingTo(message);
+                                    inputRef.current?.focus();
+                                  }}
                                   className="p-1 rounded-full hover:bg-gray-200 transition-colors"
-                                  disabled={addingReaction}
+                                  title="返信"
                                 >
-                                  <Smile className="w-3.5 h-3.5 text-gray-400" />
+                                  <Reply className="w-3.5 h-3.5 text-gray-400" />
                                 </button>
-                                {showReactionPicker === message.id && (
-                                  <div className="absolute bottom-full left-0 mb-1 bg-white rounded-lg shadow-lg border border-gray-200 p-1 flex gap-0.5 z-10">
-                                    {REACTION_EMOJIS.map((emoji) => (
-                                      <button
-                                        key={emoji}
-                                        onClick={() => toggleReaction(message.id, emoji, selectedTarget?.type === 'group')}
-                                        className="w-7 h-7 flex items-center justify-center rounded hover:bg-gray-100 text-base transition-colors"
-                                        disabled={addingReaction}
-                                      >
-                                        {emoji}
-                                      </button>
-                                    ))}
-                                  </div>
-                                )}
-                              </div>
+                                {/* リアクションボタン */}
+                                <div className="relative">
+                                  <button
+                                    onClick={() => setShowReactionPicker(showReactionPicker === message.id ? null : message.id)}
+                                    className="p-1 rounded-full hover:bg-gray-200 transition-colors"
+                                    disabled={addingReaction}
+                                  >
+                                    <Smile className="w-3.5 h-3.5 text-gray-400" />
+                                  </button>
+                                  {showReactionPicker === message.id && (
+                                    <div className="absolute bottom-full left-0 mb-1 bg-white rounded-lg shadow-lg border border-gray-200 p-1 flex gap-0.5 z-10">
+                                      {REACTION_EMOJIS.map((emoji) => (
+                                        <button
+                                          key={emoji}
+                                          onClick={() => toggleReaction(message.id, emoji, selectedTarget?.type === 'group')}
+                                          className="w-7 h-7 flex items-center justify-center rounded hover:bg-gray-100 text-base transition-colors"
+                                          disabled={addingReaction}
+                                        >
+                                          {emoji}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              </>
                             )}
                             <p className="text-gray-500 text-xs">{formatMessageTime(message.timestamp)}</p>
                             {/* 自分が送信したメッセージの既読表示 */}
@@ -2030,31 +2102,44 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                                 )}
                               </>
                             )}
-                            {/* リアクションボタン（自分のメッセージの右側に表示） */}
+                            {/* リアクション・リプライボタン（自分のメッセージの右側に表示） */}
                             {message.senderId === currentUserId && (
-                              <div className="relative">
-                                <button
-                                  onClick={() => setShowReactionPicker(showReactionPicker === message.id ? null : message.id)}
-                                  className="p-1 rounded-full hover:bg-gray-200 transition-colors"
-                                  disabled={addingReaction}
-                                >
-                                  <Smile className="w-3.5 h-3.5 text-gray-400" />
-                                </button>
-                                {showReactionPicker === message.id && (
-                                  <div className="absolute bottom-full right-0 mb-1 bg-white rounded-lg shadow-lg border border-gray-200 p-1 flex gap-0.5 z-10">
-                                    {REACTION_EMOJIS.map((emoji) => (
-                                      <button
-                                        key={emoji}
-                                        onClick={() => toggleReaction(message.id, emoji, selectedTarget?.type === 'group')}
-                                        className="w-7 h-7 flex items-center justify-center rounded hover:bg-gray-100 text-base transition-colors"
-                                        disabled={addingReaction}
-                                      >
-                                        {emoji}
-                                      </button>
+                              <>
+                                <div className="relative">
+                                  <button
+                                    onClick={() => setShowReactionPicker(showReactionPicker === message.id ? null : message.id)}
+                                    className="p-1 rounded-full hover:bg-gray-200 transition-colors"
+                                    disabled={addingReaction}
+                                  >
+                                    <Smile className="w-3.5 h-3.5 text-gray-400" />
+                                  </button>
+                                  {showReactionPicker === message.id && (
+                                    <div className="absolute bottom-full right-0 mb-1 bg-white rounded-lg shadow-lg border border-gray-200 p-1 flex gap-0.5 z-10">
+                                      {REACTION_EMOJIS.map((emoji) => (
+                                        <button
+                                          key={emoji}
+                                          onClick={() => toggleReaction(message.id, emoji, selectedTarget?.type === 'group')}
+                                          className="w-7 h-7 flex items-center justify-center rounded hover:bg-gray-100 text-base transition-colors"
+                                          disabled={addingReaction}
+                                        >
+                                          {emoji}
+                                        </button>
                                     ))}
                                   </div>
                                 )}
-                              </div>
+                                </div>
+                                {/* リプライボタン */}
+                                <button
+                                  onClick={() => {
+                                    setReplyingTo(message);
+                                    inputRef.current?.focus();
+                                  }}
+                                  className="p-1 rounded-full hover:bg-gray-200 transition-colors"
+                                  title="返信"
+                                >
+                                  <Reply className="w-3.5 h-3.5 text-gray-400" />
+                                </button>
+                              </>
                             )}
                           </div>
                         )}
@@ -2067,6 +2152,27 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
 
               {/* 入力エリア */}
               <div className="p-3 sm:p-4 border-t border-gray-200 bg-white flex-shrink-0">
+                {/* リプライプレビュー */}
+                {replyingTo && (
+                  <div className="flex items-center gap-2 mb-2 px-3 py-2 bg-gray-100 rounded-lg border-l-4 border-blue-500">
+                    <CornerUpLeft className="w-4 h-4 text-blue-500 flex-shrink-0" />
+                    <div className="flex-1 min-w-0">
+                      <p className="text-xs text-blue-600 font-medium">{replyingTo.senderName}に返信</p>
+                      <p className="text-sm text-gray-600 truncate">
+                        {replyingTo.type === 'text' ? replyingTo.content :
+                         replyingTo.type === 'image' ? '📷 画像' :
+                         replyingTo.type === 'video' ? '🎥 動画' :
+                         replyingTo.type === 'file' ? '📎 ファイル' : 'メッセージ'}
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => setReplyingTo(null)}
+                      className="p-1 hover:bg-gray-200 rounded-full transition-colors"
+                    >
+                      <X className="w-4 h-4 text-gray-500" />
+                    </button>
+                  </div>
+                )}
                 {uploading && (
                   <div className="flex items-center gap-2 mb-2 text-blue-600">
                     <Loader2 className="w-4 h-4 animate-spin" />
