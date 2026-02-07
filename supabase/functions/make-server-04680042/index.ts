@@ -8790,20 +8790,62 @@ app.post("/make-server-04680042/chats/:organizationId/groups/:groupId/messages",
         notificationMessage = message.file_name || 'ファイルが送信されました';
       }
 
+      // メンションを抽出（@ユーザー名 の形式）
+      const mentionRegex = /@([^\s@]+)/g;
+      const mentionedNames: string[] = [];
+      let mentionMatch;
+      while ((mentionMatch = mentionRegex.exec(message.content || '')) !== null) {
+        mentionedNames.push(mentionMatch[1]);
+      }
+
+      // メンションされたユーザーのIDを取得
+      const { data: { users } } = await supabase.auth.admin.listUsers();
+      const mentionedUserIds = new Set<string>();
+      for (const name of mentionedNames) {
+        const mentionedUser = users.find(u =>
+          (u.user_metadata?.name === name || u.email === name) &&
+          u.id !== user.id
+        );
+        if (mentionedUser) {
+          mentionedUserIds.add(mentionedUser.id);
+        }
+      }
+
       // 各メンバーに通知を作成
       for (const member of groupMembers) {
-        await createNotification(
-          supabase,
-          member.user_id,
-          groupData.organization_id,
-          'chat_message',
-          notificationTitle,
-          notificationMessage,
-          user.id,
-          senderName,
-          message.id,
-          'chat'
-        );
+        const isMentioned = mentionedUserIds.has(member.user_id);
+
+        if (isMentioned) {
+          // メンション通知（優先度高）
+          await createNotification(
+            supabase,
+            member.user_id,
+            groupData.organization_id,
+            'mention',
+            `${groupData.name}: ${senderName}さんがあなたをメンションしました`,
+            message.content.length > 50
+              ? message.content.substring(0, 50) + '...'
+              : message.content,
+            user.id,
+            senderName,
+            message.id,
+            'chat'
+          );
+        } else {
+          // 通常の通知
+          await createNotification(
+            supabase,
+            member.user_id,
+            groupData.organization_id,
+            'chat_message',
+            notificationTitle,
+            notificationMessage,
+            user.id,
+            senderName,
+            message.id,
+            'chat'
+          );
+        }
       }
     }
 

@@ -162,6 +162,11 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   const [addingReaction, setAddingReaction] = useState(false);
   // リアクション詳細モーダル
   const [showReactionDetailModal, setShowReactionDetailModal] = useState(false);
+  // メンション機能
+  const [showMentionSuggestions, setShowMentionSuggestions] = useState(false);
+  const [mentionSearchText, setMentionSearchText] = useState('');
+  const [mentionCursorPosition, setMentionCursorPosition] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
   const [selectedReactionEmoji, setSelectedReactionEmoji] = useState<string | null>(null);
   const [selectedReactionUsers, setSelectedReactionUsers] = useState<Array<{ userId: string; userName: string; profileImageUrl?: string }>>([]);
   const [showUserProfile, setShowUserProfile] = useState(false);
@@ -785,6 +790,114 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     if (bytes < 1024) return `${bytes} B`;
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  };
+
+  // メンション入力処理
+  const handleMessageInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const value = e.target.value;
+    const cursorPos = e.target.selectionStart || 0;
+    setMessageInput(value);
+    setMentionCursorPosition(cursorPos);
+
+    // グループチャットの場合のみメンション機能を有効化
+    if (selectedTarget?.type === 'group') {
+      // カーソル位置から前方に@を探す
+      const textBeforeCursor = value.substring(0, cursorPos);
+      const lastAtIndex = textBeforeCursor.lastIndexOf('@');
+
+      if (lastAtIndex !== -1) {
+        // @の前がスペースまたは文頭であるかチェック
+        const charBeforeAt = lastAtIndex > 0 ? textBeforeCursor[lastAtIndex - 1] : ' ';
+        if (charBeforeAt === ' ' || lastAtIndex === 0) {
+          const searchText = textBeforeCursor.substring(lastAtIndex + 1);
+          // スペースが含まれていない場合のみ候補を表示
+          if (!searchText.includes(' ')) {
+            setMentionSearchText(searchText);
+            setShowMentionSuggestions(true);
+            return;
+          }
+        }
+      }
+    }
+    setShowMentionSuggestions(false);
+  };
+
+  // メンション挿入
+  const handleInsertMention = (member: OrganizationMember) => {
+    const textBeforeCursor = messageInput.substring(0, mentionCursorPosition);
+    const lastAtIndex = textBeforeCursor.lastIndexOf('@');
+    const textAfterCursor = messageInput.substring(mentionCursorPosition);
+
+    // @以降を置換
+    const newText = textBeforeCursor.substring(0, lastAtIndex) + `@${member.name} ` + textAfterCursor;
+    setMessageInput(newText);
+    setShowMentionSuggestions(false);
+
+    // 入力欄にフォーカスを戻す
+    setTimeout(() => {
+      inputRef.current?.focus();
+    }, 0);
+  };
+
+  // メンションからユーザーIDを抽出
+  const extractMentions = (content: string): string[] => {
+    const mentionedUserIds: string[] = [];
+    // @ユーザー名 の形式を検索
+    const mentionRegex = /@([^\s@]+)/g;
+    let match;
+    while ((match = mentionRegex.exec(content)) !== null) {
+      const mentionedName = match[1];
+      // グループメンバーから該当する名前を検索
+      const member = groupMembers.find(m => m.name === mentionedName);
+      if (member && member.id !== currentUserId) {
+        mentionedUserIds.push(member.id);
+      }
+    }
+    return mentionedUserIds;
+  };
+
+  // メンションをハイライト表示するヘルパー関数
+  const renderMessageWithMentions = (content: string, isOwnMessage: boolean) => {
+    const mentionRegex = /@([^\s@]+)/g;
+    const parts: (string | JSX.Element)[] = [];
+    let lastIndex = 0;
+    let match;
+
+    while ((match = mentionRegex.exec(content)) !== null) {
+      // メンション前のテキスト
+      if (match.index > lastIndex) {
+        parts.push(content.substring(lastIndex, match.index));
+      }
+      // メンション部分
+      const mentionText = match[0];
+      const mentionName = match[1];
+      const isMentionedMember = groupMembers.some(m => m.name === mentionName);
+
+      if (isMentionedMember) {
+        parts.push(
+          <span
+            key={match.index}
+            className={`font-semibold ${
+              isOwnMessage
+                ? 'text-yellow-200'
+                : 'text-blue-600'
+            }`}
+          >
+            {mentionText}
+          </span>
+        );
+      } else {
+        parts.push(mentionText);
+      }
+      lastIndex = match.index + mentionText.length;
+    }
+
+    // 残りのテキスト
+    if (lastIndex < content.length) {
+      parts.push(content.substring(lastIndex));
+    }
+
+    return parts.length > 0 ? parts : content;
   };
 
   // メッセージ送信
@@ -1702,7 +1815,12 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                                 : 'bg-white text-gray-900'
                             }`}
                           >
-                            <p className="break-words">{message.content}</p>
+                            <p className="break-words">
+                              {selectedTarget?.type === 'group'
+                                ? renderMessageWithMentions(message.content, message.senderId === currentUserId)
+                                : message.content
+                              }
+                            </p>
                           </div>
                         )}
 
@@ -2014,15 +2132,65 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                     )}
                   </div>
 
-                  <input
-                    type="text"
-                    value={messageInput}
-                    onChange={(e) => setMessageInput(e.target.value)}
-                    onKeyPress={(e) => e.key === 'Enter' && handleSendMessage()}
-                    placeholder="メッセージを入力..."
-                    disabled={sending || uploading}
-                    className="flex-1 px-3 sm:px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-base disabled:opacity-50"
-                  />
+                  <div className="flex-1 relative">
+                    {/* メンション候補リスト */}
+                    {showMentionSuggestions && selectedTarget?.type === 'group' && (
+                      <div className="absolute bottom-full left-0 right-0 mb-2 bg-white rounded-xl shadow-xl border border-gray-200 max-h-48 overflow-y-auto z-20">
+                        {groupMembers
+                          .filter(member =>
+                            member.id !== currentUserId &&
+                            member.name.toLowerCase().includes(mentionSearchText.toLowerCase())
+                          )
+                          .map(member => (
+                            <button
+                              key={member.id}
+                              onClick={() => handleInsertMention(member)}
+                              className="w-full flex items-center gap-3 px-4 py-2 hover:bg-gray-50 transition-colors text-left"
+                            >
+                              {member.profileImageUrl ? (
+                                <img
+                                  src={member.profileImageUrl}
+                                  alt={member.name}
+                                  className="w-8 h-8 rounded-full object-cover flex-shrink-0"
+                                />
+                              ) : (
+                                <div className="w-8 h-8 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center flex-shrink-0">
+                                  <User className="w-4 h-4 text-white" />
+                                </div>
+                              )}
+                              <span className="text-gray-900 text-sm">{member.name}</span>
+                            </button>
+                          ))}
+                        {groupMembers.filter(member =>
+                          member.id !== currentUserId &&
+                          member.name.toLowerCase().includes(mentionSearchText.toLowerCase())
+                        ).length === 0 && (
+                          <div className="px-4 py-3 text-gray-500 text-sm text-center">
+                            メンバーが見つかりません
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    <input
+                      ref={inputRef}
+                      type="text"
+                      value={messageInput}
+                      onChange={handleMessageInputChange}
+                      onKeyPress={(e) => {
+                        if (e.key === 'Enter' && !showMentionSuggestions) {
+                          handleSendMessage();
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape' && showMentionSuggestions) {
+                          setShowMentionSuggestions(false);
+                        }
+                      }}
+                      placeholder="メッセージを入力..."
+                      disabled={sending || uploading}
+                      className="w-full px-3 sm:px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-base disabled:opacity-50"
+                    />
+                  </div>
                   <button
                     onClick={handleSendMessage}
                     disabled={!messageInput.trim() || sending || uploading}
@@ -2599,6 +2767,23 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                           )}
                         </div>
                       </button>
+                      {/* メンションボタン（自分以外） */}
+                      {member.id !== currentUserId && (
+                        <button
+                          onClick={() => {
+                            // メンションを挿入してモーダルを閉じる
+                            setMessageInput(prev => prev + (prev && !prev.endsWith(' ') ? ' ' : '') + `@${member.name} `);
+                            setShowGroupMembersModal(false);
+                            setTimeout(() => {
+                              inputRef.current?.focus();
+                            }, 0);
+                          }}
+                          className="p-2 hover:bg-blue-50 rounded-lg transition-colors text-blue-500 flex-shrink-0"
+                          title="メンションする"
+                        >
+                          <span className="text-sm font-bold">@</span>
+                        </button>
+                      )}
                       {/* 削除ボタン（作成者と自分以外） */}
                       {member.id !== groupCreatorId && member.id !== currentUserId && (
                         <button
