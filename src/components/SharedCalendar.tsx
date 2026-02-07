@@ -148,9 +148,9 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
 
       const allTasks: Task[] = [];
 
-      // Todoリストからタスクを取得
+      // Todoリストからタスクを取得（filter=allですべてのタスクを取得）
       const todoResponse = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/todos/${organizationId}`,
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/todos/${organizationId}?filter=all`,
         {
           headers: {
             'Authorization': `Bearer ${session.access_token}`,

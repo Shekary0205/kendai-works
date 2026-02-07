@@ -4667,7 +4667,10 @@ app.get("/make-server-04680042/todos/:organizationId", async (c) => {
 
     // フィルタリング
     let filteredTodos;
-    if (filter === 'assigned') {
+    if (filter === 'all') {
+      // すべてのタスク（カレンダー表示用）
+      filteredTodos = todosWithDetails;
+    } else if (filter === 'assigned') {
       // 割り当て済み: 自分が作成したが、自分が担当者ではないタスク
       filteredTodos = todosWithDetails.filter(todo => {
         return todo.created_by === user.id && !todo.assigneeIds.includes(user.id);
