@@ -15,7 +15,9 @@ import {
   Tag,
   Hash,
   FileText,
-  Building2
+  Building2,
+  History,
+  Clock
 } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -35,6 +37,24 @@ interface Equipment {
   notes: string | null;
   created_at: string;
   updated_at: string;
+}
+
+interface EquipmentHistoryChange {
+  field: string;
+  field_label: string;
+  old_value: string;
+  new_value: string;
+}
+
+interface EquipmentHistory {
+  id: string;
+  equipment_id: string;
+  organization_id: string;
+  changed_by: string;
+  changed_by_name: string;
+  change_type: 'create' | 'update' | 'delete';
+  changes: EquipmentHistoryChange[];
+  created_at: string;
 }
 
 interface EquipmentManagementProps {
@@ -105,6 +125,18 @@ export function EquipmentManagement({
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Equipment | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+
+  // クイック状態変更
+  const [showStatusDropdown, setShowStatusDropdown] = useState<string | null>(null);
+  const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
+  const [showLendingToInput, setShowLendingToInput] = useState<string | null>(null);
+  const [lendingToInput, setLendingToInput] = useState('');
+
+  // 履歴モーダル
+  const [showHistoryModal, setShowHistoryModal] = useState(false);
+  const [historyEquipment, setHistoryEquipment] = useState<Equipment | null>(null);
+  const [historyData, setHistoryData] = useState<EquipmentHistory[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
 
   // フォーム状態
   const [formData, setFormData] = useState({
@@ -332,6 +364,101 @@ export function EquipmentManagement({
       alert('備品の削除に失敗しました');
     } finally {
       setIsDeleting(false);
+    }
+  };
+
+  // クイック状態変更
+  const handleQuickStatusChange = async (item: Equipment, newStatus: Equipment['status'], lendingTo?: string) => {
+    if (newStatus === 'lending' && !lendingTo) {
+      // 貸し出し中を選択した場合、貸し出し先入力を表示
+      setShowLendingToInput(item.id);
+      setLendingToInput(item.lending_to || '');
+      setShowStatusDropdown(null);
+      return;
+    }
+
+    setIsUpdatingStatus(true);
+
+    try {
+      const supabase = createClient();
+      const { data: { session } } = await supabase.auth.getSession();
+
+      if (!session?.access_token) {
+        alert('ログインセッションが切れています');
+        return;
+      }
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/equipment/${organizationId}/${item.id}/status`,
+        {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+          body: JSON.stringify({
+            status: newStatus,
+            lendingTo: lendingTo,
+          }),
+        }
+      );
+
+      const result = await response.json();
+
+      if (response.ok && result.equipment) {
+        setEquipment(equipment.map(e =>
+          e.id === item.id ? result.equipment : e
+        ));
+        setShowStatusDropdown(null);
+        setShowLendingToInput(null);
+        setLendingToInput('');
+      } else {
+        alert(`エラー: ${result.error}`);
+      }
+    } catch (err) {
+      console.error('Quick status change error:', err);
+      alert('状態の更新に失敗しました');
+    } finally {
+      setIsUpdatingStatus(false);
+    }
+  };
+
+  // 履歴を取得
+  const fetchHistory = async (item: Equipment) => {
+    setHistoryEquipment(item);
+    setShowHistoryModal(true);
+    setLoadingHistory(true);
+
+    try {
+      const supabase = createClient();
+      const { data: { session } } = await supabase.auth.getSession();
+
+      if (!session?.access_token) {
+        alert('ログインセッションが切れています');
+        return;
+      }
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/equipment/${organizationId}/${item.id}/history`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+
+      if (response.ok && result.history) {
+        setHistoryData(result.history);
+      } else {
+        alert(`エラー: ${result.error}`);
+      }
+    } catch (err) {
+      console.error('Fetch history error:', err);
+      alert('履歴の取得に失敗しました');
+    } finally {
+      setLoadingHistory(false);
     }
   };
 
@@ -609,11 +736,89 @@ export function EquipmentManagement({
                   <div className="flex items-start justify-between mb-2">
                     <div className="flex-1 min-w-0">
                       <p className="text-gray-900 font-medium text-sm truncate">{item.name}</p>
-                      <span className={`inline-block mt-1 px-2 py-0.5 rounded text-xs ${statusColors[item.status]}`}>
-                        {statusLabels[item.status]}
-                      </span>
+                      {/* 状態バッジ（クリックでプルダウン表示） */}
+                      <div className="relative inline-block mt-1">
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setShowStatusDropdown(showStatusDropdown === item.id ? null : item.id);
+                            setShowLendingToInput(null);
+                          }}
+                          className={`px-2 py-0.5 rounded text-xs flex items-center gap-1 ${statusColors[item.status]}`}
+                          disabled={isUpdatingStatus}
+                        >
+                          {statusLabels[item.status]}
+                          <ChevronDown className="w-3 h-3" />
+                        </button>
+                        {showStatusDropdown === item.id && (
+                          <div className="absolute top-full left-0 mt-1 bg-white rounded-lg shadow-xl border border-gray-200 z-20 min-w-[140px]">
+                            {Object.entries(statusLabels).map(([key, label]) => (
+                              <button
+                                key={key}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleQuickStatusChange(item, key as Equipment['status']);
+                                }}
+                                className={`w-full text-left px-3 py-2 text-sm hover:bg-gray-50 first:rounded-t-lg last:rounded-b-lg ${
+                                  item.status === key ? 'bg-blue-50 text-blue-600 font-medium' : 'text-gray-700'
+                                }`}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        {showLendingToInput === item.id && (
+                          <div className="absolute top-full left-0 mt-1 bg-white rounded-lg shadow-xl border border-gray-200 z-20 p-3 min-w-[200px]">
+                            <p className="text-xs text-gray-600 mb-2">貸し出し先団体</p>
+                            <input
+                              type="text"
+                              value={lendingToInput}
+                              onChange={(e) => setLendingToInput(e.target.value)}
+                              onClick={(e) => e.stopPropagation()}
+                              className="w-full px-2 py-1 border border-gray-300 rounded text-sm mb-2"
+                              placeholder="団体名を入力"
+                              autoFocus
+                            />
+                            <div className="flex gap-2">
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setShowLendingToInput(null);
+                                  setLendingToInput('');
+                                }}
+                                className="flex-1 px-2 py-1 text-xs border border-gray-300 rounded hover:bg-gray-50"
+                              >
+                                キャンセル
+                              </button>
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (lendingToInput.trim()) {
+                                    handleQuickStatusChange(item, 'lending', lendingToInput.trim());
+                                  }
+                                }}
+                                className="flex-1 px-2 py-1 text-xs bg-blue-500 text-white rounded hover:bg-blue-600"
+                                disabled={!lendingToInput.trim()}
+                              >
+                                確定
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
                     </div>
                     <div className="flex items-center gap-1 ml-2">
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          fetchHistory(item);
+                        }}
+                        className="p-1.5 text-gray-500 hover:bg-gray-100 rounded-lg transition-colors"
+                        title="履歴"
+                      >
+                        <History className="w-4 h-4" />
+                      </button>
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
@@ -698,12 +903,90 @@ export function EquipmentManagement({
                         {item.location || '-'}
                       </td>
                       <td className="px-4 py-4 text-center">
-                        <span className={`px-2 py-1 rounded text-xs ${statusColors[item.status]}`}>
-                          {statusLabels[item.status]}
-                        </span>
+                        {/* 状態バッジ（クリックでプルダウン表示） */}
+                        <div className="relative inline-block">
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setShowStatusDropdown(showStatusDropdown === item.id ? null : item.id);
+                              setShowLendingToInput(null);
+                            }}
+                            className={`px-2 py-1 rounded text-xs flex items-center gap-1 ${statusColors[item.status]}`}
+                            disabled={isUpdatingStatus}
+                          >
+                            {statusLabels[item.status]}
+                            <ChevronDown className="w-3 h-3" />
+                          </button>
+                          {showStatusDropdown === item.id && (
+                            <div className="absolute top-full left-1/2 -translate-x-1/2 mt-1 bg-white rounded-lg shadow-xl border border-gray-200 z-20 min-w-[140px]">
+                              {Object.entries(statusLabels).map(([key, label]) => (
+                                <button
+                                  key={key}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleQuickStatusChange(item, key as Equipment['status']);
+                                  }}
+                                  className={`w-full text-left px-3 py-2 text-sm hover:bg-gray-50 first:rounded-t-lg last:rounded-b-lg ${
+                                    item.status === key ? 'bg-blue-50 text-blue-600 font-medium' : 'text-gray-700'
+                                  }`}
+                                >
+                                  {label}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          {showLendingToInput === item.id && (
+                            <div className="absolute top-full left-1/2 -translate-x-1/2 mt-1 bg-white rounded-lg shadow-xl border border-gray-200 z-20 p-3 min-w-[220px]">
+                              <p className="text-xs text-gray-600 mb-2">貸し出し先団体</p>
+                              <input
+                                type="text"
+                                value={lendingToInput}
+                                onChange={(e) => setLendingToInput(e.target.value)}
+                                onClick={(e) => e.stopPropagation()}
+                                className="w-full px-2 py-1 border border-gray-300 rounded text-sm mb-2"
+                                placeholder="団体名を入力"
+                                autoFocus
+                              />
+                              <div className="flex gap-2">
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setShowLendingToInput(null);
+                                    setLendingToInput('');
+                                  }}
+                                  className="flex-1 px-2 py-1 text-xs border border-gray-300 rounded hover:bg-gray-50"
+                                >
+                                  キャンセル
+                                </button>
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (lendingToInput.trim()) {
+                                      handleQuickStatusChange(item, 'lending', lendingToInput.trim());
+                                    }
+                                  }}
+                                  className="flex-1 px-2 py-1 text-xs bg-blue-500 text-white rounded hover:bg-blue-600"
+                                  disabled={!lendingToInput.trim()}
+                                >
+                                  確定
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
                       </td>
                       <td className="px-4 py-4 text-right">
                         <div className="flex items-center justify-end gap-2">
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              fetchHistory(item);
+                            }}
+                            className="p-2 text-gray-500 hover:bg-gray-100 rounded-lg transition-colors"
+                            title="履歴"
+                          >
+                            <History className="w-4 h-4" />
+                          </button>
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
@@ -774,6 +1057,10 @@ export function EquipmentManagement({
             setSelectedEquipment(null);
           }}
           onEdit={handleEditFromDetail}
+          onHistory={() => {
+            setShowDetailModal(false);
+            fetchHistory(selectedEquipment);
+          }}
           formatDate={formatDate}
           formatPrice={formatPrice}
         />
@@ -792,6 +1079,76 @@ export function EquipmentManagement({
           setDeleteTarget(null);
         }}
       />
+
+      {/* 履歴モーダル */}
+      {showHistoryModal && historyEquipment && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black bg-opacity-50" onClick={() => {
+            setShowHistoryModal(false);
+            setHistoryEquipment(null);
+            setHistoryData([]);
+          }} />
+          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[90vh] overflow-hidden relative z-10">
+            <div className="sticky top-0 bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between">
+              <div>
+                <h3 className="text-lg font-bold text-gray-900">変更履歴</h3>
+                <p className="text-sm text-gray-500 truncate">{historyEquipment.name}</p>
+              </div>
+              <button
+                onClick={() => {
+                  setShowHistoryModal(false);
+                  setHistoryEquipment(null);
+                  setHistoryData([]);
+                }}
+                className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+              >
+                <X className="w-5 h-5 text-gray-600" />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto max-h-[calc(90vh-80px)]">
+              {loadingHistory ? (
+                <div className="flex items-center justify-center py-12">
+                  <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
+                </div>
+              ) : historyData.length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-12 text-gray-500">
+                  <History className="w-12 h-12 mb-3 text-gray-300" />
+                  <p>変更履歴がありません</p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {historyData.map((history) => (
+                    <div key={history.id} className="border border-gray-200 rounded-lg p-4">
+                      <div className="flex items-start gap-3 mb-3">
+                        <div className="w-8 h-8 bg-blue-100 rounded-full flex items-center justify-center flex-shrink-0">
+                          <Clock className="w-4 h-4 text-blue-600" />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-medium text-gray-900">{history.changed_by_name}</p>
+                          <p className="text-xs text-gray-500">
+                            {new Date(history.created_at).toLocaleString('ja-JP')}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="space-y-2 ml-11">
+                        {history.changes.map((change, idx) => (
+                          <div key={idx} className="text-sm">
+                            <span className="font-medium text-gray-700">{change.field_label}:</span>
+                            <span className="text-red-500 line-through ml-2">{change.old_value}</span>
+                            <span className="mx-2 text-gray-400">→</span>
+                            <span className="text-green-600">{change.new_value}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -801,11 +1158,12 @@ interface DetailModalProps {
   equipment: Equipment;
   onClose: () => void;
   onEdit: () => void;
+  onHistory: () => void;
   formatDate: (date: string | null) => string;
   formatPrice: (price: number | null) => string;
 }
 
-function DetailModal({ equipment, onClose, onEdit, formatDate, formatPrice }: DetailModalProps) {
+function DetailModal({ equipment, onClose, onEdit, onHistory, formatDate, formatPrice }: DetailModalProps) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-black bg-opacity-50" onClick={onClose} />
@@ -926,6 +1284,13 @@ function DetailModal({ equipment, onClose, onEdit, formatDate, formatPrice }: De
             className="flex-1 px-4 py-2 border-2 border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
           >
             閉じる
+          </button>
+          <button
+            onClick={onHistory}
+            className="px-4 py-2 border-2 border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors flex items-center justify-center gap-2"
+          >
+            <History className="w-4 h-4" />
+            履歴
           </button>
           <button
             onClick={onEdit}

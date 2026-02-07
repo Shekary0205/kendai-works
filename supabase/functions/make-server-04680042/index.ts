@@ -9988,6 +9988,34 @@ app.put("/make-server-04680042/equipment/:organizationId/:equipmentId", async (c
       return c.json({ error: 'この団体のメンバーではありません' }, 403);
     }
 
+    // ユーザー名を取得
+    const { data: userData } = await supabase
+      .from('profiles')
+      .select('display_name')
+      .eq('id', user.id)
+      .single();
+
+    const userName = userData?.display_name || 'Unknown';
+
+    // 現在の備品情報を取得（履歴用）
+    const { data: oldEquipment } = await supabase
+      .from('equipment')
+      .select('*')
+      .eq('id', equipmentId)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!oldEquipment) {
+      return c.json({ error: '備品が見つかりません' }, 404);
+    }
+
+    const statusLabels: Record<string, string> = {
+      available: '利用可能',
+      lending: '貸し出し中',
+      broken: '故障',
+      disposed: '廃棄済み',
+    };
+
     // 備品を更新
     const updateData: Record<string, unknown> = {
       updated_at: new Date().toISOString(),
@@ -10017,6 +10045,59 @@ app.put("/make-server-04680042/equipment/:organizationId/:equipmentId", async (c
       return c.json({ error: '備品の更新に失敗しました' }, 500);
     }
 
+    // 変更履歴を記録
+    const changes = [];
+    const fieldLabels: Record<string, string> = {
+      name: '備品名',
+      category: 'カテゴリ',
+      quantity: '数量',
+      unit: '単位',
+      location: '保管場所',
+      status: '状態',
+      lending_to: '貸し出し先',
+      purchase_date: '購入日',
+      purchase_price: '購入価格',
+      notes: '備考',
+    };
+
+    if (body.name !== undefined && oldEquipment.name !== body.name.trim()) {
+      changes.push({ field: 'name', field_label: fieldLabels.name, old_value: oldEquipment.name, new_value: body.name.trim() });
+    }
+    if (body.category !== undefined && oldEquipment.category !== (body.category?.trim() || null)) {
+      changes.push({ field: 'category', field_label: fieldLabels.category, old_value: oldEquipment.category || '-', new_value: body.category?.trim() || '-' });
+    }
+    if (body.quantity !== undefined && oldEquipment.quantity !== body.quantity) {
+      changes.push({ field: 'quantity', field_label: fieldLabels.quantity, old_value: `${oldEquipment.quantity}`, new_value: `${body.quantity}` });
+    }
+    if (body.unit !== undefined && oldEquipment.unit !== (body.unit?.trim() || '個')) {
+      changes.push({ field: 'unit', field_label: fieldLabels.unit, old_value: oldEquipment.unit, new_value: body.unit?.trim() || '個' });
+    }
+    if (body.location !== undefined && oldEquipment.location !== (body.location?.trim() || null)) {
+      changes.push({ field: 'location', field_label: fieldLabels.location, old_value: oldEquipment.location || '-', new_value: body.location?.trim() || '-' });
+    }
+    if (body.status !== undefined && oldEquipment.status !== body.status) {
+      changes.push({ field: 'status', field_label: fieldLabels.status, old_value: statusLabels[oldEquipment.status] || oldEquipment.status, new_value: statusLabels[body.status] || body.status });
+    }
+    if (body.lendingTo !== undefined && oldEquipment.lending_to !== (body.lendingTo?.trim() || null)) {
+      changes.push({ field: 'lending_to', field_label: fieldLabels.lending_to, old_value: oldEquipment.lending_to || '-', new_value: body.lendingTo?.trim() || '-' });
+    }
+    if (body.notes !== undefined && oldEquipment.notes !== (body.notes?.trim() || null)) {
+      changes.push({ field: 'notes', field_label: fieldLabels.notes, old_value: oldEquipment.notes ? '(変更前)' : '-', new_value: body.notes?.trim() ? '(変更後)' : '-' });
+    }
+
+    if (changes.length > 0) {
+      await supabase
+        .from('equipment_history')
+        .insert({
+          equipment_id: equipmentId,
+          organization_id: organizationId,
+          changed_by: user.id,
+          changed_by_name: userName,
+          change_type: 'update',
+          changes: changes,
+        });
+    }
+
     return c.json({
       success: true,
       equipment,
@@ -10026,6 +10107,195 @@ app.put("/make-server-04680042/equipment/:organizationId/:equipmentId", async (c
   } catch (error) {
     console.error('Update equipment error:', error);
     return c.json({ error: `備品更新中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// 備品の状態のみをクイック更新（一覧からの変更用）
+app.patch("/make-server-04680042/equipment/:organizationId/:equipmentId/status", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const equipmentId = c.req.param('equipmentId');
+    const body = await c.req.json();
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // メンバーシップ確認
+    const { data: membership } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!membership) {
+      return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    }
+
+    // ユーザー名を取得
+    const { data: userData } = await supabase
+      .from('profiles')
+      .select('display_name')
+      .eq('id', user.id)
+      .single();
+
+    const userName = userData?.display_name || 'Unknown';
+
+    // 現在の備品情報を取得（履歴用）
+    const { data: oldEquipment } = await supabase
+      .from('equipment')
+      .select('*')
+      .eq('id', equipmentId)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!oldEquipment) {
+      return c.json({ error: '備品が見つかりません' }, 404);
+    }
+
+    const statusLabels: Record<string, string> = {
+      available: '利用可能',
+      lending: '貸し出し中',
+      broken: '故障',
+      disposed: '廃棄済み',
+    };
+
+    // 状態を更新
+    const updateData: Record<string, unknown> = {
+      status: body.status,
+      updated_at: new Date().toISOString(),
+    };
+
+    // 貸し出し中の場合は貸し出し先も更新
+    if (body.status === 'lending' && body.lendingTo) {
+      updateData.lending_to = body.lendingTo.trim();
+    } else if (body.status !== 'lending') {
+      updateData.lending_to = null;
+    }
+
+    const { data: equipment, error: updateError } = await supabase
+      .from('equipment')
+      .update(updateData)
+      .eq('id', equipmentId)
+      .eq('organization_id', organizationId)
+      .select()
+      .single();
+
+    if (updateError) {
+      console.error('Update equipment status error:', updateError);
+      return c.json({ error: '状態の更新に失敗しました' }, 500);
+    }
+
+    // 履歴を記録
+    const changes = [];
+    if (oldEquipment.status !== body.status) {
+      changes.push({
+        field: 'status',
+        field_label: '状態',
+        old_value: statusLabels[oldEquipment.status] || oldEquipment.status,
+        new_value: statusLabels[body.status] || body.status,
+      });
+    }
+    if (body.status === 'lending' && body.lendingTo && oldEquipment.lending_to !== body.lendingTo) {
+      changes.push({
+        field: 'lending_to',
+        field_label: '貸し出し先',
+        old_value: oldEquipment.lending_to || '-',
+        new_value: body.lendingTo,
+      });
+    }
+
+    if (changes.length > 0) {
+      await supabase
+        .from('equipment_history')
+        .insert({
+          equipment_id: equipmentId,
+          organization_id: organizationId,
+          changed_by: user.id,
+          changed_by_name: userName,
+          change_type: 'update',
+          changes: changes,
+        });
+    }
+
+    return c.json({
+      success: true,
+      equipment,
+      message: '状態を更新しました',
+    });
+
+  } catch (error) {
+    console.error('Update equipment status error:', error);
+    return c.json({ error: `状態更新中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// 備品の変更履歴を取得
+app.get("/make-server-04680042/equipment/:organizationId/:equipmentId/history", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const equipmentId = c.req.param('equipmentId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // メンバーシップ確認
+    const { data: membership } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!membership) {
+      return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    }
+
+    // 履歴を取得
+    const { data: history, error: historyError } = await supabase
+      .from('equipment_history')
+      .select('*')
+      .eq('equipment_id', equipmentId)
+      .eq('organization_id', organizationId)
+      .order('created_at', { ascending: false });
+
+    if (historyError) {
+      console.error('Get equipment history error:', historyError);
+      return c.json({ error: '履歴の取得に失敗しました' }, 500);
+    }
+
+    return c.json({
+      success: true,
+      history: history || [],
+    });
+
+  } catch (error) {
+    console.error('Get equipment history error:', error);
+    return c.json({ error: `履歴取得中にエラーが発生しました: ${error.message}` }, 500);
   }
 });
 
