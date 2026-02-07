@@ -726,6 +726,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
         }, 3000);
       } else if (selectedTarget.type === 'group') {
         fetchGroupMessages(selectedTarget.data.id);
+        fetchGroupMembers(selectedTarget.data.id);
         pollingRef.current = setInterval(() => {
           fetchGroupMessages(selectedTarget.data.id);
         }, 3000);
@@ -742,7 +743,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
         clearInterval(pollingRef.current);
       }
     };
-  }, [selectedTarget, fetchMessages, fetchGroupMessages, fetchCrossOrgMessages]);
+  }, [selectedTarget, fetchMessages, fetchGroupMessages, fetchGroupMembers, fetchCrossOrgMessages]);
 
   // メッセージが更新されたらスクロール
   useEffect(() => {
