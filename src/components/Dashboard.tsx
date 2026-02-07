@@ -46,6 +46,8 @@ export function Dashboard({
   // タスクナビゲーション用のstate
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
+  const [navigatedFromCalendar, setNavigatedFromCalendar] = useState(false);
+  const [showTasksOnCalendar, setShowTasksOnCalendar] = useState(false);
   const [currentView, setCurrentViewState] = useState<'dashboard' | 'calendar' | 'todo' | 'settings' | 'members' | 'chat' | 'projects' | 'manual' | 'equipment' | 'survey'>(() => {
     // URLから初期ビューを取得
     const params = new URLSearchParams(window.location.search);
@@ -138,6 +140,8 @@ export function Dashboard({
   // タスクへのナビゲーションハンドラ
   const handleNavigateToTask = useCallback((taskType: 'todo' | 'project', taskId: string, projectId?: string) => {
     setSelectedTaskId(taskId);
+    setNavigatedFromCalendar(true);
+    setShowTasksOnCalendar(true);
     if (taskType === 'project' && projectId) {
       setSelectedProjectId(projectId);
       setCurrentView('projects');
@@ -147,11 +151,15 @@ export function Dashboard({
     }
   }, [setCurrentView]);
 
-  // タスク選択をクリア
+  // タスク選択をクリアし、カレンダーから遷移した場合はカレンダーに戻る
   const handleClearTaskSelection = useCallback(() => {
     setSelectedTaskId(null);
     setSelectedProjectId(null);
-  }, []);
+    if (navigatedFromCalendar) {
+      setNavigatedFromCalendar(false);
+      setCurrentView('calendar');
+    }
+  }, [navigatedFromCalendar, setCurrentView]);
 
   // メンバー情報（APIから取得）
   interface Member {
@@ -859,6 +867,8 @@ export function Dashboard({
               organizationMembers={members}
               currentUserId={userId}
               onNavigateToTask={handleNavigateToTask}
+              initialShowTasks={showTasksOnCalendar}
+              onShowTasksChange={setShowTasksOnCalendar}
             />
           </>
         )}

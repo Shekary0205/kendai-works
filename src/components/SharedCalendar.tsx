@@ -81,6 +81,8 @@ interface SharedCalendarProps {
   organizationMembers: Member[];
   currentUserId: string;
   onNavigateToTask?: (taskType: 'todo' | 'project', taskId: string, projectId?: string) => void;
+  initialShowTasks?: boolean;
+  onShowTasksChange?: (show: boolean) => void;
 }
 
 // 団体リスト（共有先選択用）
@@ -92,7 +94,7 @@ const ORGANIZATIONS = [
   { id: 'org-005', name: '部長会' },
 ];
 
-export function SharedCalendar({ organizationName, organizationId, organizationMembers, currentUserId, onNavigateToTask }: SharedCalendarProps) {
+export function SharedCalendar({ organizationName, organizationId, organizationMembers, currentUserId, onNavigateToTask, initialShowTasks = false, onShowTasksChange }: SharedCalendarProps) {
   const [currentDate, setCurrentDate] = useState(new Date());
   const [events, setEvents] = useState<Event[]>([]);
   const [sharedEvents, setSharedEvents] = useState<Event[]>([]);
@@ -107,10 +109,16 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
   const [selectedOtherOrgs, setSelectedOtherOrgs] = useState<Set<string>>(new Set());
   const [loadingOtherOrgs, setLoadingOtherOrgs] = useState(false);
   // タスク表示用
-  const [showTasks, setShowTasks] = useState(false);
+  const [showTasks, setShowTasksState] = useState(initialShowTasks);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loadingTasks, setLoadingTasks] = useState(false);
   const supabase = createClient();
+
+  // showTasksの変更をラップ
+  const setShowTasks = (show: boolean) => {
+    setShowTasksState(show);
+    onShowTasksChange?.(show);
+  };
 
   // ユーザーが所属する他の団体を取得
   const fetchUserOrganizations = async () => {
