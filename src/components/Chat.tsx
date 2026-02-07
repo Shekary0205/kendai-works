@@ -2209,13 +2209,13 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                     </button>
                   </div>
                 ) : (
-                <div className="flex items-end gap-2">
+                <div className="flex items-center gap-2">
                   {/* 添付メニュー */}
-                  <div className="relative">
+                  <div className="relative flex-shrink-0">
                     <button
                       onClick={() => setShowAttachMenu(!showAttachMenu)}
                       disabled={uploading}
-                      className={`p-2 rounded-lg transition-colors ${
+                      className={`w-10 h-10 flex items-center justify-center rounded-lg transition-colors ${
                         showAttachMenu ? 'bg-blue-100 text-blue-600' : 'hover:bg-gray-100 text-gray-600'
                       } disabled:opacity-50`}
                     >
@@ -2316,17 +2316,30 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                         if (e.key === 'Escape' && showMentionSuggestions) {
                           setShowMentionSuggestions(false);
                         }
-                        // Shift+Enterで改行、Enterのみで送信
-                        if (e.key === 'Enter' && !e.shiftKey && !showMentionSuggestions) {
+                        // Shift+Enterで改行、Enterのみで送信（モバイルではEnterで改行）
+                        const isMobileDevice = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+                        if (e.key === 'Enter' && !e.shiftKey && !showMentionSuggestions && !isMobileDevice) {
                           e.preventDefault();
                           handleSendMessage();
+                        }
+                      }}
+                      onFocus={() => {
+                        // iOS Safariでキーボード表示時のスクロール調整
+                        const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
+                        if (isIOS) {
+                          setTimeout(() => {
+                            // ページ全体のスクロールをリセット
+                            window.scrollTo(0, 0);
+                            document.body.scrollTop = 0;
+                            document.documentElement.scrollTop = 0;
+                          }, 100);
                         }
                       }}
                       placeholder="メッセージを入力..."
                       disabled={sending || uploading}
                       rows={1}
-                      className="w-full px-3 sm:px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-base disabled:opacity-50 resize-none overflow-hidden"
-                      style={{ minHeight: '42px', maxHeight: '120px' }}
+                      className="w-full px-3 sm:px-4 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-base disabled:opacity-50 resize-none overflow-hidden"
+                      style={{ minHeight: '40px', maxHeight: '120px' }}
                       onInput={(e) => {
                         const target = e.target as HTMLTextAreaElement;
                         target.style.height = 'auto';
@@ -2337,7 +2350,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                   <button
                     onClick={handleSendMessage}
                     disabled={!messageInput.trim() || sending || uploading}
-                    className="p-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all flex-shrink-0 disabled:opacity-50"
+                    className="w-10 h-10 flex items-center justify-center bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all flex-shrink-0 disabled:opacity-50"
                   >
                     {sending ? (
                       <Loader2 className="w-5 h-5 animate-spin" />
