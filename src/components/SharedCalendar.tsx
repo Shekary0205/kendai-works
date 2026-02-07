@@ -730,14 +730,14 @@ function EventDetailModal({ event, organizationId, organizationMembers, currentU
   const canEdit = !event.isShared && !event.fromOrganizationId && (!event.createdBy || event.createdBy === currentUserId);
 
   // デバッグ用
-  console.log('canEdit debug:', {
+  console.log('canEdit debug:', JSON.stringify({
     canEdit,
     isShared: event.isShared,
     fromOrganizationId: event.fromOrganizationId,
     createdBy: event.createdBy,
     currentUserId,
     createdByMatch: event.createdBy === currentUserId
-  });
+  }));
 
   // 日付フォーマット
   const formatEventDate = (date: Date) => {
