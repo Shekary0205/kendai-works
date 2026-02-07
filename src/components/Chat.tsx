@@ -166,7 +166,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   const [showMentionSuggestions, setShowMentionSuggestions] = useState(false);
   const [mentionSearchText, setMentionSearchText] = useState('');
   const [mentionCursorPosition, setMentionCursorPosition] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const [selectedReactionEmoji, setSelectedReactionEmoji] = useState<string | null>(null);
   const [selectedReactionUsers, setSelectedReactionUsers] = useState<Array<{ userId: string; userName: string; profileImageUrl?: string }>>([]);
   const [showUserProfile, setShowUserProfile] = useState(false);
@@ -794,7 +794,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   };
 
   // メンション入力処理
-  const handleMessageInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleMessageInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const value = e.target.value;
     const cursorPos = e.target.selectionStart || 0;
     setMessageInput(value);
@@ -859,46 +859,59 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
 
   // メンションをハイライト表示するヘルパー関数
   const renderMessageWithMentions = (content: string, isOwnMessage: boolean) => {
-    const mentionRegex = /@([^\s@]+)/g;
-    const parts: (string | JSX.Element)[] = [];
-    let lastIndex = 0;
-    let match;
+    // まず改行で分割
+    const lines = content.split('\n');
 
-    while ((match = mentionRegex.exec(content)) !== null) {
-      // メンション前のテキスト
-      if (match.index > lastIndex) {
-        parts.push(content.substring(lastIndex, match.index));
+    const processLine = (line: string, lineIndex: number) => {
+      const mentionRegex = /@([^\s@]+)/g;
+      const parts: (string | JSX.Element)[] = [];
+      let lastIndex = 0;
+      let match;
+
+      while ((match = mentionRegex.exec(line)) !== null) {
+        // メンション前のテキスト
+        if (match.index > lastIndex) {
+          parts.push(line.substring(lastIndex, match.index));
+        }
+        // メンション部分
+        const mentionText = match[0];
+        const mentionName = match[1];
+        const isMentionedMember = groupMembers.some(m => m.name === mentionName);
+
+        if (isMentionedMember) {
+          parts.push(
+            <span
+              key={`${lineIndex}-${match.index}`}
+              className={`font-semibold ${
+                isOwnMessage
+                  ? 'text-yellow-200'
+                  : 'text-blue-600'
+              }`}
+            >
+              {mentionText}
+            </span>
+          );
+        } else {
+          parts.push(mentionText);
+        }
+        lastIndex = match.index + mentionText.length;
       }
-      // メンション部分
-      const mentionText = match[0];
-      const mentionName = match[1];
-      const isMentionedMember = groupMembers.some(m => m.name === mentionName);
 
-      if (isMentionedMember) {
-        parts.push(
-          <span
-            key={match.index}
-            className={`font-semibold ${
-              isOwnMessage
-                ? 'text-yellow-200'
-                : 'text-blue-600'
-            }`}
-          >
-            {mentionText}
-          </span>
-        );
-      } else {
-        parts.push(mentionText);
+      // 残りのテキスト
+      if (lastIndex < line.length) {
+        parts.push(line.substring(lastIndex));
       }
-      lastIndex = match.index + mentionText.length;
-    }
 
-    // 残りのテキスト
-    if (lastIndex < content.length) {
-      parts.push(content.substring(lastIndex));
-    }
+      return parts.length > 0 ? parts : [line];
+    };
 
-    return parts.length > 0 ? parts : content;
+    // 各行を処理し、改行で結合
+    return lines.map((line, index) => (
+      <span key={index}>
+        {processLine(line, index)}
+        {index < lines.length - 1 && <br />}
+      </span>
+    ));
   };
 
   // メッセージ送信
@@ -2172,24 +2185,30 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                         )}
                       </div>
                     )}
-                    <input
+                    <textarea
                       ref={inputRef}
-                      type="text"
                       value={messageInput}
                       onChange={handleMessageInputChange}
-                      onKeyPress={(e) => {
-                        if (e.key === 'Enter' && !showMentionSuggestions) {
-                          handleSendMessage();
-                        }
-                      }}
                       onKeyDown={(e) => {
                         if (e.key === 'Escape' && showMentionSuggestions) {
                           setShowMentionSuggestions(false);
                         }
+                        // Shift+Enterで改行、Enterのみで送信
+                        if (e.key === 'Enter' && !e.shiftKey && !showMentionSuggestions) {
+                          e.preventDefault();
+                          handleSendMessage();
+                        }
                       }}
                       placeholder="メッセージを入力..."
                       disabled={sending || uploading}
-                      className="w-full px-3 sm:px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-base disabled:opacity-50"
+                      rows={1}
+                      className="w-full px-3 sm:px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-base disabled:opacity-50 resize-none overflow-hidden"
+                      style={{ minHeight: '42px', maxHeight: '120px' }}
+                      onInput={(e) => {
+                        const target = e.target as HTMLTextAreaElement;
+                        target.style.height = 'auto';
+                        target.style.height = Math.min(target.scrollHeight, 120) + 'px';
+                      }}
                     />
                   </div>
                   <button
