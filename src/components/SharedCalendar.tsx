@@ -55,6 +55,7 @@ interface Task {
   type: 'todo' | 'project';
   completed: boolean;
   projectName?: string;
+  projectId?: string;
 }
 
 interface Comment {
@@ -77,6 +78,7 @@ interface SharedCalendarProps {
   organizationId: string;
   organizationMembers: Member[];
   currentUserId: string;
+  onNavigateToTask?: (taskType: 'todo' | 'project', taskId: string, projectId?: string) => void;
 }
 
 // 団体リスト（共有先選択用）
@@ -88,7 +90,7 @@ const ORGANIZATIONS = [
   { id: 'org-005', name: '部長会' },
 ];
 
-export function SharedCalendar({ organizationName, organizationId, organizationMembers, currentUserId }: SharedCalendarProps) {
+export function SharedCalendar({ organizationName, organizationId, organizationMembers, currentUserId, onNavigateToTask }: SharedCalendarProps) {
   const [currentDate, setCurrentDate] = useState(new Date());
   const [events, setEvents] = useState<Event[]>([]);
   const [sharedEvents, setSharedEvents] = useState<Event[]>([]);
@@ -196,6 +198,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
               type: 'project' as const,
               completed: t.completed,
               projectName: project.name,
+              projectId: project.id,
             }));
           allTasks.push(...projectTasks);
         }
@@ -762,7 +765,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                     {dayEvents.length < maxVisibleItems && dayTasks.slice(0, maxVisibleItems - dayEvents.length).map((task) => (
                       <div
                         key={`task-${task.id}`}
-                        className="text-white px-1 py-0.5 rounded leading-tight flex items-center gap-0.5"
+                        className="text-white px-1 py-0.5 rounded leading-tight flex items-center gap-0.5 cursor-pointer hover:opacity-80 transition-opacity"
                         style={{
                           fontSize: '8px',
                           backgroundColor: task.completed ? '#9ca3af' : '#10b981',
@@ -770,7 +773,12 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                           opacity: task.completed ? 0.7 : 1
                         }}
                         title={task.projectName ? `${task.title} (${task.projectName})` : task.title}
-                        onClick={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (onNavigateToTask) {
+                            onNavigateToTask(task.type, task.id, task.projectId);
+                          }
+                        }}
                       >
                         {task.completed ? (
                           <CheckSquare className="flex-shrink-0" style={{ width: '8px', height: '8px' }} />

@@ -80,6 +80,8 @@ interface TodoListProps {
   organizationMembers: Member[];
   currentUserId: string;
   currentUserRole: 'admin' | 'member';
+  initialSelectedTodoId?: string;
+  onClearSelection?: () => void;
 }
 
 export function TodoList({
@@ -87,7 +89,9 @@ export function TodoList({
   organizationId,
   organizationMembers,
   currentUserId,
-  currentUserRole
+  currentUserRole,
+  initialSelectedTodoId,
+  onClearSelection
 }: TodoListProps) {
   const [todos, setTodos] = useState<Todo[]>([]);
   const [assignedTodos, setAssignedTodos] = useState<Todo[]>([]);
@@ -211,6 +215,18 @@ export function TodoList({
     fetchCategories();
     fetchTodos();
   }, [organizationId]);
+
+  // 初期選択タスクがある場合は自動的に詳細画面を開く
+  useEffect(() => {
+    if (initialSelectedTodoId && !loading) {
+      const allTodos = [...todos, ...assignedTodos];
+      const todoToSelect = allTodos.find(t => t.id === initialSelectedTodoId);
+      if (todoToSelect) {
+        setSelectedTodo(todoToSelect);
+        setShowDetailModal(true);
+      }
+    }
+  }, [initialSelectedTodoId, loading, todos, assignedTodos]);
 
   // Todo作成
   const createTodo = async (todoData: {
@@ -819,6 +835,7 @@ export function TodoList({
             setShowDetailModal(false);
             setSelectedTodo(null);
             fetchTodos();
+            onClearSelection?.();
           }}
         />
       )}

@@ -43,6 +43,9 @@ export function Dashboard({
   onOrganizationJoined
 }: DashboardProps) {
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  // タスクナビゲーション用のstate
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [currentView, setCurrentViewState] = useState<'dashboard' | 'calendar' | 'todo' | 'settings' | 'members' | 'chat' | 'projects' | 'manual' | 'equipment' | 'survey'>(() => {
     // URLから初期ビューを取得
     const params = new URLSearchParams(window.location.search);
@@ -130,6 +133,24 @@ export function Dashboard({
     return () => {
       window.removeEventListener('popstate', handlePopState);
     };
+  }, []);
+
+  // タスクへのナビゲーションハンドラ
+  const handleNavigateToTask = useCallback((taskType: 'todo' | 'project', taskId: string, projectId?: string) => {
+    setSelectedTaskId(taskId);
+    if (taskType === 'project' && projectId) {
+      setSelectedProjectId(projectId);
+      setCurrentView('projects');
+    } else {
+      setSelectedProjectId(null);
+      setCurrentView('todo');
+    }
+  }, [setCurrentView]);
+
+  // タスク選択をクリア
+  const handleClearTaskSelection = useCallback(() => {
+    setSelectedTaskId(null);
+    setSelectedProjectId(null);
   }, []);
 
   // メンバー情報（APIから取得）
@@ -837,6 +858,7 @@ export function Dashboard({
               organizationId={organizationId}
               organizationMembers={members}
               currentUserId={userId}
+              onNavigateToTask={handleNavigateToTask}
             />
           </>
         )}
@@ -856,6 +878,8 @@ export function Dashboard({
               organizationMembers={members.map(m => ({ id: m.id, name: m.name }))}
               currentUserId={userId}
               currentUserRole={currentUserRole}
+              initialSelectedTodoId={selectedTaskId || undefined}
+              onClearSelection={handleClearTaskSelection}
             />
           </>
         )}
@@ -909,6 +933,9 @@ export function Dashboard({
               organizationMembers={members.map(m => ({ id: m.id, name: m.name }))}
               currentUserId={userId}
               currentUserRole={currentUserRole}
+              initialSelectedTaskId={selectedTaskId || undefined}
+              initialSelectedProjectId={selectedProjectId || undefined}
+              onClearSelection={handleClearTaskSelection}
             />
           </>
         )}

@@ -69,6 +69,9 @@ interface ProjectManagementProps {
   organizationMembers: Member[];
   currentUserId: string;
   currentUserRole: 'admin' | 'member';
+  initialSelectedTaskId?: string;
+  initialSelectedProjectId?: string;
+  onClearSelection?: () => void;
 }
 
 export function ProjectManagement({
@@ -76,7 +79,10 @@ export function ProjectManagement({
   organizationId,
   organizationMembers,
   currentUserId,
-  currentUserRole
+  currentUserRole,
+  initialSelectedTaskId,
+  initialSelectedProjectId,
+  onClearSelection
 }: ProjectManagementProps) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
@@ -133,6 +139,23 @@ export function ProjectManagement({
   useEffect(() => {
     fetchProjects();
   }, [organizationId]);
+
+  // 初期選択タスクがある場合は自動的に詳細画面を開く
+  useEffect(() => {
+    if (initialSelectedTaskId && initialSelectedProjectId && !loading) {
+      const project = projects.find(p => p.id === initialSelectedProjectId);
+      if (project) {
+        const task = project.tasks.find(t => t.id === initialSelectedTaskId);
+        if (task) {
+          setSelectedProject(project);
+          setSelectedTask(task);
+          setShowTaskDetailModal(true);
+          // プロジェクトを展開
+          setExpandedProjects(prev => new Set([...prev, project.id]));
+        }
+      }
+    }
+  }, [initialSelectedTaskId, initialSelectedProjectId, loading, projects]);
 
   // プロジェクト作成
   const createProject = async (projectData: {
@@ -1002,6 +1025,7 @@ export function ProjectManagement({
             setSelectedTask(null);
             setSelectedProject(null);
             fetchProjects();
+            onClearSelection?.();
           }}
         />
       )}
