@@ -162,6 +162,8 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
 
       const todoResult = await todoResponse.json();
       console.log('Todo API response:', todoResult);
+      // デバッグ: 各タスクのdue_dateを表示
+      console.log('Todo due_dates:', (todoResult.todos || []).map((t: { title: string; due_date?: string }) => ({ title: t.title, due_date: t.due_date })));
       if (todoResponse.ok && todoResult.success) {
         const todoTasks = (todoResult.todos || [])
           .filter((t: { due_date?: string }) => t.due_date)
@@ -734,7 +736,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                   }`}>
                     {date.getDate()}
                   </div>
-                  <div className="space-y-0.5">
+                  <div className="space-y-1">
                     {/* イベント表示 */}
                     {dayEvents.slice(0, maxVisibleItems).map((event) => {
                       const isParticipant = event.participants.some(p => p.id === currentUserId);
