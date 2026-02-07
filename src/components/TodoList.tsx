@@ -837,6 +837,7 @@ export function TodoList({
             fetchTodos();
             onClearSelection?.();
           }}
+          onDelete={deleteTodo}
         />
       )}
 
@@ -1190,6 +1191,7 @@ interface TodoDetailViewProps {
   currentUserId: string;
   currentUserRole: 'admin' | 'member';
   onClose: () => void;
+  onDelete: (todoId: string) => Promise<boolean>;
 }
 
 function TodoDetailView({
@@ -1200,7 +1202,8 @@ function TodoDetailView({
   categories,
   currentUserId,
   currentUserRole,
-  onClose
+  onClose,
+  onDelete
 }: TodoDetailViewProps) {
   const [currentTodo, setCurrentTodo] = useState<Todo>(todo);
   const [comments, setComments] = useState<TodoComment[]>([]);
@@ -1232,6 +1235,10 @@ function TodoDetailView({
   const [savingSubtask, setSavingSubtask] = useState(false);
   const [showDeleteSubtaskConfirm, setShowDeleteSubtaskConfirm] = useState(false);
   const [deleteSubtaskTarget, setDeleteSubtaskTarget] = useState<Subtask | null>(null);
+
+  // タスク削除関連state
+  const [showDeleteTodoConfirm, setShowDeleteTodoConfirm] = useState(false);
+  const [deletingTodo, setDeletingTodo] = useState(false);
 
   // 編集履歴関連state
   const [showHistoryModal, setShowHistoryModal] = useState(false);
@@ -1740,6 +1747,13 @@ function TodoDetailView({
                   title="タスクを編集"
                 >
                   <Edit2 className="w-5 h-5 text-gray-600" />
+                </button>
+                <button
+                  onClick={() => setShowDeleteTodoConfirm(true)}
+                  className="p-2 hover:bg-red-50 rounded-lg transition-colors"
+                  title="タスクを削除"
+                >
+                  <Trash2 className="w-5 h-5 text-red-500" />
                 </button>
               </>
             )}
@@ -2326,6 +2340,25 @@ function TodoDetailView({
           </div>
         </div>
       )}
+
+      {/* タスク削除確認ダイアログ */}
+      <ConfirmDialog
+        isOpen={showDeleteTodoConfirm}
+        title="タスクの削除"
+        message={`「${currentTodo.title}」を削除してもよろしいですか？この操作は取り消せません。`}
+        confirmText="削除"
+        cancelText="キャンセル"
+        onConfirm={async () => {
+          setDeletingTodo(true);
+          const success = await onDelete(currentTodo.id);
+          setDeletingTodo(false);
+          if (success) {
+            setShowDeleteTodoConfirm(false);
+            onClose();
+          }
+        }}
+        onCancel={() => setShowDeleteTodoConfirm(false)}
+      />
     </div>
   );
 }

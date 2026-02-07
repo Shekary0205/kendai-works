@@ -1027,6 +1027,7 @@ export function ProjectManagement({
             fetchProjects();
             onClearSelection?.();
           }}
+          onDelete={(taskId) => deleteTask(selectedProject.id, taskId)}
         />
       )}
 
@@ -1579,6 +1580,7 @@ interface TaskDetailViewProps {
   currentUserId: string;
   currentUserRole: 'admin' | 'member';
   onClose: () => void;
+  onDelete: (taskId: string) => Promise<boolean>;
 }
 
 function TaskDetailView({
@@ -1588,7 +1590,8 @@ function TaskDetailView({
   organizationMembers,
   currentUserId,
   currentUserRole,
-  onClose
+  onClose,
+  onDelete
 }: TaskDetailViewProps) {
   const [currentTask, setCurrentTask] = useState<ProjectTask>(task);
   const [comments, setComments] = useState<TaskComment[]>([]);
@@ -1609,6 +1612,9 @@ function TaskDetailView({
   const [showHistoryModal, setShowHistoryModal] = useState(false);
   const [history, setHistory] = useState<TaskHistory[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
+  // タスク削除関連state
+  const [showDeleteTaskConfirm, setShowDeleteTaskConfirm] = useState(false);
+  const [deletingTask, setDeletingTask] = useState(false);
   const commentsEndRef = useRef<HTMLDivElement>(null);
   const supabase = createClient();
 
@@ -1949,6 +1955,13 @@ function TaskDetailView({
                 title="タスクを編集"
               >
                 <Edit2 className="w-5 h-5 text-gray-600" />
+              </button>
+              <button
+                onClick={() => setShowDeleteTaskConfirm(true)}
+                className="flex-shrink-0 p-2 hover:bg-red-50 rounded-lg transition-colors"
+                title="タスクを削除"
+              >
+                <Trash2 className="w-5 h-5 text-red-500" />
               </button>
             </>
           )}
@@ -2359,6 +2372,25 @@ function TaskDetailView({
           </div>
         </div>
       )}
+
+      {/* タスク削除確認ダイアログ */}
+      <ConfirmDialog
+        isOpen={showDeleteTaskConfirm}
+        title="タスクの削除"
+        message={`「${currentTask.title}」を削除してもよろしいですか？この操作は取り消せません。`}
+        confirmText="削除"
+        cancelText="キャンセル"
+        onConfirm={async () => {
+          setDeletingTask(true);
+          const success = await onDelete(currentTask.id);
+          setDeletingTask(false);
+          if (success) {
+            setShowDeleteTaskConfirm(false);
+            onClose();
+          }
+        }}
+        onCancel={() => setShowDeleteTaskConfirm(false)}
+      />
     </div>
   );
 }
