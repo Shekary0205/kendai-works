@@ -726,7 +726,7 @@ export function EquipmentManagement({
         ) : (
           <>
             {/* スマホ版: カード形式 */}
-            <div className="block sm:hidden divide-y divide-gray-200">
+            <div className="md:hidden divide-y divide-gray-200">
               {filteredEquipment.map((item) => (
                 <div
                   key={item.id}
@@ -744,14 +744,14 @@ export function EquipmentManagement({
                             setShowStatusDropdown(showStatusDropdown === item.id ? null : item.id);
                             setShowLendingToInput(null);
                           }}
-                          className={`px-3 py-1 rounded text-sm flex items-center gap-1.5 ${statusColors[item.status]}`}
+                          className={`px-2 py-0.5 rounded text-xs flex items-center gap-1 ${statusColors[item.status]}`}
                           disabled={isUpdatingStatus}
                         >
                           {statusLabels[item.status]}
-                          <ChevronDown className="w-4 h-4" />
+                          <ChevronDown className="w-3 h-3" />
                         </button>
                         {showStatusDropdown === item.id && (
-                          <div className="absolute top-full left-0 mt-1 bg-white rounded-lg shadow-xl border border-gray-200 z-20 min-w-[160px]">
+                          <div className="absolute top-full left-0 mt-1 bg-white rounded-lg shadow-xl border border-gray-200 z-20 min-w-[180px]">
                             {Object.entries(statusLabels).map(([key, label]) => (
                               <button
                                 key={key}
@@ -759,7 +759,7 @@ export function EquipmentManagement({
                                   e.stopPropagation();
                                   handleQuickStatusChange(item, key as Equipment['status']);
                                 }}
-                                className={`w-full text-left px-4 py-3 text-base hover:bg-gray-50 first:rounded-t-lg last:rounded-b-lg ${
+                                className={`w-full text-left px-4 py-2 text-sm hover:bg-gray-50 first:rounded-t-lg last:rounded-b-lg ${
                                   item.status === key ? 'bg-blue-50 text-blue-600 font-medium' : 'text-gray-700'
                                 }`}
                               >
@@ -863,7 +863,7 @@ export function EquipmentManagement({
             </div>
 
             {/* PC版: テーブル形式 */}
-            <div className="hidden sm:block overflow-x-auto">
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full">
                 <thead className="bg-gray-50 border-b border-gray-200">
                   <tr>
@@ -911,14 +911,14 @@ export function EquipmentManagement({
                               setShowStatusDropdown(showStatusDropdown === item.id ? null : item.id);
                               setShowLendingToInput(null);
                             }}
-                            className={`px-3 py-1.5 rounded text-sm flex items-center gap-1.5 ${statusColors[item.status]}`}
+                            className={`px-2 py-1 rounded text-xs flex items-center gap-1 ${statusColors[item.status]}`}
                             disabled={isUpdatingStatus}
                           >
                             {statusLabels[item.status]}
-                            <ChevronDown className="w-4 h-4" />
+                            <ChevronDown className="w-3 h-3" />
                           </button>
                           {showStatusDropdown === item.id && (
-                            <div className="absolute top-full left-1/2 -translate-x-1/2 mt-1 bg-white rounded-lg shadow-xl border border-gray-200 z-20 min-w-[160px]">
+                            <div className="absolute top-full left-1/2 -translate-x-1/2 mt-1 bg-white rounded-lg shadow-xl border border-gray-200 z-20 min-w-[180px]">
                               {Object.entries(statusLabels).map(([key, label]) => (
                                 <button
                                   key={key}
@@ -926,7 +926,7 @@ export function EquipmentManagement({
                                     e.stopPropagation();
                                     handleQuickStatusChange(item, key as Equipment['status']);
                                   }}
-                                  className={`w-full text-left px-4 py-2.5 text-sm hover:bg-gray-50 first:rounded-t-lg last:rounded-b-lg ${
+                                  className={`w-full text-left px-4 py-2 text-sm hover:bg-gray-50 first:rounded-t-lg last:rounded-b-lg ${
                                     item.status === key ? 'bg-blue-50 text-blue-600 font-medium' : 'text-gray-700'
                                   }`}
                                 >
