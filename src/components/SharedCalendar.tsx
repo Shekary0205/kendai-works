@@ -159,6 +159,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       );
 
       const todoResult = await todoResponse.json();
+      console.log('Todo API response:', todoResult);
       if (todoResponse.ok && todoResult.success) {
         const todoTasks = (todoResult.todos || [])
           .filter((t: { due_date?: string }) => t.due_date)
@@ -625,11 +626,12 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       <div className="mb-4">
         <button
           onClick={() => setShowTasks(!showTasks)}
-          className={`flex items-center gap-2 px-4 py-2 text-sm rounded-lg border transition-all ${
-            showTasks
-              ? 'bg-emerald-500 text-white border-emerald-500'
-              : 'bg-white text-gray-700 border-gray-300 hover:border-emerald-400'
-          }`}
+          className="flex items-center gap-2 px-4 py-2 text-sm rounded-lg border transition-all"
+          style={{
+            backgroundColor: showTasks ? '#10b981' : 'white',
+            color: showTasks ? 'white' : '#374151',
+            borderColor: showTasks ? '#10b981' : '#d1d5db'
+          }}
         >
           <CheckSquare className="w-4 h-4" />
           タスク締切を表示
@@ -760,12 +762,13 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                     {dayEvents.length < maxVisibleItems && dayTasks.slice(0, maxVisibleItems - dayEvents.length).map((task) => (
                       <div
                         key={`task-${task.id}`}
-                        className={`text-white px-1 py-0.5 rounded leading-tight flex items-center gap-0.5 ${
-                          task.completed
-                            ? 'bg-gray-400 line-through opacity-70'
-                            : 'bg-emerald-500'
-                        }`}
-                        style={{ fontSize: '8px' }}
+                        className="text-white px-1 py-0.5 rounded leading-tight flex items-center gap-0.5"
+                        style={{
+                          fontSize: '8px',
+                          backgroundColor: task.completed ? '#9ca3af' : '#10b981',
+                          textDecoration: task.completed ? 'line-through' : 'none',
+                          opacity: task.completed ? 0.7 : 1
+                        }}
                         title={task.projectName ? `${task.title} (${task.projectName})` : task.title}
                         onClick={(e) => e.stopPropagation()}
                       >
