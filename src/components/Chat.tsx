@@ -2739,9 +2739,12 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                       <button
                         onClick={() => {
                           if (member.id !== currentUserId) {
+                            // メンションを挿入してモーダルを閉じる
+                            setMessageInput(prev => prev + (prev && !prev.endsWith(' ') ? ' ' : '') + `@${member.name} `);
                             setShowGroupMembersModal(false);
-                            setSelectedUserForProfile({ id: member.id, name: member.name });
-                            setShowUserProfile(true);
+                            setTimeout(() => {
+                              inputRef.current?.focus();
+                            }, 0);
                           }
                         }}
                         disabled={member.id === currentUserId}
@@ -2749,9 +2752,17 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                           member.id !== currentUserId ? 'hover:opacity-80 cursor-pointer' : 'cursor-default'
                         }`}
                       >
-                        <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center flex-shrink-0">
-                          <User className="w-5 h-5 text-white" />
-                        </div>
+                        {member.profileImageUrl ? (
+                          <img
+                            src={member.profileImageUrl}
+                            alt={member.name}
+                            className="w-10 h-10 rounded-full object-cover flex-shrink-0"
+                          />
+                        ) : (
+                          <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center flex-shrink-0">
+                            <User className="w-5 h-5 text-white" />
+                          </div>
+                        )}
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-2">
                             <p className="text-gray-900 font-medium truncate">{member.name}</p>
@@ -2767,21 +2778,18 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                           )}
                         </div>
                       </button>
-                      {/* メンションボタン（自分以外） */}
+                      {/* プロフィール表示ボタン（自分以外） */}
                       {member.id !== currentUserId && (
                         <button
                           onClick={() => {
-                            // メンションを挿入してモーダルを閉じる
-                            setMessageInput(prev => prev + (prev && !prev.endsWith(' ') ? ' ' : '') + `@${member.name} `);
                             setShowGroupMembersModal(false);
-                            setTimeout(() => {
-                              inputRef.current?.focus();
-                            }, 0);
+                            setSelectedUserForProfile({ id: member.id, name: member.name });
+                            setShowUserProfile(true);
                           }}
-                          className="p-2 hover:bg-blue-50 rounded-lg transition-colors text-blue-500 flex-shrink-0"
-                          title="メンションする"
+                          className="p-2 hover:bg-gray-100 rounded-lg transition-colors text-gray-500 flex-shrink-0"
+                          title="プロフィールを表示"
                         >
-                          <span className="text-sm font-bold">@</span>
+                          <User className="w-4 h-4" />
                         </button>
                       )}
                       {/* 削除ボタン（作成者と自分以外） */}

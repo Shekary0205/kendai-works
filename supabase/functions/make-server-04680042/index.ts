@@ -8273,6 +8273,7 @@ app.get("/make-server-04680042/chats/:organizationId/groups/:groupId/members", a
       return {
         id: member.user_id,
         name: userData?.user_metadata?.name || userData?.email || '',
+        profileImageUrl: userData?.user_metadata?.profile_image_url,
         joinedAt: member.joined_at,
       };
     }) || [];
