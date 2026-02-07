@@ -907,7 +907,12 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                         }`}
                         style={{
                           fontSize: '8px',
-                          backgroundColor: task.completed ? '#9ca3af' : '#10b981',
+                          backgroundColor: task.completed
+                            ? '#9ca3af'
+                            : task.fromOrganizationId
+                              ? '#6ee7b7' // 他団体タスクは薄い緑
+                              : '#10b981', // 自分の団体タスクは濃い緑
+                          color: task.fromOrganizationId && !task.completed ? '#065f46' : 'white', // 他団体タスクは濃い緑の文字
                           textDecoration: task.completed ? 'line-through' : 'none',
                           opacity: task.completed ? 0.7 : 1
                         }}
