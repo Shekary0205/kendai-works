@@ -753,13 +753,31 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     };
   }, [selectedTarget, fetchMessages, fetchGroupMessages, fetchGroupMembers, fetchCrossOrgMessages]);
 
-  // 新しいメッセージが追加された時のみスクロール
+  // 新しいメッセージが追加された時にスクロール
   useEffect(() => {
-    if (messages.length > prevMessageCountRef.current) {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (messages.length > 0 && messages.length > prevMessageCountRef.current) {
+      // 少し遅延を入れてDOMの更新を待つ
+      const timeoutId = setTimeout(() => {
+        if (messagesEndRef.current) {
+          messagesEndRef.current.scrollIntoView({ behavior: 'smooth' });
+        }
+      }, 50);
+      return () => clearTimeout(timeoutId);
     }
     prevMessageCountRef.current = messages.length;
   }, [messages]);
+
+  // メッセージ読み込み完了時に最下部にスクロール
+  useEffect(() => {
+    if (!messagesLoading && messages.length > 0) {
+      const timeoutId = setTimeout(() => {
+        if (messagesEndRef.current) {
+          messagesEndRef.current.scrollIntoView({ behavior: 'auto' });
+        }
+      }, 100);
+      return () => clearTimeout(timeoutId);
+    }
+  }, [messagesLoading, selectedTarget?.data?.id]);
 
   const getBusynessLabel = (level: number) => {
     const labels = ['とても余裕', '余裕', '普通', '忙しい', 'とても忙しい'];
