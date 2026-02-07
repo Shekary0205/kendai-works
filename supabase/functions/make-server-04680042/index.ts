@@ -6812,7 +6812,7 @@ app.get("/make-server-04680042/chats/:organizationId/:partnerId/messages", async
       .in('message_id', messageIds);
 
     // メッセージIDごとにリアクションをグループ化
-    const reactionsMap = new Map<string, Array<{ emoji: string; userId: string; userName: string }>>();
+    const reactionsMap = new Map<string, Array<{ emoji: string; userId: string; userName: string; profileImageUrl?: string }>>();
     if (reactions) {
       for (const r of reactions) {
         const reactionUser = userMap.get(r.user_id);
@@ -6820,6 +6820,7 @@ app.get("/make-server-04680042/chats/:organizationId/:partnerId/messages", async
           emoji: r.emoji,
           userId: r.user_id,
           userName: reactionUser?.user_metadata?.name || reactionUser?.email || '不明',
+          profileImageUrl: reactionUser?.user_metadata?.profile_image_url,
         };
         if (!reactionsMap.has(r.message_id)) {
           reactionsMap.set(r.message_id, []);
@@ -7241,15 +7242,22 @@ app.post("/make-server-04680042/chats/:organizationId/:partnerId/messages/:messa
       return c.json({ error: 'リアクション取得エラー' }, 500);
     }
 
-    // ユーザー名を取得
+    // ユーザー名とプロフィール画像を取得
     const { data: { users } } = await supabase.auth.admin.listUsers();
-    const userMap = new Map(users.map(u => [u.id, u.user_metadata?.name || u.email || '不明']));
+    const userMap = new Map(users.map(u => [u.id, {
+      name: u.user_metadata?.name || u.email || '不明',
+      profileImageUrl: u.user_metadata?.profile_image_url
+    }]));
 
-    const formattedReactions = reactions.map(r => ({
-      emoji: r.emoji,
-      userId: r.user_id,
-      userName: userMap.get(r.user_id) || '不明',
-    }));
+    const formattedReactions = reactions.map(r => {
+      const userData = userMap.get(r.user_id);
+      return {
+        emoji: r.emoji,
+        userId: r.user_id,
+        userName: userData?.name || '不明',
+        profileImageUrl: userData?.profileImageUrl,
+      };
+    });
 
     return c.json({
       success: true,
@@ -8572,7 +8580,7 @@ app.get("/make-server-04680042/chats/:organizationId/groups/:groupId/messages", 
       .in('message_id', messageIds);
 
     // メッセージIDごとにリアクションをグループ化
-    const reactionsMap = new Map<string, Array<{ emoji: string; userId: string; userName: string }>>();
+    const reactionsMap = new Map<string, Array<{ emoji: string; userId: string; userName: string; profileImageUrl?: string }>>();
     if (reactions) {
       for (const r of reactions) {
         const reactionUser = userMap.get(r.user_id);
@@ -8580,6 +8588,7 @@ app.get("/make-server-04680042/chats/:organizationId/groups/:groupId/messages", 
           emoji: r.emoji,
           userId: r.user_id,
           userName: reactionUser?.user_metadata?.name || reactionUser?.email || '不明',
+          profileImageUrl: reactionUser?.user_metadata?.profile_image_url,
         };
         if (!reactionsMap.has(r.message_id)) {
           reactionsMap.set(r.message_id, []);
@@ -8986,15 +8995,22 @@ app.post("/make-server-04680042/chats/:organizationId/groups/:groupId/messages/:
       return c.json({ error: 'リアクション取得エラー' }, 500);
     }
 
-    // ユーザー名を取得
+    // ユーザー名とプロフィール画像を取得
     const { data: { users } } = await supabase.auth.admin.listUsers();
-    const userMap = new Map(users.map(u => [u.id, u.user_metadata?.name || u.email || '不明']));
+    const userMap = new Map(users.map(u => [u.id, {
+      name: u.user_metadata?.name || u.email || '不明',
+      profileImageUrl: u.user_metadata?.profile_image_url
+    }]));
 
-    const formattedReactions = reactions.map(r => ({
-      emoji: r.emoji,
-      userId: r.user_id,
-      userName: userMap.get(r.user_id) || '不明',
-    }));
+    const formattedReactions = reactions.map(r => {
+      const userData = userMap.get(r.user_id);
+      return {
+        emoji: r.emoji,
+        userId: r.user_id,
+        userName: userData?.name || '不明',
+        profileImageUrl: userData?.profileImageUrl,
+      };
+    });
 
     return c.json({
       success: true,

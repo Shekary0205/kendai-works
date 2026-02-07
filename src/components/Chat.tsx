@@ -14,6 +14,7 @@ interface Reaction {
   emoji: string;
   userId: string;
   userName: string;
+  profileImageUrl?: string;
 }
 
 interface Message {
@@ -159,10 +160,10 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   // リアクション機能
   const [showReactionPicker, setShowReactionPicker] = useState<string | null>(null);
   const [addingReaction, setAddingReaction] = useState(false);
-  // リアクション詳細モーダル（グループチャット用）
+  // リアクション詳細モーダル
   const [showReactionDetailModal, setShowReactionDetailModal] = useState(false);
   const [selectedReactionEmoji, setSelectedReactionEmoji] = useState<string | null>(null);
-  const [selectedReactionUsers, setSelectedReactionUsers] = useState<Array<{ userId: string; userName: string }>>([]);
+  const [selectedReactionUsers, setSelectedReactionUsers] = useState<Array<{ userId: string; userName: string; profileImageUrl?: string }>>([]);
   const [showUserProfile, setShowUserProfile] = useState(false);
   const [selectedUserForProfile, setSelectedUserForProfile] = useState<{ id: string; name: string } | null>(null);
   // 団体間接続機能
@@ -1805,16 +1806,15 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                                 <button
                                   key={emoji}
                                   onClick={(e) => {
-                                    // グループチャットの場合はリアクション詳細モーダルを表示
-                                    if (selectedTarget?.type === 'group') {
-                                      e.stopPropagation();
-                                      setSelectedReactionEmoji(emoji);
-                                      setSelectedReactionUsers(users.map(u => ({ userId: u.userId, userName: u.userName })));
-                                      setShowReactionDetailModal(true);
-                                    } else {
-                                      // 個人チャットの場合はトグル
-                                      toggleReaction(message.id, emoji, false);
-                                    }
+                                    // リアクション詳細モーダルを表示
+                                    e.stopPropagation();
+                                    setSelectedReactionEmoji(emoji);
+                                    setSelectedReactionUsers(users.map(u => ({
+                                      userId: u.userId,
+                                      userName: u.userName,
+                                      profileImageUrl: u.profileImageUrl
+                                    })));
+                                    setShowReactionDetailModal(true);
                                   }}
                                   className={`flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-xs border transition-colors ${
                                     users.some(u => u.userId === currentUserId)
@@ -2676,7 +2676,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
         </div>
       )}
 
-      {/* リアクション詳細モーダル（グループチャット用） */}
+      {/* リアクション詳細モーダル */}
       {showReactionDetailModal && selectedReactionEmoji && (
         <div className="fixed inset-0 flex items-center justify-center p-4 z-50">
           <div
@@ -2721,9 +2721,17 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                       key={user.userId}
                       className="flex items-center gap-3 p-3 bg-gray-50 rounded-xl"
                     >
-                      <div className="w-9 h-9 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center flex-shrink-0">
-                        <User className="w-4 h-4 text-white" />
-                      </div>
+                      {user.profileImageUrl ? (
+                        <img
+                          src={user.profileImageUrl}
+                          alt={user.userName}
+                          className="w-9 h-9 rounded-full object-cover flex-shrink-0"
+                        />
+                      ) : (
+                        <div className="w-9 h-9 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center flex-shrink-0">
+                          <User className="w-4 h-4 text-white" />
+                        </div>
+                      )}
                       <p className="text-gray-900 text-sm truncate">{user.userName}</p>
                     </div>
                   ))}
