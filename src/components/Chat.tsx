@@ -190,6 +190,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   const [initialRestoreDone, setInitialRestoreDone] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const pollingRef = useRef<NodeJS.Timeout | null>(null);
+  const prevMessageCountRef = useRef<number>(0);
   const supabase = createClient();
   const { isIOSPWA, viewportHeight, isMobile } = useIOSPWA();
 
@@ -745,9 +746,12 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     };
   }, [selectedTarget, fetchMessages, fetchGroupMessages, fetchGroupMembers, fetchCrossOrgMessages]);
 
-  // メッセージが更新されたらスクロール
+  // 新しいメッセージが追加された時のみスクロール
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (messages.length > prevMessageCountRef.current) {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+    prevMessageCountRef.current = messages.length;
   }, [messages]);
 
   const getBusynessLabel = (level: number) => {
