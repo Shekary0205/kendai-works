@@ -172,7 +172,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
         allTasks.push(...todoTasks);
       }
 
-      // プロジェクト管理からタスクを取得
+      // プロジェクト管理からタスクを取得（プロジェクト一覧にタスクが含まれている）
       const projectResponse = await fetch(
         `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}`,
         {
@@ -185,30 +185,18 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       const projectResult = await projectResponse.json();
       if (projectResponse.ok && projectResult.success) {
         for (const project of projectResult.projects || []) {
-          // 各プロジェクトのタスクを取得
-          const taskResponse = await fetch(
-            `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${project.id}/todos`,
-            {
-              headers: {
-                'Authorization': `Bearer ${session.access_token}`,
-              },
-            }
-          );
-
-          const taskResult = await taskResponse.json();
-          if (taskResponse.ok && taskResult.success) {
-            const projectTasks = (taskResult.todos || [])
-              .filter((t: { due_date?: string }) => t.due_date)
-              .map((t: { id: string; title: string; due_date: string; completed: boolean }) => ({
-                id: t.id,
-                title: t.title,
-                dueDate: parseDateString(t.due_date),
-                type: 'project' as const,
-                completed: t.completed,
-                projectName: project.name,
-              }));
-            allTasks.push(...projectTasks);
-          }
+          // プロジェクトに含まれるタスクを取得
+          const projectTasks = (project.tasks || [])
+            .filter((t: { due_date?: string }) => t.due_date)
+            .map((t: { id: string; title: string; due_date: string; completed: boolean }) => ({
+              id: t.id,
+              title: t.title,
+              dueDate: parseDateString(t.due_date),
+              type: 'project' as const,
+              completed: t.completed,
+              projectName: project.name,
+            }));
+          allTasks.push(...projectTasks);
         }
       }
 
