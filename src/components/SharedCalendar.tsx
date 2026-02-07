@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { ChevronLeft, ChevronRight, Plus, X, Users as UsersIcon, Building2, MessageCircle, Send, Pencil, Trash2, Loader2, User } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, X, Users as UsersIcon, Building2, MessageCircle, Send, Pencil, Trash2, Loader2, User, Clock, Calendar as CalendarIcon, MapPin, FileText } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 
@@ -76,6 +76,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
   const [sharedEvents, setSharedEvents] = useState<Event[]>([]);
   const [loading, setLoading] = useState(true);
   const [showEventModal, setShowEventModal] = useState(false);
+  const [showEventDetail, setShowEventDetail] = useState(false);
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<Event | null>(null);
   const supabase = createClient();
@@ -347,6 +348,11 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     e.stopPropagation();
     setSelectedEvent(event);
     setSelectedDate(event.date);
+    setShowEventDetail(true);
+  };
+
+  const handleEditEvent = () => {
+    setShowEventDetail(false);
     setShowEventModal(true);
   };
 
@@ -466,6 +472,28 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
         </>
       )}
 
+      {/* イベント詳細モーダル */}
+      {showEventDetail && selectedEvent && (
+        <EventDetailModal
+          event={selectedEvent}
+          organizationId={organizationId}
+          organizationMembers={organizationMembers}
+          currentUserId={currentUserId}
+          onClose={() => {
+            setShowEventDetail(false);
+            setSelectedEvent(null);
+            setSelectedDate(null);
+          }}
+          onEdit={handleEditEvent}
+          onDelete={async (eventId) => {
+            await deleteEvent(eventId);
+            setShowEventDetail(false);
+            setSelectedEvent(null);
+            setSelectedDate(null);
+          }}
+        />
+      )}
+
       {/* イベント作成・編集モーダル */}
       {showEventModal && (
         <EventModal
@@ -497,6 +525,329 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
           }}
         />
       )}
+    </div>
+  );
+}
+
+// イベント詳細モーダル
+interface EventDetailModalProps {
+  event: Event;
+  organizationId: string;
+  organizationMembers: Member[];
+  currentUserId: string;
+  onClose: () => void;
+  onEdit: () => void;
+  onDelete: (eventId: string) => Promise<void>;
+}
+
+function EventDetailModal({ event, organizationId, organizationMembers, currentUserId, onClose, onEdit, onDelete }: EventDetailModalProps) {
+  const [comments, setComments] = useState<Comment[]>([]);
+  const [newComment, setNewComment] = useState('');
+  const [loadingComments, setLoadingComments] = useState(false);
+  const [sendingComment, setSendingComment] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const supabase = createClient();
+
+  const canEdit = !event.isShared && event.createdBy === currentUserId;
+
+  // 日付フォーマット
+  const formatEventDate = (date: Date) => {
+    const weekDays = ['日', '月', '火', '水', '木', '金', '土'];
+    return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日（${weekDays[date.getDay()]}）`;
+  };
+
+  // コメント取得
+  const fetchComments = async () => {
+    try {
+      setLoadingComments(true);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}/${event.id}/comments`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setComments(result.comments || []);
+      }
+    } catch (error) {
+      console.error('Failed to fetch comments:', error);
+    } finally {
+      setLoadingComments(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchComments();
+  }, [event.id]);
+
+  // コメント追加
+  const addComment = async () => {
+    if (!newComment.trim()) return;
+    try {
+      setSendingComment(true);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}/${event.id}/comments`,
+        {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ content: newComment.trim() }),
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setComments([...comments, result.comment]);
+        setNewComment('');
+      }
+    } catch (error) {
+      console.error('Failed to add comment:', error);
+    } finally {
+      setSendingComment(false);
+    }
+  };
+
+  // コメント削除
+  const deleteComment = async (commentId: string) => {
+    if (!window.confirm('このコメントを削除しますか？')) return;
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}/${event.id}/comments/${commentId}`,
+        {
+          method: 'DELETE',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      if (response.ok) {
+        setComments(comments.filter(c => c.id !== commentId));
+      }
+    } catch (error) {
+      console.error('Failed to delete comment:', error);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (window.confirm('このイベントを削除しますか？')) {
+      setDeleting(true);
+      await onDelete(event.id);
+      setDeleting(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4">
+      <div className="absolute inset-0 bg-black opacity-50" onClick={onClose}></div>
+      <div className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-2xl max-h-[90vh] overflow-y-auto relative z-10">
+        {/* ヘッダー（イベントカラー） */}
+        <div className={`${event.color} px-4 sm:px-6 py-4 sm:py-6 rounded-t-2xl`}>
+          <div className="flex items-start justify-between">
+            <div className="flex-1 min-w-0">
+              <h3 className="text-white text-lg sm:text-xl font-bold truncate">{event.title}</h3>
+              {event.isShared && (
+                <p className="text-white/80 text-sm mt-1">{event.sharedFrom}から共有</p>
+              )}
+            </div>
+            <button onClick={onClose} className="text-white/80 hover:text-white p-1 ml-2">
+              <X className="w-6 h-6" />
+            </button>
+          </div>
+        </div>
+
+        <div className="p-4 sm:p-6 space-y-4 sm:space-y-5">
+          {/* 日時 */}
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 bg-blue-100 rounded-lg flex items-center justify-center flex-shrink-0">
+              <CalendarIcon className="w-5 h-5 text-blue-600" />
+            </div>
+            <div>
+              <p className="text-gray-500 text-sm">日時</p>
+              <p className="text-gray-900 font-medium">{formatEventDate(event.date)}</p>
+              <p className="text-gray-700">{event.startTime} 〜 {event.endTime}</p>
+            </div>
+          </div>
+
+          {/* 説明 */}
+          {event.description && (
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center flex-shrink-0">
+                <FileText className="w-5 h-5 text-gray-600" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-gray-500 text-sm">説明</p>
+                <p className="text-gray-900 whitespace-pre-wrap">{event.description}</p>
+              </div>
+            </div>
+          )}
+
+          {/* 参加者 */}
+          {event.participants && event.participants.length > 0 && (
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 bg-purple-100 rounded-lg flex items-center justify-center flex-shrink-0">
+                <UsersIcon className="w-5 h-5 text-purple-600" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-gray-500 text-sm">参加者（{event.participants.length}名）</p>
+                <div className="flex flex-wrap gap-2 mt-1">
+                  {event.participants.map((participant) => (
+                    <span
+                      key={participant.id}
+                      className={`px-3 py-1 rounded-full text-sm ${
+                        participant.id === currentUserId
+                          ? 'bg-blue-100 text-blue-700 font-medium'
+                          : 'bg-gray-100 text-gray-700'
+                      }`}
+                    >
+                      {participant.name}
+                      {participant.id === currentUserId && ' (自分)'}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 参加団体 */}
+          {event.participatingOrganizations && (
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 bg-green-100 rounded-lg flex items-center justify-center flex-shrink-0">
+                <Building2 className="w-5 h-5 text-green-600" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-gray-500 text-sm">参加団体</p>
+                <p className="text-gray-900">{event.participatingOrganizations}</p>
+              </div>
+            </div>
+          )}
+
+          {/* 作成者 */}
+          {event.createdByName && (
+            <div className="text-sm text-gray-500 border-t pt-3">
+              作成者: {event.createdByName}
+            </div>
+          )}
+
+          {/* コメントセクション */}
+          <div className="border-t pt-4">
+            <div className="flex items-center gap-2 mb-3">
+              <MessageCircle className="w-5 h-5 text-gray-600" />
+              <h4 className="text-gray-900 font-medium">コメント ({comments.length})</h4>
+            </div>
+
+            {/* コメント一覧 */}
+            <div className="border border-gray-200 rounded-lg p-3 max-h-48 overflow-y-auto mb-3 space-y-3">
+              {loadingComments ? (
+                <div className="flex justify-center py-4">
+                  <Loader2 className="w-5 h-5 animate-spin text-gray-400" />
+                </div>
+              ) : comments.length === 0 ? (
+                <p className="text-gray-500 text-center py-4 text-sm">コメントはありません</p>
+              ) : (
+                comments.map((comment) => (
+                  <div key={comment.id} className="flex gap-3">
+                    <div className="w-8 h-8 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center text-white text-sm font-medium flex-shrink-0">
+                      {comment.userName.charAt(0).toUpperCase()}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-medium text-gray-900 text-sm">{comment.userName}</span>
+                        <span className="text-xs text-gray-500">
+                          {new Date(comment.created_at).toLocaleString('ja-JP')}
+                        </span>
+                      </div>
+                      <p className="text-gray-700 mt-1 text-sm break-words">{comment.content}</p>
+                    </div>
+                    {comment.isOwn && (
+                      <button
+                        onClick={() => deleteComment(comment.id)}
+                        className="text-gray-400 hover:text-red-500 transition-colors flex-shrink-0"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* コメント入力 */}
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={newComment}
+                onChange={(e) => setNewComment(e.target.value)}
+                placeholder="コメントを入力..."
+                className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    addComment();
+                  }
+                }}
+              />
+              <button
+                onClick={addComment}
+                disabled={!newComment.trim() || sendingComment}
+                className="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              >
+                {sendingComment ? (
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                ) : (
+                  <Send className="w-5 h-5" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          {/* アクションボタン */}
+          <div className="flex gap-3 pt-2">
+            {canEdit && (
+              <>
+                <button
+                  onClick={handleDelete}
+                  disabled={deleting}
+                  className="px-4 py-2 border border-red-500 text-red-600 rounded-lg hover:bg-red-50 transition-colors disabled:opacity-50 flex items-center gap-2"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  削除
+                </button>
+                <button
+                  onClick={onEdit}
+                  className="flex-1 px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md flex items-center justify-center gap-2"
+                >
+                  <Pencil className="w-4 h-4" />
+                  編集
+                </button>
+              </>
+            )}
+            {!canEdit && (
+              <button
+                onClick={onClose}
+                className="flex-1 px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
+              >
+                閉じる
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
@@ -535,16 +886,6 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
   const [participatingOrganizations, setParticipatingOrganizations] = useState(event?.participatingOrganizations || '');
   const [saving, setSaving] = useState(false);
 
-  // コメント関連
-  const [comments, setComments] = useState<Comment[]>([]);
-  const [newComment, setNewComment] = useState('');
-  const [loadingComments, setLoadingComments] = useState(false);
-  const [sendingComment, setSendingComment] = useState(false);
-  const supabase = createClient();
-
-  // 他の団体リスト（自分の団体を除く）
-  const availableOrganizations = ORGANIZATIONS.filter(org => org.id !== organizationId);
-
   const colorOptions = [
     { value: 'bg-blue-500', label: '青' },
     { value: 'bg-purple-500', label: '紫' },
@@ -553,97 +894,6 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
     { value: 'bg-yellow-500', label: '黄' },
     { value: 'bg-pink-500', label: 'ピンク' },
   ];
-
-  // コメント取得
-  const fetchComments = async () => {
-    if (!event) return;
-    try {
-      setLoadingComments(true);
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}/${event.id}/comments`,
-        {
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-          },
-        }
-      );
-
-      const result = await response.json();
-      if (response.ok && result.success) {
-        setComments(result.comments || []);
-      }
-    } catch (error) {
-      console.error('Failed to fetch comments:', error);
-    } finally {
-      setLoadingComments(false);
-    }
-  };
-
-  useEffect(() => {
-    if (event) {
-      fetchComments();
-    }
-  }, [event?.id]);
-
-  // コメント追加
-  const addComment = async () => {
-    if (!event || !newComment.trim()) return;
-    try {
-      setSendingComment(true);
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}/${event.id}/comments`,
-        {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ content: newComment.trim() }),
-        }
-      );
-
-      const result = await response.json();
-      if (response.ok && result.success) {
-        setComments([...comments, result.comment]);
-        setNewComment('');
-      }
-    } catch (error) {
-      console.error('Failed to add comment:', error);
-    } finally {
-      setSendingComment(false);
-    }
-  };
-
-  // コメント削除
-  const deleteComment = async (commentId: string) => {
-    if (!event || !window.confirm('このコメントを削除しますか？')) return;
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}/${event.id}/comments/${commentId}`,
-        {
-          method: 'DELETE',
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-          },
-        }
-      );
-
-      if (response.ok) {
-        setComments(comments.filter(c => c.id !== commentId));
-      }
-    } catch (error) {
-      console.error('Failed to delete comment:', error);
-    }
-  };
 
   const toggleParticipant = (memberId: string) => {
     if (selectedParticipants.includes(memberId)) {
@@ -680,19 +930,14 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
     }
   };
 
-  const canEdit = !event?.isShared && (!event || event.createdBy === currentUserId);
-
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4">
       <div className="absolute inset-0 bg-black opacity-50" onClick={onClose}></div>
       <div className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-2xl max-h-[90vh] overflow-y-auto relative z-10">
         <div className="sticky top-0 bg-white border-b border-gray-200 px-4 sm:px-6 py-3 sm:py-4 flex items-center justify-between rounded-t-2xl">
-          <div>
-            <h3 className="text-gray-900 text-sm sm:text-base font-medium">{event ? (event.isShared ? 'イベント詳細' : 'イベント編集') : '新規イベント作成'}</h3>
-            {event?.isShared && (
-              <p className="text-xs sm:text-sm text-gray-500">{event.sharedFrom}から共有</p>
-            )}
-          </div>
+          <h3 className="text-gray-900 text-sm sm:text-base font-medium">
+            {event ? 'イベント編集' : '新規イベント作成'}
+          </h3>
           <button onClick={onClose} className="text-gray-500 hover:text-gray-700 p-1">
             <X className="w-5 h-5 sm:w-6 sm:h-6" />
           </button>
@@ -709,7 +954,6 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
               className="w-full px-3 sm:px-4 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
               placeholder="イベント名を入力"
               required
-              disabled={!canEdit}
             />
           </div>
 
@@ -722,7 +966,6 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
               onChange={(e) => setEventDate(parseDateString(e.target.value))}
               className="w-[90%] px-3 sm:px-4 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
               required
-              disabled={!canEdit}
             />
           </div>
 
@@ -736,7 +979,6 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
                 onChange={(e) => setStartTime(e.target.value)}
                 className="w-full px-1 sm:px-2 py-1.5 text-sm text-center border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                 required
-                disabled={!canEdit}
               />
             </div>
             <div>
@@ -747,7 +989,6 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
                 onChange={(e) => setEndTime(e.target.value)}
                 className="w-full px-1 sm:px-2 py-1.5 text-sm text-center border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                 required
-                disabled={!canEdit}
               />
             </div>
           </div>
@@ -761,45 +1002,41 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
               className="w-[90%] px-3 sm:px-4 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none"
               rows={3}
               placeholder="イベントの詳細を入力"
-              disabled={!canEdit}
             />
           </div>
 
           {/* カラー選択 */}
-          {canEdit && (
-            <div>
-              <label className="block text-gray-700 text-sm sm:text-base mb-1.5 sm:mb-2">カラー</label>
-              <div className="flex gap-2 flex-wrap">
-                {colorOptions.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    onClick={() => setColor(option.value)}
-                    className={`w-8 h-8 sm:w-10 sm:h-10 rounded-lg ${option.value} ${
-                      color === option.value ? 'ring-2 ring-offset-2 ring-gray-400' : ''
-                    }`}
-                    title={option.label}
-                  />
-                ))}
-              </div>
+          <div>
+            <label className="block text-gray-700 text-sm sm:text-base mb-1.5 sm:mb-2">カラー</label>
+            <div className="flex gap-2 flex-wrap">
+              {colorOptions.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => setColor(option.value)}
+                  className={`w-8 h-8 sm:w-10 sm:h-10 rounded-lg ${option.value} ${
+                    color === option.value ? 'ring-2 ring-offset-2 ring-gray-400' : ''
+                  }`}
+                  title={option.label}
+                />
+              ))}
             </div>
-          )}
+          </div>
 
           {/* 参加者選択 */}
           <div>
             <label className="block text-gray-700 text-sm sm:text-base mb-1 sm:mb-2 flex items-center gap-2">
               <UsersIcon className="w-4 h-4" />
-              参加者{canEdit ? '選択' : ''}
+              参加者選択
             </label>
             <div className="w-[90%] border border-gray-300 rounded-lg p-3 sm:p-4 max-h-36 sm:max-h-48 overflow-y-auto">
               {organizationMembers.map((member) => (
-                <label key={member.id} className={`flex items-center py-1.5 sm:py-2 hover:bg-gray-50 rounded px-2 ${canEdit ? 'cursor-pointer' : ''}`}>
+                <label key={member.id} className="flex items-center py-1.5 sm:py-2 hover:bg-gray-50 rounded px-2 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={selectedParticipants.includes(member.id)}
                     onChange={() => toggleParticipant(member.id)}
                     className="w-4 h-4 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
-                    disabled={!canEdit}
                   />
                   <span className="ml-3 text-gray-700 text-sm sm:text-base">{member.name}</span>
                 </label>
@@ -818,134 +1055,41 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
               <Building2 className="w-4 h-4" />
               参加団体
             </label>
-            {canEdit ? (
-              <>
-                <input
-                  type="text"
-                  value={participatingOrganizations}
-                  onChange={(e) => setParticipatingOrganizations(e.target.value)}
-                  placeholder="参加団体名を入力（例：〇〇大学、△△サークル）"
-                  className="w-full px-3 sm:px-4 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-                <p className="mt-1 text-xs text-gray-500">
-                  複数の場合は読点（、）で区切って入力してください
-                </p>
-              </>
-            ) : (
-              <p className="w-full text-gray-600 text-sm sm:text-base px-3 sm:px-4 py-2 bg-gray-50 rounded-lg">
-                {participatingOrganizations || '（未設定）'}
-              </p>
-            )}
+            <input
+              type="text"
+              value={participatingOrganizations}
+              onChange={(e) => setParticipatingOrganizations(e.target.value)}
+              placeholder="参加団体名を入力（例：〇〇大学、△△サークル）"
+              className="w-full px-3 sm:px-4 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            <p className="mt-1 text-xs text-gray-500">
+              複数の場合は読点（、）で区切って入力してください
+            </p>
           </div>
-
-          {/* コメントセクション（既存イベントの場合のみ） */}
-          {event && (
-            <div className="border-t pt-3 sm:pt-4">
-              <label className="block text-gray-700 text-sm sm:text-base mb-1.5 sm:mb-2 flex items-center gap-2">
-                <MessageCircle className="w-4 h-4" />
-                コメント ({comments.length})
-              </label>
-
-              {/* コメント一覧 */}
-              <div className="border border-gray-300 rounded-lg p-3 sm:p-4 max-h-36 sm:max-h-48 overflow-y-auto mb-2 sm:mb-3 space-y-2 sm:space-y-3">
-                {loadingComments ? (
-                  <div className="flex justify-center py-4">
-                    <Loader2 className="w-5 h-5 animate-spin text-gray-400" />
-                  </div>
-                ) : comments.length === 0 ? (
-                  <p className="text-gray-500 text-center py-4 text-sm">コメントはありません</p>
-                ) : (
-                  comments.map((comment) => (
-                    <div key={comment.id} className="flex gap-2 sm:gap-3">
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-medium text-gray-900 text-sm">{comment.userName}</span>
-                          <span className="text-[10px] sm:text-xs text-gray-500">
-                            {new Date(comment.created_at).toLocaleString('ja-JP')}
-                          </span>
-                        </div>
-                        <p className="text-gray-700 mt-0.5 sm:mt-1 text-sm break-words">{comment.content}</p>
-                      </div>
-                      {comment.isOwn && (
-                        <button
-                          type="button"
-                          onClick={() => deleteComment(comment.id)}
-                          className="text-gray-400 hover:text-red-500 transition-colors flex-shrink-0"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )}
-                    </div>
-                  ))
-                )}
-              </div>
-
-              {/* コメント入力 */}
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={newComment}
-                  onChange={(e) => setNewComment(e.target.value)}
-                  placeholder="コメントを入力..."
-                  className="flex-1 px-3 sm:px-4 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault();
-                      addComment();
-                    }
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={addComment}
-                  disabled={!newComment.trim() || sendingComment}
-                  className="px-3 sm:px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                >
-                  {sendingComment ? (
-                    <Loader2 className="w-4 h-4 sm:w-5 sm:h-5 animate-spin" />
-                  ) : (
-                    <Send className="w-4 h-4 sm:w-5 sm:h-5" />
-                  )}
-                </button>
-              </div>
-            </div>
-          )}
 
           {/* ボタン */}
           <div className="flex gap-2 sm:gap-3 pt-3 sm:pt-4">
-            {event && canEdit && (
-              <button
-                type="button"
-                onClick={handleDelete}
-                disabled={saving}
-                className="px-4 sm:px-6 py-2 text-sm sm:text-base border border-red-500 text-red-600 rounded-lg hover:bg-red-50 transition-colors disabled:opacity-50"
-              >
-                削除
-              </button>
-            )}
             <button
               type="button"
               onClick={onClose}
               className="flex-1 px-4 sm:px-6 py-2 text-sm sm:text-base border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
             >
-              {event?.isShared ? '閉じる' : 'キャンセル'}
+              キャンセル
             </button>
-            {canEdit && (
-              <button
-                type="submit"
-                disabled={saving}
-                className="flex-1 px-4 sm:px-6 py-2 text-sm sm:text-base bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg disabled:opacity-50"
-              >
-                {saving ? (
-                  <span className="flex items-center justify-center gap-2">
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span className="hidden sm:inline">保存中...</span>
-                  </span>
-                ) : (
-                  event ? '更新' : '作成'
-                )}
-              </button>
-            )}
+            <button
+              type="submit"
+              disabled={saving}
+              className="flex-1 px-4 sm:px-6 py-2 text-sm sm:text-base bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg disabled:opacity-50"
+            >
+              {saving ? (
+                <span className="flex items-center justify-center gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span className="hidden sm:inline">保存中...</span>
+                </span>
+              ) : (
+                event ? '更新' : '作成'
+              )}
+            </button>
           </div>
         </form>
       </div>
