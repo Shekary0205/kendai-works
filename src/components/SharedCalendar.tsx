@@ -38,6 +38,14 @@ interface Event {
   createdByName?: string;
   isShared?: boolean;
   sharedFrom?: string;
+  // 他団体イベント用
+  fromOrganizationId?: string;
+  fromOrganizationName?: string;
+}
+
+interface UserOrganization {
+  id: string;
+  name: string;
 }
 
 interface Comment {
@@ -75,12 +83,143 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
   const [currentDate, setCurrentDate] = useState(new Date());
   const [events, setEvents] = useState<Event[]>([]);
   const [sharedEvents, setSharedEvents] = useState<Event[]>([]);
+  const [otherOrgEvents, setOtherOrgEvents] = useState<Event[]>([]);
   const [loading, setLoading] = useState(true);
   const [showEventModal, setShowEventModal] = useState(false);
   const [showEventDetail, setShowEventDetail] = useState(false);
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<Event | null>(null);
+  // 他団体表示用
+  const [userOrganizations, setUserOrganizations] = useState<UserOrganization[]>([]);
+  const [selectedOtherOrgs, setSelectedOtherOrgs] = useState<Set<string>>(new Set());
+  const [loadingOtherOrgs, setLoadingOtherOrgs] = useState(false);
   const supabase = createClient();
+
+  // ユーザーが所属する他の団体を取得
+  const fetchUserOrganizations = async () => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/users/organizations`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        // 現在の団体以外をフィルタリング
+        const otherOrgs = (result.organizations || []).filter(
+          (org: UserOrganization) => org.id !== organizationId
+        );
+        setUserOrganizations(otherOrgs);
+      }
+    } catch (error) {
+      console.error('Failed to fetch user organizations:', error);
+    }
+  };
+
+  // 他団体のイベントを取得
+  const fetchOtherOrgEvents = async (orgIds: string[]) => {
+    if (orgIds.length === 0) {
+      setOtherOrgEvents([]);
+      return;
+    }
+
+    try {
+      setLoadingOtherOrgs(true);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const year = currentDate.getFullYear();
+      const month = currentDate.getMonth() + 1;
+
+      const allOtherEvents: Event[] = [];
+
+      for (const orgId of orgIds) {
+        const org = userOrganizations.find(o => o.id === orgId);
+        const orgName = org?.name || '他団体';
+
+        const response = await fetch(
+          `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${orgId}?year=${year}&month=${month}`,
+          {
+            headers: {
+              'Authorization': `Bearer ${session.access_token}`,
+            },
+          }
+        );
+
+        const result = await response.json();
+        if (response.ok && result.success) {
+          const convertedEvents = (result.events || []).map((e: {
+            id: string;
+            title: string;
+            event_date: string;
+            start_time: string;
+            end_time: string;
+            location?: string;
+            description: string;
+            color: string;
+            created_by: string;
+            createdByName: string;
+            participants: Participant[];
+            sharedWith: string[];
+            participating_organizations?: string;
+          }) => ({
+            id: e.id,
+            title: e.title,
+            date: parseDateString(e.event_date),
+            startTime: e.start_time?.substring(0, 5) || '',
+            endTime: e.end_time?.substring(0, 5) || '',
+            location: e.location || '',
+            description: e.description,
+            color: e.color,
+            createdBy: e.created_by,
+            createdByName: e.createdByName,
+            participants: e.participants || [],
+            sharedWith: e.sharedWith || [],
+            participatingOrganizations: e.participating_organizations || '',
+            fromOrganizationId: orgId,
+            fromOrganizationName: orgName,
+          }));
+          allOtherEvents.push(...convertedEvents);
+        }
+      }
+
+      setOtherOrgEvents(allOtherEvents);
+    } catch (error) {
+      console.error('Failed to fetch other org events:', error);
+    } finally {
+      setLoadingOtherOrgs(false);
+    }
+  };
+
+  // 初期化時にユーザーの団体リストを取得
+  useEffect(() => {
+    fetchUserOrganizations();
+  }, [organizationId]);
+
+  // 選択された団体のイベントを取得
+  useEffect(() => {
+    fetchOtherOrgEvents(Array.from(selectedOtherOrgs));
+  }, [selectedOtherOrgs, currentDate]);
+
+  // 他団体の選択をトグル
+  const toggleOtherOrg = (orgId: string) => {
+    setSelectedOtherOrgs(prev => {
+      const newSet = new Set(prev);
+      if (newSet.has(orgId)) {
+        newSet.delete(orgId);
+      } else {
+        newSet.add(orgId);
+      }
+      return newSet;
+    });
+  };
 
   // イベント取得
   const fetchEvents = async () => {
@@ -326,7 +465,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
   };
 
   const getEventsForDate = (date: Date) => {
-    const allEvents = [...events, ...sharedEvents];
+    const allEvents = [...events, ...sharedEvents, ...otherOrgEvents];
     return allEvents.filter(event =>
       event.date.getFullYear() === date.getFullYear() &&
       event.date.getMonth() === date.getMonth() &&
@@ -380,6 +519,32 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
           </button>
         </div>
       </div>
+
+      {/* 他団体表示ボタン */}
+      {userOrganizations.length > 0 && (
+        <div className="mb-4">
+          <div className="flex items-center gap-2 mb-2">
+            <Building2 className="w-4 h-4 text-gray-500" />
+            <span className="text-sm text-gray-600">他の所属団体のイベントを表示:</span>
+            {loadingOtherOrgs && <Loader2 className="w-4 h-4 animate-spin text-blue-500" />}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {userOrganizations.map((org) => (
+              <button
+                key={org.id}
+                onClick={() => toggleOtherOrg(org.id)}
+                className={`px-3 py-1.5 text-sm rounded-full border transition-all ${
+                  selectedOtherOrgs.has(org.id)
+                    ? 'bg-blue-500 text-white border-blue-500'
+                    : 'bg-white text-gray-700 border-gray-300 hover:border-blue-400'
+                }`}
+              >
+                {org.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* カレンダーヘッダー */}
       <div className="flex items-center justify-between mb-4 sm:mb-6">
@@ -455,9 +620,15 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                           onClick={(e) => handleEventClick(event, e)}
                           className={`${event.color} text-white px-1 py-0.5 rounded leading-tight hover:opacity-80 transition-opacity flex items-center gap-0.5 ${
                             event.isShared ? 'border border-dashed border-white/50' : ''
-                          }`}
+                          } ${event.fromOrganizationId ? 'border-2 border-white/70' : ''}`}
                           style={{ fontSize: '8px' }}
-                          title={event.isShared ? `${event.title} (${event.sharedFrom}から共有)` : event.title}
+                          title={
+                            event.fromOrganizationName
+                              ? `${event.title} (${event.fromOrganizationName})`
+                              : event.isShared
+                                ? `${event.title} (${event.sharedFrom}から共有)`
+                                : event.title
+                          }
                         >
                           {isParticipant && (
                             <User className="flex-shrink-0" style={{ width: '8px', height: '8px' }} />
@@ -555,8 +726,8 @@ function EventDetailModal({ event, organizationId, organizationMembers, currentU
   const [deleting, setDeleting] = useState(false);
   const supabase = createClient();
 
-  // 共有イベントでなく、作成者が自分か、作成者が不明な場合は編集可能
-  const canEdit = !event.isShared && (!event.createdBy || event.createdBy === currentUserId);
+  // 共有イベントでなく、他団体のイベントでなく、作成者が自分か作成者が不明な場合は編集可能
+  const canEdit = !event.isShared && !event.fromOrganizationId && (!event.createdBy || event.createdBy === currentUserId);
 
   // 日付フォーマット
   const formatEventDate = (date: Date) => {
@@ -672,10 +843,24 @@ function EventDetailModal({ event, organizationId, organizationMembers, currentU
               {event.isShared && (
                 <p className="text-white/80 text-sm mt-1">{event.sharedFrom}から共有</p>
               )}
+              {event.fromOrganizationName && (
+                <p className="text-white/80 text-sm mt-1">{event.fromOrganizationName}のイベント</p>
+              )}
             </div>
-            <button onClick={onClose} className="text-white/80 hover:text-white p-1 ml-2">
-              <X className="w-6 h-6" />
-            </button>
+            <div className="flex items-center gap-2 ml-2">
+              {canEdit && (
+                <button
+                  onClick={onEdit}
+                  className="bg-white/20 hover:bg-white/30 text-white p-2 rounded-lg transition-colors"
+                  title="編集"
+                >
+                  <Pencil className="w-5 h-5" />
+                </button>
+              )}
+              <button onClick={onClose} className="text-white/80 hover:text-white p-1">
+                <X className="w-6 h-6" />
+              </button>
+            </div>
           </div>
         </div>
 
