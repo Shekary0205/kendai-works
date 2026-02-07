@@ -3,9 +3,11 @@ import { ChevronLeft, ChevronRight, Plus, X, Users as UsersIcon, Building2, Mess
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 
-// 日付文字列（YYYY-MM-DD）をローカルタイムゾーンのDateオブジェクトに変換
+// 日付文字列（YYYY-MM-DD または ISO形式）をローカルタイムゾーンのDateオブジェクトに変換
 const parseDateString = (dateString: string): Date => {
-  const [year, month, day] = dateString.split('-').map(Number);
+  // ISO形式（例: 2026-02-07T00:00:00+00:00）の場合は最初の10文字だけ使う
+  const dateOnly = dateString.substring(0, 10);
+  const [year, month, day] = dateOnly.split('-').map(Number);
   return new Date(year, month - 1, day);
 };
 
@@ -161,9 +163,6 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       );
 
       const todoResult = await todoResponse.json();
-      console.log('Todo API response:', todoResult);
-      // デバッグ: 各タスクのdue_dateを表示
-      console.log('Todo due_dates:', (todoResult.todos || []).map((t: { title: string; due_date?: string }) => ({ title: t.title, due_date: t.due_date })));
       if (todoResponse.ok && todoResult.success) {
         const todoTasks = (todoResult.todos || [])
           .filter((t: { due_date?: string }) => t.due_date)
