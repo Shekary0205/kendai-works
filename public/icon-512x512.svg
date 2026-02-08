@@ -5,7 +5,7 @@
   </defs>
   <rect width="512" height="512" rx="76.8" fill="#ffffff"/>
   <use href="#border" fill="none" stroke="#ff0000" stroke-width="20" stroke-dasharray="106 212" stroke-dashoffset="0"/>
-  <use href="#border" fill="none" stroke="#00cc00" stroke-width="20" stroke-dasharray="106 212" stroke-dashoffset="-106"/>
+  <use href="#border" fill="none" stroke="#006400" stroke-width="20" stroke-dasharray="106 212" stroke-dashoffset="-106"/>
   <use href="#border" fill="none" stroke="#0000ff" stroke-width="20" stroke-dasharray="106 212" stroke-dashoffset="-212"/>
   <text x="50%" y="50%" text-anchor="middle" dominant-baseline="central" fill="#000000" font-family="Arial, sans-serif" font-weight="bold" font-size="281.6">K</text>
   <text x="50%" y="78%" text-anchor="middle" dominant-baseline="central" fill="#000000" font-family="Arial, sans-serif" font-weight="bold" font-size="42">KENDAI WORKS</text>
