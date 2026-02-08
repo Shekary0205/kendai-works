@@ -7,6 +7,9 @@
     </linearGradient>
   </defs>
   <rect width="192" height="192" rx="28.799999999999997" fill="url(#bg)"/>
+  <rect x="1.5" y="1.5" width="189" height="189" rx="27.3" fill="none" stroke="#ff0000" stroke-width="3"/>
+  <rect x="4.5" y="4.5" width="183" height="183" rx="24.3" fill="none" stroke="#00cc00" stroke-width="3"/>
+  <rect x="7.5" y="7.5" width="177" height="177" rx="21.3" fill="none" stroke="#0000ff" stroke-width="3"/>
   <text x="50%" y="50%" text-anchor="middle" dominant-baseline="central" fill="white" font-family="Arial, sans-serif" font-weight="bold" font-size="105.6">K</text>
   <text x="50%" y="78%" text-anchor="middle" dominant-baseline="central" fill="white" font-family="Arial, sans-serif" font-weight="bold" font-size="16">KENDAI WORKS</text>
 </svg>
