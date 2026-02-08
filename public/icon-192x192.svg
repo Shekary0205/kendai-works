@@ -7,5 +7,6 @@
     </linearGradient>
   </defs>
   <rect width="192" height="192" rx="28.799999999999997" fill="url(#bg)"/>
-  <text x="50%" y="55%" text-anchor="middle" fill="white" font-family="Arial, sans-serif" font-weight="bold" font-size="105.60000000000001">K</text>
+  <text x="50%" y="50%" text-anchor="middle" dominant-baseline="central" fill="white" font-family="Arial, sans-serif" font-weight="bold" font-size="105.6">K</text>
+  <text x="50%" y="78%" text-anchor="middle" dominant-baseline="central" fill="white" font-family="Arial, sans-serif" font-weight="bold" font-size="16">KENDAI WORKS</text>
 </svg>
