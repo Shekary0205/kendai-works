@@ -8,7 +8,7 @@
     </linearGradient>
   </defs>
   <rect width="512" height="512" rx="76.8" fill="#ffffff"/>
-  <rect x="4" y="4" width="504" height="504" rx="72.8" fill="none" stroke="url(#border-grad)" stroke-width="8"/>
+  <rect x="10" y="10" width="492" height="492" rx="66.8" fill="none" stroke="url(#border-grad)" stroke-width="20"/>
   <text x="50%" y="50%" text-anchor="middle" dominant-baseline="central" fill="#000000" font-family="Arial, sans-serif" font-weight="bold" font-size="281.6">K</text>
   <text x="50%" y="78%" text-anchor="middle" dominant-baseline="central" fill="#000000" font-family="Arial, sans-serif" font-weight="bold" font-size="42">KENDAI WORKS</text>
 </svg>
