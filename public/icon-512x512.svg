@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
-  <rect width="512" height="512" rx="76.8" fill="#ffffff"/>
+  <rect width="512" height="512" rx="76.8" fill="#e0f7fa"/>
 
   <text x="50%" y="50%" text-anchor="middle" dominant-baseline="central" fill="#000000" font-family="Arial, sans-serif" font-weight="bold" font-size="281.6">K</text>
   <text x="50%" y="78%" text-anchor="middle" dominant-baseline="central" fill="#000000" font-family="Arial, sans-serif" font-weight="bold" font-size="42">KENDAI WORKS</text>
