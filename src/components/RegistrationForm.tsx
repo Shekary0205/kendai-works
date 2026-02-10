@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Mail, Lock, User, Users, Check, Key, Bell } from 'lucide-react';
+import { Mail, Lock, User, Users, Check, Key, Bell, CheckCircle } from 'lucide-react';
 import { projectId, publicAnonKey } from '../utils/supabase/info';
 import { isPushNotificationSupported, registerServiceWorker, requestNotificationPermission } from '../utils/pushNotification';
 
@@ -29,6 +29,7 @@ export function RegistrationForm({ onSwitchToLogin }: RegistrationFormProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [pushSupported] = useState(() => isPushNotificationSupported());
+  const [emailSent, setEmailSent] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -90,21 +91,14 @@ export function RegistrationForm({ onSwitchToLogin }: RegistrationFormProps) {
           // Service Workerを登録
           await registerServiceWorker();
           // 通知の許可をリクエスト
-          const permission = await requestNotificationPermission();
-          if (permission === 'granted') {
-            alert('新規登録が完了しました！プッシュ通知も有効になりました。ログイン後に通知設定が完了します。');
-          } else {
-            alert('新規登録が完了しました！プッシュ通知の許可が得られませんでした。後から設定画面で有効にできます。');
-          }
+          await requestNotificationPermission();
         } catch (error) {
           console.error('Push notification setup error:', error);
-          alert('新規登録が完了しました！プッシュ通知の設定に失敗しましたが、後から設定画面で有効にできます。');
         }
-      } else {
-        // 登録成功
-        alert('新規登録が完了しました！ログイン画面に戻ります。');
       }
-      onSwitchToLogin();
+
+      // メール確認画面を表示
+      setEmailSent(true);
       
     } catch (error) {
       console.error('Registration error:', error);
@@ -134,6 +128,47 @@ export function RegistrationForm({ onSwitchToLogin }: RegistrationFormProps) {
       setErrors({ ...errors, organizations: '' });
     }
   };
+
+  if (emailSent) {
+    return (
+      <div>
+        <div className="text-center mb-6">
+          <h2 className="text-gray-900 mb-2">確認メールを送信しました</h2>
+          <p className="text-gray-600">
+            メールアドレスの確認をお願いします
+          </p>
+        </div>
+
+        <div className="bg-white rounded-2xl shadow-xl p-8">
+          <div className="text-center">
+            <div className="inline-flex items-center justify-center w-16 h-16 bg-green-100 rounded-full mb-4">
+              <CheckCircle className="w-8 h-8 text-green-600" />
+            </div>
+            <p className="text-gray-700 mb-6">
+              <span className="block mb-2">{formData.email}</span>
+              宛に確認メールを送信しました。
+            </p>
+            <p className="text-gray-600 mb-6">
+              メールに記載されているリンクをクリックして、アカウントを有効化してください。
+            </p>
+            <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 mb-6">
+              <p className="text-blue-800">
+                <span className="block mb-1">メールが届かない場合：</span>
+                <span className="block">・迷惑メールフォルダをご確認ください</span>
+                <span className="block">・メールアドレスが正しいかご確認ください</span>
+              </p>
+            </div>
+            <button
+              onClick={onSwitchToLogin}
+              className="w-full bg-gradient-to-r from-blue-500 to-indigo-600 text-white py-3 rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg"
+            >
+              ログイン画面に戻る
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div>

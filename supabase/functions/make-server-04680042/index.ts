@@ -208,12 +208,12 @@ app.post("/make-server-04680042/auth/signup", async (c) => {
     const { data, error } = await supabase.auth.admin.createUser({
       email: email,
       password: password,
-      user_metadata: { 
+      user_metadata: {
         name: name,
         organizations: [inviteData.organizationId],
       },
-      // Automatically confirm the user's email since an email server hasn't been configured.
-      email_confirm: true
+      // メール確認を必須にする（確認メールが自動送信される）
+      email_confirm: false
     });
 
     if (error) {
