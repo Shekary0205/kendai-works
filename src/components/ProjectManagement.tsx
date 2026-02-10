@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Plus, X, ChevronDown, ChevronRight, Edit2, Trash2, CheckCircle, Clock, AlertCircle, Folder, Calendar, User, List, MapPin, Loader2, Users, ArrowLeft, Send, StickyNote, Pencil, History, FileText, MessageCircle } from 'lucide-react';
+import { Plus, X, ChevronDown, ChevronRight, Edit2, Trash2, CheckCircle, Clock, AlertCircle, Folder, Calendar, User, List, MapPin, Loader2, Users, ArrowLeft, Send, StickyNote, Pencil, History, FileText, MessageCircle, ListTodo, CheckSquare, Square } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -11,6 +11,7 @@ interface Assignee {
 
 export interface ProjectTask {
   id: string;
+  todo_id?: string;
   title: string;
   description: string;
   completed: boolean;
@@ -19,6 +20,16 @@ export interface ProjectTask {
   location: string;
   created_by: string;
   createdByName?: string;
+}
+
+interface Subtask {
+  id: string;
+  todo_id: string;
+  title: string;
+  description: string | null;
+  completed: boolean;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface Project {
@@ -1615,6 +1626,15 @@ function TaskDetailView({
   // タスク削除関連state
   const [showDeleteTaskConfirm, setShowDeleteTaskConfirm] = useState(false);
   const [deletingTask, setDeletingTask] = useState(false);
+  // サブタスク関連state
+  const [subtasks, setSubtasks] = useState<Subtask[]>([]);
+  const [loadingSubtasks, setLoadingSubtasks] = useState(true);
+  const [showAddSubtaskForm, setShowAddSubtaskForm] = useState(false);
+  const [newSubtaskTitle, setNewSubtaskTitle] = useState('');
+  const [newSubtaskDescription, setNewSubtaskDescription] = useState('');
+  const [savingSubtask, setSavingSubtask] = useState(false);
+  const [showDeleteSubtaskConfirm, setShowDeleteSubtaskConfirm] = useState(false);
+  const [deleteSubtaskTarget, setDeleteSubtaskTarget] = useState<Subtask | null>(null);
   const commentsEndRef = useRef<HTMLDivElement>(null);
   const supabase = createClient();
 
@@ -1675,6 +1695,151 @@ function TaskDetailView({
   useEffect(() => {
     fetchComments();
   }, [task.id]);
+
+  // サブタスク取得
+  const fetchSubtasks = async () => {
+    if (!task.todo_id) {
+      setLoadingSubtasks(false);
+      return;
+    }
+    try {
+      setLoadingSubtasks(true);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/todos/${organizationId}/${task.todo_id}/subtasks`,
+        {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setSubtasks(result.subtasks || []);
+      }
+    } catch (error) {
+      console.error('Failed to fetch subtasks:', error);
+    } finally {
+      setLoadingSubtasks(false);
+    }
+  };
+
+  // サブタスク作成
+  const handleCreateSubtask = async () => {
+    if (!newSubtaskTitle.trim() || savingSubtask || !task.todo_id) return;
+
+    setSavingSubtask(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/todos/${organizationId}/${task.todo_id}/subtasks`,
+        {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            title: newSubtaskTitle.trim(),
+            description: newSubtaskDescription.trim() || null,
+          }),
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setSubtasks([...subtasks, result.subtask]);
+        setNewSubtaskTitle('');
+        setNewSubtaskDescription('');
+        setShowAddSubtaskForm(false);
+      } else {
+        alert(result.error || 'Failed to create subtask');
+      }
+    } catch (error) {
+      console.error('Failed to create subtask:', error);
+      alert('Failed to create subtask');
+    } finally {
+      setSavingSubtask(false);
+    }
+  };
+
+  // サブタスク完了切替（optimistic UI）
+  const handleToggleSubtask = async (subtask: Subtask) => {
+    if (!task.todo_id) return;
+    const newCompleted = !subtask.completed;
+
+    setSubtasks(prev => prev.map(s => s.id === subtask.id ? { ...s, completed: newCompleted } : s));
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) {
+        setSubtasks(prev => prev.map(s => s.id === subtask.id ? { ...s, completed: !newCompleted } : s));
+        return;
+      }
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/todos/${organizationId}/${task.todo_id}/subtasks/${subtask.id}`,
+        {
+          method: 'PUT',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ completed: newCompleted }),
+        }
+      );
+
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        setSubtasks(prev => prev.map(s => s.id === subtask.id ? { ...s, completed: !newCompleted } : s));
+      }
+    } catch (error) {
+      setSubtasks(prev => prev.map(s => s.id === subtask.id ? { ...s, completed: !newCompleted } : s));
+      console.error('Failed to toggle subtask:', error);
+    }
+  };
+
+  // サブタスク削除
+  const handleDeleteSubtask = async () => {
+    if (!deleteSubtaskTarget || !task.todo_id) return;
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/todos/${organizationId}/${task.todo_id}/subtasks/${deleteSubtaskTarget.id}`,
+        {
+          method: 'DELETE',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setSubtasks(subtasks.filter(s => s.id !== deleteSubtaskTarget.id));
+      } else {
+        alert(result.error || 'Failed to delete subtask');
+      }
+    } catch (error) {
+      console.error('Failed to delete subtask:', error);
+      alert('Failed to delete subtask');
+    } finally {
+      setShowDeleteSubtaskConfirm(false);
+      setDeleteSubtaskTarget(null);
+    }
+  };
+
+  useEffect(() => {
+    fetchSubtasks();
+  }, [task.id, task.todo_id]);
 
   // 初期表示時と追加時に最新コメントにスクロール
   const scrollToBottom = (behavior: ScrollBehavior = 'smooth') => {
@@ -2127,6 +2292,137 @@ function TaskDetailView({
             )}
           </div>
 
+          {/* サブタスクセクション */}
+          {task.todo_id && (
+          <div className="bg-white border-b border-gray-200">
+            <div className="px-4 sm:px-6 py-3 border-b border-gray-200 flex items-center justify-between">
+              <h2 className="text-gray-900 flex items-center gap-2">
+                <ListTodo className="w-5 h-5" />
+                サブタスク ({subtasks.length})
+              </h2>
+              {!showAddSubtaskForm && (
+                <button
+                  onClick={() => setShowAddSubtaskForm(true)}
+                  className="flex items-center gap-1 px-3 py-1.5 text-sm bg-gradient-to-r from-green-500 to-emerald-600 text-white rounded-lg hover:from-green-600 hover:to-emerald-700 transition-all"
+                >
+                  <Plus className="w-4 h-4" />
+                  追加
+                </button>
+              )}
+            </div>
+
+            <div className="px-4 sm:px-6 py-4">
+              {/* サブタスク追加フォーム */}
+              {showAddSubtaskForm && (
+                <div className="mb-4 p-4 bg-gray-50 rounded-lg border border-gray-200">
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-gray-700 text-sm mb-1">タイトル *</label>
+                      <input
+                        type="text"
+                        value={newSubtaskTitle}
+                        onChange={(e) => setNewSubtaskTitle(e.target.value)}
+                        className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500"
+                        placeholder="サブタスクのタイトル"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-gray-700 text-sm mb-1">説明</label>
+                      <textarea
+                        value={newSubtaskDescription}
+                        onChange={(e) => setNewSubtaskDescription(e.target.value)}
+                        className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500"
+                        placeholder="サブタスクの説明（任意）"
+                        rows={2}
+                      />
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        onClick={handleCreateSubtask}
+                        disabled={savingSubtask || !newSubtaskTitle.trim()}
+                        className="px-4 py-2 text-sm bg-gradient-to-r from-green-500 to-emerald-600 text-white rounded-lg hover:from-green-600 hover:to-emerald-700 transition-all disabled:opacity-50 flex items-center gap-2"
+                      >
+                        {savingSubtask ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            作成中...
+                          </>
+                        ) : (
+                          '作成'
+                        )}
+                      </button>
+                      <button
+                        onClick={() => {
+                          setShowAddSubtaskForm(false);
+                          setNewSubtaskTitle('');
+                          setNewSubtaskDescription('');
+                        }}
+                        disabled={savingSubtask}
+                        className="px-4 py-2 text-sm border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
+                      >
+                        キャンセル
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* サブタスク一覧 */}
+              {loadingSubtasks ? (
+                <div className="flex items-center justify-center py-8">
+                  <Loader2 className="w-6 h-6 animate-spin text-green-600" />
+                </div>
+              ) : subtasks.length === 0 ? (
+                <div className="text-center py-6 text-gray-500">
+                  <ListTodo className="w-10 h-10 mx-auto mb-2 text-gray-300" />
+                  <p className="text-sm">サブタスクはありません</p>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {subtasks.map((subtask) => (
+                    <div
+                      key={subtask.id}
+                      className={`flex items-start gap-3 p-3 rounded-lg border ${
+                        subtask.completed ? 'bg-gray-50 border-gray-200' : 'bg-white border-gray-200'
+                      }`}
+                    >
+                      <button
+                        onClick={() => handleToggleSubtask(subtask)}
+                        className="flex-shrink-0 mt-0.5"
+                      >
+                        {subtask.completed ? (
+                          <CheckSquare className="w-5 h-5 text-green-600" />
+                        ) : (
+                          <Square className="w-5 h-5 text-gray-400 hover:text-green-500" />
+                        )}
+                      </button>
+                      <div className="flex-1 min-w-0">
+                        <p className={`text-sm ${subtask.completed ? 'text-gray-500 line-through' : 'text-gray-900'}`}>
+                          {subtask.title}
+                        </p>
+                        {subtask.description && (
+                          <p className={`text-xs mt-1 ${subtask.completed ? 'text-gray-400' : 'text-gray-500'}`}>
+                            {subtask.description}
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        onClick={() => {
+                          setDeleteSubtaskTarget(subtask);
+                          setShowDeleteSubtaskConfirm(true);
+                        }}
+                        className="flex-shrink-0 p-1 text-gray-400 hover:text-red-500 transition-colors"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+          )}
+
           {/* コメントセクション */}
           <div className="bg-white">
             {/* コメントヘッダー */}
@@ -2390,6 +2686,24 @@ function TaskDetailView({
           }
         }}
         onCancel={() => setShowDeleteTaskConfirm(false)}
+      />
+
+      {/* サブタスク削除確認ダイアログ */}
+      <ConfirmDialog
+        isOpen={showDeleteSubtaskConfirm}
+        title="サブタスクの削除"
+        message={`「${deleteSubtaskTarget?.title || ''}」を削除してもよろしいですか？この操作は取り消せません。`}
+        confirmText="削除"
+        cancelText="キャンセル"
+        onConfirm={async () => {
+          await handleDeleteSubtask();
+          setShowDeleteSubtaskConfirm(false);
+          setDeleteSubtaskTarget(null);
+        }}
+        onCancel={() => {
+          setShowDeleteSubtaskConfirm(false);
+          setDeleteSubtaskTarget(null);
+        }}
       />
     </div>
   );
