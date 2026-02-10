@@ -112,30 +112,28 @@ export default function App() {
       return false;
     };
 
-    // URLからリカバリートークンを検出（ハッシュまたはクエリパラメータ）
+    // URLからリカバリートークンを検出（ハッシュフラグメントのみ）
+    // クエリパラメータの場合はcheckSession内のhasTokenで先に処理される
     const checkForRecoveryToken = () => {
       const hash = window.location.hash;
-      const search = window.location.search;
 
-      // ハッシュフラグメントまたはクエリパラメータにリカバリータイプがあるかチェック
-      const isRecoveryFromHash = hash && hash.includes('type=recovery');
-      const isRecoveryFromQuery = search && search.includes('type=recovery');
-
-      return isRecoveryFromHash || isRecoveryFromQuery;
+      // ハッシュフラグメントにリカバリータイプがあるかチェック（Implicit Flow用）
+      return hash && hash.includes('type=recovery');
     };
 
     // トークンベースのリカバリーフロー（メールリンクからのリダイレクト）を処理
+    // token（レガシー）または token_hash（新方式）パラメータに対応
     const handleTokenRecovery = async () => {
       const params = new URLSearchParams(window.location.search);
-      const token = params.get('token');
+      const tokenHash = params.get('token_hash') || params.get('token');
       const type = params.get('type');
 
-      if (!token || type !== 'recovery') return null;
+      if (!tokenHash || type !== 'recovery') return null;
 
       try {
         // verifyOtpでトークンを検証してセッションを取得
         const { data, error } = await supabase.auth.verifyOtp({
-          token_hash: token,
+          token_hash: tokenHash,
           type: 'recovery',
         });
 
@@ -173,11 +171,13 @@ export default function App() {
 
         if (error) {
           console.error('Code exchange error:', error);
-          // コードが無効または期限切れの場合
-          if (error.message.includes('expired') || error.message.includes('invalid')) {
-            alert('リセットリンクの有効期限が切れています。再度パスワードリセットを行ってください。');
+          // code_verifier不足エラー（別ブラウザで開いた場合）はサイレントに処理
+          // その他のエラー（期限切れ等）はユーザーに通知
+          if (!error.message.includes('code verifier')) {
+            if (error.message.includes('expired') || error.message.includes('invalid')) {
+              alert('リンクの有効期限が切れています。再度お試しください。');
+            }
           }
-          window.history.replaceState(null, '', window.location.pathname);
           return null;
         }
 
@@ -186,7 +186,6 @@ export default function App() {
         return data;
       } catch (error) {
         console.error('PKCE code exchange failed:', error);
-        window.history.replaceState(null, '', window.location.pathname);
         return null;
       }
     };
@@ -201,8 +200,9 @@ export default function App() {
 
       const params = new URLSearchParams(window.location.search);
 
-      // トークンベースのリカバリー（Supabaseからのリダイレクト）を処理
-      const hasToken = params.has('token') && params.get('type') === 'recovery';
+      // トークンベースのリカバリー（メールテンプレートからのリダイレクト）を処理
+      // token_hash（推奨）または token（レガシー）パラメータに対応
+      const hasToken = (params.has('token_hash') || params.has('token')) && params.get('type') === 'recovery';
       if (hasToken) {
         // リカバリーモードをrefに先に設定（onAuthStateChangeより先に）
         setRecoveryMode(true);
@@ -218,34 +218,19 @@ export default function App() {
         return;
       }
 
-      // PKCEコードがある場合は処理
+      // PKCEコードがある場合は処理（パスワードリセットではtoken_hashを使うため、ここは通常ログイン用）
       const hasCode = params.has('code');
       if (hasCode) {
-        // type=recovery パラメータがあるかチェック（リカバリーフロー判別）
-        const isRecoveryFlow = params.get('type') === 'recovery';
-
-        // リカバリーフローの場合、exchangeCodeForSessionが内部でSIGNED_INを発火する前に
-        // refにフラグをセットしておく（onAuthStateChange内でSIGNED_INをブロックするため）
-        if (isRecoveryFlow) {
-          setRecoveryMode(true);
-        }
-
         const result = await handlePKCECode();
         if (result?.session) {
-          if (isRecoveryFlow) {
-            // パスワードリセットの場合はパスワード更新画面へ
-            setCurrentScreenState('updatePassword');
-          }
           // 通常のログインフローの場合はonAuthStateChangeに任せる
           setLoading(false);
           return;
         }
-        // コード交換失敗時はリカバリーモード解除してログイン画面へ
-        if (isRecoveryFlow) {
-          setRecoveryMode(false);
-        }
-        setLoading(false);
-        return;
+        // コード交換失敗時（code_verifier不足等）はURLをクリーンアップして
+        // 通常のセッションチェックにフォールスルー
+        window.history.replaceState(null, '', window.location.pathname);
+        // ここで return しない → 通常のセッションチェックに進む
       }
 
       // リカバリートークンが検出された場合（従来のハッシュベースのフロー）
