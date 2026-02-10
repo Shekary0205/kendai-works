@@ -204,7 +204,7 @@ app.post("/make-server-04680042/auth/signup", async (c) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    // Create user with admin API（メール未確認状態で作成）
+    // Create user with admin API
     const { data, error } = await supabase.auth.admin.createUser({
       email: email,
       password: password,
@@ -212,7 +212,7 @@ app.post("/make-server-04680042/auth/signup", async (c) => {
         name: name,
         organizations: [inviteData.organizationId],
       },
-      email_confirm: false
+      email_confirm: true
     });
 
     if (error) {
@@ -224,49 +224,6 @@ app.post("/make-server-04680042/auth/signup", async (c) => {
       }
 
       return c.json({ error: `ユーザー登録エラー: ${error.message}` }, 400);
-    }
-
-    // 確認メールを送信するためにgenerateLinkを使用
-    // admin.createUser()はメールを送信しないため、別途確認リンクを生成して送信する
-    try {
-      const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
-      const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
-
-      // Auth Admin APIのgenerateLinkを使用して確認メールリンクを生成
-      const { data: linkData, error: linkError } = await supabase.auth.admin.generateLink({
-        type: 'signup',
-        email: email,
-        password: password,
-      });
-
-      if (linkError) {
-        console.error('Generate link error:', linkError);
-        // リンク生成に失敗してもユーザー作成は成功しているので続行
-      } else if (linkData) {
-        // Supabase Auth REST APIを使って確認メールを再送信
-        // resendエンドポイントを呼ぶことでSupabaseのメールテンプレートを使用してメール送信
-        const resendResponse = await fetch(`${supabaseUrl}/auth/v1/resend`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'apikey': serviceRoleKey,
-          },
-          body: JSON.stringify({
-            type: 'signup',
-            email: email,
-          }),
-        });
-
-        if (!resendResponse.ok) {
-          const resendError = await resendResponse.text();
-          console.error('Resend confirmation email error:', resendError);
-        } else {
-          console.log('Confirmation email sent to:', email);
-        }
-      }
-    } catch (emailError) {
-      console.error('Failed to send confirmation email:', emailError);
-      // メール送信に失敗してもユーザー作成は成功しているので続行
     }
 
     // organization_members テーブルに挿入
@@ -329,13 +286,12 @@ app.post("/make-server-04680042/auth/signup", async (c) => {
 
     return c.json({
       success: true,
-      message: '確認メールを送信しました。メールに記載されたリンクをクリックしてアカウントを有効化してください。',
+      message: 'ユーザー登録が完了しました',
       user: {
         id: data.user.id,
         email: data.user.email,
         name: name,
-      },
-      emailVerificationRequired: true,
+      }
     });
 
   } catch (error) {

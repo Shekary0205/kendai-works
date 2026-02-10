@@ -158,42 +158,6 @@ export default function App() {
       }
     };
 
-    // メール確認トークンの処理（新規登録時のメールアドレス確認）
-    const handleEmailVerification = async () => {
-      const params = new URLSearchParams(window.location.search);
-      const tokenHash = params.get('token_hash') || params.get('token');
-      const type = params.get('type');
-
-      // signup または email タイプのトークンを処理
-      if (!tokenHash || (type !== 'signup' && type !== 'email')) return null;
-
-      try {
-        const { data, error } = await supabase.auth.verifyOtp({
-          token_hash: tokenHash,
-          type: type === 'signup' ? 'signup' : 'email',
-        });
-
-        if (error) {
-          console.error('Email verification error:', error);
-          if (error.message.includes('expired') || error.message.includes('invalid')) {
-            alert('確認リンクの有効期限が切れています。再度登録を行ってください。');
-          } else {
-            alert('メール確認に失敗しました: ' + error.message);
-          }
-          window.history.replaceState(null, '', window.location.pathname);
-          return null;
-        }
-
-        // URLをクリーンアップ
-        window.history.replaceState(null, '', window.location.pathname);
-        return data;
-      } catch (error) {
-        console.error('Email verification failed:', error);
-        window.history.replaceState(null, '', window.location.pathname);
-        return null;
-      }
-    };
-
     // PKCEフローのcodeパラメータを処理
     const handlePKCECode = async () => {
       const params = new URLSearchParams(window.location.search);
@@ -250,21 +214,6 @@ export default function App() {
         }
         // トークン検証失敗時はリカバリーモード解除してログイン画面へ
         setRecoveryMode(false);
-        setLoading(false);
-        return;
-      }
-
-      // token_hash + type=signup/email の場合（メール確認フロー）
-      const hasSignupToken = (params.has('token_hash') || params.has('token'))
-        && (params.get('type') === 'signup' || params.get('type') === 'email');
-      if (hasSignupToken) {
-        const result = await handleEmailVerification();
-        if (result?.session) {
-          // メール確認成功 → 通常のログインフローに任せる（onAuthStateChangeが処理）
-          setLoading(false);
-          return;
-        }
-        // 失敗時はログイン画面へ
         setLoading(false);
         return;
       }
