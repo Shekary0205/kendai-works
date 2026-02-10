@@ -208,21 +208,22 @@ app.post("/make-server-04680042/auth/signup", async (c) => {
     const { data, error } = await supabase.auth.admin.createUser({
       email: email,
       password: password,
-      user_metadata: {
+      user_metadata: { 
         name: name,
         organizations: [inviteData.organizationId],
       },
+      // Automatically confirm the user's email since an email server hasn't been configured.
       email_confirm: true
     });
 
     if (error) {
       console.error('User creation error:', error);
-
+      
       // Check for duplicate email
       if (error.message.includes('already registered')) {
         return c.json({ error: 'このメールアドレスは既に登録されています' }, 400);
       }
-
+      
       return c.json({ error: `ユーザー登録エラー: ${error.message}` }, 400);
     }
 
