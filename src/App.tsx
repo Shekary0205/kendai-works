@@ -43,8 +43,15 @@ export default function App() {
   });
   const [loading, setLoading] = useState(true);
   const [isRecoveryMode, setIsRecoveryMode] = useState(false);
+  const isRecoveryModeRef = useRef(false);
   const [showFirstLoginGuide, setShowFirstLoginGuide] = useState(false);
   const supabase = createClient();
+
+  // isRecoveryModeの更新をrefにも同期
+  const setRecoveryMode = (value: boolean) => {
+    setIsRecoveryMode(value);
+    isRecoveryModeRef.current = value;
+  };
 
   // 画面変更時にブラウザ履歴を更新（ログイン前の画面のみ）
   const setCurrentScreen = (screen: ScreenType, addToHistory = true) => {
@@ -197,14 +204,16 @@ export default function App() {
       // トークンベースのリカバリー（Supabaseからのリダイレクト）を処理
       const hasToken = params.has('token') && params.get('type') === 'recovery';
       if (hasToken) {
+        // リカバリーモードをrefに先に設定（onAuthStateChangeより先に）
+        setRecoveryMode(true);
         const result = await handleTokenRecovery();
         if (result?.session) {
-          setIsRecoveryMode(true);
           setCurrentScreenState('updatePassword');
           setLoading(false);
           return;
         }
-        // トークン検証失敗時はログイン画面へ
+        // トークン検証失敗時はリカバリーモード解除してログイン画面へ
+        setRecoveryMode(false);
         setLoading(false);
         return;
       }
@@ -214,18 +223,27 @@ export default function App() {
       if (hasCode) {
         // type=recovery パラメータがあるかチェック（リカバリーフロー判別）
         const isRecoveryFlow = params.get('type') === 'recovery';
+
+        // リカバリーフローの場合、exchangeCodeForSessionが内部でSIGNED_INを発火する前に
+        // refにフラグをセットしておく（onAuthStateChange内でSIGNED_INをブロックするため）
+        if (isRecoveryFlow) {
+          setRecoveryMode(true);
+        }
+
         const result = await handlePKCECode();
         if (result?.session) {
           if (isRecoveryFlow) {
             // パスワードリセットの場合はパスワード更新画面へ
-            setIsRecoveryMode(true);
             setCurrentScreenState('updatePassword');
           }
           // 通常のログインフローの場合はonAuthStateChangeに任せる
           setLoading(false);
           return;
         }
-        // コード交換失敗時はログイン画面へ
+        // コード交換失敗時はリカバリーモード解除してログイン画面へ
+        if (isRecoveryFlow) {
+          setRecoveryMode(false);
+        }
         setLoading(false);
         return;
       }
@@ -235,7 +253,7 @@ export default function App() {
 
       if (hasRecoveryToken) {
         // リカバリーモードをセット
-        setIsRecoveryMode(true);
+        setRecoveryMode(true);
         setCurrentScreenState('updatePassword');
         setLoading(false);
         // URLのハッシュをクリア（見た目を綺麗に）
@@ -318,13 +336,13 @@ export default function App() {
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
       // パスワードリカバリーイベントを検出
       if (event === 'PASSWORD_RECOVERY') {
-        setIsRecoveryMode(true);
+        setRecoveryMode(true);
         setCurrentScreenState('updatePassword');
         return;
       }
 
-      // リカバリーモード中はSIGNED_INを無視
-      if (isRecoveryMode && event === 'SIGNED_IN') {
+      // リカバリーモード中はSIGNED_INを無視（refで最新値を参照）
+      if (isRecoveryModeRef.current && event === 'SIGNED_IN') {
         return;
       }
 
@@ -395,14 +413,14 @@ export default function App() {
         setSelectedOrganization(null);
         localStorage.removeItem('selectedOrganization');
         setCurrentScreenState('login');
-        setIsRecoveryMode(false);
+        setRecoveryMode(false);
       }
     });
 
     return () => {
       subscription.unsubscribe();
     };
-  }, [isRecoveryMode]);
+  }, []);
 
   const handleLogin = async (email: string, password: string) => {
     const { data, error } = await supabase.auth.signInWithPassword({
@@ -514,7 +532,7 @@ export default function App() {
           )}
           {currentScreen === 'updatePassword' && (
             <UpdatePasswordForm onSwitchToLogin={() => {
-              setIsRecoveryMode(false);
+              setRecoveryMode(false);
               setCurrentScreen('login');
             }} />
           )}
