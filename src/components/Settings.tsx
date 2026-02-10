@@ -371,7 +371,9 @@ export function Settings({
 
       const result = await response.json();
       if (response.ok && result.success) {
-        alert(result.message);
+        alert('パスワードリセットメールを送信しました。メールに記載されたリンクからパスワードを再設定してください。\n\nセキュリティのため、ログアウトします。');
+        // セキュリティのためログアウト（onAuthStateChangeでログイン画面に遷移）
+        await supabase.auth.signOut();
       } else {
         alert(result.error || 'パスワードリセットに失敗しました');
       }

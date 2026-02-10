@@ -39,7 +39,7 @@ export function PasswordResetForm({ onSwitchToLogin }: PasswordResetFormProps) {
     return (
       <div>
         <div className="text-center mb-6">
-          <h2 className="text-gray-900 mb-2">メールを送信しまし���</h2>
+          <h2 className="text-gray-900 mb-2">メールを送信しました</h2>
           <p className="text-gray-600">
             パスワードリセットの手順をご確認ください
           </p>

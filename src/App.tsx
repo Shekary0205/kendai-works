@@ -212,11 +212,16 @@ export default function App() {
       // PKCEコードがある場合は処理
       const hasCode = params.has('code');
       if (hasCode) {
+        // type=recovery パラメータがあるかチェック（リカバリーフロー判別）
+        const isRecoveryFlow = params.get('type') === 'recovery';
         const result = await handlePKCECode();
         if (result?.session) {
-          // パスワードリセットの場合はパスワード更新画面へ
-          setIsRecoveryMode(true);
-          setCurrentScreenState('updatePassword');
+          if (isRecoveryFlow) {
+            // パスワードリセットの場合はパスワード更新画面へ
+            setIsRecoveryMode(true);
+            setCurrentScreenState('updatePassword');
+          }
+          // 通常のログインフローの場合はonAuthStateChangeに任せる
           setLoading(false);
           return;
         }
@@ -508,7 +513,10 @@ export default function App() {
             <PasswordResetForm onSwitchToLogin={() => setCurrentScreen('login')} />
           )}
           {currentScreen === 'updatePassword' && (
-            <UpdatePasswordForm onSwitchToLogin={() => setCurrentScreen('login')} />
+            <UpdatePasswordForm onSwitchToLogin={() => {
+              setIsRecoveryMode(false);
+              setCurrentScreen('login');
+            }} />
           )}
 
           {/* 機能紹介 */}
