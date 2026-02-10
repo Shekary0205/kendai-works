@@ -85,6 +85,7 @@ interface SharedCalendarProps {
   organizationId: string;
   organizationMembers: Member[];
   currentUserId: string;
+  userRole?: 'admin' | 'member';
   onNavigateToTask?: (taskType: 'todo' | 'project', taskId: string, projectId?: string) => void;
   initialShowTasks?: boolean;
   onShowTasksChange?: (show: boolean) => void;
@@ -99,7 +100,7 @@ const ORGANIZATIONS = [
   { id: 'org-005', name: '部長会' },
 ];
 
-export function SharedCalendar({ organizationName, organizationId, organizationMembers, currentUserId, onNavigateToTask, initialShowTasks = false, onShowTasksChange }: SharedCalendarProps) {
+export function SharedCalendar({ organizationName, organizationId, organizationMembers, currentUserId, userRole = 'member', onNavigateToTask, initialShowTasks = false, onShowTasksChange }: SharedCalendarProps) {
   const [currentDate, setCurrentDate] = useState(new Date());
   const [events, setEvents] = useState<Event[]>([]);
   const [sharedEvents, setSharedEvents] = useState<Event[]>([]);
@@ -962,6 +963,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
           organizationId={organizationId}
           organizationMembers={organizationMembers}
           currentUserId={currentUserId}
+          userRole={userRole}
           onClose={() => {
             setShowEventDetail(false);
             setSelectedEvent(null);
@@ -1153,12 +1155,13 @@ interface EventDetailModalProps {
   organizationId: string;
   organizationMembers: Member[];
   currentUserId: string;
+  userRole: 'admin' | 'member';
   onClose: () => void;
   onEdit: () => void;
   onDelete: (eventId: string) => Promise<void>;
 }
 
-function EventDetailModal({ event, organizationId, organizationMembers, currentUserId, onClose, onEdit, onDelete }: EventDetailModalProps) {
+function EventDetailModal({ event, organizationId, organizationMembers, currentUserId, userRole, onClose, onEdit, onDelete }: EventDetailModalProps) {
   const [comments, setComments] = useState<Comment[]>([]);
   const [newComment, setNewComment] = useState('');
   const [loadingComments, setLoadingComments] = useState(false);
@@ -1166,8 +1169,8 @@ function EventDetailModal({ event, organizationId, organizationMembers, currentU
   const [deleting, setDeleting] = useState(false);
   const supabase = createClient();
 
-  // 共有イベントでなく、他団体のイベントでなく、作成者が自分か作成者が不明な場合は編集可能
-  const canEdit = !event.isShared && !event.fromOrganizationId && (!event.createdBy || event.createdBy === currentUserId);
+  // 共有イベントでなく、他団体のイベントでなく、作成者が自分かadminの場合は編集可能
+  const canEdit = !event.isShared && !event.fromOrganizationId && (!event.createdBy || event.createdBy === currentUserId || userRole === 'admin');
 
   // 日付フォーマット
   const formatEventDate = (date: Date) => {

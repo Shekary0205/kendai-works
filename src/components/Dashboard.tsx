@@ -866,6 +866,7 @@ export function Dashboard({
               organizationId={organizationId}
               organizationMembers={members}
               currentUserId={userId}
+              userRole={currentUserRole}
               onNavigateToTask={handleNavigateToTask}
               initialShowTasks={showTasksOnCalendar}
               onShowTasksChange={setShowTasksOnCalendar}
