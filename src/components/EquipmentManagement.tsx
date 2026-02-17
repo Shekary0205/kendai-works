@@ -1555,13 +1555,29 @@ function EquipmentModal({
               className="hidden"
             />
             {imagePreview || existingImageUrl ? (
-              <div className="relative">
+              <div>
                 <img
                   src={imagePreview || existingImageUrl || ''}
                   alt="備品写真"
                   className="w-full h-48 object-cover rounded-lg border-2 border-gray-200"
                 />
-                <div className="absolute top-2 right-2">
+                <div className="flex gap-2 mt-2">
+                  <button
+                    type="button"
+                    onClick={() => cameraInputRef.current?.click()}
+                    className="flex-1 py-2 border border-gray-300 rounded-lg flex items-center justify-center gap-1.5 text-sm text-gray-700 hover:bg-gray-50 transition-colors"
+                  >
+                    <Camera className="w-4 h-4" />
+                    撮影
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => libraryInputRef.current?.click()}
+                    className="flex-1 py-2 border border-gray-300 rounded-lg flex items-center justify-center gap-1.5 text-sm text-gray-700 hover:bg-gray-50 transition-colors"
+                  >
+                    <ImageIcon className="w-4 h-4" />
+                    選択
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -1570,27 +1586,10 @@ function EquipmentModal({
                         onRemoveExistingImage();
                       }
                     }}
-                    className="p-2 bg-white bg-opacity-90 rounded-full shadow-md hover:bg-opacity-100 transition-all"
+                    className="py-2 px-4 border border-red-300 rounded-lg flex items-center justify-center gap-1.5 text-sm text-red-600 hover:bg-red-50 transition-colors"
                   >
-                    <Trash2 className="w-4 h-4 text-red-500" />
-                  </button>
-                </div>
-                <div className="absolute bottom-2 right-2 flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => cameraInputRef.current?.click()}
-                    className="px-3 py-1.5 bg-white bg-opacity-90 rounded-lg shadow-md hover:bg-opacity-100 transition-all flex items-center gap-1.5 text-xs font-medium text-gray-700"
-                  >
-                    <Camera className="w-4 h-4" />
-                    撮影
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => libraryInputRef.current?.click()}
-                    className="px-3 py-1.5 bg-white bg-opacity-90 rounded-lg shadow-md hover:bg-opacity-100 transition-all flex items-center gap-1.5 text-xs font-medium text-gray-700"
-                  >
-                    <ImageIcon className="w-4 h-4" />
-                    選択
+                    <Trash2 className="w-4 h-4" />
+                    削除
                   </button>
                 </div>
               </div>
