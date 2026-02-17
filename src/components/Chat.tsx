@@ -97,11 +97,13 @@ interface ChatProps {
   currentUserId: string;
   currentUserName: string;
   onBack: () => void;
+  initialChatTargetId?: string; // 'member:ID' or 'group:ID' 形式
+  onClearInitialTarget?: () => void;
 }
 
 type ChatTarget = { type: 'member'; data: Member } | { type: 'group'; data: Group } | { type: 'crossOrgMember'; data: Member } | null;
 
-export function Chat({ organizationName, organizationId, currentUserId, currentUserName, onBack }: ChatProps) {
+export function Chat({ organizationName, organizationId, currentUserId, currentUserName, onBack, initialChatTargetId, onClearInitialTarget }: ChatProps) {
   const [members, setMembers] = useState<Member[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);
   const [organizationMembers, setOrganizationMembers] = useState<OrganizationMember[]>([]);
@@ -719,10 +721,40 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   // データ読み込み完了後にURLからチャット相手を復元（初回のみ）
   useEffect(() => {
     if (!loading && !initialRestoreDone && (members.length > 0 || groups.length > 0 || crossOrgConversations.length > 0)) {
-      restoreChatTargetFromUrl();
+      // プッシュ通知からのターゲットIDがある場合はそちらを優先
+      if (initialChatTargetId) {
+        const [type, id] = initialChatTargetId.split(':');
+        let found = false;
+        if (type === 'group') {
+          const group = groups.find(g => g.id === id);
+          if (group) {
+            setSelectedTarget({ type: 'group', data: group });
+            setShowMemberList(false);
+            found = true;
+          }
+        } else if (type === 'member') {
+          const member = members.find(m => m.id === id);
+          if (member) {
+            setSelectedTarget({ type: 'member', data: member });
+            setShowMemberList(false);
+            found = true;
+          }
+          if (!found) {
+            const crossOrgMember = crossOrgConversations.find(m => m.id === id);
+            if (crossOrgMember) {
+              setSelectedTarget({ type: 'crossOrgMember', data: crossOrgMember });
+              setShowMemberList(false);
+              found = true;
+            }
+          }
+        }
+        onClearInitialTarget?.();
+      } else {
+        restoreChatTargetFromUrl();
+      }
       setInitialRestoreDone(true);
     }
-  }, [loading, members, groups, crossOrgConversations, initialRestoreDone, restoreChatTargetFromUrl]);
+  }, [loading, members, groups, crossOrgConversations, initialRestoreDone, restoreChatTargetFromUrl, initialChatTargetId, onClearInitialTarget]);
 
   // ターゲット選択時にメッセージを取得
   useEffect(() => {

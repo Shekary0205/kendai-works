@@ -7078,7 +7078,7 @@ app.post("/make-server-04680042/chats/:organizationId/:partnerId/messages", asyn
         user.id,
         senderName,
         message.id,
-        'chat'
+        `chat:member:${user.id}`
       );
     }
 
@@ -8861,7 +8861,7 @@ app.post("/make-server-04680042/chats/:organizationId/groups/:groupId/messages",
             user.id,
             senderName,
             message.id,
-            'chat'
+            `chat:group:${groupId}`
           );
         } else {
           // 通常の通知
@@ -8875,7 +8875,7 @@ app.post("/make-server-04680042/chats/:organizationId/groups/:groupId/messages",
             user.id,
             senderName,
             message.id,
-            'chat'
+            `chat:group:${groupId}`
           );
         }
       }
@@ -9296,6 +9296,7 @@ async function createNotification(
         data: {
           type,
           relatedId,
+          senderId,
           link,
           tag: `${type}-${relatedId || Date.now()}`,
         },

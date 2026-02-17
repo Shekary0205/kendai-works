@@ -48,6 +48,8 @@ export function Dashboard({
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [navigatedFromCalendar, setNavigatedFromCalendar] = useState(false);
   const [showTasksOnCalendar, setShowTasksOnCalendar] = useState(false);
+  // プッシュ通知からのチャットナビゲーション用
+  const [chatTargetId, setChatTargetId] = useState<string | null>(null);
   const [currentView, setCurrentViewState] = useState<'dashboard' | 'calendar' | 'todo' | 'settings' | 'members' | 'chat' | 'projects' | 'manual' | 'equipment' | 'survey'>(() => {
     // URLから初期ビューを取得
     const params = new URLSearchParams(window.location.search);
@@ -136,6 +138,50 @@ export function Dashboard({
       window.removeEventListener('popstate', handlePopState);
     };
   }, []);
+
+  // プッシュ通知クリック時のナビゲーション処理
+  const handleNotificationNavigation = useCallback((link: string) => {
+    if (link.startsWith('chat:')) {
+      // chat:member:ID or chat:group:ID 形式
+      const targetId = link.replace('chat:', '');
+      setChatTargetId(targetId);
+      setCurrentView('chat');
+    } else if (link === 'chat') {
+      setCurrentView('chat');
+    } else if (link === 'todo') {
+      setCurrentView('todo');
+    } else if (link === 'calendar') {
+      setCurrentView('calendar');
+    } else if (link === 'members') {
+      setCurrentView('members');
+    }
+  }, [setCurrentView]);
+
+  // Service Workerからのプッシュ通知クリックメッセージを受信
+  useEffect(() => {
+    const handleServiceWorkerMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'NOTIFICATION_CLICK' && event.data?.notificationData?.link) {
+        handleNotificationNavigation(event.data.notificationData.link);
+      }
+    };
+
+    navigator.serviceWorker?.addEventListener('message', handleServiceWorkerMessage);
+
+    // URLパラメータからのプッシュ通知ナビゲーション（アプリが閉じていた場合）
+    const params = new URLSearchParams(window.location.search);
+    const notificationLink = params.get('notificationLink');
+    if (notificationLink) {
+      handleNotificationNavigation(notificationLink);
+      // パラメータをクリーンアップ
+      const url = new URL(window.location.href);
+      url.searchParams.delete('notificationLink');
+      window.history.replaceState(null, '', url.toString());
+    }
+
+    return () => {
+      navigator.serviceWorker?.removeEventListener('message', handleServiceWorkerMessage);
+    };
+  }, [handleNotificationNavigation]);
 
   // タスクへのナビゲーションハンドラ
   const handleNavigateToTask = useCallback((taskType: 'todo' | 'project', taskId: string, projectId?: string) => {
@@ -550,14 +596,8 @@ export function Dashboard({
 
   const handleNotificationClick = (notification: Notification) => {
     // 通知のリンクに基づいてナビゲート
-    if (notification.link === 'chat') {
-      setCurrentView('chat');
-    } else if (notification.link === 'todo') {
-      setCurrentView('todo');
-    } else if (notification.link === 'calendar') {
-      setCurrentView('calendar');
-    } else if (notification.link === 'members') {
-      setCurrentView('members');
+    if (notification.link) {
+      handleNotificationNavigation(notification.link);
     }
     setShowNotifications(false);
   };
@@ -926,6 +966,8 @@ export function Dashboard({
             currentUserId={userId}
             currentUserName={userName}
             onBack={goBackWithScroll}
+            initialChatTargetId={chatTargetId || undefined}
+            onClearInitialTarget={() => setChatTargetId(null)}
           />
         )}
 

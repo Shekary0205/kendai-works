@@ -71,8 +71,9 @@ self.addEventListener('notificationclick', function(event) {
     return;
   }
 
-  // 通知に含まれるURLを開く
-  const urlToOpen = event.notification.data?.url || '/';
+  // 通知に含まれるデータを取得
+  const notificationData = event.notification.data || {};
+  const urlToOpen = notificationData.url || '/';
 
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true })
@@ -82,17 +83,23 @@ self.addEventListener('notificationclick', function(event) {
           const client = clientList[i];
           if (client.url.includes(self.location.origin) && 'focus' in client) {
             client.focus();
-            // URLを変更（アプリ内ナビゲーション）
+            // 通知データを含めてメッセージを送信
             client.postMessage({
               type: 'NOTIFICATION_CLICK',
-              url: urlToOpen
+              url: urlToOpen,
+              notificationData: notificationData
             });
             return;
           }
         }
         // 開いているタブがなければ新しいタブを開く
+        // 通知データをURLパラメータに含める
+        const openUrl = new URL(urlToOpen, self.location.origin);
+        if (notificationData.link) {
+          openUrl.searchParams.set('notificationLink', notificationData.link);
+        }
         if (clients.openWindow) {
-          return clients.openWindow(urlToOpen);
+          return clients.openWindow(openUrl.toString());
         }
       })
   );
