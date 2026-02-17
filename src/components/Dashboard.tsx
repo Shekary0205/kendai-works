@@ -255,6 +255,17 @@ export function Dashboard({
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
 
+  // 未読通知数を各カテゴリごとに計算
+  const unreadChatCount = notifications.filter(
+    n => !n.read && (n.type === 'chat_message' || n.type === 'mention')
+  ).length;
+  const unreadTaskCount = notifications.filter(
+    n => !n.read && (n.type === 'task_assigned' || n.type === 'task_comment')
+  ).length;
+  const unreadSurveyCount = notifications.filter(
+    n => !n.read && n.type === 'survey'
+  ).length;
+
   // 通知を取得
   const fetchNotifications = async () => {
     try {
@@ -677,10 +688,15 @@ export function Dashboard({
               </div>
 
               {/* メッセージ */}
-              <div 
+              <div
                 onClick={() => setCurrentView('chat')}
-                className="bg-white rounded-2xl shadow-lg p-6 hover:shadow-xl transition-shadow cursor-pointer"
+                className="relative bg-white rounded-2xl shadow-lg p-6 hover:shadow-xl transition-shadow cursor-pointer"
               >
+                {unreadChatCount > 0 && (
+                  <span className="absolute -top-2 -right-2 bg-red-500 text-white text-xs font-bold rounded-full min-w-[22px] h-[22px] flex items-center justify-center px-1.5 shadow-md">
+                    {unreadChatCount > 99 ? '99+' : unreadChatCount}
+                  </span>
+                )}
                 <div className="w-12 h-12 bg-indigo-100 rounded-xl flex items-center justify-center mb-4">
                   <MessageCircle className="w-6 h-6 text-indigo-600" />
                 </div>
@@ -705,10 +721,15 @@ export function Dashboard({
               </div>
 
               {/* Todoリスト */}
-              <div 
+              <div
                 onClick={() => setCurrentView('todo')}
-                className="bg-white rounded-2xl shadow-lg p-6 hover:shadow-xl transition-shadow cursor-pointer"
+                className="relative bg-white rounded-2xl shadow-lg p-6 hover:shadow-xl transition-shadow cursor-pointer"
               >
+                {unreadTaskCount > 0 && (
+                  <span className="absolute -top-2 -right-2 bg-red-500 text-white text-xs font-bold rounded-full min-w-[22px] h-[22px] flex items-center justify-center px-1.5 shadow-md">
+                    {unreadTaskCount > 99 ? '99+' : unreadTaskCount}
+                  </span>
+                )}
                 <div className="w-12 h-12 bg-green-100 rounded-xl flex items-center justify-center mb-4">
                   <ListTodo className="w-6 h-6 text-green-600" />
                 </div>
@@ -763,8 +784,13 @@ export function Dashboard({
               {/* アンケート */}
               <div
                 onClick={() => setCurrentView('survey')}
-                className="bg-white rounded-2xl shadow-lg p-6 hover:shadow-xl transition-shadow cursor-pointer"
+                className="relative bg-white rounded-2xl shadow-lg p-6 hover:shadow-xl transition-shadow cursor-pointer"
               >
+                {unreadSurveyCount > 0 && (
+                  <span className="absolute -top-2 -right-2 bg-red-500 text-white text-xs font-bold rounded-full min-w-[22px] h-[22px] flex items-center justify-center px-1.5 shadow-md">
+                    {unreadSurveyCount > 99 ? '99+' : unreadSurveyCount}
+                  </span>
+                )}
                 <div className="w-12 h-12 bg-red-100 rounded-xl flex items-center justify-center mb-4">
                   <ClipboardList className="w-6 h-6 text-red-600" />
                 </div>

@@ -9287,7 +9287,8 @@ async function createNotification(
       'task_comment',
       'role_changed',
       'new_member',
-      'manual_added'
+      'manual_added',
+      'survey'
     ];
     if (pushNotificationTypes.includes(type)) {
       sendPushNotification(supabase, userId, organizationId, {
@@ -11458,6 +11459,31 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
     const existingSurveys = await kv.get(surveysKey) || [];
     await kv.set(surveysKey, [newSurvey, ...existingSurveys]);
 
+    // 団体内メンバーに通知を送信
+    const { data: orgMembers } = await supabase
+      .from('organization_members')
+      .select('user_id')
+      .eq('organization_id', organizationId);
+
+    if (orgMembers) {
+      for (const member of orgMembers) {
+        if (member.user_id !== user.id) {
+          await createNotification(
+            supabase,
+            member.user_id,
+            organizationId,
+            'survey',
+            '新しいアンケート',
+            `「${title}」が作成されました`,
+            user.id,
+            user.user_metadata?.name || user.email,
+            newSurvey.id,
+            'survey'
+          );
+        }
+      }
+    }
+
     // 外部団体との共有処理
     if (sharedOrganizations && sharedOrganizations.length > 0) {
       // 元団体の名前を先に取得
@@ -11511,13 +11537,18 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
         if (targetOrgMembers && targetOrgMembers.length > 0) {
           // 各メンバーに通知を作成
           for (const member of targetOrgMembers) {
-            await createNotification(supabase, {
-              user_id: member.user_id,
-              organization_id: targetOrgId,
-              type: 'survey',
-              title: 'アンケートが共有されました',
-              message: `${sourceOrgName}から「${title}」というアンケートが共有されました`,
-            });
+            await createNotification(
+              supabase,
+              member.user_id,
+              targetOrgId,
+              'survey',
+              'アンケートが共有されました',
+              `${sourceOrgName}から「${title}」というアンケートが共有されました`,
+              user.id,
+              user.user_metadata?.name || user.email,
+              newSurvey.id,
+              'survey'
+            );
           }
         }
       }
