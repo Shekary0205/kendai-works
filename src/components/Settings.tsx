@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X, Target, Calendar, Trash2, AlertTriangle } from 'lucide-react';
+import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X, Target, Calendar, Trash2, AlertTriangle, Link } from 'lucide-react';
 import {
   isPushNotificationSupported,
   getNotificationPermission,
@@ -113,6 +113,11 @@ export function Settings({
   const [pendingApproverNames, setPendingApproverNames] = useState<string[]>([]);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
 
+  // 招待リンク関連
+  const [inviteLinks, setInviteLinks] = useState<any[]>([]);
+  const [isGeneratingLink, setIsGeneratingLink] = useState(false);
+  const [copiedLink, setCopiedLink] = useState<string | null>(null);
+
   const days = ['月', '火', '水', '木', '金'];
   const periods = [1, 2, 3, 4, 5, 6];
 
@@ -169,6 +174,13 @@ export function Settings({
 
     fetchProfile();
   }, [currentUser]);
+
+  // 管理者の場合、招待リンク一覧を取得
+  useEffect(() => {
+    if (isAdmin) {
+      fetchInviteLinks();
+    }
+  }, [isAdmin, organizationId]);
 
   // ユーザーが参加しているアプリ内団体を取得
   useEffect(() => {
@@ -438,6 +450,84 @@ export function Settings({
     navigator.clipboard.writeText(code);
     setCopiedCode(code);
     setTimeout(() => setCopiedCode(null), 2000);
+  };
+
+  // 招待リンク生成
+  const handleGenerateInviteLink = async () => {
+    setIsGeneratingLink(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) {
+        alert('ログインセッションが切れています。再度ログインしてください。');
+        return;
+      }
+
+      const response = await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/invite-links/generate`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          organizationId: organizationId,
+          organizationName: organizationName,
+        }),
+      });
+
+      const result = await response.json();
+      if (!response.ok) {
+        alert(`エラー: ${result.error}`);
+        return;
+      }
+
+      const linkUrl = `${window.location.origin}${window.location.pathname}?invite=${result.token}`;
+      await navigator.clipboard.writeText(linkUrl);
+      setCopiedLink(result.token);
+      setTimeout(() => setCopiedLink(null), 3000);
+
+      // リスト更新
+      setInviteLinks([
+        { token: result.token, expiresAt: result.expiresAt, createdAt: new Date().toISOString() },
+        ...inviteLinks
+      ]);
+
+      alert('招待リンクを生成しクリップボードにコピーしました！');
+    } catch (error) {
+      console.error('Invite link generation error:', error);
+      alert('招待リンクの生成に失敗しました');
+    } finally {
+      setIsGeneratingLink(false);
+    }
+  };
+
+  // 招待リンクのコピー
+  const handleCopyLink = (token: string) => {
+    const linkUrl = `${window.location.origin}${window.location.pathname}?invite=${token}`;
+    navigator.clipboard.writeText(linkUrl);
+    setCopiedLink(token);
+    setTimeout(() => setCopiedLink(null), 2000);
+  };
+
+  // 招待リンク一覧取得
+  const fetchInviteLinks = async () => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/invite-links/${organizationId}`,
+        {
+          headers: { 'Authorization': `Bearer ${session.access_token}` },
+        }
+      );
+
+      if (response.ok) {
+        const result = await response.json();
+        setInviteLinks(result.links || []);
+      }
+    } catch (error) {
+      console.error('Fetch invite links error:', error);
+    }
   };
 
   const handleJoinOrganization = async () => {
@@ -1499,6 +1589,49 @@ export function Settings({
                   </button>
                 </div>
               ))}
+            </div>
+
+            {/* 招待リンク生成 */}
+            <div className="border-t border-gray-200 pt-4 mt-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-green-50 rounded-lg">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <Link className="w-4 h-4 text-green-600" />
+                    <p className="text-gray-900">招待リンク生成</p>
+                  </div>
+                  <p className="text-gray-600 text-sm mt-1">
+                    24時間有効・何度でも使用可能なリンクを生成
+                  </p>
+                </div>
+                <button
+                  onClick={handleGenerateInviteLink}
+                  className="px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-600 text-white rounded-lg hover:from-green-600 hover:to-emerald-700 transition-all shadow-md hover:shadow-lg whitespace-nowrap"
+                  disabled={isGeneratingLink}
+                >
+                  {isGeneratingLink ? '生成中...' : '招待リンク生成'}
+                </button>
+              </div>
+
+              <div className="space-y-2 mt-2">
+                {inviteLinks.map((link) => (
+                  <div key={link.token} className="flex items-center justify-between p-4 bg-gray-50 rounded-lg">
+                    <div className="min-w-0 flex-1 mr-3">
+                      <p className="text-gray-900 text-sm truncate">
+                        ...?invite={link.token.slice(0, 8)}...
+                      </p>
+                      <p className="text-gray-600 text-sm mt-1">
+                        有効期限: {formatDate(link.expiresAt)}
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => handleCopyLink(link.token)}
+                      className="px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-600 text-white rounded-lg hover:from-green-600 hover:to-emerald-700 transition-all shadow-md hover:shadow-lg whitespace-nowrap flex-shrink-0"
+                    >
+                      {copiedLink === link.token ? 'コピー済み' : 'コピー'}
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
         </div>

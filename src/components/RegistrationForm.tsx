@@ -1,10 +1,15 @@
 import React, { useState } from 'react';
-import { Mail, Lock, User, Users, Check, Key, Bell } from 'lucide-react';
+import { Mail, Lock, User, Users, Check, Key, Bell, Link } from 'lucide-react';
 import { projectId, publicAnonKey } from '../utils/supabase/info';
 import { isPushNotificationSupported, registerServiceWorker, requestNotificationPermission } from '../utils/pushNotification';
 
 interface RegistrationFormProps {
   onSwitchToLogin: () => void;
+  inviteLinkData?: {
+    token: string;
+    organizationId: string;
+    organizationName: string;
+  };
 }
 
 const ORGANIZATIONS = [
@@ -15,7 +20,7 @@ const ORGANIZATIONS = [
   'KPAL',
 ];
 
-export function RegistrationForm({ onSwitchToLogin }: RegistrationFormProps) {
+export function RegistrationForm({ onSwitchToLogin, inviteLinkData }: RegistrationFormProps) {
   const [formData, setFormData] = useState({
     name: '',
     email: '',
@@ -45,7 +50,7 @@ export function RegistrationForm({ onSwitchToLogin }: RegistrationFormProps) {
       newErrors.password = 'パスワードは8文字以上で入力してください';
     }
     
-    if (!formData.inviteCode || formData.inviteCode.trim() === '') {
+    if (!inviteLinkData && (!formData.inviteCode || formData.inviteCode.trim() === '')) {
       newErrors.inviteCode = '招待コードを入力してください';
     }
     
@@ -61,19 +66,32 @@ export function RegistrationForm({ onSwitchToLogin }: RegistrationFormProps) {
     setIsLoading(true);
     
     try {
-      // サーバーに登録リクエストを送信
-      const response = await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/auth/signup`, {
+      // 招待リンクモードか通常モードかでAPI先を分岐
+      const apiEndpoint = inviteLinkData
+        ? `https://${projectId}.supabase.co/functions/v1/make-server-04680042/auth/signup-with-link`
+        : `https://${projectId}.supabase.co/functions/v1/make-server-04680042/auth/signup`;
+
+      const requestBody = inviteLinkData
+        ? {
+            name: formData.name,
+            email: formData.email,
+            password: formData.password,
+            token: inviteLinkData.token,
+          }
+        : {
+            name: formData.name,
+            email: formData.email,
+            password: formData.password,
+            inviteCode: formData.inviteCode.trim().toUpperCase(),
+          };
+
+      const response = await fetch(apiEndpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${publicAnonKey}`,
         },
-        body: JSON.stringify({
-          name: formData.name,
-          email: formData.email,
-          password: formData.password,
-          inviteCode: formData.inviteCode.trim().toUpperCase(),
-        }),
+        body: JSON.stringify(requestBody),
       });
 
       const result = await response.json();
@@ -82,6 +100,12 @@ export function RegistrationForm({ onSwitchToLogin }: RegistrationFormProps) {
         setErrors({ submit: result.error || '登録に失敗しました' });
         setIsLoading(false);
         return;
+      }
+
+      // 招待リンク関連のlocalStorageをクリア
+      if (inviteLinkData) {
+        localStorage.removeItem('pendingInviteToken');
+        localStorage.removeItem('pendingInviteData');
       }
 
       // プッシュ通知を有効にする場合
@@ -190,35 +214,49 @@ export function RegistrationForm({ onSwitchToLogin }: RegistrationFormProps) {
             </div>
           </div>
 
-          {/* 招待コード入力 */}
-          <div>
-            <label htmlFor="inviteCode" className="block text-gray-700 mb-2">
-              招待コード
-            </label>
-            <div className="relative">
-              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                <Key className="h-5 w-5 text-gray-400" />
+          {/* 招待リンクモード: 団体名バナー / 通常モード: 招待コード入力 */}
+          {inviteLinkData ? (
+            <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 bg-blue-100 rounded-full flex items-center justify-center flex-shrink-0">
+                  <Link className="w-5 h-5 text-blue-600" />
+                </div>
+                <div>
+                  <p className="text-sm text-blue-600 font-medium">招待リンクで参加</p>
+                  <p className="text-blue-900 font-bold">{inviteLinkData.organizationName}</p>
+                </div>
               </div>
-              <input
-                id="inviteCode"
-                type="text"
-                value={formData.inviteCode}
-                onChange={(e) => handleChange('inviteCode', e.target.value.toUpperCase())}
-                className={`block w-full pl-10 pr-3 py-3 border rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all ${
-                  errors.inviteCode ? 'border-red-500' : 'border-gray-300'
-                }`}
-                placeholder="XXXXXXXX"
-                maxLength={8}
-                required
-              />
             </div>
-            {errors.inviteCode && (
-              <p className="mt-1 text-red-500">{errors.inviteCode}</p>
-            )}
-            <p className="mt-1 text-sm text-gray-500">
-              管理者から提供された8桁の招待コードを入力してください
-            </p>
-          </div>
+          ) : (
+            <div>
+              <label htmlFor="inviteCode" className="block text-gray-700 mb-2">
+                招待コード
+              </label>
+              <div className="relative">
+                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                  <Key className="h-5 w-5 text-gray-400" />
+                </div>
+                <input
+                  id="inviteCode"
+                  type="text"
+                  value={formData.inviteCode}
+                  onChange={(e) => handleChange('inviteCode', e.target.value.toUpperCase())}
+                  className={`block w-full pl-10 pr-3 py-3 border rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all ${
+                    errors.inviteCode ? 'border-red-500' : 'border-gray-300'
+                  }`}
+                  placeholder="XXXXXXXX"
+                  maxLength={8}
+                  required
+                />
+              </div>
+              {errors.inviteCode && (
+                <p className="mt-1 text-red-500">{errors.inviteCode}</p>
+              )}
+              <p className="mt-1 text-sm text-gray-500">
+                管理者から提供された8桁の招待コードを入力してください
+              </p>
+            </div>
+          )}
 
           {/* パスワード入力 */}
           <div>

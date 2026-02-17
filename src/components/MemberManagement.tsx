@@ -340,7 +340,7 @@ export function MemberManagement({
             </p>
           </div>
           <p className="text-sm text-gray-500">
-            招待コードは設定画面から生成できます
+            招待コード・招待リンクは設定画面から生成できます
           </p>
         </div>
       </div>

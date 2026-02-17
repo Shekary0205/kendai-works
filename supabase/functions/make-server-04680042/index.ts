@@ -11939,4 +11939,393 @@ app.get("/make-server-04680042/surveys/:organizationId/:surveyId/responses", asy
   }
 });
 
+// ============================================================
+// 招待リンク機能（24時間有効、何度でも使用可能）
+// ============================================================
+
+// 招待リンク生成（管理者のみ）
+app.post("/make-server-04680042/invite-links/generate", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const { organizationId, organizationName } = await c.req.json();
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    if (!organizationId || !organizationName) {
+      return c.json({ error: '団体情報が不足しています' }, 400);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 管理者権限チェック
+    const { data: memberData, error: memberError } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (memberError || !memberData || memberData.role !== 'admin') {
+      return c.json({ error: '招待リンクの生成は管理者のみが行えます' }, 403);
+    }
+
+    const token = crypto.randomUUID();
+    const expiresAt = new Date();
+    expiresAt.setHours(expiresAt.getHours() + 24);
+
+    const inviteLinkData = {
+      token,
+      organizationId,
+      organizationName,
+      createdBy: user.id,
+      createdAt: new Date().toISOString(),
+      expiresAt: expiresAt.toISOString(),
+    };
+
+    await kv.set(`invite_link:${token}`, inviteLinkData);
+
+    // 団体の招待リンク一覧に追加
+    const orgLinksKey = `org_invite_links:${organizationId}`;
+    const orgLinks = await kv.get(orgLinksKey) || [];
+    orgLinks.push(token);
+    await kv.set(orgLinksKey, orgLinks);
+
+    console.log('Invite link generated:', token, 'for organization:', organizationId);
+
+    return c.json({
+      success: true,
+      token,
+      expiresAt: expiresAt.toISOString(),
+    });
+
+  } catch (error) {
+    console.error('Invite link generation error:', error);
+    return c.json({ error: `招待リンク生成中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// 招待リンク検証（認証不要）
+app.get("/make-server-04680042/invite-links/validate/:token", async (c) => {
+  try {
+    const token = c.req.param('token');
+
+    const inviteData = await kv.get(`invite_link:${token}`);
+
+    if (!inviteData) {
+      return c.json({ valid: false, error: '無効な招待リンクです' });
+    }
+
+    if (new Date(inviteData.expiresAt) < new Date()) {
+      // 期限切れのリンクを削除
+      await kv.del(`invite_link:${token}`);
+      const orgLinksKey = `org_invite_links:${inviteData.organizationId}`;
+      const orgLinks = await kv.get(orgLinksKey) || [];
+      await kv.set(orgLinksKey, orgLinks.filter((t: string) => t !== token));
+      return c.json({ valid: false, error: 'この招待リンクは有効期限切れです' });
+    }
+
+    return c.json({
+      valid: true,
+      organizationId: inviteData.organizationId,
+      organizationName: inviteData.organizationName,
+    });
+
+  } catch (error) {
+    console.error('Invite link validation error:', error);
+    return c.json({ valid: false, error: '招待リンクの検証に失敗しました' });
+  }
+});
+
+// 既存ユーザーが招待リンクで団体に参加
+app.post("/make-server-04680042/invite-links/join", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const { token } = await c.req.json();
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    if (!token) {
+      return c.json({ error: '招待トークンが必要です' }, 400);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 招待リンクの検証
+    const inviteData = await kv.get(`invite_link:${token}`);
+    if (!inviteData) {
+      return c.json({ error: '無効な招待リンクです' }, 400);
+    }
+
+    if (new Date(inviteData.expiresAt) < new Date()) {
+      return c.json({ error: 'この招待リンクは有効期限切れです' }, 400);
+    }
+
+    // 既に所属しているかチェック
+    const { data: existingMember } = await supabase
+      .from('organization_members')
+      .select('id')
+      .eq('user_id', user.id)
+      .eq('organization_id', inviteData.organizationId)
+      .single();
+
+    if (existingMember) {
+      return c.json({ error: 'この団体には既に所属しています', alreadyMember: true }, 400);
+    }
+
+    // organization_members に追加
+    const { error: insertError } = await supabase
+      .from('organization_members')
+      .insert({
+        user_id: user.id,
+        organization_id: inviteData.organizationId,
+        organization_name: inviteData.organizationName,
+        role: 'member',
+        invited_by: inviteData.createdBy,
+      });
+
+    if (insertError) {
+      console.error('Join via invite link error:', insertError);
+      return c.json({ error: '団体への参加に失敗しました' }, 500);
+    }
+
+    // user_metadata.organizations を更新
+    const currentOrgs = user.user_metadata?.organizations || [];
+    await supabase.auth.admin.updateUserById(user.id, {
+      user_metadata: {
+        ...user.user_metadata,
+        organizations: [...currentOrgs, inviteData.organizationId],
+      },
+    });
+
+    // 既存メンバーに通知
+    const userName = user.user_metadata?.name || user.email;
+    const { data: existingMembers } = await supabase
+      .from('organization_members')
+      .select('user_id')
+      .eq('organization_id', inviteData.organizationId)
+      .neq('user_id', user.id);
+
+    if (existingMembers && existingMembers.length > 0) {
+      for (const member of existingMembers) {
+        await createNotification(
+          supabase,
+          member.user_id,
+          inviteData.organizationId,
+          'new_member',
+          '新メンバーが加入しました',
+          `${userName}さんが${inviteData.organizationName}に加入しました`,
+          user.id,
+          userName,
+          undefined,
+          '/members'
+        );
+      }
+    }
+
+    // トークンは削除しない（何度でも使えるため）
+
+    console.log('User joined via invite link:', { userId: user.id, organizationId: inviteData.organizationId });
+
+    return c.json({
+      success: true,
+      message: `${inviteData.organizationName}に参加しました`,
+      organization: {
+        id: inviteData.organizationId,
+        name: inviteData.organizationName,
+      },
+    });
+
+  } catch (error) {
+    console.error('Invite link join error:', error);
+    return c.json({ error: `参加処理中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// 新規ユーザーが招待リンク経由で登録
+app.post("/make-server-04680042/auth/signup-with-link", async (c) => {
+  try {
+    const { name, email, password, token } = await c.req.json();
+
+    if (!name || !email || !password) {
+      return c.json({ error: '必要な情報が不足しています' }, 400);
+    }
+
+    if (password.length < 8) {
+      return c.json({ error: 'パスワードは8文字以上で入力してください' }, 400);
+    }
+
+    if (!token) {
+      return c.json({ error: '招待トークンが必要です' }, 400);
+    }
+
+    // 招待リンクの検証
+    const inviteData = await kv.get(`invite_link:${token}`);
+    if (!inviteData) {
+      return c.json({ error: '無効な招待リンクです' }, 400);
+    }
+
+    if (new Date(inviteData.expiresAt) < new Date()) {
+      return c.json({ error: 'この招待リンクは有効期限切れです' }, 400);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    // ユーザー作成
+    const { data, error } = await supabase.auth.admin.createUser({
+      email,
+      password,
+      user_metadata: {
+        name,
+        organizations: [inviteData.organizationId],
+      },
+      email_confirm: true,
+    });
+
+    if (error) {
+      console.error('User creation error:', error);
+      if (error.message.includes('already registered')) {
+        return c.json({ error: 'このメールアドレスは既に登録されています' }, 400);
+      }
+      return c.json({ error: `ユーザー登録エラー: ${error.message}` }, 400);
+    }
+
+    // organization_members に追加
+    const { error: memberError } = await supabase
+      .from('organization_members')
+      .insert({
+        user_id: data.user.id,
+        organization_id: inviteData.organizationId,
+        organization_name: inviteData.organizationName,
+        role: 'member',
+        invited_by: inviteData.createdBy,
+      });
+
+    if (memberError) {
+      console.error('Member insert error:', memberError);
+    }
+
+    // 既存メンバーに通知
+    if (!memberError) {
+      const { data: existingMembers } = await supabase
+        .from('organization_members')
+        .select('user_id')
+        .eq('organization_id', inviteData.organizationId)
+        .neq('user_id', data.user.id);
+
+      if (existingMembers && existingMembers.length > 0) {
+        for (const member of existingMembers) {
+          await createNotification(
+            supabase,
+            member.user_id,
+            inviteData.organizationId,
+            'new_member',
+            '新メンバーが加入しました',
+            `${name}さんが${inviteData.organizationName}に加入しました`,
+            data.user.id,
+            name,
+            undefined,
+            '/members'
+          );
+        }
+      }
+    }
+
+    // トークンは削除しない（何度でも使えるため）
+
+    console.log('User created via invite link:', { id: data.user.id, email, organization: inviteData.organizationId });
+
+    return c.json({
+      success: true,
+      message: 'ユーザー登録が完了しました',
+      user: {
+        id: data.user.id,
+        email: data.user.email,
+        name,
+      },
+    });
+
+  } catch (error) {
+    console.error('Signup with link error:', error);
+    return c.json({ error: `登録処理中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// 招待リンク一覧取得（管理者のみ）
+app.get("/make-server-04680042/invite-links/:organizationId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 招待リンク一覧を取得
+    const orgLinksKey = `org_invite_links:${organizationId}`;
+    const tokens = await kv.get(orgLinksKey) || [];
+
+    const inviteLinks = [];
+    const validTokens = [];
+    for (const token of tokens) {
+      const linkData = await kv.get(`invite_link:${token}`);
+      if (linkData) {
+        // 期限切れのものは除外・削除
+        if (new Date(linkData.expiresAt) < new Date()) {
+          await kv.del(`invite_link:${token}`);
+        } else {
+          inviteLinks.push(linkData);
+          validTokens.push(token);
+        }
+      }
+    }
+
+    // クリーンアップ: 有効なトークンのみ保持
+    if (validTokens.length !== tokens.length) {
+      await kv.set(orgLinksKey, validTokens);
+    }
+
+    return c.json({
+      success: true,
+      inviteLinks,
+    });
+
+  } catch (error) {
+    console.error('Invite links fetch error:', error);
+    return c.json({ error: `招待リンク取得中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
 Deno.serve(app.fetch);

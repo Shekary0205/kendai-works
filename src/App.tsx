@@ -8,7 +8,7 @@ import { OrganizationSelector } from './components/OrganizationSelector';
 import { Dashboard } from './components/Dashboard';
 import { Calendar, MessageCircle, Users, X, Smartphone, Bell, Check } from 'lucide-react';
 import logoImage from 'figma:asset/338bfdeb86299bc349401f922f97a4d9c57b8c84.png';
-import { projectId } from './utils/supabase/info';
+import { projectId, publicAnonKey } from './utils/supabase/info';
 import { useIOSPWA } from './hooks/useIOSPWA';
 
 type ScreenType = 'login' | 'register' | 'passwordReset' | 'updatePassword' | 'organizationSelector' | 'dashboard';
@@ -200,6 +200,43 @@ export default function App() {
 
       const params = new URLSearchParams(window.location.search);
 
+      // 招待リンクの検出と保存
+      const inviteToken = params.get('invite');
+      if (inviteToken) {
+        localStorage.setItem('pendingInviteToken', inviteToken);
+        // URLからinviteパラメータを削除
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete('invite');
+        window.history.replaceState(null, '', cleanUrl.toString());
+
+        // 招待リンクの有効性を確認
+        try {
+          const validateResponse = await fetch(
+            `https://${projectId}.supabase.co/functions/v1/make-server-04680042/invite-links/validate/${inviteToken}`,
+            { headers: { 'Authorization': `Bearer ${publicAnonKey}` } }
+          );
+          const validateResult = await validateResponse.json();
+
+          if (!validateResult.valid) {
+            localStorage.removeItem('pendingInviteToken');
+            localStorage.removeItem('pendingInviteData');
+            alert(validateResult.error || '無効な招待リンクです');
+            setLoading(false);
+            return;
+          }
+
+          localStorage.setItem('pendingInviteData', JSON.stringify({
+            token: inviteToken,
+            organizationId: validateResult.organizationId,
+            organizationName: validateResult.organizationName,
+          }));
+        } catch (error) {
+          console.error('Invite link validation error:', error);
+          localStorage.removeItem('pendingInviteToken');
+          localStorage.removeItem('pendingInviteData');
+        }
+      }
+
       // トークンベースのリカバリー（メールテンプレートからのリダイレクト）を処理
       // token_hash（推奨）または token（レガシー）パラメータに対応
       const hasToken = (params.has('token_hash') || params.has('token')) && params.get('type') === 'recovery';
@@ -274,6 +311,54 @@ export default function App() {
           organizations = metaOrgs.map((org: string) => ({ id: org, name: org }));
         }
 
+        // 招待リンクからの自動参加処理
+        const pendingInvite = localStorage.getItem('pendingInviteToken');
+        if (pendingInvite) {
+          try {
+            const joinResponse = await fetch(
+              `https://${projectId}.supabase.co/functions/v1/make-server-04680042/invite-links/join`,
+              {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'Authorization': `Bearer ${session.access_token}`,
+                },
+                body: JSON.stringify({ token: pendingInvite }),
+              }
+            );
+            const joinResult = await joinResponse.json();
+
+            localStorage.removeItem('pendingInviteToken');
+            localStorage.removeItem('pendingInviteData');
+
+            if (joinResponse.ok && joinResult.success) {
+              alert(`${joinResult.organization.name}に参加しました！`);
+              // 団体一覧を再取得
+              try {
+                const orgResponse = await fetch(
+                  `https://${projectId}.supabase.co/functions/v1/make-server-04680042/users/organizations`,
+                  { headers: { 'Authorization': `Bearer ${session.access_token}` } }
+                );
+                const orgResult = await orgResponse.json();
+                if (orgResponse.ok && orgResult.organizations) {
+                  organizations = orgResult.organizations;
+                }
+              } catch (e) {
+                console.error('Failed to re-fetch organizations:', e);
+              }
+            } else if (!joinResult.alreadyMember) {
+              // 既に所属の場合はサイレント、それ以外はエラー表示
+              if (joinResult.error) {
+                alert(joinResult.error);
+              }
+            }
+          } catch (error) {
+            console.error('Auto-join error:', error);
+            localStorage.removeItem('pendingInviteToken');
+            localStorage.removeItem('pendingInviteData');
+          }
+        }
+
         const currentUserData: UserData = {
           id: session.user.id,
           name: userMetadata.name || session.user.email?.split('@')[0] || 'ユーザー',
@@ -310,6 +395,12 @@ export default function App() {
           }
         } else {
           setCurrentScreenState('organizationSelector');
+        }
+      } else {
+        // 未ログインの場合: 招待リンクデータがあれば登録画面へ
+        const pendingInviteData = localStorage.getItem('pendingInviteData');
+        if (pendingInviteData) {
+          setCurrentScreenState('register');
         }
       }
       setLoading(false);
@@ -359,6 +450,49 @@ export default function App() {
           console.error('Failed to fetch organizations:', error);
           const metaOrgs = userMetadata.organizations || [];
           organizations = metaOrgs.map((org: string) => ({ id: org, name: org }));
+        }
+
+        // 招待リンクからの自動参加処理（ログイン完了後）
+        const pendingInvite = localStorage.getItem('pendingInviteToken');
+        if (pendingInvite && session.access_token) {
+          try {
+            const joinResponse = await fetch(
+              `https://${projectId}.supabase.co/functions/v1/make-server-04680042/invite-links/join`,
+              {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'Authorization': `Bearer ${session.access_token}`,
+                },
+                body: JSON.stringify({ token: pendingInvite }),
+              }
+            );
+            const joinResult = await joinResponse.json();
+
+            localStorage.removeItem('pendingInviteToken');
+            localStorage.removeItem('pendingInviteData');
+
+            if (joinResponse.ok && joinResult.success) {
+              alert(`${joinResult.organization.name}に参加しました！`);
+              // 団体一覧を再取得
+              try {
+                const orgResponse = await fetch(
+                  `https://${projectId}.supabase.co/functions/v1/make-server-04680042/users/organizations`,
+                  { headers: { 'Authorization': `Bearer ${session.access_token}` } }
+                );
+                const orgResult = await orgResponse.json();
+                if (orgResponse.ok && orgResult.organizations) {
+                  organizations = orgResult.organizations;
+                }
+              } catch (e) {
+                console.error('Failed to re-fetch organizations:', e);
+              }
+            }
+          } catch (error) {
+            console.error('Auto-join error:', error);
+            localStorage.removeItem('pendingInviteToken');
+            localStorage.removeItem('pendingInviteData');
+          }
         }
 
         const currentUserData: UserData = {
@@ -510,7 +644,18 @@ export default function App() {
             />
           )}
           {currentScreen === 'register' && (
-            <RegistrationForm onSwitchToLogin={() => setCurrentScreen('login')} />
+            <RegistrationForm
+              onSwitchToLogin={() => setCurrentScreen('login')}
+              inviteLinkData={
+                (() => {
+                  const data = localStorage.getItem('pendingInviteData');
+                  if (data) {
+                    try { return JSON.parse(data); } catch { return undefined; }
+                  }
+                  return undefined;
+                })()
+              }
+            />
           )}
           {currentScreen === 'passwordReset' && (
             <PasswordResetForm onSwitchToLogin={() => setCurrentScreen('login')} />
