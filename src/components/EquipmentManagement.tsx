@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   ArrowLeft,
   Plus,
@@ -17,7 +17,9 @@ import {
   FileText,
   Building2,
   History,
-  Clock
+  Clock,
+  Camera,
+  Image as ImageIcon
 } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -35,6 +37,7 @@ interface Equipment {
   purchase_date: string | null;
   purchase_price: number | null;
   notes: string | null;
+  image_url: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -137,6 +140,12 @@ export function EquipmentManagement({
   const [historyEquipment, setHistoryEquipment] = useState<Equipment | null>(null);
   const [historyData, setHistoryData] = useState<EquipmentHistory[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
+
+  // 画像アップロード
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [isUploadingImage, setIsUploadingImage] = useState(false);
+  const imageInputRef = useRef<HTMLInputElement>(null);
 
   // フォーム状態
   const [formData, setFormData] = useState({
@@ -242,8 +251,13 @@ export function EquipmentManagement({
 
       if (response.ok && result.equipment) {
         setEquipment([result.equipment, ...equipment]);
+        // 画像がある場合はアップロード
+        if (imageFile) {
+          await uploadEquipmentImage(result.equipment.id);
+        }
         setShowAddModal(false);
         resetForm();
+        clearImageSelection();
         alert('備品を登録しました');
       } else {
         alert(`エラー: ${result.error}`);
@@ -309,9 +323,14 @@ export function EquipmentManagement({
         setEquipment(equipment.map(e =>
           e.id === selectedEquipment.id ? result.equipment : e
         ));
+        // 画像がある場合はアップロード
+        if (imageFile) {
+          await uploadEquipmentImage(result.equipment.id);
+        }
         setShowEditModal(false);
         setSelectedEquipment(null);
         resetForm();
+        clearImageSelection();
         alert('備品を更新しました');
       } else {
         alert(`エラー: ${result.error}`);
@@ -475,6 +494,83 @@ export function EquipmentManagement({
       purchasePrice: '',
       notes: '',
     });
+  };
+
+  // 画像選択ハンドラ
+  const handleImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImageFile(file);
+    const reader = new FileReader();
+    reader.onload = () => setImagePreview(reader.result as string);
+    reader.readAsDataURL(file);
+  };
+
+  const clearImageSelection = () => {
+    setImageFile(null);
+    setImagePreview(null);
+    if (imageInputRef.current) imageInputRef.current.value = '';
+  };
+
+  // 備品に画像をアップロード
+  const uploadEquipmentImage = async (equipmentId: string) => {
+    if (!imageFile) return;
+    setIsUploadingImage(true);
+    try {
+      const supabase = createClient();
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) return;
+
+      const formDataUpload = new FormData();
+      formDataUpload.append('image', imageFile);
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/equipment/${organizationId}/${equipmentId}/image`,
+        {
+          method: 'POST',
+          headers: { 'Authorization': `Bearer ${session.access_token}` },
+          body: formDataUpload,
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        // 備品リストの画像URLを更新
+        setEquipment(prev => prev.map(e =>
+          e.id === equipmentId ? { ...e, image_url: result.imageUrl } : e
+        ));
+      }
+    } catch (err) {
+      console.error('Image upload error:', err);
+    } finally {
+      setIsUploadingImage(false);
+      clearImageSelection();
+    }
+  };
+
+  // 備品の画像を削除
+  const deleteEquipmentImage = async (equipmentId: string) => {
+    try {
+      const supabase = createClient();
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/equipment/${organizationId}/${equipmentId}/image`,
+        {
+          method: 'DELETE',
+          headers: { 'Authorization': `Bearer ${session.access_token}` },
+        }
+      );
+
+      if (response.ok) {
+        setEquipment(prev => prev.map(e =>
+          e.id === equipmentId ? { ...e, image_url: null } : e
+        ));
+      }
+    } catch (err) {
+      console.error('Image delete error:', err);
+    }
   };
 
   const openEditModal = (item: Equipment) => {
@@ -1025,9 +1121,15 @@ export function EquipmentManagement({
           onClose={() => {
             setShowAddModal(false);
             resetForm();
+            clearImageSelection();
           }}
           isSubmitting={isSubmitting}
           submitText="登録"
+          imagePreview={imagePreview}
+          existingImageUrl={null}
+          onImageSelect={handleImageSelect}
+          onClearImage={clearImageSelection}
+          imageInputRef={imageInputRef as React.RefObject<HTMLInputElement>}
         />
       )}
 
@@ -1042,9 +1144,15 @@ export function EquipmentManagement({
             setShowEditModal(false);
             setSelectedEquipment(null);
             resetForm();
+            clearImageSelection();
           }}
           isSubmitting={isSubmitting}
           submitText="更新"
+          imagePreview={imagePreview}
+          existingImageUrl={selectedEquipment?.image_url || null}
+          onImageSelect={handleImageSelect}
+          onClearImage={clearImageSelection}
+          imageInputRef={imageInputRef as React.RefObject<HTMLInputElement>}
         />
       )}
 
@@ -1153,7 +1261,7 @@ export function EquipmentManagement({
   );
 }
 
-// 備品詳細モーダル
+// 備品詳細モーダル（全画面）
 interface DetailModalProps {
   equipment: Equipment;
   onClose: () => void;
@@ -1164,19 +1272,58 @@ interface DetailModalProps {
 }
 
 function DetailModal({ equipment, onClose, onEdit, onHistory, formatDate, formatPrice }: DetailModalProps) {
+  const [showFullImage, setShowFullImage] = useState(false);
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black bg-opacity-50" onClick={onClose} />
-      <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto relative z-10">
-        <div className="sticky top-0 bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between">
-          <h3 className="text-lg font-bold text-gray-900">備品詳細</h3>
+    <div className="fixed inset-0 z-50 bg-white flex flex-col">
+      {/* ヘッダー */}
+      <div className="bg-white border-b border-gray-200 px-4 py-3 flex items-center justify-between flex-shrink-0">
+        <button
+          onClick={onClose}
+          className="flex items-center gap-2 text-gray-600 hover:text-gray-900 transition-colors"
+        >
+          <ArrowLeft className="w-5 h-5" />
+          <span className="text-sm">戻る</span>
+        </button>
+        <h3 className="text-lg font-bold text-gray-900">備品詳細</h3>
+        <div className="flex gap-2">
           <button
-            onClick={onClose}
+            onClick={onHistory}
             className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+            title="変更履歴"
           >
-            <X className="w-5 h-5 text-gray-600" />
+            <History className="w-5 h-5 text-gray-600" />
+          </button>
+          <button
+            onClick={onEdit}
+            className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+            title="編集"
+          >
+            <Pencil className="w-5 h-5 text-blue-600" />
           </button>
         </div>
+      </div>
+
+      {/* コンテンツ */}
+      <div className="flex-1 overflow-y-auto">
+        {/* 写真 */}
+        {equipment.image_url ? (
+          <div
+            className="w-full h-64 bg-gray-100 cursor-pointer"
+            onClick={() => setShowFullImage(true)}
+          >
+            <img
+              src={equipment.image_url}
+              alt={equipment.name}
+              className="w-full h-full object-cover"
+            />
+          </div>
+        ) : (
+          <div className="w-full h-40 bg-gray-50 flex flex-col items-center justify-center">
+            <Package className="w-16 h-16 text-gray-300" />
+            <p className="text-sm text-gray-400 mt-2">写真なし</p>
+          </div>
+        )}
 
         <div className="p-6">
           {/* 備品名とステータス */}
@@ -1189,7 +1336,6 @@ function DetailModal({ equipment, onClose, onEdit, onHistory, formatDate, format
 
           {/* 詳細情報 */}
           <div className="space-y-4">
-            {/* カテゴリ */}
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center flex-shrink-0">
                 <Tag className="w-5 h-5 text-gray-600" />
@@ -1200,7 +1346,6 @@ function DetailModal({ equipment, onClose, onEdit, onHistory, formatDate, format
               </div>
             </div>
 
-            {/* 数量 */}
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center flex-shrink-0">
                 <Hash className="w-5 h-5 text-gray-600" />
@@ -1211,7 +1356,6 @@ function DetailModal({ equipment, onClose, onEdit, onHistory, formatDate, format
               </div>
             </div>
 
-            {/* 保管場所 */}
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center flex-shrink-0">
                 <MapPin className="w-5 h-5 text-gray-600" />
@@ -1222,7 +1366,6 @@ function DetailModal({ equipment, onClose, onEdit, onHistory, formatDate, format
               </div>
             </div>
 
-            {/* 貸し出し先（貸し出し中の場合のみ） */}
             {equipment.status === 'lending' && equipment.lending_to && (
               <div className="flex items-start gap-3">
                 <div className="w-10 h-10 bg-blue-100 rounded-lg flex items-center justify-center flex-shrink-0">
@@ -1235,7 +1378,6 @@ function DetailModal({ equipment, onClose, onEdit, onHistory, formatDate, format
               </div>
             )}
 
-            {/* 購入日 */}
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center flex-shrink-0">
                 <Calendar className="w-5 h-5 text-gray-600" />
@@ -1246,7 +1388,6 @@ function DetailModal({ equipment, onClose, onEdit, onHistory, formatDate, format
               </div>
             </div>
 
-            {/* 購入価格 */}
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center flex-shrink-0">
                 <span className="text-gray-600 font-bold">¥</span>
@@ -1257,7 +1398,6 @@ function DetailModal({ equipment, onClose, onEdit, onHistory, formatDate, format
               </div>
             </div>
 
-            {/* 備考 */}
             {equipment.notes && (
               <div className="flex items-start gap-3">
                 <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center flex-shrink-0">
@@ -1270,37 +1410,33 @@ function DetailModal({ equipment, onClose, onEdit, onHistory, formatDate, format
               </div>
             )}
 
-            {/* 登録日・更新日 */}
             <div className="pt-4 border-t border-gray-200 text-sm text-gray-500">
               <p>登録日: {formatDate(equipment.created_at)}</p>
               <p>更新日: {formatDate(equipment.updated_at)}</p>
             </div>
           </div>
         </div>
-
-        <div className="sticky bottom-0 bg-white border-t border-gray-200 px-6 py-4 flex gap-3">
-          <button
-            onClick={onClose}
-            className="flex-1 px-4 py-2 border-2 border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
-          >
-            閉じる
-          </button>
-          <button
-            onClick={onHistory}
-            className="px-4 py-2 border-2 border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors flex items-center justify-center gap-2"
-          >
-            <History className="w-4 h-4" />
-            履歴
-          </button>
-          <button
-            onClick={onEdit}
-            className="flex-1 px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all flex items-center justify-center gap-2"
-          >
-            <Pencil className="w-4 h-4" />
-            編集
-          </button>
-        </div>
       </div>
+
+      {/* 画像フルスクリーン表示 */}
+      {showFullImage && equipment.image_url && (
+        <div
+          className="fixed inset-0 z-[60] bg-black flex items-center justify-center"
+          onClick={() => setShowFullImage(false)}
+        >
+          <button
+            onClick={() => setShowFullImage(false)}
+            className="absolute top-4 right-4 p-2 bg-black bg-opacity-50 rounded-full"
+          >
+            <X className="w-6 h-6 text-white" />
+          </button>
+          <img
+            src={equipment.image_url}
+            alt={equipment.name}
+            className="max-w-full max-h-full object-contain"
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -1325,6 +1461,11 @@ interface EquipmentModalProps {
   onClose: () => void;
   isSubmitting: boolean;
   submitText: string;
+  imagePreview: string | null;
+  existingImageUrl: string | null;
+  onImageSelect: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  onClearImage: () => void;
+  imageInputRef: React.RefObject<HTMLInputElement>;
 }
 
 function EquipmentModal({
@@ -1334,7 +1475,12 @@ function EquipmentModal({
   onSubmit,
   onClose,
   isSubmitting,
-  submitText
+  submitText,
+  imagePreview,
+  existingImageUrl,
+  onImageSelect,
+  onClearImage,
+  imageInputRef
 }: EquipmentModalProps) {
   // 数量入力時の全角→半角変換
   const handleQuantityChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1369,6 +1515,53 @@ function EquipmentModal({
         </div>
 
         <div className="p-6 space-y-4">
+          {/* 写真 */}
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">写真</label>
+            <input
+              ref={imageInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              onChange={onImageSelect}
+              className="hidden"
+            />
+            {imagePreview || existingImageUrl ? (
+              <div className="relative">
+                <img
+                  src={imagePreview || existingImageUrl || ''}
+                  alt="備品写真"
+                  className="w-full h-48 object-cover rounded-lg border-2 border-gray-200"
+                />
+                <div className="absolute top-2 right-2 flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => imageInputRef.current?.click()}
+                    className="p-2 bg-white bg-opacity-90 rounded-full shadow-md hover:bg-opacity-100 transition-all"
+                  >
+                    <Camera className="w-4 h-4 text-gray-700" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onClearImage}
+                    className="p-2 bg-white bg-opacity-90 rounded-full shadow-md hover:bg-opacity-100 transition-all"
+                  >
+                    <X className="w-4 h-4 text-red-500" />
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => imageInputRef.current?.click()}
+                className="w-full h-32 border-2 border-dashed border-gray-300 rounded-lg flex flex-col items-center justify-center gap-2 hover:border-blue-400 hover:bg-blue-50 transition-colors"
+              >
+                <Camera className="w-8 h-8 text-gray-400" />
+                <span className="text-sm text-gray-500">撮影またはライブラリから選択</span>
+              </button>
+            )}
+          </div>
+
           {/* 備品名 */}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">

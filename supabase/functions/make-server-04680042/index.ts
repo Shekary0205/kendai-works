@@ -10357,6 +10357,177 @@ app.delete("/make-server-04680042/equipment/:organizationId/:equipmentId", async
   }
 });
 
+// 備品画像アップロード
+app.post("/make-server-04680042/equipment/:organizationId/:equipmentId/image", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const equipmentId = c.req.param('equipmentId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    const { data: membership } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!membership) {
+      return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    }
+
+    const formData = await c.req.formData();
+    const file = formData.get('image') as File;
+
+    if (!file) {
+      return c.json({ error: '画像ファイルが必要です' }, 400);
+    }
+
+    // 古い画像があれば削除
+    const { data: existingEquipment } = await supabase
+      .from('equipment')
+      .select('image_url')
+      .eq('id', equipmentId)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (existingEquipment?.image_url) {
+      // URLからパスを抽出して削除
+      const oldUrl = existingEquipment.image_url;
+      const pathMatch = oldUrl.match(/\/equipment\/(.+)$/);
+      if (pathMatch) {
+        await supabase.storage.from('equipment').remove([pathMatch[1]]);
+      }
+    }
+
+    // 画像をアップロード
+    const fileExt = file.name.split('.').pop() || 'jpg';
+    const filePath = `${organizationId}/${equipmentId}/${Date.now()}.${fileExt}`;
+    const arrayBuffer = await file.arrayBuffer();
+
+    const { error: uploadError } = await supabase.storage
+      .from('equipment')
+      .upload(filePath, arrayBuffer, {
+        contentType: file.type,
+        upsert: true,
+      });
+
+    if (uploadError) {
+      console.error('Equipment image upload error:', uploadError);
+      return c.json({ error: '画像のアップロードに失敗しました' }, 500);
+    }
+
+    // 公開URLを取得
+    const { data: publicUrlData } = supabase.storage
+      .from('equipment')
+      .getPublicUrl(filePath);
+
+    const imageUrl = publicUrlData?.publicUrl || '';
+
+    // equipmentテーブルを更新
+    const { error: updateError } = await supabase
+      .from('equipment')
+      .update({ image_url: imageUrl })
+      .eq('id', equipmentId)
+      .eq('organization_id', organizationId);
+
+    if (updateError) {
+      console.error('Update equipment image_url error:', updateError);
+      return c.json({ error: '画像URLの保存に失敗しました' }, 500);
+    }
+
+    return c.json({
+      success: true,
+      imageUrl,
+      message: '画像をアップロードしました',
+    });
+
+  } catch (error) {
+    console.error('Equipment image upload error:', error);
+    return c.json({ error: `画像アップロード中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// 備品画像削除
+app.delete("/make-server-04680042/equipment/:organizationId/:equipmentId/image", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const equipmentId = c.req.param('equipmentId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    const { data: membership } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!membership) {
+      return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    }
+
+    // 現在の画像URLを取得
+    const { data: equipment } = await supabase
+      .from('equipment')
+      .select('image_url')
+      .eq('id', equipmentId)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (equipment?.image_url) {
+      const pathMatch = equipment.image_url.match(/\/equipment\/(.+)$/);
+      if (pathMatch) {
+        await supabase.storage.from('equipment').remove([pathMatch[1]]);
+      }
+    }
+
+    // image_urlをnullに更新
+    const { error: updateError } = await supabase
+      .from('equipment')
+      .update({ image_url: null })
+      .eq('id', equipmentId)
+      .eq('organization_id', organizationId);
+
+    if (updateError) {
+      console.error('Remove equipment image error:', updateError);
+      return c.json({ error: '画像の削除に失敗しました' }, 500);
+    }
+
+    return c.json({ success: true, message: '画像を削除しました' });
+
+  } catch (error) {
+    console.error('Equipment image delete error:', error);
+    return c.json({ error: `画像削除中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
 // ===== プッシュ通知API =====
 
 // プッシュ購読を保存
