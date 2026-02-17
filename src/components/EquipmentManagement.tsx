@@ -145,7 +145,9 @@ export function EquipmentManagement({
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
-  const imageInputRef = useRef<HTMLInputElement>(null);
+  const [removeExistingImage, setRemoveExistingImage] = useState(false);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
+  const libraryInputRef = useRef<HTMLInputElement>(null);
 
   // フォーム状態
   const [formData, setFormData] = useState({
@@ -250,11 +252,13 @@ export function EquipmentManagement({
       const result = await response.json();
 
       if (response.ok && result.equipment) {
-        setEquipment([result.equipment, ...equipment]);
+        let newEquipment = result.equipment;
         // 画像がある場合はアップロード
         if (imageFile) {
-          await uploadEquipmentImage(result.equipment.id);
+          const uploaded = await uploadEquipmentImage(result.equipment.id);
+          if (uploaded) newEquipment = { ...newEquipment, image_url: uploaded };
         }
+        setEquipment(prev => [newEquipment, ...prev]);
         setShowAddModal(false);
         resetForm();
         clearImageSelection();
@@ -320,13 +324,20 @@ export function EquipmentManagement({
       const result = await response.json();
 
       if (response.ok && result.equipment) {
-        setEquipment(equipment.map(e =>
-          e.id === selectedEquipment.id ? result.equipment : e
-        ));
-        // 画像がある場合はアップロード
-        if (imageFile) {
-          await uploadEquipmentImage(result.equipment.id);
+        let updatedEquipment = result.equipment;
+        // 既存画像を削除する場合
+        if (removeExistingImage && !imageFile && selectedEquipment.image_url) {
+          await deleteEquipmentImage(selectedEquipment.id);
+          updatedEquipment = { ...updatedEquipment, image_url: null };
         }
+        // 新しい画像がある場合はアップロード
+        if (imageFile) {
+          const uploaded = await uploadEquipmentImage(result.equipment.id);
+          if (uploaded) updatedEquipment = { ...updatedEquipment, image_url: uploaded };
+        }
+        setEquipment(equipment.map(e =>
+          e.id === selectedEquipment.id ? updatedEquipment : e
+        ));
         setShowEditModal(false);
         setSelectedEquipment(null);
         resetForm();
@@ -509,17 +520,19 @@ export function EquipmentManagement({
   const clearImageSelection = () => {
     setImageFile(null);
     setImagePreview(null);
-    if (imageInputRef.current) imageInputRef.current.value = '';
+    setRemoveExistingImage(false);
+    if (cameraInputRef.current) cameraInputRef.current.value = '';
+    if (libraryInputRef.current) libraryInputRef.current.value = '';
   };
 
-  // 備品に画像をアップロード
-  const uploadEquipmentImage = async (equipmentId: string) => {
-    if (!imageFile) return;
+  // 備品に画像をアップロード（アップロード後の画像URLを返す）
+  const uploadEquipmentImage = async (equipmentId: string): Promise<string | null> => {
+    if (!imageFile) return null;
     setIsUploadingImage(true);
     try {
       const supabase = createClient();
       const { data: { session } } = await supabase.auth.getSession();
-      if (!session?.access_token) return;
+      if (!session?.access_token) return null;
 
       const formDataUpload = new FormData();
       formDataUpload.append('image', imageFile);
@@ -535,16 +548,14 @@ export function EquipmentManagement({
 
       const result = await response.json();
       if (response.ok && result.success) {
-        // 備品リストの画像URLを更新
-        setEquipment(prev => prev.map(e =>
-          e.id === equipmentId ? { ...e, image_url: result.imageUrl } : e
-        ));
+        return result.imageUrl;
       }
+      return null;
     } catch (err) {
       console.error('Image upload error:', err);
+      return null;
     } finally {
       setIsUploadingImage(false);
-      clearImageSelection();
     }
   };
 
@@ -1129,7 +1140,9 @@ export function EquipmentManagement({
           existingImageUrl={null}
           onImageSelect={handleImageSelect}
           onClearImage={clearImageSelection}
-          imageInputRef={imageInputRef as React.RefObject<HTMLInputElement>}
+          onRemoveExistingImage={() => setRemoveExistingImage(true)}
+          cameraInputRef={cameraInputRef as React.RefObject<HTMLInputElement>}
+          libraryInputRef={libraryInputRef as React.RefObject<HTMLInputElement>}
         />
       )}
 
@@ -1149,10 +1162,12 @@ export function EquipmentManagement({
           isSubmitting={isSubmitting}
           submitText="更新"
           imagePreview={imagePreview}
-          existingImageUrl={selectedEquipment?.image_url || null}
+          existingImageUrl={removeExistingImage ? null : (selectedEquipment?.image_url || null)}
           onImageSelect={handleImageSelect}
           onClearImage={clearImageSelection}
-          imageInputRef={imageInputRef as React.RefObject<HTMLInputElement>}
+          onRemoveExistingImage={() => setRemoveExistingImage(true)}
+          cameraInputRef={cameraInputRef as React.RefObject<HTMLInputElement>}
+          libraryInputRef={libraryInputRef as React.RefObject<HTMLInputElement>}
         />
       )}
 
@@ -1465,7 +1480,9 @@ interface EquipmentModalProps {
   existingImageUrl: string | null;
   onImageSelect: (e: React.ChangeEvent<HTMLInputElement>) => void;
   onClearImage: () => void;
-  imageInputRef: React.RefObject<HTMLInputElement>;
+  onRemoveExistingImage: () => void;
+  cameraInputRef: React.RefObject<HTMLInputElement>;
+  libraryInputRef: React.RefObject<HTMLInputElement>;
 }
 
 function EquipmentModal({
@@ -1480,7 +1497,9 @@ function EquipmentModal({
   existingImageUrl,
   onImageSelect,
   onClearImage,
-  imageInputRef
+  onRemoveExistingImage,
+  cameraInputRef,
+  libraryInputRef
 }: EquipmentModalProps) {
   // 数量入力時の全角→半角変換
   const handleQuantityChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1518,11 +1537,20 @@ function EquipmentModal({
           {/* 写真 */}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">写真</label>
+            {/* カメラ用input（capture属性付き） */}
             <input
-              ref={imageInputRef}
+              ref={cameraInputRef}
               type="file"
               accept="image/*"
               capture="environment"
+              onChange={onImageSelect}
+              className="hidden"
+            />
+            {/* ライブラリ用input（capture属性なし） */}
+            <input
+              ref={libraryInputRef}
+              type="file"
+              accept="image/*"
               onChange={onImageSelect}
               className="hidden"
             />
@@ -1533,32 +1561,58 @@ function EquipmentModal({
                   alt="備品写真"
                   className="w-full h-48 object-cover rounded-lg border-2 border-gray-200"
                 />
-                <div className="absolute top-2 right-2 flex gap-2">
+                <div className="absolute top-2 right-2">
                   <button
                     type="button"
-                    onClick={() => imageInputRef.current?.click()}
+                    onClick={() => {
+                      onClearImage();
+                      if (existingImageUrl && !imagePreview) {
+                        onRemoveExistingImage();
+                      }
+                    }}
                     className="p-2 bg-white bg-opacity-90 rounded-full shadow-md hover:bg-opacity-100 transition-all"
                   >
-                    <Camera className="w-4 h-4 text-gray-700" />
+                    <Trash2 className="w-4 h-4 text-red-500" />
+                  </button>
+                </div>
+                <div className="absolute bottom-2 right-2 flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => cameraInputRef.current?.click()}
+                    className="px-3 py-1.5 bg-white bg-opacity-90 rounded-lg shadow-md hover:bg-opacity-100 transition-all flex items-center gap-1.5 text-xs font-medium text-gray-700"
+                  >
+                    <Camera className="w-4 h-4" />
+                    撮影
                   </button>
                   <button
                     type="button"
-                    onClick={onClearImage}
-                    className="p-2 bg-white bg-opacity-90 rounded-full shadow-md hover:bg-opacity-100 transition-all"
+                    onClick={() => libraryInputRef.current?.click()}
+                    className="px-3 py-1.5 bg-white bg-opacity-90 rounded-lg shadow-md hover:bg-opacity-100 transition-all flex items-center gap-1.5 text-xs font-medium text-gray-700"
                   >
-                    <X className="w-4 h-4 text-red-500" />
+                    <ImageIcon className="w-4 h-4" />
+                    選択
                   </button>
                 </div>
               </div>
             ) : (
-              <button
-                type="button"
-                onClick={() => imageInputRef.current?.click()}
-                className="w-full h-32 border-2 border-dashed border-gray-300 rounded-lg flex flex-col items-center justify-center gap-2 hover:border-blue-400 hover:bg-blue-50 transition-colors"
-              >
-                <Camera className="w-8 h-8 text-gray-400" />
-                <span className="text-sm text-gray-500">撮影またはライブラリから選択</span>
-              </button>
+              <div className="flex gap-3">
+                <button
+                  type="button"
+                  onClick={() => cameraInputRef.current?.click()}
+                  className="flex-1 h-24 border-2 border-dashed border-gray-300 rounded-lg flex flex-col items-center justify-center gap-1.5 hover:border-blue-400 hover:bg-blue-50 transition-colors"
+                >
+                  <Camera className="w-7 h-7 text-gray-400" />
+                  <span className="text-xs text-gray-500">カメラで撮影</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => libraryInputRef.current?.click()}
+                  className="flex-1 h-24 border-2 border-dashed border-gray-300 rounded-lg flex flex-col items-center justify-center gap-1.5 hover:border-blue-400 hover:bg-blue-50 transition-colors"
+                >
+                  <ImageIcon className="w-7 h-7 text-gray-400" />
+                  <span className="text-xs text-gray-500">ライブラリから選択</span>
+                </button>
+              </div>
             )}
           </div>
 
