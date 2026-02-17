@@ -14,6 +14,7 @@ interface SurveyProps {
   currentUserId: string;
   currentUserName: string;
   onBack: () => void;
+  onSurveyResponded?: (surveyId: string) => void;
 }
 
 interface SurveyQuestion {
@@ -58,7 +59,7 @@ interface SurveyResponse {
   submitted_at: string;
 }
 
-export function Survey({ organizationName, organizationId, currentUserId, currentUserName, onBack }: SurveyProps) {
+export function Survey({ organizationName, organizationId, currentUserId, currentUserName, onBack, onSurveyResponded }: SurveyProps) {
   const [surveys, setSurveys] = useState<Survey[]>([]);
   const [loading, setLoading] = useState(true);
   const [viewState, setViewState] = useState<'list' | 'create' | 'respond' | 'results'>('list');
@@ -295,6 +296,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
       const result = await response.json();
       if (response.ok && result.success) {
         alert('回答を送信しました');
+        onSurveyResponded?.(selectedSurvey.id);
         setView('list');
         setSelectedSurvey(null);
         setAnswers({});

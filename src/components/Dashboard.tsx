@@ -266,6 +266,73 @@ export function Dashboard({
     n => !n.read && n.type === 'survey'
   ).length;
 
+  // 特定タイプの通知を一括既読にする関数
+  const markNotificationsByTypeAsRead = async (types: string[]) => {
+    const targetNotifications = notifications.filter(
+      n => !n.read && types.includes(n.type)
+    );
+    if (targetNotifications.length === 0) return;
+
+    try {
+      const supabase = createClient();
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) return;
+
+      // 各通知を既読にする
+      await Promise.all(
+        targetNotifications.map(n =>
+          fetch(
+            `https://${projectId}.supabase.co/functions/v1/make-server-04680042/notifications/${n.id}/read`,
+            {
+              method: 'PUT',
+              headers: { 'Authorization': `Bearer ${session.access_token}` },
+            }
+          )
+        )
+      );
+
+      // ローカルステートを更新
+      setNotifications(prev =>
+        prev.map(n =>
+          types.includes(n.type) ? { ...n, read: true } : n
+        )
+      );
+    } catch (error) {
+      console.error('Failed to mark notifications as read:', error);
+    }
+  };
+
+  // 特定の通知IDリストを既読にする関数
+  const markNotificationsByIdsAsRead = async (ids: string[]) => {
+    if (ids.length === 0) return;
+
+    try {
+      const supabase = createClient();
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) return;
+
+      await Promise.all(
+        ids.map(id =>
+          fetch(
+            `https://${projectId}.supabase.co/functions/v1/make-server-04680042/notifications/${id}/read`,
+            {
+              method: 'PUT',
+              headers: { 'Authorization': `Bearer ${session.access_token}` },
+            }
+          )
+        )
+      );
+
+      setNotifications(prev =>
+        prev.map(n =>
+          ids.includes(n.id) ? { ...n, read: true } : n
+        )
+      );
+    } catch (error) {
+      console.error('Failed to mark notifications as read:', error);
+    }
+  };
+
   // 通知を取得
   const fetchNotifications = async () => {
     try {
@@ -295,6 +362,7 @@ export function Dashboard({
           read: n.is_read,
           sender: n.sender_name,
           link: n.link,
+          relatedId: n.related_id,
         })));
       }
     } catch (error) {
@@ -693,7 +761,7 @@ export function Dashboard({
                 className="relative bg-white rounded-2xl shadow-lg p-6 hover:shadow-xl transition-shadow cursor-pointer"
               >
                 {unreadChatCount > 0 && (
-                  <span className="absolute -top-2 -right-2 bg-red-500 text-white text-xs font-bold rounded-full min-w-[22px] h-[22px] flex items-center justify-center px-1.5 shadow-md">
+                  <span className="absolute -top-2 -left-2 bg-red-500 text-white text-xs font-bold rounded-full min-w-[22px] h-[22px] flex items-center justify-center px-1.5 shadow-md">
                     {unreadChatCount > 99 ? '99+' : unreadChatCount}
                   </span>
                 )}
@@ -726,7 +794,7 @@ export function Dashboard({
                 className="relative bg-white rounded-2xl shadow-lg p-6 hover:shadow-xl transition-shadow cursor-pointer"
               >
                 {unreadTaskCount > 0 && (
-                  <span className="absolute -top-2 -right-2 bg-red-500 text-white text-xs font-bold rounded-full min-w-[22px] h-[22px] flex items-center justify-center px-1.5 shadow-md">
+                  <span className="absolute -top-2 -left-2 bg-red-500 text-white text-xs font-bold rounded-full min-w-[22px] h-[22px] flex items-center justify-center px-1.5 shadow-md">
                     {unreadTaskCount > 99 ? '99+' : unreadTaskCount}
                   </span>
                 )}
@@ -787,7 +855,7 @@ export function Dashboard({
                 className="relative bg-white rounded-2xl shadow-lg p-6 hover:shadow-xl transition-shadow cursor-pointer"
               >
                 {unreadSurveyCount > 0 && (
-                  <span className="absolute -top-2 -right-2 bg-red-500 text-white text-xs font-bold rounded-full min-w-[22px] h-[22px] flex items-center justify-center px-1.5 shadow-md">
+                  <span className="absolute -top-2 -left-2 bg-red-500 text-white text-xs font-bold rounded-full min-w-[22px] h-[22px] flex items-center justify-center px-1.5 shadow-md">
                     {unreadSurveyCount > 99 ? '99+' : unreadSurveyCount}
                   </span>
                 )}
@@ -957,6 +1025,14 @@ export function Dashboard({
               currentUserRole={currentUserRole}
               initialSelectedTodoId={selectedTaskId || undefined}
               onClearSelection={handleClearTaskSelection}
+              onTaskDetailOpen={(taskId) => {
+                const taskNotifications = notifications.filter(
+                  n => !n.read && (n.type === 'task_assigned' || n.type === 'task_comment') && n.link === 'todo'
+                );
+                if (taskNotifications.length > 0) {
+                  markNotificationsByIdsAsRead(taskNotifications.map(n => n.id));
+                }
+              }}
             />
           </>
         )}
@@ -994,6 +1070,7 @@ export function Dashboard({
             onBack={goBackWithScroll}
             initialChatTargetId={chatTargetId || undefined}
             onClearInitialTarget={() => setChatTargetId(null)}
+            onMessagesRead={() => markNotificationsByTypeAsRead(['chat_message', 'mention'])}
           />
         )}
 
@@ -1015,6 +1092,10 @@ export function Dashboard({
               initialSelectedTaskId={selectedTaskId || undefined}
               initialSelectedProjectId={selectedProjectId || undefined}
               onClearSelection={handleClearTaskSelection}
+              unreadTaskNotifications={notifications
+                .filter(n => !n.read && (n.type === 'task_assigned' || n.type === 'task_comment') && n.relatedId)
+                .map(n => ({ notificationId: n.id, relatedId: n.relatedId! }))}
+              onTaskNotificationsRead={(ids) => markNotificationsByIdsAsRead(ids)}
             />
           </>
         )}
@@ -1053,6 +1134,14 @@ export function Dashboard({
             currentUserId={userId}
             currentUserName={userName}
             onBack={goBackWithScroll}
+            onSurveyResponded={(surveyId) => {
+              const surveyNotifications = notifications.filter(
+                n => !n.read && n.type === 'survey' && n.relatedId === surveyId
+              );
+              if (surveyNotifications.length > 0) {
+                markNotificationsByIdsAsRead(surveyNotifications.map(n => n.id));
+              }
+            }}
           />
         )}
       </main>

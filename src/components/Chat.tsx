@@ -99,11 +99,12 @@ interface ChatProps {
   onBack: () => void;
   initialChatTargetId?: string; // 'member:ID' or 'group:ID' 形式
   onClearInitialTarget?: () => void;
+  onMessagesRead?: () => void;
 }
 
 type ChatTarget = { type: 'member'; data: Member } | { type: 'group'; data: Group } | { type: 'crossOrgMember'; data: Member } | null;
 
-export function Chat({ organizationName, organizationId, currentUserId, currentUserName, onBack, initialChatTargetId, onClearInitialTarget }: ChatProps) {
+export function Chat({ organizationName, organizationId, currentUserId, currentUserName, onBack, initialChatTargetId, onClearInitialTarget, onMessagesRead }: ChatProps) {
   const [members, setMembers] = useState<Member[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);
   const [organizationMembers, setOrganizationMembers] = useState<OrganizationMember[]>([]);
@@ -759,6 +760,9 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   // ターゲット選択時にメッセージを取得
   useEffect(() => {
     if (selectedTarget) {
+      // メッセージを開いたのでチャット通知を既読にする
+      onMessagesRead?.();
+
       if (selectedTarget.type === 'member') {
         fetchMessages(selectedTarget.data.id);
         pollingRef.current = setInterval(() => {

@@ -74,6 +74,11 @@ interface ProjectNote {
   isOwn: boolean;
 }
 
+interface UnreadTaskNotification {
+  notificationId: string;
+  relatedId: string;
+}
+
 interface ProjectManagementProps {
   organizationName: string;
   organizationId: string;
@@ -83,6 +88,8 @@ interface ProjectManagementProps {
   initialSelectedTaskId?: string;
   initialSelectedProjectId?: string;
   onClearSelection?: () => void;
+  unreadTaskNotifications?: UnreadTaskNotification[];
+  onTaskNotificationsRead?: (notificationIds: string[]) => void;
 }
 
 export function ProjectManagement({
@@ -93,7 +100,9 @@ export function ProjectManagement({
   currentUserRole,
   initialSelectedTaskId,
   initialSelectedProjectId,
-  onClearSelection
+  onClearSelection,
+  unreadTaskNotifications = [],
+  onTaskNotificationsRead
 }: ProjectManagementProps) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
@@ -754,7 +763,18 @@ export function ProjectManagement({
 
                   <div className="flex-1 min-w-0">
                     <div className="flex flex-wrap items-start gap-3 mb-3">
-                      <h3 className="text-gray-900">{project.title}</h3>
+                      <div className="relative">
+                        <h3 className="text-gray-900">{project.title}</h3>
+                        {(() => {
+                          const projectTaskIds = project.tasks.map(t => t.todo_id).filter(Boolean);
+                          const unreadCount = unreadTaskNotifications.filter(n => projectTaskIds.includes(n.relatedId)).length;
+                          return unreadCount > 0 ? (
+                            <span className="absolute -top-2 -right-6 bg-red-500 text-white text-xs font-bold rounded-full min-w-[20px] h-[20px] flex items-center justify-center px-1 shadow-md">
+                              {unreadCount > 99 ? '99+' : unreadCount}
+                            </span>
+                          ) : null;
+                        })()}
+                      </div>
                       <div className="flex flex-wrap gap-2">
                         <span className={`px-3 py-1 rounded-full text-xs flex items-center gap-1 ${getStatusColor(project.status)}`}>
                           {getStatusIcon(project.status)}
@@ -887,6 +907,13 @@ export function ProjectManagement({
                             setSelectedTask(task);
                             setSelectedProject(project);
                             setShowTaskDetailModal(true);
+                            // タスクに紐づく通知を既読にする
+                            if (task.todo_id && onTaskNotificationsRead) {
+                              const matchingNotifications = unreadTaskNotifications.filter(n => n.relatedId === task.todo_id);
+                              if (matchingNotifications.length > 0) {
+                                onTaskNotificationsRead(matchingNotifications.map(n => n.notificationId));
+                              }
+                            }
                           }}
                         >
                           <input

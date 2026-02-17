@@ -3,13 +3,14 @@ import { Bell, X, MessageSquare, Calendar, Users, CheckCircle, Trash2 } from 'lu
 
 export interface Notification {
   id: string;
-  type: 'chat_message' | 'task_assigned' | 'task_comment' | 'message' | 'comment' | 'schedule' | 'member' | 'task';
+  type: 'chat_message' | 'task_assigned' | 'task_comment' | 'message' | 'comment' | 'schedule' | 'member' | 'task' | 'survey' | 'mention';
   title: string;
   description: string;
   timestamp: Date;
   read: boolean;
   sender?: string;
   link?: string;
+  relatedId?: string;
 }
 
 interface NotificationsProps {

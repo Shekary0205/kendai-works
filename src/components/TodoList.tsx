@@ -82,6 +82,7 @@ interface TodoListProps {
   currentUserRole: 'admin' | 'member';
   initialSelectedTodoId?: string;
   onClearSelection?: () => void;
+  onTaskDetailOpen?: (taskId: string) => void;
 }
 
 export function TodoList({
@@ -91,7 +92,8 @@ export function TodoList({
   currentUserId,
   currentUserRole,
   initialSelectedTodoId,
-  onClearSelection
+  onClearSelection,
+  onTaskDetailOpen
 }: TodoListProps) {
   const [todos, setTodos] = useState<Todo[]>([]);
   const [assignedTodos, setAssignedTodos] = useState<Todo[]>([]);
@@ -224,6 +226,7 @@ export function TodoList({
       if (todoToSelect) {
         setSelectedTodo(todoToSelect);
         setShowDetailModal(true);
+        onTaskDetailOpen?.(todoToSelect.id);
       }
     }
   }, [initialSelectedTodoId, loading, todos, assignedTodos]);
@@ -707,6 +710,7 @@ export function TodoList({
                 onClick={() => {
                   setSelectedTodo(todo);
                   setShowDetailModal(true);
+                  onTaskDetailOpen?.(todo.id);
                 }}
               >
                 <input
