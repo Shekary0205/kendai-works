@@ -12745,7 +12745,16 @@ app.get('/make-server-04680042/accounting/:organizationId/expenses', async (c) =
     const { data: expenses, error } = await query;
     if (error) throw error;
 
-    return c.json({ expenses: (expenses || []).map((e: any) => ({ ...e, amount: Number(e.amount) })) });
+    // 予算項目名を一括取得
+    const budgetItemIds = [...new Set((expenses || []).map((e: any) => e.budget_item_id))];
+    const { data: budgetItems } = await supabase
+      .from('budget_items')
+      .select('id, name')
+      .in('id', budgetItemIds);
+    const budgetNameMap: Record<string, string> = {};
+    (budgetItems || []).forEach((b: any) => { budgetNameMap[b.id] = b.name; });
+
+    return c.json({ expenses: (expenses || []).map((e: any) => ({ ...e, amount: Number(e.amount), budget_item_name: budgetNameMap[e.budget_item_id] || '不明' })) });
   } catch (error) {
     console.error('Expenses fetch error:', error);
     return c.json({ error: '支出伺いの取得に失敗しました' }, 500);
@@ -12783,10 +12792,16 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses', async (c) 
   }
 
   try {
-    const { budgetItemId, title, items, amount } = await c.req.json();
+    const { budgetItemId, title, items } = await c.req.json();
 
-    if (!budgetItemId || !title || !items || amount === undefined) {
+    if (!budgetItemId || !title || !items || !Array.isArray(items) || items.length === 0) {
       return c.json({ error: '全てのフィールドを入力してください' }, 400);
+    }
+
+    // items: [{name: string, amount: number}, ...]
+    const totalAmount = items.reduce((sum: number, item: any) => sum + (Number(item.amount) || 0), 0);
+    if (totalAmount <= 0) {
+      return c.json({ error: '金額を正しく入力してください' }, 400);
     }
 
     // 予算項目が承認済みか確認
@@ -12809,8 +12824,8 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses', async (c) 
         organization_id: organizationId,
         budget_item_id: budgetItemId,
         title,
-        items,
-        amount,
+        items: JSON.stringify(items),
+        amount: totalAmount,
         status: 'pending',
         created_by: user.id,
         created_by_name: userName,
@@ -12824,7 +12839,7 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses', async (c) 
     await notifyAccountants(
       supabase, organizationId, 'expense_pending',
       '支出伺いの承認依頼',
-      `${userName}が「${budgetItem.name}」に対する支出伺い「${title}」(¥${Number(amount).toLocaleString()})を提出しました。`,
+      `${userName}が「${budgetItem.name}」に対する支出伺い「${title}」(¥${totalAmount.toLocaleString()})を提出しました。`,
       user.id, userName, expense.id,
     );
 

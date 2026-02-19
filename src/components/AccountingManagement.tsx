@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { ArrowLeft, Plus, Loader2, Wallet, CheckCircle2, XCircle, Clock, ChevronRight, FileText } from 'lucide-react';
+import { ArrowLeft, Plus, Loader2, Wallet, CheckCircle2, XCircle, Clock, ChevronRight, FileText, Trash2 } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 
@@ -61,8 +61,10 @@ export function AccountingManagement({
   // 予算項目登録フォーム
   const [budgetForm, setBudgetForm] = useState({ name: '', description: '', budgetAmount: '' });
 
-  // 支出伺いフォーム
-  const [expenseForm, setExpenseForm] = useState({ budgetItemId: '', title: '', items: '', amount: '' });
+  // 支出伺いフォーム（表形式内訳）
+  const [expenseTitle, setExpenseTitle] = useState('');
+  const [expenseBudgetItemId, setExpenseBudgetItemId] = useState('');
+  const [expenseItems, setExpenseItems] = useState<{ name: string; amount: string }[]>([{ name: '', amount: '' }]);
 
   // 詳細表示
   const [selectedBudget, setSelectedBudget] = useState<BudgetItem | null>(null);
@@ -151,8 +153,14 @@ export function AccountingManagement({
 
   // 支出伺い登録
   const handleCreateExpense = async () => {
-    if (!expenseForm.budgetItemId || !expenseForm.title || !expenseForm.items || !expenseForm.amount) {
-      alert('全てのフィールドを入力してください');
+    if (!expenseBudgetItemId || !expenseTitle) {
+      alert('名目と支出項目を入力してください');
+      return;
+    }
+
+    const validItems = expenseItems.filter(item => item.name.trim() && Number(item.amount) > 0);
+    if (validItems.length === 0) {
+      alert('品目と金額を1件以上入力してください');
       return;
     }
 
@@ -168,10 +176,9 @@ export function AccountingManagement({
           'Authorization': `Bearer ${session.access_token}`,
         },
         body: JSON.stringify({
-          budgetItemId: expenseForm.budgetItemId,
-          title: expenseForm.title,
-          items: expenseForm.items,
-          amount: Number(expenseForm.amount),
+          budgetItemId: expenseBudgetItemId,
+          title: expenseTitle,
+          items: validItems.map(item => ({ name: item.name.trim(), amount: Number(item.amount) })),
         }),
       });
 
@@ -182,7 +189,9 @@ export function AccountingManagement({
       }
 
       alert('支出伺いを提出しました。会計担当の承認をお待ちください。');
-      setExpenseForm({ budgetItemId: '', title: '', items: '', amount: '' });
+      setExpenseTitle('');
+      setExpenseBudgetItemId('');
+      setExpenseItems([{ name: '', amount: '' }]);
       setView('list');
       fetchBudgetItems();
     } catch (error) {
@@ -278,7 +287,26 @@ export function AccountingManagement({
     setView('budgetDetail');
   };
 
-  const openExpenseDetail = (expense: ExpenseRequest) => {
+  const openExpenseDetail = async (expense: ExpenseRequest) => {
+    // budget_item_nameがない場合はAPIから詳細取得
+    if (!expense.budget_item_name) {
+      try {
+        const session = await getSession();
+        if (session) {
+          const response = await fetch(`${apiBase}/expenses/${expense.id}`, {
+            headers: { 'Authorization': `Bearer ${session.access_token}` },
+          });
+          if (response.ok) {
+            const result = await response.json();
+            setSelectedExpense(result.expense);
+            setView('expenseDetail');
+            return;
+          }
+        }
+      } catch (error) {
+        console.error('Fetch expense detail error:', error);
+      }
+    }
     setSelectedExpense(expense);
     setView('expenseDetail');
   };
@@ -301,6 +329,37 @@ export function AccountingManagement({
         return <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-yellow-100 text-yellow-700"><Clock className="w-3 h-3" />承認待ち</span>;
     }
   };
+
+  // 内訳データを解析
+  const parseExpenseItems = (items: string): { name: string; amount: number }[] => {
+    try {
+      const parsed = JSON.parse(items);
+      if (Array.isArray(parsed)) {
+        return parsed.map((item: any) => ({ name: item.name || '', amount: Number(item.amount) || 0 }));
+      }
+    } catch {
+      // 旧データ（テキスト形式）の場合はそのまま1行で返す
+    }
+    return [{ name: items, amount: 0 }];
+  };
+
+  // 内訳行の更新
+  const updateExpenseItem = (index: number, field: 'name' | 'amount', value: string) => {
+    const newItems = [...expenseItems];
+    newItems[index] = { ...newItems[index], [field]: value };
+    setExpenseItems(newItems);
+  };
+
+  const addExpenseItem = () => {
+    setExpenseItems([...expenseItems, { name: '', amount: '' }]);
+  };
+
+  const removeExpenseItem = (index: number) => {
+    if (expenseItems.length <= 1) return;
+    setExpenseItems(expenseItems.filter((_, i) => i !== index));
+  };
+
+  const expenseTotal = expenseItems.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
 
   // ===== ビュー: 予算項目一覧 =====
   if (view === 'list') {
@@ -562,8 +621,8 @@ export function AccountingManagement({
               <label className="block text-gray-700 mb-2">名目 <span className="text-red-500">*</span></label>
               <input
                 type="text"
-                value={expenseForm.title}
-                onChange={(e) => setExpenseForm({ ...expenseForm, title: e.target.value })}
+                value={expenseTitle}
+                onChange={(e) => setExpenseTitle(e.target.value)}
                 className="w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none"
                 placeholder="例: ステージ装飾用品購入"
               />
@@ -571,8 +630,8 @@ export function AccountingManagement({
             <div>
               <label className="block text-gray-700 mb-2">支出項目 <span className="text-red-500">*</span></label>
               <select
-                value={expenseForm.budgetItemId}
-                onChange={(e) => setExpenseForm({ ...expenseForm, budgetItemId: e.target.value })}
+                value={expenseBudgetItemId}
+                onChange={(e) => setExpenseBudgetItemId(e.target.value)}
                 className="w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none bg-white"
               >
                 <option value="">選択してください</option>
@@ -586,28 +645,70 @@ export function AccountingManagement({
                 <p className="text-orange-600 text-sm mt-1">承認済みの予算項目がありません</p>
               )}
             </div>
+
+            {/* 内訳テーブル */}
             <div>
-              <label className="block text-gray-700 mb-2">購入品目 <span className="text-red-500">*</span></label>
-              <textarea
-                value={expenseForm.items}
-                onChange={(e) => setExpenseForm({ ...expenseForm, items: e.target.value })}
-                className="w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none resize-none"
-                rows={3}
-                placeholder="購入する品目の詳細を入力..."
-              />
-            </div>
-            <div>
-              <label className="block text-gray-700 mb-2">金額 <span className="text-red-500">*</span></label>
-              <div className="relative">
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500">¥</span>
-                <input
-                  type="number"
-                  value={expenseForm.amount}
-                  onChange={(e) => setExpenseForm({ ...expenseForm, amount: e.target.value })}
-                  className="w-full pl-8 pr-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none"
-                  placeholder="0"
-                  min="0"
-                />
+              <label className="block text-gray-700 mb-2">内訳 <span className="text-red-500">*</span></label>
+              <div className="border-2 border-gray-200 rounded-lg overflow-hidden">
+                {/* テーブルヘッダー */}
+                <div className="grid grid-cols-[1fr_100px_40px] bg-gray-50 border-b border-gray-200">
+                  <div className="px-3 py-2 text-gray-600 text-sm font-medium">購入品目</div>
+                  <div className="px-3 py-2 text-gray-600 text-sm font-medium text-right">金額</div>
+                  <div className="px-3 py-2"></div>
+                </div>
+                {/* テーブル行 */}
+                {expenseItems.map((item, index) => (
+                  <div key={index} className="grid grid-cols-[1fr_100px_40px] border-b border-gray-100 last:border-b-0">
+                    <div className="px-2 py-1">
+                      <input
+                        type="text"
+                        value={item.name}
+                        onChange={(e) => updateExpenseItem(index, 'name', e.target.value)}
+                        className="w-full px-2 py-1.5 border border-gray-200 rounded focus:border-blue-500 focus:outline-none text-sm"
+                        placeholder="品目名"
+                      />
+                    </div>
+                    <div className="px-2 py-1">
+                      <input
+                        type="number"
+                        value={item.amount}
+                        onChange={(e) => updateExpenseItem(index, 'amount', e.target.value)}
+                        className="w-full px-2 py-1.5 border border-gray-200 rounded focus:border-blue-500 focus:outline-none text-sm text-right"
+                        placeholder="0"
+                        min="0"
+                      />
+                    </div>
+                    <div className="flex items-center justify-center">
+                      <button
+                        type="button"
+                        onClick={() => removeExpenseItem(index)}
+                        disabled={expenseItems.length <= 1}
+                        className="p-1 text-gray-400 hover:text-red-500 disabled:opacity-30 disabled:hover:text-gray-400"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                {/* 行追加ボタン + 合計 */}
+                <div className="border-t border-gray-200">
+                  <div className="grid grid-cols-[1fr_100px_40px]">
+                    <div className="px-3 py-2">
+                      <button
+                        type="button"
+                        onClick={addExpenseItem}
+                        className="flex items-center gap-1 text-blue-600 hover:text-blue-700 text-sm"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        行を追加
+                      </button>
+                    </div>
+                    <div className="px-3 py-2 text-right font-bold text-gray-900">
+                      {formatCurrency(expenseTotal)}
+                    </div>
+                    <div></div>
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -739,14 +840,47 @@ export function AccountingManagement({
                 <p className="text-gray-500 text-sm">支出項目</p>
                 <p className="text-gray-900">{selectedExpense.budget_item_name || '—'}</p>
               </div>
+
+              {/* 内訳テーブル */}
               <div>
-                <p className="text-gray-500 text-sm">購入品目</p>
-                <p className="text-gray-900 whitespace-pre-wrap">{selectedExpense.items}</p>
+                <p className="text-gray-500 text-sm mb-2">内訳</p>
+                {(() => {
+                  const parsedItems = parseExpenseItems(selectedExpense.items);
+                  const hasAmounts = parsedItems.some(item => item.amount > 0);
+                  return (
+                    <div className="bg-white border border-gray-200 rounded-lg overflow-hidden">
+                      {hasAmounts && (
+                        <div className="grid grid-cols-[1fr_100px] bg-gray-100 border-b border-gray-200">
+                          <div className="px-3 py-1.5 text-gray-600 text-xs font-medium">品目</div>
+                          <div className="px-3 py-1.5 text-gray-600 text-xs font-medium text-right">金額</div>
+                        </div>
+                      )}
+                      {parsedItems.map((item, i) => (
+                        <div key={i} className={`${hasAmounts ? 'grid grid-cols-[1fr_100px]' : ''} border-b border-gray-100 last:border-b-0`}>
+                          <div className="px-3 py-2 text-gray-900 text-sm">{item.name}</div>
+                          {hasAmounts && (
+                            <div className="px-3 py-2 text-gray-900 text-sm text-right">{formatCurrency(item.amount)}</div>
+                          )}
+                        </div>
+                      ))}
+                      {hasAmounts && (
+                        <div className="grid grid-cols-[1fr_100px] border-t border-gray-300 bg-gray-50">
+                          <div className="px-3 py-2 text-gray-700 text-sm font-medium">合計</div>
+                          <div className="px-3 py-2 text-gray-900 text-sm font-bold text-right">{formatCurrency(selectedExpense.amount)}</div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
-              <div>
-                <p className="text-gray-500 text-sm">金額</p>
-                <p className="text-gray-900 font-bold text-xl">{formatCurrency(selectedExpense.amount)}</p>
-              </div>
+
+              {!parseExpenseItems(selectedExpense.items).some(item => item.amount > 0) && (
+                <div>
+                  <p className="text-gray-500 text-sm">金額</p>
+                  <p className="text-gray-900 font-bold text-xl">{formatCurrency(selectedExpense.amount)}</p>
+                </div>
+              )}
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <p className="text-gray-500 text-sm">申請者</p>
