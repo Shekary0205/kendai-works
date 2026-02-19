@@ -3,6 +3,7 @@
       "version": "0.1.0",
       "private": true,
       "dependencies": {
+            "@fontsource/noto-sans-jp": "^5.2.9",
             "@jsr/supabase__supabase-js": "^2.49.8",
             "@radix-ui/react-accordion": "^1.2.3",
             "@radix-ui/react-alert-dialog": "^1.1.6",
@@ -39,6 +40,7 @@
             "exceljs": "^4.4.0",
             "hono": "*",
             "input-otp": "^1.4.2",
+            "jspdf": "^4.2.0",
             "lucide-react": "^0.487.0",
             "next": "*",
             "next-themes": "^0.4.6",

@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { ArrowLeft, Plus, Loader2, Wallet, CheckCircle2, XCircle, Clock, ChevronRight, FileText, Trash2, Download } from 'lucide-react';
+import { ArrowLeft, Plus, Loader2, Wallet, CheckCircle2, XCircle, Clock, ChevronRight, FileText, Trash2, Download, FileDown } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import ExcelJS from 'exceljs';
+import { jsPDF } from 'jspdf';
 
 interface BudgetItem {
   id: string;
@@ -500,6 +501,168 @@ export function AccountingManagement({
     } catch (error) {
       console.error('Excel export error:', error);
       alert('Excel出力に失敗しました');
+    }
+  };
+
+  // PDF出力
+  const handleExportPdf = async (expense: ExpenseRequest) => {
+    try {
+      // フォントを取得
+      const fontResponse = await fetch('/NotoSansJP-Regular.ttf');
+      const fontBuffer = await fontResponse.arrayBuffer();
+      const fontBase64 = btoa(
+        new Uint8Array(fontBuffer).reduce((data, byte) => data + String.fromCharCode(byte), '')
+      );
+
+      const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+
+      // フォント登録
+      doc.addFileToVFS('NotoSansJP-Regular.ttf', fontBase64);
+      doc.addFont('NotoSansJP-Regular.ttf', 'NotoSansJP', 'normal');
+      doc.setFont('NotoSansJP');
+
+      const pageWidth = 210;
+      const margin = 15;
+      const contentWidth = pageWidth - margin * 2;
+
+      // 日付情報
+      const expenseDate = new Date(expense.created_at);
+      const reiwaYear = expenseDate.getFullYear() - 2018;
+      const month = expenseDate.getMonth() + 1;
+      const day = expenseDate.getDate();
+
+      // ===== ヘッダー =====
+      doc.setFontSize(10);
+      doc.text('藤龍祭関係', margin, 15);
+
+      doc.setFontSize(18);
+      doc.text('藤龍祭支出伺票', pageWidth / 2, 28, { align: 'center' });
+
+      doc.setFontSize(10);
+      doc.text(`令和${reiwaYear}年${month}月${day}日`, margin, 38);
+
+      // 請求者
+      doc.text('請求者氏名:', pageWidth - margin - 70, 38);
+      doc.text(expense.created_by_name || '', pageWidth - margin - 35, 38);
+      doc.text('㊞', pageWidth - margin - 2, 38);
+
+      // ===== 承認印・支出印エリア =====
+      const stampY = 42;
+      const stampW = contentWidth / 4;
+      const stampH = 20;
+
+      // 承認印
+      doc.setFontSize(8);
+      doc.setDrawColor(0);
+      doc.rect(margin, stampY, stampW * 3, stampH);
+      doc.text('承認印', margin + 2, stampY + 4);
+      // 3列に分割
+      doc.line(margin + stampW, stampY, margin + stampW, stampY + stampH);
+      doc.line(margin + stampW * 2, stampY, margin + stampW * 2, stampY + stampH);
+
+      doc.setFontSize(7);
+      doc.text('藤龍祭委員長', margin + stampW * 0.5, stampY + 12, { align: 'center' });
+      doc.text('藤龍祭会計', margin + stampW * 1.5, stampY + 12, { align: 'center' });
+      doc.text('藤龍祭顧問', margin + stampW * 2.5, stampY + 12, { align: 'center' });
+
+      // 支出印
+      doc.rect(margin + stampW * 3, stampY, stampW, stampH);
+      doc.setFontSize(8);
+      doc.text('支出印', margin + stampW * 3 + 2, stampY + 4);
+      doc.setFontSize(7);
+      doc.text('事務局', margin + stampW * 3.5, stampY + 12, { align: 'center' });
+
+      // ===== 内訳テーブル =====
+      const tableY = 66;
+      const parsedItems = parseExpenseItems(expense.items);
+
+      // 列幅定義
+      const colContent = contentWidth * 0.45; // 内容
+      const colQty = contentWidth * 0.12;     // 数量
+      const colAmount = contentWidth * 0.22;  // 金額
+      const colNote = contentWidth * 0.21;    // 摘要
+
+      const rowH = 8;
+      const headerH = 8;
+
+      // テーブルヘッダー
+      doc.setFontSize(9);
+      doc.setFillColor(240, 240, 240);
+      doc.rect(margin, tableY, contentWidth, headerH, 'FD');
+      doc.text('内　　容', margin + colContent / 2, tableY + 5.5, { align: 'center' });
+      doc.text('数量', margin + colContent + colQty / 2, tableY + 5.5, { align: 'center' });
+      doc.text('金　　額', margin + colContent + colQty + colAmount / 2, tableY + 5.5, { align: 'center' });
+      doc.text('摘　要', margin + colContent + colQty + colAmount + colNote / 2, tableY + 5.5, { align: 'center' });
+
+      // 縦線
+      doc.line(margin + colContent, tableY, margin + colContent, tableY + headerH);
+      doc.line(margin + colContent + colQty, tableY, margin + colContent + colQty, tableY + headerH);
+      doc.line(margin + colContent + colQty + colAmount, tableY, margin + colContent + colQty + colAmount, tableY + headerH);
+
+      // データ行（10行固定）
+      const maxRows = 10;
+      doc.setFontSize(9);
+      for (let i = 0; i < maxRows; i++) {
+        const y = tableY + headerH + i * rowH;
+        doc.rect(margin, y, contentWidth, rowH);
+
+        // 縦線
+        doc.line(margin + colContent, y, margin + colContent, y + rowH);
+        doc.line(margin + colContent + colQty, y, margin + colContent + colQty, y + rowH);
+        doc.line(margin + colContent + colQty + colAmount, y, margin + colContent + colQty + colAmount, y + rowH);
+
+        if (i < parsedItems.length) {
+          const item = parsedItems[i];
+          // 内容
+          doc.text(item.name, margin + 2, y + 5.5);
+          // 金額（右寄せ）
+          if (item.amount > 0) {
+            doc.text(
+              `¥${item.amount.toLocaleString()}`,
+              margin + colContent + colQty + colAmount - 2,
+              y + 5.5,
+              { align: 'right' }
+            );
+          }
+        }
+      }
+
+      // 合計行
+      const totalY = tableY + headerH + maxRows * rowH;
+      doc.setFillColor(240, 240, 240);
+      doc.rect(margin, totalY, contentWidth, rowH, 'FD');
+      doc.setFontSize(9);
+      doc.text('合　　計', margin + colContent / 2, totalY + 5.5, { align: 'center' });
+
+      // 縦線
+      doc.line(margin + colContent, totalY, margin + colContent, totalY + rowH);
+      doc.line(margin + colContent + colQty, totalY, margin + colContent + colQty, totalY + rowH);
+      doc.line(margin + colContent + colQty + colAmount, totalY, margin + colContent + colQty + colAmount, totalY + rowH);
+
+      // 合計金額
+      doc.setFontSize(10);
+      doc.text(
+        `¥${expense.amount.toLocaleString()}`,
+        margin + colContent + colQty + colAmount - 2,
+        totalY + 5.5,
+        { align: 'right' }
+      );
+
+      // ===== 支出事由 =====
+      const reasonY = totalY + rowH + 4;
+      doc.setFontSize(9);
+      doc.rect(margin, reasonY, contentWidth, 16);
+      doc.text('支出事由', margin + 2, reasonY + 5);
+      doc.line(margin + 22, reasonY, margin + 22, reasonY + 16);
+      doc.text(expense.title, margin + 24, reasonY + 5);
+
+      // PDFをBlobにしてビューワーで開く
+      const pdfBlob = doc.output('blob');
+      const pdfUrl = URL.createObjectURL(pdfBlob);
+      window.open(pdfUrl, '_blank');
+    } catch (error) {
+      console.error('PDF export error:', error);
+      alert('PDF出力に失敗しました');
     }
   };
 
@@ -1047,14 +1210,23 @@ export function AccountingManagement({
               )}
             </div>
 
-            {/* エクセル出力ボタン */}
-            <button
-              onClick={() => handleExportExcel(selectedExpense)}
-              className="w-full py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all font-medium flex items-center justify-center gap-2"
-            >
-              <Download className="w-4 h-4" />
-              エクセルで出力
-            </button>
+            {/* 出力ボタン */}
+            <div className="flex gap-3">
+              <button
+                onClick={() => handleExportExcel(selectedExpense)}
+                className="flex-1 py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all font-medium flex items-center justify-center gap-2"
+              >
+                <Download className="w-4 h-4" />
+                エクセルで出力
+              </button>
+              <button
+                onClick={() => handleExportPdf(selectedExpense)}
+                className="flex-1 py-3 bg-gradient-to-r from-red-500 to-rose-600 text-white rounded-lg hover:from-red-600 hover:to-rose-700 transition-all font-medium flex items-center justify-center gap-2"
+              >
+                <FileDown className="w-4 h-4" />
+                PDFで出力
+              </button>
+            </div>
 
             {/* 会計担当の承認/却下ボタン */}
             {isAccountant && selectedExpense.status === 'pending' && (
