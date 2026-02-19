@@ -25,7 +25,7 @@ interface ExpenseRequest {
   title: string;
   items: string;
   amount: number;
-  status: 'pending' | 'approved' | 'rejected';
+  status: 'pending' | 'approved' | 'rejected' | 'delete_requested';
   created_by: string;
   created_by_name: string | null;
   approved_by_name: string | null;
@@ -268,6 +268,76 @@ export function AccountingManagement({
     }
   };
 
+  // 支出削除依頼
+  const handleRequestDelete = async (expenseId: string) => {
+    if (!confirm('この支出伺いの削除を依頼しますか？会計担当の承認が必要です。')) return;
+
+    try {
+      const session = await getSession();
+      if (!session) return;
+
+      const response = await fetch(`${apiBase}/expenses/${expenseId}/request-delete`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+
+      const result = await response.json();
+      if (!response.ok) {
+        alert(result.error || '削除依頼に失敗しました');
+        return;
+      }
+
+      alert('削除依頼を送信しました。会計担当の承認をお待ちください。');
+      if (selectedExpense) {
+        setSelectedExpense({ ...selectedExpense, status: 'delete_requested' });
+      }
+      if (selectedBudget) {
+        fetchBudgetDetail(selectedBudget.id);
+      }
+      fetchBudgetItems();
+    } catch (error) {
+      console.error('Request delete error:', error);
+      alert('削除依頼に失敗しました');
+    }
+  };
+
+  // 支出削除承認・却下
+  const handleDeleteAction = async (expenseId: string, action: 'approve-delete' | 'reject-delete') => {
+    try {
+      const session = await getSession();
+      if (!session) return;
+
+      const response = await fetch(`${apiBase}/expenses/${expenseId}/${action}`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+
+      const result = await response.json();
+      if (!response.ok) {
+        alert(result.error || '処理に失敗しました');
+        return;
+      }
+
+      if (action === 'approve-delete') {
+        alert('削除を承認しました。支出伺いが削除されました。');
+        setSelectedExpense(null);
+        setView(selectedBudget ? 'budgetDetail' : 'list');
+      } else {
+        alert('削除依頼を却下しました。');
+        if (selectedExpense) {
+          setSelectedExpense({ ...selectedExpense, status: 'approved' });
+        }
+      }
+      if (selectedBudget) {
+        fetchBudgetDetail(selectedBudget.id);
+      }
+      fetchBudgetItems();
+    } catch (error) {
+      console.error(`Delete ${action} error:`, error);
+      alert('処理に失敗しました');
+    }
+  };
+
   // 予算項目詳細（支出一覧）
   const fetchBudgetDetail = async (budgetItemId: string) => {
     setDetailLoading(true);
@@ -334,6 +404,8 @@ export function AccountingManagement({
         return <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-green-100 text-green-700"><CheckCircle2 className="w-3 h-3" />承認済</span>;
       case 'rejected':
         return <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-red-100 text-red-700"><XCircle className="w-3 h-3" />却下</span>;
+      case 'delete_requested':
+        return <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-orange-100 text-orange-700"><Trash2 className="w-3 h-3" />削除待ち</span>;
       default:
         return <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-yellow-100 text-yellow-700"><Clock className="w-3 h-3" />承認待ち</span>;
     }
@@ -929,6 +1001,51 @@ export function AccountingManagement({
                 >
                   却下する
                 </button>
+              </div>
+            )}
+
+            {/* 承認済み → 削除依頼ボタン */}
+            {selectedExpense.status === 'approved' && (
+              <button
+                onClick={() => handleRequestDelete(selectedExpense.id)}
+                className="w-full py-3 bg-white border-2 border-red-300 text-red-600 rounded-lg hover:bg-red-50 transition-colors font-medium flex items-center justify-center gap-2"
+              >
+                <Trash2 className="w-4 h-4" />
+                削除を依頼する
+              </button>
+            )}
+
+            {/* 削除待ち表示 */}
+            {selectedExpense.status === 'delete_requested' && !isAccountant && (
+              <div className="bg-orange-50 border border-orange-200 rounded-lg p-3">
+                <p className="text-orange-700 text-sm">
+                  削除依頼中です。会計担当の承認をお待ちください。
+                </p>
+              </div>
+            )}
+
+            {/* 会計担当の削除承認/却下ボタン */}
+            {isAccountant && selectedExpense.status === 'delete_requested' && (
+              <div className="space-y-2">
+                <div className="bg-orange-50 border border-orange-200 rounded-lg p-3">
+                  <p className="text-orange-700 text-sm font-medium">
+                    この支出伺いの削除が依頼されています。承認すると支出済み金額から差し引かれます。
+                  </p>
+                </div>
+                <div className="flex gap-3">
+                  <button
+                    onClick={() => handleDeleteAction(selectedExpense.id, 'approve-delete')}
+                    className="flex-1 py-3 bg-red-500 text-white rounded-lg hover:bg-red-600 transition-colors font-medium"
+                  >
+                    削除を承認
+                  </button>
+                  <button
+                    onClick={() => handleDeleteAction(selectedExpense.id, 'reject-delete')}
+                    className="flex-1 py-3 bg-gray-500 text-white rounded-lg hover:bg-gray-600 transition-colors font-medium"
+                  >
+                    削除を却下
+                  </button>
+                </div>
               </div>
             )}
           </div>
