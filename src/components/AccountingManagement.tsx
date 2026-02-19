@@ -95,7 +95,16 @@ export function AccountingManagement({
 
       if (response.ok) {
         const result = await response.json();
-        setBudgetItems(result.items || []);
+        const items = result.items || [];
+        setBudgetItems(items);
+
+        // selectedBudgetがある場合は最新データで更新
+        if (selectedBudget) {
+          const updated = items.find((item: BudgetItem) => item.id === selectedBudget.id);
+          if (updated) {
+            setSelectedBudget(updated);
+          }
+        }
       }
     } catch (error) {
       console.error('Fetch budget items error:', error);
@@ -651,15 +660,15 @@ export function AccountingManagement({
               <label className="block text-gray-700 mb-2">内訳 <span className="text-red-500">*</span></label>
               <div className="border-2 border-gray-200 rounded-lg overflow-hidden">
                 {/* テーブルヘッダー */}
-                <div className="grid grid-cols-[1fr_100px_40px] bg-gray-50 border-b border-gray-200">
-                  <div className="px-3 py-2 text-gray-600 text-sm font-medium">購入品目</div>
-                  <div className="px-3 py-2 text-gray-600 text-sm font-medium text-right">金額</div>
-                  <div className="px-3 py-2"></div>
+                <div className="flex items-center bg-gray-50 border-b border-gray-200">
+                  <div className="flex-1 min-w-0 px-3 py-2 text-gray-600 text-sm font-medium">購入品目</div>
+                  <div className="w-28 flex-shrink-0 px-3 py-2 text-gray-600 text-sm font-medium text-right">金額（円）</div>
+                  <div className="w-10 flex-shrink-0"></div>
                 </div>
                 {/* テーブル行 */}
                 {expenseItems.map((item, index) => (
-                  <div key={index} className="grid grid-cols-[1fr_100px_40px] border-b border-gray-100 last:border-b-0">
-                    <div className="px-2 py-1">
+                  <div key={index} className="flex items-center border-b border-gray-100 last:border-b-0">
+                    <div className="flex-1 min-w-0 px-2 py-1.5">
                       <input
                         type="text"
                         value={item.name}
@@ -668,7 +677,7 @@ export function AccountingManagement({
                         placeholder="品目名"
                       />
                     </div>
-                    <div className="px-2 py-1">
+                    <div className="w-28 flex-shrink-0 px-2 py-1.5">
                       <input
                         type="number"
                         value={item.amount}
@@ -678,7 +687,7 @@ export function AccountingManagement({
                         min="0"
                       />
                     </div>
-                    <div className="flex items-center justify-center">
+                    <div className="w-10 flex-shrink-0 flex items-center justify-center">
                       <button
                         type="button"
                         onClick={() => removeExpenseItem(index)}
@@ -691,23 +700,21 @@ export function AccountingManagement({
                   </div>
                 ))}
                 {/* 行追加ボタン + 合計 */}
-                <div className="border-t border-gray-200">
-                  <div className="grid grid-cols-[1fr_100px_40px]">
-                    <div className="px-3 py-2">
-                      <button
-                        type="button"
-                        onClick={addExpenseItem}
-                        className="flex items-center gap-1 text-blue-600 hover:text-blue-700 text-sm"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        行を追加
-                      </button>
-                    </div>
-                    <div className="px-3 py-2 text-right font-bold text-gray-900">
-                      {formatCurrency(expenseTotal)}
-                    </div>
-                    <div></div>
+                <div className="flex items-center border-t border-gray-200">
+                  <div className="flex-1 min-w-0 px-3 py-2">
+                    <button
+                      type="button"
+                      onClick={addExpenseItem}
+                      className="flex items-center gap-1 text-blue-600 hover:text-blue-700 text-sm"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      行を追加
+                    </button>
                   </div>
+                  <div className="w-28 flex-shrink-0 px-3 py-2 text-right font-bold text-gray-900">
+                    {formatCurrency(expenseTotal)}
+                  </div>
+                  <div className="w-10 flex-shrink-0"></div>
                 </div>
               </div>
             </div>
