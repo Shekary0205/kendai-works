@@ -314,7 +314,7 @@ export function AccountingManagement({
                 <ArrowLeft className="w-5 h-5 text-gray-600" />
               </button>
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 bg-gradient-to-r from-emerald-500 to-teal-600 rounded-xl flex items-center justify-center">
+                <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
                   <Wallet className="w-5 h-5 text-white" />
                 </div>
                 <div>
@@ -330,7 +330,7 @@ export function AccountingManagement({
             {isAdmin && (
               <button
                 onClick={() => setView('addBudget')}
-                className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-emerald-500 to-teal-600 text-white rounded-lg hover:from-emerald-600 hover:to-teal-700 transition-all text-sm"
+                className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all text-sm"
               >
                 <Plus className="w-4 h-4" />
                 予算項目登録
@@ -350,7 +350,7 @@ export function AccountingManagement({
         <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
           {loading ? (
             <div className="flex items-center justify-center py-12">
-              <Loader2 className="w-8 h-8 animate-spin text-emerald-600" />
+              <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
             </div>
           ) : budgetItems.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-12 px-4">
@@ -392,7 +392,7 @@ export function AccountingManagement({
                         </td>
                         <td className="px-4 py-3 text-right text-gray-900 font-medium">{formatCurrency(item.budget_amount)}</td>
                         <td className="px-4 py-3 text-right text-gray-600">{item.status === 'approved' ? formatCurrency(item.spent_amount) : '-'}</td>
-                        <td className={`px-4 py-3 text-right font-medium ${item.status === 'approved' ? (item.remaining < 0 ? 'text-red-600' : 'text-emerald-600') : 'text-gray-400'}`}>
+                        <td className={`px-4 py-3 text-right font-medium ${item.status === 'approved' ? (item.remaining < 0 ? 'text-red-600' : 'text-blue-600') : 'text-gray-400'}`}>
                           {item.status === 'approved' ? formatCurrency(item.remaining) : '-'}
                         </td>
                         <td className="px-4 py-3 text-center">{statusBadge(item.status)}</td>
@@ -445,7 +445,7 @@ export function AccountingManagement({
                       </div>
                       <div>
                         <p className="text-gray-500">残高</p>
-                        <p className={`font-medium ${item.status === 'approved' ? (item.remaining < 0 ? 'text-red-600' : 'text-emerald-600') : 'text-gray-400'}`}>
+                        <p className={`font-medium ${item.status === 'approved' ? (item.remaining < 0 ? 'text-red-600' : 'text-blue-600') : 'text-gray-400'}`}>
                           {item.status === 'approved' ? formatCurrency(item.remaining) : '-'}
                         </p>
                       </div>
@@ -495,7 +495,7 @@ export function AccountingManagement({
                 type="text"
                 value={budgetForm.name}
                 onChange={(e) => setBudgetForm({ ...budgetForm, name: e.target.value })}
-                className="w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-emerald-500 focus:outline-none"
+                className="w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none"
                 placeholder="例: 藤龍祭ステージ費用"
               />
             </div>
@@ -504,7 +504,7 @@ export function AccountingManagement({
               <textarea
                 value={budgetForm.description}
                 onChange={(e) => setBudgetForm({ ...budgetForm, description: e.target.value })}
-                className="w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-emerald-500 focus:outline-none resize-none"
+                className="w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none resize-none"
                 rows={3}
                 placeholder="予算の用途や詳細を入力..."
               />
@@ -517,7 +517,7 @@ export function AccountingManagement({
                   type="number"
                   value={budgetForm.budgetAmount}
                   onChange={(e) => setBudgetForm({ ...budgetForm, budgetAmount: e.target.value })}
-                  className="w-full pl-8 pr-4 py-2 border-2 border-gray-200 rounded-lg focus:border-emerald-500 focus:outline-none"
+                  className="w-full pl-8 pr-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none"
                   placeholder="0"
                   min="0"
                 />
@@ -533,7 +533,7 @@ export function AccountingManagement({
             <button
               onClick={handleCreateBudget}
               disabled={submitting}
-              className="w-full py-3 bg-gradient-to-r from-emerald-500 to-teal-600 text-white rounded-lg hover:from-emerald-600 hover:to-teal-700 transition-all disabled:opacity-50"
+              className="w-full py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50"
             >
               {submitting ? '登録中...' : '予算項目を登録'}
             </button>
@@ -659,7 +659,7 @@ export function AccountingManagement({
             </div>
             <div className="text-center">
               <p className="text-gray-500 text-sm">残高</p>
-              <p className={`font-bold text-lg ${selectedBudget.remaining < 0 ? 'text-red-600' : 'text-emerald-600'}`}>
+              <p className={`font-bold text-lg ${selectedBudget.remaining < 0 ? 'text-red-600' : 'text-blue-600'}`}>
                 {formatCurrency(selectedBudget.remaining)}
               </p>
             </div>
@@ -674,7 +674,7 @@ export function AccountingManagement({
 
           {detailLoading ? (
             <div className="flex items-center justify-center py-12">
-              <Loader2 className="w-6 h-6 animate-spin text-emerald-600" />
+              <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
             </div>
           ) : detailExpenses.length === 0 ? (
             <div className="text-center py-12 text-gray-500">
