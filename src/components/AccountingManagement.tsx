@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { ArrowLeft, Plus, Loader2, Wallet, CheckCircle2, XCircle, Clock, ChevronRight, FileText, Trash2 } from 'lucide-react';
+import { ArrowLeft, Plus, Loader2, Wallet, CheckCircle2, XCircle, Clock, ChevronRight, FileText, Trash2, Download } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
+import ExcelJS from 'exceljs';
 
 interface BudgetItem {
   id: string;
@@ -441,6 +442,66 @@ export function AccountingManagement({
   };
 
   const expenseTotal = expenseItems.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+
+  // Excel出力
+  const handleExportExcel = async (expense: ExpenseRequest) => {
+    try {
+      // テンプレートを取得
+      const response = await fetch('/expense_template.xlsx');
+      const arrayBuffer = await response.arrayBuffer();
+
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.load(arrayBuffer);
+      const ws = wb.worksheets[0];
+
+      // 日付を入力 (R7, A7:E7 merged)
+      const expenseDate = new Date(expense.created_at);
+      const year = expenseDate.getFullYear() - 2018; // 令和年
+      const month = expenseDate.getMonth() + 1;
+      const day = expenseDate.getDate();
+      const cellA7 = ws.getCell('A7');
+      cellA7.value = `令和${year}年${month}月${day}日`;
+
+      // 請求者氏名を入力 (R8, J8:O8 merged)
+      const cellJ8 = ws.getCell('J8');
+      cellJ8.value = expense.created_by_name || '';
+
+      // 内訳データを解析
+      const parsedItems = parseExpenseItems(expense.items);
+
+      // 内訳を入力 (R10-R19)
+      // 内容: A列 (A10:F10 merged), 金額: I列 (I10:L10 merged)
+      parsedItems.forEach((item, index) => {
+        if (index >= 10) return; // 最大10行
+        const rowNum = 10 + index;
+        // 内容（購入品目）
+        const cellA = ws.getCell(`A${rowNum}`);
+        cellA.value = item.name;
+        // 金額
+        const cellI = ws.getCell(`I${rowNum}`);
+        cellI.value = item.amount;
+      });
+
+      // 支出事由を入力 (R21, C21:P21 merged)
+      const cellC21 = ws.getCell('C21');
+      cellC21.value = expense.title;
+
+      // Excelファイルをダウンロード
+      const buffer = await wb.xlsx.writeBuffer();
+      const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `支出伺い票_${expense.title}_${expenseDate.getFullYear()}${String(month).padStart(2, '0')}${String(day).padStart(2, '0')}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      console.error('Excel export error:', error);
+      alert('Excel出力に失敗しました');
+    }
+  };
 
   // ===== ビュー: 予算項目一覧 =====
   if (view === 'list') {
@@ -985,6 +1046,15 @@ export function AccountingManagement({
                 </div>
               )}
             </div>
+
+            {/* エクセル出力ボタン */}
+            <button
+              onClick={() => handleExportExcel(selectedExpense)}
+              className="w-full py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all font-medium flex items-center justify-center gap-2"
+            >
+              <Download className="w-4 h-4" />
+              エクセルで出力
+            </button>
 
             {/* 会計担当の承認/却下ボタン */}
             {isAccountant && selectedExpense.status === 'pending' && (
