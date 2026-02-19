@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Calendar, MessageCircle, Users, Settings, LogOut, ArrowLeft, ListTodo, Plus, Folder, BookOpen, Megaphone, X, Check, Trash2, Clock, Loader2, Package, ClipboardList, Building2 } from 'lucide-react';
+import { Calendar, MessageCircle, Users, Settings, LogOut, ArrowLeft, ListTodo, Plus, Folder, BookOpen, Megaphone, X, Check, Trash2, Clock, Loader2, Package, ClipboardList, Building2, Wallet } from 'lucide-react';
 import { ConfirmDialog } from './ConfirmDialog';
 import { SharedCalendar } from './SharedCalendar';
 import { TodoList } from './TodoList';
@@ -11,6 +11,7 @@ import { ProjectManagement } from './ProjectManagement';
 import { ManualManagement } from './ManualManagement';
 import { EquipmentManagement } from './EquipmentManagement';
 import { Survey } from './Survey';
+import { AccountingManagement } from './AccountingManagement';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { useIOSPWA } from '../hooks/useIOSPWA';
@@ -18,7 +19,7 @@ import { useIOSPWA } from '../hooks/useIOSPWA';
 interface Organization {
   id: string;
   name: string;
-  role?: 'admin' | 'member';
+  role?: 'admin' | 'member' | 'accountant';
 }
 
 interface DashboardProps {
@@ -50,16 +51,16 @@ export function Dashboard({
   const [showTasksOnCalendar, setShowTasksOnCalendar] = useState(false);
   // プッシュ通知からのチャットナビゲーション用
   const [chatTargetId, setChatTargetId] = useState<string | null>(null);
-  const [currentView, setCurrentViewState] = useState<'dashboard' | 'calendar' | 'todo' | 'settings' | 'members' | 'chat' | 'projects' | 'manual' | 'equipment' | 'survey'>(() => {
+  const [currentView, setCurrentViewState] = useState<'dashboard' | 'calendar' | 'todo' | 'settings' | 'members' | 'chat' | 'projects' | 'manual' | 'equipment' | 'survey' | 'accounting'>(() => {
     // URLから初期ビューを取得
     const params = new URLSearchParams(window.location.search);
     const view = params.get('view');
-    if (view && ['dashboard', 'calendar', 'todo', 'settings', 'members', 'chat', 'projects', 'manual', 'equipment', 'survey'].includes(view)) {
+    if (view && ['dashboard', 'calendar', 'todo', 'settings', 'members', 'chat', 'projects', 'manual', 'equipment', 'survey', 'accounting'].includes(view)) {
       return view as typeof currentView;
     }
     return 'dashboard';
   });
-  const [currentUserRole, setCurrentUserRole] = useState<'admin' | 'member'>('member');
+  const [currentUserRole, setCurrentUserRole] = useState<'admin' | 'member' | 'accountant'>('member');
   const { isIOSPWA, viewportHeight } = useIOSPWA();
 
   // スクロール位置を管理するためのスタック
@@ -868,8 +869,22 @@ export function Dashboard({
                 </p>
               </div>
 
+              {/* 会計管理 */}
+              <div
+                onClick={() => setCurrentView('accounting')}
+                className="bg-white rounded-2xl shadow-lg p-6 hover:shadow-xl transition-shadow cursor-pointer"
+              >
+                <div className="w-12 h-12 bg-emerald-100 rounded-xl flex items-center justify-center mb-4">
+                  <Wallet className="w-6 h-6 text-emerald-600" />
+                </div>
+                <h3 className="text-gray-900 mb-2">会計管理</h3>
+                <p className="text-gray-600">
+                  予算管理と支出伺いの提出・承認を行います
+                </p>
+              </div>
+
               {/* 設定 */}
-              <div 
+              <div
                 onClick={() => setCurrentView('settings')}
                 className="bg-white rounded-2xl shadow-lg p-6 hover:shadow-xl transition-shadow cursor-pointer"
               >
@@ -1142,6 +1157,17 @@ export function Dashboard({
                 markNotificationsByIdsAsRead(surveyNotifications.map(n => n.id));
               }
             }}
+          />
+        )}
+
+        {currentView === 'accounting' && (
+          <AccountingManagement
+            organizationName={organizationName}
+            organizationId={organizationId}
+            currentUserId={userId}
+            currentUserName={userName}
+            currentUserRole={currentUserRole}
+            onBack={goBackWithScroll}
           />
         )}
       </main>

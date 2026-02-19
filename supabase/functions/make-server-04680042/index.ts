@@ -1287,7 +1287,7 @@ app.put("/make-server-04680042/organizations/:organizationId/members/:userId", a
       return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
     }
 
-    if (!['admin', 'member'].includes(role)) {
+    if (!['admin', 'member', 'accountant'].includes(role)) {
       return c.json({ error: '無効な役割です' }, 400);
     }
 
@@ -1340,8 +1340,8 @@ app.put("/make-server-04680042/organizations/:organizationId/members/:userId", a
 
     // 権限変更された本人に通知を送信
     if (oldRole !== role) {
-      const roleLabel = role === 'admin' ? '管理者' : 'メンバー';
-      const oldRoleLabel = oldRole === 'admin' ? '管理者' : 'メンバー';
+      const roleLabel = role === 'admin' ? '管理者' : role === 'accountant' ? '会計' : 'メンバー';
+      const oldRoleLabel = oldRole === 'admin' ? '管理者' : oldRole === 'accountant' ? '会計' : 'メンバー';
 
       // 操作者の名前を取得
       const { data: requesterData } = await supabase.auth.admin.getUserById(user.id);
@@ -12325,6 +12325,748 @@ app.get("/make-server-04680042/invite-links/:organizationId", async (c) => {
   } catch (error) {
     console.error('Invite links fetch error:', error);
     return c.json({ error: `招待リンク取得中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// ============================================================
+// 会計管理 API
+// ============================================================
+
+// ヘルパー: 会計権限メンバー全員に通知
+async function notifyAccountants(
+  supabase: any,
+  organizationId: string,
+  type: string,
+  title: string,
+  message: string,
+  senderId: string,
+  senderName: string,
+  relatedId?: string,
+) {
+  const { data: accountants } = await supabase
+    .from('organization_members')
+    .select('user_id')
+    .eq('organization_id', organizationId)
+    .eq('role', 'accountant');
+
+  if (accountants && accountants.length > 0) {
+    for (const acc of accountants) {
+      if (acc.user_id !== senderId) {
+        await createNotification(supabase, acc.user_id, organizationId, type, title, message, senderId, senderName, relatedId, 'accounting');
+      }
+    }
+  }
+}
+
+// 1. GET /accounting/:organizationId/budget-items — 予算項目一覧
+app.get('/make-server-04680042/accounting/:organizationId/budget-items', async (c) => {
+  const organizationId = c.req.param('organizationId');
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+
+  if (!accessToken) {
+    return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+  }
+
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+
+  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  if (authError || !user) {
+    return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+  }
+
+  // メンバー確認
+  const { data: membership } = await supabase
+    .from('organization_members')
+    .select('role')
+    .eq('user_id', user.id)
+    .eq('organization_id', organizationId)
+    .single();
+
+  if (!membership) {
+    return c.json({ error: '権限がありません' }, 403);
+  }
+
+  try {
+    // 予算項目取得
+    const { data: items, error } = await supabase
+      .from('budget_items')
+      .select('*')
+      .eq('organization_id', organizationId)
+      .order('created_at', { ascending: false });
+
+    if (error) throw error;
+
+    // 各項目の支出合計を算出
+    const itemsWithSpent = await Promise.all((items || []).map(async (item: any) => {
+      const { data: expenses } = await supabase
+        .from('expense_requests')
+        .select('amount')
+        .eq('budget_item_id', item.id)
+        .eq('status', 'approved');
+
+      const spentAmount = (expenses || []).reduce((sum: number, e: any) => sum + Number(e.amount), 0);
+      return {
+        ...item,
+        budget_amount: Number(item.budget_amount),
+        spent_amount: spentAmount,
+        remaining: Number(item.budget_amount) - spentAmount,
+      };
+    }));
+
+    return c.json({ items: itemsWithSpent });
+  } catch (error) {
+    console.error('Budget items fetch error:', error);
+    return c.json({ error: '予算項目の取得に失敗しました' }, 500);
+  }
+});
+
+// 2. POST /accounting/:organizationId/budget-items — 予算項目登録（管理者のみ）
+app.post('/make-server-04680042/accounting/:organizationId/budget-items', async (c) => {
+  const organizationId = c.req.param('organizationId');
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+
+  if (!accessToken) {
+    return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+  }
+
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+
+  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  if (authError || !user) {
+    return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+  }
+
+  const { data: membership } = await supabase
+    .from('organization_members')
+    .select('role')
+    .eq('user_id', user.id)
+    .eq('organization_id', organizationId)
+    .single();
+
+  if (!membership || membership.role !== 'admin') {
+    return c.json({ error: '予算項目の登録は管理者のみが行えます' }, 403);
+  }
+
+  try {
+    const { name, description, budgetAmount } = await c.req.json();
+
+    if (!name || budgetAmount === undefined) {
+      return c.json({ error: '項目名と予算金額は必須です' }, 400);
+    }
+
+    const userName = user.user_metadata?.name || 'ユーザー';
+
+    const { data: item, error } = await supabase
+      .from('budget_items')
+      .insert({
+        organization_id: organizationId,
+        name,
+        description: description || null,
+        budget_amount: budgetAmount,
+        status: 'pending',
+        created_by: user.id,
+        created_by_name: userName,
+      })
+      .select()
+      .single();
+
+    if (error) throw error;
+
+    // 会計メンバーに通知
+    await notifyAccountants(
+      supabase, organizationId, 'budget_pending',
+      '予算項目の承認依頼',
+      `${userName}が予算項目「${name}」(¥${Number(budgetAmount).toLocaleString()})を登録しました。承認をお願いします。`,
+      user.id, userName, item.id,
+    );
+
+    return c.json({ success: true, item: { ...item, budget_amount: Number(item.budget_amount) } });
+  } catch (error) {
+    console.error('Budget item creation error:', error);
+    return c.json({ error: '予算項目の登録に失敗しました' }, 500);
+  }
+});
+
+// 3. PUT /accounting/:organizationId/budget-items/:itemId — 予算項目更新（管理者のみ、pending時のみ）
+app.put('/make-server-04680042/accounting/:organizationId/budget-items/:itemId', async (c) => {
+  const organizationId = c.req.param('organizationId');
+  const itemId = c.req.param('itemId');
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+
+  if (!accessToken) {
+    return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+  }
+
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+
+  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  if (authError || !user) {
+    return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+  }
+
+  const { data: membership } = await supabase
+    .from('organization_members')
+    .select('role')
+    .eq('user_id', user.id)
+    .eq('organization_id', organizationId)
+    .single();
+
+  if (!membership || membership.role !== 'admin') {
+    return c.json({ error: '権限がありません' }, 403);
+  }
+
+  try {
+    // 現在のステータス確認
+    const { data: existing } = await supabase
+      .from('budget_items')
+      .select('status')
+      .eq('id', itemId)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!existing) {
+      return c.json({ error: '予算項目が見つかりません' }, 404);
+    }
+
+    if (existing.status !== 'pending') {
+      return c.json({ error: '承認済みの項目は編集できません' }, 400);
+    }
+
+    const { name, description, budgetAmount } = await c.req.json();
+
+    const { data: item, error } = await supabase
+      .from('budget_items')
+      .update({
+        name,
+        description: description || null,
+        budget_amount: budgetAmount,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', itemId)
+      .eq('organization_id', organizationId)
+      .select()
+      .single();
+
+    if (error) throw error;
+
+    return c.json({ success: true, item: { ...item, budget_amount: Number(item.budget_amount) } });
+  } catch (error) {
+    console.error('Budget item update error:', error);
+    return c.json({ error: '予算項目の更新に失敗しました' }, 500);
+  }
+});
+
+// 4. POST /accounting/:organizationId/budget-items/:itemId/approve — 予算項目承認（会計のみ）
+app.post('/make-server-04680042/accounting/:organizationId/budget-items/:itemId/approve', async (c) => {
+  const organizationId = c.req.param('organizationId');
+  const itemId = c.req.param('itemId');
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+
+  if (!accessToken) {
+    return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+  }
+
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+
+  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  if (authError || !user) {
+    return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+  }
+
+  const { data: membership } = await supabase
+    .from('organization_members')
+    .select('role')
+    .eq('user_id', user.id)
+    .eq('organization_id', organizationId)
+    .single();
+
+  if (!membership || membership.role !== 'accountant') {
+    return c.json({ error: '予算項目の承認は会計担当のみが行えます' }, 403);
+  }
+
+  try {
+    const approverName = user.user_metadata?.name || 'ユーザー';
+
+    const { data: item, error } = await supabase
+      .from('budget_items')
+      .update({
+        status: 'approved',
+        approved_by: user.id,
+        approved_by_name: approverName,
+        approved_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', itemId)
+      .eq('organization_id', organizationId)
+      .eq('status', 'pending')
+      .select()
+      .single();
+
+    if (error || !item) {
+      return c.json({ error: '承認に失敗しました。項目が見つからないか、既に処理済みです。' }, 400);
+    }
+
+    // 作成者に通知
+    await createNotification(
+      supabase, item.created_by, organizationId, 'budget_approved',
+      '予算項目が承認されました',
+      `予算項目「${item.name}」が${approverName}によって承認されました。`,
+      user.id, approverName, item.id, 'accounting',
+    );
+
+    return c.json({ success: true, item: { ...item, budget_amount: Number(item.budget_amount) } });
+  } catch (error) {
+    console.error('Budget item approve error:', error);
+    return c.json({ error: '承認処理に失敗しました' }, 500);
+  }
+});
+
+// 5. POST /accounting/:organizationId/budget-items/:itemId/reject — 予算項目却下（会計のみ）
+app.post('/make-server-04680042/accounting/:organizationId/budget-items/:itemId/reject', async (c) => {
+  const organizationId = c.req.param('organizationId');
+  const itemId = c.req.param('itemId');
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+
+  if (!accessToken) {
+    return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+  }
+
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+
+  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  if (authError || !user) {
+    return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+  }
+
+  const { data: membership } = await supabase
+    .from('organization_members')
+    .select('role')
+    .eq('user_id', user.id)
+    .eq('organization_id', organizationId)
+    .single();
+
+  if (!membership || membership.role !== 'accountant') {
+    return c.json({ error: '権限がありません' }, 403);
+  }
+
+  try {
+    const approverName = user.user_metadata?.name || 'ユーザー';
+
+    const { data: item, error } = await supabase
+      .from('budget_items')
+      .update({
+        status: 'rejected',
+        approved_by: user.id,
+        approved_by_name: approverName,
+        approved_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', itemId)
+      .eq('organization_id', organizationId)
+      .eq('status', 'pending')
+      .select()
+      .single();
+
+    if (error || !item) {
+      return c.json({ error: '却下に失敗しました。' }, 400);
+    }
+
+    await createNotification(
+      supabase, item.created_by, organizationId, 'budget_rejected',
+      '予算項目が却下されました',
+      `予算項目「${item.name}」が${approverName}によって却下されました。`,
+      user.id, approverName, item.id, 'accounting',
+    );
+
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('Budget item reject error:', error);
+    return c.json({ error: '却下処理に失敗しました' }, 500);
+  }
+});
+
+// 6. GET /accounting/:organizationId/expenses — 支出伺い一覧
+app.get('/make-server-04680042/accounting/:organizationId/expenses', async (c) => {
+  const organizationId = c.req.param('organizationId');
+  const budgetItemId = c.req.query('budgetItemId');
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+
+  if (!accessToken) {
+    return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+  }
+
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+
+  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  if (authError || !user) {
+    return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+  }
+
+  const { data: membership } = await supabase
+    .from('organization_members')
+    .select('role')
+    .eq('user_id', user.id)
+    .eq('organization_id', organizationId)
+    .single();
+
+  if (!membership) {
+    return c.json({ error: '権限がありません' }, 403);
+  }
+
+  try {
+    let query = supabase
+      .from('expense_requests')
+      .select('*')
+      .eq('organization_id', organizationId)
+      .order('created_at', { ascending: false });
+
+    if (budgetItemId) {
+      query = query.eq('budget_item_id', budgetItemId);
+    }
+
+    const { data: expenses, error } = await query;
+    if (error) throw error;
+
+    return c.json({ expenses: (expenses || []).map((e: any) => ({ ...e, amount: Number(e.amount) })) });
+  } catch (error) {
+    console.error('Expenses fetch error:', error);
+    return c.json({ error: '支出伺いの取得に失敗しました' }, 500);
+  }
+});
+
+// 7. POST /accounting/:organizationId/expenses — 支出伺い登録（全メンバー）
+app.post('/make-server-04680042/accounting/:organizationId/expenses', async (c) => {
+  const organizationId = c.req.param('organizationId');
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+
+  if (!accessToken) {
+    return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+  }
+
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+
+  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  if (authError || !user) {
+    return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+  }
+
+  const { data: membership } = await supabase
+    .from('organization_members')
+    .select('role')
+    .eq('user_id', user.id)
+    .eq('organization_id', organizationId)
+    .single();
+
+  if (!membership) {
+    return c.json({ error: '権限がありません' }, 403);
+  }
+
+  try {
+    const { budgetItemId, title, items, amount } = await c.req.json();
+
+    if (!budgetItemId || !title || !items || amount === undefined) {
+      return c.json({ error: '全てのフィールドを入力してください' }, 400);
+    }
+
+    // 予算項目が承認済みか確認
+    const { data: budgetItem } = await supabase
+      .from('budget_items')
+      .select('name, status')
+      .eq('id', budgetItemId)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!budgetItem || budgetItem.status !== 'approved') {
+      return c.json({ error: '指定された予算項目は利用できません' }, 400);
+    }
+
+    const userName = user.user_metadata?.name || 'ユーザー';
+
+    const { data: expense, error } = await supabase
+      .from('expense_requests')
+      .insert({
+        organization_id: organizationId,
+        budget_item_id: budgetItemId,
+        title,
+        items,
+        amount,
+        status: 'pending',
+        created_by: user.id,
+        created_by_name: userName,
+      })
+      .select()
+      .single();
+
+    if (error) throw error;
+
+    // 会計メンバーに通知
+    await notifyAccountants(
+      supabase, organizationId, 'expense_pending',
+      '支出伺いの承認依頼',
+      `${userName}が「${budgetItem.name}」に対する支出伺い「${title}」(¥${Number(amount).toLocaleString()})を提出しました。`,
+      user.id, userName, expense.id,
+    );
+
+    return c.json({ success: true, expense: { ...expense, amount: Number(expense.amount) } });
+  } catch (error) {
+    console.error('Expense creation error:', error);
+    return c.json({ error: '支出伺いの登録に失敗しました' }, 500);
+  }
+});
+
+// 8. GET /accounting/:organizationId/expenses/:expenseId — 支出伺い詳細
+app.get('/make-server-04680042/accounting/:organizationId/expenses/:expenseId', async (c) => {
+  const organizationId = c.req.param('organizationId');
+  const expenseId = c.req.param('expenseId');
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+
+  if (!accessToken) {
+    return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+  }
+
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+
+  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  if (authError || !user) {
+    return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+  }
+
+  const { data: membership } = await supabase
+    .from('organization_members')
+    .select('role')
+    .eq('user_id', user.id)
+    .eq('organization_id', organizationId)
+    .single();
+
+  if (!membership) {
+    return c.json({ error: '権限がありません' }, 403);
+  }
+
+  try {
+    const { data: expense, error } = await supabase
+      .from('expense_requests')
+      .select('*')
+      .eq('id', expenseId)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (error || !expense) {
+      return c.json({ error: '支出伺いが見つかりません' }, 404);
+    }
+
+    // 予算項目名も取得
+    const { data: budgetItem } = await supabase
+      .from('budget_items')
+      .select('name')
+      .eq('id', expense.budget_item_id)
+      .single();
+
+    return c.json({
+      expense: {
+        ...expense,
+        amount: Number(expense.amount),
+        budget_item_name: budgetItem?.name || '不明',
+      },
+    });
+  } catch (error) {
+    console.error('Expense detail fetch error:', error);
+    return c.json({ error: '支出伺いの取得に失敗しました' }, 500);
+  }
+});
+
+// 9. POST /accounting/:organizationId/expenses/:expenseId/approve — 支出承認（会計のみ）
+app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/approve', async (c) => {
+  const organizationId = c.req.param('organizationId');
+  const expenseId = c.req.param('expenseId');
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+
+  if (!accessToken) {
+    return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+  }
+
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+
+  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  if (authError || !user) {
+    return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+  }
+
+  const { data: membership } = await supabase
+    .from('organization_members')
+    .select('role')
+    .eq('user_id', user.id)
+    .eq('organization_id', organizationId)
+    .single();
+
+  if (!membership || membership.role !== 'accountant') {
+    return c.json({ error: '支出の承認は会計担当のみが行えます' }, 403);
+  }
+
+  try {
+    // 支出伺い取得
+    const { data: expense } = await supabase
+      .from('expense_requests')
+      .select('*')
+      .eq('id', expenseId)
+      .eq('organization_id', organizationId)
+      .eq('status', 'pending')
+      .single();
+
+    if (!expense) {
+      return c.json({ error: '支出伺いが見つからないか、既に処理済みです。' }, 400);
+    }
+
+    // 予算残高チェック
+    const { data: budgetItem } = await supabase
+      .from('budget_items')
+      .select('name, budget_amount')
+      .eq('id', expense.budget_item_id)
+      .single();
+
+    if (!budgetItem) {
+      return c.json({ error: '予算項目が見つかりません' }, 400);
+    }
+
+    const { data: approvedExpenses } = await supabase
+      .from('expense_requests')
+      .select('amount')
+      .eq('budget_item_id', expense.budget_item_id)
+      .eq('status', 'approved');
+
+    const currentSpent = (approvedExpenses || []).reduce((sum: number, e: any) => sum + Number(e.amount), 0);
+    const remaining = Number(budgetItem.budget_amount) - currentSpent;
+
+    if (Number(expense.amount) > remaining) {
+      return c.json({ error: `予算残高が不足しています。残高: ¥${remaining.toLocaleString()}、申請額: ¥${Number(expense.amount).toLocaleString()}` }, 400);
+    }
+
+    const approverName = user.user_metadata?.name || 'ユーザー';
+
+    const { error: updateError } = await supabase
+      .from('expense_requests')
+      .update({
+        status: 'approved',
+        approved_by: user.id,
+        approved_by_name: approverName,
+        approved_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', expenseId);
+
+    if (updateError) throw updateError;
+
+    // 作成者に通知
+    await createNotification(
+      supabase, expense.created_by, organizationId, 'expense_approved',
+      '支出伺いが承認されました',
+      `支出伺い「${expense.title}」(¥${Number(expense.amount).toLocaleString()})が${approverName}によって承認されました。`,
+      user.id, approverName, expense.id, 'accounting',
+    );
+
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('Expense approve error:', error);
+    return c.json({ error: '承認処理に失敗しました' }, 500);
+  }
+});
+
+// 10. POST /accounting/:organizationId/expenses/:expenseId/reject — 支出却下（会計のみ）
+app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/reject', async (c) => {
+  const organizationId = c.req.param('organizationId');
+  const expenseId = c.req.param('expenseId');
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+
+  if (!accessToken) {
+    return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+  }
+
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+
+  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  if (authError || !user) {
+    return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+  }
+
+  const { data: membership } = await supabase
+    .from('organization_members')
+    .select('role')
+    .eq('user_id', user.id)
+    .eq('organization_id', organizationId)
+    .single();
+
+  if (!membership || membership.role !== 'accountant') {
+    return c.json({ error: '権限がありません' }, 403);
+  }
+
+  try {
+    const { data: expense } = await supabase
+      .from('expense_requests')
+      .select('*')
+      .eq('id', expenseId)
+      .eq('organization_id', organizationId)
+      .eq('status', 'pending')
+      .single();
+
+    if (!expense) {
+      return c.json({ error: '支出伺いが見つからないか、既に処理済みです。' }, 400);
+    }
+
+    const approverName = user.user_metadata?.name || 'ユーザー';
+
+    const { error: updateError } = await supabase
+      .from('expense_requests')
+      .update({
+        status: 'rejected',
+        approved_by: user.id,
+        approved_by_name: approverName,
+        approved_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', expenseId);
+
+    if (updateError) throw updateError;
+
+    await createNotification(
+      supabase, expense.created_by, organizationId, 'expense_rejected',
+      '支出伺いが却下されました',
+      `支出伺い「${expense.title}」が${approverName}によって却下されました。`,
+      user.id, approverName, expense.id, 'accounting',
+    );
+
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('Expense reject error:', error);
+    return c.json({ error: '却下処理に失敗しました' }, 500);
   }
 });
 

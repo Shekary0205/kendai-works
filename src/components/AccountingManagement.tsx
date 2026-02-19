@@ -1,0 +1,800 @@
+import React, { useState, useEffect } from 'react';
+import { ArrowLeft, Plus, Loader2, Wallet, CheckCircle2, XCircle, Clock, ChevronRight, FileText } from 'lucide-react';
+import { createClient } from '../utils/supabase/client';
+import { projectId } from '../utils/supabase/info';
+
+interface BudgetItem {
+  id: string;
+  name: string;
+  description: string | null;
+  budget_amount: number;
+  spent_amount: number;
+  remaining: number;
+  status: 'pending' | 'approved' | 'rejected';
+  created_by: string;
+  created_by_name: string | null;
+  approved_by_name: string | null;
+  approved_at: string | null;
+  created_at: string;
+}
+
+interface ExpenseRequest {
+  id: string;
+  budget_item_id: string;
+  budget_item_name?: string;
+  title: string;
+  items: string;
+  amount: number;
+  status: 'pending' | 'approved' | 'rejected';
+  created_by: string;
+  created_by_name: string | null;
+  approved_by_name: string | null;
+  approved_at: string | null;
+  created_at: string;
+}
+
+interface AccountingManagementProps {
+  organizationName: string;
+  organizationId: string;
+  currentUserId: string;
+  currentUserName: string;
+  currentUserRole: 'admin' | 'member' | 'accountant';
+  onBack: () => void;
+}
+
+type ViewType = 'list' | 'addBudget' | 'addExpense' | 'budgetDetail' | 'expenseDetail';
+
+export function AccountingManagement({
+  organizationName,
+  organizationId,
+  currentUserId,
+  currentUserName,
+  currentUserRole,
+  onBack,
+}: AccountingManagementProps) {
+  const [view, setView] = useState<ViewType>('list');
+  const [budgetItems, setBudgetItems] = useState<BudgetItem[]>([]);
+  const [expenses, setExpenses] = useState<ExpenseRequest[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+
+  // 予算項目登録フォーム
+  const [budgetForm, setBudgetForm] = useState({ name: '', description: '', budgetAmount: '' });
+
+  // 支出伺いフォーム
+  const [expenseForm, setExpenseForm] = useState({ budgetItemId: '', title: '', items: '', amount: '' });
+
+  // 詳細表示
+  const [selectedBudget, setSelectedBudget] = useState<BudgetItem | null>(null);
+  const [selectedExpense, setSelectedExpense] = useState<ExpenseRequest | null>(null);
+  const [detailExpenses, setDetailExpenses] = useState<ExpenseRequest[]>([]);
+  const [detailLoading, setDetailLoading] = useState(false);
+
+  const supabase = createClient();
+  const isAdmin = currentUserRole === 'admin';
+  const isAccountant = currentUserRole === 'accountant';
+
+  const getSession = async () => {
+    const { data: { session } } = await supabase.auth.getSession();
+    return session;
+  };
+
+  const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/accounting/${organizationId}`;
+
+  // 予算項目一覧取得
+  const fetchBudgetItems = async () => {
+    try {
+      const session = await getSession();
+      if (!session) return;
+
+      const response = await fetch(`${apiBase}/budget-items`, {
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+
+      if (response.ok) {
+        const result = await response.json();
+        setBudgetItems(result.items || []);
+      }
+    } catch (error) {
+      console.error('Fetch budget items error:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchBudgetItems();
+  }, [organizationId]);
+
+  // 予算項目登録
+  const handleCreateBudget = async () => {
+    if (!budgetForm.name || !budgetForm.budgetAmount) {
+      alert('項目名と予算金額を入力してください');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const session = await getSession();
+      if (!session) return;
+
+      const response = await fetch(`${apiBase}/budget-items`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          name: budgetForm.name,
+          description: budgetForm.description,
+          budgetAmount: Number(budgetForm.budgetAmount),
+        }),
+      });
+
+      const result = await response.json();
+      if (!response.ok) {
+        alert(result.error || '登録に失敗しました');
+        return;
+      }
+
+      alert('予算項目を登録しました。会計担当の承認をお待ちください。');
+      setBudgetForm({ name: '', description: '', budgetAmount: '' });
+      setView('list');
+      fetchBudgetItems();
+    } catch (error) {
+      console.error('Create budget error:', error);
+      alert('予算項目の登録に失敗しました');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // 支出伺い登録
+  const handleCreateExpense = async () => {
+    if (!expenseForm.budgetItemId || !expenseForm.title || !expenseForm.items || !expenseForm.amount) {
+      alert('全てのフィールドを入力してください');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const session = await getSession();
+      if (!session) return;
+
+      const response = await fetch(`${apiBase}/expenses`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          budgetItemId: expenseForm.budgetItemId,
+          title: expenseForm.title,
+          items: expenseForm.items,
+          amount: Number(expenseForm.amount),
+        }),
+      });
+
+      const result = await response.json();
+      if (!response.ok) {
+        alert(result.error || '登録に失敗しました');
+        return;
+      }
+
+      alert('支出伺いを提出しました。会計担当の承認をお待ちください。');
+      setExpenseForm({ budgetItemId: '', title: '', items: '', amount: '' });
+      setView('list');
+      fetchBudgetItems();
+    } catch (error) {
+      console.error('Create expense error:', error);
+      alert('支出伺いの登録に失敗しました');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // 予算項目承認・却下
+  const handleBudgetAction = async (itemId: string, action: 'approve' | 'reject') => {
+    try {
+      const session = await getSession();
+      if (!session) return;
+
+      const response = await fetch(`${apiBase}/budget-items/${itemId}/${action}`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+
+      const result = await response.json();
+      if (!response.ok) {
+        alert(result.error || '処理に失敗しました');
+        return;
+      }
+
+      alert(action === 'approve' ? '承認しました' : '却下しました');
+      fetchBudgetItems();
+    } catch (error) {
+      console.error(`Budget ${action} error:`, error);
+      alert('処理に失敗しました');
+    }
+  };
+
+  // 支出承認・却下
+  const handleExpenseAction = async (expenseId: string, action: 'approve' | 'reject') => {
+    try {
+      const session = await getSession();
+      if (!session) return;
+
+      const response = await fetch(`${apiBase}/expenses/${expenseId}/${action}`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+
+      const result = await response.json();
+      if (!response.ok) {
+        alert(result.error || '処理に失敗しました');
+        return;
+      }
+
+      alert(action === 'approve' ? '承認しました' : '却下しました');
+      // 詳細画面にいる場合はリロード
+      if (selectedBudget) {
+        fetchBudgetDetail(selectedBudget.id);
+      }
+      if (selectedExpense) {
+        setSelectedExpense({ ...selectedExpense, status: action === 'approve' ? 'approved' : 'rejected' });
+      }
+      fetchBudgetItems();
+    } catch (error) {
+      console.error(`Expense ${action} error:`, error);
+      alert('処理に失敗しました');
+    }
+  };
+
+  // 予算項目詳細（支出一覧）
+  const fetchBudgetDetail = async (budgetItemId: string) => {
+    setDetailLoading(true);
+    try {
+      const session = await getSession();
+      if (!session) return;
+
+      const response = await fetch(`${apiBase}/expenses?budgetItemId=${budgetItemId}`, {
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+
+      if (response.ok) {
+        const result = await response.json();
+        setDetailExpenses(result.expenses || []);
+      }
+    } catch (error) {
+      console.error('Fetch budget detail error:', error);
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const openBudgetDetail = (item: BudgetItem) => {
+    setSelectedBudget(item);
+    fetchBudgetDetail(item.id);
+    setView('budgetDetail');
+  };
+
+  const openExpenseDetail = (expense: ExpenseRequest) => {
+    setSelectedExpense(expense);
+    setView('expenseDetail');
+  };
+
+  const formatDate = (dateStr: string) => {
+    return new Date(dateStr).toLocaleDateString('ja-JP', { year: 'numeric', month: 'short', day: 'numeric' });
+  };
+
+  const formatCurrency = (amount: number) => {
+    return `¥${amount.toLocaleString()}`;
+  };
+
+  const statusBadge = (status: string) => {
+    switch (status) {
+      case 'approved':
+        return <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-green-100 text-green-700"><CheckCircle2 className="w-3 h-3" />承認済</span>;
+      case 'rejected':
+        return <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-red-100 text-red-700"><XCircle className="w-3 h-3" />却下</span>;
+      default:
+        return <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-yellow-100 text-yellow-700"><Clock className="w-3 h-3" />承認待ち</span>;
+    }
+  };
+
+  // ===== ビュー: 予算項目一覧 =====
+  if (view === 'list') {
+    return (
+      <div className="max-w-4xl mx-auto">
+        {/* ヘッダー */}
+        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 mb-6">
+          <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center gap-3">
+              <button onClick={onBack} className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
+                <ArrowLeft className="w-5 h-5 text-gray-600" />
+              </button>
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 bg-gradient-to-r from-emerald-500 to-teal-600 rounded-xl flex items-center justify-center">
+                  <Wallet className="w-5 h-5 text-white" />
+                </div>
+                <div>
+                  <h2 className="text-gray-900 font-bold">会計管理</h2>
+                  <p className="text-gray-500 text-sm">{organizationName}</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* アクションボタン */}
+          <div className="flex flex-wrap gap-2">
+            {isAdmin && (
+              <button
+                onClick={() => setView('addBudget')}
+                className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-emerald-500 to-teal-600 text-white rounded-lg hover:from-emerald-600 hover:to-teal-700 transition-all text-sm"
+              >
+                <Plus className="w-4 h-4" />
+                予算項目登録
+              </button>
+            )}
+            <button
+              onClick={() => setView('addExpense')}
+              className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all text-sm"
+            >
+              <FileText className="w-4 h-4" />
+              支出伺い登録
+            </button>
+          </div>
+        </div>
+
+        {/* 予算項目テーブル */}
+        <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
+          {loading ? (
+            <div className="flex items-center justify-center py-12">
+              <Loader2 className="w-8 h-8 animate-spin text-emerald-600" />
+            </div>
+          ) : budgetItems.length === 0 ? (
+            <div className="flex flex-col items-center justify-center py-12 px-4">
+              <div className="p-4 bg-gray-100 rounded-full mb-4">
+                <Wallet className="w-8 h-8 text-gray-400" />
+              </div>
+              <p className="text-gray-600 text-center">予算項目がありません</p>
+              {isAdmin && (
+                <p className="text-gray-400 text-sm mt-1">「予算項目登録」ボタンから登録してください</p>
+              )}
+            </div>
+          ) : (
+            <>
+              {/* デスクトップテーブル */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full">
+                  <thead>
+                    <tr className="bg-gray-50 border-b border-gray-200">
+                      <th className="text-left px-4 py-3 text-gray-600 text-sm font-medium">項目名</th>
+                      <th className="text-right px-4 py-3 text-gray-600 text-sm font-medium">予算額</th>
+                      <th className="text-right px-4 py-3 text-gray-600 text-sm font-medium">支出済</th>
+                      <th className="text-right px-4 py-3 text-gray-600 text-sm font-medium">残高</th>
+                      <th className="text-center px-4 py-3 text-gray-600 text-sm font-medium">ステータス</th>
+                      {isAccountant && <th className="text-center px-4 py-3 text-gray-600 text-sm font-medium">操作</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {budgetItems.map((item) => (
+                      <tr
+                        key={item.id}
+                        onClick={() => item.status === 'approved' && openBudgetDetail(item)}
+                        className={`border-b border-gray-100 ${item.status === 'approved' ? 'hover:bg-gray-50 cursor-pointer' : ''}`}
+                      >
+                        <td className="px-4 py-3">
+                          <div className="flex items-center gap-2">
+                            <span className="text-gray-900">{item.name}</span>
+                            {item.status === 'approved' && <ChevronRight className="w-4 h-4 text-gray-400" />}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-right text-gray-900 font-medium">{formatCurrency(item.budget_amount)}</td>
+                        <td className="px-4 py-3 text-right text-gray-600">{item.status === 'approved' ? formatCurrency(item.spent_amount) : '-'}</td>
+                        <td className={`px-4 py-3 text-right font-medium ${item.status === 'approved' ? (item.remaining < 0 ? 'text-red-600' : 'text-emerald-600') : 'text-gray-400'}`}>
+                          {item.status === 'approved' ? formatCurrency(item.remaining) : '-'}
+                        </td>
+                        <td className="px-4 py-3 text-center">{statusBadge(item.status)}</td>
+                        {isAccountant && (
+                          <td className="px-4 py-3 text-center" onClick={(e) => e.stopPropagation()}>
+                            {item.status === 'pending' && (
+                              <div className="flex items-center justify-center gap-2">
+                                <button
+                                  onClick={() => handleBudgetAction(item.id, 'approve')}
+                                  className="px-3 py-1 bg-green-500 text-white rounded text-xs hover:bg-green-600"
+                                >
+                                  承認
+                                </button>
+                                <button
+                                  onClick={() => handleBudgetAction(item.id, 'reject')}
+                                  className="px-3 py-1 bg-red-500 text-white rounded text-xs hover:bg-red-600"
+                                >
+                                  却下
+                                </button>
+                              </div>
+                            )}
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* モバイルカード */}
+              <div className="md:hidden divide-y divide-gray-100">
+                {budgetItems.map((item) => (
+                  <div
+                    key={item.id}
+                    onClick={() => item.status === 'approved' && openBudgetDetail(item)}
+                    className={`p-4 ${item.status === 'approved' ? 'active:bg-gray-50 cursor-pointer' : ''}`}
+                  >
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-gray-900 font-medium">{item.name}</span>
+                      {statusBadge(item.status)}
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 text-sm">
+                      <div>
+                        <p className="text-gray-500">予算額</p>
+                        <p className="text-gray-900 font-medium">{formatCurrency(item.budget_amount)}</p>
+                      </div>
+                      <div>
+                        <p className="text-gray-500">支出済</p>
+                        <p className="text-gray-600">{item.status === 'approved' ? formatCurrency(item.spent_amount) : '-'}</p>
+                      </div>
+                      <div>
+                        <p className="text-gray-500">残高</p>
+                        <p className={`font-medium ${item.status === 'approved' ? (item.remaining < 0 ? 'text-red-600' : 'text-emerald-600') : 'text-gray-400'}`}>
+                          {item.status === 'approved' ? formatCurrency(item.remaining) : '-'}
+                        </p>
+                      </div>
+                    </div>
+                    {isAccountant && item.status === 'pending' && (
+                      <div className="flex gap-2 mt-3" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          onClick={() => handleBudgetAction(item.id, 'approve')}
+                          className="flex-1 py-2 bg-green-500 text-white rounded-lg text-sm hover:bg-green-600"
+                        >
+                          承認
+                        </button>
+                        <button
+                          onClick={() => handleBudgetAction(item.id, 'reject')}
+                          className="flex-1 py-2 bg-red-500 text-white rounded-lg text-sm hover:bg-red-600"
+                        >
+                          却下
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // ===== ビュー: 予算項目登録 =====
+  if (view === 'addBudget') {
+    return (
+      <div className="max-w-lg mx-auto">
+        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+          <div className="flex items-center gap-3 mb-6">
+            <button onClick={() => setView('list')} className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
+              <ArrowLeft className="w-5 h-5 text-gray-600" />
+            </button>
+            <h2 className="text-gray-900 font-bold">予算項目登録</h2>
+          </div>
+
+          <div className="space-y-4">
+            <div>
+              <label className="block text-gray-700 mb-2">項目名 <span className="text-red-500">*</span></label>
+              <input
+                type="text"
+                value={budgetForm.name}
+                onChange={(e) => setBudgetForm({ ...budgetForm, name: e.target.value })}
+                className="w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-emerald-500 focus:outline-none"
+                placeholder="例: 藤龍祭ステージ費用"
+              />
+            </div>
+            <div>
+              <label className="block text-gray-700 mb-2">予算説明</label>
+              <textarea
+                value={budgetForm.description}
+                onChange={(e) => setBudgetForm({ ...budgetForm, description: e.target.value })}
+                className="w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-emerald-500 focus:outline-none resize-none"
+                rows={3}
+                placeholder="予算の用途や詳細を入力..."
+              />
+            </div>
+            <div>
+              <label className="block text-gray-700 mb-2">予算金額 <span className="text-red-500">*</span></label>
+              <div className="relative">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500">¥</span>
+                <input
+                  type="number"
+                  value={budgetForm.budgetAmount}
+                  onChange={(e) => setBudgetForm({ ...budgetForm, budgetAmount: e.target.value })}
+                  className="w-full pl-8 pr-4 py-2 border-2 border-gray-200 rounded-lg focus:border-emerald-500 focus:outline-none"
+                  placeholder="0"
+                  min="0"
+                />
+              </div>
+            </div>
+
+            <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
+              <p className="text-blue-700 text-sm">
+                登録後、会計担当の承認を経て正式に予算項目として登録されます。
+              </p>
+            </div>
+
+            <button
+              onClick={handleCreateBudget}
+              disabled={submitting}
+              className="w-full py-3 bg-gradient-to-r from-emerald-500 to-teal-600 text-white rounded-lg hover:from-emerald-600 hover:to-teal-700 transition-all disabled:opacity-50"
+            >
+              {submitting ? '登録中...' : '予算項目を登録'}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ===== ビュー: 支出伺い登録 =====
+  if (view === 'addExpense') {
+    const approvedItems = budgetItems.filter(item => item.status === 'approved');
+
+    return (
+      <div className="max-w-lg mx-auto">
+        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+          <div className="flex items-center gap-3 mb-6">
+            <button onClick={() => setView('list')} className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
+              <ArrowLeft className="w-5 h-5 text-gray-600" />
+            </button>
+            <h2 className="text-gray-900 font-bold">支出伺い登録</h2>
+          </div>
+
+          <div className="space-y-4">
+            <div>
+              <label className="block text-gray-700 mb-2">名目 <span className="text-red-500">*</span></label>
+              <input
+                type="text"
+                value={expenseForm.title}
+                onChange={(e) => setExpenseForm({ ...expenseForm, title: e.target.value })}
+                className="w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none"
+                placeholder="例: ステージ装飾用品購入"
+              />
+            </div>
+            <div>
+              <label className="block text-gray-700 mb-2">支出項目 <span className="text-red-500">*</span></label>
+              <select
+                value={expenseForm.budgetItemId}
+                onChange={(e) => setExpenseForm({ ...expenseForm, budgetItemId: e.target.value })}
+                className="w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none bg-white"
+              >
+                <option value="">選択してください</option>
+                {approvedItems.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}（残高: {formatCurrency(item.remaining)}）
+                  </option>
+                ))}
+              </select>
+              {approvedItems.length === 0 && (
+                <p className="text-orange-600 text-sm mt-1">承認済みの予算項目がありません</p>
+              )}
+            </div>
+            <div>
+              <label className="block text-gray-700 mb-2">購入品目 <span className="text-red-500">*</span></label>
+              <textarea
+                value={expenseForm.items}
+                onChange={(e) => setExpenseForm({ ...expenseForm, items: e.target.value })}
+                className="w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none resize-none"
+                rows={3}
+                placeholder="購入する品目の詳細を入力..."
+              />
+            </div>
+            <div>
+              <label className="block text-gray-700 mb-2">金額 <span className="text-red-500">*</span></label>
+              <div className="relative">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500">¥</span>
+                <input
+                  type="number"
+                  value={expenseForm.amount}
+                  onChange={(e) => setExpenseForm({ ...expenseForm, amount: e.target.value })}
+                  className="w-full pl-8 pr-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none"
+                  placeholder="0"
+                  min="0"
+                />
+              </div>
+            </div>
+
+            <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
+              <p className="text-blue-700 text-sm">
+                提出後、会計担当の承認を経て予算残高に反映されます。
+              </p>
+            </div>
+
+            <button
+              onClick={handleCreateExpense}
+              disabled={submitting || approvedItems.length === 0}
+              className="w-full py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50"
+            >
+              {submitting ? '提出中...' : '支出伺いを提出'}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ===== ビュー: 予算項目詳細 =====
+  if (view === 'budgetDetail' && selectedBudget) {
+    return (
+      <div className="max-w-4xl mx-auto">
+        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 mb-6">
+          <div className="flex items-center gap-3 mb-4">
+            <button onClick={() => { setView('list'); setSelectedBudget(null); }} className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
+              <ArrowLeft className="w-5 h-5 text-gray-600" />
+            </button>
+            <div>
+              <h2 className="text-gray-900 font-bold">{selectedBudget.name}</h2>
+              {selectedBudget.description && (
+                <p className="text-gray-500 text-sm">{selectedBudget.description}</p>
+              )}
+            </div>
+          </div>
+
+          {/* 予算サマリー */}
+          <div className="grid grid-cols-3 gap-4 p-4 bg-gray-50 rounded-lg">
+            <div className="text-center">
+              <p className="text-gray-500 text-sm">予算額</p>
+              <p className="text-gray-900 font-bold text-lg">{formatCurrency(selectedBudget.budget_amount)}</p>
+            </div>
+            <div className="text-center">
+              <p className="text-gray-500 text-sm">支出済</p>
+              <p className="text-gray-900 font-bold text-lg">{formatCurrency(selectedBudget.spent_amount)}</p>
+            </div>
+            <div className="text-center">
+              <p className="text-gray-500 text-sm">残高</p>
+              <p className={`font-bold text-lg ${selectedBudget.remaining < 0 ? 'text-red-600' : 'text-emerald-600'}`}>
+                {formatCurrency(selectedBudget.remaining)}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* 支出伺い一覧 */}
+        <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
+          <div className="px-4 sm:px-6 py-4 border-b border-gray-200">
+            <h3 className="text-gray-900 font-medium">支出伺い一覧</h3>
+          </div>
+
+          {detailLoading ? (
+            <div className="flex items-center justify-center py-12">
+              <Loader2 className="w-6 h-6 animate-spin text-emerald-600" />
+            </div>
+          ) : detailExpenses.length === 0 ? (
+            <div className="text-center py-12 text-gray-500">
+              支出伺いはまだありません
+            </div>
+          ) : (
+            <div className="divide-y divide-gray-100">
+              {detailExpenses.map((expense) => (
+                <div
+                  key={expense.id}
+                  onClick={() => openExpenseDetail(expense)}
+                  className="p-4 hover:bg-gray-50 cursor-pointer flex items-center justify-between"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 mb-1">
+                      <span className="text-gray-900 font-medium truncate">{expense.title}</span>
+                      {statusBadge(expense.status)}
+                    </div>
+                    <p className="text-gray-500 text-sm">
+                      {expense.created_by_name} / {formatDate(expense.created_at)}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 flex-shrink-0 ml-3">
+                    <span className="text-gray-900 font-medium">{formatCurrency(expense.amount)}</span>
+                    <ChevronRight className="w-4 h-4 text-gray-400" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // ===== ビュー: 支出伺い詳細 =====
+  if (view === 'expenseDetail' && selectedExpense) {
+    return (
+      <div className="max-w-lg mx-auto">
+        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+          <div className="flex items-center gap-3 mb-6">
+            <button
+              onClick={() => {
+                setView(selectedBudget ? 'budgetDetail' : 'list');
+                setSelectedExpense(null);
+              }}
+              className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+            >
+              <ArrowLeft className="w-5 h-5 text-gray-600" />
+            </button>
+            <h2 className="text-gray-900 font-bold">支出伺い詳細</h2>
+          </div>
+
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-gray-900 font-bold text-lg">{selectedExpense.title}</h3>
+              {statusBadge(selectedExpense.status)}
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 p-4 bg-gray-50 rounded-lg">
+              <div>
+                <p className="text-gray-500 text-sm">支出項目</p>
+                <p className="text-gray-900">{selectedExpense.budget_item_name || '—'}</p>
+              </div>
+              <div>
+                <p className="text-gray-500 text-sm">購入品目</p>
+                <p className="text-gray-900 whitespace-pre-wrap">{selectedExpense.items}</p>
+              </div>
+              <div>
+                <p className="text-gray-500 text-sm">金額</p>
+                <p className="text-gray-900 font-bold text-xl">{formatCurrency(selectedExpense.amount)}</p>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <p className="text-gray-500 text-sm">申請者</p>
+                  <p className="text-gray-900">{selectedExpense.created_by_name || '—'}</p>
+                </div>
+                <div>
+                  <p className="text-gray-500 text-sm">申請日</p>
+                  <p className="text-gray-900">{formatDate(selectedExpense.created_at)}</p>
+                </div>
+              </div>
+              {selectedExpense.approved_by_name && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <p className="text-gray-500 text-sm">{selectedExpense.status === 'approved' ? '承認者' : '却下者'}</p>
+                    <p className="text-gray-900">{selectedExpense.approved_by_name}</p>
+                  </div>
+                  {selectedExpense.approved_at && (
+                    <div>
+                      <p className="text-gray-500 text-sm">{selectedExpense.status === 'approved' ? '承認日' : '却下日'}</p>
+                      <p className="text-gray-900">{formatDate(selectedExpense.approved_at)}</p>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* 会計担当の承認/却下ボタン */}
+            {isAccountant && selectedExpense.status === 'pending' && (
+              <div className="flex gap-3">
+                <button
+                  onClick={() => handleExpenseAction(selectedExpense.id, 'approve')}
+                  className="flex-1 py-3 bg-green-500 text-white rounded-lg hover:bg-green-600 transition-colors font-medium"
+                >
+                  承認する
+                </button>
+                <button
+                  onClick={() => handleExpenseAction(selectedExpense.id, 'reject')}
+                  className="flex-1 py-3 bg-red-500 text-white rounded-lg hover:bg-red-600 transition-colors font-medium"
+                >
+                  却下する
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return null;
+}

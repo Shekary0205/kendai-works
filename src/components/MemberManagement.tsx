@@ -9,7 +9,7 @@ interface Member {
   id: string;
   name: string;
   email: string;
-  role: 'admin' | 'member';
+  role: 'admin' | 'member' | 'accountant';
   busynessLevel: number;
   joinedDate: string;
   profileImageUrl?: string;
@@ -21,7 +21,7 @@ interface MemberManagementProps {
   organizationId: string;
   currentUser: string;
   currentUserId: string;
-  currentUserRole: 'admin' | 'member';
+  currentUserRole: 'admin' | 'member' | 'accountant';
   onBack: () => void;
 }
 
@@ -39,7 +39,7 @@ export function MemberManagement({
 
   // 権限変更確認ダイアログ用の状態
   const [showRoleConfirm, setShowRoleConfirm] = useState(false);
-  const [roleChangeTarget, setRoleChangeTarget] = useState<{ id: string; name: string; newRole: 'admin' | 'member' } | null>(null);
+  const [roleChangeTarget, setRoleChangeTarget] = useState<{ id: string; name: string; newRole: 'admin' | 'member' | 'accountant' } | null>(null);
   const [isChangingRole, setIsChangingRole] = useState(false);
 
   // 役職編集用の状態
@@ -107,7 +107,7 @@ export function MemberManagement({
   }, [organizationId]);
 
   // 権限変更の確認ダイアログを表示
-  const handleToggleRole = (memberId: string) => {
+  const handleChangeRole = (memberId: string, newRole: 'admin' | 'member' | 'accountant') => {
     if (currentUserRole !== 'admin') {
       alert('権限の変更は管理者のみが行えます');
       return;
@@ -116,7 +116,8 @@ export function MemberManagement({
     const member = members.find(m => m.id === memberId);
     if (!member) return;
 
-    const newRole = member.role === 'admin' ? 'member' : 'admin';
+    if (member.role === newRole) return;
+
     setRoleChangeTarget({ id: memberId, name: member.name, newRole });
     setShowRoleConfirm(true);
   };
@@ -154,7 +155,8 @@ export function MemberManagement({
         setMembers(members.map(m =>
           m.id === roleChangeTarget.id ? { ...m, role: roleChangeTarget.newRole } : m
         ));
-        alert(`${roleChangeTarget.name}さんの役割を${roleChangeTarget.newRole === 'admin' ? '管理者' : '一般メンバー'}に変更しました`);
+        const roleLabelMap: Record<string, string> = { admin: '管理者', member: '一般メンバー', accountant: '会計' };
+        alert(`${roleChangeTarget.name}さんの役割を${roleLabelMap[roleChangeTarget.newRole]}に変更しました`);
       } else {
         alert(`エラー: ${result.error}`);
       }
@@ -428,10 +430,12 @@ export function MemberManagement({
                         className={`px-2 py-1 rounded text-xs ${
                           member.role === 'admin'
                             ? 'bg-purple-100 text-purple-700'
+                            : member.role === 'accountant'
+                            ? 'bg-emerald-100 text-emerald-700'
                             : 'bg-gray-100 text-gray-700'
                         }`}
                       >
-                        {member.role === 'admin' ? '管理者' : '一般'}
+                        {member.role === 'admin' ? '管理者' : member.role === 'accountant' ? '会計' : '一般'}
                       </span>
                     </div>
                     <p className="text-gray-600 text-sm mb-2">{member.email}</p>
@@ -510,13 +514,15 @@ export function MemberManagement({
                   {/* アクション */}
                   <div className="flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
                     {currentUserRole === 'admin' && member.id !== currentUserId && (
-                      <button
-                        onClick={() => handleToggleRole(member.id)}
-                        className="px-3 py-1 border-2 border-purple-500 text-purple-500 rounded-lg hover:bg-purple-50 transition-colors text-sm"
+                      <select
+                        value={member.role}
+                        onChange={(e) => handleChangeRole(member.id, e.target.value as 'admin' | 'member' | 'accountant')}
+                        className="px-3 py-1 border-2 border-purple-500 text-purple-500 rounded-lg hover:bg-purple-50 transition-colors text-sm bg-white"
                       >
-                        <Shield className="w-4 h-4 inline mr-1" />
-                        {member.role === 'admin' ? '一般に変更' : '管理者に変更'}
-                      </button>
+                        <option value="member">一般</option>
+                        <option value="admin">管理者</option>
+                        <option value="accountant">会計</option>
+                      </select>
                     )}
                     {(currentUserRole === 'admin' || member.id === currentUserId) && (
                       <button
@@ -543,7 +549,9 @@ export function MemberManagement({
           roleChangeTarget
             ? roleChangeTarget.newRole === 'admin'
               ? `${roleChangeTarget.name}さんを管理者に変更してよろしいですか？\n管理者はメンバーの追加・削除、権限変更などが可能になります。`
-              : `${roleChangeTarget.name}さんを一般メンバーに変更してよろしいですか？\n管理者権限が削除されます。`
+              : roleChangeTarget.newRole === 'accountant'
+              ? `${roleChangeTarget.name}さんを会計担当に変更してよろしいですか？\n会計担当は予算項目・支出伺いの承認が可能になります。`
+              : `${roleChangeTarget.name}さんを一般メンバーに変更してよろしいですか？\n現在の権限が削除されます。`
             : ''
         }
         confirmText={isChangingRole ? '変更中...' : '変更する'}
