@@ -87,6 +87,9 @@ export function AccountingManagement({
   const [detailExpenses, setDetailExpenses] = useState<ExpenseRequest[]>([]);
   const [detailLoading, setDetailLoading] = useState(false);
 
+  // 領収書表示
+  const [showReceipts, setShowReceipts] = useState(false);
+
   // 決算フォーム
   const [showSettlementForm, setShowSettlementForm] = useState(false);
   const [changeAmount, setChangeAmount] = useState('');
@@ -473,6 +476,7 @@ export function AccountingManagement({
           const result = await response.json();
           setSelectedExpense(result.expense);
           setShowSettlementForm(false);
+          setShowReceipts(false);
           setChangeAmount('');
           setReceiptFiles([]);
           setView('expenseDetail');
@@ -484,6 +488,7 @@ export function AccountingManagement({
     }
     setSelectedExpense(expense);
     setShowSettlementForm(false);
+    setShowReceipts(false);
     setView('expenseDetail');
   };
 
@@ -1221,35 +1226,45 @@ export function AccountingManagement({
                 </div>
               )}
 
-              {/* 領収書表示 */}
-              {selectedExpense.receipts && selectedExpense.receipts.length > 0 && (
-                <div className="border-t border-gray-200 pt-3 mt-1">
-                  <p className="text-gray-500 text-sm font-medium mb-2">領収書</p>
-                  <div className="grid grid-cols-2 gap-2">
-                    {selectedExpense.receipts.map((receipt) => (
-                      <a
-                        key={receipt.id}
-                        href={receipt.url || '#'}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="block border border-gray-200 rounded-lg overflow-hidden hover:border-blue-300 transition-colors"
-                      >
-                        {receipt.url ? (
-                          <img src={receipt.url} alt={receipt.file_name} className="w-full h-32 object-cover" />
-                        ) : (
-                          <div className="w-full h-32 bg-gray-100 flex items-center justify-center">
-                            <Receipt className="w-8 h-8 text-gray-400" />
-                          </div>
-                        )}
-                        <div className="p-1.5">
-                          <p className="text-xs text-gray-500 truncate">{receipt.file_name}</p>
-                        </div>
-                      </a>
-                    ))}
-                  </div>
-                </div>
-              )}
             </div>
+
+            {/* 領収書を表示ボタン */}
+            {selectedExpense.receipts && selectedExpense.receipts.length > 0 && (
+              <button
+                onClick={() => setShowReceipts(!showReceipts)}
+                className="w-full py-3 bg-white border-2 border-gray-200 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors font-medium flex items-center justify-center gap-2"
+              >
+                <Receipt className="w-4 h-4" />
+                領収書を表示（{selectedExpense.receipts.length}件）
+                <ChevronRight className={`w-4 h-4 transition-transform ${showReceipts ? 'rotate-90' : ''}`} />
+              </button>
+            )}
+
+            {/* 領収書一覧 */}
+            {showReceipts && selectedExpense.receipts && selectedExpense.receipts.length > 0 && (
+              <div className="grid grid-cols-2 gap-2">
+                {selectedExpense.receipts.map((receipt) => (
+                  <a
+                    key={receipt.id}
+                    href={receipt.url || '#'}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="block border border-gray-200 rounded-lg overflow-hidden hover:border-blue-300 transition-colors"
+                  >
+                    {receipt.url ? (
+                      <img src={receipt.url} alt={receipt.file_name} className="w-full h-32 object-cover" />
+                    ) : (
+                      <div className="w-full h-32 bg-gray-100 flex items-center justify-center">
+                        <Receipt className="w-8 h-8 text-gray-400" />
+                      </div>
+                    )}
+                    <div className="p-1.5">
+                      <p className="text-xs text-gray-500 truncate">{receipt.file_name}</p>
+                    </div>
+                  </a>
+                ))}
+              </div>
+            )}
 
             {/* エクセル出力ボタン */}
             <button
