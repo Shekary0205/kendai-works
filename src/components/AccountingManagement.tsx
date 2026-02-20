@@ -45,6 +45,7 @@ interface ExpenseRequest {
   settled_by_name?: string | null;
   settled_at?: string | null;
   receipts?: ReceiptFile[];
+  payment_method?: 'cash' | 'transfer' | 'remittance' | null;
   created_at: string;
 }
 
@@ -80,6 +81,7 @@ export function AccountingManagement({
   const [expenseTitle, setExpenseTitle] = useState('');
   const [expenseBudgetItemId, setExpenseBudgetItemId] = useState('');
   const [expenseItems, setExpenseItems] = useState<{ name: string; unitPrice: string; quantity: string }[]>([{ name: '', unitPrice: '', quantity: '1' }]);
+  const [expensePaymentMethod, setExpensePaymentMethod] = useState<'cash' | 'transfer' | 'remittance'>('cash');
 
   // 詳細表示
   const [selectedBudget, setSelectedBudget] = useState<BudgetItem | null>(null);
@@ -101,6 +103,12 @@ export function AccountingManagement({
   const supabase = createClient();
   const isAdmin = currentUserRole === 'admin';
   const isAccountant = currentUserRole === 'accountant';
+
+  const paymentMethodLabels: Record<string, string> = {
+    cash: '現金引き出し',
+    transfer: '振込',
+    remittance: '送金',
+  };
 
   const getSession = async () => {
     const { data: { session } } = await supabase.auth.getSession();
@@ -217,6 +225,7 @@ export function AccountingManagement({
         body: JSON.stringify({
           budgetItemId: expenseBudgetItemId,
           title: expenseTitle,
+          paymentMethod: expensePaymentMethod,
           items: validItems.map(item => ({
             name: item.name.trim(),
             unitPrice: Number(item.unitPrice),
@@ -236,6 +245,7 @@ export function AccountingManagement({
       setExpenseTitle('');
       setExpenseBudgetItemId('');
       setExpenseItems([{ name: '', unitPrice: '', quantity: '1' }]);
+      setExpensePaymentMethod('cash');
       setView('list');
       fetchBudgetItems();
     } catch (error) {
@@ -907,6 +917,31 @@ export function AccountingManagement({
               )}
             </div>
 
+            {/* 支払方法 */}
+            <div>
+              <label className="block text-gray-700 mb-2">支払方法 <span className="text-red-500">*</span></label>
+              <div className="flex gap-2">
+                {([
+                  { value: 'cash' as const, label: '現金引き出し' },
+                  { value: 'transfer' as const, label: '振込' },
+                  { value: 'remittance' as const, label: '送金' },
+                ]).map((method) => (
+                  <button
+                    key={method.value}
+                    type="button"
+                    onClick={() => setExpensePaymentMethod(method.value)}
+                    className={`flex-1 py-2 px-3 rounded-lg border-2 text-sm font-medium transition-colors ${
+                      expensePaymentMethod === method.value
+                        ? 'border-blue-500 bg-blue-50 text-blue-700'
+                        : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300'
+                    }`}
+                  >
+                    {method.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             {/* 内訳テーブル */}
             <div>
               <label className="block text-gray-700 mb-2">内訳 <span className="text-red-500">*</span></label>
@@ -1116,6 +1151,12 @@ export function AccountingManagement({
                 <p className="text-gray-500 text-sm">支出項目</p>
                 <p className="text-gray-900">{selectedExpense.budget_item_name || '—'}</p>
               </div>
+              {selectedExpense.payment_method && (
+                <div>
+                  <p className="text-gray-500 text-sm">支払方法</p>
+                  <p className="text-gray-900">{paymentMethodLabels[selectedExpense.payment_method] || selectedExpense.payment_method}</p>
+                </div>
+              )}
 
               {/* 内訳テーブル */}
               <div>

@@ -12797,10 +12797,15 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses', async (c) 
   }
 
   try {
-    const { budgetItemId, title, items } = await c.req.json();
+    const { budgetItemId, title, items, paymentMethod } = await c.req.json();
 
     if (!budgetItemId || !title || !items || !Array.isArray(items) || items.length === 0) {
       return c.json({ error: '全てのフィールドを入力してください' }, 400);
+    }
+
+    const validPaymentMethods = ['cash', 'transfer', 'remittance'];
+    if (paymentMethod && !validPaymentMethods.includes(paymentMethod)) {
+      return c.json({ error: '無効な支払方法です' }, 400);
     }
 
     // items: [{name: string, unitPrice: number, quantity: number, amount: number}, ...]
@@ -12834,6 +12839,7 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses', async (c) 
         status: 'pending',
         created_by: user.id,
         created_by_name: userName,
+        payment_method: paymentMethod || null,
       })
       .select()
       .single();
