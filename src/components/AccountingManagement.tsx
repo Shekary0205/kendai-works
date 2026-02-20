@@ -1607,8 +1607,8 @@ export function AccountingManagement({
               </div>
             )}
 
-            {/* 決算待ち → 決算ボタン（会計のみ） */}
-            {isAccountant && selectedExpense.status === 'settlement_pending' && !showSettlementForm && (
+            {/* 決算待ち → 決算ボタン（管理者・会計・作成者） */}
+            {(isAccountant || isAdmin || selectedExpense.created_by === currentUserId) && selectedExpense.status === 'settlement_pending' && !showSettlementForm && (
               <button
                 onClick={() => setShowSettlementForm(true)}
                 className="w-full py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all font-medium flex items-center justify-center gap-2"
@@ -1619,7 +1619,7 @@ export function AccountingManagement({
             )}
 
             {/* 決算フォーム */}
-            {isAccountant && selectedExpense.status === 'settlement_pending' && showSettlementForm && (
+            {(isAccountant || isAdmin || selectedExpense.created_by === currentUserId) && selectedExpense.status === 'settlement_pending' && showSettlementForm && (
               <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 space-y-4">
                 <div className="flex items-center justify-between">
                   <h4 className="text-blue-900 font-bold text-sm">決算処理</h4>

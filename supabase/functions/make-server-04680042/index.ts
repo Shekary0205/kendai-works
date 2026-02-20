@@ -13695,8 +13695,8 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/s
     .eq('organization_id', organizationId)
     .single();
 
-  if (!membership || membership.role !== 'accountant') {
-    return c.json({ error: '決算処理は会計担当のみが行えます' }, 403);
+  if (!membership) {
+    return c.json({ error: '権限がありません' }, 403);
   }
 
   try {
@@ -13737,6 +13737,14 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/s
 
     if (!expense) {
       return c.json({ error: '決算待ちの支出伺いが見つかりません' }, 400);
+    }
+
+    // 権限チェック: 管理者、会計担当、または支出伺い作成者のみ
+    const isSettleAdmin = membership.role === 'admin';
+    const isSettleAccountant = membership.role === 'accountant';
+    const isSettleCreator = expense.created_by === user.id;
+    if (!isSettleAdmin && !isSettleAccountant && !isSettleCreator) {
+      return c.json({ error: '決算処理は管理者、会計担当、または作成者のみが行えます' }, 403);
     }
 
     if (changeAmount < 0) {
