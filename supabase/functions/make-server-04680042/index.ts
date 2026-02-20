@@ -12399,15 +12399,20 @@ app.get('/make-server-04680042/accounting/:organizationId/budget-items', async (
 
     if (error) throw error;
 
-    // 各項目の支出合計を算出
+    // 各項目の支出合計を算出（settlement_pending, settled, delete_requested を対象）
     const itemsWithSpent = await Promise.all((items || []).map(async (item: any) => {
       const { data: expenses } = await supabase
         .from('expense_requests')
-        .select('amount')
+        .select('amount, status, settled_amount, change_amount')
         .eq('budget_item_id', item.id)
-        .eq('status', 'approved');
+        .in('status', ['settlement_pending', 'settled', 'delete_requested']);
 
-      const spentAmount = (expenses || []).reduce((sum: number, e: any) => sum + Number(e.amount), 0);
+      const spentAmount = (expenses || []).reduce((sum: number, e: any) => {
+        if (e.status === 'settled') {
+          return sum + Number(e.settled_amount || e.amount);
+        }
+        return sum + Number(e.amount);
+      }, 0);
       return {
         ...item,
         budget_amount: Number(item.budget_amount),
@@ -12900,11 +12905,31 @@ app.get('/make-server-04680042/accounting/:organizationId/expenses/:expenseId', 
       .eq('id', expense.budget_item_id)
       .single();
 
+    // 領収書を取得
+    const { data: receipts } = await supabase
+      .from('expense_receipts')
+      .select('*')
+      .eq('expense_id', expenseId)
+      .order('created_at', { ascending: true });
+
+    const receiptsWithUrls = await Promise.all((receipts || []).map(async (receipt: any) => {
+      const { data: signedUrlData } = await supabase.storage
+        .from('receipts')
+        .createSignedUrl(receipt.file_path, 3600);
+      return {
+        ...receipt,
+        url: signedUrlData?.signedUrl || null,
+      };
+    }));
+
     return c.json({
       expense: {
         ...expense,
         amount: Number(expense.amount),
+        change_amount: Number(expense.change_amount || 0),
+        settled_amount: expense.settled_amount ? Number(expense.settled_amount) : null,
         budget_item_name: budgetItem?.name || '不明',
+        receipts: receiptsWithUrls,
       },
     });
   } catch (error) {
@@ -12969,13 +12994,19 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/a
       return c.json({ error: '予算項目が見つかりません' }, 400);
     }
 
-    const { data: approvedExpenses } = await supabase
+    // settlement_pending/settled の支出も含めて残高チェック
+    const { data: spentExpenses } = await supabase
       .from('expense_requests')
-      .select('amount')
+      .select('amount, status, settled_amount, change_amount')
       .eq('budget_item_id', expense.budget_item_id)
-      .eq('status', 'approved');
+      .in('status', ['settlement_pending', 'settled', 'delete_requested']);
 
-    const currentSpent = (approvedExpenses || []).reduce((sum: number, e: any) => sum + Number(e.amount), 0);
+    const currentSpent = (spentExpenses || []).reduce((sum: number, e: any) => {
+      if (e.status === 'settled') {
+        return sum + Number(e.settled_amount || e.amount);
+      }
+      return sum + Number(e.amount);
+    }, 0);
     const remaining = Number(budgetItem.budget_amount) - currentSpent;
 
     if (Number(expense.amount) > remaining) {
@@ -12987,7 +13018,7 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/a
     const { error: updateError } = await supabase
       .from('expense_requests')
       .update({
-        status: 'approved',
+        status: 'settlement_pending',
         approved_by: user.id,
         approved_by_name: approverName,
         approved_at: new Date().toISOString(),
@@ -13001,7 +13032,7 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/a
     await createNotification(
       supabase, expense.created_by, organizationId, 'expense_approved',
       '支出伺いが承認されました',
-      `支出伺い「${expense.title}」(¥${Number(expense.amount).toLocaleString()})が${approverName}によって承認されました。`,
+      `支出伺い「${expense.title}」(¥${Number(expense.amount).toLocaleString()})が${approverName}によって承認されました。決算処理をお待ちください。`,
       user.id, approverName, expense.id, 'accounting',
     );
 
@@ -13122,11 +13153,11 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/r
       .select('*')
       .eq('id', expenseId)
       .eq('organization_id', organizationId)
-      .eq('status', 'approved')
+      .in('status', ['settlement_pending'])
       .single();
 
     if (!expense) {
-      return c.json({ error: '承認済みの支出伺いが見つかりません' }, 400);
+      return c.json({ error: '決算待ちの支出伺いが見つかりません' }, 400);
     }
 
     const { error: updateError } = await supabase
@@ -13276,11 +13307,11 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/r
       return c.json({ error: '削除依頼中の支出伺いが見つかりません' }, 400);
     }
 
-    // approvedに戻す
+    // settlement_pendingに戻す
     const { error: updateError } = await supabase
       .from('expense_requests')
       .update({
-        status: 'approved',
+        status: 'settlement_pending',
         updated_at: new Date().toISOString(),
       })
       .eq('id', expenseId);
@@ -13301,6 +13332,206 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/r
   } catch (error) {
     console.error('Expense reject-delete error:', error);
     return c.json({ error: '却下処理に失敗しました' }, 500);
+  }
+});
+
+// 14. POST /accounting/:organizationId/expenses/:expenseId/settle — 決算処理（会計のみ）
+app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/settle', async (c) => {
+  const organizationId = c.req.param('organizationId');
+  const expenseId = c.req.param('expenseId');
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+
+  if (!accessToken) {
+    return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+  }
+
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+
+  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  if (authError || !user) {
+    return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+  }
+
+  const { data: membership } = await supabase
+    .from('organization_members')
+    .select('role')
+    .eq('user_id', user.id)
+    .eq('organization_id', organizationId)
+    .single();
+
+  if (!membership || membership.role !== 'accountant') {
+    return c.json({ error: '決算処理は会計担当のみが行えます' }, 403);
+  }
+
+  try {
+    const contentType = c.req.header('Content-Type') || '';
+
+    let changeAmount = 0;
+    const receiptFiles: { file: File; name: string }[] = [];
+
+    if (contentType.includes('multipart/form-data')) {
+      const formData = await c.req.formData();
+      changeAmount = Number(formData.get('changeAmount') || 0);
+
+      // 複数のレシート画像を取得
+      const entries = formData.getAll('receipts');
+      for (const entry of entries) {
+        if (entry instanceof File) {
+          receiptFiles.push({ file: entry, name: entry.name });
+        }
+      }
+    } else {
+      const body = await c.req.json();
+      changeAmount = Number(body.changeAmount || 0);
+    }
+
+    // 支出伺い取得
+    const { data: expense } = await supabase
+      .from('expense_requests')
+      .select('*')
+      .eq('id', expenseId)
+      .eq('organization_id', organizationId)
+      .eq('status', 'settlement_pending')
+      .single();
+
+    if (!expense) {
+      return c.json({ error: '決算待ちの支出伺いが見つかりません' }, 400);
+    }
+
+    if (changeAmount < 0) {
+      return c.json({ error: 'お釣りは0以上で入力してください' }, 400);
+    }
+
+    if (changeAmount > Number(expense.amount)) {
+      return c.json({ error: 'お釣りが支出金額を超えています' }, 400);
+    }
+
+    const settledAmount = Number(expense.amount) - changeAmount;
+    const settlerName = user.user_metadata?.name || 'ユーザー';
+
+    // レシート画像のアップロード
+    for (const receipt of receiptFiles) {
+      const ext = receipt.name.split('.').pop() || 'jpg';
+      const fileName = `${organizationId}/${expenseId}/${crypto.randomUUID()}.${ext}`;
+      const arrayBuffer = await receipt.file.arrayBuffer();
+      const fileBuffer = new Uint8Array(arrayBuffer);
+
+      const { error: uploadError } = await supabase.storage
+        .from('receipts')
+        .upload(fileName, fileBuffer, {
+          cacheControl: '3600',
+          upsert: false,
+          contentType: receipt.file.type,
+        });
+
+      if (uploadError) {
+        console.error('Receipt upload error:', uploadError);
+        continue;
+      }
+
+      // expense_receipts テーブルに記録
+      await supabase.from('expense_receipts').insert({
+        expense_id: expenseId,
+        organization_id: organizationId,
+        file_name: receipt.name,
+        file_path: fileName,
+        file_size: receipt.file.size,
+        uploaded_by: user.id,
+        uploaded_by_name: settlerName,
+      });
+    }
+
+    // 支出伺いを決算済みに更新
+    const { error: updateError } = await supabase
+      .from('expense_requests')
+      .update({
+        status: 'settled',
+        change_amount: changeAmount,
+        settled_amount: settledAmount,
+        settled_by: user.id,
+        settled_by_name: settlerName,
+        settled_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', expenseId);
+
+    if (updateError) throw updateError;
+
+    // 作成者に通知
+    await createNotification(
+      supabase, expense.created_by, organizationId, 'expense_settled',
+      '支出伺いの決算が完了しました',
+      `支出伺い「${expense.title}」の決算が${settlerName}によって完了しました。決算額: ¥${settledAmount.toLocaleString()}`,
+      user.id, settlerName, expense.id, 'accounting',
+    );
+
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('Expense settle error:', error);
+    return c.json({ error: '決算処理に失敗しました' }, 500);
+  }
+});
+
+// 15. GET /accounting/:organizationId/expenses/:expenseId/receipts — 領収書一覧
+app.get('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/receipts', async (c) => {
+  const organizationId = c.req.param('organizationId');
+  const expenseId = c.req.param('expenseId');
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+
+  if (!accessToken) {
+    return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+  }
+
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+
+  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  if (authError || !user) {
+    return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+  }
+
+  const { data: membership } = await supabase
+    .from('organization_members')
+    .select('role')
+    .eq('user_id', user.id)
+    .eq('organization_id', organizationId)
+    .single();
+
+  if (!membership) {
+    return c.json({ error: '権限がありません' }, 403);
+  }
+
+  try {
+    const { data: receipts, error } = await supabase
+      .from('expense_receipts')
+      .select('*')
+      .eq('expense_id', expenseId)
+      .eq('organization_id', organizationId)
+      .order('created_at', { ascending: true });
+
+    if (error) throw error;
+
+    // 各領収書にsigned URLを付与
+    const receiptsWithUrls = await Promise.all((receipts || []).map(async (receipt: any) => {
+      const { data: signedUrlData } = await supabase.storage
+        .from('receipts')
+        .createSignedUrl(receipt.file_path, 3600);
+
+      return {
+        ...receipt,
+        url: signedUrlData?.signedUrl || null,
+      };
+    }));
+
+    return c.json({ receipts: receiptsWithUrls });
+  } catch (error) {
+    console.error('Receipts fetch error:', error);
+    return c.json({ error: '領収書の取得に失敗しました' }, 500);
   }
 });
 

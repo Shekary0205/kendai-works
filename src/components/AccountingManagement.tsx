@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { ArrowLeft, Plus, Loader2, Wallet, CheckCircle2, XCircle, Clock, ChevronRight, FileText, Trash2, Download } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { ArrowLeft, Plus, Loader2, Wallet, CheckCircle2, XCircle, Clock, ChevronRight, FileText, Trash2, Download, Camera, ImagePlus, X, Receipt } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import ExcelJS from 'exceljs';
@@ -19,6 +19,15 @@ interface BudgetItem {
   created_at: string;
 }
 
+interface ReceiptFile {
+  id: string;
+  file_name: string;
+  file_path: string;
+  url: string | null;
+  uploaded_by_name: string | null;
+  created_at: string;
+}
+
 interface ExpenseRequest {
   id: string;
   budget_item_id: string;
@@ -26,11 +35,16 @@ interface ExpenseRequest {
   title: string;
   items: string;
   amount: number;
-  status: 'pending' | 'approved' | 'rejected' | 'delete_requested';
+  status: 'pending' | 'approved' | 'rejected' | 'delete_requested' | 'settlement_pending' | 'settled';
   created_by: string;
   created_by_name: string | null;
   approved_by_name: string | null;
   approved_at: string | null;
+  change_amount?: number;
+  settled_amount?: number | null;
+  settled_by_name?: string | null;
+  settled_at?: string | null;
+  receipts?: ReceiptFile[];
   created_at: string;
 }
 
@@ -72,6 +86,14 @@ export function AccountingManagement({
   const [selectedExpense, setSelectedExpense] = useState<ExpenseRequest | null>(null);
   const [detailExpenses, setDetailExpenses] = useState<ExpenseRequest[]>([]);
   const [detailLoading, setDetailLoading] = useState(false);
+
+  // 決算フォーム
+  const [showSettlementForm, setShowSettlementForm] = useState(false);
+  const [changeAmount, setChangeAmount] = useState('');
+  const [receiptFiles, setReceiptFiles] = useState<File[]>([]);
+  const [settling, setSettling] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
 
   const supabase = createClient();
   const isAdmin = currentUserRole === 'admin';
@@ -269,7 +291,7 @@ export function AccountingManagement({
         fetchBudgetDetail(selectedBudget.id);
       }
       if (selectedExpense) {
-        setSelectedExpense({ ...selectedExpense, status: action === 'approve' ? 'approved' : 'rejected' });
+        setSelectedExpense({ ...selectedExpense, status: action === 'approve' ? 'settlement_pending' : 'rejected' });
       }
       fetchBudgetItems();
     } catch (error) {
@@ -335,7 +357,7 @@ export function AccountingManagement({
       } else {
         alert('削除依頼を却下しました。');
         if (selectedExpense) {
-          setSelectedExpense({ ...selectedExpense, status: 'approved' });
+          setSelectedExpense({ ...selectedExpense, status: 'settlement_pending' });
         }
       }
       if (selectedBudget) {
@@ -346,6 +368,69 @@ export function AccountingManagement({
       console.error(`Delete ${action} error:`, error);
       alert('処理に失敗しました');
     }
+  };
+
+  // 決算処理
+  const handleSettle = async (expenseId: string) => {
+    setSettling(true);
+    try {
+      const session = await getSession();
+      if (!session) return;
+
+      const formData = new FormData();
+      formData.append('changeAmount', changeAmount || '0');
+
+      for (const file of receiptFiles) {
+        formData.append('receipts', file);
+      }
+
+      const response = await fetch(`${apiBase}/expenses/${expenseId}/settle`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+        body: formData,
+      });
+
+      const result = await response.json();
+      if (!response.ok) {
+        alert(result.error || '決算処理に失敗しました');
+        return;
+      }
+
+      alert('決算処理が完了しました');
+      setShowSettlementForm(false);
+      setChangeAmount('');
+      setReceiptFiles([]);
+
+      // 詳細画面をリロード
+      const detailResponse = await fetch(`${apiBase}/expenses/${expenseId}`, {
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+      if (detailResponse.ok) {
+        const detailResult = await detailResponse.json();
+        setSelectedExpense(detailResult.expense);
+      }
+
+      if (selectedBudget) {
+        fetchBudgetDetail(selectedBudget.id);
+      }
+      fetchBudgetItems();
+    } catch (error) {
+      console.error('Settle error:', error);
+      alert('決算処理に失敗しました');
+    } finally {
+      setSettling(false);
+    }
+  };
+
+  const handleReceiptFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files) {
+      setReceiptFiles(prev => [...prev, ...Array.from(e.target.files!)]);
+    }
+    e.target.value = '';
+  };
+
+  const removeReceiptFile = (index: number) => {
+    setReceiptFiles(prev => prev.filter((_, i) => i !== index));
   };
 
   // 予算項目詳細（支出一覧）
@@ -377,26 +462,28 @@ export function AccountingManagement({
   };
 
   const openExpenseDetail = async (expense: ExpenseRequest) => {
-    // budget_item_nameがない場合はAPIから詳細取得
-    if (!expense.budget_item_name) {
-      try {
-        const session = await getSession();
-        if (session) {
-          const response = await fetch(`${apiBase}/expenses/${expense.id}`, {
-            headers: { 'Authorization': `Bearer ${session.access_token}` },
-          });
-          if (response.ok) {
-            const result = await response.json();
-            setSelectedExpense(result.expense);
-            setView('expenseDetail');
-            return;
-          }
+    // 常にAPIから詳細取得（receipts等も含む）
+    try {
+      const session = await getSession();
+      if (session) {
+        const response = await fetch(`${apiBase}/expenses/${expense.id}`, {
+          headers: { 'Authorization': `Bearer ${session.access_token}` },
+        });
+        if (response.ok) {
+          const result = await response.json();
+          setSelectedExpense(result.expense);
+          setShowSettlementForm(false);
+          setChangeAmount('');
+          setReceiptFiles([]);
+          setView('expenseDetail');
+          return;
         }
-      } catch (error) {
-        console.error('Fetch expense detail error:', error);
       }
+    } catch (error) {
+      console.error('Fetch expense detail error:', error);
     }
     setSelectedExpense(expense);
+    setShowSettlementForm(false);
     setView('expenseDetail');
   };
 
@@ -410,6 +497,10 @@ export function AccountingManagement({
 
   const statusBadge = (status: string) => {
     switch (status) {
+      case 'settlement_pending':
+        return <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-blue-100 text-blue-700"><Clock className="w-3 h-3" />決算待ち</span>;
+      case 'settled':
+        return <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-purple-100 text-purple-700"><CheckCircle2 className="w-3 h-3" />決算済み</span>;
       case 'approved':
         return <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-green-100 text-green-700"><CheckCircle2 className="w-3 h-3" />承認済</span>;
       case 'rejected':
@@ -1083,15 +1174,79 @@ export function AccountingManagement({
               {selectedExpense.approved_by_name && (
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <p className="text-gray-500 text-sm">{selectedExpense.status === 'approved' ? '承認者' : '却下者'}</p>
+                    <p className="text-gray-500 text-sm">{selectedExpense.status === 'rejected' ? '却下者' : '承認者'}</p>
                     <p className="text-gray-900">{selectedExpense.approved_by_name}</p>
                   </div>
                   {selectedExpense.approved_at && (
                     <div>
-                      <p className="text-gray-500 text-sm">{selectedExpense.status === 'approved' ? '承認日' : '却下日'}</p>
+                      <p className="text-gray-500 text-sm">{selectedExpense.status === 'rejected' ? '却下日' : '承認日'}</p>
                       <p className="text-gray-900">{formatDate(selectedExpense.approved_at)}</p>
                     </div>
                   )}
+                </div>
+              )}
+
+              {/* 決算情報表示（決算済みの場合） */}
+              {selectedExpense.status === 'settled' && (
+                <div className="border-t border-gray-200 pt-3 mt-1">
+                  <p className="text-gray-500 text-sm font-medium mb-2">決算情報</p>
+                  <div className="grid grid-cols-2 gap-3">
+                    {selectedExpense.change_amount != null && selectedExpense.change_amount > 0 && (
+                      <div>
+                        <p className="text-gray-500 text-sm">お釣り</p>
+                        <p className="text-gray-900">{formatCurrency(selectedExpense.change_amount)}</p>
+                      </div>
+                    )}
+                    {selectedExpense.settled_amount != null && (
+                      <div>
+                        <p className="text-gray-500 text-sm">決算額</p>
+                        <p className="text-gray-900 font-bold">{formatCurrency(selectedExpense.settled_amount)}</p>
+                      </div>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 mt-2">
+                    {selectedExpense.settled_by_name && (
+                      <div>
+                        <p className="text-gray-500 text-sm">決算者</p>
+                        <p className="text-gray-900">{selectedExpense.settled_by_name}</p>
+                      </div>
+                    )}
+                    {selectedExpense.settled_at && (
+                      <div>
+                        <p className="text-gray-500 text-sm">決算日</p>
+                        <p className="text-gray-900">{formatDate(selectedExpense.settled_at)}</p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* 領収書表示 */}
+              {selectedExpense.receipts && selectedExpense.receipts.length > 0 && (
+                <div className="border-t border-gray-200 pt-3 mt-1">
+                  <p className="text-gray-500 text-sm font-medium mb-2">領収書</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {selectedExpense.receipts.map((receipt) => (
+                      <a
+                        key={receipt.id}
+                        href={receipt.url || '#'}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="block border border-gray-200 rounded-lg overflow-hidden hover:border-blue-300 transition-colors"
+                      >
+                        {receipt.url ? (
+                          <img src={receipt.url} alt={receipt.file_name} className="w-full h-32 object-cover" />
+                        ) : (
+                          <div className="w-full h-32 bg-gray-100 flex items-center justify-center">
+                            <Receipt className="w-8 h-8 text-gray-400" />
+                          </div>
+                        )}
+                        <div className="p-1.5">
+                          <p className="text-xs text-gray-500 truncate">{receipt.file_name}</p>
+                        </div>
+                      </a>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
@@ -1123,8 +1278,113 @@ export function AccountingManagement({
               </div>
             )}
 
-            {/* 承認済み → 削除依頼ボタン */}
-            {selectedExpense.status === 'approved' && (
+            {/* 決算待ち → 決算ボタン（会計のみ） */}
+            {isAccountant && selectedExpense.status === 'settlement_pending' && !showSettlementForm && (
+              <button
+                onClick={() => setShowSettlementForm(true)}
+                className="w-full py-3 bg-gradient-to-r from-purple-500 to-purple-600 text-white rounded-lg hover:from-purple-600 hover:to-purple-700 transition-all font-medium flex items-center justify-center gap-2"
+              >
+                <Receipt className="w-4 h-4" />
+                決算する
+              </button>
+            )}
+
+            {/* 決算フォーム */}
+            {isAccountant && selectedExpense.status === 'settlement_pending' && showSettlementForm && (
+              <div className="bg-purple-50 border border-purple-200 rounded-lg p-4 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-purple-900 font-bold text-sm">決算処理</h4>
+                  <button onClick={() => { setShowSettlementForm(false); setReceiptFiles([]); setChangeAmount(''); }} className="text-gray-400 hover:text-gray-600">
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* 領収書アップロード */}
+                <div>
+                  <p className="text-gray-700 text-sm font-medium mb-2">領収書</p>
+                  <div className="flex gap-2 mb-2">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="flex-1 py-2 bg-white border border-purple-300 text-purple-700 rounded-lg hover:bg-purple-50 transition-colors text-sm flex items-center justify-center gap-1"
+                    >
+                      <ImagePlus className="w-4 h-4" />
+                      ライブラリから
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => cameraInputRef.current?.click()}
+                      className="flex-1 py-2 bg-white border border-purple-300 text-purple-700 rounded-lg hover:bg-purple-50 transition-colors text-sm flex items-center justify-center gap-1"
+                    >
+                      <Camera className="w-4 h-4" />
+                      カメラ
+                    </button>
+                  </div>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    onChange={handleReceiptFileChange}
+                    className="hidden"
+                  />
+                  <input
+                    ref={cameraInputRef}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={handleReceiptFileChange}
+                    className="hidden"
+                  />
+                  {receiptFiles.length > 0 && (
+                    <div className="space-y-1">
+                      {receiptFiles.map((file, i) => (
+                        <div key={i} className="flex items-center justify-between bg-white rounded px-2 py-1.5 border border-gray-200">
+                          <span className="text-sm text-gray-700 truncate flex-1">{file.name}</span>
+                          <button onClick={() => removeReceiptFile(i)} className="text-gray-400 hover:text-red-500 ml-2">
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* お釣り入力 */}
+                <div>
+                  <p className="text-gray-700 text-sm font-medium mb-1">お釣り（ある場合）</p>
+                  <div className="flex items-center gap-2">
+                    <span className="text-gray-500">¥</span>
+                    <input
+                      type="number"
+                      min="0"
+                      value={changeAmount}
+                      onChange={(e) => setChangeAmount(e.target.value)}
+                      placeholder="0"
+                      className="flex-1 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-200 focus:border-purple-400 outline-none"
+                    />
+                  </div>
+                  {changeAmount && Number(changeAmount) > 0 && (
+                    <p className="text-purple-700 text-xs mt-1">
+                      決算額: {formatCurrency(selectedExpense.amount - Number(changeAmount))}
+                    </p>
+                  )}
+                </div>
+
+                {/* 決算実行ボタン */}
+                <button
+                  onClick={() => handleSettle(selectedExpense.id)}
+                  disabled={settling}
+                  className="w-full py-3 bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition-colors font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+                >
+                  {settling ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                  {settling ? '処理中...' : '決算を完了する'}
+                </button>
+              </div>
+            )}
+
+            {/* 決算待ち → 削除依頼ボタン */}
+            {selectedExpense.status === 'settlement_pending' && (
               <button
                 onClick={() => handleRequestDelete(selectedExpense.id)}
                 className="w-full py-3 bg-white border-2 border-red-300 text-red-600 rounded-lg hover:bg-red-50 transition-colors font-medium flex items-center justify-center gap-2"
