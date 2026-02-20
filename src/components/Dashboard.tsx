@@ -789,8 +789,8 @@ export function Dashboard({
                 </p>
               </div>
 
-              {/* Todoリスト */}
-              <div
+              {/* Todoリスト（一時的に非表示） */}
+              {/* <div
                 onClick={() => setCurrentView('todo')}
                 className="relative bg-white rounded-2xl shadow-lg p-6 hover:shadow-xl transition-shadow cursor-pointer"
               >
@@ -806,7 +806,7 @@ export function Dashboard({
                 <p className="text-gray-600">
                   タスクを追加・管理できます
                 </p>
-              </div>
+              </div> */}
 
               {/* プロジェクト管理 */}
               <div 
