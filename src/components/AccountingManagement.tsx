@@ -1031,8 +1031,8 @@ export function AccountingManagement({
                   return (
                     <div className="bg-white border border-gray-200 rounded-lg overflow-hidden divide-y divide-gray-100">
                       {parsedItems.map((item, i) => (
-                        <div key={i} className="px-3 py-2.5">
-                          <div className="text-gray-900 text-sm font-medium mb-1">{item.name}</div>
+                        <div key={i} className="px-3 py-3.5">
+                          <div className="text-gray-900 text-sm font-medium mb-1.5">{item.name}</div>
                           {hasAmounts && (
                             <div className="flex items-center gap-4">
                               {hasUnitPrice && item.unitPrice > 0 && (
@@ -1053,7 +1053,7 @@ export function AccountingManagement({
                         </div>
                       ))}
                       {hasAmounts && (
-                        <div className="px-3 py-2.5 bg-gray-50 flex items-center justify-between">
+                        <div className="px-3 py-3.5 bg-gray-50 flex items-center justify-between">
                           <span className="text-gray-700 text-sm font-medium">合計</span>
                           <span className="text-gray-900 text-sm font-bold">{formatCurrency(selectedExpense.amount)}</span>
                         </div>
