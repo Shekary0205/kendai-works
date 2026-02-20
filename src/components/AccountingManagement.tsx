@@ -1282,7 +1282,7 @@ export function AccountingManagement({
             {isAccountant && selectedExpense.status === 'settlement_pending' && !showSettlementForm && (
               <button
                 onClick={() => setShowSettlementForm(true)}
-                className="w-full py-3 bg-gradient-to-r from-purple-500 to-purple-600 text-white rounded-lg hover:from-purple-600 hover:to-purple-700 transition-all font-medium flex items-center justify-center gap-2"
+                className="w-full py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all font-medium flex items-center justify-center gap-2"
               >
                 <Receipt className="w-4 h-4" />
                 決算する
@@ -1291,9 +1291,9 @@ export function AccountingManagement({
 
             {/* 決算フォーム */}
             {isAccountant && selectedExpense.status === 'settlement_pending' && showSettlementForm && (
-              <div className="bg-purple-50 border border-purple-200 rounded-lg p-4 space-y-4">
+              <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 space-y-4">
                 <div className="flex items-center justify-between">
-                  <h4 className="text-purple-900 font-bold text-sm">決算処理</h4>
+                  <h4 className="text-blue-900 font-bold text-sm">決算処理</h4>
                   <button onClick={() => { setShowSettlementForm(false); setReceiptFiles([]); setChangeAmount(''); }} className="text-gray-400 hover:text-gray-600">
                     <X className="w-4 h-4" />
                   </button>
@@ -1306,7 +1306,7 @@ export function AccountingManagement({
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
-                      className="flex-1 py-2 bg-white border border-purple-300 text-purple-700 rounded-lg hover:bg-purple-50 transition-colors text-sm flex items-center justify-center gap-1"
+                      className="flex-1 py-2 bg-white border border-blue-300 text-blue-700 rounded-lg hover:bg-blue-50 transition-colors text-sm flex items-center justify-center gap-1"
                     >
                       <ImagePlus className="w-4 h-4" />
                       ライブラリから
@@ -1314,7 +1314,7 @@ export function AccountingManagement({
                     <button
                       type="button"
                       onClick={() => cameraInputRef.current?.click()}
-                      className="flex-1 py-2 bg-white border border-purple-300 text-purple-700 rounded-lg hover:bg-purple-50 transition-colors text-sm flex items-center justify-center gap-1"
+                      className="flex-1 py-2 bg-white border border-blue-300 text-blue-700 rounded-lg hover:bg-blue-50 transition-colors text-sm flex items-center justify-center gap-1"
                     >
                       <Camera className="w-4 h-4" />
                       カメラ
@@ -1361,11 +1361,11 @@ export function AccountingManagement({
                       value={changeAmount}
                       onChange={(e) => setChangeAmount(e.target.value)}
                       placeholder="0"
-                      className="flex-1 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-purple-200 focus:border-purple-400 outline-none"
+                      className="flex-1 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-200 focus:border-blue-400 outline-none"
                     />
                   </div>
                   {changeAmount && Number(changeAmount) > 0 && (
-                    <p className="text-purple-700 text-xs mt-1">
+                    <p className="text-blue-700 text-xs mt-1">
                       決算額: {formatCurrency(selectedExpense.amount - Number(changeAmount))}
                     </p>
                   )}
@@ -1375,7 +1375,7 @@ export function AccountingManagement({
                 <button
                   onClick={() => handleSettle(selectedExpense.id)}
                   disabled={settling}
-                  className="w-full py-3 bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition-colors font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+                  className="w-full py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors font-medium disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   {settling ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
                   {settling ? '処理中...' : '決算を完了する'}
