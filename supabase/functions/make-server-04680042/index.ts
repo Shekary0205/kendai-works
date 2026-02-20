@@ -12798,7 +12798,7 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses', async (c) 
       return c.json({ error: '全てのフィールドを入力してください' }, 400);
     }
 
-    // items: [{name: string, amount: number}, ...]
+    // items: [{name: string, unitPrice: number, quantity: number, amount: number}, ...]
     const totalAmount = items.reduce((sum: number, item: any) => sum + (Number(item.amount) || 0), 0);
     if (totalAmount <= 0) {
       return c.json({ error: '金額を正しく入力してください' }, 400);

@@ -65,7 +65,7 @@ export function AccountingManagement({
   // 支出伺いフォーム（表形式内訳）
   const [expenseTitle, setExpenseTitle] = useState('');
   const [expenseBudgetItemId, setExpenseBudgetItemId] = useState('');
-  const [expenseItems, setExpenseItems] = useState<{ name: string; amount: string }[]>([{ name: '', amount: '' }]);
+  const [expenseItems, setExpenseItems] = useState<{ name: string; unitPrice: string; quantity: string }[]>([{ name: '', unitPrice: '', quantity: '1' }]);
 
   // 詳細表示
   const [selectedBudget, setSelectedBudget] = useState<BudgetItem | null>(null);
@@ -168,9 +168,13 @@ export function AccountingManagement({
       return;
     }
 
-    const validItems = expenseItems.filter(item => item.name.trim() && Number(item.amount) > 0);
+    const validItems = expenseItems.filter(item => {
+      const up = Number(item.unitPrice) || 0;
+      const qty = Number(item.quantity) || 0;
+      return item.name.trim() && up > 0 && qty > 0;
+    });
     if (validItems.length === 0) {
-      alert('品目と金額を1件以上入力してください');
+      alert('品目・単価・個数を1件以上入力してください');
       return;
     }
 
@@ -188,7 +192,12 @@ export function AccountingManagement({
         body: JSON.stringify({
           budgetItemId: expenseBudgetItemId,
           title: expenseTitle,
-          items: validItems.map(item => ({ name: item.name.trim(), amount: Number(item.amount) })),
+          items: validItems.map(item => ({
+            name: item.name.trim(),
+            unitPrice: Number(item.unitPrice),
+            quantity: Number(item.quantity),
+            amount: Number(item.unitPrice) * Number(item.quantity),
+          })),
         }),
       });
 
@@ -201,7 +210,7 @@ export function AccountingManagement({
       alert('支出伺いを提出しました。会計担当の承認をお待ちください。');
       setExpenseTitle('');
       setExpenseBudgetItemId('');
-      setExpenseItems([{ name: '', amount: '' }]);
+      setExpenseItems([{ name: '', unitPrice: '', quantity: '1' }]);
       setView('list');
       fetchBudgetItems();
     } catch (error) {
@@ -413,27 +422,36 @@ export function AccountingManagement({
   };
 
   // 内訳データを解析
-  const parseExpenseItems = (items: string): { name: string; amount: number }[] => {
+  const parseExpenseItems = (items: string): { name: string; unitPrice: number; quantity: number; amount: number }[] => {
     try {
       const parsed = JSON.parse(items);
       if (Array.isArray(parsed)) {
-        return parsed.map((item: any) => ({ name: item.name || '', amount: Number(item.amount) || 0 }));
+        return parsed.map((item: any) => ({
+          name: item.name || '',
+          unitPrice: Number(item.unitPrice) || 0,
+          quantity: Number(item.quantity) || 0,
+          amount: Number(item.amount) || 0,
+        }));
       }
     } catch {
       // 旧データ（テキスト形式）の場合はそのまま1行で返す
     }
-    return [{ name: items, amount: 0 }];
+    return [{ name: items, unitPrice: 0, quantity: 0, amount: 0 }];
   };
 
   // 内訳行の更新
-  const updateExpenseItem = (index: number, field: 'name' | 'amount', value: string) => {
+  const updateExpenseItem = (index: number, field: 'name' | 'unitPrice' | 'quantity', value: string) => {
     const newItems = [...expenseItems];
     newItems[index] = { ...newItems[index], [field]: value };
     setExpenseItems(newItems);
   };
 
+  const getItemAmount = (item: { unitPrice: string; quantity: string }) => {
+    return (Number(item.unitPrice) || 0) * (Number(item.quantity) || 0);
+  };
+
   const addExpenseItem = () => {
-    setExpenseItems([...expenseItems, { name: '', amount: '' }]);
+    setExpenseItems([...expenseItems, { name: '', unitPrice: '', quantity: '1' }]);
   };
 
   const removeExpenseItem = (index: number) => {
@@ -441,7 +459,7 @@ export function AccountingManagement({
     setExpenseItems(expenseItems.filter((_, i) => i !== index));
   };
 
-  const expenseTotal = expenseItems.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+  const expenseTotal = expenseItems.reduce((sum, item) => sum + getItemAmount(item), 0);
 
   // Excel出力
   const handleExportExcel = async (expense: ExpenseRequest) => {
@@ -470,13 +488,18 @@ export function AccountingManagement({
       const parsedItems = parseExpenseItems(expense.items);
 
       // 内訳を入力 (R10-R19)
-      // 内容: A列 (A10:F10 merged), 金額: I列 (I10:L10 merged)
+      // 内容: A列 (A10:F10 merged), 数量: G列 (G10:H10 merged), 金額: I列 (I10:L10 merged)
       parsedItems.forEach((item, index) => {
         if (index >= 10) return; // 最大10行
         const rowNum = 10 + index;
         // 内容（購入品目）
         const cellA = ws.getCell(`A${rowNum}`);
         cellA.value = item.name;
+        // 数量（個数）
+        if (item.quantity > 0) {
+          const cellG = ws.getCell(`G${rowNum}`);
+          cellG.value = item.quantity;
+        }
         // 金額
         const cellI = ws.getCell(`I${rowNum}`);
         cellI.value = item.amount;
@@ -795,7 +818,9 @@ export function AccountingManagement({
                 {/* テーブルヘッダー */}
                 <div className="flex items-center bg-gray-50 border-b border-gray-200">
                   <div className="flex-1 min-w-0 px-3 py-2 text-gray-600 text-sm font-medium">購入品目</div>
-                  <div className="w-28 flex-shrink-0 px-3 py-2 text-gray-600 text-sm font-medium text-right">金額（円）</div>
+                  <div className="w-24 flex-shrink-0 px-3 py-2 text-gray-600 text-sm font-medium text-right">単価</div>
+                  <div className="w-16 flex-shrink-0 px-3 py-2 text-gray-600 text-sm font-medium text-right">個数</div>
+                  <div className="w-24 flex-shrink-0 px-3 py-2 text-gray-600 text-sm font-medium text-right">金額</div>
                   <div className="w-10 flex-shrink-0"></div>
                 </div>
                 {/* テーブル行 */}
@@ -810,15 +835,28 @@ export function AccountingManagement({
                         placeholder="品目名"
                       />
                     </div>
-                    <div className="w-28 flex-shrink-0 px-2 py-1.5">
+                    <div className="w-24 flex-shrink-0 px-2 py-1.5">
                       <input
                         type="number"
-                        value={item.amount}
-                        onChange={(e) => updateExpenseItem(index, 'amount', e.target.value)}
+                        value={item.unitPrice}
+                        onChange={(e) => updateExpenseItem(index, 'unitPrice', e.target.value)}
                         className="w-full px-2 py-1.5 border border-gray-200 rounded focus:border-blue-500 focus:outline-none text-sm text-right"
                         placeholder="0"
                         min="0"
                       />
+                    </div>
+                    <div className="w-16 flex-shrink-0 px-2 py-1.5">
+                      <input
+                        type="number"
+                        value={item.quantity}
+                        onChange={(e) => updateExpenseItem(index, 'quantity', e.target.value)}
+                        className="w-full px-2 py-1.5 border border-gray-200 rounded focus:border-blue-500 focus:outline-none text-sm text-right"
+                        placeholder="1"
+                        min="1"
+                      />
+                    </div>
+                    <div className="w-24 flex-shrink-0 px-2 py-1.5 text-sm text-right text-gray-700">
+                      {formatCurrency(getItemAmount(item))}
                     </div>
                     <div className="w-10 flex-shrink-0 flex items-center justify-center">
                       <button
@@ -844,7 +882,9 @@ export function AccountingManagement({
                       行を追加
                     </button>
                   </div>
-                  <div className="w-28 flex-shrink-0 px-3 py-2 text-right font-bold text-gray-900">
+                  <div className="w-24 flex-shrink-0"></div>
+                  <div className="w-16 flex-shrink-0"></div>
+                  <div className="w-24 flex-shrink-0 px-3 py-2 text-right font-bold text-gray-900">
                     {formatCurrency(expenseTotal)}
                   </div>
                   <div className="w-10 flex-shrink-0"></div>
@@ -987,25 +1027,44 @@ export function AccountingManagement({
                 {(() => {
                   const parsedItems = parseExpenseItems(selectedExpense.items);
                   const hasAmounts = parsedItems.some(item => item.amount > 0);
+                  const hasUnitPrice = parsedItems.some(item => item.unitPrice > 0);
                   return (
                     <div className="bg-white border border-gray-200 rounded-lg overflow-hidden">
                       {hasAmounts && (
-                        <div className="grid grid-cols-[1fr_100px] bg-gray-100 border-b border-gray-200">
+                        <div className={`grid ${hasUnitPrice ? 'grid-cols-[1fr_80px_50px_90px]' : 'grid-cols-[1fr_100px]'} bg-gray-100 border-b border-gray-200`}>
                           <div className="px-3 py-1.5 text-gray-600 text-xs font-medium">品目</div>
+                          {hasUnitPrice && (
+                            <>
+                              <div className="px-3 py-1.5 text-gray-600 text-xs font-medium text-right">単価</div>
+                              <div className="px-3 py-1.5 text-gray-600 text-xs font-medium text-right">個数</div>
+                            </>
+                          )}
                           <div className="px-3 py-1.5 text-gray-600 text-xs font-medium text-right">金額</div>
                         </div>
                       )}
                       {parsedItems.map((item, i) => (
-                        <div key={i} className={`${hasAmounts ? 'grid grid-cols-[1fr_100px]' : ''} border-b border-gray-100 last:border-b-0`}>
+                        <div key={i} className={`${hasAmounts ? `grid ${hasUnitPrice ? 'grid-cols-[1fr_80px_50px_90px]' : 'grid-cols-[1fr_100px]'}` : ''} border-b border-gray-100 last:border-b-0`}>
                           <div className="px-3 py-2 text-gray-900 text-sm">{item.name}</div>
+                          {hasAmounts && hasUnitPrice && (
+                            <>
+                              <div className="px-3 py-2 text-gray-900 text-sm text-right">{item.unitPrice > 0 ? formatCurrency(item.unitPrice) : ''}</div>
+                              <div className="px-3 py-2 text-gray-900 text-sm text-right">{item.quantity > 0 ? item.quantity : ''}</div>
+                            </>
+                          )}
                           {hasAmounts && (
                             <div className="px-3 py-2 text-gray-900 text-sm text-right">{formatCurrency(item.amount)}</div>
                           )}
                         </div>
                       ))}
                       {hasAmounts && (
-                        <div className="grid grid-cols-[1fr_100px] border-t border-gray-300 bg-gray-50">
+                        <div className={`grid ${hasUnitPrice ? 'grid-cols-[1fr_80px_50px_90px]' : 'grid-cols-[1fr_100px]'} border-t border-gray-300 bg-gray-50`}>
                           <div className="px-3 py-2 text-gray-700 text-sm font-medium">合計</div>
+                          {hasUnitPrice && (
+                            <>
+                              <div></div>
+                              <div></div>
+                            </>
+                          )}
                           <div className="px-3 py-2 text-gray-900 text-sm font-bold text-right">{formatCurrency(selectedExpense.amount)}</div>
                         </div>
                       )}
