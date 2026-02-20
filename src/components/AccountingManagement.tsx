@@ -1037,16 +1037,16 @@ export function AccountingManagement({
                             <div className="flex items-center gap-4">
                               {hasUnitPrice && item.unitPrice > 0 && (
                                 <span className="text-sm text-gray-900">
-                                  {formatCurrency(item.unitPrice)}<span className="text-gray-400 text-xs ml-1">単価</span>
+                                  <span className="text-gray-400 text-xs mr-1">単価</span>{formatCurrency(item.unitPrice)}
                                 </span>
                               )}
                               {hasUnitPrice && item.quantity > 0 && (
                                 <span className="text-sm text-gray-900">
-                                  {item.quantity}<span className="text-gray-400 text-xs ml-1">個数</span>
+                                  <span className="text-gray-400 text-xs mr-1">個数</span>{item.quantity}
                                 </span>
                               )}
                               <span className="text-sm text-gray-900 ml-auto font-medium">
-                                {formatCurrency(item.amount)}<span className="text-gray-400 text-xs ml-1">金額</span>
+                                <span className="text-gray-400 text-xs mr-1">金額</span>{formatCurrency(item.amount)}
                               </span>
                             </div>
                           )}
