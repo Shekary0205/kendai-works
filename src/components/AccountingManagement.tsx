@@ -1029,43 +1029,33 @@ export function AccountingManagement({
                   const hasAmounts = parsedItems.some(item => item.amount > 0);
                   const hasUnitPrice = parsedItems.some(item => item.unitPrice > 0);
                   return (
-                    <div className="bg-white border border-gray-200 rounded-lg overflow-hidden">
-                      {hasAmounts && (
-                        <div className={`grid ${hasUnitPrice ? 'grid-cols-[1fr_80px_50px_90px]' : 'grid-cols-[1fr_100px]'} bg-gray-100 border-b border-gray-200`}>
-                          <div className="px-3 py-1.5 text-gray-600 text-xs font-medium">品目</div>
-                          {hasUnitPrice && (
-                            <>
-                              <div className="px-3 py-1.5 text-gray-600 text-xs font-medium text-right">単価</div>
-                              <div className="px-3 py-1.5 text-gray-600 text-xs font-medium text-right">個数</div>
-                            </>
-                          )}
-                          <div className="px-3 py-1.5 text-gray-600 text-xs font-medium text-right">金額</div>
-                        </div>
-                      )}
+                    <div className="bg-white border border-gray-200 rounded-lg overflow-hidden divide-y divide-gray-100">
                       {parsedItems.map((item, i) => (
-                        <div key={i} className={`${hasAmounts ? `grid ${hasUnitPrice ? 'grid-cols-[1fr_80px_50px_90px]' : 'grid-cols-[1fr_100px]'}` : ''} border-b border-gray-100 last:border-b-0`}>
-                          <div className="px-3 py-2 text-gray-900 text-sm">{item.name}</div>
-                          {hasAmounts && hasUnitPrice && (
-                            <>
-                              <div className="px-3 py-2 text-gray-900 text-sm text-right">{item.unitPrice > 0 ? formatCurrency(item.unitPrice) : ''}</div>
-                              <div className="px-3 py-2 text-gray-900 text-sm text-right">{item.quantity > 0 ? item.quantity : ''}</div>
-                            </>
-                          )}
+                        <div key={i} className="px-3 py-2.5">
+                          <div className="text-gray-900 text-sm font-medium mb-1">{item.name}</div>
                           {hasAmounts && (
-                            <div className="px-3 py-2 text-gray-900 text-sm text-right">{formatCurrency(item.amount)}</div>
+                            <div className="flex items-center gap-4">
+                              {hasUnitPrice && item.unitPrice > 0 && (
+                                <span className="text-sm text-gray-900">
+                                  {formatCurrency(item.unitPrice)}<span className="text-gray-400 text-xs ml-1">単価</span>
+                                </span>
+                              )}
+                              {hasUnitPrice && item.quantity > 0 && (
+                                <span className="text-sm text-gray-900">
+                                  {item.quantity}<span className="text-gray-400 text-xs ml-1">個数</span>
+                                </span>
+                              )}
+                              <span className="text-sm text-gray-900 ml-auto font-medium">
+                                {formatCurrency(item.amount)}<span className="text-gray-400 text-xs ml-1">金額</span>
+                              </span>
+                            </div>
                           )}
                         </div>
                       ))}
                       {hasAmounts && (
-                        <div className={`grid ${hasUnitPrice ? 'grid-cols-[1fr_80px_50px_90px]' : 'grid-cols-[1fr_100px]'} border-t border-gray-300 bg-gray-50`}>
-                          <div className="px-3 py-2 text-gray-700 text-sm font-medium">合計</div>
-                          {hasUnitPrice && (
-                            <>
-                              <div></div>
-                              <div></div>
-                            </>
-                          )}
-                          <div className="px-3 py-2 text-gray-900 text-sm font-bold text-right">{formatCurrency(selectedExpense.amount)}</div>
+                        <div className="px-3 py-2.5 bg-gray-50 flex items-center justify-between">
+                          <span className="text-gray-700 text-sm font-medium">合計</span>
+                          <span className="text-gray-900 text-sm font-bold">{formatCurrency(selectedExpense.amount)}</span>
                         </div>
                       )}
                     </div>
