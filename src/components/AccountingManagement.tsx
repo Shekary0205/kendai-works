@@ -1160,7 +1160,7 @@ export function AccountingManagement({
                 {/* テーブルヘッダー */}
                 <div className="flex items-center bg-gray-50 border-b border-gray-200">
                   <div className="flex-1 min-w-0 px-2 py-2 text-gray-600 text-sm font-medium">購入品目</div>
-                  <div className="w-20 flex-shrink-0 px-1 py-2 text-gray-600 text-sm font-medium text-right">単価</div>
+                  <div className="w-16 flex-shrink-0 px-1 py-2 text-gray-600 text-sm font-medium text-right">単価</div>
                   <div className="w-11 flex-shrink-0 px-1 py-2 text-gray-600 text-sm font-medium text-right">個数</div>
                   <div className="w-20 flex-shrink-0 px-1 py-2 text-gray-600 text-sm font-medium text-right">金額</div>
                   <div className="w-8 flex-shrink-0"></div>
@@ -1177,7 +1177,7 @@ export function AccountingManagement({
                         placeholder="品目名"
                       />
                     </div>
-                    <div className="w-20 flex-shrink-0 px-1 py-1.5">
+                    <div className="w-16 flex-shrink-0 px-1 py-1.5">
                       <input
                         type="number"
                         value={item.unitPrice}
