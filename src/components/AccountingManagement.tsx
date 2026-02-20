@@ -1161,7 +1161,7 @@ export function AccountingManagement({
                 <div className="flex items-center bg-gray-50 border-b border-gray-200">
                   <div className="flex-1 min-w-0 px-3 py-2 text-gray-600 text-sm font-medium">購入品目</div>
                   <div className="w-24 flex-shrink-0 px-3 py-2 text-gray-600 text-sm font-medium text-right">単価</div>
-                  <div className="w-16 flex-shrink-0 px-3 py-2 text-gray-600 text-sm font-medium text-right">個数</div>
+                  <div className="w-12 flex-shrink-0 px-1 py-2 text-gray-600 text-sm font-medium text-right">個数</div>
                   <div className="w-24 flex-shrink-0 px-3 py-2 text-gray-600 text-sm font-medium text-right">金額</div>
                   <div className="w-10 flex-shrink-0"></div>
                 </div>
@@ -1187,12 +1187,12 @@ export function AccountingManagement({
                         min="0"
                       />
                     </div>
-                    <div className="w-16 flex-shrink-0 px-2 py-1.5">
+                    <div className="w-12 flex-shrink-0 px-1 py-1.5">
                       <input
                         type="number"
                         value={item.quantity}
                         onChange={(e) => updateExpenseItem(index, 'quantity', e.target.value)}
-                        className="w-full px-2 py-1.5 border border-gray-200 rounded focus:border-blue-500 focus:outline-none text-sm text-right"
+                        className="w-full px-1 py-1.5 border border-gray-200 rounded focus:border-blue-500 focus:outline-none text-sm text-right"
                         placeholder="1"
                         min="1"
                       />
