@@ -818,9 +818,10 @@ export function AccountingManagement({
                             {isAccountant && (item.status === 'approved' || item.status === 'rejected') && (
                               <button
                                 onClick={() => handleBudgetRequestDelete(item.id)}
-                                className="px-2 py-0.5 text-red-500 text-xs hover:text-red-700 hover:underline"
+                                className="p-1 text-red-400 hover:text-red-600 transition-colors"
+                                title="削除申請"
                               >
-                                削除申請
+                                <Trash2 className="w-4 h-4" />
                               </button>
                             )}
                             {isAdmin && item.status === 'delete_requested' && (
@@ -898,9 +899,10 @@ export function AccountingManagement({
                       <div className="flex justify-end mt-2" onClick={(e) => e.stopPropagation()}>
                         <button
                           onClick={() => handleBudgetRequestDelete(item.id)}
-                          className="text-red-500 text-xs hover:text-red-700 hover:underline"
+                          className="p-1 text-red-400 hover:text-red-600 transition-colors"
+                          title="削除申請"
                         >
-                          削除申請
+                          <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
                     )}
@@ -1570,10 +1572,10 @@ export function AccountingManagement({
               <div className="flex justify-end mt-2">
                 <button
                   onClick={() => handleRequestDelete(selectedExpense.id)}
-                  className="text-red-500 text-sm hover:text-red-700 hover:underline flex items-center gap-1"
+                  className="p-1 text-red-400 hover:text-red-600 transition-colors"
+                  title="削除申請"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  削除を申請
+                  <Trash2 className="w-4 h-4" />
                 </button>
               </div>
             )}
