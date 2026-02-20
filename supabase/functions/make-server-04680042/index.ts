@@ -12415,6 +12415,55 @@ app.get('/make-server-04680042/accounting/:organizationId/budget-items', async (
   }
 
   try {
+    // 24時間経過した削除申請を自動破棄（予算項目）
+    const expiredBudgetCutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const { data: expiredBudgetItems } = await supabase
+      .from('budget_items')
+      .select('id, previous_status')
+      .eq('organization_id', organizationId)
+      .eq('status', 'delete_requested')
+      .lt('delete_requested_at', expiredBudgetCutoff);
+
+    if (expiredBudgetItems && expiredBudgetItems.length > 0) {
+      for (const expired of expiredBudgetItems) {
+        await supabase
+          .from('budget_items')
+          .update({
+            status: expired.previous_status || 'approved',
+            delete_requested_by: null,
+            delete_requested_by_name: null,
+            delete_requested_at: null,
+            previous_status: null,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', expired.id);
+      }
+    }
+
+    // 24時間経過した削除申請を自動破棄（支出伺い）
+    const { data: expiredExpenses } = await supabase
+      .from('expense_requests')
+      .select('id, previous_status')
+      .eq('organization_id', organizationId)
+      .eq('status', 'delete_requested')
+      .lt('delete_requested_at', expiredBudgetCutoff);
+
+    if (expiredExpenses && expiredExpenses.length > 0) {
+      for (const expired of expiredExpenses) {
+        await supabase
+          .from('expense_requests')
+          .update({
+            status: expired.previous_status || 'settlement_pending',
+            delete_requested_by: null,
+            delete_requested_by_name: null,
+            delete_requested_at: null,
+            previous_status: null,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', expired.id);
+      }
+    }
+
     // 予算項目取得
     const { data: items, error } = await supabase
       .from('budget_items')
