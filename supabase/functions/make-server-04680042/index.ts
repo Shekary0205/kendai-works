@@ -13377,10 +13377,12 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/s
       changeAmount = Number(formData.get('changeAmount') || 0);
 
       // 複数のレシート画像を取得
-      const entries = formData.getAll('receipts');
-      for (const entry of entries) {
-        if (entry instanceof File) {
-          receiptFiles.push({ file: entry, name: entry.name });
+      for (const [key, value] of formData.entries()) {
+        if (key === 'receipts' && typeof value === 'object' && value !== null && 'arrayBuffer' in value) {
+          const file = value as File;
+          if (file.size > 0) {
+            receiptFiles.push({ file, name: file.name || `receipt_${Date.now()}.jpg` });
+          }
         }
       }
     } else {
