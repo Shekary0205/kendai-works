@@ -1196,58 +1196,6 @@ export function AccountingManagement({
             </div>
           </div>
 
-          {/* 会計担当の削除申請ボタン */}
-          {isAccountant && (selectedBudget.status === 'approved' || selectedBudget.status === 'rejected') && (
-            <div className="flex justify-end mt-3">
-              <button
-                onClick={() => handleBudgetRequestDelete(selectedBudget.id)}
-                className="text-red-500 text-sm hover:text-red-700 hover:underline flex items-center gap-1"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                削除を申請
-              </button>
-            </div>
-          )}
-
-          {/* 削除申請中の表示（非管理者向け） */}
-          {selectedBudget.status === 'delete_requested' && !isAdmin && (
-            <div className="bg-orange-50 border border-orange-200 rounded-lg p-3 mt-4">
-              <p className="text-orange-700 text-sm">
-                削除申請中です。管理者の承認をお待ちください。
-                {selectedBudget.delete_requested_by_name && (
-                  <span>（申請者: {selectedBudget.delete_requested_by_name}）</span>
-                )}
-              </p>
-            </div>
-          )}
-
-          {/* 管理者の削除承認/却下ボタン */}
-          {isAdmin && selectedBudget.status === 'delete_requested' && (
-            <div className="space-y-2 mt-4">
-              <div className="bg-orange-50 border border-orange-200 rounded-lg p-3">
-                <p className="text-orange-700 text-sm font-medium">
-                  この予算項目の削除が申請されています。
-                  {selectedBudget.delete_requested_by_name && (
-                    <span>（申請者: {selectedBudget.delete_requested_by_name}）</span>
-                  )}
-                </p>
-              </div>
-              <div className="flex gap-3">
-                <button
-                  onClick={() => handleBudgetDeleteAction(selectedBudget.id, 'approve-delete')}
-                  className="flex-1 py-3 bg-red-500 text-white rounded-lg hover:bg-red-600 transition-colors font-medium"
-                >
-                  削除を承認
-                </button>
-                <button
-                  onClick={() => handleBudgetDeleteAction(selectedBudget.id, 'reject-delete')}
-                  className="flex-1 py-3 bg-gray-500 text-white rounded-lg hover:bg-gray-600 transition-colors font-medium"
-                >
-                  削除を却下
-                </button>
-              </div>
-            </div>
-          )}
         </div>
 
         {/* 支出伺い一覧 */}

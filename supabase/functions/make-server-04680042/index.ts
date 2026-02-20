@@ -12774,20 +12774,6 @@ app.post('/make-server-04680042/accounting/:organizationId/budget-items/:itemId/
       return c.json({ error: '予算項目が見つからないか、既に削除申請中です' }, 400);
     }
 
-    // approved項目の場合、有効な支出伺いがあれば拒否
-    if (item.status === 'approved') {
-      const { data: activeExpenses } = await supabase
-        .from('expense_requests')
-        .select('id')
-        .eq('budget_item_id', itemId)
-        .not('status', 'eq', 'rejected');
-
-      if (activeExpenses && activeExpenses.length > 0) {
-        return c.json({
-          error: `この予算項目には${activeExpenses.length}件の有効な支出伺いがあります。先に支出伺いを削除してください。`
-        }, 400);
-      }
-    }
 
     const userName = user.user_metadata?.name || 'ユーザー';
 
