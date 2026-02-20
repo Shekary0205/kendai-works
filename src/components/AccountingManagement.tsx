@@ -812,7 +812,7 @@ export function AccountingManagement({
                             {isAccountant && (item.status === 'approved' || item.status === 'rejected') && (
                               <button
                                 onClick={() => handleBudgetRequestDelete(item.id)}
-                                className="px-3 py-1 bg-orange-500 text-white rounded text-xs hover:bg-orange-600"
+                                className="px-2 py-0.5 text-red-500 text-xs hover:text-red-700 hover:underline"
                               >
                                 削除申請
                               </button>
@@ -889,10 +889,10 @@ export function AccountingManagement({
                       </div>
                     )}
                     {isAccountant && (item.status === 'approved' || item.status === 'rejected') && (
-                      <div className="mt-3" onClick={(e) => e.stopPropagation()}>
+                      <div className="flex justify-end mt-2" onClick={(e) => e.stopPropagation()}>
                         <button
                           onClick={() => handleBudgetRequestDelete(item.id)}
-                          className="w-full py-2 bg-orange-500 text-white rounded-lg text-sm hover:bg-orange-600"
+                          className="text-red-500 text-xs hover:text-red-700 hover:underline"
                         >
                           削除申請
                         </button>
@@ -1198,13 +1198,15 @@ export function AccountingManagement({
 
           {/* 会計担当の削除申請ボタン */}
           {isAccountant && (selectedBudget.status === 'approved' || selectedBudget.status === 'rejected') && (
-            <button
-              onClick={() => handleBudgetRequestDelete(selectedBudget.id)}
-              className="w-full py-3 bg-white border-2 border-red-300 text-red-600 rounded-lg hover:bg-red-50 transition-colors font-medium flex items-center justify-center gap-2 mt-4"
-            >
-              <Trash2 className="w-4 h-4" />
-              削除を申請する
-            </button>
+            <div className="flex justify-end mt-3">
+              <button
+                onClick={() => handleBudgetRequestDelete(selectedBudget.id)}
+                className="text-red-500 text-sm hover:text-red-700 hover:underline flex items-center gap-1"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                削除を申請
+              </button>
+            </div>
           )}
 
           {/* 削除申請中の表示（非管理者向け） */}
