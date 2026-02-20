@@ -641,6 +641,12 @@ export function AccountingManagement({
       await wb.xlsx.load(arrayBuffer);
       const ws = wb.worksheets[0];
 
+      // 団体名を入力 (A1: 団体名, A6: 団体名先頭3文字+支出伺票)
+      const cellA1 = ws.getCell('A1');
+      cellA1.value = organizationName;
+      const cellA6 = ws.getCell('A6');
+      cellA6.value = organizationName.slice(0, 3) + '支出伺票';
+
       // 日付を入力 (R7, A7:E7 merged)
       const expenseDate = new Date(expense.created_at);
       const year = expenseDate.getFullYear() - 2018; // 令和年
