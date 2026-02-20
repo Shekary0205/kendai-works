@@ -102,6 +102,12 @@ export function AccountingManagement({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
 
+  // 領収書追加（登録後）
+  const [addingReceipt, setAddingReceipt] = useState(false);
+  const [deletingReceiptId, setDeletingReceiptId] = useState<string | null>(null);
+  const addReceiptFileRef = useRef<HTMLInputElement>(null);
+  const addReceiptCameraRef = useRef<HTMLInputElement>(null);
+
   const supabase = createClient();
   const isAdmin = currentUserRole === 'admin';
   const isAccountant = currentUserRole === 'accountant';
@@ -507,6 +513,84 @@ export function AccountingManagement({
 
   const removeReceiptFile = (index: number) => {
     setReceiptFiles(prev => prev.filter((_, i) => i !== index));
+  };
+
+  // 領収書追加（登録後）
+  const handleAddReceipt = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!e.target.files || e.target.files.length === 0 || !selectedExpense) return;
+    setAddingReceipt(true);
+    try {
+      const session = await getSession();
+      if (!session) return;
+
+      const formData = new FormData();
+      for (const file of Array.from(e.target.files)) {
+        formData.append('receipts', file);
+      }
+
+      const response = await fetch(`${apiBase}/expenses/${selectedExpense.id}/receipts`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+        body: formData,
+      });
+
+      const result = await response.json();
+      if (!response.ok) {
+        alert(result.error || '領収書の追加に失敗しました');
+        return;
+      }
+
+      // 詳細を再取得
+      const detailResponse = await fetch(`${apiBase}/expenses/${selectedExpense.id}`, {
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+      if (detailResponse.ok) {
+        const detailResult = await detailResponse.json();
+        setSelectedExpense(detailResult.expense);
+      }
+    } catch (error) {
+      console.error('Add receipt error:', error);
+      alert('領収書の追加に失敗しました');
+    } finally {
+      setAddingReceipt(false);
+      e.target.value = '';
+    }
+  };
+
+  // 領収書削除
+  const handleDeleteReceipt = async (receiptId: string) => {
+    if (!selectedExpense) return;
+    if (!confirm('この領収書を削除しますか？')) return;
+    setDeletingReceiptId(receiptId);
+    try {
+      const session = await getSession();
+      if (!session) return;
+
+      const response = await fetch(`${apiBase}/expenses/${selectedExpense.id}/receipts/${receiptId}`, {
+        method: 'DELETE',
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+
+      const result = await response.json();
+      if (!response.ok) {
+        alert(result.error || '領収書の削除に失敗しました');
+        return;
+      }
+
+      // 詳細を再取得
+      const detailResponse = await fetch(`${apiBase}/expenses/${selectedExpense.id}`, {
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+      if (detailResponse.ok) {
+        const detailResult = await detailResponse.json();
+        setSelectedExpense(detailResult.expense);
+      }
+    } catch (error) {
+      console.error('Delete receipt error:', error);
+      alert('領収書の削除に失敗しました');
+    } finally {
+      setDeletingReceiptId(null);
+    }
   };
 
   // 予算項目詳細（支出一覧）
@@ -1397,43 +1481,104 @@ export function AccountingManagement({
 
             </div>
 
-            {/* 領収書を表示ボタン */}
-            {selectedExpense.receipts && selectedExpense.receipts.length > 0 && (
-              <button
-                onClick={() => setShowReceipts(!showReceipts)}
-                className="w-full py-3 bg-white border-2 border-gray-200 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors font-medium flex items-center justify-center gap-2"
-              >
-                <Receipt className="w-4 h-4" />
-                領収書を表示（{selectedExpense.receipts.length}件）
-                <ChevronRight className={`w-4 h-4 transition-transform ${showReceipts ? 'rotate-90' : ''}`} />
-              </button>
-            )}
+            {/* 領収書セクション */}
+            {(selectedExpense.receipts && selectedExpense.receipts.length > 0) || isAccountant ? (
+              <div className="space-y-2">
+                <button
+                  onClick={() => setShowReceipts(!showReceipts)}
+                  className="w-full py-3 bg-white border-2 border-gray-200 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors font-medium flex items-center justify-center gap-2"
+                >
+                  <Receipt className="w-4 h-4" />
+                  領収書{selectedExpense.receipts && selectedExpense.receipts.length > 0 ? `（${selectedExpense.receipts.length}件）` : ''}
+                  <ChevronRight className={`w-4 h-4 transition-transform ${showReceipts ? 'rotate-90' : ''}`} />
+                </button>
 
-            {/* 領収書一覧 */}
-            {showReceipts && selectedExpense.receipts && selectedExpense.receipts.length > 0 && (
-              <div className="grid grid-cols-2 gap-2">
-                {selectedExpense.receipts.map((receipt) => (
-                  <a
-                    key={receipt.id}
-                    href={receipt.url || '#'}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="block border border-gray-200 rounded-lg overflow-hidden hover:border-blue-300 transition-colors"
-                  >
-                    {receipt.url ? (
-                      <img src={receipt.url} alt={receipt.file_name} className="w-full h-32 object-cover" />
-                    ) : (
-                      <div className="w-full h-32 bg-gray-100 flex items-center justify-center">
-                        <Receipt className="w-8 h-8 text-gray-400" />
+                {showReceipts && (
+                  <div className="space-y-2">
+                    {/* 領収書一覧 */}
+                    {selectedExpense.receipts && selectedExpense.receipts.length > 0 && (
+                      <div className="grid grid-cols-2 gap-2">
+                        {selectedExpense.receipts.map((receipt) => (
+                          <div key={receipt.id} className="relative border border-gray-200 rounded-lg overflow-hidden">
+                            <a
+                              href={receipt.url || '#'}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="block hover:border-blue-300 transition-colors"
+                            >
+                              {receipt.url ? (
+                                <img src={receipt.url} alt={receipt.file_name} className="w-full h-32 object-cover" />
+                              ) : (
+                                <div className="w-full h-32 bg-gray-100 flex items-center justify-center">
+                                  <Receipt className="w-8 h-8 text-gray-400" />
+                                </div>
+                              )}
+                              <div className="p-1.5">
+                                <p className="text-xs text-gray-500 truncate">{receipt.file_name}</p>
+                              </div>
+                            </a>
+                            {isAccountant && (
+                              <button
+                                onClick={() => handleDeleteReceipt(receipt.id)}
+                                disabled={deletingReceiptId === receipt.id}
+                                className="absolute top-1 right-1 bg-red-500 text-white rounded-full p-1 hover:bg-red-600 transition-colors disabled:opacity-50"
+                                title="削除"
+                              >
+                                {deletingReceiptId === receipt.id ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <X className="w-3 h-3" />
+                                )}
+                              </button>
+                            )}
+                          </div>
+                        ))}
                       </div>
                     )}
-                    <div className="p-1.5">
-                      <p className="text-xs text-gray-500 truncate">{receipt.file_name}</p>
-                    </div>
-                  </a>
-                ))}
+
+                    {/* 領収書追加ボタン（会計のみ） */}
+                    {isAccountant && (
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => addReceiptFileRef.current?.click()}
+                          disabled={addingReceipt}
+                          className="flex-1 py-2 bg-white border border-blue-300 text-blue-700 rounded-lg hover:bg-blue-50 transition-colors text-sm flex items-center justify-center gap-1 disabled:opacity-50"
+                        >
+                          {addingReceipt ? <Loader2 className="w-4 h-4 animate-spin" /> : <ImagePlus className="w-4 h-4" />}
+                          ライブラリから追加
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => addReceiptCameraRef.current?.click()}
+                          disabled={addingReceipt}
+                          className="flex-1 py-2 bg-white border border-blue-300 text-blue-700 rounded-lg hover:bg-blue-50 transition-colors text-sm flex items-center justify-center gap-1 disabled:opacity-50"
+                        >
+                          {addingReceipt ? <Loader2 className="w-4 h-4 animate-spin" /> : <Camera className="w-4 h-4" />}
+                          カメラで撮影
+                        </button>
+                        <input
+                          ref={addReceiptFileRef}
+                          type="file"
+                          accept="image/*"
+                          multiple
+                          onChange={handleAddReceipt}
+                          className="hidden"
+                        />
+                        <input
+                          ref={addReceiptCameraRef}
+                          type="file"
+                          accept="image/*"
+                          capture="environment"
+                          onChange={handleAddReceipt}
+                          className="hidden"
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
-            )}
+            ) : null}
 
             {/* エクセル出力ボタン */}
             <button

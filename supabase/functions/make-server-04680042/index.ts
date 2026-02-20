@@ -13703,18 +13703,21 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/s
     const contentType = c.req.header('Content-Type') || '';
 
     let changeAmount = 0;
-    const receiptFiles: { file: File; name: string }[] = [];
+    const receiptFiles: { file: any; name: string; type: string }[] = [];
 
-    if (contentType.includes('multipart/form-data')) {
+    if (contentType.includes('multipart/form-data') || contentType.includes('multipart')) {
       const formData = await c.req.formData();
       changeAmount = Number(formData.get('changeAmount') || 0);
 
-      // 複数のレシート画像を取得
+      // 複数のレシート画像を取得（duck-typing for Deno compatibility）
       for (const [key, value] of formData.entries()) {
         if (key === 'receipts' && typeof value === 'object' && value !== null && 'arrayBuffer' in value) {
-          const file = value as File;
-          if (file.size > 0) {
-            receiptFiles.push({ file, name: file.name || `receipt_${Date.now()}.jpg` });
+          const file = value as any;
+          const fileSize = file.size || 0;
+          if (fileSize > 0) {
+            const fileName = file.name || `receipt_${Date.now()}.jpg`;
+            const fileType = file.type || 'image/jpeg';
+            receiptFiles.push({ file, name: fileName, type: fileType });
           }
         }
       }
@@ -13748,35 +13751,44 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/s
     const settlerName = user.user_metadata?.name || 'ユーザー';
 
     // レシート画像のアップロード
+    const uploadErrors: string[] = [];
     for (const receipt of receiptFiles) {
-      const ext = receipt.name.split('.').pop() || 'jpg';
-      const fileName = `${organizationId}/${expenseId}/${crypto.randomUUID()}.${ext}`;
-      const arrayBuffer = await receipt.file.arrayBuffer();
-      const fileBuffer = new Uint8Array(arrayBuffer);
+      try {
+        const ext = receipt.name.split('.').pop() || 'jpg';
+        const fileName = `${organizationId}/${expenseId}/${crypto.randomUUID()}.${ext}`;
+        const arrayBuffer = await receipt.file.arrayBuffer();
+        const fileBuffer = new Uint8Array(arrayBuffer);
 
-      const { error: uploadError } = await supabase.storage
-        .from('receipts')
-        .upload(fileName, fileBuffer, {
-          cacheControl: '3600',
-          upsert: false,
-          contentType: receipt.file.type,
+        const uploadContentType = receipt.type || 'image/jpeg';
+
+        const { error: uploadError } = await supabase.storage
+          .from('receipts')
+          .upload(fileName, fileBuffer, {
+            cacheControl: '3600',
+            upsert: false,
+            contentType: uploadContentType,
+          });
+
+        if (uploadError) {
+          console.error('Receipt upload error:', uploadError);
+          uploadErrors.push(`${receipt.name}: ${uploadError.message}`);
+          continue;
+        }
+
+        // expense_receipts テーブルに記録
+        await supabase.from('expense_receipts').insert({
+          expense_id: expenseId,
+          organization_id: organizationId,
+          file_name: receipt.name,
+          file_path: fileName,
+          file_size: receipt.file.size || 0,
+          uploaded_by: user.id,
+          uploaded_by_name: settlerName,
         });
-
-      if (uploadError) {
-        console.error('Receipt upload error:', uploadError);
-        continue;
+      } catch (fileError) {
+        console.error('Receipt file processing error:', fileError);
+        uploadErrors.push(`${receipt.name}: ファイル処理エラー`);
       }
-
-      // expense_receipts テーブルに記録
-      await supabase.from('expense_receipts').insert({
-        expense_id: expenseId,
-        organization_id: organizationId,
-        file_name: receipt.name,
-        file_path: fileName,
-        file_size: receipt.file.size,
-        uploaded_by: user.id,
-        uploaded_by_name: settlerName,
-      });
     }
 
     // 支出伺いを決算済みに更新
@@ -13867,6 +13879,208 @@ app.get('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/re
   } catch (error) {
     console.error('Receipts fetch error:', error);
     return c.json({ error: '領収書の取得に失敗しました' }, 500);
+  }
+});
+
+// 16. POST /accounting/:organizationId/expenses/:expenseId/receipts — 領収書追加（会計のみ）
+app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/receipts', async (c) => {
+  const organizationId = c.req.param('organizationId');
+  const expenseId = c.req.param('expenseId');
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+
+  if (!accessToken) {
+    return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+  }
+
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+
+  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  if (authError || !user) {
+    return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+  }
+
+  const { data: membership } = await supabase
+    .from('organization_members')
+    .select('role')
+    .eq('user_id', user.id)
+    .eq('organization_id', organizationId)
+    .single();
+
+  if (!membership || membership.role !== 'accountant') {
+    return c.json({ error: '領収書の追加は会計担当のみが行えます' }, 403);
+  }
+
+  try {
+    // 支出伺いの存在確認
+    const { data: expense } = await supabase
+      .from('expense_requests')
+      .select('id, title, status')
+      .eq('id', expenseId)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!expense) {
+      return c.json({ error: '支出伺いが見つかりません' }, 404);
+    }
+
+    const contentType = c.req.header('Content-Type') || '';
+    if (!contentType.includes('multipart/form-data') && !contentType.includes('multipart')) {
+      return c.json({ error: '領収書ファイルが必要です' }, 400);
+    }
+
+    const formData = await c.req.formData();
+    const receiptFiles: { file: any; name: string; type: string }[] = [];
+
+    for (const [key, value] of formData.entries()) {
+      if (key === 'receipts' && typeof value === 'object' && value !== null && 'arrayBuffer' in value) {
+        const file = value as any;
+        const fileSize = file.size || 0;
+        if (fileSize > 0) {
+          const fileName = file.name || `receipt_${Date.now()}.jpg`;
+          const fileType = file.type || 'image/jpeg';
+          receiptFiles.push({ file, name: fileName, type: fileType });
+        }
+      }
+    }
+
+    if (receiptFiles.length === 0) {
+      return c.json({ error: '領収書ファイルが選択されていません' }, 400);
+    }
+
+    const uploaderName = user.user_metadata?.name || 'ユーザー';
+    const uploadedReceipts: any[] = [];
+    const uploadErrors: string[] = [];
+
+    for (const receipt of receiptFiles) {
+      try {
+        const ext = receipt.name.split('.').pop() || 'jpg';
+        const fileName = `${organizationId}/${expenseId}/${crypto.randomUUID()}.${ext}`;
+        const arrayBuffer = await receipt.file.arrayBuffer();
+        const fileBuffer = new Uint8Array(arrayBuffer);
+
+        const uploadContentType = receipt.type || 'image/jpeg';
+
+        const { error: uploadError } = await supabase.storage
+          .from('receipts')
+          .upload(fileName, fileBuffer, {
+            cacheControl: '3600',
+            upsert: false,
+            contentType: uploadContentType,
+          });
+
+        if (uploadError) {
+          console.error('Receipt upload error:', uploadError);
+          uploadErrors.push(`${receipt.name}: ${uploadError.message}`);
+          continue;
+        }
+
+        const { data: insertedReceipt } = await supabase.from('expense_receipts').insert({
+          expense_id: expenseId,
+          organization_id: organizationId,
+          file_name: receipt.name,
+          file_path: fileName,
+          file_size: receipt.file.size || 0,
+          uploaded_by: user.id,
+          uploaded_by_name: uploaderName,
+        }).select().single();
+
+        if (insertedReceipt) {
+          const { data: signedUrlData } = await supabase.storage
+            .from('receipts')
+            .createSignedUrl(fileName, 3600);
+
+          uploadedReceipts.push({
+            ...insertedReceipt,
+            url: signedUrlData?.signedUrl || null,
+          });
+        }
+      } catch (fileError) {
+        console.error('Receipt file processing error:', fileError);
+        uploadErrors.push(`${receipt.name}: ファイル処理エラー`);
+      }
+    }
+
+    if (uploadedReceipts.length === 0) {
+      return c.json({ error: '領収書のアップロードに失敗しました', details: uploadErrors }, 500);
+    }
+
+    return c.json({ success: true, receipts: uploadedReceipts, errors: uploadErrors });
+  } catch (error) {
+    console.error('Receipt add error:', error);
+    return c.json({ error: '領収書の追加に失敗しました' }, 500);
+  }
+});
+
+// 17. DELETE /accounting/:organizationId/expenses/:expenseId/receipts/:receiptId — 領収書削除（会計のみ）
+app.delete('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/receipts/:receiptId', async (c) => {
+  const organizationId = c.req.param('organizationId');
+  const expenseId = c.req.param('expenseId');
+  const receiptId = c.req.param('receiptId');
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+
+  if (!accessToken) {
+    return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+  }
+
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+
+  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  if (authError || !user) {
+    return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+  }
+
+  const { data: membership } = await supabase
+    .from('organization_members')
+    .select('role')
+    .eq('user_id', user.id)
+    .eq('organization_id', organizationId)
+    .single();
+
+  if (!membership || membership.role !== 'accountant') {
+    return c.json({ error: '領収書の削除は会計担当のみが行えます' }, 403);
+  }
+
+  try {
+    // 領収書レコード取得
+    const { data: receipt } = await supabase
+      .from('expense_receipts')
+      .select('*')
+      .eq('id', receiptId)
+      .eq('expense_id', expenseId)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!receipt) {
+      return c.json({ error: '領収書が見つかりません' }, 404);
+    }
+
+    // Storageからファイルを削除
+    const { error: storageError } = await supabase.storage
+      .from('receipts')
+      .remove([receipt.file_path]);
+
+    if (storageError) {
+      console.error('Receipt storage delete error:', storageError);
+    }
+
+    // DBレコードを削除
+    const { error: deleteError } = await supabase
+      .from('expense_receipts')
+      .delete()
+      .eq('id', receiptId);
+
+    if (deleteError) throw deleteError;
+
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('Receipt delete error:', error);
+    return c.json({ error: '領収書の削除に失敗しました' }, 500);
   }
 });
 
