@@ -1611,15 +1611,17 @@ export function AccountingManagement({
               </div>
             )}
 
-            {/* 決算待ち → 削除申請ボタン（会計のみ） */}
-            {isAccountant && selectedExpense.status === 'settlement_pending' && (
-              <button
-                onClick={() => handleRequestDelete(selectedExpense.id)}
-                className="w-full py-3 bg-white border-2 border-red-300 text-red-600 rounded-lg hover:bg-red-50 transition-colors font-medium flex items-center justify-center gap-2"
-              >
-                <Trash2 className="w-4 h-4" />
-                削除を申請する
-              </button>
+            {/* 削除申請ボタン（会計のみ） */}
+            {isAccountant && ['pending', 'settlement_pending', 'settled'].includes(selectedExpense.status) && (
+              <div className="flex justify-end mt-2">
+                <button
+                  onClick={() => handleRequestDelete(selectedExpense.id)}
+                  className="text-red-500 text-sm hover:text-red-700 hover:underline flex items-center gap-1"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  削除を申請
+                </button>
+              </div>
             )}
 
             {/* 削除待ち表示（非管理者向け） */}

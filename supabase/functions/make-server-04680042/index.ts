@@ -13430,11 +13430,11 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/r
       .select('*')
       .eq('id', expenseId)
       .eq('organization_id', organizationId)
-      .in('status', ['settlement_pending'])
+      .in('status', ['pending', 'settlement_pending', 'settled'])
       .single();
 
     if (!expense) {
-      return c.json({ error: '決算待ちの支出伺いが見つかりません' }, 400);
+      return c.json({ error: '削除可能な支出伺いが見つかりません' }, 400);
     }
 
     const userName = user.user_metadata?.name || 'ユーザー';
