@@ -13917,21 +13917,26 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/r
     .eq('organization_id', organizationId)
     .single();
 
-  if (!membership || (membership.role !== 'accountant' && membership.role !== 'admin')) {
-    return c.json({ error: '領収書の追加は会計担当または管理者のみが行えます' }, 403);
+  if (!membership) {
+    return c.json({ error: '権限がありません' }, 403);
   }
 
   try {
     // 支出伺いの存在確認
     const { data: expense } = await supabase
       .from('expense_requests')
-      .select('id, title, status')
+      .select('id, title, status, created_by')
       .eq('id', expenseId)
       .eq('organization_id', organizationId)
       .single();
 
     if (!expense) {
       return c.json({ error: '支出伺いが見つかりません' }, 404);
+    }
+
+    // 権限チェック: 管理者、会計担当、または作成者
+    if (membership.role !== 'accountant' && membership.role !== 'admin' && expense.created_by !== user.id) {
+      return c.json({ error: '領収書の追加は会計担当、管理者、または作成者のみが行えます' }, 403);
     }
 
     const contentType = c.req.header('Content-Type') || '';
@@ -14050,11 +14055,28 @@ app.delete('/make-server-04680042/accounting/:organizationId/expenses/:expenseId
     .eq('organization_id', organizationId)
     .single();
 
-  if (!membership || (membership.role !== 'accountant' && membership.role !== 'admin')) {
-    return c.json({ error: '領収書の削除は会計担当または管理者のみが行えます' }, 403);
+  if (!membership) {
+    return c.json({ error: '権限がありません' }, 403);
   }
 
   try {
+    // 支出伺い取得（作成者チェック用）
+    const { data: expense } = await supabase
+      .from('expense_requests')
+      .select('created_by')
+      .eq('id', expenseId)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!expense) {
+      return c.json({ error: '支出伺いが見つかりません' }, 404);
+    }
+
+    // 権限チェック: 管理者、会計担当、または作成者
+    if (membership.role !== 'accountant' && membership.role !== 'admin' && expense.created_by !== user.id) {
+      return c.json({ error: '領収書の削除は会計担当、管理者、または作成者のみが行えます' }, 403);
+    }
+
     // 領収書レコード取得
     const { data: receipt } = await supabase
       .from('expense_receipts')
@@ -14089,6 +14111,87 @@ app.delete('/make-server-04680042/accounting/:organizationId/expenses/:expenseId
   } catch (error) {
     console.error('Receipt delete error:', error);
     return c.json({ error: '領収書の削除に失敗しました' }, 500);
+  }
+});
+
+// 18. PATCH /accounting/:organizationId/expenses/:expenseId/settle — 決算内容修正（お釣り変更）
+app.patch('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/settle', async (c) => {
+  const organizationId = c.req.param('organizationId');
+  const expenseId = c.req.param('expenseId');
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+
+  if (!accessToken) {
+    return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+  }
+
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+
+  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  if (authError || !user) {
+    return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+  }
+
+  const { data: membership } = await supabase
+    .from('organization_members')
+    .select('role')
+    .eq('user_id', user.id)
+    .eq('organization_id', organizationId)
+    .single();
+
+  if (!membership) {
+    return c.json({ error: '権限がありません' }, 403);
+  }
+
+  try {
+    const body = await c.req.json();
+    const changeAmount = Number(body.changeAmount ?? 0);
+
+    // 支出伺い取得
+    const { data: expense } = await supabase
+      .from('expense_requests')
+      .select('*')
+      .eq('id', expenseId)
+      .eq('organization_id', organizationId)
+      .eq('status', 'settled')
+      .single();
+
+    if (!expense) {
+      return c.json({ error: '決算済みの支出伺いが見つかりません' }, 400);
+    }
+
+    // 権限チェック: 管理者、会計担当、または作成者
+    if (membership.role !== 'accountant' && membership.role !== 'admin' && expense.created_by !== user.id) {
+      return c.json({ error: '決算内容の修正は会計担当、管理者、または作成者のみが行えます' }, 403);
+    }
+
+    if (changeAmount < 0) {
+      return c.json({ error: 'お釣りは0以上で入力してください' }, 400);
+    }
+
+    if (changeAmount > Number(expense.amount)) {
+      return c.json({ error: 'お釣りが支出金額を超えています' }, 400);
+    }
+
+    const settledAmount = Number(expense.amount) - changeAmount;
+
+    const { error: updateError } = await supabase
+      .from('expense_requests')
+      .update({
+        change_amount: changeAmount,
+        settled_amount: settledAmount,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', expenseId);
+
+    if (updateError) throw updateError;
+
+    return c.json({ success: true, settledAmount });
+  } catch (error) {
+    console.error('Settle update error:', error);
+    return c.json({ error: '決算内容の修正に失敗しました' }, 500);
   }
 });
 

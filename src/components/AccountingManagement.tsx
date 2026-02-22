@@ -108,6 +108,11 @@ export function AccountingManagement({
   const addReceiptFileRef = useRef<HTMLInputElement>(null);
   const addReceiptCameraRef = useRef<HTMLInputElement>(null);
 
+  // お釣り修正
+  const [showChangeAmountEdit, setShowChangeAmountEdit] = useState(false);
+  const [editChangeAmount, setEditChangeAmount] = useState('');
+  const [updatingChangeAmount, setUpdatingChangeAmount] = useState(false);
+
   const supabase = createClient();
   const isAdmin = currentUserRole === 'admin';
   const isAccountant = currentUserRole === 'accountant';
@@ -590,6 +595,47 @@ export function AccountingManagement({
       alert('領収書の削除に失敗しました');
     } finally {
       setDeletingReceiptId(null);
+    }
+  };
+
+  // お釣り修正
+  const handleUpdateChangeAmount = async () => {
+    if (!selectedExpense) return;
+    setUpdatingChangeAmount(true);
+    try {
+      const session = await getSession();
+      if (!session) return;
+
+      const response = await fetch(`${apiBase}/expenses/${selectedExpense.id}/settle`, {
+        method: 'PATCH',
+        headers: {
+          'Authorization': `Bearer ${session.access_token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ changeAmount: Number(editChangeAmount || 0) }),
+      });
+
+      const result = await response.json();
+      if (!response.ok) {
+        alert(result.error || 'お釣りの修正に失敗しました');
+        return;
+      }
+
+      // 詳細を再取得
+      const detailResponse = await fetch(`${apiBase}/expenses/${selectedExpense.id}`, {
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+      if (detailResponse.ok) {
+        const detailResult = await detailResponse.json();
+        setSelectedExpense(detailResult.expense);
+      }
+      setShowChangeAmountEdit(false);
+      fetchBudgetItems();
+    } catch (error) {
+      console.error('Update change amount error:', error);
+      alert('お釣りの修正に失敗しました');
+    } finally {
+      setUpdatingChangeAmount(false);
     }
   };
 
@@ -1447,42 +1493,91 @@ export function AccountingManagement({
               {/* 決算情報表示（決算済みの場合） */}
               {selectedExpense.status === 'settled' && (
                 <div className="border-t border-gray-200 pt-3 mt-1">
-                  <p className="text-gray-500 text-sm font-medium mb-2">決算情報</p>
-                  <div className="grid grid-cols-2 gap-3">
-                    {selectedExpense.change_amount != null && selectedExpense.change_amount > 0 && (
-                      <div>
-                        <p className="text-gray-500 text-sm">お釣り</p>
-                        <p className="text-gray-900">{formatCurrency(selectedExpense.change_amount)}</p>
-                      </div>
-                    )}
-                    {selectedExpense.settled_amount != null && (
-                      <div>
-                        <p className="text-gray-500 text-sm">決算額</p>
-                        <p className="text-gray-900 font-bold">{formatCurrency(selectedExpense.settled_amount)}</p>
-                      </div>
-                    )}
-                  </div>
-                  <div className="grid grid-cols-2 gap-3 mt-2">
-                    {selectedExpense.settled_by_name && (
-                      <div>
-                        <p className="text-gray-500 text-sm">決算者</p>
-                        <p className="text-gray-900">{selectedExpense.settled_by_name}</p>
-                      </div>
-                    )}
-                    {selectedExpense.settled_at && (
-                      <div>
-                        <p className="text-gray-500 text-sm">決算日</p>
-                        <p className="text-gray-900">{formatDate(selectedExpense.settled_at)}</p>
-                      </div>
+                  <div className="flex items-center justify-between mb-2">
+                    <p className="text-gray-500 text-sm font-medium">決算情報</p>
+                    {(isAccountant || isAdmin || selectedExpense.created_by === currentUserId) && !showChangeAmountEdit && (
+                      <button
+                        onClick={() => {
+                          setEditChangeAmount(String(selectedExpense.change_amount || 0));
+                          setShowChangeAmountEdit(true);
+                        }}
+                        className="text-blue-600 text-xs hover:text-blue-700"
+                      >
+                        お釣りを修正
+                      </button>
                     )}
                   </div>
+                  {showChangeAmountEdit ? (
+                    <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 space-y-3">
+                      <div>
+                        <p className="text-gray-700 text-sm font-medium mb-1">お釣り</p>
+                        <div className="flex items-center gap-2">
+                          <span className="text-gray-500">¥</span>
+                          <input
+                            type="number"
+                            value={editChangeAmount}
+                            onChange={(e) => setEditChangeAmount(e.target.value)}
+                            className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none text-sm"
+                            placeholder="0"
+                            min="0"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex gap-2">
+                        <button
+                          onClick={handleUpdateChangeAmount}
+                          disabled={updatingChangeAmount}
+                          className="flex-1 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors text-sm font-medium disabled:opacity-50"
+                        >
+                          {updatingChangeAmount ? '更新中...' : '更新'}
+                        </button>
+                        <button
+                          onClick={() => setShowChangeAmountEdit(false)}
+                          className="flex-1 py-2 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300 transition-colors text-sm"
+                        >
+                          キャンセル
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-2 gap-3">
+                        {selectedExpense.change_amount != null && selectedExpense.change_amount > 0 && (
+                          <div>
+                            <p className="text-gray-500 text-sm">お釣り</p>
+                            <p className="text-gray-900">{formatCurrency(selectedExpense.change_amount)}</p>
+                          </div>
+                        )}
+                        {selectedExpense.settled_amount != null && (
+                          <div>
+                            <p className="text-gray-500 text-sm">決算額</p>
+                            <p className="text-gray-900 font-bold">{formatCurrency(selectedExpense.settled_amount)}</p>
+                          </div>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-2 gap-3 mt-2">
+                        {selectedExpense.settled_by_name && (
+                          <div>
+                            <p className="text-gray-500 text-sm">決算者</p>
+                            <p className="text-gray-900">{selectedExpense.settled_by_name}</p>
+                          </div>
+                        )}
+                        {selectedExpense.settled_at && (
+                          <div>
+                            <p className="text-gray-500 text-sm">決算日</p>
+                            <p className="text-gray-900">{formatDate(selectedExpense.settled_at)}</p>
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
 
             </div>
 
             {/* 領収書セクション */}
-            {(selectedExpense.receipts && selectedExpense.receipts.length > 0) || isAccountant || isAdmin ? (
+            {(selectedExpense.receipts && selectedExpense.receipts.length > 0) || isAccountant || isAdmin || selectedExpense.created_by === currentUserId ? (
               <div className="space-y-2">
                 <button
                   onClick={() => setShowReceipts(!showReceipts)}
@@ -1517,7 +1612,7 @@ export function AccountingManagement({
                                 <p className="text-xs text-gray-500 truncate">{receipt.file_name}</p>
                               </div>
                             </a>
-                            {(isAccountant || isAdmin) && (
+                            {(isAccountant || isAdmin || (selectedExpense && selectedExpense.created_by === currentUserId)) && (
                               <button
                                 onClick={() => handleDeleteReceipt(receipt.id)}
                                 disabled={deletingReceiptId === receipt.id}
@@ -1536,8 +1631,8 @@ export function AccountingManagement({
                       </div>
                     )}
 
-                    {/* 領収書追加ボタン（会計・管理者） */}
-                    {(isAccountant || isAdmin) && (
+                    {/* 領収書追加ボタン（会計・管理者・作成者） */}
+                    {(isAccountant || isAdmin || (selectedExpense && selectedExpense.created_by === currentUserId)) && (
                       <div className="flex gap-2">
                         <button
                           type="button"
