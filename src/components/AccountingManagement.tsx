@@ -883,7 +883,7 @@ export function AccountingManagement({
                         <td className="px-4 py-3 text-center">{statusBadge(item.status)}</td>
                         {(isAccountant || isAdmin) && (
                           <td className="px-4 py-3 text-center" onClick={(e) => e.stopPropagation()}>
-                            {isAccountant && item.status === 'pending' && (
+                            {(isAccountant || isAdmin) && item.status === 'pending' && (
                               <div className="flex items-center justify-center gap-2">
                                 <button
                                   onClick={() => handleBudgetAction(item.id, 'approve')}
@@ -899,7 +899,7 @@ export function AccountingManagement({
                                 </button>
                               </div>
                             )}
-                            {isAccountant && (item.status === 'approved' || item.status === 'rejected') && (
+                            {(isAccountant || isAdmin) && (item.status === 'approved' || item.status === 'rejected') && (
                               <button
                                 onClick={() => handleBudgetRequestDelete(item.id)}
                                 className="p-1 text-red-400 hover:text-red-600 transition-colors"
@@ -963,7 +963,7 @@ export function AccountingManagement({
                         </p>
                       </div>
                     </div>
-                    {isAccountant && item.status === 'pending' && (
+                    {(isAccountant || isAdmin) && item.status === 'pending' && (
                       <div className="flex gap-2 mt-3" onClick={(e) => e.stopPropagation()}>
                         <button
                           onClick={() => handleBudgetAction(item.id, 'approve')}
@@ -979,7 +979,7 @@ export function AccountingManagement({
                         </button>
                       </div>
                     )}
-                    {isAccountant && (item.status === 'approved' || item.status === 'rejected') && (
+                    {(isAccountant || isAdmin) && (item.status === 'approved' || item.status === 'rejected') && (
                       <div className="flex justify-end mt-2" onClick={(e) => e.stopPropagation()}>
                         <button
                           onClick={() => handleBudgetRequestDelete(item.id)}
@@ -1482,7 +1482,7 @@ export function AccountingManagement({
             </div>
 
             {/* 領収書セクション */}
-            {(selectedExpense.receipts && selectedExpense.receipts.length > 0) || isAccountant ? (
+            {(selectedExpense.receipts && selectedExpense.receipts.length > 0) || isAccountant || isAdmin ? (
               <div className="space-y-2">
                 <button
                   onClick={() => setShowReceipts(!showReceipts)}
@@ -1517,7 +1517,7 @@ export function AccountingManagement({
                                 <p className="text-xs text-gray-500 truncate">{receipt.file_name}</p>
                               </div>
                             </a>
-                            {isAccountant && (
+                            {(isAccountant || isAdmin) && (
                               <button
                                 onClick={() => handleDeleteReceipt(receipt.id)}
                                 disabled={deletingReceiptId === receipt.id}
@@ -1536,8 +1536,8 @@ export function AccountingManagement({
                       </div>
                     )}
 
-                    {/* 領収書追加ボタン（会計のみ） */}
-                    {isAccountant && (
+                    {/* 領収書追加ボタン（会計・管理者） */}
+                    {(isAccountant || isAdmin) && (
                       <div className="flex gap-2">
                         <button
                           type="button"
@@ -1589,8 +1589,8 @@ export function AccountingManagement({
               エクセルで出力
             </button>
 
-            {/* 会計担当の承認/却下ボタン */}
-            {isAccountant && selectedExpense.status === 'pending' && (
+            {/* 会計担当・管理者の承認/却下ボタン */}
+            {(isAccountant || isAdmin) && selectedExpense.status === 'pending' && (
               <div className="flex gap-3">
                 <button
                   onClick={() => handleExpenseAction(selectedExpense.id, 'approve')}
@@ -1712,8 +1712,8 @@ export function AccountingManagement({
               </div>
             )}
 
-            {/* 削除申請ボタン（会計のみ） */}
-            {isAccountant && ['pending', 'settlement_pending', 'settled'].includes(selectedExpense.status) && (
+            {/* 削除申請ボタン（会計・管理者） */}
+            {(isAccountant || isAdmin) && ['pending', 'settlement_pending', 'settled'].includes(selectedExpense.status) && (
               <div className="flex justify-end mt-2">
                 <button
                   onClick={() => handleRequestDelete(selectedExpense.id)}

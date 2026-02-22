@@ -12671,8 +12671,8 @@ app.post('/make-server-04680042/accounting/:organizationId/budget-items/:itemId/
     .eq('organization_id', organizationId)
     .single();
 
-  if (!membership || membership.role !== 'accountant') {
-    return c.json({ error: '予算項目の承認は会計担当のみが行えます' }, 403);
+  if (!membership || (membership.role !== 'accountant' && membership.role !== 'admin')) {
+    return c.json({ error: '予算項目の承認は会計担当または管理者のみが行えます' }, 403);
   }
 
   try {
@@ -12739,7 +12739,7 @@ app.post('/make-server-04680042/accounting/:organizationId/budget-items/:itemId/
     .eq('organization_id', organizationId)
     .single();
 
-  if (!membership || membership.role !== 'accountant') {
+  if (!membership || (membership.role !== 'accountant' && membership.role !== 'admin')) {
     return c.json({ error: '権限がありません' }, 403);
   }
 
@@ -12806,8 +12806,8 @@ app.post('/make-server-04680042/accounting/:organizationId/budget-items/:itemId/
     .eq('organization_id', organizationId)
     .single();
 
-  if (!membership || membership.role !== 'accountant') {
-    return c.json({ error: '予算項目の削除申請は会計担当のみが行えます' }, 403);
+  if (!membership || (membership.role !== 'accountant' && membership.role !== 'admin')) {
+    return c.json({ error: '予算項目の削除申請は会計担当または管理者のみが行えます' }, 403);
   }
 
   try {
@@ -13277,8 +13277,8 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/a
     .eq('organization_id', organizationId)
     .single();
 
-  if (!membership || membership.role !== 'accountant') {
-    return c.json({ error: '支出の承認は会計担当のみが行えます' }, 403);
+  if (!membership || (membership.role !== 'accountant' && membership.role !== 'admin')) {
+    return c.json({ error: '支出の承認は会計担当または管理者のみが行えます' }, 403);
   }
 
   try {
@@ -13382,7 +13382,7 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/r
     .eq('organization_id', organizationId)
     .single();
 
-  if (!membership || membership.role !== 'accountant') {
+  if (!membership || (membership.role !== 'accountant' && membership.role !== 'admin')) {
     return c.json({ error: '権限がありません' }, 403);
   }
 
@@ -13455,8 +13455,8 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/r
     .eq('organization_id', organizationId)
     .single();
 
-  if (!membership || membership.role !== 'accountant') {
-    return c.json({ error: '支出伺いの削除申請は会計担当のみが行えます' }, 403);
+  if (!membership || (membership.role !== 'accountant' && membership.role !== 'admin')) {
+    return c.json({ error: '支出伺いの削除申請は会計担当または管理者のみが行えます' }, 403);
   }
 
   try {
@@ -13917,8 +13917,8 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/r
     .eq('organization_id', organizationId)
     .single();
 
-  if (!membership || membership.role !== 'accountant') {
-    return c.json({ error: '領収書の追加は会計担当のみが行えます' }, 403);
+  if (!membership || (membership.role !== 'accountant' && membership.role !== 'admin')) {
+    return c.json({ error: '領収書の追加は会計担当または管理者のみが行えます' }, 403);
   }
 
   try {
@@ -14050,8 +14050,8 @@ app.delete('/make-server-04680042/accounting/:organizationId/expenses/:expenseId
     .eq('organization_id', organizationId)
     .single();
 
-  if (!membership || membership.role !== 'accountant') {
-    return c.json({ error: '領収書の削除は会計担当のみが行えます' }, 403);
+  if (!membership || (membership.role !== 'accountant' && membership.role !== 'admin')) {
+    return c.json({ error: '領収書の削除は会計担当または管理者のみが行えます' }, 403);
   }
 
   try {
