@@ -12478,25 +12478,32 @@ app.get('/make-server-04680042/accounting/:organizationId/budget-items', async (
 
     if (error) throw error;
 
-    // 各項目の支出合計を算出（settlement_pending, settled, delete_requested を対象）
+    // 各項目の支出合計・件数を算出
     const itemsWithSpent = await Promise.all((items || []).map(async (item: any) => {
       const { data: expenses } = await supabase
         .from('expense_requests')
         .select('amount, status, settled_amount, change_amount')
         .eq('budget_item_id', item.id)
-        .in('status', ['settlement_pending', 'settled', 'delete_requested']);
+        .in('status', ['pending', 'settlement_pending', 'settled', 'delete_requested']);
 
-      const spentAmount = (expenses || []).reduce((sum: number, e: any) => {
-        if (e.status === 'settled') {
-          return sum + Number(e.settled_amount || e.amount);
-        }
-        return sum + Number(e.amount);
-      }, 0);
+      const allExpenses = expenses || [];
+      const spentAmount = allExpenses
+        .filter((e: any) => ['settlement_pending', 'settled', 'delete_requested'].includes(e.status))
+        .reduce((sum: number, e: any) => {
+          if (e.status === 'settled') {
+            return sum + Number(e.settled_amount || e.amount);
+          }
+          return sum + Number(e.amount);
+        }, 0);
+      const pendingCount = allExpenses.filter((e: any) => e.status === 'pending').length;
+      const settlementPendingCount = allExpenses.filter((e: any) => e.status === 'settlement_pending').length;
       return {
         ...item,
         budget_amount: Number(item.budget_amount),
         spent_amount: spentAmount,
         remaining: Number(item.budget_amount) - spentAmount,
+        pending_count: pendingCount,
+        settlement_pending_count: settlementPendingCount,
       };
     }));
 

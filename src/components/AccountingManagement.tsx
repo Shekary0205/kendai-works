@@ -19,6 +19,8 @@ interface BudgetItem {
   delete_requested_by_name: string | null;
   delete_requested_at: string | null;
   created_at: string;
+  pending_count?: number;
+  settlement_pending_count?: number;
 }
 
 interface ReceiptFile {
@@ -751,6 +753,28 @@ export function AccountingManagement({
     }
   };
 
+  // 予算項目の支出伺い件数バッジ
+  const budgetItemBadges = (item: BudgetItem) => {
+    if (item.status !== 'approved') return statusBadge(item.status);
+    const pending = item.pending_count || 0;
+    const settlementPending = item.settlement_pending_count || 0;
+    if (pending === 0 && settlementPending === 0) return null;
+    return (
+      <div className="flex items-center gap-1">
+        {pending > 0 && (
+          <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-yellow-100 text-yellow-700">
+            <Clock className="w-3 h-3" />承認待ち {pending}
+          </span>
+        )}
+        {settlementPending > 0 && (
+          <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-blue-100 text-blue-700">
+            <Clock className="w-3 h-3" />決算待ち {settlementPending}
+          </span>
+        )}
+      </div>
+    );
+  };
+
   // 内訳データを解析
   const parseExpenseItems = (items: string): { name: string; unitPrice: number; quantity: number; amount: number }[] => {
     try {
@@ -933,7 +957,7 @@ export function AccountingManagement({
                       <th className="text-right px-4 py-3 text-gray-600 text-sm font-medium">予算額</th>
                       <th className="text-right px-4 py-3 text-gray-600 text-sm font-medium">支出済</th>
                       <th className="text-right px-4 py-3 text-gray-600 text-sm font-medium">残高</th>
-                      <th className="text-center px-4 py-3 text-gray-600 text-sm font-medium">ステータス</th>
+                      <th className="text-center px-4 py-3 text-gray-600 text-sm font-medium">支出伺い</th>
                       {(isAccountant || isAdmin) && <th className="text-center px-4 py-3 text-gray-600 text-sm font-medium">操作</th>}
                     </tr>
                   </thead>
@@ -957,7 +981,7 @@ export function AccountingManagement({
                         <td className={`px-4 py-3 text-right font-medium ${item.status === 'approved' ? (item.remaining < 0 ? 'text-red-600' : 'text-blue-600') : 'text-gray-400'}`}>
                           {item.status === 'approved' ? formatCurrency(item.remaining) : '-'}
                         </td>
-                        <td className="px-4 py-3 text-center">{statusBadge(item.status)}</td>
+                        <td className="px-4 py-3 text-center">{budgetItemBadges(item)}</td>
                         {(isAccountant || isAdmin) && (
                           <td className="px-4 py-3 text-center" onClick={(e) => e.stopPropagation()}>
                             {(isAccountant || isAdmin) && item.status === 'pending' && (
@@ -1022,7 +1046,7 @@ export function AccountingManagement({
                   >
                     <div className="flex items-center justify-between mb-2">
                       <span className="text-gray-900 font-medium">{item.name}</span>
-                      {statusBadge(item.status)}
+                      {budgetItemBadges(item)}
                     </div>
                     <div className="grid grid-cols-3 gap-2 text-sm">
                       <div>
