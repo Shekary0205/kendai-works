@@ -51,6 +51,8 @@ export function Dashboard({
   const [showTasksOnCalendar, setShowTasksOnCalendar] = useState(false);
   // プッシュ通知からのチャットナビゲーション用
   const [chatTargetId, setChatTargetId] = useState<string | null>(null);
+  // プッシュ通知からの支出伺い詳細ナビゲーション用
+  const [initialExpenseId, setInitialExpenseId] = useState<string | null>(null);
   const [currentView, setCurrentViewState] = useState<'dashboard' | 'calendar' | 'todo' | 'settings' | 'members' | 'chat' | 'projects' | 'manual' | 'equipment' | 'survey' | 'accounting'>(() => {
     // URLから初期ビューを取得
     const params = new URLSearchParams(window.location.search);
@@ -155,6 +157,12 @@ export function Dashboard({
       setCurrentView('calendar');
     } else if (link === 'members') {
       setCurrentView('members');
+    } else if (link === 'accounting') {
+      setCurrentView('accounting');
+    } else if (link.startsWith('accounting:')) {
+      const expenseId = link.replace('accounting:', '');
+      setInitialExpenseId(expenseId);
+      setCurrentView('accounting');
     }
   }, [setCurrentView]);
 
@@ -266,6 +274,30 @@ export function Dashboard({
   const unreadSurveyCount = notifications.filter(
     n => !n.read && n.type === 'survey'
   ).length;
+
+  // 会計管理バッジ用カウント
+  const [accountingBadgeCount, setAccountingBadgeCount] = useState(0);
+
+  useEffect(() => {
+    const fetchAccountingCounts = async () => {
+      try {
+        const supabase = createClient();
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session) return;
+        const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/accounting/${organizationId}`;
+        const response = await fetch(`${apiBase}/expense-counts`, {
+          headers: { 'Authorization': `Bearer ${session.access_token}` },
+        });
+        if (response.ok) {
+          const data = await response.json();
+          setAccountingBadgeCount((data.mySettlementPendingCount || 0) + (data.pendingApprovalCount || 0));
+        }
+      } catch (error) {
+        console.error('Fetch accounting counts error:', error);
+      }
+    };
+    fetchAccountingCounts();
+  }, [organizationId, currentView]);
 
   // 特定タイプの通知を一括既読にする関数
   const markNotificationsByTypeAsRead = async (types: string[]) => {
@@ -872,8 +904,13 @@ export function Dashboard({
               {/* 会計管理 */}
               <div
                 onClick={() => setCurrentView('accounting')}
-                className="bg-white rounded-2xl shadow-lg p-6 hover:shadow-xl transition-shadow cursor-pointer"
+                className="bg-white rounded-2xl shadow-lg p-6 hover:shadow-xl transition-shadow cursor-pointer relative"
               >
+                {accountingBadgeCount > 0 && (
+                  <span className="absolute top-3 right-3 bg-emerald-500 text-white text-xs font-bold rounded-full min-w-[20px] h-5 flex items-center justify-center px-1.5">
+                    {accountingBadgeCount > 99 ? '99+' : accountingBadgeCount}
+                  </span>
+                )}
                 <div className="w-12 h-12 bg-emerald-100 rounded-xl flex items-center justify-center mb-4">
                   <Wallet className="w-6 h-6 text-emerald-600" />
                 </div>
@@ -1168,6 +1205,8 @@ export function Dashboard({
             currentUserName={userName}
             currentUserRole={currentUserRole}
             onBack={goBackWithScroll}
+            initialExpenseId={initialExpenseId}
+            onInitialExpenseHandled={() => setInitialExpenseId(null)}
           />
         )}
       </main>

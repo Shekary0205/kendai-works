@@ -9288,7 +9288,10 @@ async function createNotification(
       'role_changed',
       'new_member',
       'manual_added',
-      'survey'
+      'survey',
+      'expense_submitted',
+      'expense_approved',
+      'expense_settled',
     ];
     if (pushNotificationTypes.includes(type)) {
       sendPushNotification(supabase, userId, organizationId, {
@@ -12342,6 +12345,7 @@ async function notifyAccountants(
   senderId: string,
   senderName: string,
   relatedId?: string,
+  link?: string,
 ) {
   const { data: accountants } = await supabase
     .from('organization_members')
@@ -12352,7 +12356,7 @@ async function notifyAccountants(
   if (accountants && accountants.length > 0) {
     for (const acc of accountants) {
       if (acc.user_id !== senderId) {
-        await createNotification(supabase, acc.user_id, organizationId, type, title, message, senderId, senderName, relatedId, 'accounting');
+        await createNotification(supabase, acc.user_id, organizationId, type, title, message, senderId, senderName, relatedId, link || 'accounting');
       }
     }
   }
@@ -12367,6 +12371,7 @@ async function notifyAdmins(
   senderId: string,
   senderName: string,
   relatedId?: string,
+  link?: string,
 ) {
   const { data: admins } = await supabase
     .from('organization_members')
@@ -12377,7 +12382,7 @@ async function notifyAdmins(
   if (admins && admins.length > 0) {
     for (const admin of admins) {
       if (admin.user_id !== senderId) {
-        await createNotification(supabase, admin.user_id, organizationId, type, title, message, senderId, senderName, relatedId, 'accounting');
+        await createNotification(supabase, admin.user_id, organizationId, type, title, message, senderId, senderName, relatedId, link || 'accounting');
       }
     }
   }
@@ -13011,6 +13016,61 @@ app.post('/make-server-04680042/accounting/:organizationId/budget-items/:itemId/
   }
 });
 
+// 5.5. GET /accounting/:organizationId/expense-counts — 支出伺いバッジ用カウント
+app.get('/make-server-04680042/accounting/:organizationId/expense-counts', async (c) => {
+  const organizationId = c.req.param('organizationId');
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+
+  if (!accessToken) {
+    return c.json({ error: 'Unauthorized' }, 401);
+  }
+
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+
+  try {
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { data: member } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('organization_id', organizationId)
+      .eq('user_id', user.id)
+      .single();
+
+    if (!member) return c.json({ error: 'Not a member' }, 403);
+
+    // 自分が作成した決算待ちの件数
+    const { count: mySettlementPendingCount } = await supabase
+      .from('expense_requests')
+      .select('id', { count: 'exact', head: true })
+      .eq('organization_id', organizationId)
+      .eq('created_by', user.id)
+      .eq('status', 'settlement_pending');
+
+    let pendingApprovalCount = 0;
+    if (member.role === 'admin' || member.role === 'accountant') {
+      const { count } = await supabase
+        .from('expense_requests')
+        .select('id', { count: 'exact', head: true })
+        .eq('organization_id', organizationId)
+        .eq('status', 'pending');
+      pendingApprovalCount = count || 0;
+    }
+
+    return c.json({
+      mySettlementPendingCount: mySettlementPendingCount || 0,
+      pendingApprovalCount,
+    });
+  } catch (error) {
+    console.error('Expense counts error:', error);
+    return c.json({ error: 'カウント取得に失敗しました' }, 500);
+  }
+});
+
 // 6. GET /accounting/:organizationId/expenses — 支出伺い一覧
 app.get('/make-server-04680042/accounting/:organizationId/expenses', async (c) => {
   const organizationId = c.req.param('organizationId');
@@ -13152,12 +13212,18 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses', async (c) 
 
     if (error) throw error;
 
-    // 会計メンバーに通知
+    // 会計・管理者に通知（プッシュ通知あり）
     await notifyAccountants(
-      supabase, organizationId, 'expense_pending',
+      supabase, organizationId, 'expense_submitted',
       '支出伺いの承認依頼',
-      `${userName}が「${budgetItem.name}」に対する支出伺い「${title}」(¥${totalAmount.toLocaleString()})を提出しました。`,
-      user.id, userName, expense.id,
+      `${userName}さんが支出伺い「${title}」(¥${totalAmount.toLocaleString()})を提出しました`,
+      user.id, userName, expense.id, 'accounting',
+    );
+    await notifyAdmins(
+      supabase, organizationId, 'expense_submitted',
+      '支出伺いの承認依頼',
+      `${userName}さんが支出伺い「${title}」(¥${totalAmount.toLocaleString()})を提出しました`,
+      user.id, userName, expense.id, 'accounting',
     );
 
     return c.json({ success: true, expense: { ...expense, amount: Number(expense.amount) } });
@@ -13819,6 +13885,20 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/s
     await createNotification(
       supabase, expense.created_by, organizationId, 'expense_settled',
       '支出伺いの決算が完了しました',
+      `支出伺い「${expense.title}」の決算が${settlerName}によって完了しました。決算額: ¥${settledAmount.toLocaleString()}`,
+      user.id, settlerName, expense.id, 'accounting',
+    );
+
+    // 会計・管理者に通知
+    await notifyAccountants(
+      supabase, organizationId, 'expense_settled',
+      '支出伺いの決算完了',
+      `支出伺い「${expense.title}」の決算が${settlerName}によって完了しました。決算額: ¥${settledAmount.toLocaleString()}`,
+      user.id, settlerName, expense.id, 'accounting',
+    );
+    await notifyAdmins(
+      supabase, organizationId, 'expense_settled',
+      '支出伺いの決算完了',
       `支出伺い「${expense.title}」の決算が${settlerName}によって完了しました。決算額: ¥${settledAmount.toLocaleString()}`,
       user.id, settlerName, expense.id, 'accounting',
     );

@@ -58,6 +58,8 @@ interface AccountingManagementProps {
   currentUserName: string;
   currentUserRole: 'admin' | 'member' | 'accountant';
   onBack: () => void;
+  initialExpenseId?: string | null;
+  onInitialExpenseHandled?: () => void;
 }
 
 type ViewType = 'list' | 'addBudget' | 'addExpense' | 'budgetDetail' | 'expenseDetail';
@@ -69,6 +71,8 @@ export function AccountingManagement({
   currentUserName,
   currentUserRole,
   onBack,
+  initialExpenseId,
+  onInitialExpenseHandled,
 }: AccountingManagementProps) {
   const [view, setView] = useState<ViewType>('list');
   const [budgetItems, setBudgetItems] = useState<BudgetItem[]>([]);
@@ -163,6 +167,33 @@ export function AccountingManagement({
   useEffect(() => {
     fetchBudgetItems();
   }, [organizationId]);
+
+  // 通知からの支出伺い詳細遷移
+  useEffect(() => {
+    if (initialExpenseId && !loading) {
+      const openInitialExpense = async () => {
+        try {
+          const session = await getSession();
+          if (session) {
+            const response = await fetch(`${apiBase}/expenses/${initialExpenseId}`, {
+              headers: { 'Authorization': `Bearer ${session.access_token}` },
+            });
+            if (response.ok) {
+              const result = await response.json();
+              setSelectedExpense(result.expense);
+              setShowSettlementForm(false);
+              setShowReceipts(false);
+              setView('expenseDetail');
+            }
+          }
+        } catch (error) {
+          console.error('Fetch initial expense error:', error);
+        }
+        onInitialExpenseHandled?.();
+      };
+      openInitialExpense();
+    }
+  }, [initialExpenseId, loading]);
 
   // 予算項目登録
   const handleCreateBudget = async () => {
