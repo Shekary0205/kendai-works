@@ -904,10 +904,10 @@ export function Dashboard({
               {/* 会計管理 */}
               <div
                 onClick={() => setCurrentView('accounting')}
-                className="bg-white rounded-2xl shadow-lg p-6 hover:shadow-xl transition-shadow cursor-pointer relative"
+                className="relative bg-white rounded-2xl shadow-lg p-6 hover:shadow-xl transition-shadow cursor-pointer"
               >
                 {accountingBadgeCount > 0 && (
-                  <span className="absolute top-3 right-3 bg-emerald-500 text-white text-xs font-bold rounded-full min-w-[20px] h-5 flex items-center justify-center px-1.5">
+                  <span className="absolute -top-2 -left-2 bg-red-500 text-white text-xs font-bold rounded-full min-w-[22px] h-[22px] flex items-center justify-center px-1.5 shadow-md">
                     {accountingBadgeCount > 99 ? '99+' : accountingBadgeCount}
                   </span>
                 )}
