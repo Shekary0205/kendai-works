@@ -446,8 +446,34 @@ export function Settings({
     }
   };
 
-  const handleCopyCode = (code: string) => {
-    navigator.clipboard.writeText(code);
+  // クリップボードコピー（フォールバック付き）
+  const copyToClipboard = async (text: string): Promise<boolean> => {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch { /* fallback */ }
+    // フォールバック: textarea経由でコピー
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.style.position = 'fixed';
+      textarea.style.left = '-9999px';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.focus();
+      textarea.select();
+      const success = document.execCommand('copy');
+      document.body.removeChild(textarea);
+      return success;
+    } catch {
+      return false;
+    }
+  };
+
+  const handleCopyCode = async (code: string) => {
+    await copyToClipboard(code);
     setCopiedCode(code);
     setTimeout(() => setCopiedCode(null), 2000);
   };
@@ -481,9 +507,6 @@ export function Settings({
       }
 
       const linkUrl = `${window.location.origin}${window.location.pathname}?invite=${result.token}`;
-      await navigator.clipboard.writeText(linkUrl);
-      setCopiedLink(result.token);
-      setTimeout(() => setCopiedLink(null), 3000);
 
       // リスト更新
       setInviteLinks([
@@ -491,7 +514,14 @@ export function Settings({
         ...inviteLinks
       ]);
 
-      alert('招待リンクを生成しクリップボードにコピーしました！');
+      const copied = await copyToClipboard(linkUrl);
+      if (copied) {
+        setCopiedLink(result.token);
+        setTimeout(() => setCopiedLink(null), 3000);
+        alert('招待リンクを生成しクリップボードにコピーしました！');
+      } else {
+        alert('招待リンクを生成しました。下のリンクからコピーしてください。');
+      }
     } catch (error) {
       console.error('Invite link generation error:', error);
       alert('招待リンクの生成に失敗しました');
@@ -501,11 +531,13 @@ export function Settings({
   };
 
   // 招待リンクのコピー
-  const handleCopyLink = (token: string) => {
+  const handleCopyLink = async (token: string) => {
     const linkUrl = `${window.location.origin}${window.location.pathname}?invite=${token}`;
-    navigator.clipboard.writeText(linkUrl);
-    setCopiedLink(token);
-    setTimeout(() => setCopiedLink(null), 2000);
+    const copied = await copyToClipboard(linkUrl);
+    if (copied) {
+      setCopiedLink(token);
+      setTimeout(() => setCopiedLink(null), 2000);
+    }
   };
 
   // 招待リンク一覧取得
