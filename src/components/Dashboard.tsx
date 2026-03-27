@@ -918,8 +918,8 @@ export function Dashboard({
               <div className="relative mt-1">
                 <tab.icon className="w-[18px] h-[18px]" />
                 {tab.badge > 0 && (
-                  <span className="absolute -top-1.5 -right-2.5 bg-red-500 text-white text-[9px] font-bold rounded-full min-w-[14px] h-[14px] flex items-center justify-center px-0.5 leading-none">
-                    {tab.badge > 99 ? '99+' : tab.badge}
+                  <span className="absolute -top-1.5 -right-3 w-5 h-5 bg-red-500 text-white text-xs rounded-full flex items-center justify-center">
+                    {tab.badge > 9 ? '9+' : tab.badge}
                   </span>
                 )}
               </div>
