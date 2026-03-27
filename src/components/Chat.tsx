@@ -206,50 +206,55 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   const supabase = createClient();
   const { isIOSPWA, viewportHeight, isMobile } = useIOSPWA();
 
-  // キーボード表示時にチャットコンテナ全体をキーボード分だけ縮める
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  // キーボード表示時にチャットコンテナ全体をキーボード分だけ縮める（DOM直接操作）
+  const chatContainerRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const viewport = window.visualViewport;
-    if (!viewport) return;
+    const container = chatContainerRef.current;
+    if (!viewport || !container) return;
 
-    // キーボード非表示時の基準高さを記録
     let baseHeight = viewport.height;
+    let rafId: number;
 
     const handleResize = () => {
-      // inputやtextareaにフォーカスがない場合はキーボード非表示と判断
-      const active = document.activeElement;
-      const isInputFocused = active && (
-        active.tagName === 'INPUT' || active.tagName === 'TEXTAREA'
-      );
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        const active = document.activeElement;
+        const isInputFocused = active && (
+          active.tagName === 'INPUT' || active.tagName === 'TEXTAREA'
+        );
 
-      if (!isInputFocused) {
-        // キーボードが閉じた→基準高さを更新
-        if (viewport.height > baseHeight - 50) {
-          baseHeight = viewport.height;
+        const currentHeight = viewport.height;
+
+        if (!isInputFocused) {
+          // キーボードが閉じた→基準高さを更新しリセット
+          if (currentHeight > baseHeight - 50) {
+            baseHeight = Math.max(baseHeight, currentHeight);
+          }
+          container.style.bottom = '';
+          return;
         }
-        setKeyboardHeight(0);
-        return;
-      }
 
-      // 基準高さからの減少分がキーボード高さ
-      const diff = baseHeight - viewport.height;
-      setKeyboardHeight(diff > 150 ? diff : 0);
+        const diff = baseHeight - currentHeight;
+        if (diff > 150) {
+          container.style.bottom = `${diff}px`;
+          // キーボードが開いたらメッセージを最下部にスクロール
+          const msgContainer = messagesEndRef.current?.parentElement;
+          if (msgContainer) {
+            msgContainer.scrollTop = msgContainer.scrollHeight;
+          }
+        } else {
+          container.style.bottom = '';
+        }
+      });
     };
 
-    // resizeのみ監視（scrollは無限ループの原因になるため不使用）
     viewport.addEventListener('resize', handleResize);
-    return () => viewport.removeEventListener('resize', handleResize);
-  }, []);
-
-  // iOSがinput focus時にページ自体をスクロールするのを防止
-  useEffect(() => {
-    const preventPageScroll = () => {
-      if (window.scrollY !== 0) {
-        window.scrollTo(0, 0);
-      }
+    return () => {
+      viewport.removeEventListener('resize', handleResize);
+      cancelAnimationFrame(rafId);
+      container.style.bottom = '';
     };
-    window.addEventListener('scroll', preventPageScroll, { passive: false });
-    return () => window.removeEventListener('scroll', preventPageScroll);
   }, []);
 
   // URLパラメータからチャット相手を復元する関数
@@ -837,13 +842,13 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     };
   }, [selectedTarget, fetchMessages, fetchGroupMessages, fetchGroupMembers, fetchCrossOrgMessages]);
 
-  // 新しいメッセージが追加された時にスクロール
+  // 新しいメッセージが追加された時にスクロール（scrollIntoViewはiOSでwindowスクロールを誘発するためscrollTopを使用）
   useEffect(() => {
     if (messages.length > 0 && messages.length > prevMessageCountRef.current) {
-      // 少し遅延を入れてDOMの更新を待つ
       const timeoutId = setTimeout(() => {
-        if (messagesEndRef.current) {
-          messagesEndRef.current.scrollIntoView({ behavior: 'smooth' });
+        const msgContainer = messagesEndRef.current?.parentElement;
+        if (msgContainer) {
+          msgContainer.scrollTo({ top: msgContainer.scrollHeight, behavior: 'smooth' });
         }
       }, 50);
       return () => clearTimeout(timeoutId);
@@ -855,8 +860,9 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   useEffect(() => {
     if (!messagesLoading && messages.length > 0) {
       const timeoutId = setTimeout(() => {
-        if (messagesEndRef.current) {
-          messagesEndRef.current.scrollIntoView({ behavior: 'auto' });
+        const msgContainer = messagesEndRef.current?.parentElement;
+        if (msgContainer) {
+          msgContainer.scrollTop = msgContainer.scrollHeight;
         }
       }, 100);
       return () => clearTimeout(timeoutId);
@@ -1729,7 +1735,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   );
 
   return (
-    <div className="absolute inset-0 bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex flex-col" style={keyboardHeight > 0 ? { bottom: `${keyboardHeight}px` } : undefined}>
+    <div ref={chatContainerRef} className="absolute inset-0 bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex flex-col">
       {/* ヘッダー */}
       <div className="bg-white shadow-md">
         <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
