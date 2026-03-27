@@ -896,7 +896,7 @@ export function Dashboard({
                   {tab.badge > 99 ? '99+' : tab.badge}
                 </span>
               )}
-              <tab.icon className="w-[18px] h-[18px]" />
+              <tab.icon className="w-[18px] h-[18px] mt-1" />
               <span className="text-[5px] leading-none mt-0.5 whitespace-nowrap">{tab.label}</span>
             </button>
           ))}
