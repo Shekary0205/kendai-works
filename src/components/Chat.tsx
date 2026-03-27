@@ -206,34 +206,32 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   const supabase = createClient();
   const { isIOSPWA, viewportHeight, isMobile } = useIOSPWA();
 
-  // キーボード表示時に入力エリアだけをキーボード上に浮かせる
-  const inputAreaRef = useRef<HTMLDivElement>(null);
+  // キーボード表示時にチャットコンテナ全体をキーボード分だけ縮める
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
   useEffect(() => {
     const viewport = window.visualViewport;
     if (!viewport) return;
 
-    const handleResize = () => {
-      const el = inputAreaRef.current;
-      if (!el) return;
-      const kbHeight = window.innerHeight - viewport.height;
-      if (kbHeight > 100) {
-        el.style.position = 'fixed';
-        el.style.bottom = `${kbHeight}px`;
-        el.style.left = '0';
-        el.style.right = '0';
-        el.style.zIndex = '9999';
-      } else {
-        el.style.position = '';
-        el.style.bottom = '';
-        el.style.left = '';
-        el.style.right = '';
-        el.style.zIndex = '';
-      }
+    const handleViewportChange = () => {
+      // viewport.offsetTopを差し引くことでiOSの自動スクロール分を補正
+      const kbHeight = window.innerHeight - viewport.height - viewport.offsetTop;
+      setKeyboardHeight(kbHeight > 100 ? kbHeight : 0);
     };
 
-    viewport.addEventListener('resize', handleResize);
-    return () => viewport.removeEventListener('resize', handleResize);
+    viewport.addEventListener('resize', handleViewportChange);
+    viewport.addEventListener('scroll', handleViewportChange);
+    return () => {
+      viewport.removeEventListener('resize', handleViewportChange);
+      viewport.removeEventListener('scroll', handleViewportChange);
+    };
   }, []);
+
+  // キーボード表示時に最新メッセージまでスクロール
+  useEffect(() => {
+    if (keyboardHeight > 0 && messagesEndRef.current) {
+      messagesEndRef.current.scrollIntoView({ behavior: 'auto' });
+    }
+  }, [keyboardHeight]);
 
   // URLパラメータからチャット相手を復元する関数
   const restoreChatTargetFromUrl = useCallback(() => {
@@ -1712,7 +1710,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   );
 
   return (
-    <div className="absolute inset-0 bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex flex-col">
+    <div className="absolute inset-0 bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex flex-col" style={keyboardHeight > 0 ? { bottom: `${keyboardHeight}px` } : undefined}>
       {/* ヘッダー */}
       <div className="bg-white shadow-md">
         <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
@@ -2240,7 +2238,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
               </div>
 
               {/* 入力エリア */}
-              <div ref={inputAreaRef} className="p-3 sm:p-4 border-t border-gray-200 bg-white flex-shrink-0">
+              <div className="p-3 sm:p-4 border-t border-gray-200 bg-white flex-shrink-0">
                 {/* リプライプレビュー */}
                 {replyingTo && (
                   <div className="flex items-center gap-2 mb-2 px-3 py-2 bg-gray-100 rounded-lg border-l-4 border-blue-500">
