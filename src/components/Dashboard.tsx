@@ -639,7 +639,7 @@ export function Dashboard({
                       </button>
                     )}
                   </div>
-                  <button onClick={() => setShowAddAnnouncementModal(true)} className="flex items-center gap-1 px-2.5 py-1 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg text-xs">
+                  <button onClick={() => setShowAddAnnouncementModal(true)} className="flex items-center gap-1 px-2.5 py-1 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded text-xs">
                     <Plus className="w-3 h-3" />追加
                   </button>
                 </div>
