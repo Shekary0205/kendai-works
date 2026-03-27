@@ -58,6 +58,8 @@ export function Dashboard({
   const [inChatConversation, setInChatConversation] = useState(false);
   // プッシュ通知からの支出伺い詳細ナビゲーション用
   const [initialExpenseId, setInitialExpenseId] = useState<string | null>(null);
+  // チャットからのアンケートナビゲーション用
+  const [initialSurveyId, setInitialSurveyId] = useState<string | null>(null);
 
   // タブナビゲーション
   const [activeTab, setActiveTabState] = useState<TabType>(() => {
@@ -152,6 +154,11 @@ export function Dashboard({
       setInitialExpenseId(expenseId);
       setActiveTabState('more');
       setMoreSubView('accounting');
+    } else if (link.startsWith('survey:')) {
+      const surveyId = link.replace('survey:', '');
+      setInitialSurveyId(surveyId);
+      setActiveTabState('more');
+      setMoreSubView('survey');
     }
   }, [setActiveTab, setMoreSubView]);
 
@@ -733,6 +740,11 @@ export function Dashboard({
             onClearInitialTarget={() => setChatTargetId(null)}
             onMessagesRead={() => markNotificationsByTypeAsRead(['chat_message', 'mention'])}
             onConversationChange={setInChatConversation}
+            onNavigateToSurvey={(surveyId) => {
+              setInitialSurveyId(surveyId);
+              setActiveTabState('more');
+              setMoreSubView('survey');
+            }}
           />
         </div>
 
@@ -825,6 +837,8 @@ export function Dashboard({
                   const surveyNotifications = notifications.filter(n => !n.read && n.type === 'survey' && n.relatedId === surveyId);
                   if (surveyNotifications.length > 0) markNotificationsByIdsAsRead(surveyNotifications.map(n => n.id));
                 }}
+                initialSurveyId={initialSurveyId}
+                onInitialSurveyHandled={() => setInitialSurveyId(null)}
               />
             </div>
           )}

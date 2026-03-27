@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { ArrowLeft, Send, Plus, Users, Activity, X, File, Image as ImageIcon, Video, Download, Search, Loader2, UsersRound, Camera, User, Trash2, Check, Link2, Building2, Copy, CheckCircle2, Lock, UserPlus, UserMinus, Crown, Smile, Reply, CornerUpLeft } from 'lucide-react';
+import { ArrowLeft, Send, Plus, Users, Activity, X, File, Image as ImageIcon, Video, Download, Search, Loader2, UsersRound, Camera, User, Trash2, Check, Link2, Building2, Copy, CheckCircle2, Lock, UserPlus, UserMinus, Crown, Smile, Reply, CornerUpLeft, ClipboardList, ChevronRight } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { useIOSPWA } from '../hooks/useIOSPWA';
@@ -23,7 +23,7 @@ interface Message {
   senderName: string;
   receiverId?: string;
   content: string;
-  type: 'text' | 'file' | 'image' | 'video' | 'deleted';
+  type: 'text' | 'file' | 'image' | 'video' | 'deleted' | 'survey_share';
   timestamp: string;
   fileUrl?: string;
   fileName?: string;
@@ -101,11 +101,12 @@ interface ChatProps {
   onClearInitialTarget?: () => void;
   onMessagesRead?: () => void;
   onConversationChange?: (inConversation: boolean) => void;
+  onNavigateToSurvey?: (surveyId: string) => void;
 }
 
 type ChatTarget = { type: 'member'; data: Member } | { type: 'group'; data: Group } | { type: 'crossOrgMember'; data: Member } | null;
 
-export function Chat({ organizationName, organizationId, currentUserId, currentUserName, onBack, initialChatTargetId, onClearInitialTarget, onMessagesRead, onConversationChange }: ChatProps) {
+export function Chat({ organizationName, organizationId, currentUserId, currentUserName, onBack, initialChatTargetId, onClearInitialTarget, onMessagesRead, onConversationChange, onNavigateToSurvey }: ChatProps) {
   const [members, setMembers] = useState<Member[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);
   const [organizationMembers, setOrganizationMembers] = useState<OrganizationMember[]>([]);
@@ -1638,6 +1639,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
           {member.lastMessageType === 'image' ? '画像' :
            member.lastMessageType === 'video' ? '動画' :
            member.lastMessageType === 'file' ? 'ファイル' :
+           member.lastMessageType === 'survey_share' ? 'アンケートを共有' :
            member.lastMessage || 'メッセージなし'}
         </p>
         {member.lastMessageTime && (
@@ -2136,6 +2138,37 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                             </div>
                           </div>
                         )}
+
+                        {message.type === 'survey_share' && (() => {
+                          let surveyData: { surveyId: string; surveyTitle: string; surveyDescription?: string; surveyCreatorName?: string } | null = null;
+                          try { surveyData = JSON.parse(message.content); } catch {}
+                          if (!surveyData) return null;
+                          return (
+                            <button
+                              onClick={() => {
+                                if (onNavigateToSurvey && surveyData) {
+                                  onNavigateToSurvey(surveyData.surveyId);
+                                }
+                              }}
+                              className="bg-white rounded-2xl p-4 shadow-md hover:shadow-lg transition-shadow text-left w-full max-w-xs"
+                            >
+                              <div className="flex items-center gap-2 mb-2">
+                                <div className="w-8 h-8 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-lg flex items-center justify-center">
+                                  <ClipboardList className="w-4 h-4 text-white" />
+                                </div>
+                                <span className="text-xs text-blue-600 font-medium">アンケート</span>
+                              </div>
+                              <p className="text-gray-900 font-medium text-sm truncate">{surveyData.surveyTitle}</p>
+                              {surveyData.surveyDescription && (
+                                <p className="text-gray-500 text-xs mt-1 line-clamp-2">{surveyData.surveyDescription}</p>
+                              )}
+                              <div className="flex items-center gap-1 mt-3 text-xs text-blue-500">
+                                <span>タップして回答する</span>
+                                <ChevronRight className="w-3 h-3" />
+                              </div>
+                            </button>
+                          );
+                        })()}
 
                         {/* リアクション表示 */}
                         {message.type !== 'deleted' && message.reactions && message.reactions.length > 0 && (

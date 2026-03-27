@@ -6737,7 +6737,7 @@ app.get("/make-server-04680042/chats/:organizationId/conversations", async (c) =
         id: member.user_id,
         name: memberUser.user_metadata?.name || memberUser.email,
         busynessLevel: busynessData?.level || 3,
-        lastMessage: latestMessage?.content || latestMessage?.file_name || null,
+        lastMessage: latestMessage?.message_type === 'survey_share' ? 'アンケートを共有' : (latestMessage?.content || latestMessage?.file_name || null),
         lastMessageTime: latestMessage?.created_at || null,
         lastMessageType: latestMessage?.message_type || null,
         unreadCount: unreadCount || 0,
@@ -7013,6 +7013,18 @@ app.post("/make-server-04680042/chats/:organizationId/:partnerId/messages", asyn
           task_location: taskLocation,
           is_read: false,
         };
+      } else if (type === 'survey_share') {
+        if (!content) {
+          return c.json({ error: 'アンケート情報が必要です' }, 400);
+        }
+        messageData = {
+          organization_id: organizationId,
+          sender_id: user.id,
+          receiver_id: partnerId,
+          message_type: 'survey_share',
+          content: content,
+          is_read: false,
+        };
       } else {
         if (!content || !content.trim()) {
           return c.json({ error: 'メッセージが必要です' }, 400);
@@ -7065,6 +7077,14 @@ app.post("/make-server-04680042/chats/:organizationId/:partnerId/messages", asyn
     } else if (message.message_type === 'file') {
       notificationTitle = `${senderName}さんからファイル`;
       notificationMessage = message.file_name || 'ファイルが送信されました';
+    } else if (message.message_type === 'survey_share') {
+      notificationTitle = `${senderName}さんがアンケートを共有`;
+      try {
+        const surveyInfo = JSON.parse(message.content);
+        notificationMessage = surveyInfo.surveyTitle || 'アンケート';
+      } catch {
+        notificationMessage = 'アンケート';
+      }
     }
 
     if (notificationTitle) {
@@ -8110,7 +8130,8 @@ app.get("/make-server-04680042/chats/:organizationId/groups", async (c) => {
         lastMessage: lastMessage?.message_type === 'text' ? lastMessage?.content :
                      lastMessage?.message_type === 'image' ? '画像' :
                      lastMessage?.message_type === 'video' ? '動画' :
-                     lastMessage?.message_type === 'file' ? 'ファイル' : '',
+                     lastMessage?.message_type === 'file' ? 'ファイル' :
+                     lastMessage?.message_type === 'survey_share' ? 'アンケートを共有' : '',
         lastMessageTime: lastMessage?.created_at,
         lastMessageSender: senderName,
       };
@@ -8748,23 +8769,35 @@ app.post("/make-server-04680042/chats/:organizationId/groups/:groupId/messages",
         file_size: file.size,
       };
     } else {
-      // テキストメッセージ
+      // テキストまたはアンケート共有メッセージ
       const body = await c.req.json();
-      const { content, replyToId, replyToContent, replyToSenderName } = body;
+      const { content, type, replyToId, replyToContent, replyToSenderName } = body;
 
-      if (!content || !content.trim()) {
-        return c.json({ error: 'メッセージが必要です' }, 400);
+      if (type === 'survey_share') {
+        if (!content) {
+          return c.json({ error: 'アンケート情報が必要です' }, 400);
+        }
+        messageData = {
+          group_id: groupId,
+          sender_id: user.id,
+          message_type: 'survey_share',
+          content: content,
+        };
+      } else {
+        if (!content || !content.trim()) {
+          return c.json({ error: 'メッセージが必要です' }, 400);
+        }
+
+        messageData = {
+          group_id: groupId,
+          sender_id: user.id,
+          message_type: 'text',
+          content: content.trim(),
+          reply_to_id: replyToId || null,
+          reply_to_content: replyToContent || null,
+          reply_to_sender_name: replyToSenderName || null,
+        };
       }
-
-      messageData = {
-        group_id: groupId,
-        sender_id: user.id,
-        message_type: 'text',
-        content: content.trim(),
-        reply_to_id: replyToId || null,
-        reply_to_content: replyToContent || null,
-        reply_to_sender_name: replyToSenderName || null,
-      };
     }
 
     // メッセージを保存
@@ -8820,6 +8853,14 @@ app.post("/make-server-04680042/chats/:organizationId/groups/:groupId/messages",
       } else if (message.message_type === 'file') {
         notificationTitle = `${groupData.name}: ${senderName}さん`;
         notificationMessage = message.file_name || 'ファイルが送信されました';
+      } else if (message.message_type === 'survey_share') {
+        notificationTitle = `${groupData.name}: ${senderName}さん`;
+        try {
+          const surveyInfo = JSON.parse(message.content);
+          notificationMessage = `アンケート「${surveyInfo.surveyTitle}」を共有`;
+        } catch {
+          notificationMessage = 'アンケートを共有';
+        }
       }
 
       // メンションを抽出（@ユーザー名 の形式）
