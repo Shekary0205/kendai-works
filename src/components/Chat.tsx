@@ -845,7 +845,10 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
 
   // 新しいメッセージが追加された時にスクロール（scrollIntoViewはiOSでwindowスクロールを誘発するためscrollTopを使用）
   useEffect(() => {
-    if (messages.length > 0 && messages.length > prevMessageCountRef.current) {
+    const shouldScroll = messages.length > 0 && messages.length > prevMessageCountRef.current;
+    prevMessageCountRef.current = messages.length;
+
+    if (shouldScroll) {
       const timeoutId = setTimeout(() => {
         const msgContainer = messagesEndRef.current?.parentElement;
         if (msgContainer) {
@@ -854,7 +857,6 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
       }, 50);
       return () => clearTimeout(timeoutId);
     }
-    prevMessageCountRef.current = messages.length;
   }, [messages]);
 
   // チャット相手切り替え時に最下部にスクロール（初回のみ）
