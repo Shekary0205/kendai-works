@@ -344,6 +344,12 @@ export function Dashboard({
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [announcementsLoading, setAnnouncementsLoading] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
+  const [readAnnouncementIds, setReadAnnouncementIds] = useState<Set<string>>(() => {
+    try {
+      const stored = localStorage.getItem(`read_announcements_${userId}`);
+      return stored ? new Set(JSON.parse(stored)) : new Set();
+    } catch { return new Set(); }
+  });
   const [showAnnouncementDetail, setShowAnnouncementDetail] = useState<Announcement | null>(null);
   const [showAddAnnouncementModal, setShowAddAnnouncementModal] = useState(false);
   const [newAnnouncementTitle, setNewAnnouncementTitle] = useState('');
@@ -391,6 +397,16 @@ export function Dashboard({
   useEffect(() => {
     fetchAnnouncements(currentUserRole === 'admin');
   }, [organizationId, currentUserRole]);
+
+  const handleOpenAnnouncementDetail = (announcement: Announcement) => {
+    setShowAnnouncementDetail(announcement);
+    if (!readAnnouncementIds.has(announcement.id)) {
+      const newSet = new Set(readAnnouncementIds);
+      newSet.add(announcement.id);
+      setReadAnnouncementIds(newSet);
+      try { localStorage.setItem(`read_announcements_${userId}`, JSON.stringify([...newSet])); } catch {}
+    }
+  };
 
   const handleLogoutClick = () => setShowLogoutConfirm(true);
   const handleConfirmLogout = () => { setShowLogoutConfirm(false); onLogout(); };
@@ -664,7 +680,7 @@ export function Dashboard({
                                 </div>
                               </div>
                               <div className="flex items-center gap-1 flex-shrink-0">
-                                <button onClick={() => setShowAnnouncementDetail(announcement)} className="px-1.5 py-0.5 text-gray-600 hover:bg-gray-100 rounded text-[10px]">詳細</button>
+                                <button onClick={() => handleOpenAnnouncementDetail(announcement)} className="px-1.5 py-0.5 text-gray-600 hover:bg-gray-100 rounded text-[10px]">詳細</button>
                                 <button onClick={() => handleApproveAnnouncement(announcement.id)} className="p-1 text-blue-600 hover:bg-blue-100 rounded"><Check className="w-3.5 h-3.5" /></button>
                                 <button onClick={() => handleRejectAnnouncement(announcement.id)} className="p-1 text-red-600 hover:bg-red-100 rounded"><X className="w-3.5 h-3.5" /></button>
                               </div>
@@ -684,8 +700,11 @@ export function Dashboard({
                       </div>
                     ) : (
                       announcements.filter(a => a.is_approved).map(announcement => (
-                        <div key={announcement.id} onClick={() => setShowAnnouncementDetail(announcement)} className="flex items-center px-4 py-3 bg-gray-50 rounded-lg hover:bg-gray-100 cursor-pointer transition-colors">
+                        <div key={announcement.id} onClick={() => handleOpenAnnouncementDetail(announcement)} className="flex items-center px-4 py-3 bg-gray-50 rounded-lg hover:bg-gray-100 cursor-pointer transition-colors">
                           <div className={`w-1 h-5 ${getColorClass(announcement.color)} rounded-full mr-3 flex-shrink-0`}></div>
+                          {!readAnnouncementIds.has(announcement.id) && (
+                            <span className="w-2 h-2 bg-red-500 rounded-full mr-2 flex-shrink-0"></span>
+                          )}
                           <p className="text-gray-900 text-sm flex-1 truncate">{announcement.title}</p>
                           <span className="ml-auto text-gray-400 text-xs flex-shrink-0">{formatAnnouncementTime(announcement.created_at)}</span>
                         </div>
