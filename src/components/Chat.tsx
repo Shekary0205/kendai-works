@@ -857,18 +857,18 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     prevMessageCountRef.current = messages.length;
   }, [messages]);
 
-  // メッセージ読み込み完了時に最下部にスクロール
+  // チャット相手切り替え時に最下部にスクロール（初回のみ）
   useEffect(() => {
-    if (!messagesLoading && messages.length > 0) {
+    if (selectedTarget?.data?.id) {
       const timeoutId = setTimeout(() => {
         const msgContainer = messagesEndRef.current?.parentElement;
         if (msgContainer) {
           msgContainer.scrollTop = msgContainer.scrollHeight;
         }
-      }, 100);
+      }, 300);
       return () => clearTimeout(timeoutId);
     }
-  }, [messagesLoading, selectedTarget?.data?.id]);
+  }, [selectedTarget?.data?.id]);
 
   const getBusynessLabel = (level: number) => {
     const labels = ['とても余裕', '余裕', '普通', '忙しい', 'とても忙しい'];
