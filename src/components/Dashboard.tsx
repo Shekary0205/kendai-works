@@ -901,8 +901,8 @@ export function Dashboard({
         </div>
       </div>
 
-      {/* 下部タブバー */}
-      <nav className="bg-white border-t border-gray-200 flex-shrink-0" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+      {/* 下部タブバー（チャット時は非表示） */}
+      <nav className={`bg-white border-t border-gray-200 flex-shrink-0 ${activeTab === 'chat' ? 'hidden' : ''}`} style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
         <div className="flex items-center justify-around h-14">
           {tabs.map(tab => (
             <button
