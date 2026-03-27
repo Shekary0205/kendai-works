@@ -206,6 +206,21 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   const supabase = createClient();
   const { isIOSPWA, viewportHeight, isMobile } = useIOSPWA();
 
+  // iOSがページ自体をスクロールするのを防止（コンテナが画面外に押し出されるのを防ぐ）
+  // ※ scrollIntoViewは使用していないため、この処理でフリーズは発生しない
+  useEffect(() => {
+    if (window.scrollY !== 0) {
+      window.scrollTo(0, 0);
+    }
+    const preventPageScroll = () => {
+      if (window.scrollY !== 0) {
+        window.scrollTo(0, 0);
+      }
+    };
+    window.addEventListener('scroll', preventPageScroll);
+    return () => window.removeEventListener('scroll', preventPageScroll);
+  }, []);
+
   // キーボード表示時にチャットコンテナ全体をキーボード分だけ縮める（DOM直接操作）
   const chatContainerRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -227,7 +242,6 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
         const currentHeight = viewport.height;
 
         if (!isInputFocused) {
-          // キーボードが閉じた→基準高さを更新しリセット
           if (currentHeight > baseHeight - 50) {
             baseHeight = Math.max(baseHeight, currentHeight);
           }
@@ -238,7 +252,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
         const diff = baseHeight - currentHeight;
         if (diff > 150) {
           container.style.bottom = `${diff}px`;
-          // キーボードが開いたらメッセージを最下部にスクロール
+          // キーボード表示時にメッセージを最下部にスクロール
           const msgContainer = messagesEndRef.current?.parentElement;
           if (msgContainer) {
             msgContainer.scrollTop = msgContainer.scrollHeight;
