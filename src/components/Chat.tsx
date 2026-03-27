@@ -2529,7 +2529,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
 
       {/* モバイル用メンバー/グループリスト */}
       {showMemberList && (
-        <div className="fixed inset-0 bg-white z-50 lg:hidden flex flex-col">
+        <div className="absolute inset-0 bg-white z-40 lg:hidden flex flex-col">
           <div className="p-4 border-b border-gray-200 flex items-center justify-between">
             <div className="flex items-center gap-3">
               <button
