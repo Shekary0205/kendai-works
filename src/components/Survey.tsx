@@ -1199,9 +1199,9 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
       {/* チャット共有モーダル */}
       {showShareModal && sharingSurvey && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-end sm:items-center justify-center" onClick={() => { setShowShareModal(false); setSharingSurvey(null); }}>
-          <div className="bg-white w-full sm:w-96 sm:rounded-2xl rounded-t-2xl max-h-[70vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
+          <div className="bg-white w-full sm:w-96 sm:rounded-2xl rounded-t-2xl max-h-[70vh] flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
             {/* ヘッダー */}
-            <div className="flex items-center justify-between p-4 border-b">
+            <div className="flex items-center justify-between p-4 border-b flex-shrink-0">
               <h3 className="font-medium text-gray-900">チャットで共有</h3>
               <button onClick={() => { setShowShareModal(false); setSharingSurvey(null); }}>
                 <X className="w-5 h-5 text-gray-500" />
@@ -1209,7 +1209,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
             </div>
 
             {/* アンケート情報 */}
-            <div className="px-4 py-3 bg-gray-50 border-b">
+            <div className="px-4 py-3 bg-gray-50 border-b flex-shrink-0">
               <div className="flex items-center gap-2 mb-1">
                 <ClipboardList className="w-4 h-4 text-blue-500" />
                 <span className="text-xs text-blue-600 font-medium">アンケート</span>
@@ -1221,7 +1221,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
             </div>
 
             {/* タブ */}
-            <div className="flex border-b">
+            <div className="flex border-b flex-shrink-0">
               <button
                 onClick={() => setShareTab('members')}
                 className={`flex-1 py-3 text-sm font-medium transition-colors ${shareTab === 'members' ? 'text-blue-600 border-b-2 border-blue-600' : 'text-gray-500'}`}
@@ -1237,7 +1237,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
             </div>
 
             {/* 一覧 */}
-            <div className="flex-1 overflow-y-auto">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain" style={{ WebkitOverflowScrolling: 'touch' }}>
               {shareLoading ? (
                 <div className="flex items-center justify-center py-12">
                   <Loader2 className="w-6 h-6 text-blue-500 animate-spin" />
