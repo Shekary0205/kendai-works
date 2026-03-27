@@ -212,26 +212,45 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     const viewport = window.visualViewport;
     if (!viewport) return;
 
-    const handleViewportChange = () => {
-      // viewport.offsetTopを差し引くことでiOSの自動スクロール分を補正
-      const kbHeight = window.innerHeight - viewport.height - viewport.offsetTop;
-      setKeyboardHeight(kbHeight > 100 ? kbHeight : 0);
+    // キーボード非表示時の基準高さを記録
+    let baseHeight = viewport.height;
+
+    const handleResize = () => {
+      // inputやtextareaにフォーカスがない場合はキーボード非表示と判断
+      const active = document.activeElement;
+      const isInputFocused = active && (
+        active.tagName === 'INPUT' || active.tagName === 'TEXTAREA'
+      );
+
+      if (!isInputFocused) {
+        // キーボードが閉じた→基準高さを更新
+        if (viewport.height > baseHeight - 50) {
+          baseHeight = viewport.height;
+        }
+        setKeyboardHeight(0);
+        return;
+      }
+
+      // 基準高さからの減少分がキーボード高さ
+      const diff = baseHeight - viewport.height;
+      setKeyboardHeight(diff > 150 ? diff : 0);
     };
 
-    viewport.addEventListener('resize', handleViewportChange);
-    viewport.addEventListener('scroll', handleViewportChange);
-    return () => {
-      viewport.removeEventListener('resize', handleViewportChange);
-      viewport.removeEventListener('scroll', handleViewportChange);
-    };
+    // resizeのみ監視（scrollは無限ループの原因になるため不使用）
+    viewport.addEventListener('resize', handleResize);
+    return () => viewport.removeEventListener('resize', handleResize);
   }, []);
 
-  // キーボード表示時に最新メッセージまでスクロール
+  // iOSがinput focus時にページ自体をスクロールするのを防止
   useEffect(() => {
-    if (keyboardHeight > 0 && messagesEndRef.current) {
-      messagesEndRef.current.scrollIntoView({ behavior: 'auto' });
-    }
-  }, [keyboardHeight]);
+    const preventPageScroll = () => {
+      if (window.scrollY !== 0) {
+        window.scrollTo(0, 0);
+      }
+    };
+    window.addEventListener('scroll', preventPageScroll, { passive: false });
+    return () => window.removeEventListener('scroll', preventPageScroll);
+  }, []);
 
   // URLパラメータからチャット相手を復元する関数
   const restoreChatTargetFromUrl = useCallback(() => {
