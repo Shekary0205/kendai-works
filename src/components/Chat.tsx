@@ -206,6 +206,35 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   const supabase = createClient();
   const { isIOSPWA, viewportHeight, isMobile } = useIOSPWA();
 
+  // キーボード表示時に入力エリアだけをキーボード上に浮かせる
+  const inputAreaRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+
+    const handleResize = () => {
+      const el = inputAreaRef.current;
+      if (!el) return;
+      const kbHeight = window.innerHeight - viewport.height;
+      if (kbHeight > 100) {
+        el.style.position = 'fixed';
+        el.style.bottom = `${kbHeight}px`;
+        el.style.left = '0';
+        el.style.right = '0';
+        el.style.zIndex = '9999';
+      } else {
+        el.style.position = '';
+        el.style.bottom = '';
+        el.style.left = '';
+        el.style.right = '';
+        el.style.zIndex = '';
+      }
+    };
+
+    viewport.addEventListener('resize', handleResize);
+    return () => viewport.removeEventListener('resize', handleResize);
+  }, []);
+
   // URLパラメータからチャット相手を復元する関数
   const restoreChatTargetFromUrl = useCallback(() => {
     const url = new URL(window.location.href);
@@ -2211,7 +2240,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
               </div>
 
               {/* 入力エリア */}
-              <div className="p-3 sm:p-4 border-t border-gray-200 bg-white flex-shrink-0">
+              <div ref={inputAreaRef} className="p-3 sm:p-4 border-t border-gray-200 bg-white flex-shrink-0">
                 {/* リプライプレビュー */}
                 {replyingTo && (
                   <div className="flex items-center gap-2 mb-2 px-3 py-2 bg-gray-100 rounded-lg border-l-4 border-blue-500">
