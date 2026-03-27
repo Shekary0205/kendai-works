@@ -2999,9 +2999,13 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                 setShowGroupMembersModal(false);
               }
             }}
+            onTouchMove={(e) => e.preventDefault()}
           />
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full max-h-[80vh] overflow-hidden relative z-10">
-            <div className="p-4 sm:p-6 border-b border-gray-200 flex items-center justify-between">
+          <div
+            className="bg-white rounded-2xl shadow-2xl max-w-md w-full max-h-[80vh] overflow-hidden relative z-10 flex flex-col"
+            onTouchMove={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 sm:p-6 border-b border-gray-200 flex items-center justify-between flex-shrink-0">
               <div className="flex items-center gap-3">
                 {selectedTarget.data.iconUrl ? (
                   <img
@@ -3035,7 +3039,11 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                 </button>
               </div>
             </div>
-            <div className="p-4 sm:p-6 overflow-y-auto max-h-[calc(80vh-100px)]">
+            <div
+              className="p-4 sm:p-6 overflow-y-auto min-h-0"
+              style={{ maxHeight: 'calc(80vh - 100px)', WebkitOverflowScrolling: 'touch', overscrollBehavior: 'contain' } as React.CSSProperties}
+              onTouchMove={(e) => e.stopPropagation()}
+            >
               {loadingGroupMembers ? (
                 <div className="flex items-center justify-center py-8">
                   <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
@@ -3090,6 +3098,12 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                           )}
                           {member.id === groupCreatorId && member.id !== currentUserId && (
                             <p className="text-yellow-600 text-xs">グループ作成者</p>
+                          )}
+                          {member.organizationName && (
+                            <p className="text-purple-600 text-xs flex items-center gap-1">
+                              <Building2 className="w-3 h-3" />
+                              {member.organizationName}
+                            </p>
                           )}
                         </div>
                       </button>
