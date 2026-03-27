@@ -13493,36 +13493,6 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/a
       return c.json({ error: '支出伺いが見つからないか、既に処理済みです。' }, 400);
     }
 
-    // 予算残高チェック
-    const { data: budgetItem } = await supabase
-      .from('budget_items')
-      .select('name, budget_amount')
-      .eq('id', expense.budget_item_id)
-      .single();
-
-    if (!budgetItem) {
-      return c.json({ error: '予算項目が見つかりません' }, 400);
-    }
-
-    // settlement_pending/settled の支出も含めて残高チェック
-    const { data: spentExpenses } = await supabase
-      .from('expense_requests')
-      .select('amount, status, settled_amount, change_amount')
-      .eq('budget_item_id', expense.budget_item_id)
-      .in('status', ['settlement_pending', 'settled', 'delete_requested']);
-
-    const currentSpent = (spentExpenses || []).reduce((sum: number, e: any) => {
-      if (e.status === 'settled') {
-        return sum + Number(e.settled_amount || e.amount);
-      }
-      return sum + Number(e.amount);
-    }, 0);
-    const remaining = Number(budgetItem.budget_amount) - currentSpent;
-
-    if (Number(expense.amount) > remaining) {
-      return c.json({ error: `予算残高が不足しています。残高: ¥${remaining.toLocaleString()}、申請額: ¥${Number(expense.amount).toLocaleString()}` }, 400);
-    }
-
     const approverName = user.user_metadata?.name || 'ユーザー';
 
     const { error: updateError } = await supabase
