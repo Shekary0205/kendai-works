@@ -221,7 +221,8 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     return () => window.removeEventListener('scroll', preventPageScroll);
   }, []);
 
-  // キーボード表示時にチャットコンテナ全体をキーボード分だけ縮める（DOM直接操作）
+  // キーボード表示時：ヘッダーは固定のまま、コンテンツ領域のみ縮小する
+  // paddingBottomを使うことでヘッダーは元の位置を維持し、flex子要素のみ縮む
   const chatContainerRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -230,6 +231,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
 
     let baseHeight = viewport.height;
     let rafId: number;
+    let prevPadding = '';
 
     const handleResize = () => {
       cancelAnimationFrame(rafId);
@@ -245,20 +247,28 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
           if (currentHeight > baseHeight - 50) {
             baseHeight = Math.max(baseHeight, currentHeight);
           }
-          container.style.bottom = '';
+          if (prevPadding !== '') {
+            container.style.paddingBottom = '';
+            prevPadding = '';
+          }
           return;
         }
 
         const diff = baseHeight - currentHeight;
         if (diff > 150) {
-          container.style.bottom = `${diff}px`;
-          // キーボード表示時にメッセージを最下部にスクロール
-          const msgContainer = messagesEndRef.current?.parentElement;
-          if (msgContainer) {
-            msgContainer.scrollTop = msgContainer.scrollHeight;
+          const newPadding = `${diff}px`;
+          if (prevPadding !== newPadding) {
+            container.style.paddingBottom = newPadding;
+            prevPadding = newPadding;
+            // キーボードが開いたらメッセージを最下部にスクロール
+            const msgContainer = messagesEndRef.current?.parentElement;
+            if (msgContainer) {
+              msgContainer.scrollTop = msgContainer.scrollHeight;
+            }
           }
-        } else {
-          container.style.bottom = '';
+        } else if (prevPadding !== '') {
+          container.style.paddingBottom = '';
+          prevPadding = '';
         }
       });
     };
@@ -267,7 +277,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     return () => {
       viewport.removeEventListener('resize', handleResize);
       cancelAnimationFrame(rafId);
-      container.style.bottom = '';
+      container.style.paddingBottom = '';
     };
   }, []);
 
@@ -1806,7 +1816,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
 
       {/* チャットエリア */}
       <div
-        className="flex bg-white flex-1 min-h-0"
+        className="flex bg-white flex-1 min-h-0 overflow-hidden"
       >
         {/* メンバー/グループリスト（デスクトップ） */}
         <div className="hidden lg:flex w-80 border-r border-gray-200 flex-col flex-shrink-0">
@@ -1814,7 +1824,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
         </div>
 
         {/* チャットエリア */}
-        <div className="flex-1 flex flex-col min-w-0">
+        <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
           {selectedTarget ? (
             <>
               {/* チャットヘッダー */}
