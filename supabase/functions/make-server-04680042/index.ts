@@ -8084,8 +8084,8 @@ app.get("/make-server-04680042/chats/:organizationId/groups", async (c) => {
       return c.json({ success: true, groups: [] });
     }
 
-    // グループ情報を取得（他団体メンバーも参加グループを表示するためorg_idフィルタなし）
-    const { data: groups, error: groupsError } = await supabase
+    // グループ情報を取得（org_idフィルタなしで全参加グループを取得）
+    const { data: allGroups, error: groupsError } = await supabase
       .from('chat_groups')
       .select('*')
       .in('id', groupIds)
@@ -8095,6 +8095,18 @@ app.get("/make-server-04680042/chats/:organizationId/groups", async (c) => {
       console.error('Groups error:', groupsError);
       return c.json({ error: 'グループ一覧の取得に失敗しました' }, 500);
     }
+
+    // ユーザーの所属団体一覧を取得（他団体グループの表示判定に使用）
+    const { data: userOrgs } = await supabase
+      .from('organization_members')
+      .select('organization_id')
+      .eq('user_id', user.id);
+    const userOrgIds = new Set((userOrgs || []).map(o => o.organization_id));
+
+    // フィルタ: 現在の団体のグループ OR 所属していない団体のグループ（クロスオルグ招待）
+    const groups = (allGroups || []).filter(g =>
+      g.organization_id === organizationId || !userOrgIds.has(g.organization_id)
+    );
 
     // 各グループのメンバー数と最新メッセージを取得
     const groupsWithDetails = await Promise.all((groups || []).map(async (group) => {
