@@ -12,6 +12,7 @@ interface ShareMember {
   id: string;
   name: string;
   profileImageUrl?: string;
+  organizationName?: string;
 }
 
 interface ShareGroup {
@@ -289,19 +290,56 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
+      const headers = { 'Authorization': `Bearer ${session.access_token}` };
 
+      // 自団体メンバー取得
       const membersResponse = await fetch(
         `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/members`,
-        { headers: { 'Authorization': `Bearer ${session.access_token}` } }
+        { headers }
       );
       const membersResult = await membersResponse.json();
-      if (membersResponse.ok && membersResult.members) {
-        setViewerMembers(
-          membersResult.members
+      const ownMembers: ShareMember[] = membersResponse.ok && membersResult.members
+        ? membersResult.members
             .filter((m: any) => m.id !== currentUserId)
             .map((m: any) => ({ id: m.id, name: m.name, profileImageUrl: m.profileImageUrl }))
+        : [];
+
+      // 接続済み他団体の一覧取得
+      let crossOrgMembers: ShareMember[] = [];
+      try {
+        const connResponse = await fetch(
+          `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/connections`,
+          { headers }
         );
+        const connResult = await connResponse.json();
+        if (connResponse.ok && connResult.success && connResult.connections) {
+          // 各接続団体のメンバーを取得
+          const fetchPromises = connResult.connections.map(async (conn: any) => {
+            const res = await fetch(
+              `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/connections/${conn.id}/members`,
+              { headers }
+            );
+            const result = await res.json();
+            if (res.ok && result.success && result.members) {
+              return result.members
+                .filter((m: any) => m.id !== currentUserId)
+                .map((m: any) => ({
+                  id: m.id,
+                  name: m.name,
+                  profileImageUrl: m.profileImageUrl,
+                  organizationName: result.organizationName || conn.name,
+                }));
+            }
+            return [];
+          });
+          const results = await Promise.all(fetchPromises);
+          crossOrgMembers = results.flat();
+        }
+      } catch (e) {
+        console.error('Failed to fetch cross-org members:', e);
       }
+
+      setViewerMembers([...ownMembers, ...crossOrgMembers]);
     } catch (error) {
       console.error('Failed to fetch members:', error);
     } finally {
@@ -1428,8 +1466,18 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                 </div>
               ) : viewerMembers.length === 0 ? (
                 <p className="text-center text-gray-500 py-8 text-sm">メンバーがいません</p>
-              ) : (
-                viewerMembers.map(member => (
+              ) : (() => {
+                const ownMembers = viewerMembers.filter(m => !m.organizationName);
+                const crossOrgMembers = viewerMembers.filter(m => m.organizationName);
+                // 他団体メンバーを団体名でグループ化
+                const crossOrgGroups: Record<string, ShareMember[]> = {};
+                for (const m of crossOrgMembers) {
+                  const orgName = m.organizationName!;
+                  if (!crossOrgGroups[orgName]) crossOrgGroups[orgName] = [];
+                  crossOrgGroups[orgName].push(m);
+                }
+
+                const renderMember = (member: ShareMember) => (
                   <button
                     key={member.id}
                     onClick={() => {
@@ -1459,8 +1507,23 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                     )}
                     <span className="text-gray-900 text-sm flex-1 text-left">{member.name}</span>
                   </button>
-                ))
-              )}
+                );
+
+                return (
+                  <>
+                    {ownMembers.length > 0 && ownMembers.map(renderMember)}
+                    {Object.entries(crossOrgGroups).map(([orgName, members]) => (
+                      <div key={orgName}>
+                        <div className="px-4 py-2 bg-gray-50 border-b border-gray-100 flex items-center gap-2">
+                          <Building2 className="w-3.5 h-3.5 text-purple-500" />
+                          <span className="text-xs font-medium text-purple-600">{orgName}</span>
+                        </div>
+                        {members.map(renderMember)}
+                      </div>
+                    ))}
+                  </>
+                );
+              })()}
             </div>
 
             {/* 保存ボタン */}
