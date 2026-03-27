@@ -783,8 +783,8 @@ export function Dashboard({
                   {moreMenuItems.map(item => (
                     <div key={item.id} onClick={() => setMoreSubView(item.id)} className="bg-white rounded-xl p-4 shadow-sm cursor-pointer active:bg-gray-50 relative">
                       {item.badge > 0 && (
-                        <span className="absolute -top-1.5 -right-1.5 bg-red-500 text-white text-[10px] font-bold rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1 shadow">
-                          {item.badge > 99 ? '99+' : item.badge}
+                        <span className="absolute bg-red-500 text-white rounded-full flex items-center justify-center font-bold" style={{ minWidth: '14px', height: '14px', fontSize: '8px', lineHeight: 1, top: '-4px', right: '-4px', padding: '0 2px' }}>
+                          {item.badge > 9 ? '9+' : item.badge}
                         </span>
                       )}
                       <div className={`w-10 h-10 ${item.bgColor} rounded-xl flex items-center justify-center mb-2`}>
