@@ -915,10 +915,10 @@ export function Dashboard({
                 activeTab === tab.id ? 'text-indigo-600' : 'text-gray-400'
               }`}
             >
-              <div className="relative mt-1">
+              <div className="relative inline-flex mt-1">
                 <tab.icon className="w-[18px] h-[18px]" />
                 {tab.badge > 0 && (
-                  <span className="absolute -top-1.5 -right-3 w-5 h-5 bg-red-500 text-white text-xs rounded-full flex items-center justify-center">
+                  <span className="absolute -top-2 -right-2.5 min-w-[18px] h-[18px] bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center px-0.5">
                     {tab.badge > 9 ? '9+' : tab.badge}
                   </span>
                 )}
