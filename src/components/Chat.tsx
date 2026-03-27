@@ -150,7 +150,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   const [previewMessage, setPreviewMessage] = useState<Message | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState<'members' | 'groups' | 'crossOrg'>('members');
+  const [activeTab, setActiveTab] = useState<'all' | 'members' | 'groups'>('all');
   const [showCreateGroupModal, setShowCreateGroupModal] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
   const [newGroupIcon, setNewGroupIcon] = useState<File | null>(null);
@@ -1522,13 +1522,69 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     });
   }, [members, organizationMembers, currentUserId]);
 
-  const filteredMembers = mergedMembers.filter(member =>
+  // メンバータブ用：団体メンバー + トーク履歴のある他団体メンバー
+  const membersTabList = useMemo(() => {
+    const list: Member[] = [...mergedMembers];
+    // トーク履歴があるか未読メッセージがある他団体メンバーを追加
+    for (const crossOrg of crossOrgConversations) {
+      if (crossOrg.lastMessage || (crossOrg.unreadCount && crossOrg.unreadCount > 0)) {
+        list.push({
+          ...crossOrg,
+          isCrossOrg: true,
+        });
+      }
+    }
+    // 最終メッセージ日時順（履歴ありを上、なしを下）
+    return list.sort((a, b) => {
+      if (a.lastMessageTime && !b.lastMessageTime) return -1;
+      if (!a.lastMessageTime && b.lastMessageTime) return 1;
+      if (a.lastMessageTime && b.lastMessageTime) {
+        return new Date(b.lastMessageTime).getTime() - new Date(a.lastMessageTime).getTime();
+      }
+      return a.name.localeCompare(b.name, 'ja');
+    });
+  }, [mergedMembers, crossOrgConversations]);
+
+  const filteredMembers = membersTabList.filter(member =>
     member.name.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
   const filteredGroups = groups.filter(group =>
     group.name.toLowerCase().includes(searchQuery.toLowerCase())
   );
+
+  // 全てタブ用：メンバー + グループ + 他団体をまとめて最終メッセージ日時順
+  const filteredAll = useMemo(() => {
+    const q = searchQuery.toLowerCase();
+    type ListItem = { type: 'member' | 'crossOrgMember' | 'group'; data: Member | Group; sortTime: number };
+    const items: ListItem[] = [];
+    for (const m of membersTabList) {
+      if (m.name.toLowerCase().includes(q)) {
+        items.push({
+          type: m.isCrossOrg ? 'crossOrgMember' : 'member',
+          data: m,
+          sortTime: m.lastMessageTime ? new Date(m.lastMessageTime).getTime() : 0,
+        });
+      }
+    }
+    for (const g of groups) {
+      if (g.name.toLowerCase().includes(q)) {
+        items.push({
+          type: 'group',
+          data: g,
+          sortTime: g.lastMessageTime ? new Date(g.lastMessageTime).getTime() : 0,
+        });
+      }
+    }
+    // 他団体メンバー（membersTabListに既に含まれているのでスキップ）
+    // トーク履歴のない他団体メンバーも全てタブには追加不要（団体選択から開始する導線）
+    items.sort((a, b) => {
+      if (a.sortTime && !b.sortTime) return -1;
+      if (!a.sortTime && b.sortTime) return 1;
+      return b.sortTime - a.sortTime;
+    });
+    return items;
+  }, [membersTabList, groups, searchQuery]);
 
   if (loading) {
     return (
@@ -1541,11 +1597,104 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     );
   }
 
+  // メンバー行のレンダリング（共通）
+  const renderMemberItem = (member: Member, isCrossOrg: boolean) => (
+    <button
+      key={`${isCrossOrg ? 'cross' : 'member'}-${member.id}`}
+      onClick={() => {
+        setSelectedTarget({ type: isCrossOrg ? 'crossOrgMember' : 'member', data: member });
+        setShowMemberList(false);
+      }}
+      className={`w-full p-4 flex items-center gap-3 hover:bg-gray-50 transition-colors border-b border-gray-100 ${
+        (isCrossOrg ? selectedTarget?.type === 'crossOrgMember' : selectedTarget?.type === 'member') && selectedTarget?.data.id === member.id ? 'bg-blue-50' : ''
+      }`}
+    >
+      {member.profileImageUrl ? (
+        <img src={member.profileImageUrl} alt={member.name} className="w-12 h-12 rounded-full object-cover flex-shrink-0" />
+      ) : (
+        <div className={`w-12 h-12 bg-gradient-to-r ${isCrossOrg ? 'from-purple-500 to-pink-600' : 'from-blue-500 to-indigo-600'} rounded-full flex items-center justify-center flex-shrink-0`}>
+          <User className="w-6 h-6 text-white" />
+        </div>
+      )}
+      <div className="flex-1 text-left min-w-0">
+        <div className="flex items-center justify-between mb-1">
+          <div className="flex items-center gap-2 min-w-0">
+            <p className="text-gray-900 truncate">{member.name}</p>
+            {isCrossOrg && member.organizationName && (
+              <span className="px-1.5 py-0.5 bg-purple-100 text-purple-700 rounded text-xs flex-shrink-0">
+                {member.organizationName}
+              </span>
+            )}
+          </div>
+          {(member.unreadCount ?? 0) > 0 && (
+            <span className="ml-2 px-2 py-0.5 bg-red-500 text-white rounded-full text-xs flex-shrink-0">
+              {member.unreadCount}
+            </span>
+          )}
+        </div>
+        <p className="text-gray-500 text-sm truncate">
+          {member.lastMessageType === 'image' ? '画像' :
+           member.lastMessageType === 'video' ? '動画' :
+           member.lastMessageType === 'file' ? 'ファイル' :
+           member.lastMessage || 'メッセージなし'}
+        </p>
+        {member.lastMessageTime && (
+          <p className="text-gray-400 text-xs mt-1">{formatTime(member.lastMessageTime)}</p>
+        )}
+      </div>
+    </button>
+  );
+
+  // グループ行のレンダリング（共通）
+  const renderGroupItem = (group: Group) => (
+    <button
+      key={`group-${group.id}`}
+      onClick={() => {
+        setSelectedTarget({ type: 'group', data: group });
+        setShowMemberList(false);
+      }}
+      className={`w-full p-4 flex items-center gap-3 hover:bg-gray-50 transition-colors border-b border-gray-100 ${
+        selectedTarget?.type === 'group' && selectedTarget.data.id === group.id ? 'bg-blue-50' : ''
+      }`}
+    >
+      {group.iconUrl ? (
+        <img src={group.iconUrl} alt={group.name} className="w-12 h-12 rounded-full object-cover flex-shrink-0" />
+      ) : (
+        <div className="w-12 h-12 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center flex-shrink-0">
+          <UsersRound className="w-6 h-6 text-white" />
+        </div>
+      )}
+      <div className="flex-1 text-left min-w-0">
+        <div className="flex items-center justify-between mb-1">
+          <p className="text-gray-900 truncate">{group.name}</p>
+          <span className="text-gray-400 text-xs">{group.memberCount}人</span>
+        </div>
+        <p className="text-gray-500 text-sm truncate">
+          {group.lastMessageSender && `${group.lastMessageSender}: `}
+          {group.lastMessage || 'メッセージなし'}
+        </p>
+        {group.lastMessageTime && (
+          <p className="text-gray-400 text-xs mt-1">{formatTime(group.lastMessageTime)}</p>
+        )}
+      </div>
+    </button>
+  );
+
   // メンバー/グループリストのレンダリング
   const renderList = () => (
     <>
       {/* タブ */}
       <div className="flex border-b border-gray-200">
+        <button
+          onClick={() => setActiveTab('all')}
+          className={`flex-1 py-3 text-sm font-medium transition-colors ${
+            activeTab === 'all'
+              ? 'text-blue-600 border-b-2 border-blue-600'
+              : 'text-gray-500 hover:text-gray-700'
+          }`}
+        >
+          全て
+        </button>
         <button
           onClick={() => setActiveTab('members')}
           className={`flex-1 py-3 text-sm font-medium transition-colors ${
@@ -1566,23 +1715,6 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
         >
           グループ
         </button>
-        {connectedOrganizations.length > 0 && (
-          <button
-            onClick={() => setActiveTab('crossOrg')}
-            className={`flex-1 py-3 text-sm font-medium transition-colors relative ${
-              activeTab === 'crossOrg'
-                ? 'text-blue-600 border-b-2 border-blue-600'
-                : 'text-gray-500 hover:text-gray-700'
-            }`}
-          >
-            他団体
-            {crossOrgConversations.reduce((sum, c) => sum + (c.unreadCount || 0), 0) > 0 && (
-              <span className="ml-1 px-1.5 py-0.5 bg-red-500 text-white rounded-full text-xs">
-                {crossOrgConversations.reduce((sum, c) => sum + (c.unreadCount || 0), 0)}
-              </span>
-            )}
-          </button>
-        )}
       </div>
 
       {/* 検索とグループ作成ボタン */}
@@ -1591,7 +1723,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
           <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-gray-400" />
           <input
             type="text"
-            placeholder={activeTab === 'members' ? 'メンバーを検索' : activeTab === 'groups' ? 'グループを検索' : '他団体メンバーを検索'}
+            placeholder={activeTab === 'all' ? '検索' : activeTab === 'members' ? 'メンバーを検索' : 'グループを検索'}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
@@ -1610,164 +1742,27 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
 
       {/* リスト */}
       <div className="flex-1 overflow-y-auto">
-        {activeTab === 'members' ? (
-          filteredMembers.length === 0 ? (
-            <div className="p-4 text-center text-gray-500">
-              メンバーが見つかりません
-            </div>
+        {activeTab === 'all' ? (
+          filteredAll.length === 0 ? (
+            <div className="p-4 text-center text-gray-500">該当する結果がありません</div>
           ) : (
-            filteredMembers.map((member) => (
-              <button
-                key={member.id}
-                onClick={() => {
-                  setSelectedTarget({ type: 'member', data: member });
-                  setShowMemberList(false);
-                }}
-                className={`w-full p-4 flex items-center gap-3 hover:bg-gray-50 transition-colors border-b border-gray-100 ${
-                  selectedTarget?.type === 'member' && selectedTarget.data.id === member.id ? 'bg-blue-50' : ''
-                }`}
-              >
-                {member.profileImageUrl ? (
-                  <img
-                    src={member.profileImageUrl}
-                    alt={member.name}
-                    className="w-12 h-12 rounded-full object-cover flex-shrink-0"
-                  />
-                ) : (
-                  <div className="w-12 h-12 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center flex-shrink-0">
-                    <User className="w-6 h-6 text-white" />
-                  </div>
-                )}
-                <div className="flex-1 text-left min-w-0">
-                  <div className="flex items-center justify-between mb-1">
-                    <p className="text-gray-900 truncate">{member.name}</p>
-                    {(member.unreadCount ?? 0) > 0 && (
-                      <span className="ml-2 px-2 py-0.5 bg-red-500 text-white rounded-full text-xs">
-                        {member.unreadCount}
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-gray-500 text-sm truncate">
-                    {member.lastMessageType === 'image' ? '画像' :
-                     member.lastMessageType === 'video' ? '動画' :
-                     member.lastMessageType === 'file' ? 'ファイル' :
-                     member.lastMessage || 'メッセージなし'}
-                  </p>
-                  {member.lastMessageTime && (
-                    <p className="text-gray-400 text-xs mt-1">{formatTime(member.lastMessageTime)}</p>
-                  )}
-                </div>
-              </button>
-            ))
+            filteredAll.map(item =>
+              item.type === 'group'
+                ? renderGroupItem(item.data as Group)
+                : renderMemberItem(item.data as Member, item.type === 'crossOrgMember')
+            )
           )
-        ) : activeTab === 'groups' ? (
-          filteredGroups.length === 0 ? (
-            <div className="p-4 text-center text-gray-500">
-              グループが見つかりません
-            </div>
+        ) : activeTab === 'members' ? (
+          filteredMembers.length === 0 ? (
+            <div className="p-4 text-center text-gray-500">メンバーが見つかりません</div>
           ) : (
-            filteredGroups.map((group) => (
-              <button
-                key={group.id}
-                onClick={() => {
-                  setSelectedTarget({ type: 'group', data: group });
-                  setShowMemberList(false);
-                }}
-                className={`w-full p-4 flex items-center gap-3 hover:bg-gray-50 transition-colors border-b border-gray-100 ${
-                  selectedTarget?.type === 'group' && selectedTarget.data.id === group.id ? 'bg-blue-50' : ''
-                }`}
-              >
-                {group.iconUrl ? (
-                  <img
-                    src={group.iconUrl}
-                    alt={group.name}
-                    className="w-12 h-12 rounded-full object-cover flex-shrink-0"
-                  />
-                ) : (
-                  <div className="w-12 h-12 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center flex-shrink-0">
-                    <UsersRound className="w-6 h-6 text-white" />
-                  </div>
-                )}
-                <div className="flex-1 text-left min-w-0">
-                  <div className="flex items-center justify-between mb-1">
-                    <p className="text-gray-900 truncate">{group.name}</p>
-                    <span className="text-gray-400 text-xs">{group.memberCount}人</span>
-                  </div>
-                  <p className="text-gray-500 text-sm truncate">
-                    {group.lastMessageSender && `${group.lastMessageSender}: `}
-                    {group.lastMessage || 'メッセージなし'}
-                  </p>
-                  {group.lastMessageTime && (
-                    <p className="text-gray-400 text-xs mt-1">{formatTime(group.lastMessageTime)}</p>
-                  )}
-                </div>
-              </button>
-            ))
+            filteredMembers.map(member => renderMemberItem(member, !!member.isCrossOrg))
           )
         ) : (
-          // 他団体タブ
-          crossOrgConversations.filter(c => c.name.toLowerCase().includes(searchQuery.toLowerCase())).length === 0 ? (
-            <div className="p-4 text-center text-gray-500">
-              {crossOrgConversations.length === 0 ? (
-                <>
-                  <p className="mb-2">他団体との会話がありません</p>
-                  <p className="text-xs">右上の団体選択ボタンから他団体のメンバーを選択してチャットを始めましょう</p>
-                </>
-              ) : (
-                '該当するメンバーが見つかりません'
-              )}
-            </div>
+          filteredGroups.length === 0 ? (
+            <div className="p-4 text-center text-gray-500">グループが見つかりません</div>
           ) : (
-            crossOrgConversations
-              .filter(c => c.name.toLowerCase().includes(searchQuery.toLowerCase()))
-              .map((member) => (
-                <button
-                  key={member.id}
-                  onClick={() => {
-                    setSelectedTarget({ type: 'crossOrgMember', data: member });
-                    setShowMemberList(false);
-                  }}
-                  className={`w-full p-4 flex items-center gap-3 hover:bg-gray-50 transition-colors border-b border-gray-100 ${
-                    selectedTarget?.type === 'crossOrgMember' && selectedTarget.data.id === member.id ? 'bg-blue-50' : ''
-                  }`}
-                >
-                  {member.profileImageUrl ? (
-                    <img
-                      src={member.profileImageUrl}
-                      alt={member.name}
-                      className="w-12 h-12 rounded-full object-cover flex-shrink-0"
-                    />
-                  ) : (
-                    <div className="w-12 h-12 bg-gradient-to-r from-purple-500 to-pink-600 rounded-full flex items-center justify-center flex-shrink-0">
-                      <User className="w-6 h-6 text-white" />
-                    </div>
-                  )}
-                  <div className="flex-1 text-left min-w-0">
-                    <div className="flex items-center justify-between mb-1">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <p className="text-gray-900 truncate">{member.name}</p>
-                        <span className="px-1.5 py-0.5 bg-purple-100 text-purple-700 rounded text-xs flex-shrink-0">
-                          {member.organizationName}
-                        </span>
-                      </div>
-                      {(member.unreadCount ?? 0) > 0 && (
-                        <span className="ml-2 px-2 py-0.5 bg-red-500 text-white rounded-full text-xs flex-shrink-0">
-                          {member.unreadCount}
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-gray-500 text-sm truncate">
-                      {member.lastMessageType === 'image' ? '画像' :
-                       member.lastMessageType === 'video' ? '動画' :
-                       member.lastMessageType === 'file' ? 'ファイル' :
-                       member.lastMessage || 'メッセージなし'}
-                    </p>
-                    {member.lastMessageTime && (
-                      <p className="text-gray-400 text-xs mt-1">{formatTime(member.lastMessageTime)}</p>
-                    )}
-                  </div>
-                </button>
-              ))
+            filteredGroups.map(group => renderGroupItem(group))
           )
         )}
       </div>
@@ -3449,7 +3444,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                             },
                           });
                           setShowMemberList(false);
-                          setActiveTab('crossOrg');
+                          setActiveTab('members');
                         }}
                         className="w-full flex items-center gap-3 p-3 bg-gray-50 rounded-xl hover:bg-gray-100 transition-colors text-left"
                       >
