@@ -577,28 +577,30 @@ export function Dashboard({
 
   return (
     <div className="fixed inset-0 flex flex-col bg-gray-50" style={{ height: isIOSPWA ? `${viewportHeight}px` : '100dvh' }}>
+      {/* 共通ヘッダー（チャット以外で表示） */}
+      {activeTab !== 'chat' && (
+        <header className="bg-white shadow-sm flex-shrink-0">
+          <div className="px-4 py-3 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <button onClick={onBackToOrganizationSelector} className="p-1.5 text-gray-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors" title="団体選択に戻る">
+                <Building2 className="w-5 h-5" />
+              </button>
+              <h1 className="text-gray-900 text-lg font-bold truncate">{organizationName}</h1>
+            </div>
+            <div className="flex items-center gap-3">
+              <NotificationBadge count={unreadCount} onClick={() => setShowNotifications(true)} />
+              <button onClick={handleLogoutClick} className="p-1.5 text-gray-500 hover:text-gray-900 transition-colors">
+                <LogOut className="w-5 h-5" />
+              </button>
+            </div>
+          </div>
+        </header>
+      )}
+
       {/* メインコンテンツエリア */}
       <div className="flex-1 overflow-hidden relative">
         {/* ホーム */}
         <div style={{ display: activeTab === 'home' ? 'flex' : 'none' }} className="h-full flex-col">
-          {/* ホームヘッダー */}
-          <header className="bg-white shadow-sm flex-shrink-0">
-            <div className="px-4 py-3 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <button onClick={onBackToOrganizationSelector} className="p-1.5 text-gray-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors" title="団体選択に戻る">
-                  <Building2 className="w-5 h-5" />
-                </button>
-                <h1 className="text-gray-900 text-lg font-bold truncate">{organizationName}</h1>
-              </div>
-              <div className="flex items-center gap-3">
-                <NotificationBadge count={unreadCount} onClick={() => setShowNotifications(true)} />
-                <button onClick={handleLogoutClick} className="p-1.5 text-gray-500 hover:text-gray-900 transition-colors">
-                  <LogOut className="w-5 h-5" />
-                </button>
-              </div>
-            </div>
-          </header>
-
           <div className="flex-1 overflow-y-auto">
             <div className="px-4 py-4 space-y-4">
               {/* サマリーカード */}
