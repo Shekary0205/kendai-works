@@ -1681,7 +1681,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   );
 
   return (
-    <div className="fixed inset-0 bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50">
+    <div className="absolute inset-0 bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex flex-col">
       {/* ヘッダー */}
       <div className="bg-white shadow-md">
         <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
@@ -1738,8 +1738,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
 
       {/* チャットエリア */}
       <div
-        className="flex bg-white"
-        style={{ height: (isIOSPWA || isMobile) ? `${viewportHeight - 73}px` : 'calc(100dvh - 73px)' }}
+        className="flex bg-white flex-1 min-h-0"
       >
         {/* メンバー/グループリスト（デスクトップ） */}
         <div className="hidden lg:flex w-80 border-r border-gray-200 flex-col flex-shrink-0">
