@@ -8084,11 +8084,10 @@ app.get("/make-server-04680042/chats/:organizationId/groups", async (c) => {
       return c.json({ success: true, groups: [] });
     }
 
-    // グループ情報を取得
+    // グループ情報を取得（他団体メンバーも参加グループを表示するためorg_idフィルタなし）
     const { data: groups, error: groupsError } = await supabase
       .from('chat_groups')
       .select('*')
-      .eq('organization_id', organizationId)
       .in('id', groupIds)
       .order('updated_at', { ascending: false });
 
