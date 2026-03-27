@@ -204,43 +204,6 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   const supabase = createClient();
   const { isIOSPWA, viewportHeight, isMobile } = useIOSPWA();
 
-  // キーボード表示時のビューポート調整
-  const chatContainerRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const viewport = window.visualViewport;
-    if (!viewport) return;
-
-    const handleViewportResize = () => {
-      if (chatContainerRef.current) {
-        const keyboardOffset = window.innerHeight - viewport.height;
-        if (keyboardOffset > 50) {
-          // キーボードが表示されている
-          chatContainerRef.current.style.height = `${viewport.height}px`;
-          chatContainerRef.current.style.position = 'fixed';
-          chatContainerRef.current.style.top = `${viewport.offsetTop}px`;
-          chatContainerRef.current.style.left = '0';
-          chatContainerRef.current.style.right = '0';
-          chatContainerRef.current.style.zIndex = '50';
-        } else {
-          // キーボードが非表示
-          chatContainerRef.current.style.height = '';
-          chatContainerRef.current.style.position = 'absolute';
-          chatContainerRef.current.style.top = '';
-          chatContainerRef.current.style.left = '';
-          chatContainerRef.current.style.right = '';
-          chatContainerRef.current.style.zIndex = '';
-        }
-      }
-    };
-
-    viewport.addEventListener('resize', handleViewportResize);
-    viewport.addEventListener('scroll', handleViewportResize);
-    return () => {
-      viewport.removeEventListener('resize', handleViewportResize);
-      viewport.removeEventListener('scroll', handleViewportResize);
-    };
-  }, []);
-
   // URLパラメータからチャット相手を復元する関数
   const restoreChatTargetFromUrl = useCallback(() => {
     const url = new URL(window.location.href);
@@ -1718,7 +1681,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   );
 
   return (
-    <div ref={chatContainerRef} className="absolute inset-0 bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex flex-col">
+    <div className="absolute inset-0 bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex flex-col">
       {/* ヘッダー */}
       <div className="bg-white shadow-md">
         <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
@@ -2414,13 +2377,10 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                         }
                       }}
                       onFocus={() => {
-                        // キーボード表示時にメッセージ一覧を最下部にスクロール
+                        // キーボード表示後に入力エリアが見えるよう調整
                         setTimeout(() => {
-                          window.scrollTo(0, 0);
-                          document.body.scrollTop = 0;
-                          document.documentElement.scrollTop = 0;
-                          messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-                        }, 300);
+                          inputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                        }, 400);
                       }}
                       placeholder="メッセージを入力..."
                       disabled={sending || uploading}
