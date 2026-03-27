@@ -221,8 +221,8 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     return () => window.removeEventListener('scroll', preventPageScroll);
   }, []);
 
-  // キーボード表示時：コンテナの高さをvisualViewportに合わせて縮小
-  // heightを直接指定することでCSSのinset:0のbottomを上書きし確実に縮む
+  // キーボード表示時：position:fixedに切り替えてビューポートに直接合わせる
+  // absolute+inset:0の親CSSに影響されないためfixedが最も確実
   const chatContainerRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -232,6 +232,32 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     let baseHeight = viewport.height;
     let isKeyboardVisible = false;
 
+    const applyKeyboardLayout = (vpHeight: number) => {
+      container.style.position = 'fixed';
+      container.style.top = '0';
+      container.style.left = '0';
+      container.style.right = '0';
+      container.style.bottom = 'auto';
+      container.style.height = `${vpHeight}px`;
+      container.style.zIndex = '50';
+      isKeyboardVisible = true;
+      const msgContainer = messagesEndRef.current?.parentElement;
+      if (msgContainer) {
+        msgContainer.scrollTop = msgContainer.scrollHeight;
+      }
+    };
+
+    const resetLayout = () => {
+      container.style.position = '';
+      container.style.top = '';
+      container.style.left = '';
+      container.style.right = '';
+      container.style.bottom = '';
+      container.style.height = '';
+      container.style.zIndex = '';
+      isKeyboardVisible = false;
+    };
+
     const adjustLayout = () => {
       const currentHeight = viewport.height;
       const active = document.activeElement;
@@ -240,48 +266,34 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
       );
 
       if (!isInputFocused) {
-        // 基準高さを更新
         if (currentHeight > baseHeight - 50) {
           baseHeight = Math.max(baseHeight, currentHeight);
         }
-        if (isKeyboardVisible) {
-          container.style.height = '';
-          isKeyboardVisible = false;
-        }
+        if (isKeyboardVisible) resetLayout();
         return;
       }
 
       const diff = baseHeight - currentHeight;
       if (diff > 150) {
-        container.style.height = `${currentHeight}px`;
-        isKeyboardVisible = true;
-        const msgContainer = messagesEndRef.current?.parentElement;
-        if (msgContainer) {
-          msgContainer.scrollTop = msgContainer.scrollHeight;
-        }
+        applyKeyboardLayout(currentHeight);
       }
     };
 
-    // visualViewport.resizeで検出（キーボード開閉時に発火）
-    const onResize = () => adjustLayout();
-    viewport.addEventListener('resize', onResize);
+    // visualViewport.resizeで検出
+    viewport.addEventListener('resize', adjustLayout);
 
-    // focusin/focusoutでも検出（visualViewportが効かない場合のフォールバック）
+    // focusin/focusoutでも検出（フォールバック）
     const onFocusIn = (e: FocusEvent) => {
       const target = e.target as HTMLElement;
       if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') {
-        // キーボードアニメーション完了後に調整（iOS: ~300ms）
         setTimeout(adjustLayout, 400);
       }
     };
     const onFocusOut = () => {
       setTimeout(() => {
-        if (!document.activeElement || (
-          document.activeElement.tagName !== 'INPUT' &&
-          document.activeElement.tagName !== 'TEXTAREA'
-        )) {
-          container.style.height = '';
-          isKeyboardVisible = false;
+        const active = document.activeElement;
+        if (!active || (active.tagName !== 'INPUT' && active.tagName !== 'TEXTAREA')) {
+          resetLayout();
           baseHeight = Math.max(baseHeight, viewport.height);
         }
       }, 200);
@@ -290,10 +302,10 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     document.addEventListener('focusout', onFocusOut);
 
     return () => {
-      viewport.removeEventListener('resize', onResize);
+      viewport.removeEventListener('resize', adjustLayout);
       document.removeEventListener('focusin', onFocusIn);
       document.removeEventListener('focusout', onFocusOut);
-      container.style.height = '';
+      resetLayout();
     };
   }, []);
 
