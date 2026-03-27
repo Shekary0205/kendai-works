@@ -811,6 +811,17 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     }
   }, [loading, members, groups, crossOrgConversations, initialRestoreDone, restoreChatTargetFromUrl, initialChatTargetId, onClearInitialTarget]);
 
+  // 会話一覧を定期的に更新（新着メッセージをメンバーリストに反映）
+  useEffect(() => {
+    if (loading) return;
+    const listPolling = setInterval(() => {
+      fetchConversations();
+      fetchGroups();
+      fetchCrossOrgConversations();
+    }, 5000);
+    return () => clearInterval(listPolling);
+  }, [loading, fetchConversations, fetchGroups, fetchCrossOrgConversations]);
+
   // ターゲット選択時にメッセージを取得
   useEffect(() => {
     if (selectedTarget) {
