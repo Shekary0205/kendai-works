@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Calendar, MessageCircle, Users, Settings, LogOut, ArrowLeft, ListTodo, Plus, Folder, BookOpen, Megaphone, X, Check, Trash2, Clock, Loader2, Package, ClipboardList, Building2, Wallet } from 'lucide-react';
+import { Calendar, MessageCircle, Users, Settings, LogOut, ArrowLeft, ListTodo, Plus, Folder, BookOpen, Megaphone, X, Check, Trash2, Clock, Loader2, Package, ClipboardList, Building2, Wallet, Home, Menu } from 'lucide-react';
 import { ConfirmDialog } from './ConfirmDialog';
 import { SharedCalendar } from './SharedCalendar';
 import { TodoList } from './TodoList';
@@ -33,6 +33,9 @@ interface DashboardProps {
   onOrganizationJoined?: (org: Organization) => void;
 }
 
+type TabType = 'home' | 'chat' | 'calendar' | 'projects' | 'more';
+type MoreSubView = null | 'accounting' | 'survey' | 'equipment' | 'manual' | 'members' | 'todo' | 'settings';
+
 export function Dashboard({
   organizationName,
   organizationId,
@@ -53,118 +56,102 @@ export function Dashboard({
   const [chatTargetId, setChatTargetId] = useState<string | null>(null);
   // プッシュ通知からの支出伺い詳細ナビゲーション用
   const [initialExpenseId, setInitialExpenseId] = useState<string | null>(null);
-  const [currentView, setCurrentViewState] = useState<'dashboard' | 'calendar' | 'todo' | 'settings' | 'members' | 'chat' | 'projects' | 'manual' | 'equipment' | 'survey' | 'accounting'>(() => {
-    // URLから初期ビューを取得
+
+  // タブナビゲーション
+  const [activeTab, setActiveTabState] = useState<TabType>(() => {
     const params = new URLSearchParams(window.location.search);
-    const view = params.get('view');
-    if (view && ['dashboard', 'calendar', 'todo', 'settings', 'members', 'chat', 'projects', 'manual', 'equipment', 'survey', 'accounting'].includes(view)) {
-      return view as typeof currentView;
+    const tab = params.get('tab');
+    if (tab && ['home', 'chat', 'calendar', 'projects', 'more'].includes(tab)) {
+      return tab as TabType;
     }
-    return 'dashboard';
+    return 'home';
   });
+  const [moreSubView, setMoreSubViewState] = useState<MoreSubView>(() => {
+    const params = new URLSearchParams(window.location.search);
+    const sub = params.get('sub');
+    if (sub && ['accounting', 'survey', 'equipment', 'manual', 'members', 'todo', 'settings'].includes(sub)) {
+      return sub as MoreSubView;
+    }
+    return null;
+  });
+
   const [currentUserRole, setCurrentUserRole] = useState<'admin' | 'member' | 'accountant'>('member');
   const { isIOSPWA, viewportHeight } = useIOSPWA();
 
-  // スクロール位置を管理するためのスタック
-  const scrollStackRef = useRef<{ view: string; scrollY: number }[]>([]);
-
-  // ビュー変更時にブラウザ履歴を更新（スクロール位置を保存）
-  const setCurrentView = useCallback((view: typeof currentView, saveScroll = true) => {
-    if (saveScroll && currentView !== view) {
-      // 現在のスクロール位置を保存
-      scrollStackRef.current.push({
-        view: currentView,
-        scrollY: window.scrollY,
-      });
+  // タブ変更時にURL更新
+  const setActiveTab = useCallback((tab: TabType) => {
+    setActiveTabState(tab);
+    if (tab !== 'more') {
+      setMoreSubViewState(null);
     }
-    setCurrentViewState(view);
     const url = new URL(window.location.href);
-    if (view === 'dashboard') {
-      url.searchParams.delete('view');
-    } else {
-      url.searchParams.set('view', view);
-    }
-    window.history.pushState({ view }, '', url.toString());
-    // 新しいビューに遷移したら画面トップへ
-    if (saveScroll) {
-      requestAnimationFrame(() => {
-        window.scrollTo(0, 0);
-      });
-    }
-  }, [currentView]);
+    url.searchParams.set('tab', tab);
+    url.searchParams.delete('sub');
+    window.history.pushState({ tab, sub: null }, '', url.toString());
+  }, []);
 
-  // 前の画面に戻る（スクロール位置を復元）
-  const goBackWithScroll = useCallback(() => {
-    const previous = scrollStackRef.current.pop();
-    if (previous) {
-      setCurrentViewState(previous.view as typeof currentView);
-      const url = new URL(window.location.href);
-      if (previous.view === 'dashboard') {
-        url.searchParams.delete('view');
-      } else {
-        url.searchParams.set('view', previous.view);
-      }
-      window.history.replaceState({ view: previous.view }, '', url.toString());
-      requestAnimationFrame(() => {
-        window.scrollTo(0, previous.scrollY);
-      });
+  const setMoreSubView = useCallback((sub: MoreSubView) => {
+    setMoreSubViewState(sub);
+    const url = new URL(window.location.href);
+    if (sub) {
+      url.searchParams.set('tab', 'more');
+      url.searchParams.set('sub', sub);
     } else {
-      setCurrentView('dashboard', false);
+      url.searchParams.set('tab', 'more');
+      url.searchParams.delete('sub');
     }
-  }, [setCurrentView]);
+    window.history.pushState({ tab: 'more', sub }, '', url.toString());
+  }, []);
 
-  // ブラウザの戻る・進むボタンに対応
+  // ブラウザの戻る・進むボタン
   useEffect(() => {
     const handlePopState = (event: PopStateEvent) => {
-      if (event.state?.view) {
-        setCurrentViewState(event.state.view);
+      if (event.state?.tab) {
+        setActiveTabState(event.state.tab);
+        setMoreSubViewState(event.state.sub || null);
       } else {
-        // viewがない場合はURLから取得
         const params = new URLSearchParams(window.location.search);
-        const view = params.get('view');
-        if (view && ['dashboard', 'calendar', 'todo', 'settings', 'members', 'chat', 'projects', 'manual', 'equipment', 'survey'].includes(view)) {
-          setCurrentViewState(view as typeof currentView);
-        } else {
-          setCurrentViewState('dashboard');
-        }
+        const tab = params.get('tab') as TabType || 'home';
+        const sub = params.get('sub') as MoreSubView || null;
+        setActiveTabState(tab);
+        setMoreSubViewState(sub);
       }
     };
-
     window.addEventListener('popstate', handlePopState);
-
-    // 初回ロード時に現在の状態を履歴に追加
+    // 初回ロード
     const params = new URLSearchParams(window.location.search);
-    const view = params.get('view') || 'dashboard';
-    window.history.replaceState({ view }, '', window.location.href);
-
-    return () => {
-      window.removeEventListener('popstate', handlePopState);
-    };
+    const tab = params.get('tab') || 'home';
+    const sub = params.get('sub') || null;
+    window.history.replaceState({ tab, sub }, '', window.location.href);
+    return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
   // プッシュ通知クリック時のナビゲーション処理
   const handleNotificationNavigation = useCallback((link: string) => {
     if (link.startsWith('chat:')) {
-      // chat:member:ID or chat:group:ID 形式
       const targetId = link.replace('chat:', '');
       setChatTargetId(targetId);
-      setCurrentView('chat');
+      setActiveTab('chat');
     } else if (link === 'chat') {
-      setCurrentView('chat');
+      setActiveTab('chat');
     } else if (link === 'todo') {
-      setCurrentView('todo');
+      setActiveTabState('more');
+      setMoreSubView('todo');
     } else if (link === 'calendar') {
-      setCurrentView('calendar');
+      setActiveTab('calendar');
     } else if (link === 'members') {
-      setCurrentView('members');
+      setActiveTabState('more');
+      setMoreSubView('members');
     } else if (link === 'accounting') {
-      setCurrentView('accounting');
+      setActiveTabState('more');
+      setMoreSubView('accounting');
     } else if (link.startsWith('accounting:')) {
       const expenseId = link.replace('accounting:', '');
       setInitialExpenseId(expenseId);
-      setCurrentView('accounting');
+      setActiveTabState('more');
+      setMoreSubView('accounting');
     }
-  }, [setCurrentView]);
+  }, [setActiveTab, setMoreSubView]);
 
   // Service Workerからのプッシュ通知クリックメッセージを受信
   useEffect(() => {
@@ -176,12 +163,10 @@ export function Dashboard({
 
     navigator.serviceWorker?.addEventListener('message', handleServiceWorkerMessage);
 
-    // URLパラメータからのプッシュ通知ナビゲーション（アプリが閉じていた場合）
     const params = new URLSearchParams(window.location.search);
     const notificationLink = params.get('notificationLink');
     if (notificationLink) {
       handleNotificationNavigation(notificationLink);
-      // パラメータをクリーンアップ
       const url = new URL(window.location.href);
       url.searchParams.delete('notificationLink');
       window.history.replaceState(null, '', url.toString());
@@ -193,63 +178,48 @@ export function Dashboard({
   }, [handleNotificationNavigation]);
 
   // タスクへのナビゲーションハンドラ
-  const handleNavigateToTask = useCallback((taskType: 'todo' | 'project', taskId: string, projectId?: string) => {
+  const handleNavigateToTask = useCallback((taskType: 'todo' | 'project', taskId: string, projectIdParam?: string) => {
     setSelectedTaskId(taskId);
     setNavigatedFromCalendar(true);
-    setShowTasksOnCalendar(true);
-    if (taskType === 'project' && projectId) {
-      setSelectedProjectId(projectId);
-      setCurrentView('projects');
+    if (taskType === 'project' && projectIdParam) {
+      setSelectedProjectId(projectIdParam);
+      setActiveTab('projects');
     } else {
       setSelectedProjectId(null);
-      setCurrentView('todo');
+      setActiveTabState('more');
+      setMoreSubView('todo');
     }
-  }, [setCurrentView]);
+  }, [setActiveTab, setMoreSubView]);
 
-  // タスク選択をクリアし、カレンダーから遷移した場合はカレンダーに戻る
+  // タスク選択をクリア
   const handleClearTaskSelection = useCallback(() => {
     setSelectedTaskId(null);
     setSelectedProjectId(null);
     if (navigatedFromCalendar) {
       setNavigatedFromCalendar(false);
-      setCurrentView('calendar');
+      setActiveTab('calendar');
     }
-  }, [navigatedFromCalendar, setCurrentView]);
+  }, [navigatedFromCalendar, setActiveTab]);
 
-  // メンバー情報（APIから取得）
-  interface Member {
-    id: string;
-    name: string;
-  }
+  // メンバー情報
+  interface Member { id: string; name: string; }
   const [members, setMembers] = useState<Member[]>([]);
 
-  // ユーザーのロールとメンバー情報を取得
   useEffect(() => {
     const fetchMembersAndRole = async () => {
       try {
         const supabase = createClient();
         const { data: { session } } = await supabase.auth.getSession();
-
         if (session?.access_token) {
           const response = await fetch(
             `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/members`,
-            {
-              headers: {
-                'Authorization': `Bearer ${session.access_token}`,
-              },
-            }
+            { headers: { 'Authorization': `Bearer ${session.access_token}` } }
           );
-
           const result = await response.json();
           if (response.ok) {
-            if (result.currentUserRole) {
-              setCurrentUserRole(result.currentUserRole);
-            }
+            if (result.currentUserRole) setCurrentUserRole(result.currentUserRole);
             if (result.members) {
-              setMembers(result.members.map((m: { id: string; name: string }) => ({
-                id: m.id,
-                name: m.name,
-              })));
+              setMembers(result.members.map((m: { id: string; name: string }) => ({ id: m.id, name: m.name })));
             }
           }
         }
@@ -257,25 +227,18 @@ export function Dashboard({
         console.error('Failed to fetch members:', error);
       }
     };
-
     fetchMembersAndRole();
   }, [organizationId]);
+
+  // 通知
   const [showNotifications, setShowNotifications] = useState(false);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
 
-  // 未読通知数を各カテゴリごとに計算
-  const unreadChatCount = notifications.filter(
-    n => !n.read && (n.type === 'chat_message' || n.type === 'mention')
-  ).length;
-  const unreadTaskCount = notifications.filter(
-    n => !n.read && (n.type === 'task_assigned' || n.type === 'task_comment')
-  ).length;
-  const unreadSurveyCount = notifications.filter(
-    n => !n.read && n.type === 'survey'
-  ).length;
+  const unreadChatCount = notifications.filter(n => !n.read && (n.type === 'chat_message' || n.type === 'mention')).length;
+  const unreadTaskCount = notifications.filter(n => !n.read && (n.type === 'task_assigned' || n.type === 'task_comment')).length;
+  const unreadSurveyCount = notifications.filter(n => !n.read && n.type === 'survey').length;
 
-  // 会計管理バッジ用カウント
   const [accountingBadgeCount, setAccountingBadgeCount] = useState(0);
 
   useEffect(() => {
@@ -297,105 +260,66 @@ export function Dashboard({
       }
     };
     fetchAccountingCounts();
-  }, [organizationId, currentView]);
+  }, [organizationId, activeTab]);
 
-  // 特定タイプの通知を一括既読にする関数
+  const moreBadgeCount = unreadSurveyCount + accountingBadgeCount;
+
+  // 通知関連
   const markNotificationsByTypeAsRead = async (types: string[]) => {
-    const targetNotifications = notifications.filter(
-      n => !n.read && types.includes(n.type)
-    );
+    const targetNotifications = notifications.filter(n => !n.read && types.includes(n.type));
     if (targetNotifications.length === 0) return;
-
     try {
       const supabase = createClient();
       const { data: { session } } = await supabase.auth.getSession();
       if (!session?.access_token) return;
-
-      // 各通知を既読にする
       await Promise.all(
         targetNotifications.map(n =>
-          fetch(
-            `https://${projectId}.supabase.co/functions/v1/make-server-04680042/notifications/${n.id}/read`,
-            {
-              method: 'PUT',
-              headers: { 'Authorization': `Bearer ${session.access_token}` },
-            }
-          )
+          fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/notifications/${n.id}/read`, {
+            method: 'PUT', headers: { 'Authorization': `Bearer ${session.access_token}` },
+          })
         )
       );
-
-      // ローカルステートを更新
-      setNotifications(prev =>
-        prev.map(n =>
-          types.includes(n.type) ? { ...n, read: true } : n
-        )
-      );
+      setNotifications(prev => prev.map(n => types.includes(n.type) ? { ...n, read: true } : n));
     } catch (error) {
       console.error('Failed to mark notifications as read:', error);
     }
   };
 
-  // 特定の通知IDリストを既読にする関数
   const markNotificationsByIdsAsRead = async (ids: string[]) => {
     if (ids.length === 0) return;
-
     try {
       const supabase = createClient();
       const { data: { session } } = await supabase.auth.getSession();
       if (!session?.access_token) return;
-
       await Promise.all(
         ids.map(id =>
-          fetch(
-            `https://${projectId}.supabase.co/functions/v1/make-server-04680042/notifications/${id}/read`,
-            {
-              method: 'PUT',
-              headers: { 'Authorization': `Bearer ${session.access_token}` },
-            }
-          )
+          fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/notifications/${id}/read`, {
+            method: 'PUT', headers: { 'Authorization': `Bearer ${session.access_token}` },
+          })
         )
       );
-
-      setNotifications(prev =>
-        prev.map(n =>
-          ids.includes(n.id) ? { ...n, read: true } : n
-        )
-      );
+      setNotifications(prev => prev.map(n => ids.includes(n.id) ? { ...n, read: true } : n));
     } catch (error) {
       console.error('Failed to mark notifications as read:', error);
     }
   };
 
-  // 通知を取得
   const fetchNotifications = async () => {
     try {
       setNotificationsLoading(true);
       const supabase = createClient();
       const { data: { session } } = await supabase.auth.getSession();
-
       if (!session?.access_token) return;
-
       const response = await fetch(
         `https://${projectId}.supabase.co/functions/v1/make-server-04680042/notifications/${organizationId}`,
-        {
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-          },
-        }
+        { headers: { 'Authorization': `Bearer ${session.access_token}` } }
       );
-
       const result = await response.json();
       if (response.ok && result.notifications) {
         setNotifications(result.notifications.map((n: any) => ({
-          id: n.id,
-          type: n.type,
-          title: n.title,
-          description: n.message,
-          timestamp: new Date(n.created_at),
-          read: n.is_read,
-          sender: n.sender_name,
-          link: n.link,
-          relatedId: n.related_id,
+          id: n.id, type: n.type, title: n.title, description: n.message,
+          timestamp: new Date(n.created_at), read: n.is_read, sender: n.sender_name,
+          link: n.link, relatedId: n.related_id,
         })));
       }
     } catch (error) {
@@ -405,23 +329,16 @@ export function Dashboard({
     }
   };
 
-  // 初回取得と定期的な更新
   useEffect(() => {
     fetchNotifications();
-    const interval = setInterval(fetchNotifications, 30000); // 30秒ごとに更新
+    const interval = setInterval(fetchNotifications, 30000);
     return () => clearInterval(interval);
   }, [organizationId]);
 
-  // 全体通知（お知らせ）用の状態
+  // 全体通知（お知らせ）
   interface Announcement {
-    id: string;
-    title: string;
-    description: string;
-    color: string;
-    created_by: string;
-    created_by_name: string;
-    is_approved: boolean;
-    created_at: string;
+    id: string; title: string; description: string; color: string;
+    created_by: string; created_by_name: string; is_approved: boolean; created_at: string;
   }
 
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
@@ -451,22 +368,14 @@ export function Dashboard({
     return found ? found.bg : 'bg-blue-500';
   };
 
-  // 全体通知を取得
   const fetchAnnouncements = async (includePending = false) => {
     try {
       setAnnouncementsLoading(true);
       const supabase = createClient();
       const { data: { session } } = await supabase.auth.getSession();
-
       if (!session?.access_token) return;
-
       const url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/announcements/${organizationId}${includePending ? '?includePending=true' : ''}`;
-      const response = await fetch(url, {
-        headers: {
-          'Authorization': `Bearer ${session.access_token}`,
-        },
-      });
-
+      const response = await fetch(url, { headers: { 'Authorization': `Bearer ${session.access_token}` } });
       const result = await response.json();
       if (response.ok && result.announcements) {
         setAnnouncements(result.announcements);
@@ -479,57 +388,34 @@ export function Dashboard({
     }
   };
 
-  // 初回取得
   useEffect(() => {
     fetchAnnouncements(currentUserRole === 'admin');
   }, [organizationId, currentUserRole]);
 
-  const handleLogoutClick = () => {
-    setShowLogoutConfirm(true);
-  };
+  const handleLogoutClick = () => setShowLogoutConfirm(true);
+  const handleConfirmLogout = () => { setShowLogoutConfirm(false); onLogout(); };
+  const handleCancelLogout = () => setShowLogoutConfirm(false);
 
-  const handleConfirmLogout = () => {
-    setShowLogoutConfirm(false);
-    onLogout();
-  };
-
-  const handleCancelLogout = () => {
-    setShowLogoutConfirm(false);
-  };
-
-  // 全体通知を作成
   const handleCreateAnnouncement = async () => {
     if (!newAnnouncementTitle.trim()) return;
-
     setCreatingAnnouncement(true);
     try {
       const supabase = createClient();
       const { data: { session } } = await supabase.auth.getSession();
-
       if (!session?.access_token) return;
-
       const response = await fetch(
         `https://${projectId}.supabase.co/functions/v1/make-server-04680042/announcements/${organizationId}`,
         {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${session.access_token}`,
-          },
-          body: JSON.stringify({
-            title: newAnnouncementTitle.trim(),
-            description: newAnnouncementDescription.trim(),
-            color: newAnnouncementColor,
-          }),
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${session.access_token}` },
+          body: JSON.stringify({ title: newAnnouncementTitle.trim(), description: newAnnouncementDescription.trim(), color: newAnnouncementColor }),
         }
       );
-
       const result = await response.json();
       if (response.ok) {
         if (result.needsApproval) {
           alert('通知を申請しました。管理者の承認後に公開されます。');
         } else {
-          // 管理者の場合は直接追加
           setAnnouncements([result.announcement, ...announcements]);
         }
         setShowAddAnnouncementModal(false);
@@ -547,102 +433,62 @@ export function Dashboard({
     }
   };
 
-  // 全体通知を承認
   const handleApproveAnnouncement = async (announcementId: string) => {
     try {
       const supabase = createClient();
       const { data: { session } } = await supabase.auth.getSession();
-
       if (!session?.access_token) return;
-
       const response = await fetch(
         `https://${projectId}.supabase.co/functions/v1/make-server-04680042/announcements/${organizationId}/${announcementId}/approve`,
-        {
-          method: 'PUT',
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-          },
-        }
+        { method: 'PUT', headers: { 'Authorization': `Bearer ${session.access_token}` } }
       );
-
       if (response.ok) {
-        // 承認済みに更新
-        setAnnouncements(announcements.map(a =>
-          a.id === announcementId ? { ...a, is_approved: true } : a
-        ));
+        setAnnouncements(announcements.map(a => a.id === announcementId ? { ...a, is_approved: true } : a));
         setPendingCount(Math.max(0, pendingCount - 1));
       }
-    } catch (error) {
-      console.error('Failed to approve announcement:', error);
-    }
+    } catch (error) { console.error('Failed to approve announcement:', error); }
   };
 
-  // 全体通知を却下
   const handleRejectAnnouncement = async (announcementId: string) => {
     if (!confirm('この通知を却下しますか？')) return;
-
     try {
       const supabase = createClient();
       const { data: { session } } = await supabase.auth.getSession();
-
       if (!session?.access_token) return;
-
       const response = await fetch(
         `https://${projectId}.supabase.co/functions/v1/make-server-04680042/announcements/${organizationId}/${announcementId}/reject`,
-        {
-          method: 'DELETE',
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-          },
-        }
+        { method: 'DELETE', headers: { 'Authorization': `Bearer ${session.access_token}` } }
       );
-
       if (response.ok) {
         setAnnouncements(announcements.filter(a => a.id !== announcementId));
         setPendingCount(Math.max(0, pendingCount - 1));
       }
-    } catch (error) {
-      console.error('Failed to reject announcement:', error);
-    }
+    } catch (error) { console.error('Failed to reject announcement:', error); }
   };
 
-  // 全体通知を削除
   const handleDeleteAnnouncement = async (announcementId: string) => {
     if (!confirm('この通知を削除しますか？')) return;
-
     try {
       const supabase = createClient();
       const { data: { session } } = await supabase.auth.getSession();
-
       if (!session?.access_token) return;
-
       const response = await fetch(
         `https://${projectId}.supabase.co/functions/v1/make-server-04680042/announcements/${organizationId}/${announcementId}`,
-        {
-          method: 'DELETE',
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-          },
-        }
+        { method: 'DELETE', headers: { 'Authorization': `Bearer ${session.access_token}` } }
       );
-
       if (response.ok) {
         setAnnouncements(announcements.filter(a => a.id !== announcementId));
         setShowAnnouncementDetail(null);
       }
-    } catch (error) {
-      console.error('Failed to delete announcement:', error);
-    }
+    } catch (error) { console.error('Failed to delete announcement:', error); }
   };
 
-  // 時間フォーマット
   const formatAnnouncementTime = (dateString: string) => {
     const date = new Date(dateString);
     const now = new Date();
     const diff = now.getTime() - date.getTime();
     const hours = Math.floor(diff / 3600000);
     const days = Math.floor(diff / 86400000);
-
     if (hours < 1) return 'たった今';
     if (hours < 24) return `${hours}時間前`;
     if (days < 7) return `${days}日前`;
@@ -653,400 +499,222 @@ export function Dashboard({
     try {
       const supabase = createClient();
       const { data: { session } } = await supabase.auth.getSession();
-
       if (!session?.access_token) return;
-
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/notifications/${id}/read`,
-        {
-          method: 'PUT',
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-          },
-        }
-      );
-
-      if (response.ok) {
-        setNotifications(notifications.map(n =>
-          n.id === id ? { ...n, read: true } : n
-        ));
-      }
-    } catch (error) {
-      console.error('Failed to mark notification as read:', error);
-    }
+      await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/notifications/${id}/read`, {
+        method: 'PUT', headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+      setNotifications(notifications.map(n => n.id === id ? { ...n, read: true } : n));
+    } catch (error) { console.error('Failed to mark notification as read:', error); }
   };
 
   const handleMarkAllAsRead = async () => {
     try {
       const supabase = createClient();
       const { data: { session } } = await supabase.auth.getSession();
-
       if (!session?.access_token) return;
-
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/notifications/${organizationId}/read-all`,
-        {
-          method: 'PUT',
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-          },
-        }
-      );
-
-      if (response.ok) {
-        setNotifications(notifications.map(n => ({ ...n, read: true })));
-      }
-    } catch (error) {
-      console.error('Failed to mark all notifications as read:', error);
-    }
+      await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/notifications/${organizationId}/read-all`, {
+        method: 'PUT', headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+      setNotifications(notifications.map(n => ({ ...n, read: true })));
+    } catch (error) { console.error('Failed to mark all notifications as read:', error); }
   };
 
   const handleDeleteNotification = (id: string) => {
-    // 削除はUI上でのみ行う（APIには削除エンドポイントを追加しない場合）
     setNotifications(notifications.filter(n => n.id !== id));
   };
 
   const handleNotificationClick = (notification: Notification) => {
-    // 通知のリンクに基づいてナビゲート
-    if (notification.link) {
-      handleNotificationNavigation(notification.link);
-    }
+    if (notification.link) handleNotificationNavigation(notification.link);
     setShowNotifications(false);
   };
 
   const unreadCount = notifications.filter(n => !n.read).length;
 
+  // 「その他」メニュー定義
+  const moreMenuItems = [
+    { id: 'accounting' as MoreSubView, label: '会計管理', icon: Wallet, bgColor: 'bg-emerald-100', iconColor: 'text-emerald-600', badge: accountingBadgeCount },
+    { id: 'survey' as MoreSubView, label: 'アンケート', icon: ClipboardList, bgColor: 'bg-red-100', iconColor: 'text-red-600', badge: unreadSurveyCount },
+    { id: 'equipment' as MoreSubView, label: '備品管理', icon: Package, bgColor: 'bg-orange-100', iconColor: 'text-orange-600', badge: 0 },
+    { id: 'manual' as MoreSubView, label: 'マニュアル', icon: BookOpen, bgColor: 'bg-gray-100', iconColor: 'text-gray-600', badge: 0 },
+    { id: 'members' as MoreSubView, label: 'メンバー管理', icon: Users, bgColor: 'bg-purple-100', iconColor: 'text-purple-600', badge: 0 },
+    { id: 'todo' as MoreSubView, label: 'Todoリスト', icon: ListTodo, bgColor: 'bg-green-100', iconColor: 'text-green-600', badge: 0 },
+    { id: 'settings' as MoreSubView, label: '設定', icon: Settings, bgColor: 'bg-gray-100', iconColor: 'text-gray-600', badge: 0 },
+  ];
+
+  // タブ定義
+  const tabs = [
+    { id: 'home' as TabType, label: 'ホーム', icon: Home, badge: 0 },
+    { id: 'chat' as TabType, label: 'トーク', icon: MessageCircle, badge: unreadChatCount },
+    { id: 'calendar' as TabType, label: 'スケジュール', icon: Calendar, badge: 0 },
+    { id: 'projects' as TabType, label: 'プロジェクト', icon: Folder, badge: unreadTaskCount },
+    { id: 'more' as TabType, label: 'その他', icon: Menu, badge: moreBadgeCount },
+  ];
+
+  const handleTabChange = (tab: TabType) => {
+    if (tab === 'more' && activeTab === 'more') {
+      // 既に「その他」タブの場合、サブビューをクリアしてメニューに戻る
+      setMoreSubView(null);
+      return;
+    }
+    setActiveTab(tab);
+  };
+
   return (
-    <div
-      className="bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50"
-      style={{ minHeight: isIOSPWA ? `${viewportHeight}px` : '100vh' }}
-    >
-      {/* ヘッダー */}
-      <header className="bg-white shadow-sm">
-        <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
-          <div className="flex items-center">
-            {/* 前の画面に戻るボタン（ダッシュボード以外で表示） */}
-            {currentView !== 'dashboard' && (
-              <button
-                onClick={goBackWithScroll}
-                className="mr-2 p-2 text-gray-500 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors"
-                title="ダッシュボードに戻る"
-              >
-                <ArrowLeft className="w-5 h-5" />
-              </button>
-            )}
-            {/* 団体選択に戻るボタン */}
-            <button
-              onClick={onBackToOrganizationSelector}
-              className="mr-3 p-2 text-gray-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
-              title="団体選択に戻る"
-            >
-              <Building2 className="w-5 h-5" />
-            </button>
-            <h1 className="text-gray-900">{organizationName}</h1>
-          </div>
-          <div className="flex items-center gap-4">
-            <span className="text-gray-700">{userName}</span>
-            <NotificationBadge 
-              count={unreadCount}
-              onClick={() => setShowNotifications(true)}
-            />
-            <button
-              onClick={handleLogoutClick}
-              className="text-gray-600 hover:text-gray-900 transition-colors"
-            >
-              <LogOut className="w-5 h-5" />
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {/* メインコンテンツ */}
-      <main className="max-w-7xl mx-auto px-4 py-8">
-        {currentView === 'dashboard' && (
-          <>
-            <div className="mb-8">
-              <h2 className="text-gray-900 mb-2">ダッシュボード</h2>
-              <p className="text-gray-600">
-                {organizationName}の活動を管理しましょう
-              </p>
-            </div>
-
-            {/* 機能カードグリッド */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {/* スケジュール管理 */}
-              <div 
-                onClick={() => setCurrentView('calendar')}
-                className="bg-white rounded-2xl shadow-lg p-6 hover:shadow-xl transition-shadow cursor-pointer"
-              >
-                <div className="w-12 h-12 bg-blue-100 rounded-xl flex items-center justify-center mb-4">
-                  <Calendar className="w-6 h-6 text-blue-600" />
-                </div>
-                <h3 className="text-gray-900 mb-2">スケジュール管理</h3>
-                <p className="text-gray-600">
-                  イベントやミーティングの予定を確認・追加できます
-                </p>
+    <div className="fixed inset-0 flex flex-col bg-gray-50" style={{ height: isIOSPWA ? `${viewportHeight}px` : '100dvh' }}>
+      {/* メインコンテンツエリア */}
+      <div className="flex-1 overflow-hidden relative">
+        {/* ホーム */}
+        <div style={{ display: activeTab === 'home' ? 'flex' : 'none' }} className="h-full flex-col">
+          {/* ホームヘッダー */}
+          <header className="bg-white shadow-sm flex-shrink-0">
+            <div className="px-4 py-3 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <button onClick={onBackToOrganizationSelector} className="p-1.5 text-gray-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors" title="団体選択に戻る">
+                  <Building2 className="w-5 h-5" />
+                </button>
+                <h1 className="text-gray-900 text-lg font-bold truncate">{organizationName}</h1>
               </div>
-
-              {/* メッセージ */}
-              <div
-                onClick={() => setCurrentView('chat')}
-                className="relative bg-white rounded-2xl shadow-lg p-6 hover:shadow-xl transition-shadow cursor-pointer"
-              >
-                {unreadChatCount > 0 && (
-                  <span className="absolute -top-2 -left-2 bg-red-500 text-white text-xs font-bold rounded-full min-w-[22px] h-[22px] flex items-center justify-center px-1.5 shadow-md">
-                    {unreadChatCount > 99 ? '99+' : unreadChatCount}
-                  </span>
-                )}
-                <div className="w-12 h-12 bg-indigo-100 rounded-xl flex items-center justify-center mb-4">
-                  <MessageCircle className="w-6 h-6 text-indigo-600" />
-                </div>
-                <h3 className="text-gray-900 mb-2">メッセージ</h3>
-                <p className="text-gray-600">
-                  メンバーとチャットでコミュニケーションを取れます
-                </p>
-              </div>
-
-              {/* メンバー管理 */}
-              <div 
-                onClick={() => setCurrentView('members')}
-                className="bg-white rounded-2xl shadow-lg p-6 hover:shadow-xl transition-shadow cursor-pointer"
-              >
-                <div className="w-12 h-12 bg-purple-100 rounded-xl flex items-center justify-center mb-4">
-                  <Users className="w-6 h-6 text-purple-600" />
-                </div>
-                <h3 className="text-gray-900 mb-2">メンバー管理</h3>
-                <p className="text-gray-600">
-                  団体のメンバー情報を確認・管理できます
-                </p>
-              </div>
-
-              {/* Todoリスト（一時的に非表示） */}
-              {/* <div
-                onClick={() => setCurrentView('todo')}
-                className="relative bg-white rounded-2xl shadow-lg p-6 hover:shadow-xl transition-shadow cursor-pointer"
-              >
-                {unreadTaskCount > 0 && (
-                  <span className="absolute -top-2 -left-2 bg-red-500 text-white text-xs font-bold rounded-full min-w-[22px] h-[22px] flex items-center justify-center px-1.5 shadow-md">
-                    {unreadTaskCount > 99 ? '99+' : unreadTaskCount}
-                  </span>
-                )}
-                <div className="w-12 h-12 bg-green-100 rounded-xl flex items-center justify-center mb-4">
-                  <ListTodo className="w-6 h-6 text-green-600" />
-                </div>
-                <h3 className="text-gray-900 mb-2">Todoリスト</h3>
-                <p className="text-gray-600">
-                  タスクを追加・管理できます
-                </p>
-              </div> */}
-
-              {/* プロジェクト管理 */}
-              <div 
-                onClick={() => setCurrentView('projects')}
-                className="bg-white rounded-2xl shadow-lg p-6 hover:shadow-xl transition-shadow cursor-pointer"
-              >
-                <div className="w-12 h-12 bg-yellow-100 rounded-xl flex items-center justify-center mb-4">
-                  <Folder className="w-6 h-6 text-yellow-600" />
-                </div>
-                <h3 className="text-gray-900 mb-2">プロジェクト管理</h3>
-                <p className="text-gray-600">
-                  プロジェクトを追加・管理できます
-                </p>
-              </div>
-
-              {/* マニュアル管理 */}
-              <div
-                onClick={() => setCurrentView('manual')}
-                className="bg-white rounded-2xl shadow-lg p-6 hover:shadow-xl transition-shadow cursor-pointer"
-              >
-                <div className="w-12 h-12 bg-gray-100 rounded-xl flex items-center justify-center mb-4">
-                  <BookOpen className="w-6 h-6 text-gray-600" />
-                </div>
-                <h3 className="text-gray-900 mb-2">マニュアル管理</h3>
-                <p className="text-gray-600">
-                  マニュアルを追加・管理できます
-                </p>
-              </div>
-
-              {/* 備品管理 */}
-              <div
-                onClick={() => setCurrentView('equipment')}
-                className="bg-white rounded-2xl shadow-lg p-6 hover:shadow-xl transition-shadow cursor-pointer"
-              >
-                <div className="w-12 h-12 bg-orange-100 rounded-xl flex items-center justify-center mb-4">
-                  <Package className="w-6 h-6 text-orange-600" />
-                </div>
-                <h3 className="text-gray-900 mb-2">備品管理</h3>
-                <p className="text-gray-600">
-                  団体の備品を表形式で登録・管理できます
-                </p>
-              </div>
-
-              {/* アンケート */}
-              <div
-                onClick={() => setCurrentView('survey')}
-                className="relative bg-white rounded-2xl shadow-lg p-6 hover:shadow-xl transition-shadow cursor-pointer"
-              >
-                {unreadSurveyCount > 0 && (
-                  <span className="absolute -top-2 -left-2 bg-red-500 text-white text-xs font-bold rounded-full min-w-[22px] h-[22px] flex items-center justify-center px-1.5 shadow-md">
-                    {unreadSurveyCount > 99 ? '99+' : unreadSurveyCount}
-                  </span>
-                )}
-                <div className="w-12 h-12 bg-red-100 rounded-xl flex items-center justify-center mb-4">
-                  <ClipboardList className="w-6 h-6 text-red-600" />
-                </div>
-                <h3 className="text-gray-900 mb-2">アンケート</h3>
-                <p className="text-gray-600">
-                  メンバーにアンケートを実施できます
-                </p>
-              </div>
-
-              {/* 会計管理 */}
-              <div
-                onClick={() => setCurrentView('accounting')}
-                className="relative bg-white rounded-2xl shadow-lg p-6 hover:shadow-xl transition-shadow cursor-pointer"
-              >
-                {accountingBadgeCount > 0 && (
-                  <span className="absolute -top-2 -left-2 bg-red-500 text-white text-xs font-bold rounded-full min-w-[22px] h-[22px] flex items-center justify-center px-1.5 shadow-md">
-                    {accountingBadgeCount > 99 ? '99+' : accountingBadgeCount}
-                  </span>
-                )}
-                <div className="w-12 h-12 bg-emerald-100 rounded-xl flex items-center justify-center mb-4">
-                  <Wallet className="w-6 h-6 text-emerald-600" />
-                </div>
-                <h3 className="text-gray-900 mb-2">会計管理</h3>
-                <p className="text-gray-600">
-                  予算管理と支出伺いの提出・承認を行います
-                </p>
-              </div>
-
-              {/* 設定 */}
-              <div
-                onClick={() => setCurrentView('settings')}
-                className="bg-white rounded-2xl shadow-lg p-6 hover:shadow-xl transition-shadow cursor-pointer"
-              >
-                <div className="w-12 h-12 bg-gray-100 rounded-xl flex items-center justify-center mb-4">
-                  <Settings className="w-6 h-6 text-gray-600" />
-                </div>
-                <h3 className="text-gray-900 mb-2">設定</h3>
-                <p className="text-gray-600">
-                  アカウント設定や通知設定を変更できます
-                </p>
-              </div>
-            </div>
-
-            {/* 全体通知 */}
-            <div className="mt-8 bg-white rounded-2xl shadow-lg p-6">
-              <div className="flex items-center justify-between mb-4">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
-                    <Megaphone className="w-5 h-5 text-white" />
-                  </div>
-                  <h3 className="text-gray-900">全体通知</h3>
-                  {currentUserRole === 'admin' && pendingCount > 0 && (
-                    <button
-                      onClick={() => setShowPendingAnnouncements(!showPendingAnnouncements)}
-                      className="flex items-center gap-1 px-2 py-1 bg-orange-100 text-orange-700 rounded-lg text-sm hover:bg-orange-200 transition-colors"
-                    >
-                      <Clock className="w-3 h-3" />
-                      承認待ち {pendingCount}件
-                    </button>
-                  )}
-                </div>
-                <button
-                  onClick={() => setShowAddAnnouncementModal(true)}
-                  className="flex items-center gap-2 px-3 py-1 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all text-sm"
-                >
-                  <Plus className="w-4 h-4" />
-                  通知追加
+              <div className="flex items-center gap-3">
+                <NotificationBadge count={unreadCount} onClick={() => setShowNotifications(true)} />
+                <button onClick={handleLogoutClick} className="p-1.5 text-gray-500 hover:text-gray-900 transition-colors">
+                  <LogOut className="w-5 h-5" />
                 </button>
               </div>
+            </div>
+          </header>
 
-              {announcementsLoading ? (
-                <div className="flex items-center justify-center py-8">
-                  <Loader2 className="w-6 h-6 animate-spin text-blue-500" />
+          <div className="flex-1 overflow-y-auto">
+            <div className="px-4 py-4 space-y-4">
+              {/* サマリーカード */}
+              <div className="grid grid-cols-2 gap-3">
+                {unreadChatCount > 0 && (
+                  <div onClick={() => setActiveTab('chat')} className="bg-white rounded-xl p-4 shadow-sm cursor-pointer active:bg-gray-50">
+                    <div className="flex items-center gap-2 mb-1">
+                      <MessageCircle className="w-4 h-4 text-indigo-600" />
+                      <span className="text-xs text-gray-500">未読メッセージ</span>
+                    </div>
+                    <p className="text-2xl font-bold text-indigo-600">{unreadChatCount}</p>
+                  </div>
+                )}
+                {unreadTaskCount > 0 && (
+                  <div onClick={() => setActiveTab('projects')} className="bg-white rounded-xl p-4 shadow-sm cursor-pointer active:bg-gray-50">
+                    <div className="flex items-center gap-2 mb-1">
+                      <Folder className="w-4 h-4 text-yellow-600" />
+                      <span className="text-xs text-gray-500">未処理タスク</span>
+                    </div>
+                    <p className="text-2xl font-bold text-yellow-600">{unreadTaskCount}</p>
+                  </div>
+                )}
+                {accountingBadgeCount > 0 && (
+                  <div onClick={() => { setActiveTabState('more'); setMoreSubView('accounting'); }} className="bg-white rounded-xl p-4 shadow-sm cursor-pointer active:bg-gray-50">
+                    <div className="flex items-center gap-2 mb-1">
+                      <Wallet className="w-4 h-4 text-emerald-600" />
+                      <span className="text-xs text-gray-500">支出伺い</span>
+                    </div>
+                    <p className="text-2xl font-bold text-emerald-600">{accountingBadgeCount}</p>
+                  </div>
+                )}
+                {unreadSurveyCount > 0 && (
+                  <div onClick={() => { setActiveTabState('more'); setMoreSubView('survey'); }} className="bg-white rounded-xl p-4 shadow-sm cursor-pointer active:bg-gray-50">
+                    <div className="flex items-center gap-2 mb-1">
+                      <ClipboardList className="w-4 h-4 text-red-600" />
+                      <span className="text-xs text-gray-500">未回答アンケート</span>
+                    </div>
+                    <p className="text-2xl font-bold text-red-600">{unreadSurveyCount}</p>
+                  </div>
+                )}
+              </div>
+
+              {/* 全体通知 */}
+              <div className="bg-white rounded-xl shadow-sm p-4">
+                <div className="flex items-center justify-between mb-3">
+                  <div className="flex items-center gap-2">
+                    <div className="w-8 h-8 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-lg flex items-center justify-center">
+                      <Megaphone className="w-4 h-4 text-white" />
+                    </div>
+                    <h3 className="text-gray-900 font-bold text-sm">全体通知</h3>
+                    {currentUserRole === 'admin' && pendingCount > 0 && (
+                      <button onClick={() => setShowPendingAnnouncements(!showPendingAnnouncements)} className="flex items-center gap-1 px-2 py-0.5 bg-orange-100 text-orange-700 rounded text-xs">
+                        <Clock className="w-3 h-3" />承認待ち {pendingCount}件
+                      </button>
+                    )}
+                  </div>
+                  <button onClick={() => setShowAddAnnouncementModal(true)} className="flex items-center gap-1 px-2.5 py-1 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg text-xs">
+                    <Plus className="w-3 h-3" />追加
+                  </button>
                 </div>
-              ) : (
-                <div className="space-y-3">
-                  {/* 承認待ち通知（管理者のみ表示） */}
-                  {showPendingAnnouncements && currentUserRole === 'admin' && (
-                    <div className="mb-4 p-4 bg-orange-50 rounded-lg border border-orange-200">
-                      <h4 className="text-orange-800 text-sm font-medium mb-3">承認待ちの通知</h4>
-                      <div className="space-y-2">
-                        {announcements.filter(a => !a.is_approved).map(announcement => (
-                          <div key={announcement.id} className="flex items-center justify-between p-3 bg-white rounded-lg border border-orange-200">
-                            <div className="flex items-center gap-3 flex-1 min-w-0">
-                              <div className={`w-3 h-3 ${getColorClass(announcement.color)} rounded-full flex-shrink-0`}></div>
-                              <div className="min-w-0">
-                                <p className="text-gray-900 text-sm truncate">{announcement.title}</p>
-                                <p className="text-gray-500 text-xs">申請者: {announcement.created_by_name}</p>
+
+                {announcementsLoading ? (
+                  <div className="flex items-center justify-center py-6">
+                    <Loader2 className="w-5 h-5 animate-spin text-blue-500" />
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {showPendingAnnouncements && currentUserRole === 'admin' && (
+                      <div className="mb-3 p-3 bg-orange-50 rounded-lg border border-orange-200">
+                        <h4 className="text-orange-800 text-xs font-medium mb-2">承認待ちの通知</h4>
+                        <div className="space-y-2">
+                          {announcements.filter(a => !a.is_approved).map(announcement => (
+                            <div key={announcement.id} className="flex items-center justify-between p-2 bg-white rounded-lg border border-orange-200">
+                              <div className="flex items-center gap-2 flex-1 min-w-0">
+                                <div className={`w-2.5 h-2.5 ${getColorClass(announcement.color)} rounded-full flex-shrink-0`}></div>
+                                <div className="min-w-0">
+                                  <p className="text-gray-900 text-xs truncate">{announcement.title}</p>
+                                  <p className="text-gray-500 text-[10px]">{announcement.created_by_name}</p>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1 flex-shrink-0">
+                                <button onClick={() => setShowAnnouncementDetail(announcement)} className="px-1.5 py-0.5 text-gray-600 hover:bg-gray-100 rounded text-[10px]">詳細</button>
+                                <button onClick={() => handleApproveAnnouncement(announcement.id)} className="p-1 text-blue-600 hover:bg-blue-100 rounded"><Check className="w-3.5 h-3.5" /></button>
+                                <button onClick={() => handleRejectAnnouncement(announcement.id)} className="p-1 text-red-600 hover:bg-red-100 rounded"><X className="w-3.5 h-3.5" /></button>
                               </div>
                             </div>
-                            <div className="flex items-center gap-2 flex-shrink-0">
-                              <button
-                                onClick={() => setShowAnnouncementDetail(announcement)}
-                                className="px-2 py-1 text-gray-600 hover:bg-gray-100 rounded text-xs"
-                              >
-                                詳細
-                              </button>
-                              <button
-                                onClick={() => handleApproveAnnouncement(announcement.id)}
-                                className="p-1 text-blue-600 hover:bg-blue-100 rounded"
-                                title="承認"
-                              >
-                                <Check className="w-4 h-4" />
-                              </button>
-                              <button
-                                onClick={() => handleRejectAnnouncement(announcement.id)}
-                                className="p-1 text-red-600 hover:bg-red-100 rounded"
-                                title="却下"
-                              >
-                                <X className="w-4 h-4" />
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                        {announcements.filter(a => !a.is_approved).length === 0 && (
-                          <p className="text-orange-600 text-sm text-center py-2">承認待ちの通知はありません</p>
-                        )}
+                          ))}
+                          {announcements.filter(a => !a.is_approved).length === 0 && (
+                            <p className="text-orange-600 text-xs text-center py-1">承認待ちの通知はありません</p>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    )}
 
-                  {/* 承認済み通知 */}
-                  {announcements.filter(a => a.is_approved).length === 0 ? (
-                    <div className="text-center py-8">
-                      <Megaphone className="w-12 h-12 text-gray-300 mx-auto mb-2" />
-                      <p className="text-gray-500">通知はありません</p>
-                    </div>
-                  ) : (
-                    announcements.filter(a => a.is_approved).map(announcement => (
-                      <div
-                        key={announcement.id}
-                        onClick={() => setShowAnnouncementDetail(announcement)}
-                        className="flex items-center p-3 bg-gray-50 rounded-lg hover:bg-gray-100 cursor-pointer transition-colors"
-                      >
-                        <div className={`w-3 h-3 ${getColorClass(announcement.color)} rounded-full mr-3 flex-shrink-0`}></div>
-                        <p className="text-gray-900 flex-1 truncate">{announcement.title}</p>
-                        <span className="ml-auto text-gray-500 text-sm flex-shrink-0">{formatAnnouncementTime(announcement.created_at)}</span>
+                    {announcements.filter(a => a.is_approved).length === 0 ? (
+                      <div className="text-center py-6">
+                        <Megaphone className="w-10 h-10 text-gray-300 mx-auto mb-1" />
+                        <p className="text-gray-500 text-sm">通知はありません</p>
                       </div>
-                    ))
-                  )}
-                </div>
-              )}
+                    ) : (
+                      announcements.filter(a => a.is_approved).map(announcement => (
+                        <div key={announcement.id} onClick={() => setShowAnnouncementDetail(announcement)} className="flex items-center p-2.5 bg-gray-50 rounded-lg hover:bg-gray-100 cursor-pointer transition-colors">
+                          <div className={`w-2.5 h-2.5 ${getColorClass(announcement.color)} rounded-full mr-2.5 flex-shrink-0`}></div>
+                          <p className="text-gray-900 text-sm flex-1 truncate">{announcement.title}</p>
+                          <span className="ml-auto text-gray-400 text-xs flex-shrink-0">{formatAnnouncementTime(announcement.created_at)}</span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
-          </>
-        )}
+          </div>
+        </div>
 
-        {currentView === 'calendar' && (
-          <>
-            <button
-              onClick={goBackWithScroll}
-              className="mb-4 flex items-center text-gray-600 hover:text-gray-900 transition-colors"
-            >
-              <ArrowLeft className="w-4 h-4 mr-2" />
-              ダッシュボードに戻る
-            </button>
+        {/* トーク（Chat） */}
+        <div style={{ display: activeTab === 'chat' ? 'block' : 'none' }} className="h-full relative overflow-hidden">
+          <Chat
+            organizationName={organizationName}
+            organizationId={organizationId}
+            currentUserId={userId}
+            currentUserName={userName}
+            onBack={() => setActiveTab('home')}
+            initialChatTargetId={chatTargetId || undefined}
+            onClearInitialTarget={() => setChatTargetId(null)}
+            onMessagesRead={() => markNotificationsByTypeAsRead(['chat_message', 'mention'])}
+          />
+        </div>
+
+        {/* スケジュール */}
+        <div style={{ display: activeTab === 'calendar' ? 'flex' : 'none' }} className="h-full flex-col overflow-y-auto">
+          <div className="px-4 py-4">
             <SharedCalendar
               organizationName={organizationName}
               organizationId={organizationId}
@@ -1057,84 +725,12 @@ export function Dashboard({
               initialShowTasks={showTasksOnCalendar}
               onShowTasksChange={setShowTasksOnCalendar}
             />
-          </>
-        )}
+          </div>
+        </div>
 
-        {currentView === 'todo' && (
-          <>
-            <button
-              onClick={goBackWithScroll}
-              className="mb-4 flex items-center text-gray-600 hover:text-gray-900 transition-colors"
-            >
-              <ArrowLeft className="w-4 h-4 mr-2" />
-              ダッシュボードに戻る
-            </button>
-            <TodoList
-              organizationName={organizationName}
-              organizationId={organizationId}
-              organizationMembers={members.map(m => ({ id: m.id, name: m.name }))}
-              currentUserId={userId}
-              currentUserRole={currentUserRole}
-              initialSelectedTodoId={selectedTaskId || undefined}
-              onClearSelection={handleClearTaskSelection}
-              onTaskDetailOpen={(taskId) => {
-                const taskNotifications = notifications.filter(
-                  n => !n.read && (n.type === 'task_assigned' || n.type === 'task_comment') && n.link === 'todo'
-                );
-                if (taskNotifications.length > 0) {
-                  markNotificationsByIdsAsRead(taskNotifications.map(n => n.id));
-                }
-              }}
-            />
-          </>
-        )}
-
-        {currentView === 'settings' && (
-          <SettingsComponent
-            organizationName={organizationName}
-            organizationId={organizationId}
-            currentUser={userName}
-            currentUserId={userId}
-            currentUserRole={currentUserRole}
-            onBack={goBackWithScroll}
-            onOrganizationJoined={onOrganizationJoined}
-            onOrganizationDeleted={onBackToOrganizationSelector}
-          />
-        )}
-
-        {currentView === 'members' && (
-          <MemberManagement
-            organizationName={organizationName}
-            organizationId={organizationId}
-            currentUser={userName}
-            currentUserId={userId}
-            currentUserRole={currentUserRole}
-            onBack={goBackWithScroll}
-          />
-        )}
-
-        {currentView === 'chat' && (
-          <Chat
-            organizationName={organizationName}
-            organizationId={organizationId}
-            currentUserId={userId}
-            currentUserName={userName}
-            onBack={goBackWithScroll}
-            initialChatTargetId={chatTargetId || undefined}
-            onClearInitialTarget={() => setChatTargetId(null)}
-            onMessagesRead={() => markNotificationsByTypeAsRead(['chat_message', 'mention'])}
-          />
-        )}
-
-        {currentView === 'projects' && (
-          <>
-            <button
-              onClick={goBackWithScroll}
-              className="mb-4 flex items-center text-gray-600 hover:text-gray-900 transition-colors"
-            >
-              <ArrowLeft className="w-4 h-4 mr-2" />
-              ダッシュボードに戻る
-            </button>
+        {/* プロジェクト */}
+        <div style={{ display: activeTab === 'projects' ? 'flex' : 'none' }} className="h-full flex-col overflow-y-auto">
+          <div className="px-4 py-4">
             <ProjectManagement
               organizationName={organizationName}
               organizationId={organizationId}
@@ -1149,68 +745,165 @@ export function Dashboard({
                 .map(n => ({ notificationId: n.id, relatedId: n.relatedId! }))}
               onTaskNotificationsRead={(ids) => markNotificationsByIdsAsRead(ids)}
             />
-          </>
-        )}
+          </div>
+        </div>
 
-        {currentView === 'manual' && (
-          <>
+        {/* その他 */}
+        <div style={{ display: activeTab === 'more' ? 'flex' : 'none' }} className="h-full flex-col">
+          {/* サブビューがない場合、グリッドメニュー */}
+          {!moreSubView && (
+            <div className="flex-1 overflow-y-auto">
+              <div className="px-4 py-4">
+                <h2 className="text-gray-900 font-bold text-lg mb-4">その他</h2>
+                <div className="grid grid-cols-2 gap-3">
+                  {moreMenuItems.map(item => (
+                    <div key={item.id} onClick={() => setMoreSubView(item.id)} className="bg-white rounded-xl p-4 shadow-sm cursor-pointer active:bg-gray-50 relative">
+                      {item.badge > 0 && (
+                        <span className="absolute -top-1.5 -right-1.5 bg-red-500 text-white text-[10px] font-bold rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1 shadow">
+                          {item.badge > 99 ? '99+' : item.badge}
+                        </span>
+                      )}
+                      <div className={`w-10 h-10 ${item.bgColor} rounded-xl flex items-center justify-center mb-2`}>
+                        <item.icon className={`w-5 h-5 ${item.iconColor}`} />
+                      </div>
+                      <p className="text-gray-900 text-sm font-medium">{item.label}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* サブビュー（各機能画面） */}
+          {moreSubView === 'accounting' && (
+            <div className="flex-1 overflow-y-auto">
+              <AccountingManagement
+                organizationName={organizationName}
+                organizationId={organizationId}
+                currentUserId={userId}
+                currentUserName={userName}
+                currentUserRole={currentUserRole}
+                onBack={() => setMoreSubView(null)}
+                initialExpenseId={initialExpenseId}
+                onInitialExpenseHandled={() => setInitialExpenseId(null)}
+              />
+            </div>
+          )}
+          {moreSubView === 'survey' && (
+            <div className="flex-1 overflow-y-auto">
+              <Survey
+                organizationName={organizationName}
+                organizationId={organizationId}
+                currentUserId={userId}
+                currentUserName={userName}
+                onBack={() => setMoreSubView(null)}
+                onSurveyResponded={(surveyId) => {
+                  const surveyNotifications = notifications.filter(n => !n.read && n.type === 'survey' && n.relatedId === surveyId);
+                  if (surveyNotifications.length > 0) markNotificationsByIdsAsRead(surveyNotifications.map(n => n.id));
+                }}
+              />
+            </div>
+          )}
+          {moreSubView === 'equipment' && (
+            <div className="flex-1 overflow-y-auto">
+              <EquipmentManagement
+                organizationName={organizationName}
+                organizationId={organizationId}
+                onBack={() => setMoreSubView(null)}
+              />
+            </div>
+          )}
+          {moreSubView === 'manual' && (
+            <div className="flex-1 overflow-y-auto">
+              <div className="px-4 py-4">
+                <button onClick={() => setMoreSubView(null)} className="mb-3 flex items-center text-gray-600 hover:text-gray-900 text-sm">
+                  <ArrowLeft className="w-4 h-4 mr-1" />戻る
+                </button>
+                <ManualManagement
+                  organizationName={organizationName}
+                  organizationId={organizationId}
+                  organizationMembers={members}
+                  currentUserId={userId}
+                  currentUserRole={currentUserRole}
+                />
+              </div>
+            </div>
+          )}
+          {moreSubView === 'members' && (
+            <div className="flex-1 overflow-y-auto">
+              <MemberManagement
+                organizationName={organizationName}
+                organizationId={organizationId}
+                currentUser={userName}
+                currentUserId={userId}
+                currentUserRole={currentUserRole}
+                onBack={() => setMoreSubView(null)}
+              />
+            </div>
+          )}
+          {moreSubView === 'todo' && (
+            <div className="flex-1 overflow-y-auto">
+              <div className="px-4 py-4">
+                <button onClick={() => setMoreSubView(null)} className="mb-3 flex items-center text-gray-600 hover:text-gray-900 text-sm">
+                  <ArrowLeft className="w-4 h-4 mr-1" />戻る
+                </button>
+                <TodoList
+                  organizationName={organizationName}
+                  organizationId={organizationId}
+                  organizationMembers={members.map(m => ({ id: m.id, name: m.name }))}
+                  currentUserId={userId}
+                  currentUserRole={currentUserRole}
+                  initialSelectedTodoId={selectedTaskId || undefined}
+                  onClearSelection={handleClearTaskSelection}
+                  onTaskDetailOpen={() => {
+                    const taskNotifications = notifications.filter(n => !n.read && (n.type === 'task_assigned' || n.type === 'task_comment') && n.link === 'todo');
+                    if (taskNotifications.length > 0) markNotificationsByIdsAsRead(taskNotifications.map(n => n.id));
+                  }}
+                />
+              </div>
+            </div>
+          )}
+          {moreSubView === 'settings' && (
+            <div className="flex-1 overflow-y-auto">
+              <SettingsComponent
+                organizationName={organizationName}
+                organizationId={organizationId}
+                currentUser={userName}
+                currentUserId={userId}
+                currentUserRole={currentUserRole}
+                onBack={() => setMoreSubView(null)}
+                onOrganizationJoined={onOrganizationJoined}
+                onOrganizationDeleted={onBackToOrganizationSelector}
+              />
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* 下部タブバー */}
+      <nav className="bg-white border-t border-gray-200 flex-shrink-0" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+        <div className="flex items-center justify-around h-14">
+          {tabs.map(tab => (
             <button
-              onClick={goBackWithScroll}
-              className="mb-4 flex items-center text-gray-600 hover:text-gray-900 transition-colors"
+              key={tab.id}
+              onClick={() => handleTabChange(tab.id)}
+              className={`flex flex-col items-center justify-center flex-1 h-full relative transition-colors ${
+                activeTab === tab.id ? 'text-indigo-600' : 'text-gray-400'
+              }`}
             >
-              <ArrowLeft className="w-4 h-4 mr-2" />
-              ダッシュボードに戻る
+              {tab.badge > 0 && (
+                <span className="absolute top-1 right-1/2 translate-x-4 bg-red-500 text-white text-[10px] font-bold rounded-full min-w-[16px] h-4 flex items-center justify-center px-1">
+                  {tab.badge > 99 ? '99+' : tab.badge}
+                </span>
+              )}
+              <tab.icon className="w-5 h-5" />
+              <span className="text-[10px] mt-0.5">{tab.label}</span>
             </button>
-            <ManualManagement
-              organizationName={organizationName}
-              organizationId={organizationId}
-              organizationMembers={members}
-              currentUserId={userId}
-              currentUserRole={currentUserRole}
-            />
-          </>
-        )}
+          ))}
+        </div>
+      </nav>
 
-        {currentView === 'equipment' && (
-          <EquipmentManagement
-            organizationName={organizationName}
-            organizationId={organizationId}
-            onBack={goBackWithScroll}
-          />
-        )}
-
-        {currentView === 'survey' && (
-          <Survey
-            organizationName={organizationName}
-            organizationId={organizationId}
-            currentUserId={userId}
-            currentUserName={userName}
-            onBack={goBackWithScroll}
-            onSurveyResponded={(surveyId) => {
-              const surveyNotifications = notifications.filter(
-                n => !n.read && n.type === 'survey' && n.relatedId === surveyId
-              );
-              if (surveyNotifications.length > 0) {
-                markNotificationsByIdsAsRead(surveyNotifications.map(n => n.id));
-              }
-            }}
-          />
-        )}
-
-        {currentView === 'accounting' && (
-          <AccountingManagement
-            organizationName={organizationName}
-            organizationId={organizationId}
-            currentUserId={userId}
-            currentUserName={userName}
-            currentUserRole={currentUserRole}
-            onBack={goBackWithScroll}
-            initialExpenseId={initialExpenseId}
-            onInitialExpenseHandled={() => setInitialExpenseId(null)}
-          />
-        )}
-      </main>
-
+      {/* モーダル類 */}
       <ConfirmDialog
         isOpen={showLogoutConfirm}
         title="ログアウト確認"
@@ -1221,7 +914,6 @@ export function Dashboard({
         onCancel={handleCancelLogout}
       />
 
-      {/* 通知モーダル */}
       {showNotifications && (
         <Notifications
           notifications={notifications}
@@ -1236,15 +928,7 @@ export function Dashboard({
       {/* 全体通知追加モーダル */}
       {showAddAnnouncementModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div
-            className="absolute inset-0 bg-black bg-opacity-50"
-            onClick={() => {
-              setShowAddAnnouncementModal(false);
-              setNewAnnouncementTitle('');
-              setNewAnnouncementDescription('');
-              setNewAnnouncementColor('blue');
-            }}
-          />
+          <div className="absolute inset-0 bg-black bg-opacity-50" onClick={() => { setShowAddAnnouncementModal(false); setNewAnnouncementTitle(''); setNewAnnouncementDescription(''); setNewAnnouncementColor('blue'); }} />
           <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full relative z-10 p-6">
             <div className="flex items-center gap-3 mb-6">
               <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
@@ -1252,86 +936,36 @@ export function Dashboard({
               </div>
               <div>
                 <h3 className="text-gray-900 font-bold">通知を追加</h3>
-                {currentUserRole !== 'admin' && (
-                  <p className="text-gray-500 text-xs">管理者の承認後に公開されます</p>
-                )}
+                {currentUserRole !== 'admin' && <p className="text-gray-500 text-xs">管理者の承認後に公開されます</p>}
               </div>
             </div>
-
             <div className="space-y-4">
-              {/* 色選択 */}
               <div>
                 <label className="block text-gray-700 text-sm mb-2">通知の色</label>
                 <div className="flex flex-wrap gap-2">
                   {colorOptions.map(color => (
-                    <button
-                      key={color.value}
-                      onClick={() => setNewAnnouncementColor(color.value)}
-                      className={`w-8 h-8 ${color.bg} rounded-full transition-all ${
-                        newAnnouncementColor === color.value
-                          ? 'ring-2 ring-offset-2 ring-blue-500 scale-110'
-                          : 'hover:scale-105'
-                      }`}
-                      title={color.label}
-                    />
+                    <button key={color.value} onClick={() => setNewAnnouncementColor(color.value)}
+                      className={`w-8 h-8 ${color.bg} rounded-full transition-all ${newAnnouncementColor === color.value ? 'ring-2 ring-offset-2 ring-blue-500 scale-110' : 'hover:scale-105'}`}
+                      title={color.label} />
                   ))}
                 </div>
               </div>
-
-              {/* タイトル */}
               <div>
                 <label className="block text-gray-700 text-sm mb-2">タイトル <span className="text-red-500">*</span></label>
-                <input
-                  type="text"
-                  value={newAnnouncementTitle}
-                  onChange={(e) => setNewAnnouncementTitle(e.target.value)}
-                  className="w-full p-3 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none"
-                  placeholder="通知のタイトルを入力"
-                  maxLength={100}
-                />
+                <input type="text" value={newAnnouncementTitle} onChange={(e) => setNewAnnouncementTitle(e.target.value)}
+                  className="w-full p-3 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none" placeholder="通知のタイトルを入力" maxLength={100} />
               </div>
-
-              {/* 説明 */}
               <div>
                 <label className="block text-gray-700 text-sm mb-2">説明</label>
-                <textarea
-                  value={newAnnouncementDescription}
-                  onChange={(e) => setNewAnnouncementDescription(e.target.value)}
-                  className="w-full p-3 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none resize-none"
-                  placeholder="詳細な説明を入力（任意）"
-                  rows={4}
-                  maxLength={1000}
-                />
+                <textarea value={newAnnouncementDescription} onChange={(e) => setNewAnnouncementDescription(e.target.value)}
+                  className="w-full p-3 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none resize-none" placeholder="詳細な説明を入力（任意）" rows={4} maxLength={1000} />
               </div>
-
-              {/* ボタン */}
               <div className="flex gap-3 pt-2">
-                <button
-                  onClick={() => {
-                    setShowAddAnnouncementModal(false);
-                    setNewAnnouncementTitle('');
-                    setNewAnnouncementDescription('');
-                    setNewAnnouncementColor('blue');
-                  }}
-                  className="flex-1 px-4 py-2.5 border-2 border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors font-medium"
-                >
-                  キャンセル
-                </button>
-                <button
-                  onClick={handleCreateAnnouncement}
-                  disabled={!newAnnouncementTitle.trim() || creatingAnnouncement}
-                  className="flex-1 px-4 py-2.5 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 font-medium flex items-center justify-center gap-2"
-                >
-                  {creatingAnnouncement ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      送信中...
-                    </>
-                  ) : currentUserRole === 'admin' ? (
-                    '追加'
-                  ) : (
-                    '申請'
-                  )}
+                <button onClick={() => { setShowAddAnnouncementModal(false); setNewAnnouncementTitle(''); setNewAnnouncementDescription(''); setNewAnnouncementColor('blue'); }}
+                  className="flex-1 px-4 py-2.5 border-2 border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors font-medium">キャンセル</button>
+                <button onClick={handleCreateAnnouncement} disabled={!newAnnouncementTitle.trim() || creatingAnnouncement}
+                  className="flex-1 px-4 py-2.5 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 font-medium flex items-center justify-center gap-2">
+                  {creatingAnnouncement ? (<><Loader2 className="w-4 h-4 animate-spin" />送信中...</>) : currentUserRole === 'admin' ? '追加' : '申請'}
                 </button>
               </div>
             </div>
@@ -1342,106 +976,37 @@ export function Dashboard({
       {/* 通知詳細モーダル */}
       {showAnnouncementDetail && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div
-            className="absolute inset-0 bg-black bg-opacity-50"
-            onClick={() => setShowAnnouncementDetail(null)}
-          />
+          <div className="absolute inset-0 bg-black bg-opacity-50" onClick={() => setShowAnnouncementDetail(null)} />
           <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full relative z-10 overflow-hidden">
-            {/* ヘッダー */}
             <div className={`${getColorClass(showAnnouncementDetail.color)} p-6`}>
               <div className="flex items-start justify-between">
                 <div className="flex items-center gap-3">
                   <Megaphone className="w-8 h-8 text-white" />
                   <div>
                     <h3 className="text-white font-bold text-lg">{showAnnouncementDetail.title}</h3>
-                    {!showAnnouncementDetail.is_approved && (
-                      <span className="inline-block mt-1 px-2 py-0.5 bg-white bg-opacity-30 text-white rounded text-xs">
-                        承認待ち
-                      </span>
-                    )}
+                    {!showAnnouncementDetail.is_approved && <span className="inline-block mt-1 px-2 py-0.5 bg-white bg-opacity-30 text-white rounded text-xs">承認待ち</span>}
                   </div>
                 </div>
-                <button
-                  onClick={() => setShowAnnouncementDetail(null)}
-                  className="p-1 text-white hover:bg-white hover:bg-opacity-20 rounded"
-                >
-                  <X className="w-5 h-5" />
-                </button>
+                <button onClick={() => setShowAnnouncementDetail(null)} className="p-1 text-white hover:bg-white hover:bg-opacity-20 rounded"><X className="w-5 h-5" /></button>
               </div>
             </div>
-
-            {/* コンテンツ */}
             <div className="p-6">
-              <div className="mb-4">
-                <p className="text-gray-500 text-sm mb-1">通知者</p>
-                <p className="text-gray-900">{showAnnouncementDetail.created_by_name}</p>
-              </div>
-
-              <div className="mb-4">
-                <p className="text-gray-500 text-sm mb-1">投稿日時</p>
-                <p className="text-gray-900">
-                  {new Date(showAnnouncementDetail.created_at).toLocaleString('ja-JP', {
-                    year: 'numeric',
-                    month: 'long',
-                    day: 'numeric',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
-                </p>
-              </div>
-
-              {showAnnouncementDetail.description && (
-                <div className="mb-4">
-                  <p className="text-gray-500 text-sm mb-1">説明</p>
-                  <p className="text-gray-900 whitespace-pre-wrap">{showAnnouncementDetail.description}</p>
-                </div>
-              )}
-
-              {/* アクションボタン */}
+              <div className="mb-4"><p className="text-gray-500 text-sm mb-1">通知者</p><p className="text-gray-900">{showAnnouncementDetail.created_by_name}</p></div>
+              <div className="mb-4"><p className="text-gray-500 text-sm mb-1">投稿日時</p><p className="text-gray-900">{new Date(showAnnouncementDetail.created_at).toLocaleString('ja-JP', { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</p></div>
+              {showAnnouncementDetail.description && <div className="mb-4"><p className="text-gray-500 text-sm mb-1">説明</p><p className="text-gray-900 whitespace-pre-wrap">{showAnnouncementDetail.description}</p></div>}
               <div className="flex gap-2 pt-4 border-t border-gray-200">
-                {/* 未承認の場合、管理者は承認/却下ボタンを表示 */}
                 {!showAnnouncementDetail.is_approved && currentUserRole === 'admin' && (
                   <>
-                    <button
-                      onClick={() => {
-                        handleApproveAnnouncement(showAnnouncementDetail.id);
-                        setShowAnnouncementDetail(null);
-                      }}
-                      className="flex-1 px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-colors flex items-center justify-center gap-2"
-                    >
-                      <Check className="w-4 h-4" />
-                      承認
-                    </button>
-                    <button
-                      onClick={() => {
-                        handleRejectAnnouncement(showAnnouncementDetail.id);
-                        setShowAnnouncementDetail(null);
-                      }}
-                      className="flex-1 px-4 py-2 bg-red-500 text-white rounded-lg hover:bg-red-600 transition-colors flex items-center justify-center gap-2"
-                    >
-                      <X className="w-4 h-4" />
-                      却下
-                    </button>
+                    <button onClick={() => { handleApproveAnnouncement(showAnnouncementDetail.id); setShowAnnouncementDetail(null); }}
+                      className="flex-1 px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg flex items-center justify-center gap-2"><Check className="w-4 h-4" />承認</button>
+                    <button onClick={() => { handleRejectAnnouncement(showAnnouncementDetail.id); setShowAnnouncementDetail(null); }}
+                      className="flex-1 px-4 py-2 bg-red-500 text-white rounded-lg flex items-center justify-center gap-2"><X className="w-4 h-4" />却下</button>
                   </>
                 )}
-
-                {/* 承認済みの場合、管理者または作成者は削除ボタンを表示 */}
                 {showAnnouncementDetail.is_approved && (currentUserRole === 'admin' || showAnnouncementDetail.created_by === userId) && (
-                  <button
-                    onClick={() => handleDeleteAnnouncement(showAnnouncementDetail.id)}
-                    className="px-4 py-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors flex items-center gap-2"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                    削除
-                  </button>
+                  <button onClick={() => handleDeleteAnnouncement(showAnnouncementDetail.id)} className="px-4 py-2 text-red-600 hover:bg-red-50 rounded-lg flex items-center gap-2"><Trash2 className="w-4 h-4" />削除</button>
                 )}
-
-                <button
-                  onClick={() => setShowAnnouncementDetail(null)}
-                  className="flex-1 px-4 py-2 border-2 border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
-                >
-                  閉じる
-                </button>
+                <button onClick={() => setShowAnnouncementDetail(null)} className="flex-1 px-4 py-2 border-2 border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50">閉じる</button>
               </div>
             </div>
           </div>
