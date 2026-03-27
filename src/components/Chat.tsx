@@ -1772,9 +1772,6 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                 title="接続済み団体"
               >
                 <Building2 className="w-5 h-5 text-gray-600" />
-                <span className="absolute -top-1 -right-1 w-4 h-4 bg-blue-500 text-white text-xs rounded-full flex items-center justify-center">
-                  {connectedOrganizations.length}
-                </span>
               </button>
             )}
             {/* 団体接続ボタン（管理者のみ） */}
@@ -2592,9 +2589,6 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                   title="接続済み団体"
                 >
                   <Building2 className="w-5 h-5 text-gray-600" />
-                  <span className="absolute -top-1 -right-1 w-4 h-4 bg-blue-500 text-white text-xs rounded-full flex items-center justify-center">
-                    {connectedOrganizations.length}
-                  </span>
                 </button>
               )}
               {/* 団体接続ボタン（管理者のみ） */}
