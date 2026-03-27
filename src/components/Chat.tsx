@@ -204,6 +204,26 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   const supabase = createClient();
   const { isIOSPWA, viewportHeight, isMobile } = useIOSPWA();
 
+  // キーボード表示時にチャットコンテナのbottomを調整
+  const chatContainerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+
+    const handleResize = () => {
+      if (!chatContainerRef.current) return;
+      const keyboardHeight = window.innerHeight - viewport.height;
+      if (keyboardHeight > 50) {
+        chatContainerRef.current.style.bottom = `${keyboardHeight}px`;
+      } else {
+        chatContainerRef.current.style.bottom = '0';
+      }
+    };
+
+    viewport.addEventListener('resize', handleResize);
+    return () => viewport.removeEventListener('resize', handleResize);
+  }, []);
+
   // URLパラメータからチャット相手を復元する関数
   const restoreChatTargetFromUrl = useCallback(() => {
     const url = new URL(window.location.href);
@@ -1681,7 +1701,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   );
 
   return (
-    <div className="absolute inset-0 bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex flex-col">
+    <div ref={chatContainerRef} className="absolute inset-0 bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex flex-col">
       {/* ヘッダー */}
       <div className="bg-white shadow-md">
         <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
@@ -2377,10 +2397,10 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                         }
                       }}
                       onFocus={() => {
-                        // キーボード表示後に入力エリアが見えるよう調整
+                        // ページ全体のスクロールを防止
                         setTimeout(() => {
-                          inputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-                        }, 400);
+                          window.scrollTo(0, 0);
+                        }, 100);
                       }}
                       placeholder="メッセージを入力..."
                       disabled={sending || uploading}
