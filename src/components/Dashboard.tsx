@@ -31,6 +31,8 @@ interface DashboardProps {
   onLogout: () => void;
   onPasswordReset: () => void;
   onOrganizationJoined?: (org: Organization) => void;
+  pendingNotificationLink?: string | null;
+  onClearPendingNotificationLink?: () => void;
 }
 
 type TabType = 'home' | 'chat' | 'calendar' | 'projects' | 'more';
@@ -44,7 +46,9 @@ export function Dashboard({
   onBackToOrganizationSelector,
   onLogout,
   onPasswordReset,
-  onOrganizationJoined
+  onOrganizationJoined,
+  pendingNotificationLink,
+  onClearPendingNotificationLink
 }: DashboardProps) {
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   // タスクナビゲーション用のstate
@@ -162,29 +166,13 @@ export function Dashboard({
     }
   }, [setActiveTab, setMoreSubView]);
 
-  // Service Workerからのプッシュ通知クリックメッセージを受信
+  // App.tsxから渡されたpendingNotificationLinkを処理
   useEffect(() => {
-    const handleServiceWorkerMessage = (event: MessageEvent) => {
-      if (event.data?.type === 'NOTIFICATION_CLICK' && event.data?.notificationData?.link) {
-        handleNotificationNavigation(event.data.notificationData.link);
-      }
-    };
-
-    navigator.serviceWorker?.addEventListener('message', handleServiceWorkerMessage);
-
-    const params = new URLSearchParams(window.location.search);
-    const notificationLink = params.get('notificationLink');
-    if (notificationLink) {
-      handleNotificationNavigation(notificationLink);
-      const url = new URL(window.location.href);
-      url.searchParams.delete('notificationLink');
-      window.history.replaceState(null, '', url.toString());
+    if (pendingNotificationLink) {
+      handleNotificationNavigation(pendingNotificationLink);
+      onClearPendingNotificationLink?.();
     }
-
-    return () => {
-      navigator.serviceWorker?.removeEventListener('message', handleServiceWorkerMessage);
-    };
-  }, [handleNotificationNavigation]);
+  }, [pendingNotificationLink, handleNotificationNavigation, onClearPendingNotificationLink]);
 
   // タスクへのナビゲーションハンドラ
   const handleNavigateToTask = useCallback((taskType: 'todo' | 'project', taskId: string, projectIdParam?: string) => {

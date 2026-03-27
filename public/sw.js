@@ -98,6 +98,9 @@ self.addEventListener('notificationclick', function(event) {
         if (notificationData.link) {
           openUrl.searchParams.set('notificationLink', notificationData.link);
         }
+        if (notificationData.organizationId) {
+          openUrl.searchParams.set('notificationOrgId', notificationData.organizationId);
+        }
         if (clients.openWindow) {
           return clients.openWindow(openUrl.toString());
         }

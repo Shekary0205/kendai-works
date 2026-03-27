@@ -9390,6 +9390,7 @@ async function createNotification(
           relatedId,
           senderId,
           link,
+          organizationId,
           tag: `${type}-${relatedId || Date.now()}`,
         },
       }).catch(err => {

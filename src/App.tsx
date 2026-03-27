@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { createClient } from './utils/supabase/client';
 import { LoginForm } from './components/LoginForm';
 import { RegistrationForm } from './components/RegistrationForm';
@@ -45,6 +45,7 @@ export default function App() {
   const [isRecoveryMode, setIsRecoveryMode] = useState(false);
   const isRecoveryModeRef = useRef(false);
   const [showFirstLoginGuide, setShowFirstLoginGuide] = useState(false);
+  const [pendingNotificationLink, setPendingNotificationLink] = useState<string | null>(null);
   const supabase = createClient();
 
   // isRecoveryModeの更新をrefにも同期
@@ -602,6 +603,50 @@ export default function App() {
     setCurrentScreen('passwordReset');
   };
 
+  // プッシュ通知からのナビゲーション処理（団体切り替え対応）
+  const handleNotificationFromOutside = useCallback((link: string, orgId?: string) => {
+    if (orgId && selectedOrganization?.id !== orgId) {
+      // 別団体の通知 → 団体切り替え + pendingLink保持
+      const org = userData?.organizations.find(o => o.id === orgId);
+      if (org) {
+        setSelectedOrganization(org);
+        localStorage.setItem('selectedOrganization', JSON.stringify(org));
+        setCurrentScreenState('dashboard');
+      }
+    }
+    setPendingNotificationLink(link);
+  }, [selectedOrganization, userData]);
+
+  // Service Workerからのプッシュ通知クリックメッセージを受信
+  useEffect(() => {
+    const handleServiceWorkerMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'NOTIFICATION_CLICK') {
+        const { link, organizationId: orgId } = event.data.notificationData || {};
+        if (link) {
+          handleNotificationFromOutside(link, orgId);
+        }
+      }
+    };
+
+    navigator.serviceWorker?.addEventListener('message', handleServiceWorkerMessage);
+
+    // 新規タブで開いた場合のURLパラメータ処理
+    const params = new URLSearchParams(window.location.search);
+    const notificationLink = params.get('notificationLink');
+    const notificationOrgId = params.get('notificationOrgId');
+    if (notificationLink) {
+      handleNotificationFromOutside(notificationLink, notificationOrgId || undefined);
+      const url = new URL(window.location.href);
+      url.searchParams.delete('notificationLink');
+      url.searchParams.delete('notificationOrgId');
+      window.history.replaceState(null, '', url.toString());
+    }
+
+    return () => {
+      navigator.serviceWorker?.removeEventListener('message', handleServiceWorkerMessage);
+    };
+  }, [handleNotificationFromOutside]);
+
   if (loading) {
     return (
       <div
@@ -727,6 +772,8 @@ export default function App() {
           onLogout={handleLogout}
           onPasswordReset={handlePasswordReset}
           onOrganizationJoined={handleOrganizationJoined}
+          pendingNotificationLink={pendingNotificationLink}
+          onClearPendingNotificationLink={() => setPendingNotificationLink(null)}
         />
         {/* 初回ログインガイドモーダル */}
         {showFirstLoginGuide && (
