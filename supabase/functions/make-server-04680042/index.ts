@@ -8326,41 +8326,22 @@ app.get("/make-server-04680042/chats/:organizationId/groups/:groupId/members", a
     // ユーザー情報を取得
     const { data: { users } } = await supabase.auth.admin.listUsers({ perPage: 1000 });
 
-    // 各メンバーの所属団体情報を取得
+    // 各メンバーの所属団体情報を取得（organization_nameも含める）
     const memberUserIds = members?.map(m => m.user_id) || [];
     const { data: orgMemberships } = await supabase
       .from('organization_members')
-      .select('user_id, organization_id')
+      .select('user_id, organization_id, organization_name')
       .in('user_id', memberUserIds);
-
-    // 団体名を取得（グループの所属団体以外の団体名が必要）
-    const otherOrgIds = new Set<string>();
-    for (const om of orgMemberships || []) {
-      if (om.organization_id !== group?.organization_id) {
-        otherOrgIds.add(om.organization_id);
-      }
-    }
-    const orgNames: Record<string, string> = {};
-    if (otherOrgIds.size > 0) {
-      const { data: orgs } = await supabase
-        .from('organizations')
-        .select('id, name')
-        .in('id', Array.from(otherOrgIds));
-      for (const org of orgs || []) {
-        orgNames[org.id] = org.name;
-      }
-    }
 
     const memberDetails = members?.map(member => {
       const userData = users.find(u => u.id === member.user_id);
       // メンバーがグループの所属団体に属しているかチェック
-      const memberOrgs = (orgMemberships || []).filter(om => om.user_id === member.user_id);
-      const belongsToGroupOrg = memberOrgs.some(om => om.organization_id === group?.organization_id);
-      // 他団体メンバーの場合、その団体名を取得
+      const memberOrgs = (orgMemberships || []).filter((om: any) => String(om.user_id) === String(member.user_id));
+      const belongsToGroupOrg = memberOrgs.some((om: any) => om.organization_id === group?.organization_id);
+      // 他団体メンバーの場合、organization_membersから直接団体名を取得
       let organizationName: string | undefined;
       if (!belongsToGroupOrg && memberOrgs.length > 0) {
-        const otherOrg = memberOrgs[0];
-        organizationName = orgNames[otherOrg.organization_id] || undefined;
+        organizationName = memberOrgs[0].organization_name || undefined;
       }
       return {
         id: member.user_id,
