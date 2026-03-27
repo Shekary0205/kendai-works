@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { ClipboardList, Plus, ArrowLeft, Loader2, X, ChevronRight, Check, BarChart3, Trash2, Edit3, Users, Share2, Building2 } from 'lucide-react';
+import { ClipboardList, Plus, ArrowLeft, Loader2, X, ChevronRight, Check, BarChart3, Trash2, Edit3, Users, Share2, Building2, UserPlus } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 
@@ -60,6 +60,7 @@ interface Survey {
   is_shared?: boolean;
   source_organization_id?: string;
   source_organization_name?: string;
+  result_viewers?: string[];
 }
 
 interface SurveyResponse {
@@ -140,6 +141,13 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
   const [shareLoading, setShareLoading] = useState(false);
   const [shareSending, setShareSending] = useState(false);
   const [shareTab, setShareTab] = useState<'members' | 'groups'>('members');
+
+  // 回答閲覧者管理用の状態
+  const [showViewerModal, setShowViewerModal] = useState(false);
+  const [viewerMembers, setViewerMembers] = useState<ShareMember[]>([]);
+  const [selectedViewers, setSelectedViewers] = useState<string[]>([]);
+  const [viewerLoading, setViewerLoading] = useState(false);
+  const [viewerSaving, setViewerSaving] = useState(false);
 
   const supabase = createClient();
 
@@ -270,6 +278,78 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
       alert('共有に失敗しました');
     } finally {
       setShareSending(false);
+    }
+  };
+
+  // 回答閲覧者モーダルを開く
+  const openViewerModal = async () => {
+    setViewerLoading(true);
+    setShowViewerModal(true);
+    setSelectedViewers(selectedSurvey?.result_viewers || []);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const membersResponse = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/members`,
+        { headers: { 'Authorization': `Bearer ${session.access_token}` } }
+      );
+      const membersResult = await membersResponse.json();
+      if (membersResponse.ok && membersResult.members) {
+        setViewerMembers(
+          membersResult.members
+            .filter((m: any) => m.id !== currentUserId)
+            .map((m: any) => ({ id: m.id, name: m.name, profileImageUrl: m.profileImageUrl }))
+        );
+      }
+    } catch (error) {
+      console.error('Failed to fetch members:', error);
+    } finally {
+      setViewerLoading(false);
+    }
+  };
+
+  // 回答閲覧者を保存
+  const handleSaveViewers = async () => {
+    if (!selectedSurvey || viewerSaving) return;
+    setViewerSaving(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const surveyOrgId = selectedSurvey.is_shared && selectedSurvey.source_organization_id
+        ? selectedSurvey.source_organization_id
+        : organizationId;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/surveys/${surveyOrgId}/${selectedSurvey.id}/viewers`,
+        {
+          method: 'PUT',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ viewerIds: selectedViewers }),
+        }
+      );
+
+      const result = await response.json();
+      if (response.ok && result.success) {
+        // ローカルのsurveyデータも更新
+        setSurveys(prev => prev.map(s =>
+          s.id === selectedSurvey.id ? { ...s, result_viewers: selectedViewers } : s
+        ));
+        setSelectedSurvey(prev => prev ? { ...prev, result_viewers: selectedViewers } : null);
+        setShowViewerModal(false);
+        alert('閲覧者を更新しました');
+      } else {
+        alert(result.error || '更新に失敗しました');
+      }
+    } catch (error) {
+      console.error('Failed to save viewers:', error);
+      alert('更新に失敗しました');
+    } finally {
+      setViewerSaving(false);
     }
   };
 
@@ -675,6 +755,15 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
               {view === 'results' && `${responses.length}件の回答`}
             </p>
           </div>
+          {view === 'results' && selectedSurvey?.created_by === currentUserId && (
+            <button
+              onClick={openViewerModal}
+              className="flex items-center gap-1 px-3 py-2 bg-blue-50 text-blue-600 rounded-lg hover:bg-blue-100 transition-colors text-sm"
+            >
+              <UserPlus className="w-4 h-4" />
+              回答共有
+            </button>
+          )}
           {view === 'list' && (
             <button
               onClick={() => setView('create')}
@@ -767,27 +856,27 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                       >
                         <Share2 className="w-5 h-5" />
                       </button>
+                      {(survey.created_by === currentUserId || (survey.result_viewers || []).includes(currentUserId)) && (
+                        <button
+                          onClick={() => {
+                            setSelectedSurvey(survey);
+                            fetchResponses(survey);
+                            setView('results');
+                          }}
+                          className="p-2 text-gray-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                          title="回答一覧"
+                        >
+                          <BarChart3 className="w-5 h-5" />
+                        </button>
+                      )}
                       {survey.created_by === currentUserId && (
-                        <>
-                          <button
-                            onClick={() => {
-                              setSelectedSurvey(survey);
-                              fetchResponses(survey);
-                              setView('results');
-                            }}
-                            className="p-2 text-gray-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                            title="回答一覧"
-                          >
-                            <BarChart3 className="w-5 h-5" />
-                          </button>
-                          <button
-                            onClick={() => handleDeleteSurvey(survey.id)}
-                            className="p-2 text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                            title="削除"
-                          >
-                            <Trash2 className="w-5 h-5" />
-                          </button>
-                        </>
+                        <button
+                          onClick={() => handleDeleteSurvey(survey.id)}
+                          className="p-2 text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                          title="削除"
+                        >
+                          <Trash2 className="w-5 h-5" />
+                        </button>
                       )}
                     </div>
                   </div>
@@ -1301,6 +1390,98 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                   ))
                 )
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 回答閲覧者選択モーダル */}
+      {showViewerModal && selectedSurvey && (
+        <div
+          className="fixed inset-0 bg-black/50 z-50 flex items-end sm:items-center justify-center"
+          onClick={() => setShowViewerModal(false)}
+          onTouchMove={(e) => e.preventDefault()}
+        >
+          <div
+            className="bg-white w-full sm:w-96 sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden"
+            style={{ maxHeight: '70vh' }}
+            onClick={(e) => e.stopPropagation()}
+            onTouchMove={(e) => e.stopPropagation()}
+          >
+            {/* ヘッダー */}
+            <div className="flex items-center justify-between p-4 border-b flex-shrink-0">
+              <h3 className="font-medium text-gray-900">回答を共有するメンバー</h3>
+              <button onClick={() => setShowViewerModal(false)}>
+                <X className="w-5 h-5 text-gray-500" />
+              </button>
+            </div>
+
+            {/* メンバーリスト */}
+            <div
+              className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+              style={{ WebkitOverflowScrolling: 'touch' }}
+              onTouchMove={(e) => e.stopPropagation()}
+            >
+              {viewerLoading ? (
+                <div className="flex items-center justify-center py-12">
+                  <Loader2 className="w-6 h-6 text-blue-500 animate-spin" />
+                </div>
+              ) : viewerMembers.length === 0 ? (
+                <p className="text-center text-gray-500 py-8 text-sm">メンバーがいません</p>
+              ) : (
+                viewerMembers.map(member => (
+                  <button
+                    key={member.id}
+                    onClick={() => {
+                      setSelectedViewers(prev =>
+                        prev.includes(member.id)
+                          ? prev.filter(id => id !== member.id)
+                          : [...prev, member.id]
+                      );
+                    }}
+                    className="w-full p-4 flex items-center gap-3 hover:bg-gray-50 active:bg-gray-100 border-b border-gray-100 transition-colors"
+                  >
+                    <div className={`w-5 h-5 rounded border-2 flex items-center justify-center flex-shrink-0 ${
+                      selectedViewers.includes(member.id)
+                        ? 'bg-blue-500 border-blue-500'
+                        : 'border-gray-300'
+                    }`}>
+                      {selectedViewers.includes(member.id) && (
+                        <Check className="w-3 h-3 text-white" />
+                      )}
+                    </div>
+                    {member.profileImageUrl ? (
+                      <img src={member.profileImageUrl} alt={member.name} className="w-10 h-10 rounded-full object-cover flex-shrink-0" />
+                    ) : (
+                      <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center flex-shrink-0">
+                        <span className="text-white font-medium text-sm">{member.name.charAt(0)}</span>
+                      </div>
+                    )}
+                    <span className="text-gray-900 text-sm flex-1 text-left">{member.name}</span>
+                  </button>
+                ))
+              )}
+            </div>
+
+            {/* 保存ボタン */}
+            <div className="p-4 border-t flex-shrink-0">
+              <button
+                onClick={handleSaveViewers}
+                disabled={viewerSaving}
+                className="w-full py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-xl hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {viewerSaving ? (
+                  <>
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                    保存中...
+                  </>
+                ) : (
+                  <>
+                    <Check className="w-5 h-5" />
+                    保存（{selectedViewers.length}人選択）
+                  </>
+                )}
+              </button>
             </div>
           </div>
         </div>

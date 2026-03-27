@@ -11959,8 +11959,9 @@ app.get("/make-server-04680042/surveys/:organizationId/:surveyId/responses", asy
       return c.json({ error: 'アンケートが見つかりません' }, 404);
     }
 
-    if (survey.created_by !== user.id) {
-      return c.json({ error: '作成者のみ回答を閲覧できます' }, 403);
+    const resultViewers: string[] = survey.result_viewers || [];
+    if (survey.created_by !== user.id && !resultViewers.includes(user.id)) {
+      return c.json({ error: '回答を閲覧する権限がありません' }, 403);
     }
 
     // 回答一覧を取得
@@ -11980,6 +11981,60 @@ app.get("/make-server-04680042/surveys/:organizationId/:surveyId/responses", asy
   } catch (error) {
     console.error('Get survey responses error:', error);
     return c.json({ error: `回答一覧取得中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// アンケート回答閲覧者の更新（作成者のみ）
+app.put("/make-server-04680042/surveys/:organizationId/:surveyId/viewers", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const surveyId = c.req.param('surveyId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    const body = await c.req.json();
+    const { viewerIds } = body;
+
+    if (!Array.isArray(viewerIds)) {
+      return c.json({ error: '閲覧者リストが必要です' }, 400);
+    }
+
+    const surveysKey = `surveys:${organizationId}`;
+    const surveys = await kv.get(surveysKey) || [];
+    const surveyIndex = surveys.findIndex((s: any) => s.id === surveyId);
+
+    if (surveyIndex === -1) {
+      return c.json({ error: 'アンケートが見つかりません' }, 404);
+    }
+
+    if (surveys[surveyIndex].created_by !== user.id) {
+      return c.json({ error: '作成者のみ閲覧者を変更できます' }, 403);
+    }
+
+    surveys[surveyIndex].result_viewers = viewerIds;
+    await kv.set(surveysKey, surveys);
+
+    return c.json({
+      success: true,
+      result_viewers: viewerIds,
+    });
+
+  } catch (error) {
+    console.error('Update survey viewers error:', error);
+    return c.json({ error: `閲覧者更新中にエラーが発生しました: ${error.message}` }, 500);
   }
 });
 
