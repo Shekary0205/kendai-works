@@ -54,6 +54,8 @@ export function Dashboard({
   const [showTasksOnCalendar, setShowTasksOnCalendar] = useState(false);
   // プッシュ通知からのチャットナビゲーション用
   const [chatTargetId, setChatTargetId] = useState<string | null>(null);
+  // チャット会話中（相手選択済み）かどうか
+  const [inChatConversation, setInChatConversation] = useState(false);
   // プッシュ通知からの支出伺い詳細ナビゲーション用
   const [initialExpenseId, setInitialExpenseId] = useState<string | null>(null);
 
@@ -730,6 +732,7 @@ export function Dashboard({
             initialChatTargetId={chatTargetId || undefined}
             onClearInitialTarget={() => setChatTargetId(null)}
             onMessagesRead={() => markNotificationsByTypeAsRead(['chat_message', 'mention'])}
+            onConversationChange={setInChatConversation}
           />
         </div>
 
@@ -901,8 +904,8 @@ export function Dashboard({
         </div>
       </div>
 
-      {/* 下部タブバー（チャット時は非表示） */}
-      <nav className={`bg-white border-t border-gray-200 flex-shrink-0 ${activeTab === 'chat' ? 'hidden' : ''}`} style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+      {/* 下部タブバー（チャット会話中は非表示） */}
+      <nav className={`bg-white border-t border-gray-200 flex-shrink-0 ${activeTab === 'chat' && inChatConversation ? 'hidden' : ''}`} style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
         <div className="flex items-center justify-around h-14">
           {tabs.map(tab => (
             <button

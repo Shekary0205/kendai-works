@@ -100,11 +100,12 @@ interface ChatProps {
   initialChatTargetId?: string; // 'member:ID' or 'group:ID' 形式
   onClearInitialTarget?: () => void;
   onMessagesRead?: () => void;
+  onConversationChange?: (inConversation: boolean) => void;
 }
 
 type ChatTarget = { type: 'member'; data: Member } | { type: 'group'; data: Group } | { type: 'crossOrgMember'; data: Member } | null;
 
-export function Chat({ organizationName, organizationId, currentUserId, currentUserName, onBack, initialChatTargetId, onClearInitialTarget, onMessagesRead }: ChatProps) {
+export function Chat({ organizationName, organizationId, currentUserId, currentUserName, onBack, initialChatTargetId, onClearInitialTarget, onMessagesRead, onConversationChange }: ChatProps) {
   const [members, setMembers] = useState<Member[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);
   const [organizationMembers, setOrganizationMembers] = useState<OrganizationMember[]>([]);
@@ -114,8 +115,8 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   // チャット相手選択時にブラウザ履歴を更新
   const setSelectedTarget = (target: ChatTarget) => {
     setSelectedTargetState(target);
+    onConversationChange?.(!!target);
     if (target) {
-      // チャット画面に遷移時に履歴を追加
       const url = new URL(window.location.href);
       url.searchParams.set('chatTarget', target.type === 'group' ? `group:${target.data.id}` : `member:${target.data.id}`);
       window.history.pushState({ chatTarget: target }, '', url.toString());
@@ -125,6 +126,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   // チャット相手選択を解除（履歴に追加しない内部用）
   const clearSelectedTarget = () => {
     setSelectedTargetState(null);
+    onConversationChange?.(false);
     const url = new URL(window.location.href);
     url.searchParams.delete('chatTarget');
     window.history.replaceState({}, '', url.toString());
@@ -203,26 +205,6 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   const prevMessageCountRef = useRef<number>(0);
   const supabase = createClient();
   const { isIOSPWA, viewportHeight, isMobile } = useIOSPWA();
-
-  // キーボード表示時にチャットコンテナのbottomを調整
-  const chatContainerRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const viewport = window.visualViewport;
-    if (!viewport) return;
-
-    const handleResize = () => {
-      if (!chatContainerRef.current) return;
-      const keyboardHeight = window.innerHeight - viewport.height;
-      if (keyboardHeight > 50) {
-        chatContainerRef.current.style.bottom = `${keyboardHeight}px`;
-      } else {
-        chatContainerRef.current.style.bottom = '0';
-      }
-    };
-
-    viewport.addEventListener('resize', handleResize);
-    return () => viewport.removeEventListener('resize', handleResize);
-  }, []);
 
   // URLパラメータからチャット相手を復元する関数
   const restoreChatTargetFromUrl = useCallback(() => {
@@ -1701,7 +1683,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   );
 
   return (
-    <div ref={chatContainerRef} className="absolute inset-0 bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex flex-col">
+    <div className="absolute inset-0 bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex flex-col">
       {/* ヘッダー */}
       <div className="bg-white shadow-md">
         <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
@@ -2395,12 +2377,6 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                           e.preventDefault();
                           handleSendMessage();
                         }
-                      }}
-                      onFocus={() => {
-                        // ページ全体のスクロールを防止
-                        setTimeout(() => {
-                          window.scrollTo(0, 0);
-                        }, 100);
                       }}
                       placeholder="メッセージを入力..."
                       disabled={sending || uploading}
