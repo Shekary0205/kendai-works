@@ -897,7 +897,7 @@ export function Dashboard({
                 </span>
               )}
               <tab.icon className="w-[18px] h-[18px]" />
-              <span className="text-[8px] leading-none mt-0.5 whitespace-nowrap">{tab.label}</span>
+              <span className="text-[5px] leading-none mt-0.5 whitespace-nowrap">{tab.label}</span>
             </button>
           ))}
         </div>
