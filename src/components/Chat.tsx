@@ -1525,13 +1525,15 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   // メンバータブ用：団体メンバー + トーク履歴のある他団体メンバー
   const membersTabList = useMemo(() => {
     const list: Member[] = [...mergedMembers];
-    // トーク履歴があるか未読メッセージがある他団体メンバーを追加
+    const existingIds = new Set(list.map(m => m.id));
+    // トーク履歴があるか未読メッセージがある他団体メンバーを追加（重複除外）
     for (const crossOrg of crossOrgConversations) {
-      if (crossOrg.lastMessage || (crossOrg.unreadCount && crossOrg.unreadCount > 0)) {
+      if (!existingIds.has(crossOrg.id) && (crossOrg.lastMessage || (crossOrg.unreadCount && crossOrg.unreadCount > 0))) {
         list.push({
           ...crossOrg,
           isCrossOrg: true,
         });
+        existingIds.add(crossOrg.id);
       }
     }
     // 最終メッセージ日時順（履歴ありを上、なしを下）
