@@ -684,7 +684,7 @@ export function Dashboard({
                       </div>
                     ) : (
                       announcements.filter(a => a.is_approved).map(announcement => (
-                        <div key={announcement.id} onClick={() => setShowAnnouncementDetail(announcement)} className="flex items-center p-2.5 bg-gray-50 rounded-lg hover:bg-gray-100 cursor-pointer transition-colors">
+                        <div key={announcement.id} onClick={() => setShowAnnouncementDetail(announcement)} className="flex items-center px-4 py-3 bg-gray-50 rounded-lg hover:bg-gray-100 cursor-pointer transition-colors">
                           <div className={`w-2.5 h-2.5 ${getColorClass(announcement.color)} rounded-full mr-2.5 flex-shrink-0`}></div>
                           <p className="text-gray-900 text-sm flex-1 truncate">{announcement.title}</p>
                           <span className="ml-auto text-gray-400 text-xs flex-shrink-0">{formatAnnouncementTime(announcement.created_at)}</span>
