@@ -221,8 +221,8 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     return () => window.removeEventListener('scroll', preventPageScroll);
   }, []);
 
-  // キーボード表示時：ヘッダーは固定のまま、コンテンツ領域のみ縮小する
-  // paddingBottomを使うことでヘッダーは元の位置を維持し、flex子要素のみ縮む
+  // キーボード表示時：コンテナの高さをvisualViewportに合わせて縮小
+  // heightを直接指定することでCSSのinset:0のbottomを上書きし確実に縮む
   const chatContainerRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -230,54 +230,70 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     if (!viewport || !container) return;
 
     let baseHeight = viewport.height;
-    let rafId: number;
-    let prevPadding = '';
+    let isKeyboardVisible = false;
 
-    const handleResize = () => {
-      cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(() => {
-        const active = document.activeElement;
-        const isInputFocused = active && (
-          active.tagName === 'INPUT' || active.tagName === 'TEXTAREA'
-        );
+    const adjustLayout = () => {
+      const currentHeight = viewport.height;
+      const active = document.activeElement;
+      const isInputFocused = active && (
+        active.tagName === 'INPUT' || active.tagName === 'TEXTAREA'
+      );
 
-        const currentHeight = viewport.height;
-
-        if (!isInputFocused) {
-          if (currentHeight > baseHeight - 50) {
-            baseHeight = Math.max(baseHeight, currentHeight);
-          }
-          if (prevPadding !== '') {
-            container.style.paddingBottom = '';
-            prevPadding = '';
-          }
-          return;
+      if (!isInputFocused) {
+        // 基準高さを更新
+        if (currentHeight > baseHeight - 50) {
+          baseHeight = Math.max(baseHeight, currentHeight);
         }
-
-        const diff = baseHeight - currentHeight;
-        if (diff > 150) {
-          const newPadding = `${diff}px`;
-          if (prevPadding !== newPadding) {
-            container.style.paddingBottom = newPadding;
-            prevPadding = newPadding;
-            // キーボードが開いたらメッセージを最下部にスクロール
-            const msgContainer = messagesEndRef.current?.parentElement;
-            if (msgContainer) {
-              msgContainer.scrollTop = msgContainer.scrollHeight;
-            }
-          }
-        } else if (prevPadding !== '') {
-          container.style.paddingBottom = '';
-          prevPadding = '';
+        if (isKeyboardVisible) {
+          container.style.height = '';
+          isKeyboardVisible = false;
         }
-      });
+        return;
+      }
+
+      const diff = baseHeight - currentHeight;
+      if (diff > 150) {
+        container.style.height = `${currentHeight}px`;
+        isKeyboardVisible = true;
+        const msgContainer = messagesEndRef.current?.parentElement;
+        if (msgContainer) {
+          msgContainer.scrollTop = msgContainer.scrollHeight;
+        }
+      }
     };
 
-    viewport.addEventListener('resize', handleResize);
+    // visualViewport.resizeで検出（キーボード開閉時に発火）
+    const onResize = () => adjustLayout();
+    viewport.addEventListener('resize', onResize);
+
+    // focusin/focusoutでも検出（visualViewportが効かない場合のフォールバック）
+    const onFocusIn = (e: FocusEvent) => {
+      const target = e.target as HTMLElement;
+      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') {
+        // キーボードアニメーション完了後に調整（iOS: ~300ms）
+        setTimeout(adjustLayout, 400);
+      }
+    };
+    const onFocusOut = () => {
+      setTimeout(() => {
+        if (!document.activeElement || (
+          document.activeElement.tagName !== 'INPUT' &&
+          document.activeElement.tagName !== 'TEXTAREA'
+        )) {
+          container.style.height = '';
+          isKeyboardVisible = false;
+          baseHeight = Math.max(baseHeight, viewport.height);
+        }
+      }, 200);
+    };
+    document.addEventListener('focusin', onFocusIn);
+    document.addEventListener('focusout', onFocusOut);
+
     return () => {
-      viewport.removeEventListener('resize', handleResize);
-      cancelAnimationFrame(rafId);
-      container.style.paddingBottom = '';
+      viewport.removeEventListener('resize', onResize);
+      document.removeEventListener('focusin', onFocusIn);
+      document.removeEventListener('focusout', onFocusOut);
+      container.style.height = '';
     };
   }, []);
 
