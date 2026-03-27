@@ -112,10 +112,15 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   const [loading, setLoading] = useState(true);
   const [selectedTarget, setSelectedTargetState] = useState<ChatTarget>(null);
 
+  // selectedTargetの変化を監視してDashboardに通知（タブバー表示/非表示制御）
+  // ※ popstate・restoreChatTargetFromUrl等どの経路でも確実に通知される
+  useEffect(() => {
+    onConversationChange?.(!!selectedTarget);
+  }, [selectedTarget]);
+
   // チャット相手選択時にブラウザ履歴を更新
   const setSelectedTarget = (target: ChatTarget) => {
     setSelectedTargetState(target);
-    onConversationChange?.(!!target);
     if (target) {
       const url = new URL(window.location.href);
       url.searchParams.set('chatTarget', target.type === 'group' ? `group:${target.data.id}` : `member:${target.data.id}`);
@@ -126,7 +131,6 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   // チャット相手選択を解除（履歴に追加しない内部用）
   const clearSelectedTarget = () => {
     setSelectedTargetState(null);
-    onConversationChange?.(false);
     const url = new URL(window.location.href);
     url.searchParams.delete('chatTarget');
     window.history.replaceState({}, '', url.toString());
