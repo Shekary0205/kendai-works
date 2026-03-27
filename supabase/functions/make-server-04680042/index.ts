@@ -1517,7 +1517,7 @@ app.post("/make-server-04680042/setup/test-account", async (c) => {
     ];
 
     // 既存ユーザーを削除（存在する場合）
-    const { data: existingUsers } = await supabase.auth.admin.listUsers();
+    const { data: existingUsers } = await supabase.auth.admin.listUsers({ perPage: 1000 });
     const existingUser = existingUsers?.users?.find((u: { email?: string }) => u.email === testEmail);
 
     if (existingUser) {
@@ -4655,7 +4655,7 @@ app.get("/make-server-04680042/todos/:organizationId", async (c) => {
     }
 
     // ユーザー一覧を一度だけ取得（パフォーマンス向上）
-    const { data: allUsers } = await supabase.auth.admin.listUsers();
+    const { data: allUsers } = await supabase.auth.admin.listUsers({ perPage: 1000 });
 
     // 担当者情報を取得し、フィルタリング
     const todosWithDetails = await Promise.all((todos || []).map(async (todo) => {
@@ -4825,7 +4825,7 @@ app.post("/make-server-04680042/todos/:organizationId", async (c) => {
 
     // プロジェクトにタスクとして追加（projectIdがある場合）
     if (projectId) {
-      const { data: users } = await supabase.auth.admin.listUsers();
+      const { data: users } = await supabase.auth.admin.listUsers({ perPage: 1000 });
       const assigneeNames = (assigneeIds || []).map((id: string) => {
         const u = users?.users?.find(usr => usr.id === id);
         return {
@@ -6006,7 +6006,7 @@ app.get("/make-server-04680042/manuals/:organizationId", async (c) => {
     }
 
     // ユーザー一覧を取得
-    const { data: allUsers } = await supabase.auth.admin.listUsers();
+    const { data: allUsers } = await supabase.auth.admin.listUsers({ perPage: 1000 });
 
     // アクセス権限でフィルタリングし、作成者名を追加
     const filteredManuals = await Promise.all((manuals || []).map(async (manual) => {
@@ -6682,7 +6682,7 @@ app.get("/make-server-04680042/chats/:organizationId/conversations", async (c) =
 
     // ユーザー情報を取得
     const memberIds = members.map(m => m.user_id);
-    const { data: { users }, error: usersError } = await supabase.auth.admin.listUsers();
+    const { data: { users }, error: usersError } = await supabase.auth.admin.listUsers({ perPage: 1000 });
 
     if (usersError) {
       return c.json({ error: 'ユーザー情報取得エラー' }, 500);
@@ -6817,7 +6817,7 @@ app.get("/make-server-04680042/chats/:organizationId/:partnerId/messages", async
       .eq('is_read', false);
 
     // ユーザー情報を取得
-    const { data: { users } } = await supabase.auth.admin.listUsers();
+    const { data: { users } } = await supabase.auth.admin.listUsers({ perPage: 1000 });
     const userMap = new Map(users.map(u => [u.id, u]));
 
     // メッセージIDを収集してリアクションを一括取得
@@ -6994,7 +6994,7 @@ app.post("/make-server-04680042/chats/:organizationId/:partnerId/messages", asyn
         // 担当者名を取得
         let assigneeNames = '';
         if (taskAssigneeIds && taskAssigneeIds.length > 0) {
-          const { data: { users } } = await supabase.auth.admin.listUsers();
+          const { data: { users } } = await supabase.auth.admin.listUsers({ perPage: 1000 });
           const assignees = users.filter(u => taskAssigneeIds.includes(u.id));
           assigneeNames = assignees.map(u => u.user_metadata?.name || u.email).join(', ');
         }
@@ -7268,7 +7268,7 @@ app.post("/make-server-04680042/chats/:organizationId/:partnerId/messages/:messa
     }
 
     // ユーザー名とプロフィール画像を取得
-    const { data: { users } } = await supabase.auth.admin.listUsers();
+    const { data: { users } } = await supabase.auth.admin.listUsers({ perPage: 1000 });
     const userMap = new Map(users.map(u => [u.id, {
       name: u.user_metadata?.name || u.email || '不明',
       profileImageUrl: u.user_metadata?.profile_image_url
@@ -7331,7 +7331,7 @@ app.get("/make-server-04680042/chats/:organizationId/:partnerId/files", async (c
     }
 
     // ユーザー情報を取得
-    const { data: { users } } = await supabase.auth.admin.listUsers();
+    const { data: { users } } = await supabase.auth.admin.listUsers({ perPage: 1000 });
     const userMap = new Map(users.map(u => [u.id, u]));
 
     // 署名付きURLを更新
@@ -8097,7 +8097,7 @@ app.get("/make-server-04680042/chats/:organizationId/groups", async (c) => {
       // 送信者名を取得
       let senderName = '';
       if (lastMessage) {
-        const { data: { users } } = await supabase.auth.admin.listUsers();
+        const { data: { users } } = await supabase.auth.admin.listUsers({ perPage: 1000 });
         const sender = users.find(u => u.id === lastMessage.sender_id);
         senderName = sender?.user_metadata?.name || sender?.email || '';
       }
@@ -8292,7 +8292,7 @@ app.get("/make-server-04680042/chats/:organizationId/groups/:groupId/members", a
     }
 
     // ユーザー情報を取得
-    const { data: { users } } = await supabase.auth.admin.listUsers();
+    const { data: { users } } = await supabase.auth.admin.listUsers({ perPage: 1000 });
     const memberDetails = members?.map(member => {
       const userData = users.find(u => u.id === member.user_id);
       return {
@@ -8596,7 +8596,7 @@ app.get("/make-server-04680042/chats/:organizationId/groups/:groupId/messages", 
     }
 
     // ユーザー情報を取得
-    const { data: { users } } = await supabase.auth.admin.listUsers();
+    const { data: { users } } = await supabase.auth.admin.listUsers({ perPage: 1000 });
     const userMap = new Map(users.map(u => [u.id, u]));
 
     // リアクションを一括取得
@@ -8831,7 +8831,7 @@ app.post("/make-server-04680042/chats/:organizationId/groups/:groupId/messages",
       }
 
       // メンションされたユーザーのIDを取得
-      const { data: { users } } = await supabase.auth.admin.listUsers();
+      const { data: { users } } = await supabase.auth.admin.listUsers({ perPage: 1000 });
       const mentionedUserIds = new Set<string>();
       for (const name of mentionedNames) {
         const mentionedUser = users.find(u =>
@@ -9073,7 +9073,7 @@ app.post("/make-server-04680042/chats/:organizationId/groups/:groupId/messages/:
     }
 
     // ユーザー名とプロフィール画像を取得
-    const { data: { users } } = await supabase.auth.admin.listUsers();
+    const { data: { users } } = await supabase.auth.admin.listUsers({ perPage: 1000 });
     const userMap = new Map(users.map(u => [u.id, {
       name: u.user_metadata?.name || u.email || '不明',
       profileImageUrl: u.user_metadata?.profile_image_url
@@ -9217,7 +9217,7 @@ app.get("/make-server-04680042/chats/:organizationId/groups/:groupId/files", asy
     }
 
     // ユーザー情報を取得
-    const { data: { users } } = await supabase.auth.admin.listUsers();
+    const { data: { users } } = await supabase.auth.admin.listUsers({ perPage: 1000 });
 
     const files = fileMessages?.map(msg => {
       const sender = users.find(u => u.id === msg.sender_id);
