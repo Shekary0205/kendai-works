@@ -915,12 +915,14 @@ export function Dashboard({
                 activeTab === tab.id ? 'text-indigo-600' : 'text-gray-400'
               }`}
             >
-              {tab.badge > 0 && (
-                <span className="absolute top-1 right-1/2 translate-x-4 bg-red-500 text-white text-[10px] font-bold rounded-full min-w-[16px] h-4 flex items-center justify-center px-1">
-                  {tab.badge > 99 ? '99+' : tab.badge}
-                </span>
-              )}
-              <tab.icon className="w-[18px] h-[18px] mt-1" />
+              <div className="relative mt-1">
+                <tab.icon className="w-[18px] h-[18px]" />
+                {tab.badge > 0 && (
+                  <span className="absolute -top-1.5 -right-2.5 bg-red-500 text-white text-[9px] font-bold rounded-full min-w-[14px] h-[14px] flex items-center justify-center px-0.5 leading-none">
+                    {tab.badge > 99 ? '99+' : tab.badge}
+                  </span>
+                )}
+              </div>
               <span className="text-[5px] leading-none mt-0.5 whitespace-nowrap">{tab.label}</span>
             </button>
           ))}
