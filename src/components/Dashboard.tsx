@@ -920,7 +920,9 @@ export function Dashboard({
               <div className="relative mt-1" style={{ width: '22px', height: '22px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                 <tab.icon className="w-[18px] h-[18px]" />
                 {tab.badge > 0 && (
-                  <span className="absolute bg-red-500 rounded-full" style={{ width: '8px', height: '8px', top: '0px', right: '0px' }} />
+                  <span className="absolute bg-red-500 text-white rounded-full flex items-center justify-center font-bold" style={{ minWidth: '14px', height: '14px', fontSize: '8px', lineHeight: 1, top: '-4px', right: '-5px', padding: '0 2px' }}>
+                    {tab.badge > 9 ? '9+' : tab.badge}
+                  </span>
                 )}
               </div>
               <span className="text-[5px] leading-none mt-0.5 whitespace-nowrap">{tab.label}</span>
