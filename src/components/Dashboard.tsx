@@ -78,7 +78,7 @@ export function Dashboard({
   });
 
   const [currentUserRole, setCurrentUserRole] = useState<'admin' | 'member' | 'accountant'>('member');
-  const { isIOSPWA, viewportHeight } = useIOSPWA();
+  const { isIOSPWA, viewportHeight, isMobile } = useIOSPWA();
 
   // タブ変更時にURL更新
   const setActiveTab = useCallback((tab: TabType) => {
