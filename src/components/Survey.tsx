@@ -1198,8 +1198,17 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
       )}
       {/* チャット共有モーダル */}
       {showShareModal && sharingSurvey && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-end sm:items-center justify-center" onClick={() => { setShowShareModal(false); setSharingSurvey(null); }}>
-          <div className="bg-white w-full sm:w-96 sm:rounded-2xl rounded-t-2xl max-h-[70vh] flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
+        <div
+          className="fixed inset-0 bg-black/50 z-50 flex items-end sm:items-center justify-center"
+          onClick={() => { setShowShareModal(false); setSharingSurvey(null); }}
+          onTouchMove={(e) => e.preventDefault()}
+        >
+          <div
+            className="bg-white w-full sm:w-96 sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden"
+            style={{ maxHeight: '70vh' }}
+            onClick={(e) => e.stopPropagation()}
+            onTouchMove={(e) => e.stopPropagation()}
+          >
             {/* ヘッダー */}
             <div className="flex items-center justify-between p-4 border-b flex-shrink-0">
               <h3 className="font-medium text-gray-900">チャットで共有</h3>
@@ -1237,7 +1246,11 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
             </div>
 
             {/* 一覧 */}
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain" style={{ WebkitOverflowScrolling: 'touch' }}>
+            <div
+              className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+              style={{ WebkitOverflowScrolling: 'touch' }}
+              onTouchMove={(e) => e.stopPropagation()}
+            >
               {shareLoading ? (
                 <div className="flex items-center justify-center py-12">
                   <Loader2 className="w-6 h-6 text-blue-500 animate-spin" />
