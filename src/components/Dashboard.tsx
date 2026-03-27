@@ -578,7 +578,7 @@ export function Dashboard({
   };
 
   return (
-    <div className="fixed inset-0 flex flex-col bg-gray-50" style={{ height: isIOSPWA ? `${viewportHeight}px` : '100dvh' }}>
+    <div className="fixed inset-0 flex flex-col bg-gray-50" style={{ height: isMobile ? `${viewportHeight}px` : '100dvh' }}>
       {/* 共通ヘッダー（チャット以外で表示） */}
       {activeTab !== 'chat' && (
         <header className="bg-white shadow-sm flex-shrink-0">

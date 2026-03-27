@@ -221,92 +221,37 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     return () => window.removeEventListener('scroll', preventPageScroll);
   }, []);
 
-  // キーボード表示時：position:fixedに切り替えてビューポートに直接合わせる
-  // absolute+inset:0の親CSSに影響されないためfixedが最も確実
-  const chatContainerRef = useRef<HTMLDivElement>(null);
+  // キーボード表示時：メッセージを最下部にスクロール
+  // ※ レイアウトの高さ調整はuseIOSPWA + Dashboard側で処理（visualViewport.heightで自動縮小）
+  //    ここではスクロール位置の調整のみ行う
   useEffect(() => {
     const viewport = window.visualViewport;
-    const container = chatContainerRef.current;
-    if (!viewport || !container) return;
+    if (!viewport) return;
 
-    let baseHeight = viewport.height;
-    let isKeyboardVisible = false;
+    let prevHeight = viewport.height;
 
-    const applyKeyboardLayout = (vpHeight: number) => {
-      container.style.position = 'fixed';
-      container.style.top = '0';
-      container.style.left = '0';
-      container.style.right = '0';
-      container.style.bottom = 'auto';
-      container.style.height = `${vpHeight}px`;
-      container.style.zIndex = '50';
-      isKeyboardVisible = true;
-      const msgContainer = messagesEndRef.current?.parentElement;
-      if (msgContainer) {
-        msgContainer.scrollTop = msgContainer.scrollHeight;
-      }
-    };
-
-    const resetLayout = () => {
-      container.style.position = '';
-      container.style.top = '';
-      container.style.left = '';
-      container.style.right = '';
-      container.style.bottom = '';
-      container.style.height = '';
-      container.style.zIndex = '';
-      isKeyboardVisible = false;
-    };
-
-    const adjustLayout = () => {
+    const onResize = () => {
       const currentHeight = viewport.height;
       const active = document.activeElement;
       const isInputFocused = active && (
         active.tagName === 'INPUT' || active.tagName === 'TEXTAREA'
       );
 
-      if (!isInputFocused) {
-        if (currentHeight > baseHeight - 50) {
-          baseHeight = Math.max(baseHeight, currentHeight);
+      // キーボードが表示された（高さが減少 + 入力フォーカス中）→ メッセージを最下部にスクロール
+      if (isInputFocused && currentHeight < prevHeight - 100) {
+        const msgContainer = messagesEndRef.current?.parentElement;
+        if (msgContainer) {
+          setTimeout(() => {
+            msgContainer.scrollTop = msgContainer.scrollHeight;
+          }, 100);
         }
-        if (isKeyboardVisible) resetLayout();
-        return;
       }
 
-      const diff = baseHeight - currentHeight;
-      if (diff > 150) {
-        applyKeyboardLayout(currentHeight);
-      }
+      prevHeight = currentHeight;
     };
 
-    // visualViewport.resizeで検出
-    viewport.addEventListener('resize', adjustLayout);
-
-    // focusin/focusoutでも検出（フォールバック）
-    const onFocusIn = (e: FocusEvent) => {
-      const target = e.target as HTMLElement;
-      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') {
-        setTimeout(adjustLayout, 400);
-      }
-    };
-    const onFocusOut = () => {
-      setTimeout(() => {
-        const active = document.activeElement;
-        if (!active || (active.tagName !== 'INPUT' && active.tagName !== 'TEXTAREA')) {
-          resetLayout();
-          baseHeight = Math.max(baseHeight, viewport.height);
-        }
-      }, 200);
-    };
-    document.addEventListener('focusin', onFocusIn);
-    document.addEventListener('focusout', onFocusOut);
-
-    return () => {
-      viewport.removeEventListener('resize', adjustLayout);
-      document.removeEventListener('focusin', onFocusIn);
-      document.removeEventListener('focusout', onFocusOut);
-      resetLayout();
-    };
+    viewport.addEventListener('resize', onResize);
+    return () => viewport.removeEventListener('resize', onResize);
   }, []);
 
   // URLパラメータからチャット相手を復元する関数
@@ -1787,7 +1732,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   );
 
   return (
-    <div ref={chatContainerRef} className="absolute inset-0 bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex flex-col">
+    <div className="absolute inset-0 bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex flex-col">
       {/* ヘッダー */}
       <div className="bg-white shadow-md">
         <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">

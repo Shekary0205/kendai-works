@@ -16,8 +16,11 @@ export function useIOSPWA() {
     setIsMobile(checkMobile);
 
     // モバイルブラウザでは常にビューポート高さを追跡
+    // ※ visualViewport.heightを使用することで、キーボード表示時に正確な高さを取得
+    //    window.innerHeightはiOSでキーボード表示時に変化しない
     const updateHeight = () => {
-      setViewportHeight(window.innerHeight);
+      const vp = window.visualViewport;
+      setViewportHeight(vp ? Math.round(vp.height) : window.innerHeight);
     };
 
     updateHeight();
