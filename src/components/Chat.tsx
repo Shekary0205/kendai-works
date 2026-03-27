@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { ArrowLeft, Send, Plus, Users, Activity, X, File, Image as ImageIcon, Video, Download, Search, Loader2, UsersRound, Camera, User, Trash2, Check, Link2, Building2, Copy, CheckCircle2, Lock, UserPlus, UserMinus, Crown, Smile, Reply, CornerUpLeft } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -1496,7 +1496,33 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     }
   };
 
-  const filteredMembers = members.filter(member =>
+  // 会話履歴のあるメンバーと全団体メンバーをマージ（会話履歴がないメンバーも表示）
+  const mergedMembers = useMemo(() => {
+    const conversationMap = new Map(members.map(m => [m.id, m]));
+    const allMembers: Member[] = [...members];
+    // 会話履歴がない団体メンバーを追加
+    for (const orgMember of organizationMembers) {
+      if (orgMember.id !== currentUserId && !conversationMap.has(orgMember.id)) {
+        allMembers.push({
+          id: orgMember.id,
+          name: orgMember.name,
+          busynessLevel: orgMember.busynessLevel ?? 2,
+          profileImageUrl: orgMember.profileImageUrl,
+        });
+      }
+    }
+    // 会話履歴があるメンバーを上に、ないメンバーを下に（履歴ありは最終メッセージ日時順）
+    return allMembers.sort((a, b) => {
+      if (a.lastMessageTime && !b.lastMessageTime) return -1;
+      if (!a.lastMessageTime && b.lastMessageTime) return 1;
+      if (a.lastMessageTime && b.lastMessageTime) {
+        return new Date(b.lastMessageTime).getTime() - new Date(a.lastMessageTime).getTime();
+      }
+      return a.name.localeCompare(b.name, 'ja');
+    });
+  }, [members, organizationMembers, currentUserId]);
+
+  const filteredMembers = mergedMembers.filter(member =>
     member.name.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
