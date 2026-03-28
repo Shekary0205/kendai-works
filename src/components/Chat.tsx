@@ -1054,6 +1054,40 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     }
   }, [selectedTarget?.data?.id]);
 
+  // ノートビューやプレビューモーダルから戻った時にメッセージを最下部にスクロール
+  const prevShowNotesViewRef = useRef(showNotesView);
+  const prevShowPreviewModalRef = useRef(showPreviewModal);
+
+  useEffect(() => {
+    const wasShowingNotes = prevShowNotesViewRef.current;
+    prevShowNotesViewRef.current = showNotesView;
+    if (wasShowingNotes && !showNotesView) {
+      // ノートビューから戻った：DOMが再生成されるため少し待つ
+      const timeoutId = setTimeout(() => {
+        const msgContainer = messagesEndRef.current?.parentElement;
+        if (msgContainer) {
+          msgContainer.scrollTop = msgContainer.scrollHeight;
+        }
+      }, 150);
+      return () => clearTimeout(timeoutId);
+    }
+  }, [showNotesView]);
+
+  useEffect(() => {
+    const wasShowingPreview = prevShowPreviewModalRef.current;
+    prevShowPreviewModalRef.current = showPreviewModal;
+    if (wasShowingPreview && !showPreviewModal) {
+      // プレビューモーダルから戻った
+      const timeoutId = setTimeout(() => {
+        const msgContainer = messagesEndRef.current?.parentElement;
+        if (msgContainer) {
+          msgContainer.scrollTop = msgContainer.scrollHeight;
+        }
+      }, 100);
+      return () => clearTimeout(timeoutId);
+    }
+  }, [showPreviewModal]);
+
   const getBusynessLabel = (level: number) => {
     const labels = ['とても余裕', '余裕', '普通', '忙しい', 'とても忙しい'];
     return labels[level - 1] || '普通';

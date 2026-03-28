@@ -40,7 +40,19 @@
       "mcp__32bb4591-0a1a-4486-84e0-02c6864e4e44__get_project",
       "mcp__32bb4591-0a1a-4486-84e0-02c6864e4e44__get_logs",
       "Bash(git fetch:*)",
-      "Bash(curl:*)"
+      "Bash(curl:*)",
+      "mcp__32bb4591-0a1a-4486-84e0-02c6864e4e44__get_organization",
+      "mcp__32bb4591-0a1a-4486-84e0-02c6864e4e44__search_docs",
+      "Bash(wc:*)",
+      "WebFetch(domain:vercel.com)",
+      "Bash(xxd:*)",
+      "Bash(npx vite build:*)",
+      "Bash(git checkout:*)",
+      "mcp__32bb4591-0a1a-4486-84e0-02c6864e4e44__get_advisors",
+      "Bash(node -e:*)",
+      "Bash(npm install:*)",
+      "Bash(node:*)",
+      "Bash(fc-list:*)"
     ]
   }
 }
