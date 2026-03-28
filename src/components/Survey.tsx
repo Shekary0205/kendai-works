@@ -1289,49 +1289,64 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                             <div className="flex items-center gap-2 mb-2 flex-wrap">
                               <div className="flex items-center gap-1">
                                 <span className="text-xs text-gray-600">開始</span>
-                                <input
-                                  type="time"
+                                <select
                                   value={scheduleStartTimes[section.id] || ''}
                                   onChange={(e) => setScheduleStartTimes(p => ({ ...p, [section.id]: e.target.value }))}
-                                  className="px-2 py-1.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent text-sm"
-                                />
+                                  className="px-2 py-1.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent text-sm bg-white"
+                                >
+                                  <option value="">--:--</option>
+                                  {Array.from({ length: 33 }, (_, i) => {
+                                    const h = Math.floor(i / 2) + 8;
+                                    const m = i % 2 === 0 ? '00' : '30';
+                                    const val = `${String(h).padStart(2, '0')}:${m}`;
+                                    return <option key={val} value={val}>{val}</option>;
+                                  })}
+                                </select>
                               </div>
                               <span className="text-gray-400">〜</span>
                               <div className="flex items-center gap-1">
                                 <span className="text-xs text-gray-600">終了</span>
-                                <input
-                                  type="time"
+                                <select
                                   value={scheduleEndTimes[section.id] || ''}
                                   onChange={(e) => setScheduleEndTimes(p => ({ ...p, [section.id]: e.target.value }))}
-                                  className="px-2 py-1.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent text-sm"
-                                />
+                                  className="px-2 py-1.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent text-sm bg-white"
+                                >
+                                  <option value="">--:--</option>
+                                  {Array.from({ length: 33 }, (_, i) => {
+                                    const h = Math.floor(i / 2) + 8;
+                                    const m = i % 2 === 0 ? '00' : '30';
+                                    const val = `${String(h).padStart(2, '0')}:${m}`;
+                                    return <option key={val} value={val}>{val}</option>;
+                                  })}
+                                </select>
                               </div>
+                            </div>
+                            <div className="flex gap-2">
                               <button
                                 onClick={() => {
                                   const start = scheduleStartTimes[section.id];
                                   const end = scheduleEndTimes[section.id];
                                   if (start && end) {
                                     addSlotToSection(section.id, `${selDate}T${start}-${end}`);
-                                    setScheduleStartTimes(p => ({ ...p, [section.id]: '' }));
-                                    setScheduleEndTimes(p => ({ ...p, [section.id]: '' }));
                                   } else if (start) {
                                     addSlotToSection(section.id, `${selDate}T${start}`);
-                                    setScheduleStartTimes(p => ({ ...p, [section.id]: '' }));
                                   }
+                                  setScheduleStartTimes(p => ({ ...p, [section.id]: '' }));
+                                  setScheduleEndTimes(p => ({ ...p, [section.id]: '' }));
                                 }}
                                 disabled={!scheduleStartTimes[section.id]}
-                                className="px-3 py-1.5 bg-green-600 text-white rounded-lg text-sm hover:bg-green-700 disabled:opacity-50 transition-colors whitespace-nowrap"
+                                className="flex-1 px-3 py-1.5 bg-green-600 text-white rounded-lg text-sm hover:bg-green-700 disabled:opacity-50 transition-colors whitespace-nowrap"
                               >
-                                追加
+                                時間指定で追加
+                              </button>
+                              <button
+                                onClick={() => addSlotToSection(section.id, selDate)}
+                                disabled={slots.includes(selDate)}
+                                className="flex-1 px-3 py-1.5 border border-green-300 text-green-700 rounded-lg text-sm hover:bg-green-100 disabled:opacity-50 transition-colors"
+                              >
+                                終日で追加
                               </button>
                             </div>
-                            <button
-                              onClick={() => addSlotToSection(section.id, selDate)}
-                              disabled={slots.includes(selDate)}
-                              className="w-full px-3 py-1.5 border border-green-300 text-green-700 rounded-lg text-sm hover:bg-green-100 disabled:opacity-50 transition-colors"
-                            >
-                              終日で追加
-                            </button>
                           </div>
                         )}
 
