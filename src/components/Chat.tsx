@@ -946,6 +946,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
         }
         // ノートIDが指定されている場合、ノート詳細画面を開く
         if (found && pendingNoteId) {
+          saveScrollPosition();
           setShowNotesView(true);
           setNotesViewMode('detail');
           // ノート一覧を取得してからノートを選択
@@ -1054,20 +1055,31 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     }
   }, [selectedTarget?.data?.id]);
 
-  // ノートビューやプレビューモーダルから戻った時にメッセージを最下部にスクロール
+  // ノートビューやプレビューモーダルから戻った時にスクロール位置を復元
+  const savedScrollPositionRef = useRef<number | null>(null);
   const prevShowNotesViewRef = useRef(showNotesView);
   const prevShowPreviewModalRef = useRef(showPreviewModal);
+
+  // スクロール位置を保存するヘルパー
+  const saveScrollPosition = useCallback(() => {
+    const msgContainer = messagesEndRef.current?.parentElement;
+    if (msgContainer) {
+      savedScrollPositionRef.current = msgContainer.scrollTop;
+    }
+  }, []);
 
   useEffect(() => {
     const wasShowingNotes = prevShowNotesViewRef.current;
     prevShowNotesViewRef.current = showNotesView;
-    if (wasShowingNotes && !showNotesView) {
-      // ノートビューから戻った：DOMが再生成されるため少し待つ
+    if (wasShowingNotes && !showNotesView && savedScrollPositionRef.current !== null) {
+      // ノートビューから戻った：DOMが再生成されるため少し待ってから復元
+      const savedPos = savedScrollPositionRef.current;
       const timeoutId = setTimeout(() => {
         const msgContainer = messagesEndRef.current?.parentElement;
         if (msgContainer) {
-          msgContainer.scrollTop = msgContainer.scrollHeight;
+          msgContainer.scrollTop = savedPos;
         }
+        savedScrollPositionRef.current = null;
       }, 150);
       return () => clearTimeout(timeoutId);
     }
@@ -1076,13 +1088,15 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   useEffect(() => {
     const wasShowingPreview = prevShowPreviewModalRef.current;
     prevShowPreviewModalRef.current = showPreviewModal;
-    if (wasShowingPreview && !showPreviewModal) {
+    if (wasShowingPreview && !showPreviewModal && savedScrollPositionRef.current !== null) {
       // プレビューモーダルから戻った
+      const savedPos = savedScrollPositionRef.current;
       const timeoutId = setTimeout(() => {
         const msgContainer = messagesEndRef.current?.parentElement;
         if (msgContainer) {
-          msgContainer.scrollTop = msgContainer.scrollHeight;
+          msgContainer.scrollTop = savedPos;
         }
+        savedScrollPositionRef.current = null;
       }, 100);
       return () => clearTimeout(timeoutId);
     }
@@ -1432,6 +1446,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   // ファイルプレビューを開く
   const handleOpenPreview = async (message: Message) => {
     try {
+      saveScrollPosition();
       setPreviewMessage(message);
       setShowPreviewModal(true);
       setPreviewLoading(true);
@@ -2143,6 +2158,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                 <div className="flex items-center gap-2">
                   <button
                     onClick={() => {
+                      saveScrollPosition();
                       setShowNotesView(true);
                       setNotesViewMode('list');
                       fetchChatNotes();
@@ -2597,6 +2613,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                             <button
                               onClick={async () => {
                                 if (!noteData) return;
+                                saveScrollPosition();
                                 setShowNotesView(true);
                                 setNotesViewMode('detail');
                                 // ノート一覧からノートを探す。なければfetchしてから探す
