@@ -200,25 +200,57 @@ export function Dashboard({
 
   // メンバー情報
   interface Member { id: string; name: string; }
+  interface CrossOrgMemberGroup { organizationName: string; members: Member[]; }
   const [members, setMembers] = useState<Member[]>([]);
+  const [crossOrgMemberGroups, setCrossOrgMemberGroups] = useState<CrossOrgMemberGroup[]>([]);
 
   useEffect(() => {
     const fetchMembersAndRole = async () => {
       try {
         const supabase = createClient();
         const { data: { session } } = await supabase.auth.getSession();
-        if (session?.access_token) {
-          const response = await fetch(
-            `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/members`,
-            { headers: { 'Authorization': `Bearer ${session.access_token}` } }
-          );
-          const result = await response.json();
-          if (response.ok) {
-            if (result.currentUserRole) setCurrentUserRole(result.currentUserRole);
-            if (result.members) {
-              setMembers(result.members.map((m: { id: string; name: string }) => ({ id: m.id, name: m.name })));
-            }
+        if (!session?.access_token) return;
+        const headers = { 'Authorization': `Bearer ${session.access_token}` };
+
+        // 自団体メンバー取得
+        const response = await fetch(
+          `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/members`,
+          { headers }
+        );
+        const result = await response.json();
+        if (response.ok) {
+          if (result.currentUserRole) setCurrentUserRole(result.currentUserRole);
+          if (result.members) {
+            setMembers(result.members.map((m: { id: string; name: string }) => ({ id: m.id, name: m.name })));
           }
+        }
+
+        // 接続済み他団体メンバー取得
+        try {
+          const connRes = await fetch(
+            `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/connections`,
+            { headers }
+          );
+          const connResult = await connRes.json();
+          if (connRes.ok && connResult.success && connResult.connections) {
+            const groups: CrossOrgMemberGroup[] = [];
+            await Promise.all(connResult.connections.map(async (conn: any) => {
+              const memRes = await fetch(
+                `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/connections/${conn.id}/members`,
+                { headers }
+              );
+              const memResult = await memRes.json();
+              if (memRes.ok && memResult.success && memResult.members) {
+                groups.push({
+                  organizationName: memResult.organizationName || conn.name,
+                  members: memResult.members.map((m: any) => ({ id: m.id, name: m.name })),
+                });
+              }
+            }));
+            setCrossOrgMemberGroups(groups);
+          }
+        } catch (e) {
+          console.error('Failed to fetch cross-org members:', e);
         }
       } catch (error) {
         console.error('Failed to fetch members:', error);
@@ -759,6 +791,7 @@ export function Dashboard({
               organizationName={organizationName}
               organizationId={organizationId}
               organizationMembers={members.map(m => ({ id: m.id, name: m.name }))}
+              crossOrgMemberGroups={crossOrgMemberGroups}
               currentUserId={userId}
               currentUserRole={currentUserRole}
               initialSelectedTaskId={selectedTaskId || undefined}
@@ -877,6 +910,7 @@ export function Dashboard({
                   organizationName={organizationName}
                   organizationId={organizationId}
                   organizationMembers={members.map(m => ({ id: m.id, name: m.name }))}
+                  crossOrgMemberGroups={crossOrgMemberGroups}
                   currentUserId={userId}
                   currentUserRole={currentUserRole}
                   initialSelectedTodoId={selectedTaskId || undefined}

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Plus, X, User, Calendar, Trash2, MapPin, Loader2, Folder, Tag, ArrowLeft, Send, MessageCircle, Pencil, CheckCircle, Clock, Edit2, Users, ListTodo, Square, CheckSquare, History } from 'lucide-react';
+import { Plus, X, User, Calendar, Trash2, MapPin, Loader2, Folder, Tag, ArrowLeft, Send, MessageCircle, Pencil, CheckCircle, Clock, Edit2, Users, ListTodo, Square, CheckSquare, History, Building2 } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -74,10 +74,16 @@ interface Member {
   name: string;
 }
 
+interface CrossOrgMemberGroup {
+  organizationName: string;
+  members: Member[];
+}
+
 interface TodoListProps {
   organizationName: string;
   organizationId: string;
   organizationMembers: Member[];
+  crossOrgMemberGroups?: CrossOrgMemberGroup[];
   currentUserId: string;
   currentUserRole: 'admin' | 'member';
   initialSelectedTodoId?: string;
@@ -89,6 +95,7 @@ export function TodoList({
   organizationName,
   organizationId,
   organizationMembers,
+  crossOrgMemberGroups = [],
   currentUserId,
   currentUserRole,
   initialSelectedTodoId,
@@ -790,6 +797,7 @@ export function TodoList({
         <TodoModal
           mode="create"
           organizationMembers={organizationMembers}
+          crossOrgMemberGroups={crossOrgMemberGroups}
           projects={projects}
           categories={categories}
           currentUserId={currentUserId}
@@ -867,6 +875,7 @@ interface TodoModalProps {
   mode: 'create' | 'edit';
   todo?: Todo;
   organizationMembers: Member[];
+  crossOrgMemberGroups?: CrossOrgMemberGroup[];
   projects: Project[];
   categories: Category[];
   currentUserId: string;
@@ -882,7 +891,7 @@ interface TodoModalProps {
   }) => Promise<void>;
 }
 
-function TodoModal({ mode, todo, organizationMembers, projects, categories, currentUserId, onClose, onSave }: TodoModalProps) {
+function TodoModal({ mode, todo, organizationMembers, crossOrgMemberGroups = [], projects, categories, currentUserId, onClose, onSave }: TodoModalProps) {
   const [title, setTitle] = useState(todo?.title || '');
   const [description, setDescription] = useState(todo?.description || '');
   const [dueDate, setDueDate] = useState(todo?.due_date || '');
@@ -893,6 +902,7 @@ function TodoModal({ mode, todo, organizationMembers, projects, categories, curr
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(todo?.project_id || null);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(todo?.category_id || null);
   const [saving, setSaving] = useState(false);
+  const [showCrossOrg, setShowCrossOrg] = useState(false);
 
   const toggleAssignee = (memberId: string) => {
     if (selectedAssignees.includes(memberId)) {
@@ -1018,18 +1028,38 @@ function TodoModal({ mode, todo, organizationMembers, projects, categories, curr
               <User className="w-4 h-4" />
               担当者 *（複数選択可）
             </label>
+            {crossOrgMemberGroups.length > 0 && (
+              <div className="flex gap-2 mb-2">
+                <button type="button" onClick={() => setShowCrossOrg(false)} className={`px-3 py-1 text-xs rounded-full transition-colors ${!showCrossOrg ? 'bg-green-600 text-white' : 'bg-gray-100 text-gray-600'}`}>自団体</button>
+                <button type="button" onClick={() => setShowCrossOrg(true)} className={`px-3 py-1 text-xs rounded-full transition-colors flex items-center gap-1 ${showCrossOrg ? 'bg-purple-600 text-white' : 'bg-gray-100 text-gray-600'}`}>
+                  <Building2 className="w-3 h-3" />他団体
+                </button>
+              </div>
+            )}
             <div className={`border rounded-lg p-3 sm:p-4 max-h-36 sm:max-h-48 overflow-y-auto ${selectedAssignees.length === 0 ? 'border-red-300' : 'border-gray-300'}`}>
-              {organizationMembers.map((member) => (
-                <label key={member.id} className="flex items-center py-1.5 sm:py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
-                  <input
-                    type="checkbox"
-                    checked={selectedAssignees.includes(member.id)}
-                    onChange={() => toggleAssignee(member.id)}
-                    className="w-4 h-4 text-green-600 rounded focus:ring-2 focus:ring-green-500"
-                  />
-                  <span className="ml-3 text-gray-700 text-sm sm:text-base">{member.name}</span>
-                </label>
-              ))}
+              {!showCrossOrg ? (
+                organizationMembers.map((member) => (
+                  <label key={member.id} className="flex items-center py-1.5 sm:py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
+                    <input type="checkbox" checked={selectedAssignees.includes(member.id)} onChange={() => toggleAssignee(member.id)} className="w-4 h-4 text-green-600 rounded focus:ring-2 focus:ring-green-500" />
+                    <span className="ml-3 text-gray-700 text-sm sm:text-base">{member.name}</span>
+                  </label>
+                ))
+              ) : (
+                crossOrgMemberGroups.map((group) => (
+                  <div key={group.organizationName}>
+                    <div className="flex items-center gap-1.5 py-1.5 px-2 bg-gray-50 rounded -mx-1 mb-1">
+                      <Building2 className="w-3 h-3 text-purple-500" />
+                      <span className="text-xs font-medium text-purple-600">{group.organizationName}</span>
+                    </div>
+                    {group.members.map((member) => (
+                      <label key={member.id} className="flex items-center py-1.5 sm:py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
+                        <input type="checkbox" checked={selectedAssignees.includes(member.id)} onChange={() => toggleAssignee(member.id)} className="w-4 h-4 text-green-600 rounded focus:ring-2 focus:ring-green-500" />
+                        <span className="ml-3 text-gray-700 text-sm sm:text-base">{member.name}</span>
+                      </label>
+                    ))}
+                  </div>
+                ))
+              )}
             </div>
             {selectedAssignees.length === 0 ? (
               <div className="mt-1.5 sm:mt-2 text-red-600 text-xs sm:text-sm">
@@ -1040,7 +1070,6 @@ function TodoModal({ mode, todo, organizationMembers, projects, categories, curr
                 選択中: {selectedAssignees.length}名
               </div>
             )}
-            {/* 自分が担当者でない場合の警告 */}
             {mode === 'create' && selectedAssignees.length > 0 && !selectedAssignees.includes(currentUserId) && (
               <div className="mt-2 sm:mt-3 p-2 sm:p-3 bg-yellow-50 border border-yellow-200 rounded-lg">
                 <p className="text-yellow-800 text-xs sm:text-sm">
@@ -1227,6 +1256,7 @@ function TodoDetailView({
   const [editProjectId, setEditProjectId] = useState(todo.project?.id || '');
   const [editCategoryId, setEditCategoryId] = useState(todo.category?.id || '');
   const [savingTodo, setSavingTodo] = useState(false);
+  const [showCrossOrgEdit, setShowCrossOrgEdit] = useState(false);
   const commentsEndRef = useRef<HTMLDivElement>(null);
   const supabase = createClient();
 
@@ -1851,18 +1881,38 @@ function TodoDetailView({
                     <Users className="w-4 h-4" />
                     担当者 *（複数選択可）
                   </label>
+                  {crossOrgMemberGroups.length > 0 && (
+                    <div className="flex gap-2 mb-2">
+                      <button type="button" onClick={() => setShowCrossOrgEdit(false)} className={`px-3 py-1 text-xs rounded-full transition-colors ${!showCrossOrgEdit ? 'bg-green-600 text-white' : 'bg-gray-100 text-gray-600'}`}>自団体</button>
+                      <button type="button" onClick={() => setShowCrossOrgEdit(true)} className={`px-3 py-1 text-xs rounded-full transition-colors flex items-center gap-1 ${showCrossOrgEdit ? 'bg-purple-600 text-white' : 'bg-gray-100 text-gray-600'}`}>
+                        <Building2 className="w-3 h-3" />他団体
+                      </button>
+                    </div>
+                  )}
                   <div className="border border-gray-300 rounded-lg p-4 max-h-48 overflow-y-auto">
-                    {organizationMembers.map((member) => (
-                      <label key={member.id} className="flex items-center py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
-                        <input
-                          type="checkbox"
-                          checked={editAssignees.includes(member.id)}
-                          onChange={() => toggleAssignee(member.id)}
-                          className="w-4 h-4 text-green-600 rounded focus:ring-2 focus:ring-green-500"
-                        />
-                        <span className="ml-3 text-gray-700">{member.name}</span>
-                      </label>
-                    ))}
+                    {!showCrossOrgEdit ? (
+                      organizationMembers.map((member) => (
+                        <label key={member.id} className="flex items-center py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
+                          <input type="checkbox" checked={editAssignees.includes(member.id)} onChange={() => toggleAssignee(member.id)} className="w-4 h-4 text-green-600 rounded focus:ring-2 focus:ring-green-500" />
+                          <span className="ml-3 text-gray-700">{member.name}</span>
+                        </label>
+                      ))
+                    ) : (
+                      crossOrgMemberGroups.map((group) => (
+                        <div key={group.organizationName}>
+                          <div className="flex items-center gap-1.5 py-1.5 px-2 bg-gray-50 rounded -mx-1 mb-1">
+                            <Building2 className="w-3 h-3 text-purple-500" />
+                            <span className="text-xs font-medium text-purple-600">{group.organizationName}</span>
+                          </div>
+                          {group.members.map((member) => (
+                            <label key={member.id} className="flex items-center py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
+                              <input type="checkbox" checked={editAssignees.includes(member.id)} onChange={() => toggleAssignee(member.id)} className="w-4 h-4 text-green-600 rounded focus:ring-2 focus:ring-green-500" />
+                              <span className="ml-3 text-gray-700">{member.name}</span>
+                            </label>
+                          ))}
+                        </div>
+                      ))
+                    )}
                   </div>
                   {editAssignees.length === 0 && (
                     <p className="text-red-500 text-sm mt-1">担当者を1人以上選択してください</p>

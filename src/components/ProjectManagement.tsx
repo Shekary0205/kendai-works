@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Plus, X, ChevronDown, ChevronRight, Edit2, Trash2, CheckCircle, Clock, AlertCircle, Folder, Calendar, User, List, MapPin, Loader2, Users, ArrowLeft, Send, StickyNote, Pencil, History, FileText, MessageCircle, ListTodo, CheckSquare, Square } from 'lucide-react';
+import { Plus, X, ChevronDown, ChevronRight, Edit2, Trash2, CheckCircle, Clock, AlertCircle, Folder, Calendar, User, List, MapPin, Loader2, Users, ArrowLeft, Send, StickyNote, Pencil, History, FileText, MessageCircle, ListTodo, CheckSquare, Square, Building2 } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -79,10 +79,16 @@ interface UnreadTaskNotification {
   relatedId: string;
 }
 
+interface CrossOrgMemberGroup {
+  organizationName: string;
+  members: Member[];
+}
+
 interface ProjectManagementProps {
   organizationName: string;
   organizationId: string;
   organizationMembers: Member[];
+  crossOrgMemberGroups?: CrossOrgMemberGroup[];
   currentUserId: string;
   currentUserRole: 'admin' | 'member';
   initialSelectedTaskId?: string;
@@ -96,6 +102,7 @@ export function ProjectManagement({
   organizationName,
   organizationId,
   organizationMembers,
+  crossOrgMemberGroups = [],
   currentUserId,
   currentUserRole,
   initialSelectedTaskId,
@@ -1000,6 +1007,7 @@ export function ProjectManagement({
         <ProjectModal
           mode="create"
           organizationMembers={organizationMembers}
+          crossOrgMemberGroups={crossOrgMemberGroups}
           onClose={() => setShowAddProjectModal(false)}
           onSave={async (data) => {
             const success = await createProject(data);
@@ -1016,6 +1024,7 @@ export function ProjectManagement({
           mode="edit"
           project={selectedProject}
           organizationMembers={organizationMembers}
+          crossOrgMemberGroups={crossOrgMemberGroups}
           onClose={() => {
             setShowEditProjectModal(false);
             setSelectedProject(null);
@@ -1035,6 +1044,7 @@ export function ProjectManagement({
         <TaskModal
           mode="create"
           organizationMembers={organizationMembers}
+          crossOrgMemberGroups={crossOrgMemberGroups}
           onClose={() => {
             setShowAddTaskModal(false);
             setSelectedProject(null);
@@ -1056,6 +1066,7 @@ export function ProjectManagement({
           project={selectedProject}
           organizationId={organizationId}
           organizationMembers={organizationMembers}
+          crossOrgMemberGroups={crossOrgMemberGroups}
           currentUserId={currentUserId}
           currentUserRole={currentUserRole}
           onClose={() => {
@@ -1244,6 +1255,7 @@ interface ProjectModalProps {
   mode: 'create' | 'edit';
   project?: Project;
   organizationMembers: Member[];
+  crossOrgMemberGroups?: CrossOrgMemberGroup[];
   onClose: () => void;
   onSave: (data: {
     title: string;
@@ -1256,7 +1268,7 @@ interface ProjectModalProps {
   }) => Promise<void>;
 }
 
-function ProjectModal({ mode, project, organizationMembers, onClose, onSave }: ProjectModalProps) {
+function ProjectModal({ mode, project, organizationMembers, crossOrgMemberGroups = [], onClose, onSave }: ProjectModalProps) {
   const [title, setTitle] = useState(project?.title || '');
   const [description, setDescription] = useState(project?.description || '');
   const [status, setStatus] = useState(project?.status || 'planning');
@@ -1267,6 +1279,7 @@ function ProjectModal({ mode, project, organizationMembers, onClose, onSave }: P
     project?.assignees.map(a => a.id) || []
   );
   const [saving, setSaving] = useState(false);
+  const [showCrossOrg, setShowCrossOrg] = useState(false);
 
   const toggleAssignee = (memberId: string) => {
     if (selectedAssignees.includes(memberId)) {
@@ -1386,18 +1399,48 @@ function ProjectModal({ mode, project, organizationMembers, onClose, onSave }: P
               <Users className="w-4 h-4" />
               担当者（複数選択可）
             </label>
+            {crossOrgMemberGroups.length > 0 && (
+              <div className="flex gap-2 mb-2">
+                <button type="button" onClick={() => setShowCrossOrg(false)} className={`px-3 py-1 text-xs rounded-full transition-colors ${!showCrossOrg ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}>自団体</button>
+                <button type="button" onClick={() => setShowCrossOrg(true)} className={`px-3 py-1 text-xs rounded-full transition-colors flex items-center gap-1 ${showCrossOrg ? 'bg-purple-600 text-white' : 'bg-gray-100 text-gray-600'}`}>
+                  <Building2 className="w-3 h-3" />他団体
+                </button>
+              </div>
+            )}
             <div className="border border-gray-300 rounded-lg p-4 max-h-48 overflow-y-auto">
-              {organizationMembers.map((member) => (
-                <label key={member.id} className="flex items-center py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
-                  <input
-                    type="checkbox"
-                    checked={selectedAssignees.includes(member.id)}
-                    onChange={() => toggleAssignee(member.id)}
-                    className="w-4 h-4 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
-                  />
-                  <span className="ml-3 text-gray-700">{member.name}</span>
-                </label>
-              ))}
+              {!showCrossOrg ? (
+                organizationMembers.map((member) => (
+                  <label key={member.id} className="flex items-center py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
+                    <input
+                      type="checkbox"
+                      checked={selectedAssignees.includes(member.id)}
+                      onChange={() => toggleAssignee(member.id)}
+                      className="w-4 h-4 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
+                    />
+                    <span className="ml-3 text-gray-700">{member.name}</span>
+                  </label>
+                ))
+              ) : (
+                crossOrgMemberGroups.map((group) => (
+                  <div key={group.organizationName}>
+                    <div className="flex items-center gap-1.5 py-1.5 px-2 bg-gray-50 rounded -mx-1 mb-1">
+                      <Building2 className="w-3 h-3 text-purple-500" />
+                      <span className="text-xs font-medium text-purple-600">{group.organizationName}</span>
+                    </div>
+                    {group.members.map((member) => (
+                      <label key={member.id} className="flex items-center py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
+                        <input
+                          type="checkbox"
+                          checked={selectedAssignees.includes(member.id)}
+                          onChange={() => toggleAssignee(member.id)}
+                          className="w-4 h-4 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
+                        />
+                        <span className="ml-3 text-gray-700">{member.name}</span>
+                      </label>
+                    ))}
+                  </div>
+                ))
+              )}
             </div>
             {selectedAssignees.length > 0 && (
               <div className="mt-2 text-gray-600 text-sm">
@@ -1440,6 +1483,7 @@ interface TaskModalProps {
   mode: 'create' | 'edit';
   task?: ProjectTask;
   organizationMembers: Member[];
+  crossOrgMemberGroups?: CrossOrgMemberGroup[];
   onClose: () => void;
   onSave: (data: {
     title: string;
@@ -1450,7 +1494,7 @@ interface TaskModalProps {
   }) => Promise<void>;
 }
 
-function TaskModal({ mode, task, organizationMembers, onClose, onSave }: TaskModalProps) {
+function TaskModal({ mode, task, organizationMembers, crossOrgMemberGroups = [], onClose, onSave }: TaskModalProps) {
   const [title, setTitle] = useState(task?.title || '');
   const [description, setDescription] = useState(task?.description || '');
   const [dueDate, setDueDate] = useState(task?.due_date || '');
@@ -1459,6 +1503,7 @@ function TaskModal({ mode, task, organizationMembers, onClose, onSave }: TaskMod
     task?.assignees.map(a => a.id) || []
   );
   const [saving, setSaving] = useState(false);
+  const [showCrossOrg, setShowCrossOrg] = useState(false);
 
   const toggleAssignee = (memberId: string) => {
     if (selectedAssignees.includes(memberId)) {
@@ -1548,18 +1593,48 @@ function TaskModal({ mode, task, organizationMembers, onClose, onSave }: TaskMod
               <Users className="w-4 h-4" />
               担当者（複数選択可）
             </label>
+            {crossOrgMemberGroups.length > 0 && (
+              <div className="flex gap-2 mb-2">
+                <button type="button" onClick={() => setShowCrossOrg(false)} className={`px-3 py-1 text-xs rounded-full transition-colors ${!showCrossOrg ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}>自団体</button>
+                <button type="button" onClick={() => setShowCrossOrg(true)} className={`px-3 py-1 text-xs rounded-full transition-colors flex items-center gap-1 ${showCrossOrg ? 'bg-purple-600 text-white' : 'bg-gray-100 text-gray-600'}`}>
+                  <Building2 className="w-3 h-3" />他団体
+                </button>
+              </div>
+            )}
             <div className="border border-gray-300 rounded-lg p-4 max-h-48 overflow-y-auto">
-              {organizationMembers.map((member) => (
-                <label key={member.id} className="flex items-center py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
-                  <input
-                    type="checkbox"
-                    checked={selectedAssignees.includes(member.id)}
-                    onChange={() => toggleAssignee(member.id)}
-                    className="w-4 h-4 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
-                  />
-                  <span className="ml-3 text-gray-700">{member.name}</span>
-                </label>
-              ))}
+              {!showCrossOrg ? (
+                organizationMembers.map((member) => (
+                  <label key={member.id} className="flex items-center py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
+                    <input
+                      type="checkbox"
+                      checked={selectedAssignees.includes(member.id)}
+                      onChange={() => toggleAssignee(member.id)}
+                      className="w-4 h-4 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
+                    />
+                    <span className="ml-3 text-gray-700">{member.name}</span>
+                  </label>
+                ))
+              ) : (
+                crossOrgMemberGroups.map((group) => (
+                  <div key={group.organizationName}>
+                    <div className="flex items-center gap-1.5 py-1.5 px-2 bg-gray-50 rounded -mx-1 mb-1">
+                      <Building2 className="w-3 h-3 text-purple-500" />
+                      <span className="text-xs font-medium text-purple-600">{group.organizationName}</span>
+                    </div>
+                    {group.members.map((member) => (
+                      <label key={member.id} className="flex items-center py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
+                        <input
+                          type="checkbox"
+                          checked={selectedAssignees.includes(member.id)}
+                          onChange={() => toggleAssignee(member.id)}
+                          className="w-4 h-4 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
+                        />
+                        <span className="ml-3 text-gray-700">{member.name}</span>
+                      </label>
+                    ))}
+                  </div>
+                ))
+              )}
             </div>
             {selectedAssignees.length > 0 && (
               <div className="mt-2 text-gray-600 text-sm">
@@ -1615,6 +1690,7 @@ interface TaskDetailViewProps {
   project: Project;
   organizationId: string;
   organizationMembers: Member[];
+  crossOrgMemberGroups?: CrossOrgMemberGroup[];
   currentUserId: string;
   currentUserRole: 'admin' | 'member';
   onClose: () => void;
@@ -1626,6 +1702,7 @@ function TaskDetailView({
   project,
   organizationId,
   organizationMembers,
+  crossOrgMemberGroups = [],
   currentUserId,
   currentUserRole,
   onClose,
@@ -1647,6 +1724,7 @@ function TaskDetailView({
   const [editLocation, setEditLocation] = useState(task.location || '');
   const [editAssignees, setEditAssignees] = useState<string[]>(task.assignees.map(a => a.id));
   const [savingTask, setSavingTask] = useState(false);
+  const [showCrossOrgEdit, setShowCrossOrgEdit] = useState(false);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
   const [history, setHistory] = useState<TaskHistory[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
@@ -2217,18 +2295,48 @@ function TaskDetailView({
                     <Users className="w-4 h-4" />
                     担当者 *（複数選択可）
                   </label>
+                  {crossOrgMemberGroups.length > 0 && (
+                    <div className="flex gap-2 mb-2">
+                      <button type="button" onClick={() => setShowCrossOrgEdit(false)} className={`px-3 py-1 text-xs rounded-full transition-colors ${!showCrossOrgEdit ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}>自団体</button>
+                      <button type="button" onClick={() => setShowCrossOrgEdit(true)} className={`px-3 py-1 text-xs rounded-full transition-colors flex items-center gap-1 ${showCrossOrgEdit ? 'bg-purple-600 text-white' : 'bg-gray-100 text-gray-600'}`}>
+                        <Building2 className="w-3 h-3" />他団体
+                      </button>
+                    </div>
+                  )}
                   <div className="border border-gray-300 rounded-lg p-4 max-h-48 overflow-y-auto">
-                    {organizationMembers.map((member) => (
-                      <label key={member.id} className="flex items-center py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
-                        <input
-                          type="checkbox"
-                          checked={editAssignees.includes(member.id)}
-                          onChange={() => toggleAssignee(member.id)}
-                          className="w-4 h-4 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
-                        />
-                        <span className="ml-3 text-gray-700">{member.name}</span>
-                      </label>
-                    ))}
+                    {!showCrossOrgEdit ? (
+                      organizationMembers.map((member) => (
+                        <label key={member.id} className="flex items-center py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
+                          <input
+                            type="checkbox"
+                            checked={editAssignees.includes(member.id)}
+                            onChange={() => toggleAssignee(member.id)}
+                            className="w-4 h-4 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
+                          />
+                          <span className="ml-3 text-gray-700">{member.name}</span>
+                        </label>
+                      ))
+                    ) : (
+                      crossOrgMemberGroups.map((group) => (
+                        <div key={group.organizationName}>
+                          <div className="flex items-center gap-1.5 py-1.5 px-2 bg-gray-50 rounded -mx-1 mb-1">
+                            <Building2 className="w-3 h-3 text-purple-500" />
+                            <span className="text-xs font-medium text-purple-600">{group.organizationName}</span>
+                          </div>
+                          {group.members.map((member) => (
+                            <label key={member.id} className="flex items-center py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
+                              <input
+                                type="checkbox"
+                                checked={editAssignees.includes(member.id)}
+                                onChange={() => toggleAssignee(member.id)}
+                                className="w-4 h-4 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
+                              />
+                              <span className="ml-3 text-gray-700">{member.name}</span>
+                            </label>
+                          ))}
+                        </div>
+                      ))
+                    )}
                   </div>
                   {editAssignees.length === 0 && (
                     <p className="text-red-500 text-sm mt-1">担当者を1人以上選択してください</p>
