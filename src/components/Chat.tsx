@@ -2292,13 +2292,12 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                             onChange={(e) => setNewNoteComment(e.target.value)}
                             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSendNoteComment(); } }}
                             placeholder="コメントを入力..."
-                            className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
+                            className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-base"
                           />
                           <button
                             onClick={handleSendNoteComment}
                             disabled={!newNoteComment.trim() || sendingNoteComment}
-                            className="flex items-center justify-center bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50"
-                            style={{ width: 36, height: 36, flexShrink: 0 }}
+                            className="w-10 h-10 flex items-center justify-center bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50 flex-shrink-0"
                           >
                             {sendingNoteComment ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
                           </button>
