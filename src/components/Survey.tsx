@@ -22,6 +22,11 @@ interface ShareGroup {
   memberCount: number;
 }
 
+interface CrossOrgMemberGroup {
+  organizationName: string;
+  members: { id: string; name: string }[];
+}
+
 interface SurveyProps {
   organizationName: string;
   organizationId: string;
@@ -31,6 +36,8 @@ interface SurveyProps {
   onSurveyResponded?: (surveyId: string) => void;
   initialSurveyId?: string | null;
   onInitialSurveyHandled?: () => void;
+  organizationMembers?: { id: string; name: string }[];
+  crossOrgMemberGroups?: CrossOrgMemberGroup[];
 }
 
 interface SurveyQuestion {
@@ -76,7 +83,7 @@ interface SurveyResponse {
   submitted_at: string;
 }
 
-export function Survey({ organizationName, organizationId, currentUserId, currentUserName, onBack, onSurveyResponded, initialSurveyId, onInitialSurveyHandled }: SurveyProps) {
+export function Survey({ organizationName, organizationId, currentUserId, currentUserName, onBack, onSurveyResponded, initialSurveyId, onInitialSurveyHandled, organizationMembers = [], crossOrgMemberGroups = [] }: SurveyProps) {
   const [surveys, setSurveys] = useState<Survey[]>([]);
   const [loading, setLoading] = useState(true);
   const [viewState, setViewState] = useState<'list' | 'create' | 'respond' | 'results'>('list');
@@ -128,6 +135,11 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
   // アンケート回答用の状態
   const [answers, setAnswers] = useState<{ [questionId: string]: string | string[] }>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // 送信先選択用の状態
+  const [targetType, setTargetType] = useState<'all' | 'orgs' | 'members'>('all');
+  const [targetMemberIds, setTargetMemberIds] = useState<string[]>([]);
+  const [showCrossOrgTarget, setShowCrossOrgTarget] = useState(false);
 
   // 外部団体共有用の状態
   const [connectedOrganizations, setConnectedOrganizations] = useState<ConnectedOrganization[]>([]);
@@ -443,6 +455,16 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
       return;
     }
 
+    if (targetType === 'members' && targetMemberIds.length === 0) {
+      alert('送信先メンバーを1人以上選択してください');
+      return;
+    }
+
+    if (targetType === 'orgs' && selectedSharedOrgs.length === 0) {
+      alert('共有先の団体を1つ以上選択してください');
+      return;
+    }
+
     // 各セクションに少なくとも1つの質問があるか確認
     const hasEmptySection = newSurveySections.some(s => s.questions.length === 0);
     if (hasEmptySection) {
@@ -467,15 +489,19 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
             title: newSurveyTitle.trim(),
             description: newSurveyDescription.trim(),
             sections: newSurveySections,
-            sharedOrganizations: selectedSharedOrgs,
+            targetType,
+            sharedOrganizations: targetType === 'orgs' ? selectedSharedOrgs : [],
+            targetMembers: targetType === 'members' ? targetMemberIds : [],
           }),
         }
       );
 
       const result = await response.json();
       if (response.ok && result.success) {
-        const sharedMessage = selectedSharedOrgs.length > 0
+        const sharedMessage = targetType === 'orgs' && selectedSharedOrgs.length > 0
           ? `アンケートを作成し、${selectedSharedOrgs.length}つの団体と共有しました`
+          : targetType === 'members'
+          ? `アンケートを作成し、${targetMemberIds.length}名に送信しました`
           : 'アンケートを作成しました';
         alert(sharedMessage);
         resetCreateForm();
@@ -621,6 +647,9 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
     setNewSurveyDescription('');
     setNewSurveySections([]);
     setSelectedSharedOrgs([]);
+    setTargetType('all');
+    setTargetMemberIds([]);
+    setShowCrossOrgTarget(false);
   };
 
   // セクションを追加
@@ -957,57 +986,110 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
             </div>
           </div>
 
-          {/* 外部団体との共有 */}
+          {/* 送信先 */}
           <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
             <div className="flex items-center gap-2 mb-4">
-              <Share2 className="w-5 h-5 text-purple-600" />
-              <h3 className="text-gray-900 font-medium">外部団体と共有</h3>
+              <Users className="w-5 h-5 text-blue-600" />
+              <h3 className="text-gray-900 font-medium">送信先</h3>
             </div>
-            {loadingConnectedOrgs ? (
-              <div className="flex items-center justify-center py-4">
-                <Loader2 className="w-5 h-5 animate-spin text-gray-400" />
-              </div>
-            ) : connectedOrganizations.length === 0 ? (
-              <p className="text-gray-500 text-sm">
-                接続済みの外部団体がありません。設定から外部団体を追加できます。
-              </p>
-            ) : (
-              <div className="space-y-2">
-                <p className="text-gray-600 text-sm mb-3">
-                  アンケートを共有する団体を選択してください
-                </p>
-                {connectedOrganizations.map((org) => (
-                  <label
-                    key={org.id}
-                    className={`flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${
-                      selectedSharedOrgs.includes(org.id)
-                        ? 'border-purple-500 bg-purple-50'
-                        : 'border-gray-200 hover:border-purple-300 hover:bg-purple-50/50'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={selectedSharedOrgs.includes(org.id)}
-                      onChange={(e) => {
-                        if (e.target.checked) {
-                          setSelectedSharedOrgs([...selectedSharedOrgs, org.id]);
-                        } else {
-                          setSelectedSharedOrgs(selectedSharedOrgs.filter(id => id !== org.id));
-                        }
-                      }}
-                      className="w-4 h-4 text-purple-600 rounded focus:ring-purple-500"
-                    />
-                    <Building2 className="w-5 h-5 text-gray-500" />
-                    <span className="text-gray-800">{org.name}</span>
-                  </label>
-                ))}
-                {selectedSharedOrgs.length > 0 && (
-                  <p className="text-purple-600 text-sm mt-2">
-                    {selectedSharedOrgs.length}つの団体と共有します
-                  </p>
-                )}
-              </div>
-            )}
+            <div className="space-y-3">
+              {/* ラジオボタン: 全メンバー */}
+              <label className={`flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${targetType === 'all' ? 'border-blue-500 bg-blue-50' : 'border-gray-200 hover:border-blue-300'}`}>
+                <input type="radio" name="targetType" checked={targetType === 'all'} onChange={() => { setTargetType('all'); setShowCrossOrgTarget(false); }} className="w-4 h-4 text-blue-600 focus:ring-blue-500" />
+                <div>
+                  <span className="text-gray-800 font-medium">全メンバーに送信</span>
+                  <p className="text-gray-500 text-xs mt-0.5">団体内の全メンバーにアンケートが表示されます</p>
+                </div>
+              </label>
+
+              {/* ラジオボタン: 接続済み他団体 */}
+              <label className={`flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${targetType === 'orgs' ? 'border-blue-500 bg-blue-50' : 'border-gray-200 hover:border-blue-300'}`}>
+                <input type="radio" name="targetType" checked={targetType === 'orgs'} onChange={() => { setTargetType('orgs'); setShowCrossOrgTarget(false); }} className="w-4 h-4 text-blue-600 focus:ring-blue-500" />
+                <div>
+                  <span className="text-gray-800 font-medium flex items-center gap-1"><Building2 className="w-4 h-4" />接続済み他団体に共有</span>
+                  <p className="text-gray-500 text-xs mt-0.5">接続済みの外部団体にアンケートを共有します</p>
+                </div>
+              </label>
+
+              {/* 他団体選択リスト */}
+              {targetType === 'orgs' && (
+                <div className="ml-7 space-y-2">
+                  {loadingConnectedOrgs ? (
+                    <div className="flex items-center justify-center py-4">
+                      <Loader2 className="w-5 h-5 animate-spin text-gray-400" />
+                    </div>
+                  ) : connectedOrganizations.length === 0 ? (
+                    <p className="text-gray-500 text-sm">接続済みの外部団体がありません</p>
+                  ) : (
+                    <>
+                      <p className="text-gray-600 text-sm">共有する団体を選択してください</p>
+                      {connectedOrganizations.map((org) => (
+                        <label key={org.id} className={`flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${selectedSharedOrgs.includes(org.id) ? 'border-blue-500 bg-blue-50' : 'border-gray-200 hover:border-blue-300'}`}>
+                          <input type="checkbox" checked={selectedSharedOrgs.includes(org.id)} onChange={(e) => { if (e.target.checked) { setSelectedSharedOrgs([...selectedSharedOrgs, org.id]); } else { setSelectedSharedOrgs(selectedSharedOrgs.filter(id => id !== org.id)); } }} className="w-4 h-4 text-blue-600 rounded focus:ring-blue-500" />
+                          <Building2 className="w-5 h-5 text-gray-500" />
+                          <span className="text-gray-800">{org.name}</span>
+                        </label>
+                      ))}
+                      {selectedSharedOrgs.length > 0 && (
+                        <p className="text-blue-600 text-sm">{selectedSharedOrgs.length}つの団体と共有します</p>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+
+              {/* ラジオボタン: メンバーを選択 */}
+              <label className={`flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${targetType === 'members' ? 'border-blue-500 bg-blue-50' : 'border-gray-200 hover:border-blue-300'}`}>
+                <input type="radio" name="targetType" checked={targetType === 'members'} onChange={() => setTargetType('members')} className="w-4 h-4 text-blue-600 focus:ring-blue-500" />
+                <div>
+                  <span className="text-gray-800 font-medium flex items-center gap-1"><UserPlus className="w-4 h-4" />メンバーを選択して送信</span>
+                  <p className="text-gray-500 text-xs mt-0.5">特定のメンバーにのみアンケートを送信します</p>
+                </div>
+              </label>
+
+              {/* メンバー選択リスト */}
+              {targetType === 'members' && (
+                <div className="ml-7 space-y-2">
+                  {/* 自団体/他団体トグル */}
+                  {crossOrgMemberGroups.length > 0 && (
+                    <div className="flex gap-2">
+                      <button type="button" onClick={() => setShowCrossOrgTarget(false)} className={`px-3 py-1 text-xs rounded-full transition-colors ${!showCrossOrgTarget ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}>自団体</button>
+                      <button type="button" onClick={() => setShowCrossOrgTarget(true)} className={`px-3 py-1 text-xs rounded-full transition-colors flex items-center gap-1 ${showCrossOrgTarget ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}>
+                        <Building2 className="w-3 h-3" />他団体
+                      </button>
+                    </div>
+                  )}
+                  <div className="border border-gray-300 rounded-lg p-3 max-h-48 overflow-y-auto">
+                    {!showCrossOrgTarget ? (
+                      organizationMembers.filter(m => m.id !== currentUserId).map((member) => (
+                        <label key={member.id} className="flex items-center py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
+                          <input type="checkbox" checked={targetMemberIds.includes(member.id)} onChange={() => { if (targetMemberIds.includes(member.id)) { setTargetMemberIds(targetMemberIds.filter(id => id !== member.id)); } else { setTargetMemberIds([...targetMemberIds, member.id]); } }} className="w-4 h-4 text-blue-600 rounded focus:ring-2 focus:ring-blue-500" />
+                          <span className="ml-3 text-gray-700 text-sm">{member.name}</span>
+                        </label>
+                      ))
+                    ) : (
+                      crossOrgMemberGroups.map((group) => (
+                        <div key={group.organizationName}>
+                          <div className="flex items-center gap-1.5 py-1.5 px-2 bg-gray-50 rounded -mx-1 mb-1">
+                            <Building2 className="w-3 h-3 text-purple-500" />
+                            <span className="text-xs font-medium text-purple-600">{group.organizationName}</span>
+                          </div>
+                          {group.members.filter(m => m.id !== currentUserId).map((member) => (
+                            <label key={member.id} className="flex items-center py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
+                              <input type="checkbox" checked={targetMemberIds.includes(member.id)} onChange={() => { if (targetMemberIds.includes(member.id)) { setTargetMemberIds(targetMemberIds.filter(id => id !== member.id)); } else { setTargetMemberIds([...targetMemberIds, member.id]); } }} className="w-4 h-4 text-blue-600 rounded focus:ring-2 focus:ring-blue-500" />
+                              <span className="ml-3 text-gray-700 text-sm">{member.name}</span>
+                            </label>
+                          ))}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                  {targetMemberIds.length > 0 && (
+                    <p className="text-blue-600 text-sm">{targetMemberIds.length}名に送信します</p>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
 
           {/* セクション一覧 */}

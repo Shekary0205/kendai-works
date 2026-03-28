@@ -11583,7 +11583,7 @@ app.get("/make-server-04680042/surveys/:organizationId", async (c) => {
     const surveysData = await kv.get(surveysKey) || [];
 
     // 各アンケートの回答数と回答済みかどうかを確認
-    const surveysWithStats = await Promise.all(surveysData.map(async (survey: any) => {
+    const allSurveysWithStats = await Promise.all(surveysData.map(async (survey: any) => {
       const responsesKey = `survey_responses:${survey.id}`;
       const responses = await kv.get(responsesKey) || [];
       const hasResponded = responses.some((r: any) => r.user_id === user.id);
@@ -11595,6 +11595,14 @@ app.get("/make-server-04680042/surveys/:organizationId", async (c) => {
         is_shared: false,
       };
     }));
+
+    // target_membersフィルタリング: メンバー選択送信の場合、対象外のユーザーには非表示
+    const surveysWithStats = allSurveysWithStats.filter((survey: any) => {
+      if (survey.target_type === 'members' && survey.target_members && Array.isArray(survey.target_members)) {
+        return survey.created_by === user.id || survey.target_members.includes(user.id);
+      }
+      return true; // 'all' or undefined → 全員に表示
+    });
 
     // 共有されたアンケートを取得
     const { data: sharedSurveys } = await supabase
@@ -11680,14 +11688,14 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
 
-    const { title, description, sections, sharedOrganizations } = await c.req.json();
+    const { title, description, sections, sharedOrganizations, targetType, targetMembers } = await c.req.json();
 
     if (!title || !sections || sections.length === 0) {
       return c.json({ error: 'タイトルとセクションは必須です' }, 400);
     }
 
     // 新しいアンケートを作成
-    const newSurvey = {
+    const newSurvey: any = {
       id: crypto.randomUUID(),
       title,
       description: description || '',
@@ -11698,23 +11706,27 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
       is_active: true,
     };
 
+    // 送信先タイプを保存
+    if (targetType) {
+      newSurvey.target_type = targetType;
+    }
+    if (targetType === 'members' && targetMembers && targetMembers.length > 0) {
+      newSurvey.target_members = targetMembers;
+    }
+
     // KVに保存
     const surveysKey = `surveys:${organizationId}`;
     const existingSurveys = await kv.get(surveysKey) || [];
     await kv.set(surveysKey, [newSurvey, ...existingSurveys]);
 
-    // 団体内メンバーに通知を送信
-    const { data: orgMembers } = await supabase
-      .from('organization_members')
-      .select('user_id')
-      .eq('organization_id', organizationId);
-
-    if (orgMembers) {
-      for (const member of orgMembers) {
-        if (member.user_id !== user.id) {
+    // 通知送信（送信先タイプに応じて分岐）
+    if (targetType === 'members' && targetMembers && targetMembers.length > 0) {
+      // メンバー選択送信: 選択されたメンバーのみに通知
+      for (const memberId of targetMembers) {
+        if (memberId !== user.id) {
           await createNotification(
             supabase,
-            member.user_id,
+            memberId,
             organizationId,
             'survey',
             '新しいアンケート',
@@ -11726,10 +11738,35 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
           );
         }
       }
+    } else if (!targetType || targetType === 'all') {
+      // 全メンバー送信: 団体内全員に通知
+      const { data: orgMembers } = await supabase
+        .from('organization_members')
+        .select('user_id')
+        .eq('organization_id', organizationId);
+
+      if (orgMembers) {
+        for (const member of orgMembers) {
+          if (member.user_id !== user.id) {
+            await createNotification(
+              supabase,
+              member.user_id,
+              organizationId,
+              'survey',
+              '新しいアンケート',
+              `「${title}」が作成されました`,
+              user.id,
+              user.user_metadata?.name || user.email,
+              newSurvey.id,
+              'survey'
+            );
+          }
+        }
+      }
     }
 
-    // 外部団体との共有処理
-    if (sharedOrganizations && sharedOrganizations.length > 0) {
+    // 外部団体との共有処理（targetType === 'orgs' の場合のみ）
+    if (targetType === 'orgs' && sharedOrganizations && sharedOrganizations.length > 0) {
       // 元団体の名前を先に取得
       const { data: sourceOrgMember } = await supabase
         .from('organization_members')

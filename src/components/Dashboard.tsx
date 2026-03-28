@@ -860,6 +860,8 @@ export function Dashboard({
                 }}
                 initialSurveyId={initialSurveyId}
                 onInitialSurveyHandled={() => setInitialSurveyId(null)}
+                organizationMembers={members.map(m => ({ id: m.id, name: m.name }))}
+                crossOrgMemberGroups={crossOrgMemberGroups}
               />
             </div>
           )}
