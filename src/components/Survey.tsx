@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { ClipboardList, Plus, ArrowLeft, Loader2, X, ChevronRight, Check, BarChart3, Trash2, Edit3, Users, Share2, Building2, UserPlus } from 'lucide-react';
+import { ClipboardList, Plus, ArrowLeft, Loader2, X, ChevronRight, Check, BarChart3, Trash2, Edit3, Users, Share2, Building2, UserPlus, Calendar, Clock, ChevronLeft } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 
@@ -58,7 +58,9 @@ interface Survey {
   id: string;
   title: string;
   description?: string;
+  survey_type?: 'general' | 'schedule';
   sections: SurveySection[];
+  schedule_slots?: string[];
   created_by: string;
   created_by_name: string;
   created_at: string;
@@ -127,10 +129,21 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
   const [responsesLoading, setResponsesLoading] = useState(false);
 
   // アンケート作成用の状態
+  const [surveyType, setSurveyType] = useState<'general' | 'schedule' | null>(null);
   const [newSurveyTitle, setNewSurveyTitle] = useState('');
   const [newSurveyDescription, setNewSurveyDescription] = useState('');
   const [newSurveySections, setNewSurveySections] = useState<SurveySection[]>([]);
   const [isCreating, setIsCreating] = useState(false);
+
+  // 日程調整用の状態
+  const [scheduleSlots, setScheduleSlots] = useState<string[]>([]);
+  const [calendarMonth, setCalendarMonth] = useState(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), 1);
+  });
+  const [selectedCalendarDate, setSelectedCalendarDate] = useState<string | null>(null);
+  const [slotTime, setSlotTime] = useState('');
+  const [scheduleAllowMaybe, setScheduleAllowMaybe] = useState(true);
 
   // アンケート回答用の状態
   const [answers, setAnswers] = useState<{ [questionId: string]: string | string[] }>({});
@@ -446,13 +459,25 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
   // アンケートを作成
   const handleCreateSurvey = async () => {
     if (!newSurveyTitle.trim()) {
-      alert('アンケート名を入力してください');
+      alert('タイトルを入力してください');
       return;
     }
 
-    if (newSurveySections.length === 0) {
-      alert('セクションを追加してください');
-      return;
+    if (surveyType === 'schedule') {
+      if (scheduleSlots.length === 0) {
+        alert('日程候補を1つ以上追加してください');
+        return;
+      }
+    } else {
+      if (newSurveySections.length === 0) {
+        alert('セクションを追加してください');
+        return;
+      }
+      const hasEmptySection = newSurveySections.some(s => s.questions.length === 0);
+      if (hasEmptySection) {
+        alert('各セクションに少なくとも1つの質問を追加してください');
+        return;
+      }
     }
 
     if (targetType === 'members' && targetMemberIds.length === 0) {
@@ -465,11 +490,21 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
       return;
     }
 
-    // 各セクションに少なくとも1つの質問があるか確認
-    const hasEmptySection = newSurveySections.some(s => s.questions.length === 0);
-    if (hasEmptySection) {
-      alert('各セクションに少なくとも1つの質問を追加してください');
-      return;
+    // 日程調整の場合、sectionsを自動生成
+    let sectionsToSend = newSurveySections;
+    if (surveyType === 'schedule') {
+      const sortedSlots = [...scheduleSlots].sort();
+      sectionsToSend = [{
+        id: `section-schedule-${Date.now()}`,
+        title: '参加可能な日程を選択してください',
+        questions: [{
+          id: `question-schedule-${Date.now()}`,
+          type: scheduleAllowMaybe ? 'text' : 'multiple',
+          question: '参加可能な日程',
+          options: sortedSlots.map(slot => formatScheduleSlot(slot)),
+          required: true,
+        }],
+      }];
     }
 
     setIsCreating(true);
@@ -488,7 +523,9 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
           body: JSON.stringify({
             title: newSurveyTitle.trim(),
             description: newSurveyDescription.trim(),
-            sections: newSurveySections,
+            sections: sectionsToSend,
+            survey_type: surveyType || 'general',
+            schedule_slots: surveyType === 'schedule' ? [...scheduleSlots].sort() : undefined,
             targetType,
             sharedOrganizations: targetType === 'orgs' ? selectedSharedOrgs : [],
             targetMembers: targetType === 'members' ? targetMemberIds : [],
@@ -498,21 +535,22 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
 
       const result = await response.json();
       if (response.ok && result.success) {
+        const typeLabel = surveyType === 'schedule' ? '日程調整' : 'アンケート';
         const sharedMessage = targetType === 'orgs' && selectedSharedOrgs.length > 0
-          ? `アンケートを作成し、${selectedSharedOrgs.length}つの団体と共有しました`
+          ? `${typeLabel}を作成し、${selectedSharedOrgs.length}つの団体と共有しました`
           : targetType === 'members'
-          ? `アンケートを作成し、${targetMemberIds.length}名に送信しました`
-          : 'アンケートを作成しました';
+          ? `${typeLabel}を作成し、${targetMemberIds.length}名に送信しました`
+          : `${typeLabel}を作成しました`;
         alert(sharedMessage);
         resetCreateForm();
         setView('list');
         fetchSurveys();
       } else {
-        alert(result.error || 'アンケートの作成に失敗しました');
+        alert(result.error || '作成に失敗しました');
       }
     } catch (error) {
       console.error('Failed to create survey:', error);
-      alert('アンケートの作成に失敗しました');
+      alert('作成に失敗しました');
     } finally {
       setIsCreating(false);
     }
@@ -643,6 +681,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
 
   // フォームをリセット
   const resetCreateForm = () => {
+    setSurveyType(null);
     setNewSurveyTitle('');
     setNewSurveyDescription('');
     setNewSurveySections([]);
@@ -650,6 +689,10 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
     setTargetType('all');
     setTargetMemberIds([]);
     setShowCrossOrgTarget(false);
+    setScheduleSlots([]);
+    setSelectedCalendarDate(null);
+    setSlotTime('');
+    setScheduleAllowMaybe(true);
   };
 
   // セクションを追加
@@ -765,6 +808,46 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
     ));
   };
 
+  // 日程スロットのフォーマット（ISO文字列→表示用）
+  const formatScheduleSlot = (slot: string) => {
+    // slot format: "2026-03-29" or "2026-03-29T14:00"
+    const parts = slot.split('T');
+    const datePart = parts[0];
+    const timePart = parts[1];
+    const d = new Date(datePart + 'T00:00:00');
+    const dayNames = ['日', '月', '火', '水', '木', '金', '土'];
+    const dateStr = `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}(${dayNames[d.getDay()]})`;
+    if (timePart) {
+      return `${dateStr} ${timePart}`;
+    }
+    return `${dateStr} 終日`;
+  };
+
+  // カレンダーの日付を生成
+  const getCalendarDays = () => {
+    const year = calendarMonth.getFullYear();
+    const month = calendarMonth.getMonth();
+    const firstDay = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const days: (number | null)[] = [];
+    for (let i = 0; i < firstDay; i++) days.push(null);
+    for (let i = 1; i <= daysInMonth; i++) days.push(i);
+    return days;
+  };
+
+  // 日程スロットを追加
+  const addScheduleSlot = (dateStr: string, time?: string) => {
+    const slot = time ? `${dateStr}T${time}` : dateStr;
+    if (!scheduleSlots.includes(slot)) {
+      setScheduleSlots([...scheduleSlots, slot]);
+    }
+  };
+
+  // 日程スロットを削除
+  const removeScheduleSlot = (slot: string) => {
+    setScheduleSlots(scheduleSlots.filter(s => s !== slot));
+  };
+
   // 日付フォーマット
   const formatDate = (dateString: string) => {
     const date = new Date(dateString);
@@ -811,13 +894,13 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
           <div>
             <h2 className="text-gray-900">
               {view === 'list' && 'アンケート'}
-              {view === 'create' && 'アンケート作成'}
+              {view === 'create' && (!surveyType ? 'アンケート作成' : surveyType === 'schedule' ? '日程調整を作成' : 'アンケート作成')}
               {view === 'respond' && selectedSurvey?.title}
-              {view === 'results' && `${selectedSurvey?.title} - 回答一覧`}
+              {view === 'results' && `${selectedSurvey?.title} - ${selectedSurvey?.survey_type === 'schedule' ? '集計結果' : '回答一覧'}`}
             </h2>
             <p className="text-gray-600 mt-1 text-sm sm:text-base">
               {view === 'list' && 'メンバーにアンケートを実施できます'}
-              {view === 'create' && 'セクションと質問を追加してください'}
+              {view === 'create' && (!surveyType ? '種類を選択してください' : surveyType === 'schedule' ? 'カレンダーから候補日時を追加してください' : 'セクションと質問を追加してください')}
               {view === 'respond' && selectedSurvey?.description}
               {view === 'results' && `${responses.length}件の回答`}
             </p>
@@ -866,10 +949,16 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                 >
                   <div className="flex items-start justify-between">
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <h3 className="text-gray-900 font-medium truncate">{survey.title}</h3>
+                        {survey.survey_type === 'schedule' && (
+                          <span className="px-2 py-0.5 bg-green-100 text-green-700 rounded-full text-xs flex items-center gap-1 flex-shrink-0">
+                            <Calendar className="w-3 h-3" />
+                            日程調整
+                          </span>
+                        )}
                         {survey.is_shared && (
-                          <span className="px-2 py-0.5 bg-purple-100 text-purple-700 rounded-full text-xs flex items-center gap-1">
+                          <span className="px-2 py-0.5 bg-purple-100 text-purple-700 rounded-full text-xs flex items-center gap-1 flex-shrink-0">
                             <Share2 className="w-3 h-3" />
                             共有
                           </span>
@@ -955,22 +1044,61 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
       )}
 
       {/* アンケート作成 */}
-      {view === 'create' && (
+      {view === 'create' && !surveyType && (
+        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+          <h3 className="text-gray-900 font-medium mb-6 text-center">アンケートの種類を選択</h3>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <button
+              onClick={() => setSurveyType('general')}
+              className="flex flex-col items-center gap-3 p-6 border-2 border-gray-200 rounded-2xl hover:border-blue-500 hover:bg-blue-50 transition-all group"
+            >
+              <div className="w-16 h-16 bg-blue-100 rounded-2xl flex items-center justify-center group-hover:bg-blue-200 transition-colors">
+                <ClipboardList className="w-8 h-8 text-blue-600" />
+              </div>
+              <div className="text-center">
+                <p className="font-medium text-gray-900">一般アンケート</p>
+                <p className="text-xs text-gray-500 mt-1">質問と選択肢を自由に設定</p>
+              </div>
+            </button>
+            <button
+              onClick={() => setSurveyType('schedule')}
+              className="flex flex-col items-center gap-3 p-6 border-2 border-gray-200 rounded-2xl hover:border-green-500 hover:bg-green-50 transition-all group"
+            >
+              <div className="w-16 h-16 bg-green-100 rounded-2xl flex items-center justify-center group-hover:bg-green-200 transition-colors">
+                <Calendar className="w-8 h-8 text-green-600" />
+              </div>
+              <div className="text-center">
+                <p className="font-medium text-gray-900">日程調整</p>
+                <p className="text-xs text-gray-500 mt-1">カレンダーから候補日時を選択</p>
+              </div>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {view === 'create' && surveyType && (
         <div className="space-y-6">
           {/* 基本情報 */}
           <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-            <h3 className="text-gray-900 font-medium mb-4">基本情報</h3>
+            <div className="flex items-center gap-2 mb-4">
+              {surveyType === 'schedule' ? (
+                <span className="px-2.5 py-1 bg-green-100 text-green-700 rounded-full text-xs font-medium flex items-center gap-1"><Calendar className="w-3 h-3" />日程調整</span>
+              ) : (
+                <span className="px-2.5 py-1 bg-blue-100 text-blue-700 rounded-full text-xs font-medium flex items-center gap-1"><ClipboardList className="w-3 h-3" />一般アンケート</span>
+              )}
+              <button onClick={() => { setSurveyType(null); resetCreateForm(); }} className="text-xs text-gray-500 hover:text-gray-700 underline ml-auto">種類を変更</button>
+            </div>
             <div className="space-y-4">
               <div>
                 <label className="block text-gray-700 text-sm mb-2">
-                  アンケート名 <span className="text-red-500">*</span>
+                  {surveyType === 'schedule' ? 'タイトル' : 'アンケート名'} <span className="text-red-500">*</span>
                 </label>
                 <input
                   type="text"
                   value={newSurveyTitle}
                   onChange={(e) => setNewSurveyTitle(e.target.value)}
                   className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                  placeholder="例：活動満足度アンケート"
+                  placeholder={surveyType === 'schedule' ? '例：第3回ミーティング日程調整' : '例：活動満足度アンケート'}
                 />
               </div>
               <div>
@@ -980,7 +1108,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                   onChange={(e) => setNewSurveyDescription(e.target.value)}
                   className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none"
                   rows={3}
-                  placeholder="アンケートの説明を入力（任意）"
+                  placeholder={surveyType === 'schedule' ? '日程調整の説明を入力（任意）' : 'アンケートの説明を入力（任意）'}
                 />
               </div>
             </div>
@@ -1092,8 +1220,122 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
             </div>
           </div>
 
-          {/* セクション一覧 */}
-          {newSurveySections.map((section, sectionIndex) => (
+          {/* 日程調整: カレンダー日時選択 */}
+          {surveyType === 'schedule' && (
+            <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+              <div className="flex items-center gap-2 mb-4">
+                <Calendar className="w-5 h-5 text-green-600" />
+                <h3 className="text-gray-900 font-medium">候補日時を選択</h3>
+              </div>
+
+              {/* カレンダー */}
+              <div className="border border-gray-200 rounded-xl p-3 mb-4">
+                <div className="flex items-center justify-between mb-3">
+                  <button onClick={() => setCalendarMonth(new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() - 1, 1))} className="p-1 hover:bg-gray-100 rounded-lg transition-colors">
+                    <ChevronLeft className="w-5 h-5 text-gray-600" />
+                  </button>
+                  <span className="font-medium text-gray-900">{calendarMonth.getFullYear()}年{calendarMonth.getMonth() + 1}月</span>
+                  <button onClick={() => setCalendarMonth(new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 1))} className="p-1 hover:bg-gray-100 rounded-lg transition-colors">
+                    <ChevronRight className="w-5 h-5 text-gray-600" />
+                  </button>
+                </div>
+                <div className="grid grid-cols-7 gap-1 text-center">
+                  {['日', '月', '火', '水', '木', '金', '土'].map(d => (
+                    <div key={d} className={`text-xs font-medium py-1 ${d === '日' ? 'text-red-500' : d === '土' ? 'text-blue-500' : 'text-gray-500'}`}>{d}</div>
+                  ))}
+                  {getCalendarDays().map((day, idx) => {
+                    if (day === null) return <div key={`empty-${idx}`} />;
+                    const dateStr = `${calendarMonth.getFullYear()}-${String(calendarMonth.getMonth() + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+                    const isSelected = selectedCalendarDate === dateStr;
+                    const hasSlots = scheduleSlots.some(s => s.startsWith(dateStr));
+                    const dayOfWeek = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth(), day).getDay();
+                    const today = new Date();
+                    const isToday = today.getFullYear() === calendarMonth.getFullYear() && today.getMonth() === calendarMonth.getMonth() && today.getDate() === day;
+                    const isPast = new Date(dateStr) < new Date(today.getFullYear(), today.getMonth(), today.getDate());
+                    return (
+                      <button
+                        key={day}
+                        onClick={() => setSelectedCalendarDate(isSelected ? null : dateStr)}
+                        disabled={isPast}
+                        className={`relative w-full aspect-square flex items-center justify-center rounded-lg text-sm transition-all
+                          ${isPast ? 'text-gray-300 cursor-not-allowed' : 'hover:bg-gray-100 cursor-pointer'}
+                          ${isSelected ? 'bg-green-500 text-white hover:bg-green-600' : ''}
+                          ${isToday && !isSelected ? 'ring-2 ring-green-400 ring-inset' : ''}
+                          ${dayOfWeek === 0 && !isSelected ? 'text-red-500' : ''}
+                          ${dayOfWeek === 6 && !isSelected ? 'text-blue-500' : ''}
+                        `}
+                      >
+                        {day}
+                        {hasSlots && <span className="absolute bottom-0.5 left-1/2 -translate-x-1/2 w-1 h-1 bg-green-500 rounded-full" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 選択した日付の時間追加 */}
+              {selectedCalendarDate && (
+                <div className="border border-green-200 bg-green-50 rounded-xl p-3 mb-4">
+                  <p className="text-sm font-medium text-green-800 mb-2">
+                    {formatScheduleSlot(selectedCalendarDate).replace(' 終日', '')} の候補
+                  </p>
+                  <div className="flex items-center gap-2 mb-2">
+                    <Clock className="w-4 h-4 text-green-600" />
+                    <input
+                      type="time"
+                      value={slotTime}
+                      onChange={(e) => setSlotTime(e.target.value)}
+                      className="px-3 py-1.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent text-sm"
+                    />
+                    <button
+                      onClick={() => {
+                        if (slotTime) {
+                          addScheduleSlot(selectedCalendarDate, slotTime);
+                          setSlotTime('');
+                        }
+                      }}
+                      disabled={!slotTime}
+                      className="px-3 py-1.5 bg-green-600 text-white rounded-lg text-sm hover:bg-green-700 disabled:opacity-50 transition-colors"
+                    >
+                      時間を追加
+                    </button>
+                  </div>
+                  <button
+                    onClick={() => {
+                      addScheduleSlot(selectedCalendarDate);
+                    }}
+                    disabled={scheduleSlots.includes(selectedCalendarDate)}
+                    className="w-full px-3 py-1.5 border border-green-300 text-green-700 rounded-lg text-sm hover:bg-green-100 disabled:opacity-50 transition-colors"
+                  >
+                    終日で追加
+                  </button>
+                </div>
+              )}
+
+              {/* 追加済みの候補日時 */}
+              {scheduleSlots.length > 0 && (
+                <div>
+                  <p className="text-sm font-medium text-gray-700 mb-2">候補日時（{scheduleSlots.length}件）</p>
+                  <div className="space-y-1.5">
+                    {[...scheduleSlots].sort().map((slot) => (
+                      <div key={slot} className="flex items-center justify-between px-3 py-2 bg-gray-50 rounded-lg border border-gray-200">
+                        <div className="flex items-center gap-2">
+                          <Calendar className="w-4 h-4 text-green-600" />
+                          <span className="text-sm text-gray-800">{formatScheduleSlot(slot)}</span>
+                        </div>
+                        <button onClick={() => removeScheduleSlot(slot)} className="p-1 text-gray-400 hover:text-red-500 transition-colors">
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* セクション一覧（一般アンケートのみ） */}
+          {surveyType === 'general' && newSurveySections.map((section, sectionIndex) => (
             <div key={section.id} className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
               <div className="flex items-center justify-between mb-4">
                 <input
@@ -1219,17 +1461,23 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
 
           {/* セクション追加・作成ボタン */}
           <div className="flex flex-col sm:flex-row gap-3">
-            <button
-              onClick={addSection}
-              className="flex-1 px-6 py-3 border-2 border-dashed border-gray-300 text-gray-600 rounded-xl hover:border-blue-500 hover:text-blue-500 transition-colors flex items-center justify-center gap-2"
-            >
-              <Plus className="w-5 h-5" />
-              セクションを追加
-            </button>
+            {surveyType === 'general' && (
+              <button
+                onClick={addSection}
+                className="flex-1 px-6 py-3 border-2 border-dashed border-gray-300 text-gray-600 rounded-xl hover:border-blue-500 hover:text-blue-500 transition-colors flex items-center justify-center gap-2"
+              >
+                <Plus className="w-5 h-5" />
+                セクションを追加
+              </button>
+            )}
             <button
               onClick={handleCreateSurvey}
-              disabled={isCreating || !newSurveyTitle.trim() || newSurveySections.length === 0}
-              className="flex-1 px-6 py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-xl hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md disabled:opacity-50 flex items-center justify-center gap-2"
+              disabled={isCreating || !newSurveyTitle.trim() || (surveyType === 'general' ? newSurveySections.length === 0 : scheduleSlots.length === 0)}
+              className={`flex-1 px-6 py-3 text-white rounded-xl transition-all shadow-md disabled:opacity-50 flex items-center justify-center gap-2 ${
+                surveyType === 'schedule'
+                  ? 'bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700'
+                  : 'bg-gradient-to-r from-blue-500 to-indigo-600 hover:from-blue-600 hover:to-indigo-700'
+              }`}
             >
               {isCreating ? (
                 <>
@@ -1239,7 +1487,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
               ) : (
                 <>
                   <Check className="w-5 h-5" />
-                  アンケートを作成
+                  {surveyType === 'schedule' ? '日程調整を作成' : 'アンケートを作成'}
                 </>
               )}
             </button>
@@ -1250,79 +1498,148 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
       {/* アンケート回答 */}
       {view === 'respond' && selectedSurvey && (
         <div className="space-y-6">
-          {selectedSurvey.sections.map((section, sectionIndex) => (
-            <div key={section.id} className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-              <h3 className="text-lg font-medium text-gray-900 mb-4">{section.title}</h3>
-              <div className="space-y-6">
-                {section.questions.map((question, questionIndex) => (
-                  <div key={question.id}>
-                    <label className="block text-gray-700 mb-2">
-                      Q{questionIndex + 1}. {question.question}
-                      {question.required && <span className="text-red-500 ml-1">*</span>}
-                    </label>
-
-                    {question.type === 'text' && (
-                      <textarea
-                        value={(answers[question.id] as string) || ''}
-                        onChange={(e) => setAnswers({ ...answers, [question.id]: e.target.value })}
-                        className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none"
-                        rows={3}
-                        placeholder="回答を入力"
-                      />
-                    )}
-
-                    {question.type === 'single' && (
-                      <div className="space-y-2">
-                        {question.options?.map((option, optionIndex) => (
-                          <label key={optionIndex} className="flex items-center gap-3 p-3 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer">
-                            <input
-                              type="radio"
-                              name={question.id}
-                              value={option}
-                              checked={answers[question.id] === option}
-                              onChange={(e) => setAnswers({ ...answers, [question.id]: e.target.value })}
-                              className="w-4 h-4 text-blue-500"
-                            />
-                            <span className="text-gray-700">{option}</span>
-                          </label>
-                        ))}
+          {/* 日程調整の回答 */}
+          {selectedSurvey.survey_type === 'schedule' ? (
+            <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+              <div className="flex items-center gap-2 mb-2">
+                <Calendar className="w-5 h-5 text-green-600" />
+                <h3 className="text-lg font-medium text-gray-900">参加可能な日程を選択</h3>
+              </div>
+              <p className="text-sm text-gray-500 mb-4">各候補日時について参加可否を選択してください</p>
+              <div className="flex items-center gap-4 mb-4 text-xs text-gray-500">
+                <span className="flex items-center gap-1"><span className="w-5 h-5 bg-green-500 rounded-full flex items-center justify-center text-white text-xs font-bold">○</span>参加可能</span>
+                <span className="flex items-center gap-1"><span className="w-5 h-5 bg-yellow-400 rounded-full flex items-center justify-center text-white text-xs font-bold">△</span>未定</span>
+                <span className="flex items-center gap-1"><span className="w-5 h-5 bg-gray-300 rounded-full flex items-center justify-center text-white text-xs font-bold">×</span>参加不可</span>
+              </div>
+              <div className="space-y-2">
+                {(() => {
+                  const question = selectedSurvey.sections[0]?.questions[0];
+                  if (!question?.options) return null;
+                  // answersにはJSON文字列で○△×を保存: { questionId: JSON.stringify({ option: '○'|'△'|'×', ... }) }
+                  const scheduleAnswers: Record<string, string> = (() => {
+                    try {
+                      const raw = answers[question.id];
+                      if (typeof raw === 'string' && raw.startsWith('{')) return JSON.parse(raw);
+                      return {};
+                    } catch { return {}; }
+                  })();
+                  return question.options.map((option, idx) => {
+                    const val = scheduleAnswers[option] || '';
+                    return (
+                      <div key={idx} className="flex items-center justify-between p-3 border border-gray-200 rounded-lg">
+                        <div className="flex items-center gap-2 flex-1 min-w-0">
+                          <Calendar className="w-4 h-4 text-green-500 flex-shrink-0" />
+                          <span className="text-sm text-gray-800 truncate">{option}</span>
+                        </div>
+                        <div className="flex items-center gap-1.5 flex-shrink-0">
+                          <button
+                            onClick={() => {
+                              const newAns = { ...scheduleAnswers, [option]: '○' };
+                              setAnswers({ ...answers, [question.id]: JSON.stringify(newAns) });
+                            }}
+                            className={`w-9 h-9 rounded-full flex items-center justify-center text-sm font-bold transition-all ${val === '○' ? 'bg-green-500 text-white ring-2 ring-green-300' : 'bg-gray-100 text-gray-400 hover:bg-green-100'}`}
+                          >○</button>
+                          <button
+                            onClick={() => {
+                              const newAns = { ...scheduleAnswers, [option]: '△' };
+                              setAnswers({ ...answers, [question.id]: JSON.stringify(newAns) });
+                            }}
+                            className={`w-9 h-9 rounded-full flex items-center justify-center text-sm font-bold transition-all ${val === '△' ? 'bg-yellow-400 text-white ring-2 ring-yellow-300' : 'bg-gray-100 text-gray-400 hover:bg-yellow-100'}`}
+                          >△</button>
+                          <button
+                            onClick={() => {
+                              const newAns = { ...scheduleAnswers, [option]: '×' };
+                              setAnswers({ ...answers, [question.id]: JSON.stringify(newAns) });
+                            }}
+                            className={`w-9 h-9 rounded-full flex items-center justify-center text-sm font-bold transition-all ${val === '×' ? 'bg-gray-400 text-white ring-2 ring-gray-300' : 'bg-gray-100 text-gray-400 hover:bg-gray-200'}`}
+                          >×</button>
+                        </div>
                       </div>
-                    )}
-
-                    {question.type === 'multiple' && (
-                      <div className="space-y-2">
-                        {question.options?.map((option, optionIndex) => (
-                          <label key={optionIndex} className="flex items-center gap-3 p-3 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              value={option}
-                              checked={(answers[question.id] as string[] || []).includes(option)}
-                              onChange={(e) => {
-                                const currentAnswers = (answers[question.id] as string[]) || [];
-                                if (e.target.checked) {
-                                  setAnswers({ ...answers, [question.id]: [...currentAnswers, option] });
-                                } else {
-                                  setAnswers({ ...answers, [question.id]: currentAnswers.filter(a => a !== option) });
-                                }
-                              }}
-                              className="w-4 h-4 text-blue-500 rounded"
-                            />
-                            <span className="text-gray-700">{option}</span>
-                          </label>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))}
+                    );
+                  });
+                })()}
               </div>
             </div>
-          ))}
+          ) : (
+            /* 一般アンケートの回答 */
+            selectedSurvey.sections.map((section, sectionIndex) => (
+              <div key={section.id} className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+                <h3 className="text-lg font-medium text-gray-900 mb-4">{section.title}</h3>
+                <div className="space-y-6">
+                  {section.questions.map((question, questionIndex) => (
+                    <div key={question.id}>
+                      <label className="block text-gray-700 mb-2">
+                        Q{questionIndex + 1}. {question.question}
+                        {question.required && <span className="text-red-500 ml-1">*</span>}
+                      </label>
+
+                      {question.type === 'text' && (
+                        <textarea
+                          value={(answers[question.id] as string) || ''}
+                          onChange={(e) => setAnswers({ ...answers, [question.id]: e.target.value })}
+                          className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none"
+                          rows={3}
+                          placeholder="回答を入力"
+                        />
+                      )}
+
+                      {question.type === 'single' && (
+                        <div className="space-y-2">
+                          {question.options?.map((option, optionIndex) => (
+                            <label key={optionIndex} className="flex items-center gap-3 p-3 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer">
+                              <input
+                                type="radio"
+                                name={question.id}
+                                value={option}
+                                checked={answers[question.id] === option}
+                                onChange={(e) => setAnswers({ ...answers, [question.id]: e.target.value })}
+                                className="w-4 h-4 text-blue-500"
+                              />
+                              <span className="text-gray-700">{option}</span>
+                            </label>
+                          ))}
+                        </div>
+                      )}
+
+                      {question.type === 'multiple' && (
+                        <div className="space-y-2">
+                          {question.options?.map((option, optionIndex) => (
+                            <label key={optionIndex} className="flex items-center gap-3 p-3 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                value={option}
+                                checked={(answers[question.id] as string[] || []).includes(option)}
+                                onChange={(e) => {
+                                  const currentAnswers = (answers[question.id] as string[]) || [];
+                                  if (e.target.checked) {
+                                    setAnswers({ ...answers, [question.id]: [...currentAnswers, option] });
+                                  } else {
+                                    setAnswers({ ...answers, [question.id]: currentAnswers.filter(a => a !== option) });
+                                  }
+                                }}
+                                className="w-4 h-4 text-blue-500 rounded"
+                              />
+                              <span className="text-gray-700">{option}</span>
+                            </label>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))
+          )}
 
           {/* 送信ボタン */}
           <button
             onClick={handleSubmitResponse}
             disabled={isSubmitting}
-            className="w-full px-6 py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-xl hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md disabled:opacity-50 flex items-center justify-center gap-2"
+            className={`w-full px-6 py-3 text-white rounded-xl transition-all shadow-md disabled:opacity-50 flex items-center justify-center gap-2 ${
+              selectedSurvey.survey_type === 'schedule'
+                ? 'bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700'
+                : 'bg-gradient-to-r from-blue-500 to-indigo-600 hover:from-blue-600 hover:to-indigo-700'
+            }`}
           >
             {isSubmitting ? (
               <>
@@ -1341,66 +1658,146 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
 
       {/* 回答一覧 */}
       {view === 'results' && selectedSurvey && (
-        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+        <div className="space-y-6">
           {responsesLoading ? (
-            <div className="flex items-center justify-center py-12">
-              <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
+            <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+              <div className="flex items-center justify-center py-12">
+                <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
+              </div>
             </div>
           ) : responses.length === 0 ? (
-            <div className="text-center py-12">
-              <BarChart3 className="w-16 h-16 text-gray-300 mx-auto mb-4" />
-              <p className="text-gray-500">まだ回答がありません</p>
+            <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+              <div className="text-center py-12">
+                <BarChart3 className="w-16 h-16 text-gray-300 mx-auto mb-4" />
+                <p className="text-gray-500">まだ回答がありません</p>
+              </div>
             </div>
+          ) : selectedSurvey.survey_type === 'schedule' ? (
+            /* 日程調整の集計結果 */
+            (() => {
+              const question = selectedSurvey.sections[0]?.questions[0];
+              if (!question?.options) return null;
+              const slotStats: Record<string, { ok: string[]; maybe: string[]; ng: string[] }> = {};
+              for (const opt of question.options) {
+                slotStats[opt] = { ok: [], maybe: [], ng: [] };
+              }
+              for (const resp of responses) {
+                const raw = resp.answers[question.id];
+                let parsed: Record<string, string> = {};
+                try {
+                  if (typeof raw === 'string' && raw.startsWith('{')) parsed = JSON.parse(raw);
+                } catch {}
+                for (const opt of question.options!) {
+                  const val = parsed[opt];
+                  if (val === '○') slotStats[opt].ok.push(resp.user_name);
+                  else if (val === '△') slotStats[opt].maybe.push(resp.user_name);
+                  else slotStats[opt].ng.push(resp.user_name);
+                }
+              }
+              const sortedSlots = [...question.options].sort((a, b) => {
+                const diff = slotStats[b].ok.length - slotStats[a].ok.length;
+                if (diff !== 0) return diff;
+                return slotStats[b].maybe.length - slotStats[a].maybe.length;
+              });
+              const maxOk = Math.max(...sortedSlots.map(s => slotStats[s].ok.length));
+
+              return (
+                <>
+                  <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+                    <div className="flex items-center gap-2 mb-4">
+                      <Calendar className="w-5 h-5 text-green-600" />
+                      <h3 className="text-gray-900 font-medium">日程調整の集計結果</h3>
+                      <span className="text-sm text-gray-500 ml-auto">{responses.length}人が回答</span>
+                    </div>
+                    <div className="space-y-3">
+                      {sortedSlots.map((slot) => {
+                        const stats = slotStats[slot];
+                        const isBest = stats.ok.length === maxOk && maxOk > 0;
+                        return (
+                          <div key={slot} className={`border rounded-xl p-3 ${isBest ? 'border-green-400 bg-green-50' : 'border-gray-200'}`}>
+                            <div className="flex items-center justify-between mb-2">
+                              <div className="flex items-center gap-2">
+                                {isBest && <span className="text-xs bg-green-500 text-white px-2 py-0.5 rounded-full font-medium">BEST</span>}
+                                <span className="text-sm font-medium text-gray-900">{slot}</span>
+                              </div>
+                              <div className="flex items-center gap-2 text-xs">
+                                <span className="text-green-600 font-medium">○{stats.ok.length}</span>
+                                <span className="text-yellow-600 font-medium">△{stats.maybe.length}</span>
+                                <span className="text-gray-400 font-medium">×{stats.ng.length}</span>
+                              </div>
+                            </div>
+                            {/* 参加者バー */}
+                            <div className="flex rounded-full h-2 overflow-hidden bg-gray-100">
+                              {stats.ok.length > 0 && <div className="bg-green-500" style={{ width: `${(stats.ok.length / responses.length) * 100}%` }} />}
+                              {stats.maybe.length > 0 && <div className="bg-yellow-400" style={{ width: `${(stats.maybe.length / responses.length) * 100}%` }} />}
+                              {stats.ng.length > 0 && <div className="bg-gray-300" style={{ width: `${(stats.ng.length / responses.length) * 100}%` }} />}
+                            </div>
+                            <div className="mt-2 text-xs text-gray-500 space-y-0.5">
+                              {stats.ok.length > 0 && <div><span className="text-green-600">○</span> {stats.ok.join(', ')}</div>}
+                              {stats.maybe.length > 0 && <div><span className="text-yellow-600">△</span> {stats.maybe.join(', ')}</div>}
+                              {stats.ng.length > 0 && <div><span className="text-gray-400">×</span> {stats.ng.join(', ')}</div>}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              );
+            })()
           ) : (
-            <div className="space-y-6">
-              {responses.map((response) => (
-                <div key={response.id} className="border border-gray-200 rounded-xl p-4">
-                  <div className="flex items-center justify-between mb-4">
-                    <div className="flex items-center gap-3">
-                      {response.user_avatar_url ? (
-                        <img
-                          src={response.user_avatar_url}
-                          alt={response.user_name}
-                          className="w-10 h-10 rounded-full object-cover"
-                        />
-                      ) : (
-                        <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-blue-600 rounded-full flex items-center justify-center text-white font-medium">
-                          {response.user_name.charAt(0).toUpperCase()}
-                        </div>
-                      )}
-                      <div>
-                        <span className="font-medium text-gray-900">{response.user_name}</span>
-                        {response.organization_name && response.organization_id !== organizationId && (
-                          <div className="flex items-center gap-1 text-sm text-purple-600">
-                            <Building2 className="w-3 h-3" />
-                            <span>{response.organization_name}</span>
+            /* 一般アンケートの回答一覧 */
+            <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+              <div className="space-y-6">
+                {responses.map((response) => (
+                  <div key={response.id} className="border border-gray-200 rounded-xl p-4">
+                    <div className="flex items-center justify-between mb-4">
+                      <div className="flex items-center gap-3">
+                        {response.user_avatar_url ? (
+                          <img
+                            src={response.user_avatar_url}
+                            alt={response.user_name}
+                            className="w-10 h-10 rounded-full object-cover"
+                          />
+                        ) : (
+                          <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-blue-600 rounded-full flex items-center justify-center text-white font-medium">
+                            {response.user_name.charAt(0).toUpperCase()}
                           </div>
                         )}
-                      </div>
-                    </div>
-                    <span className="text-sm text-gray-500">{formatDate(response.submitted_at)}</span>
-                  </div>
-
-                  <div className="space-y-4">
-                    {selectedSurvey.sections.map(section => (
-                      <div key={section.id}>
-                        <h4 className="text-sm font-medium text-gray-500 mb-2">{section.title}</h4>
-                        {section.questions.map(question => {
-                          const answer = response.answers[question.id];
-                          return (
-                            <div key={question.id} className="mb-3">
-                              <p className="text-sm text-gray-600">{question.question}</p>
-                              <p className="text-gray-900 mt-1">
-                                {Array.isArray(answer) ? answer.join(', ') : answer || '(未回答)'}
-                              </p>
+                        <div>
+                          <span className="font-medium text-gray-900">{response.user_name}</span>
+                          {response.organization_name && response.organization_id !== organizationId && (
+                            <div className="flex items-center gap-1 text-sm text-purple-600">
+                              <Building2 className="w-3 h-3" />
+                              <span>{response.organization_name}</span>
                             </div>
-                          );
-                        })}
+                          )}
+                        </div>
                       </div>
-                    ))}
+                      <span className="text-sm text-gray-500">{formatDate(response.submitted_at)}</span>
+                    </div>
+
+                    <div className="space-y-4">
+                      {selectedSurvey.sections.map(section => (
+                        <div key={section.id}>
+                          <h4 className="text-sm font-medium text-gray-500 mb-2">{section.title}</h4>
+                          {section.questions.map(question => {
+                            const answer = response.answers[question.id];
+                            return (
+                              <div key={question.id} className="mb-3">
+                                <p className="text-sm text-gray-600">{question.question}</p>
+                                <p className="text-gray-900 mt-1">
+                                  {Array.isArray(answer) ? answer.join(', ') : answer || '(未回答)'}
+                                </p>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
           )}
         </div>

@@ -11688,7 +11688,7 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
 
-    const { title, description, sections, sharedOrganizations, targetType, targetMembers } = await c.req.json();
+    const { title, description, sections, survey_type, schedule_slots, sharedOrganizations, targetType, targetMembers } = await c.req.json();
 
     if (!title || !sections || sections.length === 0) {
       return c.json({ error: 'タイトルとセクションは必須です' }, 400);
@@ -11699,12 +11699,18 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
       id: crypto.randomUUID(),
       title,
       description: description || '',
+      survey_type: survey_type || 'general',
       sections,
       created_by: user.id,
       created_by_name: user.user_metadata?.name || user.email,
       created_at: new Date().toISOString(),
       is_active: true,
     };
+
+    // 日程調整の場合、候補日時を保存
+    if (survey_type === 'schedule' && schedule_slots) {
+      newSurvey.schedule_slots = schedule_slots;
+    }
 
     // 送信先タイプを保存
     if (targetType) {
@@ -11720,6 +11726,8 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
     await kv.set(surveysKey, [newSurvey, ...existingSurveys]);
 
     // 通知送信（送信先タイプに応じて分岐）
+    const notifTitle = survey_type === 'schedule' ? '新しい日程調整' : '新しいアンケート';
+    const notifBody = `「${title}」が作成されました`;
     if (targetType === 'members' && targetMembers && targetMembers.length > 0) {
       // メンバー選択送信: 選択されたメンバーのみに通知
       for (const memberId of targetMembers) {
@@ -11729,8 +11737,8 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
             memberId,
             organizationId,
             'survey',
-            '新しいアンケート',
-            `「${title}」が作成されました`,
+            notifTitle,
+            notifBody,
             user.id,
             user.user_metadata?.name || user.email,
             newSurvey.id,
@@ -11753,8 +11761,8 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
               member.user_id,
               organizationId,
               'survey',
-              '新しいアンケート',
-              `「${title}」が作成されました`,
+              notifTitle,
+              notifBody,
               user.id,
               user.user_metadata?.name || user.email,
               newSurvey.id,
