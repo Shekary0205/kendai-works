@@ -14485,8 +14485,10 @@ app.post("/make-server-04680042/chat-notes/:organizationId/comments/:noteId", as
           actionType: 'comment',
         });
 
+        console.log('Comment notification: type=', chatTargetType, 'targetId=', chatTargetId);
+        const commenterName = newComment.user_name;
         if (chatTargetType === 'member') {
-          await supabase.from('chat_messages').insert({
+          const { error: msgError } = await supabase.from('chat_messages').insert({
             organization_id: organizationId,
             sender_id: user.id,
             receiver_id: chatTargetId,
@@ -14494,13 +14496,52 @@ app.post("/make-server-04680042/chat-notes/:organizationId/comments/:noteId", as
             content: noteShareContent,
             is_read: false,
           });
+          if (msgError) console.error('Comment chat_messages insert error:', msgError);
+          // プッシュ通知
+          await createNotification(
+            supabase,
+            chatTargetId,
+            organizationId,
+            'chat_message',
+            `${commenterName}さんがノートにコメント`,
+            `「${noteTitle || ''}」: ${content.trim().substring(0, 50)}`,
+            user.id,
+            commenterName,
+            noteId,
+            `chat:member:${user.id}:note:${noteId}`
+          );
         } else if (chatTargetType === 'group') {
-          await supabase.from('chat_group_messages').insert({
+          const { error: msgError } = await supabase.from('chat_group_messages').insert({
             group_id: chatTargetId,
             sender_id: user.id,
             message_type: 'note_share',
             content: noteShareContent,
           });
+          if (msgError) console.error('Comment chat_group_messages insert error:', msgError);
+          // プッシュ通知: グループメンバーへ
+          const { data: groupData } = await supabase
+            .from('chat_groups')
+            .select('member_ids')
+            .eq('id', chatTargetId)
+            .single();
+          if (groupData?.member_ids) {
+            for (const memberId of groupData.member_ids) {
+              if (memberId !== user.id) {
+                await createNotification(
+                  supabase,
+                  memberId,
+                  organizationId,
+                  'chat_message',
+                  `${commenterName}さんがノートにコメント`,
+                  `「${noteTitle || ''}」: ${content.trim().substring(0, 50)}`,
+                  user.id,
+                  commenterName,
+                  noteId,
+                  `chat:group:${chatTargetId}:note:${noteId}`
+                );
+              }
+            }
+          }
         } else if (chatTargetType === 'crossOrg') {
           const chatKey = [user.id, chatTargetId].sort().join(':');
           const messagesKey = `cross_org_chat:${chatKey}:messages`;
@@ -14665,8 +14706,9 @@ app.post("/make-server-04680042/chat-notes/:organizationId/:chatTargetType/:chat
         actionType: 'create',
       });
 
+      console.log('Note share notification: type=', chatTargetType, 'targetId=', chatTargetId);
       if (chatTargetType === 'member') {
-        await supabase.from('chat_messages').insert({
+        const { error: msgError } = await supabase.from('chat_messages').insert({
           organization_id: organizationId,
           sender_id: user.id,
           receiver_id: chatTargetId,
@@ -14674,13 +14716,64 @@ app.post("/make-server-04680042/chat-notes/:organizationId/:chatTargetType/:chat
           content: noteShareContent,
           is_read: false,
         });
+        if (msgError) console.error('Note share chat_messages insert error:', msgError);
       } else if (chatTargetType === 'group') {
-        await supabase.from('chat_group_messages').insert({
+        const { error: msgError } = await supabase.from('chat_group_messages').insert({
           group_id: chatTargetId,
           sender_id: user.id,
           message_type: 'note_share',
           content: noteShareContent,
         });
+        if (msgError) console.error('Note share chat_group_messages insert error:', msgError);
+        // プッシュ通知: メンバーへ
+        await createNotification(
+          supabase,
+          chatTargetId,
+          organizationId,
+          'chat_message',
+          `${newNote.created_by_name}さんがノートを作成`,
+          newNote.title,
+          user.id,
+          newNote.created_by_name,
+          newNote.id,
+          `chat:member:${user.id}:note:${newNote.id}`
+        );
+      } else if (chatTargetType === 'group') {
+        const { error: msgError } = await supabase.from('chat_group_messages').insert({
+          group_id: chatTargetId,
+          sender_id: user.id,
+          message_type: 'note_share',
+          content: noteShareContent,
+        });
+        if (msgError) console.error('Note share chat_group_messages insert error:', msgError);
+        // プッシュ通知: グループメンバーへ
+        const { data: groupMembers } = await supabase
+          .from('organization_members')
+          .select('user_id')
+          .eq('organization_id', organizationId);
+        const { data: groupData } = await supabase
+          .from('chat_groups')
+          .select('member_ids')
+          .eq('id', chatTargetId)
+          .single();
+        if (groupData?.member_ids) {
+          for (const memberId of groupData.member_ids) {
+            if (memberId !== user.id) {
+              await createNotification(
+                supabase,
+                memberId,
+                organizationId,
+                'chat_message',
+                `${newNote.created_by_name}さんがノートを作成`,
+                newNote.title,
+                user.id,
+                newNote.created_by_name,
+                newNote.id,
+                `chat:group:${chatTargetId}:note:${newNote.id}`
+              );
+            }
+          }
+        }
       } else if (chatTargetType === 'crossOrg') {
         const chatKey = [user.id, chatTargetId].sort().join(':');
         const messagesKey = `cross_org_chat:${chatKey}:messages`;

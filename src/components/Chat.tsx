@@ -915,7 +915,11 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     if (!loading && !initialRestoreDone && (members.length > 0 || groups.length > 0 || crossOrgConversations.length > 0)) {
       // プッシュ通知からのターゲットIDがある場合はそちらを優先
       if (initialChatTargetId) {
-        const [type, id] = initialChatTargetId.split(':');
+        const parts = initialChatTargetId.split(':');
+        const [type, id] = parts;
+        // :note:noteId が含まれている場合、ノート詳細に遷移
+        const noteIndex = parts.indexOf('note');
+        const pendingNoteId = noteIndex !== -1 && parts[noteIndex + 1] ? parts[noteIndex + 1] : null;
         let found = false;
         if (type === 'group') {
           const group = groups.find(g => g.id === id);
@@ -939,6 +943,36 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
               found = true;
             }
           }
+        }
+        // ノートIDが指定されている場合、ノート詳細画面を開く
+        if (found && pendingNoteId) {
+          setShowNotesView(true);
+          setNotesViewMode('detail');
+          // ノート一覧を取得してからノートを選択
+          const targetType = type === 'member' ? (crossOrgConversations.find(m => m.id === id) ? 'crossOrg' : 'member') : type;
+          (async () => {
+            try {
+              const { data: { session } } = await supabase.auth.getSession();
+              if (session) {
+                const res = await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/chat-notes/${organizationId}/${targetType}/${id}`, { headers: { 'Authorization': `Bearer ${session.access_token}` } });
+                const result = await res.json();
+                if (res.ok && result.success) {
+                  const notes = Array.isArray(result.notes) ? result.notes : [];
+                  setChatNotes(notes);
+                  const targetNote = notes.find((n: any) => n.id === pendingNoteId);
+                  if (targetNote) {
+                    setSelectedNote(targetNote);
+                    fetchNoteComments(targetNote.id);
+                  } else {
+                    setNotesViewMode('list');
+                  }
+                }
+              }
+            } catch (e) {
+              console.error('Note navigation error:', e);
+              setNotesViewMode('list');
+            }
+          })();
         }
         onClearInitialTarget?.();
       } else {
@@ -2560,13 +2594,13 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                                   setNotesViewMode('list');
                                 }
                               }}
-                              className="bg-white rounded-2xl p-4 shadow-md hover:shadow-lg transition-shadow text-left w-full max-w-xs"
+                              className="bg-white rounded-2xl p-4 border border-gray-200 text-left w-full max-w-xs"
                             >
                               <div className="flex items-center gap-2 mb-2">
-                                <div className="w-8 h-8 bg-gradient-to-r from-amber-500 to-orange-600 rounded-lg flex items-center justify-center">
+                                <div className="w-8 h-8 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-lg flex items-center justify-center">
                                   <StickyNote className="w-4 h-4 text-white" />
                                 </div>
-                                <span className="text-xs text-amber-600 font-medium">{isComment ? 'ノートにコメント' : 'ノート'}</span>
+                                <span className="text-xs text-blue-600 font-medium">{isComment ? 'ノートにコメント' : 'ノート'}</span>
                               </div>
                               <p className="text-gray-900 font-medium text-sm truncate">{noteData.noteTitle}</p>
                               {isComment && noteData.commentContent && (
@@ -2575,7 +2609,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                               {!isComment && noteData.noteDescription && (
                                 <p className="text-gray-500 text-xs mt-1 line-clamp-2">{noteData.noteDescription}</p>
                               )}
-                              <div className="flex items-center gap-1 mt-3 text-xs text-amber-500">
+                              <div className="flex items-center gap-1 mt-3 text-xs text-blue-500">
                                 <span>タップしてノートを見る</span>
                                 <ChevronRight className="w-3 h-3" />
                               </div>
