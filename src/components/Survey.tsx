@@ -1335,7 +1335,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                                   setScheduleEndTimes(p => ({ ...p, [section.id]: '' }));
                                 }}
                                 disabled={!scheduleStartTimes[section.id]}
-                                className="flex-1 px-3 py-1.5 bg-green-600 text-white rounded-lg text-sm hover:bg-green-700 disabled:opacity-50 transition-colors whitespace-nowrap"
+                                className="flex-1 px-3 py-1.5 border border-green-300 text-green-700 rounded-lg text-sm hover:bg-green-100 disabled:opacity-50 transition-colors whitespace-nowrap"
                               >
                                 時間指定で追加
                               </button>
