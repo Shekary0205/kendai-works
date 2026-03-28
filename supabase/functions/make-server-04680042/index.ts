@@ -14418,6 +14418,15 @@ app.patch('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/
 // チャットノート機能
 // ==============================
 
+// ノートKVキー生成（member/crossOrgは両ユーザーIDをソートして正規化）
+function getNoteKvKey(organizationId: string, chatTargetType: string, chatTargetId: string, userId: string): string {
+  if (chatTargetType === 'member' || chatTargetType === 'crossOrg') {
+    const sortedIds = [userId, chatTargetId].sort();
+    return `chat_notes:${organizationId}:${chatTargetType}:${sortedIds[0]}_${sortedIds[1]}`;
+  }
+  return `chat_notes:${organizationId}:${chatTargetType}:${chatTargetId}`;
+}
+
 // ノート一覧取得
 app.get("/make-server-04680042/chat-notes/:organizationId/:chatTargetType/:chatTargetId", async (c) => {
   try {
@@ -14429,7 +14438,7 @@ app.get("/make-server-04680042/chat-notes/:organizationId/:chatTargetType/:chatT
     if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
 
     const { organizationId, chatTargetType, chatTargetId } = c.req.param();
-    const kvKey = `chat_notes:${organizationId}:${chatTargetType}:${chatTargetId}`;
+    const kvKey = getNoteKvKey(organizationId, chatTargetType, chatTargetId, user.id);
     const notes = await kv.get(kvKey) || [];
 
     // 署名付きURLを再生成（期限切れ対策）
@@ -14513,7 +14522,7 @@ app.post("/make-server-04680042/chat-notes/:organizationId/:chatTargetType/:chat
       newNote.fileSize = fileSize;
     }
 
-    const kvKey = `chat_notes:${organizationId}:${chatTargetType}:${chatTargetId}`;
+    const kvKey = getNoteKvKey(organizationId, chatTargetType, chatTargetId, user.id);
     const existing = await kv.get(kvKey) || [];
     await kv.set(kvKey, [newNote, ...existing]);
 
@@ -14535,7 +14544,7 @@ app.delete("/make-server-04680042/chat-notes/:organizationId/:noteId/:chatTarget
     if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
 
     const { organizationId, noteId, chatTargetType, chatTargetId } = c.req.param();
-    const kvKey = `chat_notes:${organizationId}:${chatTargetType}:${chatTargetId}`;
+    const kvKey = getNoteKvKey(organizationId, chatTargetType, chatTargetId, user.id);
     const notes = await kv.get(kvKey) || [];
     const note = notes.find((n: any) => n.id === noteId);
 

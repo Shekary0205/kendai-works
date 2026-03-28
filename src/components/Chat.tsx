@@ -620,8 +620,9 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
       if (!session) return;
       const res = await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/chat-notes/${organizationId}/${params.type}/${params.id}`, { headers: { 'Authorization': `Bearer ${session.access_token}` } });
       const result = await res.json();
-      if (res.ok && result.success) setChatNotes(result.notes);
-    } catch (e) { console.error('Fetch notes error:', e); }
+      if (res.ok && result.success) setChatNotes(Array.isArray(result.notes) ? result.notes : []);
+      else setChatNotes([]);
+    } catch (e) { console.error('Fetch notes error:', e); setChatNotes([]); }
     finally { setLoadingNotes(false); }
   }, [organizationId, getNoteTargetParams]);
 
@@ -681,8 +682,9 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
       if (!session) return;
       const res = await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/chat-notes/${organizationId}/comments/${noteId}`, { headers: { 'Authorization': `Bearer ${session.access_token}` } });
       const result = await res.json();
-      if (res.ok && result.success) setNoteComments(result.comments);
-    } catch (e) { console.error('Fetch comments error:', e); }
+      if (res.ok && result.success) setNoteComments(Array.isArray(result.comments) ? result.comments : []);
+      else setNoteComments([]);
+    } catch (e) { console.error('Fetch comments error:', e); setNoteComments([]); }
     finally { setLoadingComments(false); }
   }, [organizationId]);
 
@@ -2077,8 +2079,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                     }}
                     className="px-2 sm:px-3 py-1.5 sm:py-2 border-2 border-blue-500 text-blue-500 rounded-lg hover:bg-blue-50 transition-colors text-xs sm:text-sm flex items-center gap-1 sm:gap-2 flex-shrink-0"
                   >
-                    <StickyNote className="w-3 h-3 sm:w-4 sm:h-4" />
-                    <span className="hidden sm:inline">ノート</span>
+                    <span>ノート</span>
                   </button>
                   <button
                     onClick={() => {
@@ -2220,62 +2221,62 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                   )}
 
                   {/* ノート詳細 */}
-                  {notesViewMode === 'detail' && selectedNote && (
-                    <div className="flex-1 flex flex-col min-h-0">
-                      <div className="flex items-center justify-between px-4 py-3 border-b bg-white flex-shrink-0">
-                        <button onClick={() => { setNotesViewMode('list'); setSelectedNote(null); }} className="flex items-center gap-1 text-gray-600 hover:text-gray-900">
+                  {notesViewMode === 'detail' && selectedNote != null && (
+                    <div className="flex-1 flex flex-col" style={{ minHeight: 0 }}>
+                      <div className="flex items-center justify-between px-4 py-3 border-b bg-white" style={{ flexShrink: 0 }}>
+                        <button onClick={() => { setNotesViewMode('list'); setSelectedNote(null); setNoteComments([]); }} className="flex items-center gap-1 text-gray-600 hover:text-gray-900">
                           <ArrowLeft className="w-5 h-5" />
                           <span className="text-sm">戻る</span>
                         </button>
-                        <h3 className="font-bold text-gray-900 truncate max-w-[60%]">{selectedNote.title}</h3>
+                        <h3 className="font-bold text-gray-900 truncate" style={{ maxWidth: '60%' }}>{selectedNote.title || ''}</h3>
                         {selectedNote.created_by === currentUserId ? (
                           <button onClick={() => handleDeleteNote(selectedNote.id)} disabled={deletingNote} className="flex items-center gap-1 text-red-500 hover:text-red-600">
                             {deletingNote ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
                           </button>
-                        ) : <div className="w-8" />}
+                        ) : (<div style={{ width: 32 }} />)}
                       </div>
-                      <div className="flex-1 overflow-y-auto p-4 bg-gray-50">
+                      <div className="flex-1 overflow-y-auto p-4 bg-gray-50" style={{ minHeight: 0 }}>
                         <div className="bg-white rounded-lg p-4 border border-gray-200 mb-4">
-                          <h2 className="text-lg font-bold text-gray-900 mb-1">{selectedNote.title}</h2>
-                          {selectedNote.description && <p className="text-gray-600 text-sm mb-3">{selectedNote.description}</p>}
-                          {selectedNote.content && <div className="text-gray-800 whitespace-pre-wrap mb-4 text-sm leading-relaxed">{selectedNote.content}</div>}
-                          {selectedNote.fileUrl && (
+                          <h2 className="text-lg font-bold text-gray-900 mb-1">{selectedNote.title || ''}</h2>
+                          {selectedNote.description ? <p className="text-gray-600 text-sm mb-3">{selectedNote.description}</p> : null}
+                          {selectedNote.content ? <div className="text-gray-800 mb-4 text-sm leading-relaxed" style={{ whiteSpace: 'pre-wrap' }}>{selectedNote.content}</div> : null}
+                          {selectedNote.fileUrl ? (
                             <a href={selectedNote.fileUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 px-3 py-2 bg-blue-50 text-blue-600 rounded-lg hover:bg-blue-100 transition-colors text-sm mb-3">
                               <Download className="w-4 h-4" />
-                              {selectedNote.fileName || '添付ファイル'}
+                              <span>{selectedNote.fileName || '添付ファイル'}</span>
                             </a>
-                          )}
+                          ) : null}
                           <div className="flex items-center gap-3 text-xs text-gray-400 pt-3 border-t">
-                            <span className="flex items-center gap-1"><User className="w-3 h-3" />{selectedNote.created_by_name}</span>
-                            <span className="flex items-center gap-1"><Calendar className="w-3 h-3" />{new Date(selectedNote.created_at).toLocaleString('ja-JP')}</span>
+                            <span className="flex items-center gap-1"><User className="w-3 h-3" /><span>{selectedNote.created_by_name || ''}</span></span>
+                            <span className="flex items-center gap-1"><Calendar className="w-3 h-3" /><span>{selectedNote.created_at ? new Date(selectedNote.created_at).toLocaleString('ja-JP') : ''}</span></span>
                           </div>
                         </div>
                         <div>
                           <h4 className="flex items-center gap-2 text-sm font-bold text-gray-700 mb-3">
-                            <MessageCircle className="w-4 h-4" />コメント
+                            <MessageCircle className="w-4 h-4" /><span>コメント</span>
                           </h4>
                           {loadingComments ? (
                             <div className="flex items-center justify-center py-4">
                               <Loader2 className="w-5 h-5 animate-spin text-blue-600" />
                             </div>
-                          ) : noteComments.length === 0 ? (
+                          ) : !Array.isArray(noteComments) || noteComments.length === 0 ? (
                             <p className="text-gray-400 text-sm text-center py-4">コメントはまだありません</p>
                           ) : (
                             <div className="space-y-3">
-                              {noteComments.map((comment) => (
-                                <div key={comment.id} className="bg-white rounded-lg p-3 border border-gray-200">
+                              {noteComments.map((comment: any) => (
+                                <div key={comment?.id || Math.random()} className="bg-white rounded-lg p-3 border border-gray-200">
                                   <div className="flex items-center justify-between mb-1">
                                     <div className="flex items-center gap-2">
-                                      <span className="text-sm font-medium text-gray-900">{comment.user_name}</span>
-                                      <span className="text-xs text-gray-400">{new Date(comment.created_at).toLocaleString('ja-JP')}</span>
+                                      <span className="text-sm font-medium text-gray-900">{comment?.user_name || ''}</span>
+                                      <span className="text-xs text-gray-400">{comment?.created_at ? new Date(comment.created_at).toLocaleString('ja-JP') : ''}</span>
                                     </div>
-                                    {comment.user_id === currentUserId && (
+                                    {comment?.user_id === currentUserId && (
                                       <button onClick={() => handleDeleteNoteComment(comment.id)} className="p-1 text-gray-400 hover:text-red-500">
                                         <Trash2 className="w-3 h-3" />
                                       </button>
                                     )}
                                   </div>
-                                  <p className="text-gray-700 text-sm whitespace-pre-wrap">{comment.content}</p>
+                                  <p className="text-gray-700 text-sm" style={{ whiteSpace: 'pre-wrap' }}>{comment?.content || ''}</p>
                                 </div>
                               ))}
                             </div>
@@ -2283,7 +2284,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                           <div ref={noteCommentsEndRef} />
                         </div>
                       </div>
-                      <div className="border-t p-3 bg-white flex-shrink-0">
+                      <div className="border-t p-3 bg-white" style={{ flexShrink: 0 }}>
                         <div className="flex items-center gap-2">
                           <input
                             type="text"
@@ -2296,7 +2297,8 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                           <button
                             onClick={handleSendNoteComment}
                             disabled={!newNoteComment.trim() || sendingNoteComment}
-                            className="w-9 h-9 flex items-center justify-center bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50"
+                            className="flex items-center justify-center bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50"
+                            style={{ width: 36, height: 36, flexShrink: 0 }}
                           >
                             {sendingNoteComment ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
                           </button>
