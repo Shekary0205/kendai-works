@@ -2490,9 +2490,9 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                         if (e.key === 'Escape' && showMentionSuggestions) {
                           setShowMentionSuggestions(false);
                         }
-                        // Shift+Enterで改行、Enterのみで送信（モバイルではEnterで改行）
+                        // PC: Shift+Enterで送信、Enterで改行。モバイル: Enterで改行のみ
                         const isMobileDevice = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
-                        if (e.key === 'Enter' && !e.shiftKey && !showMentionSuggestions && !isMobileDevice) {
+                        if (e.key === 'Enter' && e.shiftKey && !showMentionSuggestions && !isMobileDevice) {
                           e.preventDefault();
                           handleSendMessage();
                         }
