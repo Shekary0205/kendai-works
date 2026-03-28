@@ -651,7 +651,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
       );
 
       if (response.ok) {
-        setSurveys(surveys.filter(s => s.id !== surveyId));
+        setSurveys(prev => prev.filter(s => s.id !== surveyId));
         if (selectedSurvey?.id === surveyId) {
           setSelectedSurvey(null);
           setView('list');
