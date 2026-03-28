@@ -14457,8 +14457,8 @@ app.post("/make-server-04680042/chat-notes/:organizationId/comments/:noteId", as
     const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
     if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
 
-    const { noteId } = c.req.param();
-    const { content } = await c.req.json();
+    const { organizationId, noteId } = c.req.param();
+    const { content, chatTargetType, chatTargetId, noteTitle } = await c.req.json();
 
     if (!content?.trim()) return c.json({ error: 'コメント内容は必須です' }, 400);
 
@@ -14473,6 +14473,54 @@ app.post("/make-server-04680042/chat-notes/:organizationId/comments/:noteId", as
 
     const existing = await kv.get(`chat_note_comments:${noteId}`) || [];
     await kv.set(`chat_note_comments:${noteId}`, [...existing, newComment]);
+
+    // コメント通知をチャットに送信
+    if (chatTargetType && chatTargetId) {
+      try {
+        const noteShareContent = JSON.stringify({
+          noteId: noteId,
+          noteTitle: noteTitle || '',
+          commenterName: newComment.user_name,
+          commentContent: content.trim(),
+          actionType: 'comment',
+        });
+
+        if (chatTargetType === 'member') {
+          await supabase.from('chat_messages').insert({
+            organization_id: organizationId,
+            sender_id: user.id,
+            receiver_id: chatTargetId,
+            message_type: 'note_share',
+            content: noteShareContent,
+            is_read: false,
+          });
+        } else if (chatTargetType === 'group') {
+          await supabase.from('chat_group_messages').insert({
+            group_id: chatTargetId,
+            sender_id: user.id,
+            message_type: 'note_share',
+            content: noteShareContent,
+          });
+        } else if (chatTargetType === 'crossOrg') {
+          const chatKey = [user.id, chatTargetId].sort().join(':');
+          const messagesKey = `cross_org_chat:${chatKey}:messages`;
+          const chatMessages = await kv.get(messagesKey) || [];
+          chatMessages.push({
+            id: crypto.randomUUID(),
+            senderId: user.id,
+            senderName: user.user_metadata?.name || user.email,
+            receiverId: chatTargetId,
+            content: noteShareContent,
+            type: 'note_share',
+            timestamp: new Date().toISOString(),
+            isRead: false,
+          });
+          await kv.set(messagesKey, chatMessages);
+        }
+      } catch (notifyError) {
+        console.error('Comment notification error:', notifyError);
+      }
+    }
 
     return c.json({ success: true, comment: newComment });
   } catch (error) {
@@ -14606,6 +14654,52 @@ app.post("/make-server-04680042/chat-notes/:organizationId/:chatTargetType/:chat
     const kvKey = getNoteKvKey(organizationId, chatTargetType, chatTargetId, user.id);
     const existing = await kv.get(kvKey) || [];
     await kv.set(kvKey, [newNote, ...existing]);
+
+    // ノート作成通知をチャットに送信
+    try {
+      const noteShareContent = JSON.stringify({
+        noteId: newNote.id,
+        noteTitle: newNote.title,
+        noteDescription: newNote.description,
+        creatorName: newNote.created_by_name,
+        actionType: 'create',
+      });
+
+      if (chatTargetType === 'member') {
+        await supabase.from('chat_messages').insert({
+          organization_id: organizationId,
+          sender_id: user.id,
+          receiver_id: chatTargetId,
+          message_type: 'note_share',
+          content: noteShareContent,
+          is_read: false,
+        });
+      } else if (chatTargetType === 'group') {
+        await supabase.from('chat_group_messages').insert({
+          group_id: chatTargetId,
+          sender_id: user.id,
+          message_type: 'note_share',
+          content: noteShareContent,
+        });
+      } else if (chatTargetType === 'crossOrg') {
+        const chatKey = [user.id, chatTargetId].sort().join(':');
+        const messagesKey = `cross_org_chat:${chatKey}:messages`;
+        const chatMessages = await kv.get(messagesKey) || [];
+        chatMessages.push({
+          id: crypto.randomUUID(),
+          senderId: user.id,
+          senderName: user.user_metadata?.name || user.email,
+          receiverId: chatTargetId,
+          content: noteShareContent,
+          type: 'note_share',
+          timestamp: new Date().toISOString(),
+          isRead: false,
+        });
+        await kv.set(messagesKey, chatMessages);
+      }
+    } catch (notifyError) {
+      console.error('Note share notification error:', notifyError);
+    }
 
     return c.json({ success: true, note: newNote });
   } catch (error) {

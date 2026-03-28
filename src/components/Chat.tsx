@@ -23,7 +23,7 @@ interface Message {
   senderName: string;
   receiverId?: string;
   content: string;
-  type: 'text' | 'file' | 'image' | 'video' | 'deleted' | 'survey_share';
+  type: 'text' | 'file' | 'image' | 'video' | 'deleted' | 'survey_share' | 'note_share';
   timestamp: string;
   fileUrl?: string;
   fileName?: string;
@@ -694,10 +694,11 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
+      const params = getNoteTargetParams();
       const res = await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/chat-notes/${organizationId}/comments/${selectedNote.id}`, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content: newNoteComment.trim() }),
+        body: JSON.stringify({ content: newNoteComment.trim(), chatTargetType: params?.type, chatTargetId: params?.id, noteTitle: selectedNote.title }),
       });
       const result = await res.json();
       if (res.ok && result.success) {
@@ -1775,6 +1776,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
            member.lastMessageType === 'video' ? '動画' :
            member.lastMessageType === 'file' ? 'ファイル' :
            member.lastMessageType === 'survey_share' ? 'アンケートを共有' :
+           member.lastMessageType === 'note_share' ? 'ノートを共有' :
            member.lastMessage || 'メッセージなし'}
         </p>
         {member.lastMessageTime && (
@@ -2512,6 +2514,69 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                               )}
                               <div className="flex items-center gap-1 mt-3 text-xs text-blue-500">
                                 <span>タップして回答する</span>
+                                <ChevronRight className="w-3 h-3" />
+                              </div>
+                            </button>
+                          );
+                        })()}
+
+                        {message.type === 'note_share' && (() => {
+                          let noteData: { noteId: string; noteTitle: string; noteDescription?: string; creatorName?: string; commenterName?: string; commentContent?: string; actionType?: string } | null = null;
+                          try { noteData = JSON.parse(message.content); } catch {}
+                          if (!noteData) return null;
+                          const isComment = noteData.actionType === 'comment';
+                          return (
+                            <button
+                              onClick={async () => {
+                                if (!noteData) return;
+                                setShowNotesView(true);
+                                setNotesViewMode('detail');
+                                // ノート一覧からノートを探す。なければfetchしてから探す
+                                let targetNote = chatNotes.find(n => n.id === noteData!.noteId);
+                                if (!targetNote) {
+                                  await fetchChatNotes();
+                                  // stateが更新されないので直接APIから取得
+                                  const params = getNoteTargetParams();
+                                  if (params) {
+                                    try {
+                                      const { data: { session } } = await supabase.auth.getSession();
+                                      if (session) {
+                                        const res = await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/chat-notes/${organizationId}/${params.type}/${params.id}`, { headers: { 'Authorization': `Bearer ${session.access_token}` } });
+                                        const result = await res.json();
+                                        if (res.ok && result.success) {
+                                          const notes = Array.isArray(result.notes) ? result.notes : [];
+                                          setChatNotes(notes);
+                                          targetNote = notes.find((n: any) => n.id === noteData!.noteId);
+                                        }
+                                      }
+                                    } catch {}
+                                  }
+                                }
+                                if (targetNote) {
+                                  setSelectedNote(targetNote);
+                                  fetchNoteComments(targetNote.id);
+                                } else {
+                                  // ノートが見つからない場合はリストを表示
+                                  setNotesViewMode('list');
+                                }
+                              }}
+                              className="bg-white rounded-2xl p-4 shadow-md hover:shadow-lg transition-shadow text-left w-full max-w-xs"
+                            >
+                              <div className="flex items-center gap-2 mb-2">
+                                <div className="w-8 h-8 bg-gradient-to-r from-amber-500 to-orange-600 rounded-lg flex items-center justify-center">
+                                  <StickyNote className="w-4 h-4 text-white" />
+                                </div>
+                                <span className="text-xs text-amber-600 font-medium">{isComment ? 'ノートにコメント' : 'ノート'}</span>
+                              </div>
+                              <p className="text-gray-900 font-medium text-sm truncate">{noteData.noteTitle}</p>
+                              {isComment && noteData.commentContent && (
+                                <p className="text-gray-500 text-xs mt-1 line-clamp-2">{noteData.commenterName}: {noteData.commentContent}</p>
+                              )}
+                              {!isComment && noteData.noteDescription && (
+                                <p className="text-gray-500 text-xs mt-1 line-clamp-2">{noteData.noteDescription}</p>
+                              )}
+                              <div className="flex items-center gap-1 mt-3 text-xs text-amber-500">
+                                <span>タップしてノートを見る</span>
                                 <ChevronRight className="w-3 h-3" />
                               </div>
                             </button>
