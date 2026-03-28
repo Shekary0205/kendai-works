@@ -1402,7 +1402,7 @@ function ProjectModal({ mode, project, organizationMembers, crossOrgMemberGroups
             {crossOrgMemberGroups.length > 0 && (
               <div className="flex gap-2 mb-2">
                 <button type="button" onClick={() => setShowCrossOrg(false)} className={`px-3 py-1 text-xs rounded-full transition-colors ${!showCrossOrg ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}>自団体</button>
-                <button type="button" onClick={() => setShowCrossOrg(true)} className={`px-3 py-1 text-xs rounded-full transition-colors flex items-center gap-1 ${showCrossOrg ? 'bg-purple-600 text-white' : 'bg-gray-100 text-gray-600'}`}>
+                <button type="button" onClick={() => setShowCrossOrg(true)} className={`px-3 py-1 text-xs rounded-full transition-colors flex items-center gap-1 ${showCrossOrg ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}>
                   <Building2 className="w-3 h-3" />他団体
                 </button>
               </div>
@@ -1596,7 +1596,7 @@ function TaskModal({ mode, task, organizationMembers, crossOrgMemberGroups = [],
             {crossOrgMemberGroups.length > 0 && (
               <div className="flex gap-2 mb-2">
                 <button type="button" onClick={() => setShowCrossOrg(false)} className={`px-3 py-1 text-xs rounded-full transition-colors ${!showCrossOrg ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}>自団体</button>
-                <button type="button" onClick={() => setShowCrossOrg(true)} className={`px-3 py-1 text-xs rounded-full transition-colors flex items-center gap-1 ${showCrossOrg ? 'bg-purple-600 text-white' : 'bg-gray-100 text-gray-600'}`}>
+                <button type="button" onClick={() => setShowCrossOrg(true)} className={`px-3 py-1 text-xs rounded-full transition-colors flex items-center gap-1 ${showCrossOrg ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}>
                   <Building2 className="w-3 h-3" />他団体
                 </button>
               </div>
@@ -2298,7 +2298,7 @@ function TaskDetailView({
                   {crossOrgMemberGroups.length > 0 && (
                     <div className="flex gap-2 mb-2">
                       <button type="button" onClick={() => setShowCrossOrgEdit(false)} className={`px-3 py-1 text-xs rounded-full transition-colors ${!showCrossOrgEdit ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}>自団体</button>
-                      <button type="button" onClick={() => setShowCrossOrgEdit(true)} className={`px-3 py-1 text-xs rounded-full transition-colors flex items-center gap-1 ${showCrossOrgEdit ? 'bg-purple-600 text-white' : 'bg-gray-100 text-gray-600'}`}>
+                      <button type="button" onClick={() => setShowCrossOrgEdit(true)} className={`px-3 py-1 text-xs rounded-full transition-colors flex items-center gap-1 ${showCrossOrgEdit ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}>
                         <Building2 className="w-3 h-3" />他団体
                       </button>
                     </div>
