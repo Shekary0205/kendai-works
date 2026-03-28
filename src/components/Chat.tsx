@@ -205,6 +205,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   const [sendingNoteComment, setSendingNoteComment] = useState(false);
   const [deletingNote, setDeletingNote] = useState(false);
   const noteCommentsEndRef = useRef<HTMLDivElement>(null);
+  const pendingNoteIdRef = useRef<string | null>(null);
   // 団体間接続機能
   const [showConnectionModal, setShowConnectionModal] = useState(false);
   const [connectedOrganizations, setConnectedOrganizations] = useState<ConnectedOrganization[]>([]);
@@ -944,36 +945,14 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
             }
           }
         }
-        // ノートIDが指定されている場合、ノート詳細画面を開く
+        // ノートIDが指定されている場合、refに保存してノートビューを開く
+        // ノート取得は selectedTarget 確定後の専用useEffectで行う
         if (found && pendingNoteId) {
+          pendingNoteIdRef.current = pendingNoteId;
           saveScrollPosition();
           setShowNotesView(true);
-          setNotesViewMode('detail');
-          // ノート一覧を取得してからノートを選択
-          const targetType = type === 'member' ? (crossOrgConversations.find(m => m.id === id) ? 'crossOrg' : 'member') : type;
-          (async () => {
-            try {
-              const { data: { session } } = await supabase.auth.getSession();
-              if (session) {
-                const res = await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/chat-notes/${organizationId}/${targetType}/${id}`, { headers: { 'Authorization': `Bearer ${session.access_token}` } });
-                const result = await res.json();
-                if (res.ok && result.success) {
-                  const notes = Array.isArray(result.notes) ? result.notes : [];
-                  setChatNotes(notes);
-                  const targetNote = notes.find((n: any) => n.id === pendingNoteId);
-                  if (targetNote) {
-                    setSelectedNote(targetNote);
-                    fetchNoteComments(targetNote.id);
-                  } else {
-                    setNotesViewMode('list');
-                  }
-                }
-              }
-            } catch (e) {
-              console.error('Note navigation error:', e);
-              setNotesViewMode('list');
-            }
-          })();
+          setNotesViewMode('list');
+          setLoadingNotes(true);
         }
         onClearInitialTarget?.();
       } else {
@@ -982,6 +961,38 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
       setInitialRestoreDone(true);
     }
   }, [loading, members, groups, crossOrgConversations, initialRestoreDone, restoreChatTargetFromUrl, initialChatTargetId, onClearInitialTarget]);
+
+  // アプリ起動済みの場合: initialChatTargetIdの変更を監視してノート遷移を処理
+  useEffect(() => {
+    if (!initialRestoreDone || !initialChatTargetId) return;
+    const parts = initialChatTargetId.split(':');
+    const [type, id] = parts;
+    const noteIndex = parts.indexOf('note');
+    const pendingNoteId = noteIndex !== -1 && parts[noteIndex + 1] ? parts[noteIndex + 1] : null;
+
+    // ターゲットを選択
+    let found = false;
+    if (type === 'group') {
+      const group = groups.find(g => g.id === id);
+      if (group) { setSelectedTarget({ type: 'group', data: group }); setShowMemberList(false); found = true; }
+    } else if (type === 'member') {
+      const member = members.find(m => m.id === id);
+      if (member) { setSelectedTarget({ type: 'member', data: member }); setShowMemberList(false); found = true; }
+      if (!found) {
+        const crossOrgMember = crossOrgConversations.find(m => m.id === id);
+        if (crossOrgMember) { setSelectedTarget({ type: 'crossOrgMember', data: crossOrgMember }); setShowMemberList(false); found = true; }
+      }
+    }
+
+    if (found && pendingNoteId) {
+      pendingNoteIdRef.current = pendingNoteId;
+      saveScrollPosition();
+      setShowNotesView(true);
+      setNotesViewMode('list');
+      setLoadingNotes(true);
+    }
+    onClearInitialTarget?.();
+  }, [initialChatTargetId, initialRestoreDone, members, groups, crossOrgConversations]);
 
   // 会話一覧を定期的に更新（新着メッセージをメンバーリストに反映）
   useEffect(() => {
@@ -1101,6 +1112,39 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
       return () => clearTimeout(timeoutId);
     }
   }, [showPreviewModal]);
+
+  // プッシュ通知からのノート遷移: selectedTarget確定後にノートを取得して自動遷移
+  useEffect(() => {
+    if (!pendingNoteIdRef.current || !selectedTarget || !showNotesView) return;
+    const noteId = pendingNoteIdRef.current;
+
+    (async () => {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session) { setLoadingNotes(false); return; }
+        const params = getNoteTargetParams();
+        if (!params) { setLoadingNotes(false); return; }
+        const res = await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/chat-notes/${organizationId}/${params.type}/${params.id}`, { headers: { 'Authorization': `Bearer ${session.access_token}` } });
+        const result = await res.json();
+        if (res.ok && result.success) {
+          const notes = Array.isArray(result.notes) ? result.notes : [];
+          setChatNotes(notes);
+          const targetNote = notes.find((n: any) => n.id === noteId);
+          if (targetNote) {
+            setSelectedNote(targetNote);
+            setNotesViewMode('detail');
+            fetchNoteComments(targetNote.id);
+          }
+          // ノートが見つからなければlistモードのまま（ノート一覧は表示される）
+        }
+      } catch (e) {
+        console.error('Note navigation error:', e);
+      } finally {
+        setLoadingNotes(false);
+        pendingNoteIdRef.current = null;
+      }
+    })();
+  }, [selectedTarget, showNotesView, getNoteTargetParams, organizationId, fetchNoteComments]);
 
   const getBusynessLabel = (level: number) => {
     const labels = ['とても余裕', '余裕', '普通', '忙しい', 'とても忙しい'];
