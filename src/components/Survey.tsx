@@ -1535,12 +1535,12 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                 /* 日程調整セクションの回答 */
                 <div>
                   <p className="text-sm text-gray-500 mb-3">各候補日時について参加可否を選択してください</p>
-                  <div className="flex items-center gap-4 mb-4 text-xs text-gray-500">
-                    <span className="flex items-center gap-1"><span className="w-5 h-5 bg-green-500 rounded-full flex items-center justify-center text-white text-xs font-bold">○</span>参加可能</span>
-                    <span className="flex items-center gap-1"><span className="w-5 h-5 bg-yellow-400 rounded-full flex items-center justify-center text-white text-xs font-bold">△</span>未定</span>
-                    <span className="flex items-center gap-1"><span className="w-5 h-5 bg-gray-300 rounded-full flex items-center justify-center text-white text-xs font-bold">×</span>参加不可</span>
+                  <div className="flex items-center gap-4 mb-4 text-sm text-gray-600">
+                    <span className="flex items-center gap-1.5"><span className="w-6 h-6 bg-green-500 rounded-full flex items-center justify-center text-white text-sm font-bold">○</span>参加可能</span>
+                    <span className="flex items-center gap-1.5"><span className="w-6 h-6 bg-yellow-400 rounded-full flex items-center justify-center text-sm font-bold" style={{ color: '#333' }}>△</span>未定</span>
+                    <span className="flex items-center gap-1.5"><span className="w-6 h-6 bg-gray-300 rounded-full flex items-center justify-center text-sm font-bold" style={{ color: '#333' }}>×</span>参加不可</span>
                   </div>
-                  <div className="space-y-2">
+                  <div className="space-y-4">
                     {(() => {
                       const question = section.questions[0];
                       if (!question?.options) return null;
@@ -1551,37 +1551,60 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                           return {};
                         } catch { return {}; }
                       })();
-                      return question.options.map((option, idx) => {
-                        const val = scheduleAnswers[option] || '';
-                        return (
-                          <div key={idx} className="flex items-center justify-between p-3 border border-gray-200 rounded-lg">
-                            <div className="flex items-center gap-2 flex-1 min-w-0">
-                              <Calendar className="w-4 h-4 text-green-500 flex-shrink-0" />
-                              <span className="text-sm text-gray-800 truncate">{option}</span>
-                            </div>
-                            <div className="flex items-center gap-1.5 flex-shrink-0">
-                              {['○', '△', '×'].map(mark => (
-                                <button
-                                  key={mark}
-                                  onClick={() => {
-                                    const newAns = { ...scheduleAnswers, [option]: mark };
-                                    setAnswers({ ...answers, [question.id]: JSON.stringify(newAns) });
-                                  }}
-                                  className={`w-9 h-9 rounded-full flex items-center justify-center text-sm font-bold transition-all ${
-                                    val === mark
-                                      ? mark === '○' ? 'bg-green-500 text-white ring-2 ring-green-300'
-                                        : mark === '△' ? 'bg-yellow-400 text-white ring-2 ring-yellow-300'
-                                        : 'bg-gray-400 text-white ring-2 ring-gray-300'
-                                      : mark === '○' ? 'bg-gray-100 text-gray-400 hover:bg-green-100'
-                                        : mark === '△' ? 'bg-gray-100 text-gray-400 hover:bg-yellow-100'
-                                        : 'bg-gray-100 text-gray-400 hover:bg-gray-200'
-                                  }`}
-                                >{mark}</button>
-                              ))}
-                            </div>
+                      // 日付ごとにグループ化
+                      const dateGroups: { date: string; slots: { option: string; timeLabel: string }[] }[] = [];
+                      for (const option of question.options) {
+                        // option format: "2026/3/29(日) 14:00〜16:00" or "2026/3/29(日) 終日"
+                        const spaceIdx = option.indexOf(') ');
+                        const datePart = spaceIdx >= 0 ? option.substring(0, spaceIdx + 1) : option;
+                        const timePart = spaceIdx >= 0 ? option.substring(spaceIdx + 2) : '終日';
+                        let group = dateGroups.find(g => g.date === datePart);
+                        if (!group) {
+                          group = { date: datePart, slots: [] };
+                          dateGroups.push(group);
+                        }
+                        group.slots.push({ option, timeLabel: timePart });
+                      }
+                      return dateGroups.map((group) => (
+                        <div key={group.date}>
+                          <div className="flex items-center gap-2 mb-2 px-1">
+                            <Calendar className="w-4 h-4 text-green-600 flex-shrink-0" />
+                            <span className="text-sm font-semibold text-gray-900">{group.date}</span>
                           </div>
-                        );
-                      });
+                          <div className="space-y-2 ml-1">
+                            {group.slots.map((slot) => {
+                              const val = scheduleAnswers[slot.option] || '';
+                              return (
+                                <div key={slot.option} className="flex items-center justify-between p-3 sm:p-4 border border-gray-200 rounded-xl bg-gray-50">
+                                  <div className="flex items-center gap-2 flex-1 min-w-0">
+                                    <Clock className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                                    <span className="text-sm font-medium text-gray-800">{slot.timeLabel}</span>
+                                  </div>
+                                  <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
+                                    {['○', '△', '×'].map(mark => (
+                                      <button
+                                        key={mark}
+                                        onClick={() => {
+                                          const newAns = { ...scheduleAnswers, [slot.option]: mark };
+                                          setAnswers({ ...answers, [question.id]: JSON.stringify(newAns) });
+                                        }}
+                                        className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full flex items-center justify-center text-base font-bold transition-all ${
+                                          val === mark
+                                            ? mark === '○' ? 'bg-green-500 text-white ring-2 ring-green-300 shadow-md'
+                                              : mark === '△' ? 'bg-yellow-400 ring-2 ring-yellow-300 shadow-md'
+                                              : 'bg-gray-400 ring-2 ring-gray-300 shadow-md'
+                                            : 'bg-white border-2 border-gray-200 text-gray-400 hover:border-gray-300 hover:bg-gray-50'
+                                        }`}
+                                        style={val === mark && mark !== '○' ? { color: '#333' } : undefined}
+                                      >{mark}</button>
+                                    ))}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ));
                     })()}
                   </div>
                 </div>
