@@ -11734,7 +11734,7 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
             user.id,
             user.user_metadata?.name || user.email,
             newSurvey.id,
-            'survey'
+            `survey:${newSurvey.id}`
           );
         }
       }
@@ -11758,7 +11758,7 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
               user.id,
               user.user_metadata?.name || user.email,
               newSurvey.id,
-              'survey'
+              `survey:${newSurvey.id}`
             );
           }
         }
@@ -11828,7 +11828,7 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
               user.id,
               user.user_metadata?.name || user.email,
               newSurvey.id,
-              'survey'
+              `survey:${newSurvey.id}`
             );
           }
         }
