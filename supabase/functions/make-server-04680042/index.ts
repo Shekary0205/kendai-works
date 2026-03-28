@@ -14717,15 +14717,7 @@ app.post("/make-server-04680042/chat-notes/:organizationId/:chatTargetType/:chat
           is_read: false,
         });
         if (msgError) console.error('Note share chat_messages insert error:', msgError);
-      } else if (chatTargetType === 'group') {
-        const { error: msgError } = await supabase.from('chat_group_messages').insert({
-          group_id: chatTargetId,
-          sender_id: user.id,
-          message_type: 'note_share',
-          content: noteShareContent,
-        });
-        if (msgError) console.error('Note share chat_group_messages insert error:', msgError);
-        // プッシュ通知: メンバーへ
+        // プッシュ通知: 相手メンバーへ
         await createNotification(
           supabase,
           chatTargetId,
@@ -14746,11 +14738,7 @@ app.post("/make-server-04680042/chat-notes/:organizationId/:chatTargetType/:chat
           content: noteShareContent,
         });
         if (msgError) console.error('Note share chat_group_messages insert error:', msgError);
-        // プッシュ通知: グループメンバーへ
-        const { data: groupMembers } = await supabase
-          .from('organization_members')
-          .select('user_id')
-          .eq('organization_id', organizationId);
+        // プッシュ通知: グループメンバー全員へ（自分以外）
         const { data: groupData } = await supabase
           .from('chat_groups')
           .select('member_ids')
