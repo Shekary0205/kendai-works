@@ -14414,4 +14414,231 @@ app.patch('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/
   }
 });
 
+// ==============================
+// チャットノート機能
+// ==============================
+
+// ノート一覧取得
+app.get("/make-server-04680042/chat-notes/:organizationId/:chatTargetType/:chatTargetId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { organizationId, chatTargetType, chatTargetId } = c.req.param();
+    const kvKey = `chat_notes:${organizationId}:${chatTargetType}:${chatTargetId}`;
+    const notes = await kv.get(kvKey) || [];
+
+    // 署名付きURLを再生成（期限切れ対策）
+    for (const note of notes) {
+      if (note.filePath) {
+        const { data: signedUrl } = await supabase.storage.from('chat-files').createSignedUrl(note.filePath, 60 * 60 * 24 * 7);
+        if (signedUrl) note.fileUrl = signedUrl.signedUrl;
+      }
+    }
+
+    return c.json({ success: true, notes });
+  } catch (error) {
+    console.error('Get chat notes error:', error);
+    return c.json({ error: 'ノート取得に失敗しました' }, 500);
+  }
+});
+
+// ノート作成
+app.post("/make-server-04680042/chat-notes/:organizationId/:chatTargetType/:chatTargetId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { organizationId, chatTargetType, chatTargetId } = c.req.param();
+    const contentType = c.req.header('Content-Type') || '';
+
+    let title = '', description = '', content = '';
+    let filePath = '', fileName = '', fileUrl = '', fileSize = 0;
+
+    if (contentType.includes('multipart/form-data')) {
+      const formData = await c.req.formData();
+      title = (formData.get('title') as string) || '';
+      description = (formData.get('description') as string) || '';
+      content = (formData.get('content') as string) || '';
+      const file = formData.get('file') as File | null;
+
+      if (file) {
+        const fileExt = file.name.split('.').pop();
+        const timestamp = Date.now();
+        const path = `${organizationId}/notes/${user.id}/${timestamp}.${fileExt}`;
+        const arrayBuffer = await file.arrayBuffer();
+        const { error: uploadError } = await supabase.storage.from('chat-files').upload(path, arrayBuffer, { contentType: file.type });
+        if (uploadError) {
+          console.error('Note file upload error:', uploadError);
+          return c.json({ error: 'ファイルのアップロードに失敗しました' }, 500);
+        }
+        const { data: signedUrl } = await supabase.storage.from('chat-files').createSignedUrl(path, 60 * 60 * 24 * 7);
+        filePath = path;
+        fileName = file.name;
+        fileUrl = signedUrl?.signedUrl || '';
+        fileSize = file.size;
+      }
+    } else {
+      const body = await c.req.json();
+      title = body.title || '';
+      description = body.description || '';
+      content = body.content || '';
+    }
+
+    if (!title.trim()) return c.json({ error: 'タイトルは必須です' }, 400);
+
+    const newNote: any = {
+      id: crypto.randomUUID(),
+      title: title.trim(),
+      description: description.trim(),
+      content: content.trim(),
+      created_by: user.id,
+      created_by_name: user.user_metadata?.name || user.email,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+
+    if (filePath) {
+      newNote.filePath = filePath;
+      newNote.fileName = fileName;
+      newNote.fileUrl = fileUrl;
+      newNote.fileSize = fileSize;
+    }
+
+    const kvKey = `chat_notes:${organizationId}:${chatTargetType}:${chatTargetId}`;
+    const existing = await kv.get(kvKey) || [];
+    await kv.set(kvKey, [newNote, ...existing]);
+
+    return c.json({ success: true, note: newNote });
+  } catch (error) {
+    console.error('Create chat note error:', error);
+    return c.json({ error: 'ノート作成に失敗しました' }, 500);
+  }
+});
+
+// ノート削除
+app.delete("/make-server-04680042/chat-notes/:organizationId/:noteId/:chatTargetType/:chatTargetId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { organizationId, noteId, chatTargetType, chatTargetId } = c.req.param();
+    const kvKey = `chat_notes:${organizationId}:${chatTargetType}:${chatTargetId}`;
+    const notes = await kv.get(kvKey) || [];
+    const note = notes.find((n: any) => n.id === noteId);
+
+    if (!note) return c.json({ error: 'ノートが見つかりません' }, 404);
+    if (note.created_by !== user.id) return c.json({ error: '削除権限がありません' }, 403);
+
+    // ファイルがあれば削除
+    if (note.filePath) {
+      await supabase.storage.from('chat-files').remove([note.filePath]);
+    }
+
+    const updated = notes.filter((n: any) => n.id !== noteId);
+    await kv.set(kvKey, updated);
+
+    // コメントも削除
+    await kv.del(`chat_note_comments:${noteId}`);
+
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('Delete chat note error:', error);
+    return c.json({ error: 'ノート削除に失敗しました' }, 500);
+  }
+});
+
+// コメント一覧取得
+app.get("/make-server-04680042/chat-notes/:organizationId/comments/:noteId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { noteId } = c.req.param();
+    const comments = await kv.get(`chat_note_comments:${noteId}`) || [];
+
+    return c.json({ success: true, comments });
+  } catch (error) {
+    console.error('Get note comments error:', error);
+    return c.json({ error: 'コメント取得に失敗しました' }, 500);
+  }
+});
+
+// コメント追加
+app.post("/make-server-04680042/chat-notes/:organizationId/comments/:noteId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { noteId } = c.req.param();
+    const { content } = await c.req.json();
+
+    if (!content?.trim()) return c.json({ error: 'コメント内容は必須です' }, 400);
+
+    const newComment = {
+      id: crypto.randomUUID(),
+      note_id: noteId,
+      user_id: user.id,
+      user_name: user.user_metadata?.name || user.email,
+      content: content.trim(),
+      created_at: new Date().toISOString(),
+    };
+
+    const existing = await kv.get(`chat_note_comments:${noteId}`) || [];
+    await kv.set(`chat_note_comments:${noteId}`, [...existing, newComment]);
+
+    return c.json({ success: true, comment: newComment });
+  } catch (error) {
+    console.error('Create note comment error:', error);
+    return c.json({ error: 'コメント追加に失敗しました' }, 500);
+  }
+});
+
+// コメント削除
+app.delete("/make-server-04680042/chat-notes/:organizationId/comments/:noteId/:commentId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { noteId, commentId } = c.req.param();
+    const comments = await kv.get(`chat_note_comments:${noteId}`) || [];
+    const comment = comments.find((c: any) => c.id === commentId);
+
+    if (!comment) return c.json({ error: 'コメントが見つかりません' }, 404);
+    if (comment.user_id !== user.id) return c.json({ error: '削除権限がありません' }, 403);
+
+    const updated = comments.filter((c: any) => c.id !== commentId);
+    await kv.set(`chat_note_comments:${noteId}`, updated);
+
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('Delete note comment error:', error);
+    return c.json({ error: 'コメント削除に失敗しました' }, 500);
+  }
+});
+
 Deno.serve(app.fetch);

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { ArrowLeft, Send, Plus, Users, Activity, X, File, Image as ImageIcon, Video, Download, Search, Loader2, UsersRound, Camera, User, Trash2, Check, Link2, Building2, Copy, CheckCircle2, Lock, UserPlus, UserMinus, Crown, Smile, Reply, CornerUpLeft, ClipboardList, ChevronRight } from 'lucide-react';
+import { ArrowLeft, Send, Plus, Users, Activity, X, File, Image as ImageIcon, Video, Download, Search, Loader2, UsersRound, Camera, User, Trash2, Check, Link2, Building2, Copy, CheckCircle2, Lock, UserPlus, UserMinus, Crown, Smile, Reply, CornerUpLeft, ClipboardList, ChevronRight, StickyNote, Paperclip, MessageCircle, Calendar } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { useIOSPWA } from '../hooks/useIOSPWA';
@@ -188,6 +188,23 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   const messageRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const [showUserProfile, setShowUserProfile] = useState(false);
   const [selectedUserForProfile, setSelectedUserForProfile] = useState<{ id: string; name: string } | null>(null);
+  // ノート機能
+  const [showNotesView, setShowNotesView] = useState(false);
+  const [notesViewMode, setNotesViewMode] = useState<'list' | 'detail' | 'create'>('list');
+  const [chatNotes, setChatNotes] = useState<any[]>([]);
+  const [selectedNote, setSelectedNote] = useState<any | null>(null);
+  const [noteComments, setNoteComments] = useState<any[]>([]);
+  const [loadingNotes, setLoadingNotes] = useState(false);
+  const [loadingComments, setLoadingComments] = useState(false);
+  const [noteTitle, setNoteTitle] = useState('');
+  const [noteDescription, setNoteDescription] = useState('');
+  const [noteContent, setNoteContent] = useState('');
+  const [noteFile, setNoteFile] = useState<File | null>(null);
+  const [creatingNote, setCreatingNote] = useState(false);
+  const [newNoteComment, setNewNoteComment] = useState('');
+  const [sendingNoteComment, setSendingNoteComment] = useState(false);
+  const [deletingNote, setDeletingNote] = useState(false);
+  const noteCommentsEndRef = useRef<HTMLDivElement>(null);
   // 団体間接続機能
   const [showConnectionModal, setShowConnectionModal] = useState(false);
   const [connectedOrganizations, setConnectedOrganizations] = useState<ConnectedOrganization[]>([]);
@@ -586,6 +603,122 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
       setMessagesLoading(false);
     }
   }, [organizationId]);
+
+  // ノート関連関数
+  const getNoteTargetParams = useCallback(() => {
+    if (!selectedTarget) return null;
+    const t = selectedTarget.type === 'crossOrgMember' ? 'crossOrg' : selectedTarget.type;
+    return { type: t, id: selectedTarget.data.id };
+  }, [selectedTarget]);
+
+  const fetchChatNotes = useCallback(async () => {
+    const params = getNoteTargetParams();
+    if (!params) return;
+    setLoadingNotes(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const res = await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/chat-notes/${organizationId}/${params.type}/${params.id}`, { headers: { 'Authorization': `Bearer ${session.access_token}` } });
+      const result = await res.json();
+      if (res.ok && result.success) setChatNotes(result.notes);
+    } catch (e) { console.error('Fetch notes error:', e); }
+    finally { setLoadingNotes(false); }
+  }, [organizationId, getNoteTargetParams]);
+
+  const handleCreateNote = async () => {
+    const params = getNoteTargetParams();
+    if (!params || !noteTitle.trim()) return;
+    setCreatingNote(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const headers: any = { 'Authorization': `Bearer ${session.access_token}` };
+      let body: any;
+      if (noteFile) {
+        const formData = new FormData();
+        formData.append('title', noteTitle.trim());
+        formData.append('description', noteDescription.trim());
+        formData.append('content', noteContent.trim());
+        formData.append('file', noteFile);
+        body = formData;
+      } else {
+        headers['Content-Type'] = 'application/json';
+        body = JSON.stringify({ title: noteTitle.trim(), description: noteDescription.trim(), content: noteContent.trim() });
+      }
+      const res = await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/chat-notes/${organizationId}/${params.type}/${params.id}`, { method: 'POST', headers, body });
+      const result = await res.json();
+      if (res.ok && result.success) {
+        setNoteTitle(''); setNoteDescription(''); setNoteContent(''); setNoteFile(null);
+        setNotesViewMode('list');
+        fetchChatNotes();
+      } else { alert(result.error || 'ノート作成に失敗しました'); }
+    } catch (e) { console.error('Create note error:', e); alert('ノート作成に失敗しました'); }
+    finally { setCreatingNote(false); }
+  };
+
+  const handleDeleteNote = async (noteId: string) => {
+    const params = getNoteTargetParams();
+    if (!params) return;
+    if (!confirm('このノートを削除しますか？')) return;
+    setDeletingNote(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const res = await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/chat-notes/${organizationId}/${noteId}/${params.type}/${params.id}`, { method: 'DELETE', headers: { 'Authorization': `Bearer ${session.access_token}` } });
+      if (res.ok) {
+        setNotesViewMode('list');
+        setSelectedNote(null);
+        fetchChatNotes();
+      }
+    } catch (e) { console.error('Delete note error:', e); }
+    finally { setDeletingNote(false); }
+  };
+
+  const fetchNoteComments = useCallback(async (noteId: string) => {
+    setLoadingComments(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const res = await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/chat-notes/${organizationId}/comments/${noteId}`, { headers: { 'Authorization': `Bearer ${session.access_token}` } });
+      const result = await res.json();
+      if (res.ok && result.success) setNoteComments(result.comments);
+    } catch (e) { console.error('Fetch comments error:', e); }
+    finally { setLoadingComments(false); }
+  }, [organizationId]);
+
+  const handleSendNoteComment = async () => {
+    if (!selectedNote || !newNoteComment.trim() || sendingNoteComment) return;
+    setSendingNoteComment(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const res = await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/chat-notes/${organizationId}/comments/${selectedNote.id}`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: newNoteComment.trim() }),
+      });
+      const result = await res.json();
+      if (res.ok && result.success) {
+        setNoteComments(prev => [...prev, result.comment]);
+        setNewNoteComment('');
+        setTimeout(() => noteCommentsEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 100);
+      }
+    } catch (e) { console.error('Send comment error:', e); }
+    finally { setSendingNoteComment(false); }
+  };
+
+  const handleDeleteNoteComment = async (commentId: string) => {
+    if (!selectedNote) return;
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/chat-notes/${organizationId}/comments/${selectedNote.id}/${commentId}`, {
+        method: 'DELETE',
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+      setNoteComments(prev => prev.filter(c => c.id !== commentId));
+    } catch (e) { console.error('Delete comment error:', e); }
+  };
 
   // 共有ファイルを取得
   const fetchSharedFiles = useCallback(async (targetId: string, isGroup: boolean) => {
@@ -1938,6 +2071,17 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                 <div className="flex items-center gap-2">
                   <button
                     onClick={() => {
+                      setShowNotesView(true);
+                      setNotesViewMode('list');
+                      fetchChatNotes();
+                    }}
+                    className="px-2 sm:px-3 py-1.5 sm:py-2 border-2 border-blue-500 text-blue-500 rounded-lg hover:bg-blue-50 transition-colors text-xs sm:text-sm flex items-center gap-1 sm:gap-2 flex-shrink-0"
+                  >
+                    <StickyNote className="w-3 h-3 sm:w-4 sm:h-4" />
+                    <span className="hidden sm:inline">ノート</span>
+                  </button>
+                  <button
+                    onClick={() => {
                       setShowFilesModal(true);
                       fetchSharedFiles(selectedTarget.data.id, selectedTarget.type === 'group');
                     }}
@@ -1960,6 +2104,209 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                 </div>
               </div>
 
+              {showNotesView ? (
+                <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+                  {/* ノート一覧 */}
+                  {notesViewMode === 'list' && (
+                    <div className="flex-1 flex flex-col min-h-0">
+                      <div className="flex items-center justify-between px-4 py-3 border-b bg-white flex-shrink-0">
+                        <button onClick={() => setShowNotesView(false)} className="flex items-center gap-1 text-gray-600 hover:text-gray-900">
+                          <ArrowLeft className="w-5 h-5" />
+                          <span className="text-sm">戻る</span>
+                        </button>
+                        <h3 className="font-bold text-gray-900">ノート</h3>
+                        <button onClick={() => setNotesViewMode('create')} className="flex items-center gap-1 text-blue-600 hover:text-blue-700">
+                          <Plus className="w-5 h-5" />
+                          <span className="text-sm">新規</span>
+                        </button>
+                      </div>
+                      <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-gray-50">
+                        {loadingNotes ? (
+                          <div className="flex items-center justify-center h-32">
+                            <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
+                          </div>
+                        ) : chatNotes.length === 0 ? (
+                          <div className="flex flex-col items-center justify-center h-32 text-gray-500">
+                            <StickyNote className="w-10 h-10 text-gray-300 mb-2" />
+                            <p className="text-sm">ノートはまだありません</p>
+                          </div>
+                        ) : (
+                          chatNotes.map((note) => (
+                            <div
+                              key={note.id}
+                              onClick={() => { setSelectedNote(note); setNotesViewMode('detail'); fetchNoteComments(note.id); }}
+                              className="bg-white rounded-lg p-4 border border-gray-200 hover:border-blue-300 hover:shadow-sm transition-all cursor-pointer"
+                            >
+                              <h4 className="font-bold text-gray-900 mb-1">{note.title}</h4>
+                              {note.description && <p className="text-gray-600 text-sm line-clamp-1 mb-2">{note.description}</p>}
+                              <div className="flex items-center gap-3 text-xs text-gray-400">
+                                <span className="flex items-center gap-1"><User className="w-3 h-3" />{note.created_by_name}</span>
+                                <span className="flex items-center gap-1"><Calendar className="w-3 h-3" />{new Date(note.created_at).toLocaleDateString('ja-JP')}</span>
+                                {note.fileName && <span className="flex items-center gap-1"><Paperclip className="w-3 h-3" />添付あり</span>}
+                              </div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* ノート作成 */}
+                  {notesViewMode === 'create' && (
+                    <div className="flex-1 flex flex-col min-h-0">
+                      <div className="flex items-center justify-between px-4 py-3 border-b bg-white flex-shrink-0">
+                        <button onClick={() => setNotesViewMode('list')} className="flex items-center gap-1 text-gray-600 hover:text-gray-900">
+                          <ArrowLeft className="w-5 h-5" />
+                          <span className="text-sm">戻る</span>
+                        </button>
+                        <h3 className="font-bold text-gray-900">ノートを作成</h3>
+                        <div className="w-16" />
+                      </div>
+                      <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-gray-50">
+                        <div>
+                          <label className="block text-sm font-medium text-gray-700 mb-1">タイトル <span className="text-red-500">*</span></label>
+                          <input
+                            type="text"
+                            value={noteTitle}
+                            onChange={(e) => setNoteTitle(e.target.value)}
+                            placeholder="タイトルを入力"
+                            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-sm font-medium text-gray-700 mb-1">説明</label>
+                          <input
+                            type="text"
+                            value={noteDescription}
+                            onChange={(e) => setNoteDescription(e.target.value)}
+                            placeholder="説明を入力"
+                            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-sm font-medium text-gray-700 mb-1">本文</label>
+                          <textarea
+                            value={noteContent}
+                            onChange={(e) => setNoteContent(e.target.value)}
+                            placeholder="本文を入力"
+                            rows={6}
+                            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-sm font-medium text-gray-700 mb-1">添付ファイル</label>
+                          <div className="flex items-center gap-2">
+                            <label className="flex items-center gap-2 px-4 py-2 border border-gray-300 rounded-lg cursor-pointer hover:bg-gray-50 transition-colors">
+                              <Paperclip className="w-4 h-4 text-gray-500" />
+                              <span className="text-sm text-gray-600">{noteFile ? noteFile.name : 'ファイルを選択'}</span>
+                              <input type="file" onChange={(e) => setNoteFile(e.target.files?.[0] || null)} className="hidden" />
+                            </label>
+                            {noteFile && (
+                              <button onClick={() => setNoteFile(null)} className="p-1 text-gray-400 hover:text-red-500">
+                                <X className="w-4 h-4" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <button
+                          onClick={handleCreateNote}
+                          disabled={!noteTitle.trim() || creatingNote}
+                          className="w-full py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+                        >
+                          {creatingNote ? <><Loader2 className="w-4 h-4 animate-spin" />作成中...</> : 'ノートを作成'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* ノート詳細 */}
+                  {notesViewMode === 'detail' && selectedNote && (
+                    <div className="flex-1 flex flex-col min-h-0">
+                      <div className="flex items-center justify-between px-4 py-3 border-b bg-white flex-shrink-0">
+                        <button onClick={() => { setNotesViewMode('list'); setSelectedNote(null); }} className="flex items-center gap-1 text-gray-600 hover:text-gray-900">
+                          <ArrowLeft className="w-5 h-5" />
+                          <span className="text-sm">戻る</span>
+                        </button>
+                        <h3 className="font-bold text-gray-900 truncate max-w-[60%]">{selectedNote.title}</h3>
+                        {selectedNote.created_by === currentUserId ? (
+                          <button onClick={() => handleDeleteNote(selectedNote.id)} disabled={deletingNote} className="flex items-center gap-1 text-red-500 hover:text-red-600">
+                            {deletingNote ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+                          </button>
+                        ) : <div className="w-8" />}
+                      </div>
+                      <div className="flex-1 overflow-y-auto p-4 bg-gray-50">
+                        <div className="bg-white rounded-lg p-4 border border-gray-200 mb-4">
+                          <h2 className="text-lg font-bold text-gray-900 mb-1">{selectedNote.title}</h2>
+                          {selectedNote.description && <p className="text-gray-600 text-sm mb-3">{selectedNote.description}</p>}
+                          {selectedNote.content && <div className="text-gray-800 whitespace-pre-wrap mb-4 text-sm leading-relaxed">{selectedNote.content}</div>}
+                          {selectedNote.fileUrl && (
+                            <a href={selectedNote.fileUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 px-3 py-2 bg-blue-50 text-blue-600 rounded-lg hover:bg-blue-100 transition-colors text-sm mb-3">
+                              <Download className="w-4 h-4" />
+                              {selectedNote.fileName || '添付ファイル'}
+                            </a>
+                          )}
+                          <div className="flex items-center gap-3 text-xs text-gray-400 pt-3 border-t">
+                            <span className="flex items-center gap-1"><User className="w-3 h-3" />{selectedNote.created_by_name}</span>
+                            <span className="flex items-center gap-1"><Calendar className="w-3 h-3" />{new Date(selectedNote.created_at).toLocaleString('ja-JP')}</span>
+                          </div>
+                        </div>
+                        <div>
+                          <h4 className="flex items-center gap-2 text-sm font-bold text-gray-700 mb-3">
+                            <MessageCircle className="w-4 h-4" />コメント
+                          </h4>
+                          {loadingComments ? (
+                            <div className="flex items-center justify-center py-4">
+                              <Loader2 className="w-5 h-5 animate-spin text-blue-600" />
+                            </div>
+                          ) : noteComments.length === 0 ? (
+                            <p className="text-gray-400 text-sm text-center py-4">コメントはまだありません</p>
+                          ) : (
+                            <div className="space-y-3">
+                              {noteComments.map((comment) => (
+                                <div key={comment.id} className="bg-white rounded-lg p-3 border border-gray-200">
+                                  <div className="flex items-center justify-between mb-1">
+                                    <div className="flex items-center gap-2">
+                                      <span className="text-sm font-medium text-gray-900">{comment.user_name}</span>
+                                      <span className="text-xs text-gray-400">{new Date(comment.created_at).toLocaleString('ja-JP')}</span>
+                                    </div>
+                                    {comment.user_id === currentUserId && (
+                                      <button onClick={() => handleDeleteNoteComment(comment.id)} className="p-1 text-gray-400 hover:text-red-500">
+                                        <Trash2 className="w-3 h-3" />
+                                      </button>
+                                    )}
+                                  </div>
+                                  <p className="text-gray-700 text-sm whitespace-pre-wrap">{comment.content}</p>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          <div ref={noteCommentsEndRef} />
+                        </div>
+                      </div>
+                      <div className="border-t p-3 bg-white flex-shrink-0">
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={newNoteComment}
+                            onChange={(e) => setNewNoteComment(e.target.value)}
+                            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSendNoteComment(); } }}
+                            placeholder="コメントを入力..."
+                            className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
+                          />
+                          <button
+                            onClick={handleSendNoteComment}
+                            disabled={!newNoteComment.trim() || sendingNoteComment}
+                            className="w-9 h-9 flex items-center justify-center bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50"
+                          >
+                            {sendingNoteComment ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+              <>
               {/* メッセージエリア */}
               <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3 sm:space-y-4 bg-gray-50">
                 {messagesLoading && messages.length === 0 ? (
@@ -2523,6 +2870,8 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                 </div>
                 )}
               </div>
+              </>
+              )}
             </>
           ) : (
             <div className="flex-1 flex flex-col items-center justify-center text-gray-500 p-4 lg:hidden">
