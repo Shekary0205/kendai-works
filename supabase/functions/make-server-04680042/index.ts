@@ -9531,6 +9531,7 @@ async function createNotification(
     // 通知タイプに応じてプッシュ通知を送信
     const pushNotificationTypes = [
       'chat_message',
+      'mention',
       'task_assigned',
       'task_comment',
       'role_changed',
@@ -11623,6 +11624,43 @@ app.post("/make-server-04680042/cross-org-chats/:organizationId/:partnerId/messa
     const messages = await kv.get(messagesKey) || [];
     messages.push(newMessage);
     await kv.set(messagesKey, messages);
+
+    // プッシュ通知を送信（相手の所属団体IDを取得して送信）
+    try {
+      const senderName = user.user_metadata?.name || user.email || 'Unknown';
+      let notificationBody = content;
+      if (type === 'image') notificationBody = '画像を送信しました';
+      else if (type === 'video') notificationBody = '動画を送信しました';
+      else if (type === 'file') notificationBody = `ファイル: ${fileName}`;
+      if (notificationBody.length > 50) notificationBody = notificationBody.substring(0, 50) + '...';
+
+      // 相手の所属団体を取得
+      const { data: partnerMemberships } = await supabase
+        .from('organization_members')
+        .select('organization_id')
+        .eq('user_id', partnerId);
+
+      if (partnerMemberships && partnerMemberships.length > 0) {
+        // 相手の全団体サブスクリプションに対して送信を試行
+        for (const membership of partnerMemberships) {
+          const sent = await sendPushNotification(supabase, partnerId, membership.organization_id, {
+            title: `${senderName} さんからメッセージ`,
+            body: notificationBody,
+            data: {
+              type: 'chat_message',
+              relatedId: newMessage.id,
+              senderId: user.id,
+              link: `chat:crossOrgMember:${user.id}`,
+              organizationId: membership.organization_id,
+              tag: `chat_message-${newMessage.id}`,
+            },
+          });
+          if (sent) break; // 1つ送信成功したら終了
+        }
+      }
+    } catch (pushError) {
+      console.error('Cross-org push notification error:', pushError);
+    }
 
     return c.json({
       success: true,
