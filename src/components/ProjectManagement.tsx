@@ -45,6 +45,8 @@ export interface Project {
   progress: number;
   created_by: string;
   createdByName?: string;
+  source_organization_id?: string;
+  source_organization_name?: string;
 }
 
 interface Member {
@@ -790,6 +792,12 @@ export function ProjectManagement({
                         <span className={`px-3 py-1 rounded-full text-xs ${getPriorityColor(project.priority)}`}>
                           優先度: {getPriorityText(project.priority)}
                         </span>
+                        {project.source_organization_name && (
+                          <span className="px-3 py-1 rounded-full text-xs bg-purple-100 text-purple-700 flex items-center gap-1">
+                            <Building2 className="w-3 h-3" />
+                            {project.source_organization_name}
+                          </span>
+                        )}
                       </div>
                     </div>
 

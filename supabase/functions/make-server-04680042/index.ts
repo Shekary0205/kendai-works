@@ -2618,9 +2618,102 @@ app.get("/make-server-04680042/projects/:organizationId", async (c) => {
       })
     );
 
+    // 他団体プロジェクト（自分が担当者に含まれているもの）を取得
+    let crossOrgProjects: any[] = [];
+    try {
+      // 自分がアサインされている全プロジェクトIDを取得
+      const { data: myAssignments } = await supabase
+        .from('project_assignees')
+        .select('project_id')
+        .eq('user_id', user.id);
+
+      if (myAssignments && myAssignments.length > 0) {
+        const myProjectIds = myAssignments.map((a: { project_id: string }) => a.project_id);
+        const ownProjectIds = (projects || []).map((p: { id: string }) => p.id);
+        const crossOrgProjectIds = myProjectIds.filter((id: string) => !ownProjectIds.includes(id));
+
+        if (crossOrgProjectIds.length > 0) {
+          const { data: crossProjects } = await supabase
+            .from('projects')
+            .select('*')
+            .in('id', crossOrgProjectIds)
+            .order('created_at', { ascending: false });
+
+          if (crossProjects && crossProjects.length > 0) {
+            // 他団体名を取得するためorg IDをまとめる
+            const orgIds = [...new Set(crossProjects.map((p: { organization_id: string }) => p.organization_id))];
+            const orgNameMap: Record<string, string> = {};
+            for (const oid of orgIds) {
+              const { data: orgData } = await supabase
+                .from('organizations')
+                .select('name')
+                .eq('id', oid)
+                .single();
+              if (orgData) orgNameMap[oid as string] = orgData.name;
+            }
+
+            crossOrgProjects = await Promise.all(
+              crossProjects.map(async (project: { id: string; created_by: string; organization_id: string }) => {
+                const { data: assignees } = await supabase
+                  .from('project_assignees')
+                  .select('user_id')
+                  .eq('project_id', project.id);
+
+                const assigneeDetails = await Promise.all(
+                  (assignees || []).map(async (a: { user_id: string }) => {
+                    const { data: userData } = await supabase.auth.admin.getUserById(a.user_id);
+                    return { id: a.user_id, name: userData?.user?.user_metadata?.name || 'Unknown' };
+                  })
+                );
+
+                const { data: tasks } = await supabase
+                  .from('project_tasks')
+                  .select('*')
+                  .eq('project_id', project.id)
+                  .order('created_at', { ascending: true });
+
+                const tasksWithAssignees = await Promise.all(
+                  (tasks || []).map(async (task: { id: string; created_by: string }) => {
+                    const { data: taskAssignees } = await supabase
+                      .from('task_assignees')
+                      .select('user_id')
+                      .eq('task_id', task.id);
+                    const taskAssigneeDetails = await Promise.all(
+                      (taskAssignees || []).map(async (ta: { user_id: string }) => {
+                        const { data: userData } = await supabase.auth.admin.getUserById(ta.user_id);
+                        return { id: ta.user_id, name: userData?.user?.user_metadata?.name || 'Unknown' };
+                      })
+                    );
+                    const { data: taskCreatorData } = await supabase.auth.admin.getUserById(task.created_by);
+                    return { ...task, assignees: taskAssigneeDetails, createdByName: taskCreatorData?.user?.user_metadata?.name || 'Unknown' };
+                  })
+                );
+
+                const { data: creatorData } = await supabase.auth.admin.getUserById(project.created_by);
+                const completedTasks = tasksWithAssignees.filter((t: { completed: boolean }) => t.completed).length;
+                const progress = tasksWithAssignees.length > 0 ? Math.round((completedTasks / tasksWithAssignees.length) * 100) : 0;
+
+                return {
+                  ...project,
+                  assignees: assigneeDetails,
+                  tasks: tasksWithAssignees,
+                  progress,
+                  createdByName: creatorData?.user?.user_metadata?.name || 'Unknown',
+                  source_organization_id: project.organization_id,
+                  source_organization_name: orgNameMap[project.organization_id] || 'Unknown',
+                };
+              })
+            );
+          }
+        }
+      }
+    } catch (crossOrgError) {
+      console.error('Cross-org projects fetch error:', crossOrgError);
+    }
+
     return c.json({
       success: true,
-      projects: projectsWithDetails,
+      projects: [...projectsWithDetails, ...crossOrgProjects],
       currentUserRole: membership.role,
     });
 
@@ -4715,19 +4808,105 @@ app.get("/make-server-04680042/todos/:organizationId", async (c) => {
       };
     }));
 
+    // 他団体Todoタスク（自分が担当者に含まれているもの）を取得
+    let crossOrgTodos: any[] = [];
+    try {
+      const { data: myTodoAssignments } = await supabase
+        .from('todo_assignees')
+        .select('todo_id')
+        .eq('user_id', user.id);
+
+      if (myTodoAssignments && myTodoAssignments.length > 0) {
+        const myTodoIds = myTodoAssignments.map((a: { todo_id: string }) => a.todo_id);
+        const ownTodoIds = (todos || []).map((t: { id: string }) => t.id);
+        const crossOrgTodoIds = myTodoIds.filter((id: string) => !ownTodoIds.includes(id));
+
+        if (crossOrgTodoIds.length > 0) {
+          const { data: crossTodos } = await supabase
+            .from('todos')
+            .select('*')
+            .in('id', crossOrgTodoIds)
+            .order('created_at', { ascending: false });
+
+          if (crossTodos && crossTodos.length > 0) {
+            const orgIds = [...new Set(crossTodos.map((t: { organization_id: string }) => t.organization_id))];
+            const orgNameMap: Record<string, string> = {};
+            for (const oid of orgIds) {
+              const { data: orgData } = await supabase
+                .from('organizations')
+                .select('name')
+                .eq('id', oid)
+                .single();
+              if (orgData) orgNameMap[oid as string] = orgData.name;
+            }
+
+            crossOrgTodos = await Promise.all(crossTodos.map(async (todo: any) => {
+              const { data: assignees } = await supabase
+                .from('todo_assignees')
+                .select('user_id')
+                .eq('todo_id', todo.id);
+
+              const assigneeIds = (assignees || []).map((a: { user_id: string }) => a.user_id);
+              const assigneeDetails = assigneeIds.map((id: string) => {
+                const u = allUsers?.users?.find((usr: any) => usr.id === id);
+                return { id, name: u?.user_metadata?.name || 'Unknown' };
+              });
+
+              const creator = allUsers?.users?.find((usr: any) => usr.id === todo.created_by);
+
+              let projectInfo = null;
+              if (todo.project_id) {
+                const { data: project } = await supabase
+                  .from('projects')
+                  .select('id, title')
+                  .eq('id', todo.project_id)
+                  .single();
+                projectInfo = project;
+              }
+
+              let categoryInfo = null;
+              if (todo.category_id) {
+                const { data: category } = await supabase
+                  .from('todo_categories')
+                  .select('id, name, color')
+                  .eq('id', todo.category_id)
+                  .single();
+                categoryInfo = category;
+              }
+
+              return {
+                ...todo,
+                assignees: assigneeDetails,
+                assigneeIds,
+                createdByName: creator?.user_metadata?.name || 'Unknown',
+                project: projectInfo,
+                category: categoryInfo,
+                source_organization_id: todo.organization_id,
+                source_organization_name: orgNameMap[todo.organization_id] || 'Unknown',
+              };
+            }));
+          }
+        }
+      }
+    } catch (crossOrgError) {
+      console.error('Cross-org todos fetch error:', crossOrgError);
+    }
+
+    const allTodos = [...todosWithDetails, ...crossOrgTodos];
+
     // フィルタリング
     let filteredTodos;
     if (filter === 'all') {
       // すべてのタスク（カレンダー表示用）
-      filteredTodos = todosWithDetails;
+      filteredTodos = allTodos;
     } else if (filter === 'assigned') {
       // 割り当て済み: 自分が作成したが、自分が担当者ではないタスク
-      filteredTodos = todosWithDetails.filter(todo => {
+      filteredTodos = allTodos.filter(todo => {
         return todo.created_by === user.id && !todo.assigneeIds.includes(user.id);
       });
     } else {
       // デフォルト（my）: 自分が担当者に含まれているタスク
-      filteredTodos = todosWithDetails.filter(todo => {
+      filteredTodos = allTodos.filter(todo => {
         return todo.assigneeIds.includes(user.id);
       });
     }

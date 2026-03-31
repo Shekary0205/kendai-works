@@ -35,6 +35,8 @@ interface Todo {
   category: Category | null;
   assignees: Assignee[];
   created_at: string;
+  source_organization_id?: string;
+  source_organization_name?: string;
 }
 
 interface TodoComment {
@@ -742,6 +744,12 @@ export function TodoList({
                     {todo.category && (
                       <span className={`px-2 py-0.5 rounded-full text-xs text-white ${todo.category.color}`}>
                         {todo.category.name}
+                      </span>
+                    )}
+                    {todo.source_organization_name && (
+                      <span className="px-2 py-0.5 rounded-full text-xs bg-purple-100 text-purple-700 flex items-center gap-1">
+                        <Building2 className="w-3 h-3" />
+                        {todo.source_organization_name}
                       </span>
                     )}
                   </div>
