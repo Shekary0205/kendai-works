@@ -10998,17 +10998,28 @@ async function sendPushNotification(
   }
 ): Promise<boolean> {
   try {
-    // ユーザーの購読情報を取得
-    const { data: subscription, error } = await supabase
+    // ユーザーの購読情報を取得（指定団体で検索）
+    let { data: subscription, error } = await supabase
       .from('push_subscriptions')
-      .select('endpoint, p256dh, auth')
+      .select('endpoint, p256dh, auth, organization_id')
       .eq('user_id', targetUserId)
       .eq('organization_id', organizationId)
       .single();
 
+    // 見つからない場合、そのユーザーの他団体サブスクリプションにフォールバック
     if (error || !subscription) {
-      console.log(`No push subscription found for user ${targetUserId}`);
-      return false;
+      const { data: fallbackSub } = await supabase
+        .from('push_subscriptions')
+        .select('endpoint, p256dh, auth, organization_id')
+        .eq('user_id', targetUserId)
+        .limit(1)
+        .single();
+
+      if (!fallbackSub) {
+        console.log(`No push subscription found for user ${targetUserId}`);
+        return false;
+      }
+      subscription = fallbackSub;
     }
 
     // プッシュ通知を送信
