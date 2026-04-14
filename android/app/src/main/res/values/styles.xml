@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- メインテーマ -->
+    <style name="Theme.KendaiWorks" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FFFFFFFF</item>
+        <item name="android:statusBarColor">#FF3B82F6</item>
+        <item name="android:navigationBarColor">#FFFFFFFF</item>
+    </style>
+
+    <!-- スプラッシュ画面テーマ -->
+    <style name="Theme.KendaiWorks.Splash" parent="Theme.KendaiWorks">
+        <item name="android:windowBackground">@drawable/splash_background</item>
+    </style>
+</resources>

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 背景（Adaptive icon のセーフゾーン内に描画） -->
+    <path
+        android:fillColor="#DBEAFE"
+        android:pathData="M0,0h108v108h-108z" />
+    <!-- "K" の文字 -->
+    <group
+        android:translateX="28"
+        android:translateY="18">
+        <path
+            android:fillColor="#000000"
+            android:pathData="M0,58L0,0L12,0L12,24L32,0L47,0L24,28L48,58L33,58L14,34L12,36L12,58Z" />
+    </group>
+    <!-- "KENDAI WORKS" テキストは小さすぎるため省略 -->
+</vector>

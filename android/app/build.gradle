@@ -1,0 +1,57 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.kendaiworks.twa'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.kendaiworks.twa"
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName "1.0.0"
+
+        // TWA の設定
+        manifestPlaceholders = [
+            hostName     : "kendai-works.vercel.app",
+            defaultUrl   : "https://kendai-works.vercel.app",
+            launcherName : "KENDAI WORKS",
+            assetStatements: '[{ "relation": ["delegate_permission/common.handle_all_urls"], ' +
+                             '"target": { "namespace": "web", "site": "https://kendai-works.vercel.app" } }]'
+        ]
+    }
+
+    signingConfigs {
+        release {
+            // リリースビルド用の署名設定
+            // Android Studio の Build > Generate Signed Bundle で設定するか、
+            // ここにキーストア情報を記入してください
+            // storeFile file('keystore.jks')
+            // storePassword 'your-store-password'
+            // keyAlias 'your-key-alias'
+            // keyPassword 'your-key-password'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            // signingConfig signingConfigs.release  // リリース署名を有効にする場合コメント解除
+        }
+        debug {
+            debuggable true
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.browser:browser:1.8.0'
+}
