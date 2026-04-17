@@ -10998,29 +10998,24 @@ async function sendPushNotification(
   }
 ): Promise<boolean> {
   try {
-    // ユーザーの購読情報を取得（指定団体で検索）
-    let { data: subscription, error } = await supabase
+    // ユーザーの全サブスクリプションを取得（団体ごとに1件ずつ存在する可能性あり）
+    const { data: allSubs, error: listError } = await supabase
       .from('push_subscriptions')
       .select('endpoint, p256dh, auth, organization_id')
-      .eq('user_id', targetUserId)
-      .eq('organization_id', organizationId)
-      .single();
+      .eq('user_id', targetUserId);
 
-    // 見つからない場合、そのユーザーの他団体サブスクリプションにフォールバック
-    if (error || !subscription) {
-      const { data: fallbackSub } = await supabase
-        .from('push_subscriptions')
-        .select('endpoint, p256dh, auth, organization_id')
-        .eq('user_id', targetUserId)
-        .limit(1)
-        .single();
-
-      if (!fallbackSub) {
-        console.log(`No push subscription found for user ${targetUserId}`);
-        return false;
-      }
-      subscription = fallbackSub;
+    if (listError) {
+      console.error(`Failed to fetch push subscriptions for user ${targetUserId}:`, listError);
+      return false;
     }
+
+    if (!allSubs || allSubs.length === 0) {
+      console.log(`No push subscription found for user ${targetUserId}`);
+      return false;
+    }
+
+    // 指定団体のサブスクリプションを優先、なければ最初のもの
+    const subscription = allSubs.find((s: { organization_id: string }) => s.organization_id === organizationId) || allSubs[0];
 
     // プッシュ通知を送信
     const pushSubscription = {
