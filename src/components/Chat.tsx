@@ -23,7 +23,7 @@ interface Message {
   senderName: string;
   receiverId?: string;
   content: string;
-  type: 'text' | 'file' | 'image' | 'video' | 'deleted' | 'survey_share' | 'note_share';
+  type: 'text' | 'file' | 'image' | 'video' | 'deleted' | 'survey_share' | 'note_share' | 'task_share';
   timestamp: string;
   fileUrl?: string;
   fileName?: string;
@@ -102,11 +102,12 @@ interface ChatProps {
   onMessagesRead?: () => void;
   onConversationChange?: (inConversation: boolean) => void;
   onNavigateToSurvey?: (surveyId: string) => void;
+  onNavigateToTask?: (taskType: 'todo' | 'project', taskId: string, projectId?: string) => void;
 }
 
 type ChatTarget = { type: 'member'; data: Member } | { type: 'group'; data: Group } | { type: 'crossOrgMember'; data: Member } | null;
 
-export function Chat({ organizationName, organizationId, currentUserId, currentUserName, onBack, initialChatTargetId, onClearInitialTarget, onMessagesRead, onConversationChange, onNavigateToSurvey }: ChatProps) {
+export function Chat({ organizationName, organizationId, currentUserId, currentUserName, onBack, initialChatTargetId, onClearInitialTarget, onMessagesRead, onConversationChange, onNavigateToSurvey, onNavigateToTask }: ChatProps) {
   const [members, setMembers] = useState<Member[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);
   const [organizationMembers, setOrganizationMembers] = useState<OrganizationMember[]>([]);
@@ -1904,6 +1905,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
            member.lastMessageType === 'file' ? 'ファイル' :
            member.lastMessageType === 'survey_share' ? 'アンケートを共有' :
            member.lastMessageType === 'note_share' ? 'ノートを共有' :
+           member.lastMessageType === 'task_share' ? '仕事の割り振り' :
            member.lastMessage || 'メッセージなし'}
         </p>
         {member.lastMessageTime && (
@@ -2642,6 +2644,49 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                               )}
                               <div className="flex items-center gap-1 mt-3 text-xs text-blue-500">
                                 <span>タップして回答する</span>
+                                <ChevronRight className="w-3 h-3" />
+                              </div>
+                            </button>
+                          );
+                        })()}
+
+                        {message.type === 'task_share' && (() => {
+                          let taskData: { taskId: string; todoId?: string | null; taskTitle: string; projectId: string; projectTitle: string; assigneeNames?: string[]; dueDate?: string | null } | null = null;
+                          try { taskData = JSON.parse(message.content); } catch {}
+                          if (!taskData) return null;
+                          return (
+                            <button
+                              onClick={() => {
+                                if (onNavigateToTask && taskData) {
+                                  onNavigateToTask('project', taskData.taskId, taskData.projectId);
+                                }
+                              }}
+                              className="bg-white rounded-2xl p-4 shadow-md hover:shadow-lg transition-shadow text-left w-full max-w-xs border-l-4 border-orange-500"
+                            >
+                              <div className="flex items-center gap-2 mb-2">
+                                <div className="w-8 h-8 bg-gradient-to-r from-orange-500 to-amber-600 rounded-lg flex items-center justify-center">
+                                  <ClipboardList className="w-4 h-4 text-white" />
+                                </div>
+                                <span className="text-xs text-orange-700 font-medium">仕事の割り振り</span>
+                              </div>
+                              <p className="text-gray-900 font-semibold text-sm truncate">{taskData.taskTitle}</p>
+                              <p className="text-gray-500 text-xs mt-0.5 truncate">
+                                <span className="inline-flex items-center gap-0.5"><span>📁</span>{taskData.projectTitle}</span>
+                              </p>
+                              {taskData.assigneeNames && taskData.assigneeNames.length > 0 && (
+                                <p className="text-xs text-gray-600 mt-2 flex items-center gap-1">
+                                  <User className="w-3 h-3 flex-shrink-0" />
+                                  <span className="truncate">担当: {taskData.assigneeNames.join(', ')}</span>
+                                </p>
+                              )}
+                              {taskData.dueDate && (
+                                <p className="text-xs text-gray-500 mt-1 flex items-center gap-1">
+                                  <span>⏰</span>
+                                  <span>{taskData.dueDate}</span>
+                                </p>
+                              )}
+                              <div className="flex items-center gap-1 mt-3 text-xs text-orange-600">
+                                <span>タップしてタスクを開く</span>
                                 <ChevronRight className="w-3 h-3" />
                               </div>
                             </button>
@@ -4170,7 +4215,70 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                       )}
                     </button>
                   ))}
-                {organizationMembers.filter(m => m.id !== currentUserId && !groupMembers.some(gm => gm.id === m.id)).length === 0 && (
+
+                {/* 接続済み団体のメンバー */}
+                {connectedOrganizations.length > 0 && (
+                  <div className="mt-4 pt-4 border-t border-gray-200">
+                    <p className="text-xs text-gray-500 mb-2 font-medium flex items-center gap-1">
+                      <Building2 className="w-3 h-3" />
+                      接続済み団体からメンバーを追加
+                    </p>
+                    {connectedOrganizations.map((org) => (
+                      <div key={org.id} className="mb-3">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await fetchConnectedOrgMembers(org.id);
+                          }}
+                          className="text-xs text-purple-600 hover:text-purple-800 flex items-center gap-1 mb-1"
+                        >
+                          <span className="px-1.5 py-0.5 bg-purple-100 rounded">{org.name}</span>
+                          <span className="text-gray-400">のメンバーを表示</span>
+                        </button>
+                        {connectedOrgMembers
+                          .filter(m => m.organizationId === org.id && !groupMembers.some(gm => gm.id === m.id))
+                          .map((member) => (
+                            <button
+                              key={member.id}
+                              onClick={() => {
+                                if (selectedMembersToAdd.includes(member.id)) {
+                                  setSelectedMembersToAdd(prev => prev.filter(id => id !== member.id));
+                                } else {
+                                  setSelectedMembersToAdd(prev => [...prev, member.id]);
+                                }
+                              }}
+                              className={`w-full flex items-center gap-3 p-3 rounded-xl transition-colors ml-2 ${
+                                selectedMembersToAdd.includes(member.id)
+                                  ? 'bg-purple-50 border-2 border-purple-500'
+                                  : 'bg-gray-50 border-2 border-transparent hover:bg-purple-50'
+                              }`}
+                            >
+                              {member.profileImageUrl ? (
+                                <img
+                                  src={member.profileImageUrl}
+                                  alt={member.name}
+                                  className="w-10 h-10 rounded-full object-cover flex-shrink-0"
+                                />
+                              ) : (
+                                <div className="w-10 h-10 bg-gradient-to-r from-purple-500 to-pink-600 rounded-full flex items-center justify-center flex-shrink-0">
+                                  <User className="w-5 h-5 text-white" />
+                                </div>
+                              )}
+                              <div className="flex-1 text-left min-w-0">
+                                <span className="text-gray-900 truncate block">{member.name}</span>
+                                <span className="text-xs text-purple-500 px-1 py-0.5 bg-purple-50 rounded">{org.name}</span>
+                              </div>
+                              {selectedMembersToAdd.includes(member.id) && (
+                                <Check className="w-5 h-5 text-purple-500 flex-shrink-0" />
+                              )}
+                            </button>
+                          ))}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {organizationMembers.filter(m => m.id !== currentUserId && !groupMembers.some(gm => gm.id === m.id)).length === 0 && connectedOrganizations.length === 0 && (
                   <div className="text-center py-8 text-gray-500">
                     追加できるメンバーがいません
                   </div>

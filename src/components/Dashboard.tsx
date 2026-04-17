@@ -765,6 +765,7 @@ export function Dashboard({
               setActiveTabState('more');
               setMoreSubView('survey');
             }}
+            onNavigateToTask={handleNavigateToTask}
           />
         </div>
 

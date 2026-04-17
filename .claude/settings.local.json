@@ -52,7 +52,15 @@
       "Bash(node -e:*)",
       "Bash(npm install:*)",
       "Bash(node:*)",
-      "Bash(fc-list:*)"
+      "Bash(fc-list:*)",
+      "Bash(npx --version)",
+      "Bash(for dir:*)",
+      "Bash(do)",
+      "Bash(cp \"/Users/shekary/Documents/KENDAI WORKS/android/app/src/main/res/mipmap-hdpi/ic_launcher.xml\" \"/Users/shekary/Documents/KENDAI WORKS/android/app/src/main/res/$dir/ic_launcher.xml\")",
+      "Bash(cp \"/Users/shekary/Documents/KENDAI WORKS/android/app/src/main/res/mipmap-hdpi/ic_launcher.xml\" \"/Users/shekary/Documents/KENDAI WORKS/android/app/src/main/res/$dir/ic_launcher_round.xml\")",
+      "Bash(done)",
+      "Bash(export PATH=\"/usr/local/bin:/opt/homebrew/bin:$PATH\")",
+      "Bash(cat supabase/migrations/*.sql)"
     ]
   }
 }

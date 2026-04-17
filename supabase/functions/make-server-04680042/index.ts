@@ -7204,6 +7204,18 @@ app.post("/make-server-04680042/chats/:organizationId/:partnerId/messages", asyn
           content: content,
           is_read: false,
         };
+      } else if (type === 'task_share') {
+        if (!content) {
+          return c.json({ error: 'タスク情報が必要です' }, 400);
+        }
+        messageData = {
+          organization_id: organizationId,
+          sender_id: user.id,
+          receiver_id: partnerId,
+          message_type: 'task_share',
+          content: content,
+          is_read: false,
+        };
       } else {
         if (!content || !content.trim()) {
           return c.json({ error: 'メッセージが必要です' }, 400);
@@ -7263,6 +7275,14 @@ app.post("/make-server-04680042/chats/:organizationId/:partnerId/messages", asyn
         notificationMessage = surveyInfo.surveyTitle || 'アンケート';
       } catch {
         notificationMessage = 'アンケート';
+      }
+    } else if (message.message_type === 'task_share') {
+      notificationTitle = `${senderName}さんから仕事の割り振り`;
+      try {
+        const taskInfo = JSON.parse(message.content);
+        notificationMessage = taskInfo.taskTitle || 'タスク';
+      } catch {
+        notificationMessage = 'タスク';
       }
     }
 
@@ -8990,6 +9010,16 @@ app.post("/make-server-04680042/chats/:organizationId/groups/:groupId/messages",
           message_type: 'survey_share',
           content: content,
         };
+      } else if (type === 'task_share') {
+        if (!content) {
+          return c.json({ error: 'タスク情報が必要です' }, 400);
+        }
+        messageData = {
+          group_id: groupId,
+          sender_id: user.id,
+          message_type: 'task_share',
+          content: content,
+        };
       } else {
         if (!content || !content.trim()) {
           return c.json({ error: 'メッセージが必要です' }, 400);
@@ -9067,6 +9097,14 @@ app.post("/make-server-04680042/chats/:organizationId/groups/:groupId/messages",
           notificationMessage = `アンケート「${surveyInfo.surveyTitle}」を共有`;
         } catch {
           notificationMessage = 'アンケートを共有';
+        }
+      } else if (message.message_type === 'task_share') {
+        notificationTitle = `${groupData.name}: ${senderName}さん`;
+        try {
+          const taskInfo = JSON.parse(message.content);
+          notificationMessage = `仕事の割り振り: ${taskInfo.taskTitle || 'タスク'}`;
+        } catch {
+          notificationMessage = '仕事の割り振り';
         }
       }
 
@@ -11638,6 +11676,12 @@ app.post("/make-server-04680042/cross-org-chats/:organizationId/:partnerId/messa
       if (type === 'image') notificationBody = '画像を送信しました';
       else if (type === 'video') notificationBody = '動画を送信しました';
       else if (type === 'file') notificationBody = `ファイル: ${fileName}`;
+      else if (type === 'task_share') {
+        try {
+          const taskInfo = JSON.parse(content);
+          notificationBody = `仕事の割り振り: ${taskInfo.taskTitle || 'タスク'}`;
+        } catch { notificationBody = '仕事の割り振り'; }
+      }
       if (notificationBody.length > 50) notificationBody = notificationBody.substring(0, 50) + '...';
 
       // 相手の所属団体を取得
