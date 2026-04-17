@@ -1214,6 +1214,7 @@ export function ProjectManagement({
             onClearSelection?.();
           }}
           onDelete={(taskId) => deleteTask(selectedProject.id, taskId)}
+          onToggleComplete={(taskId, completed) => toggleTaskComplete(selectedProject.id, taskId, completed)}
         />
       )}
 
@@ -1945,6 +1946,7 @@ interface TaskDetailViewProps {
   currentUserRole: 'admin' | 'member';
   onClose: () => void;
   onDelete: (taskId: string) => Promise<boolean>;
+  onToggleComplete?: (taskId: string, completed: boolean) => Promise<boolean>;
 }
 
 function TaskDetailView({
@@ -1956,7 +1958,8 @@ function TaskDetailView({
   currentUserId,
   currentUserRole,
   onClose,
-  onDelete
+  onDelete,
+  onToggleComplete
 }: TaskDetailViewProps) {
   const [currentTask, setCurrentTask] = useState<ProjectTask>(task);
   const [comments, setComments] = useState<TaskComment[]>([]);
@@ -2440,11 +2443,26 @@ function TaskDetailView({
             </div>
             <h1 className="text-xl font-bold text-gray-900 truncate">{currentTask.title}</h1>
           </div>
-          <span className={`flex-shrink-0 inline-flex items-center gap-1 px-3 py-1 rounded-full text-sm ${
-            currentTask.completed
-              ? 'bg-green-100 text-green-700'
-              : 'bg-yellow-100 text-yellow-700'
-          }`}>
+          <button
+            onClick={async () => {
+              const newCompleted = !currentTask.completed;
+              // 楽観的UI更新
+              setCurrentTask(prev => ({ ...prev, completed: newCompleted }));
+              if (onToggleComplete) {
+                const ok = await onToggleComplete(currentTask.id, newCompleted);
+                if (!ok) {
+                  // 失敗時はロールバック
+                  setCurrentTask(prev => ({ ...prev, completed: !newCompleted }));
+                }
+              }
+            }}
+            className={`flex-shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-sm transition-colors ${
+              currentTask.completed
+                ? 'bg-green-100 text-green-700 hover:bg-green-200'
+                : 'bg-yellow-100 text-yellow-700 hover:bg-yellow-200'
+            }`}
+            title={currentTask.completed ? '未完了に戻す' : '完了にする'}
+          >
             {currentTask.completed ? (
               <>
                 <CheckCircle className="w-4 h-4" />
@@ -2456,7 +2474,7 @@ function TaskDetailView({
                 未完了
               </>
             )}
-          </span>
+          </button>
           {!isEditingTask && (
             <>
               <button
