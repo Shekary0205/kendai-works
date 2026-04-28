@@ -13,29 +13,39 @@ import { projectId } from './supabase/info';
 
 /**
  * Capacitorネイティブ環境で動作しているかチェック
- * 複数の方法で検出して確実性を高める
+ * シンプルかつ確実な検出: window.Capacitor の存在確認
  */
 export function isNativeApp(): boolean {
   if (typeof window === 'undefined') return false;
 
+  const w = window as any;
+
   // 1. Capacitor 公式 API
   try {
-    if (Capacitor.isNativePlatform && Capacitor.isNativePlatform()) return true;
+    if (Capacitor && typeof Capacitor.isNativePlatform === 'function' && Capacitor.isNativePlatform()) {
+      return true;
+    }
   } catch {}
 
-  // 2. window.Capacitor が注入されている (ブリッジが動いている証拠)
-  const w = window as any;
-  if (w.Capacitor && (w.Capacitor.isNativePlatform || w.Capacitor.platform)) {
-    const platform = typeof w.Capacitor.platform === 'string'
-      ? w.Capacitor.platform
-      : (typeof w.Capacitor.getPlatform === 'function' ? w.Capacitor.getPlatform() : null);
-    if (platform === 'android' || platform === 'ios') return true;
+  // 2. window.Capacitor が注入されているならネイティブ
+  // 通常のブラウザには window.Capacitor が存在しないため、これだけで判定可能
+  if (w.Capacitor) {
+    // 念のため platform もチェック (web の場合は除外)
+    const platform =
+      (typeof w.Capacitor.getPlatform === 'function' && w.Capacitor.getPlatform()) ||
+      w.Capacitor.platform;
+    if (!platform || platform === 'web') {
+      // window.Capacitor は存在するが platform=web の場合
+      // → ブラウザ環境(Capacitor.js を読み込んでいるWebサイト)
+      // → ネイティブではない
+      return false;
+    }
+    return true;
   }
 
   // 3. ユーザーエージェントによる検出（フォールバック）
-  // Capacitor 6 の Android WebView は独自の UA トークンを含む
-  const ua = navigator.userAgent || '';
-  if (/CapacitorWebView|com\.kendaiworks\.twa/i.test(ua)) return true;
+  const ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+  if (/CapacitorWebView|KendaiWorksApp/i.test(ua)) return true;
 
   return false;
 }

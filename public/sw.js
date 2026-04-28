@@ -2,7 +2,7 @@
 // このファイルはブラウザのバックグラウンドで動作し、プッシュ通知の受信と
 // アセットキャッシュによる高速化を担います
 
-const CACHE_VERSION = 'v2';
+const CACHE_VERSION = 'v3';
 const STATIC_CACHE = `kendai-static-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `kendai-runtime-${CACHE_VERSION}`;
 
