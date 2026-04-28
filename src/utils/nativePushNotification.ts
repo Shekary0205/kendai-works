@@ -13,9 +13,31 @@ import { projectId } from './supabase/info';
 
 /**
  * Capacitorネイティブ環境で動作しているかチェック
+ * 複数の方法で検出して確実性を高める
  */
 export function isNativeApp(): boolean {
-  return Capacitor.isNativePlatform();
+  if (typeof window === 'undefined') return false;
+
+  // 1. Capacitor 公式 API
+  try {
+    if (Capacitor.isNativePlatform && Capacitor.isNativePlatform()) return true;
+  } catch {}
+
+  // 2. window.Capacitor が注入されている (ブリッジが動いている証拠)
+  const w = window as any;
+  if (w.Capacitor && (w.Capacitor.isNativePlatform || w.Capacitor.platform)) {
+    const platform = typeof w.Capacitor.platform === 'string'
+      ? w.Capacitor.platform
+      : (typeof w.Capacitor.getPlatform === 'function' ? w.Capacitor.getPlatform() : null);
+    if (platform === 'android' || platform === 'ios') return true;
+  }
+
+  // 3. ユーザーエージェントによる検出（フォールバック）
+  // Capacitor 6 の Android WebView は独自の UA トークンを含む
+  const ua = navigator.userAgent || '';
+  if (/CapacitorWebView|com\.kendaiworks\.twa/i.test(ua)) return true;
+
+  return false;
 }
 
 /**

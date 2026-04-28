@@ -16,6 +16,8 @@ const config: CapacitorConfig = {
     allowMixedContent: false,
     captureInput: true,
     webContentsDebuggingEnabled: true,
+    // ネイティブアプリ判定用にユーザーエージェントへ識別子を追加
+    appendUserAgent: 'CapacitorWebView KendaiWorksApp',
   },
   plugins: {
     SplashScreen: {
