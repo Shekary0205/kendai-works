@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { ArrowLeft, Plus, Loader2, Wallet, CheckCircle2, XCircle, Clock, ChevronRight, FileText, Trash2, Download, Camera, ImagePlus, X, Receipt } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
-import ExcelJS from 'exceljs';
+// ExcelJSは動的インポートで遅延ロード（初回ロード時間短縮のため）
 
 interface BudgetItem {
   id: string;
@@ -818,6 +818,10 @@ export function AccountingManagement({
   // Excel出力
   const handleExportExcel = async (expense: ExpenseRequest) => {
     try {
+      // 動的インポート: ExcelJSは初回ロード時には読み込まず、Excel出力時にのみ取得
+      const ExcelJSModule = await import('exceljs');
+      const ExcelJS = ExcelJSModule.default;
+
       // テンプレートを取得
       const response = await fetch('/expense_template.xlsx');
       const arrayBuffer = await response.arrayBuffer();

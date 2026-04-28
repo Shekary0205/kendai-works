@@ -55,6 +55,30 @@
     build: {
       target: 'esnext',
       outDir: 'dist',
+      // 初回ロード時間短縮のためバンドルを分割
+      // 各チャンクは並列ダウンロード可能で、変更時も該当チャンクのみ再取得される
+      rollupOptions: {
+        output: {
+          manualChunks: (id) => {
+            if (id.includes('node_modules')) {
+              // 動的インポートで遅延ロードする重量級ライブラリは独立チャンクに
+              if (id.includes('exceljs')) return 'vendor-exceljs';
+              if (id.includes('recharts') || id.includes('d3-') || id.includes('victory-vendor')) return 'vendor-charts';
+              // 順番が重要: より具体的なものから先に判定
+              if (id.includes('lucide-react')) return 'vendor-icons';
+              if (id.includes('@radix-ui')) return 'vendor-radix';
+              if (id.includes('@supabase')) return 'vendor-supabase';
+              if (id.includes('date-fns')) return 'vendor-dates';
+              if (id.includes('embla-carousel')) return 'vendor-carousel';
+              if (id.includes('cmdk') || id.includes('vaul') || id.includes('sonner')) return 'vendor-ui';
+              if (id.includes('react-hook-form') || id.includes('react-day-picker') || id.includes('input-otp')) return 'vendor-forms';
+              if (id.includes('/react/') || id.includes('/react-dom/') || id.includes('scheduler')) return 'vendor-react';
+              return 'vendor';
+            }
+          },
+        },
+      },
+      chunkSizeWarningLimit: 1000,
     },
     server: {
       port: 3000,
