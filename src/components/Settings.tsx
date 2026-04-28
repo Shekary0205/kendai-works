@@ -9,6 +9,7 @@ import {
   unsubscribeFromPushNotificationsForAllOrganizations,
   isPushNotificationEnabled
 } from '../utils/pushNotification';
+import { isNativeApp, initializeNativePushNotifications, removeFCMTokenFromServer } from '../utils/nativePushNotification';
 import { projectId, publicAnonKey } from '../utils/supabase/info';
 import { createClient } from '../utils/supabase/client';
 
@@ -233,6 +234,27 @@ export function Settings({
   const handleTogglePushNotification = async () => {
     setIsTogglingPush(true);
     try {
+      // ネイティブアプリ（Capacitor）の場合は FCM 経由で処理
+      if (isNativeApp()) {
+        if (pushNotificationEnabled) {
+          // 無効化
+          await removeFCMTokenFromServer();
+          setPushNotificationEnabled(false);
+          alert('プッシュ通知を無効にしました');
+        } else {
+          // 有効化
+          const ok = await initializeNativePushNotifications(currentUserId);
+          if (ok) {
+            setPushNotificationEnabled(true);
+            alert('プッシュ通知を有効にしました');
+          } else {
+            alert('プッシュ通知の設定に失敗しました。端末の設定で通知が許可されているか確認してください。');
+          }
+        }
+        return;
+      }
+
+      // ブラウザの場合は従来通り Web Push (VAPID)
       if (pushNotificationEnabled) {
         // 無効化（全団体から）
         const success = await unsubscribeFromPushNotificationsForAllOrganizations(currentUserId);

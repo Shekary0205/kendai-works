@@ -11024,9 +11024,196 @@ app.delete("/make-server-04680042/push-subscriptions/all", async (c) => {
   }
 });
 
+// ===== ネイティブアプリ用 FCMトークン管理 =====
+
+// FCMトークンを保存（Capacitor Androidネイティブアプリ用）
+app.post("/make-server-04680042/push-subscriptions/fcm", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const { fcmToken } = await c.req.json();
+
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    if (!fcmToken) return c.json({ error: 'fcmToken is required' }, 400);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    // KVに保存（user_id → FCMトークン）
+    await kv.set(`fcm_token:${user.id}`, { token: fcmToken, updated_at: new Date().toISOString() });
+
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('Save FCM token error:', error);
+    return c.json({ error: `FCMトークン保存中にエラー: ${error.message}` }, 500);
+  }
+});
+
+// FCMトークンを削除
+app.delete("/make-server-04680042/push-subscriptions/fcm", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    await kv.del(`fcm_token:${user.id}`);
+
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('Delete FCM token error:', error);
+    return c.json({ error: `FCMトークン削除中にエラー: ${error.message}` }, 500);
+  }
+});
+
+// FCM HTTP v1 API でプッシュ通知を送信
+// 環境変数 FCM_SERVICE_ACCOUNT_JSON にFirebase Admin SDK のサービスアカウントJSON文字列を設定
+async function sendFCMNotification(fcmToken: string, payload: {
+  title: string;
+  body: string;
+  data?: Record<string, unknown>;
+}): Promise<boolean> {
+  try {
+    const serviceAccountJson = Deno.env.get('FCM_SERVICE_ACCOUNT_JSON');
+    if (!serviceAccountJson) {
+      console.warn('[FCM] FCM_SERVICE_ACCOUNT_JSON not configured');
+      return false;
+    }
+
+    const serviceAccount = JSON.parse(serviceAccountJson);
+    const accessToken = await getFCMAccessToken(serviceAccount);
+    if (!accessToken) return false;
+
+    const projectId = serviceAccount.project_id;
+    const url = `https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`;
+
+    // dataフィールドの値はすべて文字列に変換（FCM v1の仕様）
+    const stringData: Record<string, string> = {};
+    if (payload.data) {
+      for (const [key, value] of Object.entries(payload.data)) {
+        if (value !== undefined && value !== null) {
+          stringData[key] = typeof value === 'string' ? value : JSON.stringify(value);
+        }
+      }
+    }
+
+    const message = {
+      message: {
+        token: fcmToken,
+        notification: {
+          title: payload.title,
+          body: payload.body,
+        },
+        data: stringData,
+        android: {
+          priority: 'HIGH' as const,
+          notification: {
+            channel_id: 'kendai_works_default',
+            sound: 'default',
+            click_action: 'FLUTTER_NOTIFICATION_CLICK',
+          },
+        },
+      },
+    };
+
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(message),
+    });
+
+    if (!response.ok) {
+      const errBody = await response.text();
+      console.error(`[FCM] Send failed (${response.status}):`, errBody);
+      return false;
+    }
+
+    console.log(`[FCM] Notification sent to token ending ...${fcmToken.slice(-8)}`);
+    return true;
+  } catch (e) {
+    console.error('[FCM] sendFCMNotification error:', e);
+    return false;
+  }
+}
+
+// FCMアクセストークンをサービスアカウントから生成（Google OAuth2 JWT Bearer）
+async function getFCMAccessToken(serviceAccount: { client_email: string; private_key: string }): Promise<string | null> {
+  try {
+    const now = Math.floor(Date.now() / 1000);
+    const payload = {
+      iss: serviceAccount.client_email,
+      scope: 'https://www.googleapis.com/auth/firebase.messaging',
+      aud: 'https://oauth2.googleapis.com/token',
+      iat: now,
+      exp: now + 3600,
+    };
+
+    // PEM形式の秘密鍵をインポート
+    const pemKey = serviceAccount.private_key.replace(/\\n/g, '\n');
+    const pemHeader = '-----BEGIN PRIVATE KEY-----';
+    const pemFooter = '-----END PRIVATE KEY-----';
+    const pemContents = pemKey.replace(pemHeader, '').replace(pemFooter, '').replace(/\s/g, '');
+    const binaryDer = Uint8Array.from(atob(pemContents), c => c.charCodeAt(0));
+
+    const cryptoKey = await crypto.subtle.importKey(
+      'pkcs8',
+      binaryDer.buffer,
+      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+      false,
+      ['sign']
+    );
+
+    // JWTを生成
+    const header = { alg: 'RS256', typ: 'JWT' };
+    const encodeBase64Url = (obj: object) =>
+      btoa(JSON.stringify(obj)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+    const headerB64 = encodeBase64Url(header);
+    const payloadB64 = encodeBase64Url(payload);
+    const data = new TextEncoder().encode(`${headerB64}.${payloadB64}`);
+
+    const signature = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', cryptoKey, data);
+    const signatureB64 = btoa(String.fromCharCode(...new Uint8Array(signature)))
+      .replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+
+    const jwt = `${headerB64}.${payloadB64}.${signatureB64}`;
+
+    // OAuth2 トークンエンドポイントにリクエスト
+    const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${jwt}`,
+    });
+
+    if (!tokenResponse.ok) {
+      console.error('[FCM] OAuth token request failed:', await tokenResponse.text());
+      return null;
+    }
+
+    const tokenData = await tokenResponse.json();
+    return tokenData.access_token;
+  } catch (e) {
+    console.error('[FCM] getFCMAccessToken error:', e);
+    return null;
+  }
+}
+
 // プッシュ通知を送信するヘルパー関数
 // organizationId は任意。未指定または該当サブスクリプションがない場合は
 // 当該ユーザーの任意のサブスクリプションにフォールバックする。
+// ネイティブアプリ用FCMトークンが存在する場合は FCM 経由でも送信する。
 async function sendPushNotification(
   supabase: ReturnType<typeof createClient>,
   targetUserId: string,
@@ -11037,8 +11224,19 @@ async function sendPushNotification(
     data?: Record<string, unknown>;
   }
 ): Promise<boolean> {
+  // ネイティブアプリ用FCMトークンがあれば FCM 経由でも送信
+  let fcmSent = false;
   try {
-    // ユーザーの全サブスクリプションを取得（団体ごとに1件ずつ存在する可能性あり）
+    const fcmEntry = await kv.get(`fcm_token:${targetUserId}`);
+    if (fcmEntry?.token) {
+      fcmSent = await sendFCMNotification(fcmEntry.token, payload);
+    }
+  } catch (e) {
+    console.error('[push] FCM send error:', e);
+  }
+
+  try {
+    // ユーザーの全Web Pushサブスクリプションを取得
     const { data: allSubs, error: listError } = await supabase
       .from('push_subscriptions')
       .select('endpoint, p256dh, auth, organization_id')
@@ -11046,12 +11244,12 @@ async function sendPushNotification(
 
     if (listError) {
       console.error(`Failed to fetch push subscriptions for user ${targetUserId}:`, listError);
-      return false;
+      return fcmSent;
     }
 
     if (!allSubs || allSubs.length === 0) {
-      console.log(`[push] No subscription for user ${targetUserId}`);
-      return false;
+      if (!fcmSent) console.log(`[push] No subscription for user ${targetUserId}`);
+      return fcmSent;
     }
 
     // 指定団体のサブスクリプションを優先、なければ最初のもの
