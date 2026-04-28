@@ -11025,10 +11025,12 @@ app.delete("/make-server-04680042/push-subscriptions/all", async (c) => {
 });
 
 // プッシュ通知を送信するヘルパー関数
+// organizationId は任意。未指定または該当サブスクリプションがない場合は
+// 当該ユーザーの任意のサブスクリプションにフォールバックする。
 async function sendPushNotification(
   supabase: ReturnType<typeof createClient>,
   targetUserId: string,
-  organizationId: string,
+  organizationId: string | null | undefined,
   payload: {
     title: string;
     body: string;
@@ -11048,12 +11050,16 @@ async function sendPushNotification(
     }
 
     if (!allSubs || allSubs.length === 0) {
-      console.log(`No push subscription found for user ${targetUserId}`);
+      console.log(`[push] No subscription for user ${targetUserId}`);
       return false;
     }
 
     // 指定団体のサブスクリプションを優先、なければ最初のもの
-    const subscription = allSubs.find((s: { organization_id: string }) => s.organization_id === organizationId) || allSubs[0];
+    const subscription = (organizationId
+      ? allSubs.find((s: { organization_id: string }) => s.organization_id === organizationId)
+      : null) || allSubs[0];
+
+    // 注: 同一デバイスは org が違っても同じ endpoint に対して保存されるため、1つ送れば届く
 
     // プッシュ通知を送信
     const pushSubscription = {
@@ -11669,7 +11675,8 @@ app.post("/make-server-04680042/cross-org-chats/:organizationId/:partnerId/messa
     messages.push(newMessage);
     await kv.set(messagesKey, messages);
 
-    // プッシュ通知を送信（相手の所属団体IDを取得して送信）
+    // プッシュ通知を送信（クロスオーグDM）
+    // sendPushNotification は organizationId なしでも任意のサブスクリプションにフォールバックする
     try {
       const senderName = user.user_metadata?.name || user.email || 'Unknown';
       let notificationBody = content;
@@ -11684,30 +11691,17 @@ app.post("/make-server-04680042/cross-org-chats/:organizationId/:partnerId/messa
       }
       if (notificationBody.length > 50) notificationBody = notificationBody.substring(0, 50) + '...';
 
-      // 相手の所属団体を取得
-      const { data: partnerMemberships } = await supabase
-        .from('organization_members')
-        .select('organization_id')
-        .eq('user_id', partnerId);
-
-      if (partnerMemberships && partnerMemberships.length > 0) {
-        // 相手の全団体サブスクリプションに対して送信を試行
-        for (const membership of partnerMemberships) {
-          const sent = await sendPushNotification(supabase, partnerId, membership.organization_id, {
-            title: `${senderName} さんからメッセージ`,
-            body: notificationBody,
-            data: {
-              type: 'chat_message',
-              relatedId: newMessage.id,
-              senderId: user.id,
-              link: `chat:crossOrgMember:${user.id}`,
-              organizationId: membership.organization_id,
-              tag: `chat_message-${newMessage.id}`,
-            },
-          });
-          if (sent) break; // 1つ送信成功したら終了
-        }
-      }
+      await sendPushNotification(supabase, partnerId, null, {
+        title: `${senderName} さんからメッセージ`,
+        body: notificationBody,
+        data: {
+          type: 'chat_message',
+          relatedId: newMessage.id,
+          senderId: user.id,
+          link: `chat:crossOrgMember:${user.id}`,
+          tag: `chat_message-${newMessage.id}`,
+        },
+      });
     } catch (pushError) {
       console.error('Cross-org push notification error:', pushError);
     }
