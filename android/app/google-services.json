@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1038922945880",
+    "project_id": "kendai-works",
+    "storage_bucket": "kendai-works.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1038922945880:android:bc664cf8f64a6a72c8012d",
+        "android_client_info": {
+          "package_name": "com.kendaiworks.twa"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAJx5xb64r08bFfwKuwVPdphkk50dAh8uE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
