@@ -2,7 +2,7 @@
 // このファイルはブラウザのバックグラウンドで動作し、プッシュ通知の受信と
 // アセットキャッシュによる高速化を担います
 
-const CACHE_VERSION = 'v1';
+const CACHE_VERSION = 'v2';
 const STATIC_CACHE = `kendai-static-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `kendai-runtime-${CACHE_VERSION}`;
 
@@ -38,20 +38,39 @@ self.addEventListener('fetch', function(event) {
   }
 
   // /assets/ 配下（ハッシュ付きビルド成果物）は Cache First
+  // 初回アクセス時に確実にキャッシュに保存され、以降は即座にキャッシュから返る
   if (url.pathname.startsWith('/assets/')) {
     event.respondWith(cacheFirst(request, STATIC_CACHE));
     return;
   }
 
-  // HTML ナビゲーション系は Network First（最新を取りに行きつつフォールバック）
+  // HTML ナビゲーション系は Stale-While-Revalidate（即座に表示しつつ更新）
+  // Network First だと、ネットワークが遅い場合に長時間白画面になる
   if (request.mode === 'navigate' || request.destination === 'document') {
-    event.respondWith(networkFirst(request, RUNTIME_CACHE));
+    event.respondWith(staleWhileRevalidateWithFallback(request, RUNTIME_CACHE));
     return;
   }
 
   // それ以外（画像、CSS、SVG等）は Stale-While-Revalidate
   event.respondWith(staleWhileRevalidate(request, RUNTIME_CACHE));
 });
+
+// HTML 専用: Stale-While-Revalidate + index.html フォールバック
+async function staleWhileRevalidateWithFallback(request, cacheName) {
+  const cache = await caches.open(cacheName);
+  const cached = await cache.match(request);
+  const fetchPromise = fetch(request).then(response => {
+    if (response.ok) cache.put(request, response.clone());
+    return response;
+  }).catch(async () => {
+    if (cached) return cached;
+    const indexCached = await cache.match('/index.html') || await cache.match('/');
+    if (indexCached) return indexCached;
+    return new Response('オフラインです', { status: 504 });
+  });
+  // キャッシュがあれば即返す。なければネットワークを待つ
+  return cached || fetchPromise;
+}
 
 // Cache First: キャッシュがあれば即返す。なければネットワーク
 async function cacheFirst(request, cacheName) {

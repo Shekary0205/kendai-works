@@ -26,22 +26,42 @@ interface UserData {
   id: string;
 }
 
-export default function App() {
-  const [currentScreen, setCurrentScreenState] = useState<ScreenType>('login');
-  const [userData, setUserData] = useState<UserData | null>(null);
-  const [selectedOrganization, setSelectedOrganization] = useState<Organization | null>(() => {
-    // localStorageから団体情報を復元
-    const saved = localStorage.getItem('selectedOrganization');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch {
-        return null;
-      }
+// キャッシュキー
+const CACHED_USER_DATA_KEY = 'cachedUserData';
+const CACHED_ORG_KEY = 'selectedOrganization';
+
+// 起動時にキャッシュから復元（スピナー表示を回避するため即座にUIを描画）
+function loadCachedUserData(): UserData | null {
+  try {
+    const raw = localStorage.getItem(CACHED_USER_DATA_KEY);
+    if (!raw) return null;
+    const data = JSON.parse(raw);
+    if (data && data.id && Array.isArray(data.organizations)) {
+      return data;
     }
-    return null;
-  });
-  const [loading, setLoading] = useState(true);
+  } catch {}
+  return null;
+}
+
+function loadCachedOrganization(): Organization | null {
+  try {
+    const saved = localStorage.getItem(CACHED_ORG_KEY);
+    if (saved) return JSON.parse(saved);
+  } catch {}
+  return null;
+}
+
+export default function App() {
+  const cachedUser = loadCachedUserData();
+  const cachedOrg = loadCachedOrganization();
+  // キャッシュがあれば即座にダッシュボードへ。背景でセッション検証を行う
+  const initialScreen: ScreenType = cachedUser && cachedOrg ? 'dashboard' : 'login';
+
+  const [currentScreen, setCurrentScreenState] = useState<ScreenType>(initialScreen);
+  const [userData, setUserData] = useState<UserData | null>(cachedUser);
+  const [selectedOrganization, setSelectedOrganization] = useState<Organization | null>(cachedOrg);
+  // キャッシュがある場合はスピナーを出さない（楽観的UI）
+  const [loading, setLoading] = useState(!cachedUser);
   const [isRecoveryMode, setIsRecoveryMode] = useState(false);
   const isRecoveryModeRef = useRef(false);
   const [showFirstLoginGuide, setShowFirstLoginGuide] = useState(false);
@@ -53,6 +73,16 @@ export default function App() {
     setIsRecoveryMode(value);
     isRecoveryModeRef.current = value;
   };
+
+  // userData をキャッシュ付き setter でラップ
+  const setUserDataCached = useCallback((data: UserData | null) => {
+    setUserData(data);
+    if (data) {
+      try { localStorage.setItem(CACHED_USER_DATA_KEY, JSON.stringify(data)); } catch {}
+    } else {
+      try { localStorage.removeItem(CACHED_USER_DATA_KEY); } catch {}
+    }
+  }, []);
 
   // 画面変更時にブラウザ履歴を更新（ログイン前の画面のみ）
   const setCurrentScreen = (screen: ScreenType, addToHistory = true) => {
@@ -366,7 +396,7 @@ export default function App() {
           email: session.user.email || '',
           organizations,
         };
-        setUserData(currentUserData);
+        setUserDataCached(currentUserData);
 
         // 初回ログインかどうかをチェック（ユーザーIDごとに管理）
         const firstLoginKey = `firstLoginGuideShown_${session.user.id}`;
@@ -398,10 +428,18 @@ export default function App() {
           setCurrentScreenState('organizationSelector');
         }
       } else {
-        // 未ログインの場合: 招待リンクデータがあれば登録画面へ
+        // 未ログインの場合: キャッシュをクリアしてログイン画面に戻す
+        // (キャッシュからダッシュボードを楽観的に表示していた場合に対応)
+        setUserDataCached(null);
+        setSelectedOrganization(null);
+        localStorage.removeItem('selectedOrganization');
+
+        // 招待リンクデータがあれば登録画面へ
         const pendingInviteData = localStorage.getItem('pendingInviteData');
         if (pendingInviteData) {
           setCurrentScreenState('register');
+        } else {
+          setCurrentScreenState('login');
         }
       }
       setLoading(false);
@@ -502,7 +540,7 @@ export default function App() {
           email: session.user.email || '',
           organizations,
         };
-        setUserData(currentUserData);
+        setUserDataCached(currentUserData);
 
         // 初回ログインかどうかをチェック（ユーザーIDごとに管理）
         const firstLoginKey = `firstLoginGuideShown_${session.user.id}`;
@@ -529,7 +567,7 @@ export default function App() {
         }
         setCurrentScreenState('organizationSelector');
       } else if (event === 'SIGNED_OUT') {
-        setUserData(null);
+        setUserDataCached(null);
         setSelectedOrganization(null);
         localStorage.removeItem('selectedOrganization');
         setCurrentScreenState('login');
@@ -567,7 +605,7 @@ export default function App() {
 
   const handleOrganizationJoined = (org: Organization) => {
     if (userData) {
-      setUserData({
+      setUserDataCached({
         ...userData,
         organizations: [...userData.organizations, org],
       });
@@ -577,7 +615,7 @@ export default function App() {
   const handleOrganizationCreated = (org: Organization) => {
     if (userData) {
       // 組織リストに追加
-      setUserData({
+      setUserDataCached({
         ...userData,
         organizations: [...userData.organizations, org],
       });
