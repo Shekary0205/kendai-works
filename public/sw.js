@@ -1,5 +1,99 @@
-// Service Worker for Push Notifications
-// このファイルはブラウザのバックグラウンドで動作し、プッシュ通知を受信します
+// Service Worker for Push Notifications & Caching
+// このファイルはブラウザのバックグラウンドで動作し、プッシュ通知の受信と
+// アセットキャッシュによる高速化を担います
+
+const CACHE_VERSION = 'v1';
+const STATIC_CACHE = `kendai-static-${CACHE_VERSION}`;
+const RUNTIME_CACHE = `kendai-runtime-${CACHE_VERSION}`;
+
+// 起動時にプリキャッシュするコアファイル
+const CORE_ASSETS = [
+  '/',
+  '/index.html',
+  '/manifest.json',
+  '/icon-192x192.svg',
+  '/icon-512x512.svg',
+];
+
+// =====================
+// キャッシュ戦略
+// =====================
+
+// fetch イベントをハンドリング
+self.addEventListener('fetch', function(event) {
+  const request = event.request;
+  const url = new URL(request.url);
+
+  // GET 以外はキャッシュしない
+  if (request.method !== 'GET') return;
+
+  // 自分のオリジン以外（Supabase等のAPI）はネットワーク優先＆キャッシュしない
+  if (url.origin !== self.location.origin) {
+    return;
+  }
+
+  // Supabase Edge Function や API リクエストはキャッシュしない
+  if (url.pathname.startsWith('/api') || url.pathname.includes('functions/v1')) {
+    return;
+  }
+
+  // /assets/ 配下（ハッシュ付きビルド成果物）は Cache First
+  if (url.pathname.startsWith('/assets/')) {
+    event.respondWith(cacheFirst(request, STATIC_CACHE));
+    return;
+  }
+
+  // HTML ナビゲーション系は Network First（最新を取りに行きつつフォールバック）
+  if (request.mode === 'navigate' || request.destination === 'document') {
+    event.respondWith(networkFirst(request, RUNTIME_CACHE));
+    return;
+  }
+
+  // それ以外（画像、CSS、SVG等）は Stale-While-Revalidate
+  event.respondWith(staleWhileRevalidate(request, RUNTIME_CACHE));
+});
+
+// Cache First: キャッシュがあれば即返す。なければネットワーク
+async function cacheFirst(request, cacheName) {
+  const cache = await caches.open(cacheName);
+  const cached = await cache.match(request);
+  if (cached) return cached;
+  try {
+    const response = await fetch(request);
+    if (response.ok) cache.put(request, response.clone());
+    return response;
+  } catch (e) {
+    return new Response('', { status: 504 });
+  }
+}
+
+// Network First: ネットワークを試し、失敗したらキャッシュ
+async function networkFirst(request, cacheName) {
+  const cache = await caches.open(cacheName);
+  try {
+    const response = await fetch(request);
+    if (response.ok) cache.put(request, response.clone());
+    return response;
+  } catch (e) {
+    const cached = await cache.match(request);
+    if (cached) return cached;
+    // index.html フォールバック
+    const indexCached = await cache.match('/index.html');
+    if (indexCached) return indexCached;
+    return new Response('オフラインです', { status: 504 });
+  }
+}
+
+// Stale-While-Revalidate: キャッシュを即返しつつ、バックグラウンドで更新
+async function staleWhileRevalidate(request, cacheName) {
+  const cache = await caches.open(cacheName);
+  const cached = await cache.match(request);
+  const fetchPromise = fetch(request).then(response => {
+    if (response.ok) cache.put(request, response.clone());
+    return response;
+  }).catch(() => cached);
+  return cached || fetchPromise;
+}
 
 // プッシュ通知を受信した時の処理
 self.addEventListener('push', function(event) {
@@ -111,13 +205,27 @@ self.addEventListener('notificationclick', function(event) {
 // Service Workerがインストールされた時
 self.addEventListener('install', function(event) {
   console.log('[Service Worker] Installing...');
-  // 即座にアクティブ化
-  self.skipWaiting();
+  // コアファイルをプリキャッシュ
+  event.waitUntil(
+    caches.open(STATIC_CACHE).then(cache => {
+      return cache.addAll(CORE_ASSETS).catch(err => {
+        console.warn('[SW] Pre-cache partial failure:', err);
+      });
+    }).then(() => self.skipWaiting())
+  );
 });
 
 // Service Workerがアクティブになった時
 self.addEventListener('activate', function(event) {
   console.log('[Service Worker] Activated');
-  // 全てのクライアントを即座にコントロール
-  event.waitUntil(clients.claim());
+  // 古いバージョンのキャッシュを削除
+  event.waitUntil(
+    caches.keys().then(keys => {
+      return Promise.all(
+        keys
+          .filter(key => key.startsWith('kendai-') && key !== STATIC_CACHE && key !== RUNTIME_CACHE)
+          .map(key => caches.delete(key))
+      );
+    }).then(() => clients.claim())
+  );
 });
