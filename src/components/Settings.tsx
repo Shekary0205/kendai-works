@@ -214,6 +214,20 @@ export function Settings({
   // プッシュ通知の状態を初期化
   useEffect(() => {
     const initPushNotification = async () => {
+      // ネイティブアプリ(Capacitor)の場合は常にサポートあり扱い
+      if (isNativeApp()) {
+        setPushNotificationSupported(true);
+        // ネイティブの通知許可状態を確認
+        try {
+          const { PushNotifications } = await import('@capacitor/push-notifications');
+          const status = await PushNotifications.checkPermissions();
+          setPushNotificationEnabled(status.receive === 'granted');
+        } catch (e) {
+          console.error('Native push status check failed:', e);
+        }
+        return;
+      }
+
       // ブラウザがプッシュ通知をサポートしているか確認
       const supported = isPushNotificationSupported();
       setPushNotificationSupported(supported);
