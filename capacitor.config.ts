@@ -4,8 +4,14 @@ const config: CapacitorConfig = {
   appId: 'com.kendaiworks.twa',
   appName: 'KENDAI WORKS',
   webDir: 'dist',
-  // Webアセットを APK に同梱して、ネイティブアプリとして動作させる
-  // server.url を設定するとリモートURLを表示するが、ここではローカルバンドルを使う
+  // Vercelにホストされた本番Webアプリを WebView で読み込む
+  // これにより認証・DB接続・CORSすべて従来通り動作する
+  // ネイティブAPI（プッシュ通知等）は Capacitor プラグイン経由で利用可能
+  server: {
+    url: 'https://kendai-works.vercel.app',
+    cleartext: false,
+    androidScheme: 'https',
+  },
   android: {
     allowMixedContent: false,
     captureInput: true,
