@@ -1490,13 +1490,6 @@ export function Settings({
               お使いのブラウザはプッシュ通知に対応していません。
               Chrome、Firefox、Edgeなどの最新ブラウザをご利用ください。
             </p>
-            {/* デバッグ情報（一時的） */}
-            <div className="mt-3 p-2 bg-white border border-yellow-300 rounded text-xs font-mono text-gray-700 break-all">
-              <div>Native: {String(isNativeApp())}</div>
-              <div>window.Capacitor: {typeof (window as any).Capacitor !== 'undefined' ? 'exists' : 'undefined'}</div>
-              <div>Platform: {(window as any).Capacitor?.getPlatform?.() || (window as any).Capacitor?.platform || 'n/a'}</div>
-              <div className="mt-1">UA: {navigator.userAgent.substring(0, 150)}...</div>
-            </div>
           </div>
         ) : (
           <div className="space-y-4">
@@ -1528,7 +1521,8 @@ export function Settings({
               </button>
             </div>
 
-            {getNotificationPermission() === 'denied' && (
+            {/* ネイティブアプリではこの警告は表示しない（Web Notification APIに依存するため） */}
+            {!isNativeApp() && getNotificationPermission() === 'denied' && (
               <div className="p-4 bg-red-50 border border-red-200 rounded-lg">
                 <p className="text-red-800 text-sm">
                   通知がブロックされています。ブラウザの設定から通知を許可してください。
