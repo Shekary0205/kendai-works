@@ -4,12 +4,10 @@ const config: CapacitorConfig = {
   appId: 'com.kendaiworks.twa',
   appName: 'KENDAI WORKS',
   webDir: 'dist',
-  // Vercelにホストされた本番Webアプリを WebView で読み込む
-  // これにより認証・DB接続・CORSすべて従来通り動作する
-  // ネイティブAPI（プッシュ通知等）は Capacitor プラグイン経由で利用可能
+  // APKに同梱したdist/から読み込む（オフライン起動・ロード時間ゼロ）
+  // server: { url: ... } は使わない（リモートURLを取りに行くと毎回ロード時間が発生する）
+  // WebViewのオリジンは https://localhost、APIはSupabaseに対してクロスオリジンで通常通り動作
   server: {
-    url: 'https://kendai-works.vercel.app',
-    cleartext: false,
     androidScheme: 'https',
   },
   android: {
