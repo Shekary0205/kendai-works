@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client";
 import App from "./App.tsx";
 import "./index.css";
 import { initSupabaseStorage } from "./utils/supabase/client";
+import { setupNativePushListeners } from "./utils/nativePushNotification";
 
 // ネイティブ環境では Capacitor Preferences から localStorage へトークンを復元
 // Reactレンダー前に完了させて、最初のセッション読み取りで確実にトークンを返せるようにする
@@ -9,6 +10,13 @@ async function bootstrap() {
   await initSupabaseStorage().catch(err => {
     console.warn('[bootstrap] supabase storage init failed:', err);
   });
+
+  // ネイティブプッシュ通知のリスナーをアプリ起動時に必ず設定
+  // → これによりアプリ起動中の通知タップが確実にディープリンクを発火する
+  setupNativePushListeners().catch(err => {
+    console.warn('[bootstrap] push listener setup failed:', err);
+  });
+
   createRoot(document.getElementById("root")!).render(<App />);
 }
 

@@ -50,8 +50,98 @@ export function isNativeApp(): boolean {
   return false;
 }
 
+// アプリ起動時に1回だけリスナーをセットアップする（ユーザーIDなしでもOK）
+let listenersInitialized = false;
+let pendingUserId: string | null = null;
+
 /**
- * ネイティブプッシュ通知を初期化＆FCMトークンをサーバーに登録
+ * アプリ起動時にFCMリスナーをセットアップする
+ * userId は後から setNativePushUserId() で設定可能
+ */
+export async function setupNativePushListeners(): Promise<void> {
+  if (!isNativeApp()) return;
+  if (listenersInitialized) return;
+  listenersInitialized = true;
+
+  try {
+    // 既存のリスナーをクリア（重複防止）
+    await PushNotifications.removeAllListeners();
+
+    // FCMトークン受信時：保存待ちのuserIdがあればすぐ保存、なければキャッシュ
+    let cachedToken: string | null = null;
+    PushNotifications.addListener('registration', async (token: Token) => {
+      console.log('[Native Push] FCM token received:', token.value.substring(0, 20) + '...');
+      cachedToken = token.value;
+      if (pendingUserId) {
+        await saveFCMTokenToServer(token.value, pendingUserId);
+      }
+    });
+
+    PushNotifications.addListener('registrationError', (err) => {
+      console.error('[Native Push] Registration error:', err);
+    });
+
+    // フォアグラウンド受信
+    PushNotifications.addListener('pushNotificationReceived', (notification: PushNotificationSchema) => {
+      console.log('[Native Push] Notification received (foreground):', notification);
+    });
+
+    // 通知タップ時：ディープリンク処理
+    PushNotifications.addListener('pushNotificationActionPerformed', (action: ActionPerformed) => {
+      console.log('[Native Push] Notification tapped:', action);
+      const data = action.notification.data;
+      if (data?.link) {
+        const url = new URL(window.location.href);
+        url.searchParams.set('notificationLink', data.link);
+        if (data.organizationId) {
+          url.searchParams.set('notificationOrgId', data.organizationId);
+        }
+        window.history.replaceState({}, '', url.toString());
+        window.dispatchEvent(new CustomEvent('native-push-navigate', { detail: data }));
+      }
+    });
+
+    // userId がセットされている＆権限が granted なら register を発火
+    const status = await PushNotifications.checkPermissions();
+    if (status.receive === 'granted') {
+      await PushNotifications.register();
+    }
+
+    // tokenをキャッシュしておいて、後でuserIdが来たら保存
+    (window as any).__cachedFCMToken = () => cachedToken;
+  } catch (e) {
+    console.error('[Native Push] Setup listeners failed:', e);
+  }
+}
+
+/**
+ * userId をセット（ログイン時に呼ぶ）
+ * 既にFCMトークン取得済みなら即座にサーバー保存
+ */
+export async function setNativePushUserId(userId: string): Promise<void> {
+  if (!isNativeApp()) return;
+  pendingUserId = userId;
+
+  // 既にtokenがキャッシュされていれば即座に保存
+  const getCachedToken = (window as any).__cachedFCMToken;
+  if (typeof getCachedToken === 'function') {
+    const token = getCachedToken();
+    if (token) {
+      await saveFCMTokenToServer(token, userId);
+    }
+  }
+
+  // 権限あり＆未登録なら登録を試行
+  try {
+    const status = await PushNotifications.checkPermissions();
+    if (status.receive === 'granted') {
+      await PushNotifications.register();
+    }
+  } catch {}
+}
+
+/**
+ * ネイティブプッシュ通知を初期化＆FCMトークンをサーバーに登録（既存呼び出し互換）
  */
 export async function initializeNativePushNotifications(userId: string): Promise<boolean> {
   if (!isNativeApp()) {
@@ -59,6 +149,10 @@ export async function initializeNativePushNotifications(userId: string): Promise
   }
 
   try {
+    // リスナーをセットアップ（重複しても1回しか動かない）
+    await setupNativePushListeners();
+    pendingUserId = userId;
+
     // 通知許可をリクエスト
     const permStatus = await PushNotifications.checkPermissions();
     let permission = permStatus.receive;
@@ -73,43 +167,7 @@ export async function initializeNativePushNotifications(userId: string): Promise
       return false;
     }
 
-    // 既存のリスナーをクリア
-    await PushNotifications.removeAllListeners();
-
-    // FCMトークンの登録待ち
-    PushNotifications.addListener('registration', async (token: Token) => {
-      console.log('[Native Push] FCM token received:', token.value);
-      await saveFCMTokenToServer(token.value, userId);
-    });
-
-    PushNotifications.addListener('registrationError', (err) => {
-      console.error('[Native Push] Registration error:', err);
-    });
-
-    // 通知受信時 (フォアグラウンド)
-    PushNotifications.addListener('pushNotificationReceived', (notification: PushNotificationSchema) => {
-      console.log('[Native Push] Notification received:', notification);
-      // フォアグラウンドでも通知を表示する処理（必要なら）
-    });
-
-    // 通知タップ時
-    PushNotifications.addListener('pushNotificationActionPerformed', (action: ActionPerformed) => {
-      console.log('[Native Push] Notification action:', action);
-      const data = action.notification.data;
-      if (data?.link) {
-        // ディープリンク処理: ハッシュ／パラメータでアプリ内ナビゲーションを促す
-        const url = new URL(window.location.href);
-        url.searchParams.set('notificationLink', data.link);
-        if (data.organizationId) {
-          url.searchParams.set('notificationOrgId', data.organizationId);
-        }
-        window.history.replaceState({}, '', url.toString());
-        // App.tsxの useEffect が拾って遷移する
-        window.dispatchEvent(new CustomEvent('native-push-navigate', { detail: data }));
-      }
-    });
-
-    // 登録開始
+    // 登録（FCMトークン取得トリガー）
     await PushNotifications.register();
     return true;
   } catch (error) {

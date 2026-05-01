@@ -11234,19 +11234,24 @@ async function sendPushNotification(
     data?: Record<string, unknown>;
   }
 ): Promise<boolean> {
-  // ネイティブアプリ用FCMトークンがあれば FCM 経由でも送信
+  // ネイティブアプリ用FCMトークンがあれば FCM 経由で優先送信
+  // FCMが成功した場合は Web Push 送信をスキップ（重複通知防止）
   let fcmSent = false;
   try {
     const fcmEntry = await kv.get(`fcm_token:${targetUserId}`);
     if (fcmEntry?.token) {
       fcmSent = await sendFCMNotification(fcmEntry.token, payload);
+      if (fcmSent) {
+        console.log(`[push] FCM sent successfully for user ${targetUserId}, skipping Web Push`);
+        return true; // ネイティブアプリに届いたのでWeb Pushはスキップ
+      }
     }
   } catch (e) {
     console.error('[push] FCM send error:', e);
   }
 
   try {
-    // ユーザーの全Web Pushサブスクリプションを取得
+    // ユーザーの全Web Pushサブスクリプションを取得（FCM未送信の場合のみ）
     const { data: allSubs, error: listError } = await supabase
       .from('push_subscriptions')
       .select('endpoint, p256dh, auth, organization_id')

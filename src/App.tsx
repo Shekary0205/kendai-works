@@ -11,6 +11,7 @@ import logoImage from 'figma:asset/338bfdeb86299bc349401f922f97a4d9c57b8c84.png'
 import { projectId, publicAnonKey } from './utils/supabase/info';
 import { useIOSPWA } from './hooks/useIOSPWA';
 import { prefetchDashboardData } from './utils/dataCache';
+import { setNativePushUserId } from './utils/nativePushNotification';
 
 type ScreenType = 'login' | 'register' | 'passwordReset' | 'updatePassword' | 'organizationSelector' | 'dashboard';
 
@@ -399,6 +400,9 @@ export default function App() {
         };
         setUserDataCached(currentUserData);
 
+        // ネイティブアプリのプッシュ通知用にuserIdをセット（FCMトークン保存）
+        setNativePushUserId(session.user.id).catch(err => console.warn('[App] setNativePushUserId failed:', err));
+
         // 初回ログインかどうかをチェック（ユーザーIDごとに管理）
         const firstLoginKey = `firstLoginGuideShown_${session.user.id}`;
         const hasSeenGuide = localStorage.getItem(firstLoginKey);
@@ -543,6 +547,9 @@ export default function App() {
         };
         setUserDataCached(currentUserData);
 
+        // ネイティブアプリのプッシュ通知用にuserIdをセット（FCMトークン保存）
+        setNativePushUserId(session.user.id).catch(err => console.warn('[App] setNativePushUserId failed:', err));
+
         // 初回ログインかどうかをチェック（ユーザーIDごとに管理）
         const firstLoginKey = `firstLoginGuideShown_${session.user.id}`;
         const hasSeenGuide = localStorage.getItem(firstLoginKey);
@@ -672,7 +679,8 @@ export default function App() {
     setPendingNotificationLink(link);
   }, [selectedOrganization, userData]);
 
-  // Service Workerからのプッシュ通知クリックメッセージを受信
+  // Service Workerからのプッシュ通知クリックメッセージを受信（Web Push）
+  // および ネイティブFCM通知タップ時のディープリンクイベントを受信
   useEffect(() => {
     const handleServiceWorkerMessage = (event: MessageEvent) => {
       if (event.data?.type === 'NOTIFICATION_CLICK') {
@@ -683,9 +691,20 @@ export default function App() {
       }
     };
 
-    navigator.serviceWorker?.addEventListener('message', handleServiceWorkerMessage);
+    // ネイティブFCMタップ時のカスタムイベント
+    const handleNativePushNavigate = (event: Event) => {
+      const detail = (event as CustomEvent).detail || {};
+      const link = detail.link;
+      const orgId = detail.organizationId;
+      if (link) {
+        handleNotificationFromOutside(link, orgId);
+      }
+    };
 
-    // 新規タブで開いた場合のURLパラメータ処理
+    navigator.serviceWorker?.addEventListener('message', handleServiceWorkerMessage);
+    window.addEventListener('native-push-navigate', handleNativePushNavigate);
+
+    // URLパラメータからの遷移（Web新規タブ／ネイティブ通知タップ起動時）
     const params = new URLSearchParams(window.location.search);
     const notificationLink = params.get('notificationLink');
     const notificationOrgId = params.get('notificationOrgId');
@@ -699,6 +718,7 @@ export default function App() {
 
     return () => {
       navigator.serviceWorker?.removeEventListener('message', handleServiceWorkerMessage);
+      window.removeEventListener('native-push-navigate', handleNativePushNavigate);
     };
   }, [handleNotificationFromOutside]);
 
