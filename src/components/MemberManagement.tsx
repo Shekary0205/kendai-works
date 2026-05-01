@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Users, Shield, Trash2, Activity, ArrowLeft, Loader2, User, Briefcase, Check, X, Building2 } from 'lucide-react';
+import { Users, Shield, Trash2, Activity, ArrowLeft, Loader2, User, Briefcase, Check, X, Building2, ChevronRight } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -374,28 +374,34 @@ export function MemberManagement({
           <ArrowLeft className="w-5 h-5" />
           ダッシュボードに戻る
         </button>
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex flex-col gap-4">
           <div>
             <h2 className="text-gray-900">メンバー管理</h2>
             <p className="text-gray-600 mt-1 text-sm sm:text-base">
               {organizationName}のメンバーを管理
             </p>
           </div>
-          <div className="flex flex-col sm:flex-row gap-2">
-            {/* 藤龍祭実行委員会の管理者のみ部門管理ボタンを表示 */}
-            {isFujiryusai && currentUserRole === 'admin' && (
-              <button
-                onClick={() => setShowDepartmentManagement(true)}
-                className="flex items-center gap-2 px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition-colors text-sm shadow-md"
-              >
-                <Building2 className="w-4 h-4" />
-                部門管理
-              </button>
-            )}
-            <p className="text-sm text-gray-500 self-center">
-              招待コード・招待リンクは設定画面から生成できます
-            </p>
-          </div>
+
+          {/* 藤龍祭実行委員会の管理者のみ部門管理ボタンを表示 */}
+          {isFujiryusai && currentUserRole === 'admin' && (
+            <button
+              onClick={() => setShowDepartmentManagement(true)}
+              className="group flex items-center gap-3 w-full sm:w-auto px-4 py-3 bg-purple-50 hover:bg-purple-100 border-2 border-purple-200 hover:border-purple-400 rounded-xl transition-all text-left"
+            >
+              <div className="w-10 h-10 bg-purple-200 rounded-lg flex items-center justify-center flex-shrink-0">
+                <Building2 className="w-5 h-5 text-purple-700" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-bold text-purple-900">部門管理</p>
+                <p className="text-xs text-purple-700 mt-0.5">8つの部門への所属を管理</p>
+              </div>
+              <ChevronRight className="w-5 h-5 text-purple-600 group-hover:translate-x-0.5 transition-transform flex-shrink-0" />
+            </button>
+          )}
+
+          <p className="text-xs text-gray-500">
+            招待コード・招待リンクは設定画面から生成できます
+          </p>
         </div>
       </div>
 
