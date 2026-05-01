@@ -145,14 +145,24 @@ app.use('*', logger(console.log));
 
 // Enable CORS for all routes and methods
 // 本番環境では許可するオリジンを環境変数で設定
-const ALLOWED_ORIGINS = Deno.env.get('ALLOWED_ORIGINS')?.split(',') || ['*'];
+// Capacitorアプリ(https://localhost)など多様なオリジンに対応するため、
+// 環境変数未設定時はリクエスト元のオリジンを動的に許可する
+const ALLOWED_ORIGINS = Deno.env.get('ALLOWED_ORIGINS')?.split(',').map(s => s.trim()).filter(Boolean) || [];
 app.use(
   "/*",
   cors({
-    origin: ALLOWED_ORIGINS.length === 1 && ALLOWED_ORIGINS[0] === '*' ? '*' : ALLOWED_ORIGINS,
-    allowHeaders: ["Content-Type", "Authorization"],
+    origin: (origin) => {
+      // 環境変数で明示的に許可オリジンが指定されている場合はそれをチェック
+      if (ALLOWED_ORIGINS.length > 0) {
+        return ALLOWED_ORIGINS.includes(origin) ? origin : null;
+      }
+      // 未指定の場合はリクエスト元オリジンをそのまま返す（認証付きリクエスト対応）
+      return origin || '*';
+    },
+    allowHeaders: ["Content-Type", "Authorization", "X-Requested-With"],
     allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     exposeHeaders: ["Content-Length"],
+    credentials: true,
     maxAge: 600,
   }),
 );
