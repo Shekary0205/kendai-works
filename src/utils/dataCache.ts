@@ -23,7 +23,36 @@ const CACHE_PREFIX = 'kw-cache:';
 const DEFAULT_TTL_MS = 5 * 60 * 1000; // 5分
 
 // 進行中のリクエストを記録（同一URLの重複リクエストを防ぐ）
-const inflightRequests = new Map<string, Promise<Response>>();
+// parsed data の Promise を保持することで、Response の body 二重読み問題を回避
+const inflightRequests = new Map<string, Promise<{ data: any; status: number; ok: boolean }>>();
+
+// fetch を実行して JSON にパース → キャッシュ保存。inflight管理付き
+async function executeFetch(url: string, init?: RequestInit): Promise<{ data: any; status: number; ok: boolean }> {
+  const existing = inflightRequests.get(url);
+  if (existing) return existing;
+
+  const promise = (async () => {
+    try {
+      const response = await fetch(url, init);
+      let data: any = null;
+      try {
+        data = await response.json();
+      } catch {
+        // JSON でないレスポンスは null
+      }
+      const result = { data, status: response.status, ok: response.ok };
+      if (response.ok && data !== null) {
+        setCached(url, data, response.status);
+      }
+      return result;
+    } finally {
+      inflightRequests.delete(url);
+    }
+  })();
+
+  inflightRequests.set(url, promise);
+  return promise;
+}
 
 // 購読者管理: キャッシュ更新時に通知
 type Subscriber<T = unknown> = (data: T) => void;
@@ -136,36 +165,25 @@ export async function fetchSWR<T = unknown>(
     onFresh?: (data: T, status: number) => void;
   }
 ): Promise<T> {
-  const ttl = options?.ttlMs ?? DEFAULT_TTL_MS;
-
-  // 1. キャッシュ取得＆通知
+  // 1. キャッシュ取得＆即座に通知
   const cached = getCached<T>(url);
   if (cached && options?.onCached) {
     try { options.onCached(cached.data, cached.status); } catch {}
   }
 
-  // 2. ネットワーク取得（重複リクエスト防止）
-  let networkPromise = inflightRequests.get(url);
-  if (!networkPromise) {
-    networkPromise = fetch(url, init);
-    inflightRequests.set(url, networkPromise);
-    networkPromise.finally(() => inflightRequests.delete(url));
-  }
-
+  // 2. ネットワーク取得（共有可能な parsed promise）
   try {
-    const response = await networkPromise;
-    if (response.ok) {
-      const data = await response.clone().json() as T;
-      setCached(url, data, response.status);
-      const isDifferent = !cached || JSON.stringify(cached.data) !== JSON.stringify(data);
+    const result = await executeFetch(url, init);
+    if (result.ok && result.data !== null) {
+      const isDifferent = !cached || JSON.stringify(cached.data) !== JSON.stringify(result.data);
       if (isDifferent && options?.onFresh) {
-        try { options.onFresh(data, response.status); } catch {}
+        try { options.onFresh(result.data as T, result.status); } catch {}
       }
-      return data;
+      return result.data as T;
     } else {
       // エラー時はキャッシュがあればそれを返す
       if (cached) return cached.data;
-      throw new Error(`HTTP ${response.status}`);
+      throw new Error(`HTTP ${result.status}`);
     }
   } catch (e) {
     // ネットワークエラー時もキャッシュフォールバック
@@ -179,24 +197,9 @@ export async function fetchSWR<T = unknown>(
  * レスポンスを待たず投げっぱなしで使える
  */
 export function prefetch(url: string, init?: RequestInit): Promise<void> {
-  // 進行中の重複は弾く
-  if (inflightRequests.has(url)) return Promise.resolve();
-
-  const p = fetch(url, init);
-  inflightRequests.set(url, p);
-
-  return p.then(async response => {
-    if (response.ok) {
-      try {
-        const data = await response.json();
-        setCached(url, data, response.status);
-      } catch {
-        // JSON でないレスポンスはキャッシュしない
-      }
-    }
-  })
-  .catch(() => { /* バックグラウンドエラーは無視 */ })
-  .finally(() => { inflightRequests.delete(url); });
+  return executeFetch(url, init)
+    .then(() => { /* 結果は executeFetch 内でキャッシュに保存される */ })
+    .catch(() => { /* バックグラウンドエラーは無視 */ });
 }
 
 // =====================
