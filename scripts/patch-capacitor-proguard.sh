@@ -11,6 +11,7 @@ FILES="
 node_modules/@capacitor/splash-screen/android/build.gradle
 node_modules/@capacitor/app/android/build.gradle
 node_modules/@capacitor/push-notifications/android/build.gradle
+node_modules/@capacitor/preferences/android/build.gradle
 node_modules/@capacitor/android/capacitor/build.gradle
 node_modules/@capacitor/status-bar/android/build.gradle
 "
