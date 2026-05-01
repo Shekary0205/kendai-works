@@ -323,6 +323,7 @@ export default function App() {
         // APIから所属団体を取得
         let organizations: Organization[] = [];
         try {
+          console.log('[App] Fetching /users/organizations...');
           const response = await fetch(
             `https://${projectId}.supabase.co/functions/v1/make-server-04680042/users/organizations`,
             {
@@ -331,9 +332,17 @@ export default function App() {
               },
             }
           );
-          const result = await response.json();
+          console.log('[App] /users/organizations status:', response.status);
+          const text = await response.text();
+          console.log('[App] /users/organizations body:', text.substring(0, 500));
+          let result: any = {};
+          try { result = JSON.parse(text); } catch (e) { console.error('[App] JSON parse error:', e); }
+
           if (response.ok && result.organizations) {
             organizations = result.organizations;
+            console.log('[App] organizations loaded:', organizations.length);
+          } else {
+            console.error('[App] organizations fetch returned non-ok:', response.status, result);
           }
         } catch (error) {
           console.error('Failed to fetch organizations:', error);
@@ -473,6 +482,7 @@ export default function App() {
         // APIから所属団体を取得
         let organizations: Organization[] = [];
         try {
+          console.log('[App2] Fetching /users/organizations...');
           const response = await fetch(
             `https://${projectId}.supabase.co/functions/v1/make-server-04680042/users/organizations`,
             {
@@ -481,9 +491,17 @@ export default function App() {
               },
             }
           );
-          const result = await response.json();
+          console.log('[App2] /users/organizations status:', response.status);
+          const text = await response.text();
+          console.log('[App2] /users/organizations body:', text.substring(0, 500));
+          let result: any = {};
+          try { result = JSON.parse(text); } catch (e) { console.error('[App2] JSON parse error:', e); }
+
           if (response.ok && result.organizations) {
             organizations = result.organizations;
+            console.log('[App2] organizations loaded:', organizations.length);
+          } else {
+            console.error('[App2] organizations fetch returned non-ok:', response.status, result);
           }
         } catch (error) {
           console.error('Failed to fetch organizations:', error);
