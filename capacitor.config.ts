@@ -19,6 +19,11 @@ const config: CapacitorConfig = {
     appendUserAgent: 'CapacitorWebView KendaiWorksApp',
   },
   plugins: {
+    // CapacitorHttp: fetch() と XMLHttpRequest をネイティブHTTPに自動置換
+    // WebViewのCORS制約を完全に回避し、認証付きAPI呼び出しを安定化
+    CapacitorHttp: {
+      enabled: true,
+    },
     SplashScreen: {
       launchShowDuration: 1000,
       launchAutoHide: true,
