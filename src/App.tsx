@@ -842,35 +842,76 @@ export default function App() {
 }
 
 // 初回ログインガイドモーダル
+// ネイティブアプリ判定
+function isNativeApp(): boolean {
+  if (typeof window === 'undefined') return false;
+  const w = window as any;
+  if (w.Capacitor) {
+    const platform =
+      (typeof w.Capacitor.getPlatform === 'function' && w.Capacitor.getPlatform()) ||
+      w.Capacitor.platform;
+    if (platform === 'android' || platform === 'ios') return true;
+  }
+  return /CapacitorWebView|KendaiWorksApp/i.test(navigator.userAgent || '');
+}
+
 function FirstLoginGuideModal({ onClose }: { onClose: () => void }) {
+  const isNative = isNativeApp();
   const [notificationStatus, setNotificationStatus] = useState<'default' | 'granted' | 'denied' | 'unsupported'>('default');
   const [requestingPermission, setRequestingPermission] = useState(false);
 
   useEffect(() => {
-    // 通知APIのサポートチェック
-    if (!('Notification' in window)) {
-      setNotificationStatus('unsupported');
+    if (isNative) {
+      // ネイティブアプリ: Capacitor PushNotifications プラグインで権限状態を取得
+      (async () => {
+        try {
+          const { PushNotifications } = await import('@capacitor/push-notifications');
+          const status = await PushNotifications.checkPermissions();
+          if (status.receive === 'granted') setNotificationStatus('granted');
+          else if (status.receive === 'denied') setNotificationStatus('denied');
+          else setNotificationStatus('default');
+        } catch {
+          setNotificationStatus('unsupported');
+        }
+      })();
     } else {
-      setNotificationStatus(Notification.permission as 'default' | 'granted' | 'denied');
+      // ブラウザ: Web Notification API
+      if (!('Notification' in window)) {
+        setNotificationStatus('unsupported');
+      } else {
+        setNotificationStatus(Notification.permission as 'default' | 'granted' | 'denied');
+      }
     }
-  }, []);
+  }, [isNative]);
 
   const requestNotificationPermission = async () => {
-    if (!('Notification' in window)) {
-      alert('このブラウザはプッシュ通知に対応していません');
-      return;
-    }
-
     setRequestingPermission(true);
     try {
-      const permission = await Notification.requestPermission();
-      setNotificationStatus(permission as 'default' | 'granted' | 'denied');
-      if (permission === 'granted') {
-        // 通知許可成功
-        new Notification('KENDAI WORKS', {
-          body: '通知が有効になりました！',
-          icon: '/icon-192.png',
-        });
+      if (isNative) {
+        // ネイティブアプリ: Capacitor PushNotifications で許可をリクエスト
+        const { PushNotifications } = await import('@capacitor/push-notifications');
+        const result = await PushNotifications.requestPermissions();
+        if (result.receive === 'granted') {
+          setNotificationStatus('granted');
+          // 登録を開始（FCMトークン取得 → サーバー保存）
+          await PushNotifications.register();
+        } else {
+          setNotificationStatus('denied');
+        }
+      } else {
+        // ブラウザ
+        if (!('Notification' in window)) {
+          alert('このブラウザはプッシュ通知に対応していません');
+          return;
+        }
+        const permission = await Notification.requestPermission();
+        setNotificationStatus(permission as 'default' | 'granted' | 'denied');
+        if (permission === 'granted') {
+          new Notification('KENDAI WORKS', {
+            body: '通知が有効になりました！',
+            icon: '/icon-192.png',
+          });
+        }
       }
     } catch (error) {
       console.error('Notification permission error:', error);
@@ -895,24 +936,26 @@ function FirstLoginGuideModal({ onClose }: { onClose: () => void }) {
             快適にご利用いただくため、以下の設定をお願いします。
           </p>
 
-          {/* ホーム画面への追加 */}
-          <div className="bg-blue-50 rounded-xl p-4">
-            <div className="flex items-start gap-3">
-              <div className="flex-shrink-0 w-10 h-10 bg-blue-500 rounded-full flex items-center justify-center">
-                <Smartphone className="w-5 h-5 text-white" />
-              </div>
-              <div className="flex-1">
-                <h3 className="font-bold text-gray-900 mb-1">ホーム画面に追加</h3>
-                <p className="text-sm text-gray-600">
-                  このアプリを利用する際には、まず<span className="font-semibold text-blue-600">ホーム画面に本アプリを追加</span>し、そこから起動するようにしてください。
-                </p>
-                <p className="text-xs text-gray-500 mt-2">
-                  Safari: 共有ボタン → 「ホーム画面に追加」<br />
-                  Chrome: メニュー → 「ホーム画面に追加」
-                </p>
+          {/* ホーム画面への追加（ブラウザのみ） */}
+          {!isNative && (
+            <div className="bg-blue-50 rounded-xl p-4">
+              <div className="flex items-start gap-3">
+                <div className="flex-shrink-0 w-10 h-10 bg-blue-500 rounded-full flex items-center justify-center">
+                  <Smartphone className="w-5 h-5 text-white" />
+                </div>
+                <div className="flex-1">
+                  <h3 className="font-bold text-gray-900 mb-1">ホーム画面に追加</h3>
+                  <p className="text-sm text-gray-600">
+                    このアプリを利用する際には、まず<span className="font-semibold text-blue-600">ホーム画面に本アプリを追加</span>し、そこから起動するようにしてください。
+                  </p>
+                  <p className="text-xs text-gray-500 mt-2">
+                    Safari: 共有ボタン → 「ホーム画面に追加」<br />
+                    Chrome: メニュー → 「ホーム画面に追加」
+                  </p>
+                </div>
               </div>
             </div>
-          </div>
+          )}
 
           {/* プッシュ通知 */}
           <div className="bg-indigo-50 rounded-xl p-4">
@@ -923,12 +966,16 @@ function FirstLoginGuideModal({ onClose }: { onClose: () => void }) {
               <div className="flex-1">
                 <h3 className="font-bold text-gray-900 mb-1">プッシュ通知を有効にする</h3>
                 <p className="text-sm text-gray-600 mb-3">
-                  メッセージやスケジュールの通知を受け取るために、プッシュ通知を有効にしてください。
+                  {isNative
+                    ? 'メッセージやタスクの通知をリアルタイムで受け取るために、通知を有効にしてください。'
+                    : 'メッセージやスケジュールの通知を受け取るために、プッシュ通知を有効にしてください。'}
                 </p>
 
                 {notificationStatus === 'unsupported' ? (
                   <p className="text-sm text-orange-600">
-                    このブラウザはプッシュ通知に対応していません
+                    {isNative
+                      ? '通知機能の初期化に失敗しました。設定からアプリを再起動してください。'
+                      : 'このブラウザはプッシュ通知に対応していません'}
                   </p>
                 ) : notificationStatus === 'granted' ? (
                   <div className="flex items-center gap-2 text-green-600">
@@ -937,7 +984,9 @@ function FirstLoginGuideModal({ onClose }: { onClose: () => void }) {
                   </div>
                 ) : notificationStatus === 'denied' ? (
                   <p className="text-sm text-red-600">
-                    通知がブロックされています。ブラウザの設定から許可してください。
+                    {isNative
+                      ? '通知がブロックされています。Android端末の「設定 → アプリ → KENDAI WORKS → 通知」から許可してください。'
+                      : '通知がブロックされています。ブラウザの設定から許可してください。'}
                   </p>
                 ) : (
                   <button
