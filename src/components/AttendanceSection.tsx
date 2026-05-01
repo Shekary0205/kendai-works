@@ -1,0 +1,275 @@
+/**
+ * 出席機能セクション (藤龍祭実行委員会専用)
+ * - 自分が参加者に登録されているイベントのうち、現在進行中のものを表示
+ * - 出席ボタンをタップすると出席記録される
+ * - 出席者一覧を確認可能
+ * - イベント終了後はホームから非表示（スケジュール画面で出席状況確認）
+ */
+
+import { useState, useEffect, useCallback } from 'react';
+import { Loader2, MapPin, Clock, Users, CheckCircle2, X } from 'lucide-react';
+import { createClient } from '../utils/supabase/client';
+import { projectId } from '../utils/supabase/info';
+
+interface OngoingEvent {
+  id: string;
+  title: string;
+  event_date: string;
+  start_time: string;
+  end_time: string;
+  location?: string;
+  description?: string;
+  participants: { id: string; name: string }[];
+}
+
+interface AttendanceSectionProps {
+  organizationId: string;
+  currentUserId: string;
+}
+
+export function AttendanceSection({ organizationId, currentUserId }: AttendanceSectionProps) {
+  const [events, setEvents] = useState<OngoingEvent[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [attendingMap, setAttendingMap] = useState<Record<string, boolean>>({});
+  const [submittingId, setSubmittingId] = useState<string | null>(null);
+  const [attendanceListEventId, setAttendanceListEventId] = useState<string | null>(null);
+  const [attendanceList, setAttendanceList] = useState<{ attendees: { id: string; name: string; attendedAt: string }[]; absentees: { id: string; name: string }[] } | null>(null);
+  const [, setNow] = useState(new Date());
+  const supabase = createClient();
+  const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
+
+  // 1分ごとに現在時刻を更新（イベント時間判定用）
+  useEffect(() => {
+    const interval = setInterval(() => setNow(new Date()), 60000);
+    return () => clearInterval(interval);
+  }, []);
+
+  // 自分が参加者の進行中のイベントを取得
+  const fetchOngoingEvents = useCallback(async () => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) { setLoading(false); return; }
+
+      const now = new Date();
+      const year = now.getFullYear();
+      const month = now.getMonth() + 1;
+      const response = await fetch(
+        `${apiBase}/events/${organizationId}?year=${year}&month=${month}`,
+        { headers: { 'Authorization': `Bearer ${session.access_token}` } }
+      );
+      const result = await response.json();
+      if (!response.ok || !result.success) { setLoading(false); return; }
+
+      // 自分が参加者で、かつイベント時間内のものをフィルタ
+      const ongoing: OngoingEvent[] = [];
+      const attendingMap: Record<string, boolean> = {};
+      for (const e of (result.events || [])) {
+        const participantIds = (e.participants || []).map((p: any) => p.id);
+        if (!participantIds.includes(currentUserId)) continue;
+        const dateStr = e.event_date.substring(0, 10);
+        const start = new Date(`${dateStr}T${e.start_time}`);
+        const end = new Date(`${dateStr}T${e.end_time}`);
+        if (now >= start && now <= end) {
+          ongoing.push({
+            id: e.id,
+            title: e.title,
+            event_date: dateStr,
+            start_time: e.start_time?.substring(0, 5) || '',
+            end_time: e.end_time?.substring(0, 5) || '',
+            location: e.location || '',
+            description: e.description || '',
+            participants: e.participants || [],
+          });
+        }
+      }
+      setEvents(ongoing);
+
+      // 各イベントの出席状況を取得
+      await Promise.all(ongoing.map(async ev => {
+        try {
+          const res = await fetch(`${apiBase}/events/${organizationId}/${ev.id}/attendance`, {
+            headers: { 'Authorization': `Bearer ${session.access_token}` },
+          });
+          const r = await res.json();
+          if (res.ok && r.success) {
+            attendingMap[ev.id] = !!r.hasAttended;
+          }
+        } catch {}
+      }));
+      setAttendingMap(attendingMap);
+    } catch (e) {
+      console.error('Fetch ongoing events error:', e);
+    } finally {
+      setLoading(false);
+    }
+  }, [organizationId, currentUserId]);
+
+  useEffect(() => {
+    fetchOngoingEvents();
+    // 30秒ごとに更新（イベントの開始/終了の検知のため）
+    const interval = setInterval(fetchOngoingEvents, 30000);
+    return () => clearInterval(interval);
+  }, [fetchOngoingEvents]);
+
+  // 出席ボタン
+  const handleAttend = async (eventId: string) => {
+    setSubmittingId(eventId);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const res = await fetch(`${apiBase}/events/${organizationId}/${eventId}/attend`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+      const result = await res.json();
+      if (res.ok && result.success) {
+        setAttendingMap(prev => ({ ...prev, [eventId]: true }));
+      } else {
+        alert(result.error || '出席登録に失敗しました');
+      }
+    } catch (e) {
+      console.error('Attend error:', e);
+      alert('出席登録中にエラーが発生しました');
+    } finally {
+      setSubmittingId(null);
+    }
+  };
+
+  // 出席者一覧モーダルを開く
+  const handleShowAttendance = async (eventId: string) => {
+    setAttendanceListEventId(eventId);
+    setAttendanceList(null);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const res = await fetch(`${apiBase}/events/${organizationId}/${eventId}/attendance`, {
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+      const r = await res.json();
+      if (res.ok && r.success) {
+        setAttendanceList({ attendees: r.attendees || [], absentees: r.absentees || [] });
+      }
+    } catch (e) {
+      console.error('Get attendance list error:', e);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="bg-white rounded-xl shadow-sm p-4">
+        <div className="flex items-center justify-center py-6">
+          <Loader2 className="w-5 h-5 animate-spin text-blue-500" />
+        </div>
+      </div>
+    );
+  }
+
+  if (events.length === 0) return null; // 進行中イベントがない場合は何も表示しない
+
+  return (
+    <>
+      <div className="bg-white rounded-xl shadow-sm p-4">
+        <div className="flex items-center gap-2 mb-3">
+          <div className="w-8 h-8 bg-gradient-to-r from-rose-500 to-pink-600 rounded-lg flex items-center justify-center">
+            <CheckCircle2 className="w-4 h-4 text-white" />
+          </div>
+          <h3 className="text-gray-900 font-bold text-sm">出席する</h3>
+          <span className="text-xs text-gray-500">進行中のイベント</span>
+        </div>
+
+        <div className="space-y-3">
+          {events.map(ev => {
+            const hasAttended = !!attendingMap[ev.id];
+            return (
+              <div key={ev.id} className="border border-rose-200 bg-gradient-to-br from-rose-50 to-pink-50 rounded-lg p-3">
+                <div className="flex items-start justify-between gap-2 mb-2">
+                  <div className="flex-1 min-w-0">
+                    <h4 className="text-gray-900 font-bold text-sm">{ev.title}</h4>
+                    <div className="flex items-center gap-3 mt-1 text-xs text-gray-600">
+                      <span className="flex items-center gap-0.5"><Clock className="w-3 h-3" />{ev.start_time}〜{ev.end_time}</span>
+                      {ev.location && <span className="flex items-center gap-0.5"><MapPin className="w-3 h-3" />{ev.location}</span>}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  {hasAttended ? (
+                    <div className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 bg-green-100 text-green-700 rounded-lg text-sm font-medium">
+                      <CheckCircle2 className="w-4 h-4" />
+                      出席済み
+                    </div>
+                  ) : (
+                    <button
+                      onClick={() => handleAttend(ev.id)}
+                      disabled={submittingId === ev.id}
+                      className="flex-1 px-3 py-2 bg-gradient-to-r from-rose-500 to-pink-600 text-white rounded-lg text-sm font-bold hover:from-rose-600 hover:to-pink-700 disabled:opacity-50 transition-all shadow-md"
+                    >
+                      {submittingId === ev.id ? '登録中...' : '出席する'}
+                    </button>
+                  )}
+                  <button
+                    onClick={() => handleShowAttendance(ev.id)}
+                    className="px-3 py-2 bg-white text-rose-600 border border-rose-300 rounded-lg text-sm hover:bg-rose-50 transition-colors flex items-center gap-1"
+                  >
+                    <Users className="w-4 h-4" />
+                    出席者
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* 出席者一覧モーダル */}
+      {attendanceListEventId && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4 bg-black/50" onClick={() => setAttendanceListEventId(null)}>
+          <div className="bg-white w-full max-w-md sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden" style={{ maxHeight: '80vh' }} onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between p-4 border-b">
+              <h3 className="font-bold text-gray-900">出席状況</h3>
+              <button onClick={() => setAttendanceListEventId(null)} className="p-1 hover:bg-gray-100 rounded">
+                <X className="w-5 h-5 text-gray-500" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4">
+              {!attendanceList ? (
+                <div className="flex items-center justify-center py-6">
+                  <Loader2 className="w-5 h-5 animate-spin text-blue-500" />
+                </div>
+              ) : (
+                <>
+                  <div className="mb-4">
+                    <h4 className="text-sm font-bold text-green-700 mb-2 flex items-center gap-1">
+                      <CheckCircle2 className="w-4 h-4" />
+                      出席済み（{attendanceList.attendees.length}人）
+                    </h4>
+                    {attendanceList.attendees.length === 0 ? (
+                      <p className="text-gray-400 text-xs">まだ出席者はいません</p>
+                    ) : (
+                      <ul className="space-y-1">
+                        {attendanceList.attendees.map(a => (
+                          <li key={a.id} className="px-3 py-2 bg-green-50 rounded-lg text-sm text-gray-800">{a.name}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                  <div>
+                    <h4 className="text-sm font-bold text-gray-500 mb-2">未出席（{attendanceList.absentees.length}人）</h4>
+                    {attendanceList.absentees.length === 0 ? (
+                      <p className="text-gray-400 text-xs">全員出席しています</p>
+                    ) : (
+                      <ul className="space-y-1">
+                        {attendanceList.absentees.map(a => (
+                          <li key={a.id} className="px-3 py-2 bg-gray-50 rounded-lg text-sm text-gray-600">{a.name}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

@@ -1173,6 +1173,85 @@ interface EventDetailModalProps {
   onDelete: (eventId: string) => Promise<void>;
 }
 
+// イベント詳細内で出席状況を表示するセクション
+function AttendanceStatusSection({ eventId, organizationId, participants }: { eventId: string; organizationId: string; participants: { id: string; name: string }[] }) {
+  const [attendees, setAttendees] = useState<{ id: string; name: string; attendedAt: string }[]>([]);
+  const [absentees, setAbsentees] = useState<{ id: string; name: string }[]>([]);
+  const [loading, setLoading] = useState(true);
+  const supabase = createClient();
+
+  useEffect(() => {
+    let cancelled = false;
+    const fetchAttendance = async () => {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session) { setLoading(false); return; }
+        const res = await fetch(
+          `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}/${eventId}/attendance`,
+          { headers: { 'Authorization': `Bearer ${session.access_token}` } }
+        );
+        const r = await res.json();
+        if (cancelled) return;
+        if (res.ok && r.success) {
+          setAttendees(r.attendees || []);
+          setAbsentees(r.absentees || []);
+        }
+      } catch (e) {
+        console.error('[AttendanceStatus] fetch error:', e);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+    fetchAttendance();
+    return () => { cancelled = true; };
+  }, [eventId, organizationId]);
+
+  if (loading) return null;
+  // 誰も出席していない＆誰も欠席していない場合は非表示
+  if (attendees.length === 0 && absentees.length === 0) return null;
+
+  return (
+    <div className="flex items-start gap-3">
+      <div className="w-10 h-10 bg-rose-100 rounded-lg flex items-center justify-center flex-shrink-0">
+        <CheckSquare className="w-5 h-5 text-rose-600" />
+      </div>
+      <div className="flex-1 min-w-0">
+        <p className="text-gray-500 text-sm mb-2">出席状況</p>
+        <div className="space-y-2">
+          <div>
+            <div className="text-xs font-bold text-green-700 mb-1">出席（{attendees.length}名）</div>
+            {attendees.length === 0 ? (
+              <p className="text-gray-400 text-xs">まだいません</p>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {attendees.map(a => (
+                  <span key={a.id} className="px-2.5 py-1 bg-green-50 text-green-700 border border-green-200 rounded-full text-xs">
+                    {a.name}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+          <div>
+            <div className="text-xs font-bold text-gray-500 mb-1">欠席（{absentees.length}名）</div>
+            {absentees.length === 0 ? (
+              <p className="text-gray-400 text-xs">いません</p>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {absentees.map(a => (
+                  <span key={a.id} className="px-2.5 py-1 bg-gray-50 text-gray-600 border border-gray-200 rounded-full text-xs">
+                    {a.name}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function EventDetailModal({ event, organizationId, organizationMembers, currentUserId, userRole, onClose, onEdit, onDelete }: EventDetailModalProps) {
   // コメントの初期stateをキャッシュから同期取得（ロード時間ゼロ化）
   const commentsUrl = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}/${event.id}/comments`;
@@ -1387,6 +1466,15 @@ function EventDetailModal({ event, organizationId, organizationMembers, currentU
                 </div>
               </div>
             </div>
+          )}
+
+          {/* 出席状況（参加者がいる場合のみ） */}
+          {event.participants && event.participants.length > 0 && (
+            <AttendanceStatusSection
+              eventId={event.id}
+              organizationId={organizationId}
+              participants={event.participants}
+            />
           )}
 
           {/* 参加団体 */}
@@ -1708,10 +1796,35 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
 
           {/* 参加者選択 */}
           <div>
-            <label className="block text-gray-700 text-sm sm:text-base mb-1 sm:mb-2 flex items-center gap-2">
-              <UsersIcon className="w-4 h-4" />
-              参加者選択
-            </label>
+            <div className="flex items-center justify-between mb-1 sm:mb-2">
+              <label className="text-gray-700 text-sm sm:text-base flex items-center gap-2">
+                <UsersIcon className="w-4 h-4" />
+                参加者選択
+              </label>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const allIds = organizationMembers.map(m => m.id);
+                    const isAllSelected = allIds.every(id => selectedParticipants.includes(id));
+                    if (isAllSelected) {
+                      // 全選択中なら全解除
+                      allIds.forEach(id => {
+                        if (selectedParticipants.includes(id)) toggleParticipant(id);
+                      });
+                    } else {
+                      // 未選択を全選択
+                      allIds.forEach(id => {
+                        if (!selectedParticipants.includes(id)) toggleParticipant(id);
+                      });
+                    }
+                  }}
+                  className="px-3 py-1 text-xs bg-blue-50 text-blue-600 border border-blue-200 rounded hover:bg-blue-100 transition-colors"
+                >
+                  {organizationMembers.every(m => selectedParticipants.includes(m.id)) ? '全解除' : '全員選択'}
+                </button>
+              </div>
+            </div>
             <div className="w-[90%] border border-gray-300 rounded-lg p-3 sm:p-4 max-h-36 sm:max-h-48 overflow-y-auto">
               {organizationMembers.map((member) => (
                 <label key={member.id} className="flex items-center py-1.5 sm:py-2 hover:bg-gray-50 rounded px-2 cursor-pointer">

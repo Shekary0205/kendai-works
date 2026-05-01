@@ -12,6 +12,7 @@ import { ManualManagement } from './ManualManagement';
 import { EquipmentManagement } from './EquipmentManagement';
 import { Survey } from './Survey';
 import { AccountingManagement } from './AccountingManagement';
+import { AttendanceSection } from './AttendanceSection';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { useIOSPWA } from '../hooks/useIOSPWA';
@@ -702,6 +703,11 @@ export function Dashboard({
                   </div>
                 )}
               </div>
+
+              {/* 出席機能（藤龍祭実行委員会のみ） */}
+              {organizationName === '藤龍祭実行委員会' && (
+                <AttendanceSection organizationId={organizationId} currentUserId={userId} />
+              )}
 
               {/* 全体通知 */}
               <div className="bg-white rounded-xl shadow-sm p-4">

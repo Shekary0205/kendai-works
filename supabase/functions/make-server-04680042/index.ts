@@ -2235,6 +2235,155 @@ app.delete("/make-server-04680042/events/:organizationId/:eventId", async (c) =>
 // =====================================================
 
 // コメント一覧取得エンドポイント
+// ===== イベント出席API =====
+
+// 出席を記録（ユーザー自身）
+app.post("/make-server-04680042/events/:organizationId/:eventId/attend", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const eventId = c.req.param('eventId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    // イベントの存在確認＋時間チェック
+    const { data: event, error: eventError } = await supabase
+      .from('events').select('event_date, start_time, end_time').eq('id', eventId).single();
+    if (eventError || !event) return c.json({ error: 'イベントが見つかりません' }, 404);
+
+    // 現在時刻がイベント時間内かチェック
+    const now = new Date();
+    const eventDate = event.event_date.substring(0, 10);
+    const startDateTime = new Date(`${eventDate}T${event.start_time}`);
+    const endDateTime = new Date(`${eventDate}T${event.end_time}`);
+    if (now < startDateTime) return c.json({ error: 'イベント開始前です' }, 400);
+    if (now > endDateTime) return c.json({ error: 'イベントは終了しています' }, 400);
+
+    // 参加者として登録されているか確認
+    const { data: participant } = await supabase
+      .from('event_participants').select('user_id').eq('event_id', eventId).eq('user_id', user.id).maybeSingle();
+    if (!participant) return c.json({ error: 'このイベントの出席対象者ではありません' }, 403);
+
+    // 出席を記録（重複時は無視）
+    const { error: upsertError } = await supabase
+      .from('event_attendance')
+      .upsert({ event_id: eventId, user_id: user.id, attended_at: new Date().toISOString() }, { onConflict: 'event_id,user_id' });
+    if (upsertError) {
+      console.error('Attendance record error:', upsertError);
+      return c.json({ error: '出席登録に失敗しました' }, 500);
+    }
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('Attend event error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// 出席状況の一覧取得（参加者のうち出席者と欠席者を分類）
+app.get("/make-server-04680042/events/:organizationId/:eventId/attendance", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const eventId = c.req.param('eventId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    // 参加者一覧取得
+    const { data: participants } = await supabase
+      .from('event_participants').select('user_id').eq('event_id', eventId);
+    const participantIds = (participants || []).map((p: any) => p.user_id);
+
+    // 出席記録取得
+    const { data: attendance } = await supabase
+      .from('event_attendance').select('user_id, attended_at').eq('event_id', eventId);
+    const attendedMap = new Map<string, string>();
+    (attendance || []).forEach((a: any) => attendedMap.set(a.user_id, a.attended_at));
+
+    // ユーザー名を取得
+    const { data: { users: allUsers } } = await supabase.auth.admin.listUsers({ perPage: 1000 });
+    const userMap = new Map((allUsers || []).map((u: any) => [u.id, u]));
+
+    const attendees: Array<{ id: string; name: string; attendedAt: string }> = [];
+    const absentees: Array<{ id: string; name: string }> = [];
+    for (const pid of participantIds) {
+      const u = userMap.get(pid);
+      const name = (u as any)?.user_metadata?.name || (u as any)?.email || 'Unknown';
+      if (attendedMap.has(pid)) {
+        attendees.push({ id: pid, name, attendedAt: attendedMap.get(pid)! });
+      } else {
+        absentees.push({ id: pid, name });
+      }
+    }
+    // 自分が参加者か & 出席済みか
+    const isParticipant = participantIds.includes(user.id);
+    const hasAttended = attendedMap.has(user.id);
+
+    return c.json({ success: true, attendees, absentees, isParticipant, hasAttended });
+  } catch (error) {
+    console.error('Get event attendance error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// 全メンバーを参加者として一括登録
+app.post("/make-server-04680042/events/:organizationId/:eventId/participants/all", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const eventId = c.req.param('eventId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    // 団体メンバーチェック（必要権限の確認）
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id).eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    // 団体の全メンバー取得
+    const { data: allMembers } = await supabase
+      .from('organization_members').select('user_id').eq('organization_id', organizationId);
+    const memberIds = (allMembers || []).map((m: any) => m.user_id);
+
+    if (memberIds.length === 0) return c.json({ success: true, added: 0 });
+
+    // 既存参加者を取得して、未追加分のみinsert
+    const { data: existing } = await supabase
+      .from('event_participants').select('user_id').eq('event_id', eventId);
+    const existingSet = new Set((existing || []).map((p: any) => p.user_id));
+    const toAdd = memberIds.filter((id: string) => !existingSet.has(id))
+      .map((id: string) => ({ event_id: eventId, user_id: id }));
+
+    if (toAdd.length > 0) {
+      const { error: insertError } = await supabase.from('event_participants').insert(toAdd);
+      if (insertError) {
+        console.error('Add all participants error:', insertError);
+        return c.json({ error: '一括追加に失敗しました' }, 500);
+      }
+    }
+
+    return c.json({ success: true, added: toAdd.length });
+  } catch (error) {
+    console.error('Add all participants error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
 app.get("/make-server-04680042/events/:organizationId/:eventId/comments", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
