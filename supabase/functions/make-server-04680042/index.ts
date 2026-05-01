@@ -11131,6 +11131,13 @@ async function sendFCMNotification(fcmToken: string, payload: {
             channel_id: 'kendai_works_default',
             sound: 'default',
             click_action: 'FLUTTER_NOTIFICATION_CLICK',
+            // 小アイコン: 白シルエットの K（ステータスバー用）
+            icon: 'ic_stat_notification',
+            // 通知バー背景色
+            color: '#3B82F6',
+            // 大画像（展開時に表示）として、アプリアイコンを使用
+            // FCM は SVG 非対応なので PNG を指定
+            image: 'https://kendai-works.vercel.app/icon-512x512.png',
           },
         },
       },
