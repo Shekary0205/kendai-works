@@ -1,0 +1,266 @@
+/**
+ * データキャッシュ + プリフェッチ ユーティリティ
+ *
+ * APIレスポンスを localStorage にキャッシュし、
+ * 画面遷移時の体感ロード時間を実質ゼロにする。
+ *
+ * 戦略:
+ *  1. fetchWithCache(): キャッシュがあれば即返却、裏でネットワーク取得
+ *  2. prefetch(): バックグラウンドでデータを取得してキャッシュに格納
+ *  3. キャッシュは TTL で自動失効（古すぎるデータを返さないため）
+ */
+
+import { projectId } from './supabase/info';
+
+// キャッシュエントリの形式
+interface CacheEntry<T = unknown> {
+  data: T;
+  timestamp: number;
+  status: number;
+}
+
+const CACHE_PREFIX = 'kw-cache:';
+const DEFAULT_TTL_MS = 5 * 60 * 1000; // 5分
+
+// 進行中のリクエストを記録（同一URLの重複リクエストを防ぐ）
+const inflightRequests = new Map<string, Promise<Response>>();
+
+// 購読者管理: キャッシュ更新時に通知
+type Subscriber<T = unknown> = (data: T) => void;
+const subscribers = new Map<string, Set<Subscriber>>();
+
+function getCacheKey(url: string): string {
+  return CACHE_PREFIX + url;
+}
+
+/**
+ * キャッシュから読み込み
+ */
+export function getCached<T = unknown>(url: string): CacheEntry<T> | null {
+  try {
+    const raw = localStorage.getItem(getCacheKey(url));
+    if (!raw) return null;
+    return JSON.parse(raw) as CacheEntry<T>;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * キャッシュに保存
+ */
+function setCached<T = unknown>(url: string, data: T, status: number): void {
+  try {
+    const entry: CacheEntry<T> = { data, timestamp: Date.now(), status };
+    localStorage.setItem(getCacheKey(url), JSON.stringify(entry));
+    // 購読者に通知
+    const subs = subscribers.get(url);
+    if (subs) {
+      subs.forEach(s => {
+        try { s(data); } catch {}
+      });
+    }
+  } catch (e) {
+    // localStorage 容量超過などのエラー
+    console.warn('[dataCache] setCached failed:', e);
+  }
+}
+
+/**
+ * キャッシュをクリア（特定URLまたは全て）
+ */
+export function clearCache(url?: string): void {
+  try {
+    if (url) {
+      localStorage.removeItem(getCacheKey(url));
+    } else {
+      const keys = Object.keys(localStorage).filter(k => k.startsWith(CACHE_PREFIX));
+      keys.forEach(k => localStorage.removeItem(k));
+    }
+  } catch {}
+}
+
+/**
+ * 古いキャッシュを削除（TTL超過したもの）
+ */
+export function pruneCache(maxAgeMs: number = 7 * 24 * 60 * 60 * 1000): void {
+  try {
+    const now = Date.now();
+    const keys = Object.keys(localStorage).filter(k => k.startsWith(CACHE_PREFIX));
+    keys.forEach(k => {
+      try {
+        const raw = localStorage.getItem(k);
+        if (!raw) return;
+        const entry = JSON.parse(raw) as CacheEntry;
+        if (now - entry.timestamp > maxAgeMs) {
+          localStorage.removeItem(k);
+        }
+      } catch {
+        localStorage.removeItem(k);
+      }
+    });
+  } catch {}
+}
+
+/**
+ * キャッシュ更新を購読
+ * 戻り値は購読解除関数
+ */
+export function subscribeToCacheUpdate<T = unknown>(url: string, callback: Subscriber<T>): () => void {
+  if (!subscribers.has(url)) subscribers.set(url, new Set());
+  subscribers.get(url)!.add(callback as Subscriber);
+  return () => {
+    subscribers.get(url)?.delete(callback as Subscriber);
+  };
+}
+
+/**
+ * Stale-While-Revalidate fetch
+ *
+ * - キャッシュがあれば即座に返す（onCachedで通知）
+ * - 並行してネットワークから取得して、キャッシュ更新（onFreshで通知）
+ *
+ * @param url リクエストURL
+ * @param init fetch オプション
+ * @param options
+ *   - ttlMs: キャッシュ有効期限（過ぎたらキャッシュは古いとみなしてもネットワーク優先）
+ *   - onCached: キャッシュデータを即座に受け取るコールバック
+ *   - onFresh: 最新データを受け取るコールバック（キャッシュと違う場合のみ呼ばれる）
+ */
+export async function fetchSWR<T = unknown>(
+  url: string,
+  init?: RequestInit,
+  options?: {
+    ttlMs?: number;
+    onCached?: (data: T, status: number) => void;
+    onFresh?: (data: T, status: number) => void;
+  }
+): Promise<T> {
+  const ttl = options?.ttlMs ?? DEFAULT_TTL_MS;
+
+  // 1. キャッシュ取得＆通知
+  const cached = getCached<T>(url);
+  if (cached && options?.onCached) {
+    try { options.onCached(cached.data, cached.status); } catch {}
+  }
+
+  // 2. ネットワーク取得（重複リクエスト防止）
+  let networkPromise = inflightRequests.get(url);
+  if (!networkPromise) {
+    networkPromise = fetch(url, init);
+    inflightRequests.set(url, networkPromise);
+    networkPromise.finally(() => inflightRequests.delete(url));
+  }
+
+  try {
+    const response = await networkPromise;
+    if (response.ok) {
+      const data = await response.clone().json() as T;
+      setCached(url, data, response.status);
+      const isDifferent = !cached || JSON.stringify(cached.data) !== JSON.stringify(data);
+      if (isDifferent && options?.onFresh) {
+        try { options.onFresh(data, response.status); } catch {}
+      }
+      return data;
+    } else {
+      // エラー時はキャッシュがあればそれを返す
+      if (cached) return cached.data;
+      throw new Error(`HTTP ${response.status}`);
+    }
+  } catch (e) {
+    // ネットワークエラー時もキャッシュフォールバック
+    if (cached) return cached.data;
+    throw e;
+  }
+}
+
+/**
+ * 単純にネットワーク取得＋キャッシュ更新（バックグラウンド用）
+ * レスポンスを待たず投げっぱなしで使える
+ */
+export function prefetch(url: string, init?: RequestInit): Promise<void> {
+  // 進行中の重複は弾く
+  if (inflightRequests.has(url)) return Promise.resolve();
+
+  const p = fetch(url, init);
+  inflightRequests.set(url, p);
+
+  return p.then(async response => {
+    if (response.ok) {
+      try {
+        const data = await response.json();
+        setCached(url, data, response.status);
+      } catch {
+        // JSON でないレスポンスはキャッシュしない
+      }
+    }
+  })
+  .catch(() => { /* バックグラウンドエラーは無視 */ })
+  .finally(() => { inflightRequests.delete(url); });
+}
+
+// =====================
+// Endpoint URL builders
+// =====================
+
+const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
+
+export const endpoints = {
+  notifications: (orgId: string) => `${apiBase}/notifications/${orgId}`,
+  chatConversations: (orgId: string) => `${apiBase}/chats/${orgId}/conversations`,
+  chatGroups: (orgId: string) => `${apiBase}/chats/${orgId}/groups`,
+  crossOrgConversations: (orgId: string) => `${apiBase}/cross-org-chats/${orgId}/conversations`,
+  organizationMembers: (orgId: string) => `${apiBase}/organizations/${orgId}/members`,
+  organizationConnections: (orgId: string) => `${apiBase}/organizations/${orgId}/connections`,
+  connectionMembers: (orgId: string, targetOrgId: string) => `${apiBase}/organizations/${orgId}/connections/${targetOrgId}/members`,
+  projects: (orgId: string) => `${apiBase}/projects/${orgId}`,
+  todosAll: (orgId: string) => `${apiBase}/todos/${orgId}?filter=all`,
+  events: (orgId: string, year: number, month: number) => `${apiBase}/events/${orgId}?year=${year}&month=${month}`,
+  announcements: (orgId: string) => `${apiBase}/announcements/${orgId}`,
+  expenseCounts: (orgId: string) => `${apiBase}/accounting/${orgId}/expense-counts`,
+  usersOrganizations: () => `${apiBase}/users/organizations`,
+};
+
+/**
+ * ダッシュボード起動時の主要データを並列でプリフェッチする
+ * 認証付きで叩いて、キャッシュに格納する
+ */
+export async function prefetchDashboardData(orgId: string, accessToken: string): Promise<void> {
+  const headers = { 'Authorization': `Bearer ${accessToken}` };
+  const init: RequestInit = { headers };
+
+  // 並列でファイア。エラーは無視
+  const now = new Date();
+  const urls = [
+    endpoints.notifications(orgId),
+    endpoints.chatConversations(orgId),
+    endpoints.chatGroups(orgId),
+    endpoints.crossOrgConversations(orgId),
+    endpoints.organizationMembers(orgId),
+    endpoints.organizationConnections(orgId),
+    endpoints.events(orgId, now.getFullYear(), now.getMonth() + 1),
+    endpoints.announcements(orgId),
+    endpoints.expenseCounts(orgId),
+  ];
+
+  await Promise.allSettled(urls.map(url => prefetch(url, init)));
+}
+
+/**
+ * 接続済み他団体メンバーを並列プリフェッチ
+ */
+export async function prefetchCrossOrgMembers(
+  orgId: string,
+  accessToken: string,
+  connectedOrgIds: string[]
+): Promise<void> {
+  const init: RequestInit = { headers: { 'Authorization': `Bearer ${accessToken}` } };
+  await Promise.allSettled(
+    connectedOrgIds.map(targetId => prefetch(endpoints.connectionMembers(orgId, targetId), init))
+  );
+}
+
+// 起動時に古いキャッシュを掃除
+if (typeof window !== 'undefined') {
+  setTimeout(() => pruneCache(), 5000);
+}

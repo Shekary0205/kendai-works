@@ -15,6 +15,12 @@ import { AccountingManagement } from './AccountingManagement';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { useIOSPWA } from '../hooks/useIOSPWA';
+import {
+  prefetchDashboardData,
+  prefetchCrossOrgMembers,
+  fetchSWR,
+  endpoints,
+} from '../utils/dataCache';
 
 interface Organization {
   id: string;
@@ -211,44 +217,64 @@ export function Dashboard({
         const { data: { session } } = await supabase.auth.getSession();
         if (!session?.access_token) return;
         const headers = { 'Authorization': `Bearer ${session.access_token}` };
+        const init = { headers };
 
-        // 自団体メンバー取得
-        const response = await fetch(
-          `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/members`,
-          { headers }
-        );
-        const result = await response.json();
-        if (response.ok) {
-          if (result.currentUserRole) setCurrentUserRole(result.currentUserRole);
-          if (result.members) {
+        // ★最初に全主要データを並列プリフェッチ（キャッシュ充填）
+        prefetchDashboardData(organizationId, session.access_token);
+
+        // 自団体メンバー取得（キャッシュ即表示＋バックグラウンド更新）
+        const applyMembersResult = (result: any) => {
+          if (result?.currentUserRole) setCurrentUserRole(result.currentUserRole);
+          if (result?.members) {
             setMembers(result.members.map((m: { id: string; name: string }) => ({ id: m.id, name: m.name })));
           }
-        }
+        };
+        await fetchSWR<any>(
+          endpoints.organizationMembers(organizationId),
+          init,
+          {
+            onCached: applyMembersResult,
+            onFresh: applyMembersResult,
+          }
+        ).then(applyMembersResult).catch(() => {});
 
-        // 接続済み他団体メンバー取得
+        // 接続済み他団体メンバー取得（キャッシュファースト）
         try {
-          const connRes = await fetch(
-            `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/connections`,
-            { headers }
-          );
-          const connResult = await connRes.json();
-          if (connRes.ok && connResult.success && connResult.connections) {
+          const applyConnections = async (connResult: any) => {
+            if (!connResult?.success || !connResult?.connections) return;
+            // 接続済みOrgメンバーもキャッシュからプリフェッチ
+            prefetchCrossOrgMembers(
+              organizationId,
+              session.access_token,
+              connResult.connections.map((c: any) => c.id)
+            );
+
             const groups: CrossOrgMemberGroup[] = [];
             await Promise.all(connResult.connections.map(async (conn: any) => {
-              const memRes = await fetch(
-                `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/connections/${conn.id}/members`,
-                { headers }
-              );
-              const memResult = await memRes.json();
-              if (memRes.ok && memResult.success && memResult.members) {
-                groups.push({
-                  organizationName: memResult.organizationName || conn.name,
-                  members: memResult.members.map((m: any) => ({ id: m.id, name: m.name })),
-                });
-              }
+              try {
+                const memResult = await fetchSWR<any>(
+                  endpoints.connectionMembers(organizationId, conn.id),
+                  init
+                );
+                if (memResult?.success && memResult?.members) {
+                  groups.push({
+                    organizationName: memResult.organizationName || conn.name,
+                    members: memResult.members.map((m: any) => ({ id: m.id, name: m.name })),
+                  });
+                }
+              } catch {}
             }));
             setCrossOrgMemberGroups(groups);
-          }
+          };
+
+          await fetchSWR<any>(
+            endpoints.organizationConnections(organizationId),
+            init,
+            {
+              onCached: applyConnections,
+              onFresh: applyConnections,
+            }
+          ).then(applyConnections).catch(() => {});
         } catch (e) {
           console.error('Failed to fetch cross-org members:', e);
         }
@@ -335,22 +361,27 @@ export function Dashboard({
 
   const fetchNotifications = async () => {
     try {
-      setNotificationsLoading(true);
       const supabase = createClient();
       const { data: { session } } = await supabase.auth.getSession();
       if (!session?.access_token) return;
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/notifications/${organizationId}`,
-        { headers: { 'Authorization': `Bearer ${session.access_token}` } }
-      );
-      const result = await response.json();
-      if (response.ok && result.notifications) {
-        setNotifications(result.notifications.map((n: any) => ({
-          id: n.id, type: n.type, title: n.title, description: n.message,
-          timestamp: new Date(n.created_at), read: n.is_read, sender: n.sender_name,
-          link: n.link, relatedId: n.related_id,
-        })));
-      }
+
+      const applyResult = (result: any) => {
+        if (result?.notifications) {
+          setNotifications(result.notifications.map((n: any) => ({
+            id: n.id, type: n.type, title: n.title, description: n.message,
+            timestamp: new Date(n.created_at), read: n.is_read, sender: n.sender_name,
+            link: n.link, relatedId: n.related_id,
+          })));
+        }
+      };
+
+      // キャッシュ即表示＋バックグラウンド更新
+      const init = { headers: { 'Authorization': `Bearer ${session.access_token}` } };
+      await fetchSWR<any>(
+        endpoints.notifications(organizationId),
+        init,
+        { onCached: applyResult, onFresh: applyResult }
+      ).then(applyResult).catch(() => {});
     } catch (error) {
       console.error('Failed to fetch notifications:', error);
     } finally {

@@ -4,6 +4,7 @@ import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { useIOSPWA } from '../hooks/useIOSPWA';
 import { UserProfile } from './UserProfile';
+import { fetchSWR, endpoints } from '../utils/dataCache';
 
 interface ReadInfo {
   id: string;
@@ -341,19 +342,18 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
 
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/conversations`,
-        {
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-          },
+      const init = { headers: { 'Authorization': `Bearer ${session.access_token}` } };
+      const apply = (result: any) => {
+        if (result?.success && result?.conversations) {
+          setMembers(result.conversations);
         }
-      );
-
-      const result = await response.json();
-      if (response.ok && result.success) {
-        setMembers(result.conversations);
-      }
+      };
+      // キャッシュ即表示＋裏でリフレッシュ
+      await fetchSWR<any>(
+        endpoints.chatConversations(organizationId),
+        init,
+        { onCached: apply, onFresh: apply }
+      ).then(apply).catch(() => {});
     } catch (error) {
       console.error('Failed to fetch conversations:', error);
     }
@@ -365,19 +365,17 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
 
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/groups`,
-        {
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-          },
+      const init = { headers: { 'Authorization': `Bearer ${session.access_token}` } };
+      const apply = (result: any) => {
+        if (result?.success && result?.groups) {
+          setGroups(result.groups);
         }
-      );
-
-      const result = await response.json();
-      if (response.ok && result.success) {
-        setGroups(result.groups);
-      }
+      };
+      await fetchSWR<any>(
+        endpoints.chatGroups(organizationId),
+        init,
+        { onCached: apply, onFresh: apply }
+      ).then(apply).catch(() => {});
     } catch (error) {
       console.error('Failed to fetch groups:', error);
     }
@@ -445,19 +443,17 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
 
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/cross-org-chats/${organizationId}/conversations`,
-        {
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-          },
+      const init = { headers: { 'Authorization': `Bearer ${session.access_token}` } };
+      const apply = (result: any) => {
+        if (result?.success && result?.conversations) {
+          setCrossOrgConversations(result.conversations);
         }
-      );
-
-      const result = await response.json();
-      if (response.ok && result.success) {
-        setCrossOrgConversations(result.conversations);
-      }
+      };
+      await fetchSWR<any>(
+        endpoints.crossOrgConversations(organizationId),
+        init,
+        { onCached: apply, onFresh: apply }
+      ).then(apply).catch(() => {});
     } catch (error) {
       console.error('Failed to fetch cross-org conversations:', error);
     }
@@ -525,83 +521,90 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     }
   };
 
-  // 団体間チャットのメッセージを取得
+  // 団体間チャットのメッセージを取得（キャッシュファースト）
   const fetchCrossOrgMessages = useCallback(async (partnerId: string) => {
     try {
-      setMessagesLoading(true);
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
 
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/cross-org-chats/${organizationId}/${partnerId}/messages`,
-        {
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-          },
+      const url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/cross-org-chats/${organizationId}/${partnerId}/messages`;
+      const init = { headers: { 'Authorization': `Bearer ${session.access_token}` } };
+      const apply = (result: any) => {
+        if (result?.success && result?.messages) {
+          setMessages(result.messages);
+          setMessagesLoading(false);
         }
-      );
+      };
 
-      const result = await response.json();
-      if (response.ok && result.success) {
-        setMessages(result.messages);
-      }
+      // キャッシュがあれば即表示（loadingにしない）
+      let hasCached = false;
+      await fetchSWR<any>(url, init, {
+        onCached: (r) => { hasCached = true; apply(r); },
+        onFresh: apply,
+      }).then(apply).catch(() => {
+        if (!hasCached) setMessagesLoading(false);
+      });
+      if (!hasCached) setMessagesLoading(true);
     } catch (error) {
       console.error('Failed to fetch cross-org messages:', error);
-    } finally {
       setMessagesLoading(false);
     }
   }, [organizationId]);
 
-  // メッセージを取得（個人チャット）
+  // メッセージを取得（個人チャット、キャッシュファースト）
   const fetchMessages = useCallback(async (partnerId: string) => {
     try {
-      setMessagesLoading(true);
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
 
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/${partnerId}/messages`,
-        {
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-          },
+      const url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/${partnerId}/messages`;
+      const init = { headers: { 'Authorization': `Bearer ${session.access_token}` } };
+      const apply = (result: any) => {
+        if (result?.success && result?.messages) {
+          setMessages(result.messages);
+          setMessagesLoading(false);
         }
-      );
+      };
 
-      const result = await response.json();
-      if (response.ok && result.success) {
-        setMessages(result.messages);
-      }
+      let hasCached = false;
+      await fetchSWR<any>(url, init, {
+        onCached: (r) => { hasCached = true; apply(r); },
+        onFresh: apply,
+      }).then(apply).catch(() => {
+        if (!hasCached) setMessagesLoading(false);
+      });
+      if (!hasCached) setMessagesLoading(true);
     } catch (error) {
       console.error('Failed to fetch messages:', error);
-    } finally {
       setMessagesLoading(false);
     }
   }, [organizationId]);
 
-  // グループメッセージを取得
+  // グループメッセージを取得（キャッシュファースト）
   const fetchGroupMessages = useCallback(async (groupId: string) => {
     try {
-      setMessagesLoading(true);
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
 
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/groups/${groupId}/messages`,
-        {
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-          },
+      const url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/groups/${groupId}/messages`;
+      const init = { headers: { 'Authorization': `Bearer ${session.access_token}` } };
+      const apply = (result: any) => {
+        if (result?.success && result?.messages) {
+          setMessages(result.messages);
+          setMessagesLoading(false);
         }
-      );
+      };
 
-      const result = await response.json();
-      if (response.ok && result.success) {
-        setMessages(result.messages);
-      }
+      let hasCached = false;
+      await fetchSWR<any>(url, init, {
+        onCached: (r) => { hasCached = true; apply(r); },
+        onFresh: apply,
+      }).then(apply).catch(() => {
+        if (!hasCached) setMessagesLoading(false);
+      });
+      if (!hasCached) setMessagesLoading(true);
     } catch (error) {
       console.error('Failed to fetch group messages:', error);
-    } finally {
       setMessagesLoading(false);
     }
   }, [organizationId]);
