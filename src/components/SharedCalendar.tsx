@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { ChevronLeft, ChevronRight, Plus, X, Users as UsersIcon, Building2, MessageCircle, Send, Pencil, Trash2, Loader2, User, Clock, Calendar as CalendarIcon, MapPin, FileText, CheckSquare, Square } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
+import { fetchSWR, prefetch, endpoints, getCached } from '../utils/dataCache';
 
 // 日付文字列（YYYY-MM-DD または ISO形式）をローカルタイムゾーンのDateオブジェクトに変換
 const parseDateString = (dateString: string): Date => {
@@ -102,10 +103,36 @@ const ORGANIZATIONS = [
 
 export function SharedCalendar({ organizationName, organizationId, organizationMembers, currentUserId, userRole = 'member', onNavigateToTask, initialShowTasks = false, onShowTasksChange }: SharedCalendarProps) {
   const [currentDate, setCurrentDate] = useState(new Date());
-  const [events, setEvents] = useState<Event[]>([]);
-  const [sharedEvents, setSharedEvents] = useState<Event[]>([]);
+
+  // 現在月のキャッシュから初期events/sharedEventsを同期取得
+  const buildInitialFromCache = (date: Date) => {
+    const cache = getCached<any>(endpoints.events(organizationId, date.getFullYear(), date.getMonth() + 1));
+    if (!cache?.data?.success) return { events: [], sharedEvents: [], hasCache: false };
+    const result = cache.data;
+    const evs = (result.events || []).map((e: any) => ({
+      id: e.id, title: e.title, date: parseDateString(e.event_date),
+      startTime: e.start_time?.substring(0, 5) || '', endTime: e.end_time?.substring(0, 5) || '',
+      location: e.location || '', description: e.description, color: e.color,
+      createdBy: e.created_by, createdByName: e.createdByName,
+      participants: e.participants || [], sharedWith: e.sharedWith || [],
+      participatingOrganizations: e.participating_organizations || '',
+    }));
+    const shared = (result.sharedEvents || []).map((e: any) => ({
+      id: e.id, title: e.title, date: parseDateString(e.event_date),
+      startTime: e.start_time?.substring(0, 5) || '', endTime: e.end_time?.substring(0, 5) || '',
+      location: e.location || '', description: e.description, color: e.color,
+      createdBy: e.created_by, createdByName: e.createdByName,
+      participants: e.participants || [], isShared: true, sharedFrom: e.sharedFrom,
+      participatingOrganizations: e.participating_organizations || '',
+    }));
+    return { events: evs, sharedEvents: shared, hasCache: true };
+  };
+  const initial = buildInitialFromCache(new Date());
+
+  const [events, setEvents] = useState<Event[]>(initial.events);
+  const [sharedEvents, setSharedEvents] = useState<Event[]>(initial.sharedEvents);
   const [otherOrgEvents, setOtherOrgEvents] = useState<Event[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initial.hasCache);
   const [showEventModal, setShowEventModal] = useState(false);
   const [showEventDetail, setShowEventDetail] = useState(false);
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
@@ -454,43 +481,31 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     });
   };
 
-  // イベント取得
-  const fetchEvents = async () => {
+  // 月変更時にキャッシュから即座に反映（同期）
+  useEffect(() => {
+    const cached = buildInitialFromCache(currentDate);
+    if (cached.hasCache) {
+      setEvents(cached.events);
+      setSharedEvents(cached.sharedEvents);
+    }
+    // キャッシュがない場合は古い月のeventsを即クリアして混乱を防ぐ
+    // → fetchEventsが新しい月のデータを取得するまでは空表示
+  }, [currentDate, organizationId]);
+
+  // イベント取得（キャッシュファースト + 隣月プリフェッチ）
+  const fetchEvents = useCallback(async () => {
     try {
-      setLoading(true);
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
 
       const year = currentDate.getFullYear();
       const month = currentDate.getMonth() + 1;
 
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}?year=${year}&month=${month}`,
-        {
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-          },
-        }
-      );
+      const init = { headers: { 'Authorization': `Bearer ${session.access_token}` } };
 
-      const result = await response.json();
-      if (response.ok && result.success) {
-        // APIレスポンスをEvent形式に変換
-        const convertedEvents = (result.events || []).map((e: {
-          id: string;
-          title: string;
-          event_date: string;
-          start_time: string;
-          end_time: string;
-          location?: string;
-          description: string;
-          color: string;
-          created_by: string;
-          createdByName: string;
-          participants: Participant[];
-          sharedWith: string[];
-          participating_organizations?: string;
-        }) => ({
+      const apply = (result: any) => {
+        if (!result?.success) return;
+        const convertedEvents = (result.events || []).map((e: any) => ({
           id: e.id,
           title: e.title,
           date: parseDateString(e.event_date),
@@ -505,22 +520,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
           sharedWith: e.sharedWith || [],
           participatingOrganizations: e.participating_organizations || '',
         }));
-
-        const convertedSharedEvents = (result.sharedEvents || []).map((e: {
-          id: string;
-          title: string;
-          event_date: string;
-          start_time: string;
-          end_time: string;
-          location?: string;
-          description: string;
-          color: string;
-          created_by: string;
-          createdByName: string;
-          participants: Participant[];
-          sharedFrom: string;
-          participating_organizations?: string;
-        }) => ({
+        const convertedSharedEvents = (result.sharedEvents || []).map((e: any) => ({
           id: e.id,
           title: e.title,
           date: parseDateString(e.event_date),
@@ -536,20 +536,32 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
           sharedFrom: e.sharedFrom,
           participatingOrganizations: e.participating_organizations || '',
         }));
-
         setEvents(convertedEvents);
         setSharedEvents(convertedSharedEvents);
-      }
+        setLoading(false);
+      };
+
+      // キャッシュ即表示＋裏で更新
+      await fetchSWR<any>(
+        endpoints.events(organizationId, year, month),
+        init,
+        { onCached: apply, onFresh: apply }
+      ).then(apply).catch(() => { setLoading(false); });
+
+      // 隣月（前後）も先読みしておく → 月切替が0秒
+      const prev = new Date(year, month - 2, 1);
+      const next = new Date(year, month, 1);
+      prefetch(endpoints.events(organizationId, prev.getFullYear(), prev.getMonth() + 1), init);
+      prefetch(endpoints.events(organizationId, next.getFullYear(), next.getMonth() + 1), init);
     } catch (error) {
       console.error('Failed to fetch events:', error);
-    } finally {
       setLoading(false);
     }
-  };
+  }, [organizationId, currentDate]);
 
   useEffect(() => {
     fetchEvents();
-  }, [currentDate, organizationId]);
+  }, [fetchEvents]);
 
   // イベント作成
   const createEvent = async (eventData: {
@@ -1162,9 +1174,16 @@ interface EventDetailModalProps {
 }
 
 function EventDetailModal({ event, organizationId, organizationMembers, currentUserId, userRole, onClose, onEdit, onDelete }: EventDetailModalProps) {
-  const [comments, setComments] = useState<Comment[]>([]);
+  // コメントの初期stateをキャッシュから同期取得（ロード時間ゼロ化）
+  const commentsUrl = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}/${event.id}/comments`;
+  const cachedComments = (() => {
+    const c = getCached<any>(commentsUrl);
+    return c?.data?.success && c.data.comments ? c.data.comments : [];
+  })();
+  const [comments, setComments] = useState<Comment[]>(cachedComments);
   const [newComment, setNewComment] = useState('');
-  const [loadingComments, setLoadingComments] = useState(false);
+  // キャッシュがあればロード表示しない
+  const [loadingComments, setLoadingComments] = useState(cachedComments.length === 0 && !getCached<any>(commentsUrl));
   const [sendingComment, setSendingComment] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const supabase = createClient();
@@ -1178,29 +1197,26 @@ function EventDetailModal({ event, organizationId, organizationMembers, currentU
     return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日（${weekDays[date.getDay()]}）`;
   };
 
-  // コメント取得
+  // コメント取得（キャッシュファースト）
   const fetchComments = async () => {
     try {
-      setLoadingComments(true);
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
 
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}/${event.id}/comments`,
-        {
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-          },
+      const init = { headers: { 'Authorization': `Bearer ${session.access_token}` } };
+      const apply = (result: any) => {
+        if (result?.success) {
+          setComments(result.comments || []);
+          setLoadingComments(false);
         }
-      );
-
-      const result = await response.json();
-      if (response.ok && result.success) {
-        setComments(result.comments || []);
-      }
+      };
+      await fetchSWR<any>(
+        commentsUrl,
+        init,
+        { onCached: apply, onFresh: apply }
+      ).then(apply).catch(() => { setLoadingComments(false); });
     } catch (error) {
       console.error('Failed to fetch comments:', error);
-    } finally {
       setLoadingComments(false);
     }
   };
