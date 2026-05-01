@@ -191,12 +191,12 @@ export function DepartmentManagement({ organizationId, organizationName, onBack 
                 onClick={() => setSelectedDept(dept)}
                 className={`px-3 py-3 rounded-lg border-2 transition-all text-sm font-medium ${
                   isSelected
-                    ? 'bg-purple-600 text-white border-purple-600 shadow-md'
+                    ? 'bg-purple-100 text-purple-900 border-purple-600 shadow-md'
                     : 'bg-white text-gray-700 border-gray-200 hover:border-purple-300 hover:bg-purple-50'
                 }`}
               >
                 <div>{dept}</div>
-                <div className={`text-xs mt-0.5 ${isSelected ? 'text-purple-100' : 'text-gray-500'}`}>
+                <div className={`text-xs mt-0.5 ${isSelected ? 'text-purple-700' : 'text-gray-500'}`}>
                   {count}名
                 </div>
               </button>
@@ -218,13 +218,13 @@ export function DepartmentManagement({ organizationId, organizationName, onBack 
 
           {/* 検索バー */}
           <div className="relative mb-3">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="名前で検索..."
-              className="w-full pl-9 pr-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent text-sm"
+              className="w-full pl-10 pr-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent text-sm text-gray-900 placeholder:text-gray-400"
             />
           </div>
 
@@ -248,17 +248,17 @@ export function DepartmentManagement({ organizationId, organizationName, onBack 
                     key={member.id}
                     onClick={() => toggleMemberDepartment(member.id, selectedDept)}
                     disabled={updating}
-                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg border transition-colors text-left disabled:opacity-50 ${
+                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg border-2 transition-colors text-left disabled:opacity-50 ${
                       isInThisDept
-                        ? 'bg-purple-50 border-purple-300 hover:bg-purple-100'
-                        : 'bg-white border-gray-200 hover:bg-gray-50'
+                        ? 'bg-purple-50 border-purple-400 hover:bg-purple-100'
+                        : 'bg-white border-gray-200 hover:border-purple-200 hover:bg-gray-50'
                     }`}
                   >
                     {/* チェックボックス的UI */}
-                    <div className={`w-5 h-5 rounded flex items-center justify-center flex-shrink-0 ${
-                      isInThisDept ? 'bg-purple-600' : 'bg-white border-2 border-gray-300'
+                    <div className={`w-5 h-5 rounded flex items-center justify-center flex-shrink-0 border-2 ${
+                      isInThisDept ? 'bg-purple-100 border-purple-600' : 'bg-gray-50 border-gray-300'
                     }`}>
-                      {isInThisDept && <Check className="w-3.5 h-3.5 text-white" />}
+                      {isInThisDept && <Check className="w-3.5 h-3.5 text-purple-700" strokeWidth={3} />}
                     </div>
 
                     {/* アバター */}
