@@ -4,11 +4,9 @@ const config: CapacitorConfig = {
   appId: 'com.kendaiworks.twa',
   appName: 'KENDAI WORKS',
   webDir: 'dist',
-  // Vercel本番URLをWebViewで読み込む（DB接続・認証が確実に動作する構成）
-  // ロード時間はService Workerキャッシュで2回目以降高速化される
+  // APKに同梱したdist/から起動（ロード時間ゼロ）
+  // 認証トークンは Capacitor Preferences で永続化されるため確実に動作する
   server: {
-    url: 'https://kendai-works.vercel.app',
-    cleartext: false,
     androidScheme: 'https',
   },
   android: {
