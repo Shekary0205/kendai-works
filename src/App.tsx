@@ -704,7 +704,28 @@ export default function App() {
     navigator.serviceWorker?.addEventListener('message', handleServiceWorkerMessage);
     window.addEventListener('native-push-navigate', handleNativePushNavigate);
 
-    // URLパラメータからの遷移（Web新規タブ／ネイティブ通知タップ起動時）
+    // ★ネイティブ通知タップで起動時: sessionStorage に保存された通知情報を確実に読む
+    const tryProcessPendingNotification = () => {
+      try {
+        const pending = sessionStorage.getItem('pendingNotification');
+        if (pending) {
+          sessionStorage.removeItem('pendingNotification');
+          const data = JSON.parse(pending);
+          if (data?.link) {
+            handleNotificationFromOutside(data.link, data.organizationId || undefined);
+          }
+        }
+      } catch (e) {
+        console.warn('[App] Failed to read pendingNotification:', e);
+      }
+    };
+    tryProcessPendingNotification();
+    // Capacitor が action を遅れて配信するケースに備えて、複数回チェック
+    const t1 = setTimeout(tryProcessPendingNotification, 500);
+    const t2 = setTimeout(tryProcessPendingNotification, 1500);
+    const t3 = setTimeout(tryProcessPendingNotification, 3000);
+
+    // URLパラメータからの遷移（Web新規タブ／ネイティブ通知タップ起動時の互換）
     const params = new URLSearchParams(window.location.search);
     const notificationLink = params.get('notificationLink');
     const notificationOrgId = params.get('notificationOrgId');
@@ -719,6 +740,9 @@ export default function App() {
     return () => {
       navigator.serviceWorker?.removeEventListener('message', handleServiceWorkerMessage);
       window.removeEventListener('native-push-navigate', handleNativePushNavigate);
+      clearTimeout(t1);
+      clearTimeout(t2);
+      clearTimeout(t3);
     };
   }, [handleNotificationFromOutside]);
 

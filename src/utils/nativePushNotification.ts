@@ -87,17 +87,27 @@ export async function setupNativePushListeners(): Promise<void> {
     });
 
     // 通知タップ時：ディープリンク処理
+    // sessionStorage に保存して、App.tsx が確実に読み取れるようにする
+    // （React マウントとリスナー登録のタイミング問題を回避）
     PushNotifications.addListener('pushNotificationActionPerformed', (action: ActionPerformed) => {
-      console.log('[Native Push] Notification tapped:', action);
-      const data = action.notification.data;
+      console.log('[Native Push] Notification tapped:', JSON.stringify(action.notification));
+      const data = action.notification.data || {};
       if (data?.link) {
-        const url = new URL(window.location.href);
-        url.searchParams.set('notificationLink', data.link);
-        if (data.organizationId) {
-          url.searchParams.set('notificationOrgId', data.organizationId);
+        try {
+          // sessionStorage に格納（React マウント後に必ず読まれる）
+          sessionStorage.setItem('pendingNotification', JSON.stringify({
+            link: data.link,
+            organizationId: data.organizationId || null,
+            timestamp: Date.now(),
+          }));
+        } catch (e) {
+          console.warn('[Native Push] Failed to save pending notification:', e);
         }
-        window.history.replaceState({}, '', url.toString());
-        window.dispatchEvent(new CustomEvent('native-push-navigate', { detail: data }));
+
+        // 既にReactが起動済みならイベントも発火（即時処理用）
+        try {
+          window.dispatchEvent(new CustomEvent('native-push-navigate', { detail: data }));
+        } catch {}
       }
     });
 
