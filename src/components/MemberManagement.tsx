@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { Users, Shield, Trash2, Activity, ArrowLeft, Loader2, User, Briefcase, Check, X } from 'lucide-react';
+import { Users, Shield, Trash2, Activity, ArrowLeft, Loader2, User, Briefcase, Check, X, Building2 } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
 import { UserProfile } from './UserProfile';
+import { DepartmentManagement } from './DepartmentManagement';
 
 interface Member {
   id: string;
@@ -50,6 +51,15 @@ export function MemberManagement({
   // プロフィール表示用の状態
   const [selectedMember, setSelectedMember] = useState<{ id: string; name: string } | null>(null);
 
+  // 部門管理画面表示用
+  const [showDepartmentManagement, setShowDepartmentManagement] = useState(false);
+
+  // 部門所属マップ（user_id -> department[]）
+  const [departmentMap, setDepartmentMap] = useState<Map<string, string[]>>(new Map());
+
+  // 藤龍祭実行委員会判定
+  const isFujiryusai = organizationName === '藤龍祭実行委員会';
+
   const getBusynessLabel = (level: number) => {
     const labels = ['とても余裕', '余裕', '普通', '忙しい', 'とても忙しい'];
     return labels[level - 1] || '普通';
@@ -78,14 +88,11 @@ export function MemberManagement({
           setLoading(false);
           return;
         }
+        const headers = { 'Authorization': `Bearer ${session.access_token}` };
 
         const response = await fetch(
           `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/members`,
-          {
-            headers: {
-              'Authorization': `Bearer ${session.access_token}`,
-            },
-          }
+          { headers }
         );
 
         const result = await response.json();
@@ -94,6 +101,28 @@ export function MemberManagement({
           setMembers(result.members);
         } else {
           setError(result.error || 'メンバーの取得に失敗しました');
+        }
+
+        // 藤龍祭実行委員会の場合は部門情報も取得
+        if (isFujiryusai) {
+          try {
+            const deptRes = await fetch(
+              `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/departments`,
+              { headers }
+            );
+            const deptResult = await deptRes.json();
+            if (deptRes.ok && deptResult.success) {
+              const map = new Map<string, string[]>();
+              for (const a of (deptResult.assignments || [])) {
+                const arr = map.get(a.user_id) || [];
+                arr.push(a.department);
+                map.set(a.user_id, arr);
+              }
+              setDepartmentMap(map);
+            }
+          } catch (e) {
+            console.error('[MemberMgmt] fetch departments error:', e);
+          }
         }
       } catch (err) {
         console.error('Fetch members error:', err);
@@ -104,7 +133,7 @@ export function MemberManagement({
     };
 
     fetchMembers();
-  }, [organizationId]);
+  }, [organizationId, isFujiryusai, showDepartmentManagement]);
 
   // 権限変更の確認ダイアログを表示
   const handleChangeRole = (memberId: string, newRole: 'admin' | 'member' | 'accountant') => {
@@ -323,6 +352,17 @@ export function MemberManagement({
     );
   }
 
+  // 部門管理画面表示時
+  if (showDepartmentManagement) {
+    return (
+      <DepartmentManagement
+        organizationId={organizationId}
+        organizationName={organizationName}
+        onBack={() => setShowDepartmentManagement(false)}
+      />
+    );
+  }
+
   return (
     <div className="space-y-6">
       {/* ヘッダー */}
@@ -341,9 +381,21 @@ export function MemberManagement({
               {organizationName}のメンバーを管理
             </p>
           </div>
-          <p className="text-sm text-gray-500">
-            招待コード・招待リンクは設定画面から生成できます
-          </p>
+          <div className="flex flex-col sm:flex-row gap-2">
+            {/* 藤龍祭実行委員会の管理者のみ部門管理ボタンを表示 */}
+            {isFujiryusai && currentUserRole === 'admin' && (
+              <button
+                onClick={() => setShowDepartmentManagement(true)}
+                className="flex items-center gap-2 px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition-colors text-sm shadow-md"
+              >
+                <Building2 className="w-4 h-4" />
+                部門管理
+              </button>
+            )}
+            <p className="text-sm text-gray-500 self-center">
+              招待コード・招待リンクは設定画面から生成できます
+            </p>
+          </div>
         </div>
       </div>
 
@@ -494,6 +546,21 @@ export function MemberManagement({
                     <p className="text-gray-500 text-xs">
                       参加日: {new Date(member.joinedDate).toLocaleDateString('ja-JP')}
                     </p>
+
+                    {/* 藤龍祭実行委員会: 所属部門バッジ */}
+                    {isFujiryusai && (departmentMap.get(member.id) || []).length > 0 && (
+                      <div className="flex flex-wrap gap-1 mt-1.5">
+                        {(departmentMap.get(member.id) || []).map(dept => (
+                          <span
+                            key={dept}
+                            className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 bg-purple-100 text-purple-700 rounded font-medium"
+                          >
+                            <Building2 className="w-2.5 h-2.5" />
+                            {dept}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   {/* 忙しさメーター */}
