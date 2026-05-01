@@ -4,10 +4,11 @@ const config: CapacitorConfig = {
   appId: 'com.kendaiworks.twa',
   appName: 'KENDAI WORKS',
   webDir: 'dist',
-  // APKに同梱したdist/から読み込む（オフライン起動・ロード時間ゼロ）
-  // server: { url: ... } は使わない（リモートURLを取りに行くと毎回ロード時間が発生する）
-  // WebViewのオリジンは https://localhost、APIはSupabaseに対してクロスオリジンで通常通り動作
+  // Vercel本番URLをWebViewで読み込む（DB接続・認証が確実に動作する構成）
+  // ロード時間はService Workerキャッシュで2回目以降高速化される
   server: {
+    url: 'https://kendai-works.vercel.app',
+    cleartext: false,
     androidScheme: 'https',
   },
   android: {
