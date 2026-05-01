@@ -260,6 +260,34 @@ export async function prefetchCrossOrgMembers(
   );
 }
 
+/**
+ * チャット会話のメッセージを並列プリフェッチ
+ * （上位N件まで、ロード時の体感を実質0秒にする）
+ */
+export async function prefetchChatMessages(
+  orgId: string,
+  accessToken: string,
+  targets: { type: 'member' | 'group' | 'crossOrgMember'; id: string }[],
+  limit: number = 10
+): Promise<void> {
+  const init: RequestInit = { headers: { 'Authorization': `Bearer ${accessToken}` } };
+  const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
+  const top = targets.slice(0, limit);
+  await Promise.allSettled(
+    top.map(t => {
+      let url = '';
+      if (t.type === 'member') {
+        url = `${apiBase}/chats/${orgId}/${t.id}/messages`;
+      } else if (t.type === 'group') {
+        url = `${apiBase}/chats/${orgId}/groups/${t.id}/messages`;
+      } else {
+        url = `${apiBase}/cross-org-chats/${orgId}/${t.id}/messages`;
+      }
+      return prefetch(url, init);
+    })
+  );
+}
+
 // 起動時に古いキャッシュを掃除
 if (typeof window !== 'undefined') {
   setTimeout(() => pruneCache(), 5000);

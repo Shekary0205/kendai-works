@@ -4,7 +4,7 @@ import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { useIOSPWA } from '../hooks/useIOSPWA';
 import { UserProfile } from './UserProfile';
-import { fetchSWR, endpoints } from '../utils/dataCache';
+import { fetchSWR, endpoints, getCached, prefetchChatMessages } from '../utils/dataCache';
 
 interface ReadInfo {
   id: string;
@@ -346,6 +346,13 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
       const apply = (result: any) => {
         if (result?.success && result?.conversations) {
           setMembers(result.conversations);
+          // ★会話一覧取得後、上位の会話のメッセージも並列プリフェッチ
+          // これにより初回チャット画面アクセスもキャッシュヒット可能
+          prefetchChatMessages(
+            organizationId,
+            session.access_token,
+            result.conversations.slice(0, 10).map((c: any) => ({ type: 'member' as const, id: c.id }))
+          );
         }
       };
       // キャッシュ即表示＋裏でリフレッシュ
@@ -369,6 +376,12 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
       const apply = (result: any) => {
         if (result?.success && result?.groups) {
           setGroups(result.groups);
+          // ★グループのメッセージも並列プリフェッチ
+          prefetchChatMessages(
+            organizationId,
+            session.access_token,
+            result.groups.slice(0, 10).map((g: any) => ({ type: 'group' as const, id: g.id }))
+          );
         }
       };
       await fetchSWR<any>(
@@ -447,6 +460,12 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
       const apply = (result: any) => {
         if (result?.success && result?.conversations) {
           setCrossOrgConversations(result.conversations);
+          // ★クロスオーグ会話のメッセージも並列プリフェッチ
+          prefetchChatMessages(
+            organizationId,
+            session.access_token,
+            result.conversations.slice(0, 10).map((c: any) => ({ type: 'crossOrgMember' as const, id: c.id }))
+          );
         }
       };
       await fetchSWR<any>(
@@ -1015,6 +1034,26 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
       // メッセージを開いたのでチャット通知を既読にする
       onMessagesRead?.();
 
+      // ★前のターゲットのメッセージを即座にクリアして、誤表示を防ぐ
+      // 新しいターゲットのキャッシュがあれば同期的に取得して即表示
+      let url = '';
+      if (selectedTarget.type === 'member') {
+        url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/${selectedTarget.data.id}/messages`;
+      } else if (selectedTarget.type === 'group') {
+        url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/groups/${selectedTarget.data.id}/messages`;
+      } else if (selectedTarget.type === 'crossOrgMember') {
+        url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/cross-org-chats/${organizationId}/${selectedTarget.data.id}/messages`;
+      }
+      const cached = url ? getCached<any>(url) : null;
+      if (cached?.data?.success && cached.data.messages) {
+        setMessages(cached.data.messages);
+        setMessagesLoading(false);
+      } else {
+        // キャッシュがない場合は空にしてloading状態に
+        setMessages([]);
+        setMessagesLoading(true);
+      }
+
       if (selectedTarget.type === 'member') {
         fetchMessages(selectedTarget.data.id);
         pollingRef.current = setInterval(() => {
@@ -1032,6 +1071,9 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
           fetchCrossOrgMessages(selectedTarget.data.id);
         }, 3000);
       }
+    } else {
+      // ターゲットが解除されたらメッセージもクリア
+      setMessages([]);
     }
 
     return () => {
@@ -1039,7 +1081,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
         clearInterval(pollingRef.current);
       }
     };
-  }, [selectedTarget, fetchMessages, fetchGroupMessages, fetchGroupMembers, fetchCrossOrgMessages]);
+  }, [selectedTarget, organizationId, fetchMessages, fetchGroupMessages, fetchGroupMembers, fetchCrossOrgMessages]);
 
   // 新しいメッセージが追加された時にスクロール（scrollIntoViewはiOSでwindowスクロールを誘発するためscrollTopを使用）
   useEffect(() => {
