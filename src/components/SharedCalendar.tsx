@@ -1174,10 +1174,12 @@ interface EventDetailModalProps {
 }
 
 // イベント詳細内で出席状況を表示するセクション
+// ボタンをタップすると出席者・欠席者一覧モーダルを開く（人数が多い場合に対応）
 function AttendanceStatusSection({ eventId, organizationId, participants }: { eventId: string; organizationId: string; participants: { id: string; name: string }[] }) {
   const [attendees, setAttendees] = useState<{ id: string; name: string; attendedAt: string }[]>([]);
   const [absentees, setAbsentees] = useState<{ id: string; name: string }[]>([]);
   const [loading, setLoading] = useState(true);
+  const [showModal, setShowModal] = useState(false);
   const supabase = createClient();
 
   useEffect(() => {
@@ -1207,48 +1209,116 @@ function AttendanceStatusSection({ eventId, organizationId, participants }: { ev
   }, [eventId, organizationId]);
 
   if (loading) return null;
-  // 誰も出席していない＆誰も欠席していない場合は非表示
+  // 参加者がいない場合は非表示
   if (attendees.length === 0 && absentees.length === 0) return null;
 
   return (
-    <div className="flex items-start gap-3">
-      <div className="w-10 h-10 bg-rose-100 rounded-lg flex items-center justify-center flex-shrink-0">
-        <CheckSquare className="w-5 h-5 text-rose-600" />
-      </div>
-      <div className="flex-1 min-w-0">
-        <p className="text-gray-500 text-sm mb-2">出席状況</p>
-        <div className="space-y-2">
-          <div>
-            <div className="text-xs font-bold text-green-700 mb-1">出席（{attendees.length}名）</div>
-            {attendees.length === 0 ? (
-              <p className="text-gray-400 text-xs">まだいません</p>
-            ) : (
-              <div className="flex flex-wrap gap-1.5">
-                {attendees.map(a => (
-                  <span key={a.id} className="px-2.5 py-1 bg-green-50 text-green-700 border border-green-200 rounded-full text-xs">
-                    {a.name}
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-          <div>
-            <div className="text-xs font-bold text-gray-500 mb-1">欠席（{absentees.length}名）</div>
-            {absentees.length === 0 ? (
-              <p className="text-gray-400 text-xs">いません</p>
-            ) : (
-              <div className="flex flex-wrap gap-1.5">
-                {absentees.map(a => (
-                  <span key={a.id} className="px-2.5 py-1 bg-gray-50 text-gray-600 border border-gray-200 rounded-full text-xs">
-                    {a.name}
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
+    <>
+      <div className="flex items-start gap-3">
+        <div className="w-10 h-10 bg-rose-100 rounded-lg flex items-center justify-center flex-shrink-0">
+          <CheckSquare className="w-5 h-5 text-rose-600" />
+        </div>
+        <div className="flex-1 min-w-0">
+          <p className="text-gray-500 text-sm mb-2">出席状況</p>
+          <button
+            onClick={() => setShowModal(true)}
+            className="w-full flex items-center justify-between px-3 py-2.5 bg-white border border-rose-200 hover:bg-rose-50 rounded-lg transition-colors"
+          >
+            <div className="flex items-center gap-3 text-sm">
+              <span className="flex items-center gap-1 text-green-700 font-medium">
+                <span className="w-2 h-2 bg-green-500 rounded-full"></span>
+                出席 {attendees.length}名
+              </span>
+              <span className="flex items-center gap-1 text-gray-500 font-medium">
+                <span className="w-2 h-2 bg-gray-400 rounded-full"></span>
+                欠席 {absentees.length}名
+              </span>
+            </div>
+            <span className="text-rose-600 text-xs font-medium">一覧を見る ›</span>
+          </button>
         </div>
       </div>
-    </div>
+
+      {/* 出席者・欠席者一覧モーダル */}
+      {showModal && (
+        <div
+          className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center p-4 bg-black/50"
+          onClick={() => setShowModal(false)}
+          onTouchMove={(e) => e.preventDefault()}
+        >
+          <div
+            className="bg-white w-full sm:w-96 sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden"
+            style={{ maxHeight: '80vh' }}
+            onClick={(e) => e.stopPropagation()}
+            onTouchMove={(e) => e.stopPropagation()}
+          >
+            {/* ヘッダー */}
+            <div className="flex items-center justify-between p-4 border-b flex-shrink-0">
+              <h3 className="font-bold text-gray-900">出席状況</h3>
+              <button onClick={() => setShowModal(false)} className="p-1 hover:bg-gray-100 rounded">
+                <X className="w-5 h-5 text-gray-500" />
+              </button>
+            </div>
+
+            {/* タブ風のサマリー */}
+            <div className="grid grid-cols-2 border-b flex-shrink-0">
+              <div className="px-4 py-3 text-center bg-green-50">
+                <div className="text-xs text-green-700 font-medium mb-0.5">出席</div>
+                <div className="text-2xl font-bold text-green-700">{attendees.length}</div>
+              </div>
+              <div className="px-4 py-3 text-center bg-gray-50">
+                <div className="text-xs text-gray-600 font-medium mb-0.5">欠席</div>
+                <div className="text-2xl font-bold text-gray-600">{absentees.length}</div>
+              </div>
+            </div>
+
+            {/* 一覧 */}
+            <div className="flex-1 overflow-y-auto p-4">
+              {/* 出席者 */}
+              <div className="mb-5">
+                <h4 className="text-sm font-bold text-green-700 mb-2 flex items-center gap-1.5">
+                  <span className="w-2 h-2 bg-green-500 rounded-full"></span>
+                  出席（{attendees.length}名）
+                </h4>
+                {attendees.length === 0 ? (
+                  <p className="text-gray-400 text-xs px-1">まだ出席者はいません</p>
+                ) : (
+                  <ul className="space-y-1">
+                    {attendees.map(a => (
+                      <li key={a.id} className="px-3 py-2 bg-green-50 border border-green-100 rounded-lg text-sm text-gray-800 flex items-center justify-between">
+                        <span>{a.name}</span>
+                        <span className="text-xs text-green-600">
+                          {new Date(a.attendedAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              {/* 欠席者 */}
+              <div>
+                <h4 className="text-sm font-bold text-gray-500 mb-2 flex items-center gap-1.5">
+                  <span className="w-2 h-2 bg-gray-400 rounded-full"></span>
+                  欠席（{absentees.length}名）
+                </h4>
+                {absentees.length === 0 ? (
+                  <p className="text-gray-400 text-xs px-1">全員出席しています</p>
+                ) : (
+                  <ul className="space-y-1">
+                    {absentees.map(a => (
+                      <li key={a.id} className="px-3 py-2 bg-gray-50 border border-gray-100 rounded-lg text-sm text-gray-600">
+                        {a.name}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 
