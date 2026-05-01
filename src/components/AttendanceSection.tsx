@@ -170,7 +170,7 @@ export function AttendanceSection({ organizationId, currentUserId }: AttendanceS
     <>
       <div className="bg-white rounded-xl shadow-sm p-4">
         <div className="flex items-center gap-2 mb-3">
-          <div className="w-8 h-8 bg-gradient-to-r from-rose-500 to-pink-600 rounded-lg flex items-center justify-center">
+          <div className="w-8 h-8 bg-rose-500 rounded-lg flex items-center justify-center">
             <CheckCircle2 className="w-4 h-4 text-white" />
           </div>
           <h3 className="text-gray-900 font-bold text-sm">出席</h3>
@@ -191,7 +191,7 @@ export function AttendanceSection({ organizationId, currentUserId }: AttendanceS
               const hasAttended = !!attendingMap[ev.id];
               const isUpcoming = !!ev.isUpcoming;
               return (
-                <div key={ev.id} className={`border rounded-lg p-3 ${isUpcoming ? 'border-gray-200 bg-gray-50' : 'border-rose-200 bg-gradient-to-br from-rose-50 to-pink-50'}`}>
+                <div key={ev.id} className={`border rounded-lg p-3 ${isUpcoming ? 'border-gray-200 bg-gray-50' : 'border-rose-200 bg-rose-50'}`}>
                   <div className="flex items-start justify-between gap-2 mb-2">
                     <div className="flex-1 min-w-0">
                       <h4 className="text-gray-900 font-bold text-sm flex items-center gap-2">
@@ -222,7 +222,7 @@ export function AttendanceSection({ organizationId, currentUserId }: AttendanceS
                         className={`flex-1 px-3 py-2 rounded-lg text-sm font-bold disabled:opacity-50 transition-all ${
                           isUpcoming
                             ? 'bg-gray-200 text-gray-500 cursor-not-allowed'
-                            : 'bg-gradient-to-r from-rose-500 to-pink-600 text-white hover:from-rose-600 hover:to-pink-700 shadow-md'
+                            : 'bg-rose-500 text-white hover:bg-rose-600 shadow-md'
                         }`}
                       >
                         {isUpcoming ? '開始までお待ちください' : (submittingId === ev.id ? '登録中...' : '出席する')}
