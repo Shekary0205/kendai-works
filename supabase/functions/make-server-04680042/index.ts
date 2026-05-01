@@ -6961,6 +6961,8 @@ app.get("/make-server-04680042/chats/:organizationId/:partnerId/messages", async
     const partnerId = c.req.param('partnerId');
     const limit = parseInt(c.req.query('limit') || '50');
     const before = c.req.query('before');
+    // markRead=false なら既読化をスキップ（プリフェッチ用）
+    const skipMarkRead = c.req.query('markRead') === 'false';
 
     if (!accessToken) {
       return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
@@ -6996,14 +6998,16 @@ app.get("/make-server-04680042/chats/:organizationId/:partnerId/messages", async
       return c.json({ error: 'メッセージ取得エラー' }, 500);
     }
 
-    // 未読メッセージを既読にする
-    await supabase
-      .from('chat_messages')
-      .update({ is_read: true })
-      .eq('organization_id', organizationId)
-      .eq('sender_id', partnerId)
-      .eq('receiver_id', user.id)
-      .eq('is_read', false);
+    // 未読メッセージを既読にする（プリフェッチ時はスキップ）
+    if (!skipMarkRead) {
+      await supabase
+        .from('chat_messages')
+        .update({ is_read: true })
+        .eq('organization_id', organizationId)
+        .eq('sender_id', partnerId)
+        .eq('receiver_id', user.id)
+        .eq('is_read', false);
+    }
 
     // ユーザー情報を取得
     const { data: { users } } = await supabase.auth.admin.listUsers({ perPage: 1000 });
@@ -8749,6 +8753,8 @@ app.get("/make-server-04680042/chats/:organizationId/groups/:groupId/messages", 
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
     const organizationId = c.req.param('organizationId');
     const groupId = c.req.param('groupId');
+    // markRead=false なら既読化をスキップ（プリフェッチ用）
+    const skipMarkRead = c.req.query('markRead') === 'false';
 
     if (!accessToken) {
       return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
@@ -8822,33 +8828,35 @@ app.get("/make-server-04680042/chats/:organizationId/groups/:groupId/messages", 
         console.log('[Read] Map populated with', readMap.size, 'entries');
       }
 
-      // 現在のユーザーが閲覧したメッセージを既読として記録
-      const unreadMessageIds = messages
-        ?.filter(msg => msg.sender_id !== user.id && !readMap.get(msg.id)?.includes(user.id))
-        .map(msg => msg.id) || [];
+      // 現在のユーザーが閲覧したメッセージを既読として記録（プリフェッチ時はスキップ）
+      if (!skipMarkRead) {
+        const unreadMessageIds = messages
+          ?.filter(msg => msg.sender_id !== user.id && !readMap.get(msg.id)?.includes(user.id))
+          .map(msg => msg.id) || [];
 
-      if (unreadMessageIds.length > 0) {
-        const readRecords = unreadMessageIds.map(messageId => ({
-          message_id: messageId,
-          user_id: user.id,
-          read_at: new Date().toISOString(),
-        }));
+        if (unreadMessageIds.length > 0) {
+          const readRecords = unreadMessageIds.map(messageId => ({
+            message_id: messageId,
+            user_id: user.id,
+            read_at: new Date().toISOString(),
+          }));
 
-        const { error: upsertError } = await supabase
-          .from('chat_group_message_reads')
-          .upsert(readRecords, { onConflict: 'message_id,user_id' });
+          const { error: upsertError } = await supabase
+            .from('chat_group_message_reads')
+            .upsert(readRecords, { onConflict: 'message_id,user_id' });
 
-        if (upsertError) {
-          console.error('Read record upsert error:', upsertError);
-        } else {
-          // 既読マップを更新
-          unreadMessageIds.forEach(messageId => {
-            const readers = readMap.get(messageId) || [];
-            if (!readers.includes(user.id)) {
-              readers.push(user.id);
-              readMap.set(messageId, readers);
-            }
-          });
+          if (upsertError) {
+            console.error('Read record upsert error:', upsertError);
+          } else {
+            // 既読マップを更新
+            unreadMessageIds.forEach(messageId => {
+              const readers = readMap.get(messageId) || [];
+              if (!readers.includes(user.id)) {
+                readers.push(user.id);
+                readMap.set(messageId, readers);
+              }
+            });
+          }
         }
       }
     }
@@ -11130,7 +11138,8 @@ async function sendFCMNotification(fcmToken: string, payload: {
           notification: {
             channel_id: 'kendai_works_default',
             sound: 'default',
-            click_action: 'FLUTTER_NOTIFICATION_CLICK',
+            // click_action は設定しない（設定するとそのactionに対応するActivityがないとタップが無効化される）
+            // デフォルトでLauncherActivity (MainActivity) が開く
             // 小アイコン: 白シルエットの K（ステータスバー用）
             icon: 'ic_stat_notification',
             // 通知バー背景色
@@ -11755,6 +11764,7 @@ app.get("/make-server-04680042/cross-org-chats/:organizationId/:partnerId/messag
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
     const organizationId = c.req.param('organizationId');
     const partnerId = c.req.param('partnerId');
+    const skipMarkRead = c.req.query('markRead') === 'false';
 
     if (!accessToken) {
       return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
@@ -11777,14 +11787,17 @@ app.get("/make-server-04680042/cross-org-chats/:organizationId/:partnerId/messag
     // メッセージを取得
     const messages = await kv.get(messagesKey) || [];
 
-    // 既読処理
-    const updatedMessages = messages.map((msg: any) => {
-      if (msg.senderId === partnerId && !msg.isRead) {
-        return { ...msg, isRead: true };
-      }
-      return msg;
-    });
-    await kv.set(messagesKey, updatedMessages);
+    // 既読処理（プリフェッチ時はスキップ）
+    let updatedMessages = messages;
+    if (!skipMarkRead) {
+      updatedMessages = messages.map((msg: any) => {
+        if (msg.senderId === partnerId && !msg.isRead) {
+          return { ...msg, isRead: true };
+        }
+        return msg;
+      });
+      await kv.set(messagesKey, updatedMessages);
+    }
 
     return c.json({
       success: true,

@@ -59,7 +59,16 @@ type Subscriber<T = unknown> = (data: T) => void;
 const subscribers = new Map<string, Set<Subscriber>>();
 
 function getCacheKey(url: string): string {
-  return CACHE_PREFIX + url;
+  // markRead クエリパラメータはキャッシュキーから除外
+  // → prefetch (markRead=false) と fetchSWR (markRead=true省略) で
+  //   同じキャッシュキーに正規化される
+  try {
+    const u = new URL(url);
+    u.searchParams.delete('markRead');
+    return CACHE_PREFIX + u.toString();
+  } catch {
+    return CACHE_PREFIX + url;
+  }
 }
 
 /**
@@ -308,6 +317,7 @@ export async function prefetchCrossOrgMembers(
 /**
  * チャット会話のメッセージを並列プリフェッチ
  * （上位N件まで、ロード時の体感を実質0秒にする）
+ * 重要: markRead=false を付けて、プリフェッチでメッセージが既読化されないようにする
  */
 export async function prefetchChatMessages(
   orgId: string,
@@ -322,11 +332,11 @@ export async function prefetchChatMessages(
     top.map(t => {
       let url = '';
       if (t.type === 'member') {
-        url = `${apiBase}/chats/${orgId}/${t.id}/messages`;
+        url = `${apiBase}/chats/${orgId}/${t.id}/messages?markRead=false`;
       } else if (t.type === 'group') {
-        url = `${apiBase}/chats/${orgId}/groups/${t.id}/messages`;
+        url = `${apiBase}/chats/${orgId}/groups/${t.id}/messages?markRead=false`;
       } else {
-        url = `${apiBase}/cross-org-chats/${orgId}/${t.id}/messages`;
+        url = `${apiBase}/cross-org-chats/${orgId}/${t.id}/messages?markRead=false`;
       }
       return prefetch(url, init);
     })
