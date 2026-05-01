@@ -13,7 +13,7 @@ interface Organization {
 
 interface OrganizationSelectorProps {
   userOrganizations: Organization[];
-  onSelectOrganization: (organization: Organization) => void;
+  onSelectOrganization: (organization: Organization) => void | Promise<void>;
   onOrganizationCreated: (organization: Organization) => void;
   onLogout: () => void;
   userName: string;
@@ -35,12 +35,12 @@ export function OrganizationSelector({
   const { isIOSPWA, viewportHeight } = useIOSPWA();
   const supabase = createClient();
 
-  const handleSelectOrganization = (org: Organization) => {
+  const handleSelectOrganization = async (org: Organization) => {
     setSelectedOrg(org.id);
-    // アニメーション後に遷移
-    setTimeout(() => {
-      onSelectOrganization(org);
-    }, 200);
+    // アニメーション + プリフェッチ完了を待ってから遷移
+    // 親側（App.tsx）でデータをプリフェッチするため、awaitで待つ
+    await new Promise(resolve => setTimeout(resolve, 200));
+    await onSelectOrganization(org);
   };
 
   const handleLogoutClick = () => {

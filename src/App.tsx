@@ -10,6 +10,7 @@ import { Calendar, MessageCircle, Users, X, Smartphone, Bell, Check } from 'luci
 import logoImage from 'figma:asset/338bfdeb86299bc349401f922f97a4d9c57b8c84.png';
 import { projectId, publicAnonKey } from './utils/supabase/info';
 import { useIOSPWA } from './hooks/useIOSPWA';
+import { prefetchDashboardData } from './utils/dataCache';
 
 type ScreenType = 'login' | 'register' | 'passwordReset' | 'updatePassword' | 'organizationSelector' | 'dashboard';
 
@@ -595,9 +596,25 @@ export default function App() {
     // 認証状態の変更はonAuthStateChangeで処理される
   };
 
-  const handleSelectOrganization = (organization: Organization) => {
+  const handleSelectOrganization = async (organization: Organization) => {
     setSelectedOrganization(organization);
     localStorage.setItem('selectedOrganization', JSON.stringify(organization));
+
+    // ダッシュボード遷移前に全主要データをプリフェッチ完了させる
+    // → ダッシュボード以降のロード時間をゼロにするため、ここで全部待つ
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (session?.access_token) {
+        // 主要データを並列取得（タイムアウト付き、最大2秒）
+        await Promise.race([
+          prefetchDashboardData(organization.id, session.access_token),
+          new Promise(resolve => setTimeout(resolve, 2000)), // 2秒で打ち切ってダッシュボード表示
+        ]);
+      }
+    } catch (e) {
+      console.warn('[handleSelectOrganization] prefetch failed:', e);
+    }
+
     setCurrentScreenState('dashboard');
     // ダッシュボードに移動時にURLをクリア
     window.history.pushState({ screen: 'dashboard' }, '', window.location.pathname);

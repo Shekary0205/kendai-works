@@ -109,10 +109,26 @@ interface ChatProps {
 type ChatTarget = { type: 'member'; data: Member } | { type: 'group'; data: Group } | { type: 'crossOrgMember'; data: Member } | null;
 
 export function Chat({ organizationName, organizationId, currentUserId, currentUserName, onBack, initialChatTargetId, onClearInitialTarget, onMessagesRead, onConversationChange, onNavigateToSurvey, onNavigateToTask }: ChatProps) {
-  const [members, setMembers] = useState<Member[]>([]);
-  const [groups, setGroups] = useState<Group[]>([]);
+  // キャッシュから初期値を同期的に取得（ロード時間ゼロ化）
+  const initialConversations = (() => {
+    const c = getCached<any>(endpoints.chatConversations(organizationId));
+    return c?.data?.success && c.data.conversations ? c.data.conversations : [];
+  })();
+  const initialGroups = (() => {
+    const c = getCached<any>(endpoints.chatGroups(organizationId));
+    return c?.data?.success && c.data.groups ? c.data.groups : [];
+  })();
+  const initialCrossOrg = (() => {
+    const c = getCached<any>(endpoints.crossOrgConversations(organizationId));
+    return c?.data?.success && c.data.conversations ? c.data.conversations : [];
+  })();
+
+  const [members, setMembers] = useState<Member[]>(initialConversations);
+  const [groups, setGroups] = useState<Group[]>(initialGroups);
   const [organizationMembers, setOrganizationMembers] = useState<OrganizationMember[]>([]);
-  const [loading, setLoading] = useState(true);
+  // キャッシュがあれば最初からloading=false（ロード画面を出さない）
+  const hasCachedData = initialConversations.length > 0 || initialGroups.length > 0 || initialCrossOrg.length > 0;
+  const [loading, setLoading] = useState(!hasCachedData);
   const [selectedTarget, setSelectedTargetState] = useState<ChatTarget>(null);
 
   // selectedTargetの変化を監視してDashboardに通知（タブバー表示/非表示制御）
@@ -220,7 +236,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   const [selectedConnectedOrg, setSelectedConnectedOrg] = useState<ConnectedOrganization | null>(null);
   const [connectedOrgMembers, setConnectedOrgMembers] = useState<OrganizationMember[]>([]);
   const [loadingConnectedOrgMembers, setLoadingConnectedOrgMembers] = useState(false);
-  const [crossOrgConversations, setCrossOrgConversations] = useState<Member[]>([]);
+  const [crossOrgConversations, setCrossOrgConversations] = useState<Member[]>(initialCrossOrg);
   // 管理者かどうか
   const [isAdmin, setIsAdmin] = useState(false);
   // URL復元が完了したかどうか

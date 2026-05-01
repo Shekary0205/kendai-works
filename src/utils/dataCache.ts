@@ -224,14 +224,16 @@ export const endpoints = {
 /**
  * ダッシュボード起動時の主要データを並列でプリフェッチする
  * 認証付きで叩いて、キャッシュに格納する
+ *
+ * 第2段で会話のメッセージも先読みする（団体選択時のロード時間を集約）
  */
 export async function prefetchDashboardData(orgId: string, accessToken: string): Promise<void> {
   const headers = { 'Authorization': `Bearer ${accessToken}` };
   const init: RequestInit = { headers };
 
-  // 並列でファイア。エラーは無視
+  // 第1段: メイン一覧データを並列取得
   const now = new Date();
-  const urls = [
+  const mainUrls = [
     endpoints.notifications(orgId),
     endpoints.chatConversations(orgId),
     endpoints.chatGroups(orgId),
@@ -243,7 +245,43 @@ export async function prefetchDashboardData(orgId: string, accessToken: string):
     endpoints.expenseCounts(orgId),
   ];
 
-  await Promise.allSettled(urls.map(url => prefetch(url, init)));
+  await Promise.allSettled(mainUrls.map(url => prefetch(url, init)));
+
+  // 第2段: チャット会話とグループのメッセージを並列先読み
+  // この時点で第1段のキャッシュが揃っているので getCached で取得可能
+  const conversationsCache = getCached<any>(endpoints.chatConversations(orgId));
+  const groupsCache = getCached<any>(endpoints.chatGroups(orgId));
+  const crossOrgCache = getCached<any>(endpoints.crossOrgConversations(orgId));
+
+  const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
+  const messageUrls: string[] = [];
+
+  if (conversationsCache?.data?.conversations) {
+    conversationsCache.data.conversations.slice(0, 10).forEach((c: any) => {
+      messageUrls.push(`${apiBase}/chats/${orgId}/${c.id}/messages`);
+    });
+  }
+  if (groupsCache?.data?.groups) {
+    groupsCache.data.groups.slice(0, 10).forEach((g: any) => {
+      messageUrls.push(`${apiBase}/chats/${orgId}/groups/${g.id}/messages`);
+    });
+  }
+  if (crossOrgCache?.data?.conversations) {
+    crossOrgCache.data.conversations.slice(0, 10).forEach((c: any) => {
+      messageUrls.push(`${apiBase}/cross-org-chats/${orgId}/${c.id}/messages`);
+    });
+  }
+
+  // 接続済み団体のメンバーも先読み
+  const connectionsCache = getCached<any>(endpoints.organizationConnections(orgId));
+  const memberUrls: string[] = [];
+  if (connectionsCache?.data?.connections) {
+    connectionsCache.data.connections.forEach((conn: any) => {
+      memberUrls.push(endpoints.connectionMembers(orgId, conn.id));
+    });
+  }
+
+  await Promise.allSettled([...messageUrls, ...memberUrls].map(url => prefetch(url, init)));
 }
 
 /**
