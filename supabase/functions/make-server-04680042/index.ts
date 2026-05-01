@@ -2256,11 +2256,21 @@ app.post("/make-server-04680042/events/:organizationId/:eventId/attend", async (
       .from('events').select('event_date, start_time, end_time').eq('id', eventId).single();
     if (eventError || !event) return c.json({ error: 'イベントが見つかりません' }, 404);
 
-    // 現在時刻がイベント時間内かチェック
+    // 現在時刻がイベント時間内かチェック（JST基準）
+    // Edge FunctionランタイムはUTCのため、JSTに合わせてオフセット +09:00 を付与
     const now = new Date();
     const eventDate = event.event_date.substring(0, 10);
-    const startDateTime = new Date(`${eventDate}T${event.start_time}`);
-    const endDateTime = new Date(`${eventDate}T${event.end_time}`);
+    // 開始時刻と終了時刻をJSTとして解釈
+    const startDateTime = new Date(`${eventDate}T${event.start_time}+09:00`);
+    const endDateTime = new Date(`${eventDate}T${event.end_time}+09:00`);
+    console.log('[Attend] Time check:', {
+      now: now.toISOString(),
+      start: startDateTime.toISOString(),
+      end: endDateTime.toISOString(),
+      eventDate,
+      startTime: event.start_time,
+      endTime: event.end_time,
+    });
     if (now < startDateTime) return c.json({ error: 'イベント開始前です' }, 400);
     if (now > endDateTime) return c.json({ error: 'イベントは終了しています' }, 400);
 

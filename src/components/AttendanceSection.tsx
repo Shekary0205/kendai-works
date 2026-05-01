@@ -62,6 +62,7 @@ export function AttendanceSection({ organizationId, currentUserId }: AttendanceS
       if (!response.ok || !result.success) { setLoading(false); return; }
 
       // 自分が参加者で、進行中または近日中（24時間以内）のイベント
+      // JST基準で時刻を判定（タイムゾーン非依存）
       const ongoing: OngoingEvent[] = [];
       const attendingMap: Record<string, boolean> = {};
       const oneDayMs = 24 * 60 * 60 * 1000;
@@ -69,8 +70,8 @@ export function AttendanceSection({ organizationId, currentUserId }: AttendanceS
         const participantIds = (e.participants || []).map((p: any) => p.id);
         if (!participantIds.includes(currentUserId)) continue;
         const dateStr = e.event_date.substring(0, 10);
-        const start = new Date(`${dateStr}T${e.start_time || '00:00:00'}`);
-        const end = new Date(`${dateStr}T${e.end_time || '23:59:59'}`);
+        const start = new Date(`${dateStr}T${e.start_time || '00:00:00'}+09:00`);
+        const end = new Date(`${dateStr}T${e.end_time || '23:59:59'}+09:00`);
         const isOngoing = now >= start && now <= end;
         const isUpcomingSoon = now < start && (start.getTime() - now.getTime()) <= oneDayMs;
         if (isOngoing || isUpcomingSoon) {
@@ -87,10 +88,10 @@ export function AttendanceSection({ organizationId, currentUserId }: AttendanceS
           });
         }
       }
-      // 開始時刻でソート
+      // 開始時刻でソート（JST基準）
       ongoing.sort((a, b) => {
-        const aStart = new Date(`${a.event_date}T${a.start_time || '00:00'}`).getTime();
-        const bStart = new Date(`${b.event_date}T${b.start_time || '00:00'}`).getTime();
+        const aStart = new Date(`${a.event_date}T${a.start_time || '00:00'}+09:00`).getTime();
+        const bStart = new Date(`${b.event_date}T${b.start_time || '00:00'}+09:00`).getTime();
         return aStart - bStart;
       });
       setEvents(ongoing);
