@@ -109,6 +109,24 @@
         });
         var rootEl = document.getElementById('root');
         if (rootEl) observer.observe(rootEl, { childList: true });
+
+        // フェイルセーフ: 10秒経ってもReactがマウントしない場合は
+        // スプラッシュ下部にエラー表示を出す（無限スピナー回避）
+        setTimeout(function() {
+          var root = document.getElementById('root');
+          if (root && root.children.length === 0) {
+            var splash = document.getElementById('initial-splash');
+            if (splash) {
+              var errBox = document.createElement('div');
+              errBox.style.cssText = 'margin-top:24px;padding:12px 16px;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;max-width:300px;font-size:12px;color:#991b1b;text-align:center;';
+              errBox.innerHTML = 'アプリの起動に時間がかかっています。<br>ネットワーク接続を確認してください。<br><button id="reload-btn" style="margin-top:8px;padding:6px 16px;background:#3b82f6;color:white;border:none;border-radius:4px;font-size:12px;">再読み込み</button>';
+              splash.appendChild(errBox);
+              document.getElementById('reload-btn').addEventListener('click', function() {
+                window.location.reload();
+              });
+            }
+          }
+        }, 10000);
       })();
     </script>
   </body>
