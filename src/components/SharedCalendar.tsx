@@ -1806,22 +1806,13 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
                   type="button"
                   onClick={() => {
                     const allIds = organizationMembers.map(m => m.id);
-                    const isAllSelected = allIds.every(id => selectedParticipants.includes(id));
-                    if (isAllSelected) {
-                      // 全選択中なら全解除
-                      allIds.forEach(id => {
-                        if (selectedParticipants.includes(id)) toggleParticipant(id);
-                      });
-                    } else {
-                      // 未選択を全選択
-                      allIds.forEach(id => {
-                        if (!selectedParticipants.includes(id)) toggleParticipant(id);
-                      });
-                    }
+                    const isAllSelected = allIds.length > 0 && allIds.every(id => selectedParticipants.includes(id));
+                    // setState を直接呼ぶ（toggleParticipantをループで呼ぶとstaleクロージャで動かない）
+                    setSelectedParticipants(isAllSelected ? [] : allIds);
                   }}
                   className="px-3 py-1 text-xs bg-blue-50 text-blue-600 border border-blue-200 rounded hover:bg-blue-100 transition-colors"
                 >
-                  {organizationMembers.every(m => selectedParticipants.includes(m.id)) ? '全解除' : '全員選択'}
+                  {organizationMembers.length > 0 && organizationMembers.every(m => selectedParticipants.includes(m.id)) ? '全解除' : '全員選択'}
                 </button>
               </div>
             </div>

@@ -20,6 +20,7 @@ interface OngoingEvent {
   location?: string;
   description?: string;
   participants: { id: string; name: string }[];
+  isUpcoming?: boolean; // まだ開始してない
 }
 
 interface AttendanceSectionProps {
@@ -60,16 +61,19 @@ export function AttendanceSection({ organizationId, currentUserId }: AttendanceS
       const result = await response.json();
       if (!response.ok || !result.success) { setLoading(false); return; }
 
-      // 自分が参加者で、かつイベント時間内のものをフィルタ
+      // 自分が参加者で、進行中または近日中（24時間以内）のイベント
       const ongoing: OngoingEvent[] = [];
       const attendingMap: Record<string, boolean> = {};
+      const oneDayMs = 24 * 60 * 60 * 1000;
       for (const e of (result.events || [])) {
         const participantIds = (e.participants || []).map((p: any) => p.id);
         if (!participantIds.includes(currentUserId)) continue;
         const dateStr = e.event_date.substring(0, 10);
-        const start = new Date(`${dateStr}T${e.start_time}`);
-        const end = new Date(`${dateStr}T${e.end_time}`);
-        if (now >= start && now <= end) {
+        const start = new Date(`${dateStr}T${e.start_time || '00:00:00'}`);
+        const end = new Date(`${dateStr}T${e.end_time || '23:59:59'}`);
+        const isOngoing = now >= start && now <= end;
+        const isUpcomingSoon = now < start && (start.getTime() - now.getTime()) <= oneDayMs;
+        if (isOngoing || isUpcomingSoon) {
           ongoing.push({
             id: e.id,
             title: e.title,
@@ -79,9 +83,16 @@ export function AttendanceSection({ organizationId, currentUserId }: AttendanceS
             location: e.location || '',
             description: e.description || '',
             participants: e.participants || [],
+            isUpcoming: !isOngoing,
           });
         }
       }
+      // 開始時刻でソート
+      ongoing.sort((a, b) => {
+        const aStart = new Date(`${a.event_date}T${a.start_time || '00:00'}`).getTime();
+        const bStart = new Date(`${b.event_date}T${b.start_time || '00:00'}`).getTime();
+        return aStart - bStart;
+      });
       setEvents(ongoing);
 
       // 各イベントの出席状況を取得
@@ -154,18 +165,6 @@ export function AttendanceSection({ organizationId, currentUserId }: AttendanceS
     }
   };
 
-  if (loading) {
-    return (
-      <div className="bg-white rounded-xl shadow-sm p-4">
-        <div className="flex items-center justify-center py-6">
-          <Loader2 className="w-5 h-5 animate-spin text-blue-500" />
-        </div>
-      </div>
-    );
-  }
-
-  if (events.length === 0) return null; // 進行中イベントがない場合は何も表示しない
-
   return (
     <>
       <div className="bg-white rounded-xl shadow-sm p-4">
@@ -173,51 +172,74 @@ export function AttendanceSection({ organizationId, currentUserId }: AttendanceS
           <div className="w-8 h-8 bg-gradient-to-r from-rose-500 to-pink-600 rounded-lg flex items-center justify-center">
             <CheckCircle2 className="w-4 h-4 text-white" />
           </div>
-          <h3 className="text-gray-900 font-bold text-sm">出席する</h3>
-          <span className="text-xs text-gray-500">進行中のイベント</span>
+          <h3 className="text-gray-900 font-bold text-sm">出席</h3>
+          <span className="text-xs text-gray-500">直近のイベント</span>
         </div>
 
-        <div className="space-y-3">
-          {events.map(ev => {
-            const hasAttended = !!attendingMap[ev.id];
-            return (
-              <div key={ev.id} className="border border-rose-200 bg-gradient-to-br from-rose-50 to-pink-50 rounded-lg p-3">
-                <div className="flex items-start justify-between gap-2 mb-2">
-                  <div className="flex-1 min-w-0">
-                    <h4 className="text-gray-900 font-bold text-sm">{ev.title}</h4>
-                    <div className="flex items-center gap-3 mt-1 text-xs text-gray-600">
-                      <span className="flex items-center gap-0.5"><Clock className="w-3 h-3" />{ev.start_time}〜{ev.end_time}</span>
-                      {ev.location && <span className="flex items-center gap-0.5"><MapPin className="w-3 h-3" />{ev.location}</span>}
+        {loading ? (
+          <div className="flex items-center justify-center py-6">
+            <Loader2 className="w-5 h-5 animate-spin text-blue-500" />
+          </div>
+        ) : events.length === 0 ? (
+          <div className="text-center py-6 text-sm text-gray-500">
+            あなたが参加するイベントは現在ありません
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {events.map(ev => {
+              const hasAttended = !!attendingMap[ev.id];
+              const isUpcoming = !!ev.isUpcoming;
+              return (
+                <div key={ev.id} className={`border rounded-lg p-3 ${isUpcoming ? 'border-gray-200 bg-gray-50' : 'border-rose-200 bg-gradient-to-br from-rose-50 to-pink-50'}`}>
+                  <div className="flex items-start justify-between gap-2 mb-2">
+                    <div className="flex-1 min-w-0">
+                      <h4 className="text-gray-900 font-bold text-sm flex items-center gap-2">
+                        {ev.title}
+                        {isUpcoming && (
+                          <span className="px-1.5 py-0.5 text-[10px] bg-gray-200 text-gray-600 rounded">予定</span>
+                        )}
+                        {!isUpcoming && (
+                          <span className="px-1.5 py-0.5 text-[10px] bg-rose-200 text-rose-700 rounded animate-pulse">開催中</span>
+                        )}
+                      </h4>
+                      <div className="flex items-center gap-3 mt-1 text-xs text-gray-600">
+                        <span className="flex items-center gap-0.5"><Clock className="w-3 h-3" />{ev.start_time}〜{ev.end_time}</span>
+                        {ev.location && <span className="flex items-center gap-0.5"><MapPin className="w-3 h-3" />{ev.location}</span>}
+                      </div>
                     </div>
                   </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  {hasAttended ? (
-                    <div className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 bg-green-100 text-green-700 rounded-lg text-sm font-medium">
-                      <CheckCircle2 className="w-4 h-4" />
-                      出席済み
-                    </div>
-                  ) : (
+                  <div className="flex items-center gap-2">
+                    {hasAttended ? (
+                      <div className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 bg-green-100 text-green-700 rounded-lg text-sm font-medium">
+                        <CheckCircle2 className="w-4 h-4" />
+                        出席済み
+                      </div>
+                    ) : (
+                      <button
+                        onClick={() => handleAttend(ev.id)}
+                        disabled={submittingId === ev.id || isUpcoming}
+                        className={`flex-1 px-3 py-2 rounded-lg text-sm font-bold disabled:opacity-50 transition-all ${
+                          isUpcoming
+                            ? 'bg-gray-200 text-gray-500 cursor-not-allowed'
+                            : 'bg-gradient-to-r from-rose-500 to-pink-600 text-white hover:from-rose-600 hover:to-pink-700 shadow-md'
+                        }`}
+                      >
+                        {isUpcoming ? '開始までお待ちください' : (submittingId === ev.id ? '登録中...' : '出席する')}
+                      </button>
+                    )}
                     <button
-                      onClick={() => handleAttend(ev.id)}
-                      disabled={submittingId === ev.id}
-                      className="flex-1 px-3 py-2 bg-gradient-to-r from-rose-500 to-pink-600 text-white rounded-lg text-sm font-bold hover:from-rose-600 hover:to-pink-700 disabled:opacity-50 transition-all shadow-md"
+                      onClick={() => handleShowAttendance(ev.id)}
+                      className="px-3 py-2 bg-white text-rose-600 border border-rose-300 rounded-lg text-sm hover:bg-rose-50 transition-colors flex items-center gap-1"
                     >
-                      {submittingId === ev.id ? '登録中...' : '出席する'}
+                      <Users className="w-4 h-4" />
+                      出席者
                     </button>
-                  )}
-                  <button
-                    onClick={() => handleShowAttendance(ev.id)}
-                    className="px-3 py-2 bg-white text-rose-600 border border-rose-300 rounded-lg text-sm hover:bg-rose-50 transition-colors flex items-center gap-1"
-                  >
-                    <Users className="w-4 h-4" />
-                    出席者
-                  </button>
+                  </div>
                 </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* 出席者一覧モーダル */}
