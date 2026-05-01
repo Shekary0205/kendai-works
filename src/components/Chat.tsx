@@ -110,25 +110,28 @@ type ChatTarget = { type: 'member'; data: Member } | { type: 'group'; data: Grou
 
 export function Chat({ organizationName, organizationId, currentUserId, currentUserName, onBack, initialChatTargetId, onClearInitialTarget, onMessagesRead, onConversationChange, onNavigateToSurvey, onNavigateToTask }: ChatProps) {
   // キャッシュから初期値を同期的に取得（ロード時間ゼロ化）
-  const initialConversations = (() => {
-    const c = getCached<any>(endpoints.chatConversations(organizationId));
-    return c?.data?.success && c.data.conversations ? c.data.conversations : [];
-  })();
-  const initialGroups = (() => {
-    const c = getCached<any>(endpoints.chatGroups(organizationId));
-    return c?.data?.success && c.data.groups ? c.data.groups : [];
-  })();
-  const initialCrossOrg = (() => {
-    const c = getCached<any>(endpoints.crossOrgConversations(organizationId));
-    return c?.data?.success && c.data.conversations ? c.data.conversations : [];
-  })();
+  const conversationsCache = getCached<any>(endpoints.chatConversations(organizationId));
+  const groupsCache = getCached<any>(endpoints.chatGroups(organizationId));
+  const crossOrgCache = getCached<any>(endpoints.crossOrgConversations(organizationId));
+  const orgMembersCache = getCached<any>(endpoints.organizationMembers(organizationId));
+
+  const initialConversations = conversationsCache?.data?.success && conversationsCache.data.conversations
+    ? conversationsCache.data.conversations : [];
+  const initialGroups = groupsCache?.data?.success && groupsCache.data.groups
+    ? groupsCache.data.groups : [];
+  const initialCrossOrg = crossOrgCache?.data?.success && crossOrgCache.data.conversations
+    ? crossOrgCache.data.conversations : [];
+  const initialOrgMembers = orgMembersCache?.data?.members
+    ? orgMembersCache.data.members.map((m: any) => ({ id: m.id, name: m.name }))
+    : [];
 
   const [members, setMembers] = useState<Member[]>(initialConversations);
   const [groups, setGroups] = useState<Group[]>(initialGroups);
-  const [organizationMembers, setOrganizationMembers] = useState<OrganizationMember[]>([]);
-  // キャッシュがあれば最初からloading=false（ロード画面を出さない）
-  const hasCachedData = initialConversations.length > 0 || initialGroups.length > 0 || initialCrossOrg.length > 0;
-  const [loading, setLoading] = useState(!hasCachedData);
+  const [organizationMembers, setOrganizationMembers] = useState<OrganizationMember[]>(initialOrgMembers);
+  // キャッシュ自体が存在すればloading=false（中身が空でも構わない）
+  // → 「conversations取得済みだけど0件」のユーザーでもロード画面を出さない
+  const hasCachedResponse = !!conversationsCache || !!groupsCache || !!crossOrgCache || !!orgMembersCache;
+  const [loading, setLoading] = useState(!hasCachedResponse);
   const [selectedTarget, setSelectedTargetState] = useState<ChatTarget>(null);
 
   // selectedTargetの変化を監視してDashboardに通知（タブバー表示/非表示制御）

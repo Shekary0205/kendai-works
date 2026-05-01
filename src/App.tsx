@@ -600,15 +600,15 @@ export default function App() {
     setSelectedOrganization(organization);
     localStorage.setItem('selectedOrganization', JSON.stringify(organization));
 
-    // ダッシュボード遷移前に全主要データをプリフェッチ完了させる
-    // → ダッシュボード以降のロード時間をゼロにするため、ここで全部待つ
+    // ダッシュボード遷移前に全主要データのプリフェッチを完全に完了させる
+    // → ダッシュボード以降のロード時間をゼロにするため、待ち時間がかかってもここで全て取得
+    // 念のため最大15秒の保護タイムアウト（ネットワーク異常時のフォールバック）
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (session?.access_token) {
-        // 主要データを並列取得（タイムアウト付き、最大2秒）
         await Promise.race([
           prefetchDashboardData(organization.id, session.access_token),
-          new Promise(resolve => setTimeout(resolve, 2000)), // 2秒で打ち切ってダッシュボード表示
+          new Promise(resolve => setTimeout(resolve, 15000)),
         ]);
       }
     } catch (e) {
