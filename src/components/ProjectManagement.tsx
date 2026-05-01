@@ -3,6 +3,7 @@ import { Plus, X, ChevronDown, ChevronRight, Edit2, Trash2, CheckCircle, Clock, 
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
+import { fetchSWR, getCached, endpoints } from '../utils/dataCache';
 
 interface Assignee {
   id: string;
@@ -113,8 +114,13 @@ export function ProjectManagement({
   unreadTaskNotifications = [],
   onTaskNotificationsRead
 }: ProjectManagementProps) {
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [loading, setLoading] = useState(true);
+  // キャッシュから初期値を同期取得（ロード時間ゼロ化）
+  const initialProjects = (() => {
+    const c = getCached<any>(endpoints.projects(organizationId));
+    return c?.data?.success && c.data.projects ? c.data.projects : [];
+  })();
+  const [projects, setProjects] = useState<Project[]>(initialProjects);
+  const [loading, setLoading] = useState(initialProjects.length === 0);
   const [expandedProjects, setExpandedProjects] = useState<Set<string>>(new Set());
   const [showAddProjectModal, setShowAddProjectModal] = useState(false);
   const [showEditProjectModal, setShowEditProjectModal] = useState(false);
@@ -150,29 +156,27 @@ export function ProjectManagement({
 
   const supabase = createClient();
 
-  // プロジェクト取得
+  // プロジェクト取得（キャッシュファースト）
   const fetchProjects = async () => {
     try {
-      setLoading(true);
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
 
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}`,
-        {
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-          },
+      const init = { headers: { 'Authorization': `Bearer ${session.access_token}` } };
+      const apply = (result: any) => {
+        if (result?.success) {
+          setProjects(result.projects || []);
+          setLoading(false);
         }
-      );
+      };
 
-      const result = await response.json();
-      if (response.ok && result.success) {
-        setProjects(result.projects || []);
-      }
+      await fetchSWR<any>(
+        endpoints.projects(organizationId),
+        init,
+        { onCached: apply, onFresh: apply }
+      ).then(apply).catch(() => { setLoading(false); });
     } catch (error) {
       console.error('Failed to fetch projects:', error);
-    } finally {
       setLoading(false);
     }
   };

@@ -221,6 +221,7 @@ export const endpoints = {
   events: (orgId: string, year: number, month: number) => `${apiBase}/events/${orgId}?year=${year}&month=${month}`,
   announcements: (orgId: string) => `${apiBase}/announcements/${orgId}`,
   expenseCounts: (orgId: string) => `${apiBase}/accounting/${orgId}/expense-counts`,
+  budgetItems: (orgId: string) => `${apiBase}/accounting/${orgId}/budget-items`,
   usersOrganizations: () => `${apiBase}/users/organizations`,
 };
 
@@ -246,6 +247,9 @@ export async function prefetchDashboardData(orgId: string, accessToken: string):
     endpoints.events(orgId, now.getFullYear(), now.getMonth() + 1),
     endpoints.announcements(orgId),
     endpoints.expenseCounts(orgId),
+    endpoints.projects(orgId),       // ← プロジェクト管理画面用
+    endpoints.budgetItems(orgId),    // ← 会計管理画面用
+    endpoints.todosAll(orgId),       // ← Todo一覧用
   ];
 
   await Promise.allSettled(mainUrls.map(url => prefetch(url, init)));

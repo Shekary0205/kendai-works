@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { ArrowLeft, Plus, Loader2, Wallet, CheckCircle2, XCircle, Clock, ChevronRight, FileText, Trash2, Download, Camera, ImagePlus, X, Receipt } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
+import { fetchSWR, getCached } from '../utils/dataCache';
 // ExcelJSは動的インポートで遅延ロード（初回ロード時間短縮のため）
 
 interface BudgetItem {
@@ -77,9 +78,15 @@ export function AccountingManagement({
   onInitialExpenseHandled,
 }: AccountingManagementProps) {
   const [view, setView] = useState<ViewType>('list');
-  const [budgetItems, setBudgetItems] = useState<BudgetItem[]>([]);
+  // 予算項目: キャッシュから初期値を同期取得
+  const budgetItemsCacheUrl = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/accounting/${organizationId}/budget-items`;
+  const initialBudgetItems = (() => {
+    const c = getCached<any>(budgetItemsCacheUrl);
+    return c?.data?.items || [];
+  })();
+  const [budgetItems, setBudgetItems] = useState<BudgetItem[]>(initialBudgetItems);
   const [expenses, setExpenses] = useState<ExpenseRequest[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(initialBudgetItems.length === 0);
   const [submitting, setSubmitting] = useState(false);
 
   // 予算項目登録フォーム
@@ -136,32 +143,30 @@ export function AccountingManagement({
 
   const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/accounting/${organizationId}`;
 
-  // 予算項目一覧取得
+  // 予算項目一覧取得（キャッシュファースト）
   const fetchBudgetItems = async () => {
     try {
       const session = await getSession();
       if (!session) return;
 
-      const response = await fetch(`${apiBase}/budget-items`, {
-        headers: { 'Authorization': `Bearer ${session.access_token}` },
-      });
-
-      if (response.ok) {
-        const result = await response.json();
-        const items = result.items || [];
+      const init = { headers: { 'Authorization': `Bearer ${session.access_token}` } };
+      const apply = (result: any) => {
+        const items = result?.items || [];
         setBudgetItems(items);
-
-        // selectedBudgetがある場合は最新データで更新
         if (selectedBudget) {
           const updated = items.find((item: BudgetItem) => item.id === selectedBudget.id);
-          if (updated) {
-            setSelectedBudget(updated);
-          }
+          if (updated) setSelectedBudget(updated);
         }
-      }
+        setLoading(false);
+      };
+
+      await fetchSWR<any>(
+        `${apiBase}/budget-items`,
+        init,
+        { onCached: apply, onFresh: apply }
+      ).then(apply).catch(() => { setLoading(false); });
     } catch (error) {
       console.error('Fetch budget items error:', error);
-    } finally {
       setLoading(false);
     }
   };

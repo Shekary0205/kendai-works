@@ -32,15 +32,19 @@ export function OrganizationSelector({
   const [newOrgName, setNewOrgName] = useState('');
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState('');
+  const [transitioning, setTransitioning] = useState(false);
+  const [transitioningOrgName, setTransitioningOrgName] = useState('');
   const { isIOSPWA, viewportHeight } = useIOSPWA();
   const supabase = createClient();
 
   const handleSelectOrganization = async (org: Organization) => {
     setSelectedOrg(org.id);
-    // アニメーション + プリフェッチ完了を待ってから遷移
+    setTransitioningOrgName(org.name);
+    setTransitioning(true);
     // 親側（App.tsx）でデータをプリフェッチするため、awaitで待つ
-    await new Promise(resolve => setTimeout(resolve, 200));
     await onSelectOrganization(org);
+    // 万が一ダッシュボード遷移後もこのコンポーネントが残っているケースに備えて
+    setTransitioning(false);
   };
 
   const handleLogoutClick = () => {
@@ -109,9 +113,66 @@ export function OrganizationSelector({
 
   return (
     <div
-      className="bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex items-center justify-center p-4"
+      className="bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex items-center justify-center p-4 relative"
       style={{ minHeight: isIOSPWA ? `${viewportHeight}px` : '100vh' }}
     >
+      {/* 団体遷移時のロードオーバーレイ */}
+      {transitioning && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center"
+          style={{
+            background: 'linear-gradient(135deg, rgba(239, 246, 255, 0.95) 0%, rgba(238, 242, 255, 0.95) 50%, rgba(250, 245, 255, 0.95) 100%)',
+            backdropFilter: 'blur(8px)',
+            WebkitBackdropFilter: 'blur(8px)',
+            animation: 'fadeIn 0.2s ease-out',
+          }}
+        >
+          <div className="text-center px-8">
+            {/* スピナー */}
+            <div className="relative inline-flex items-center justify-center mb-6">
+              <div
+                className="w-20 h-20 rounded-full border-4 border-blue-200"
+                style={{
+                  borderTopColor: '#3b82f6',
+                  animation: 'spin 1s linear infinite',
+                }}
+              />
+              <div className="absolute inset-0 flex items-center justify-center">
+                <div className="w-12 h-12 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-2xl flex items-center justify-center shadow-lg">
+                  <Users className="w-6 h-6 text-white" />
+                </div>
+              </div>
+            </div>
+
+            {/* テキスト */}
+            <h2 className="text-gray-900 font-semibold mb-2 text-lg">{transitioningOrgName}</h2>
+            <p className="text-gray-600 text-sm mb-1">データを読み込んでいます...</p>
+            <p className="text-gray-400 text-xs">少々お待ちください</p>
+
+            {/* プログレスドット */}
+            <div className="flex items-center justify-center gap-1.5 mt-6">
+              <div className="w-2 h-2 bg-blue-500 rounded-full" style={{ animation: 'pulse-dot 1.4s ease-in-out infinite' }} />
+              <div className="w-2 h-2 bg-blue-500 rounded-full" style={{ animation: 'pulse-dot 1.4s ease-in-out 0.2s infinite' }} />
+              <div className="w-2 h-2 bg-blue-500 rounded-full" style={{ animation: 'pulse-dot 1.4s ease-in-out 0.4s infinite' }} />
+            </div>
+
+            <style>{`
+              @keyframes pulse-dot {
+                0%, 60%, 100% { opacity: 0.3; transform: scale(0.85); }
+                30% { opacity: 1; transform: scale(1.1); }
+              }
+              @keyframes fadeIn {
+                from { opacity: 0; }
+                to { opacity: 1; }
+              }
+              @keyframes spin {
+                to { transform: rotate(360deg); }
+              }
+            `}</style>
+          </div>
+        </div>
+      )}
+
       <div className="w-full max-w-md">
         {/* ヘッダー */}
         <div className="text-center mb-8">
