@@ -177,32 +177,31 @@ export function AccountingManagement({
     fetchBudgetItems();
   }, [organizationId]);
 
-  // 戻るボタン: 'list' 以外の view にいる時は1段戻す
-  // - addBudget / addExpense / budgetDetail → list
-  // - expenseDetail → budgetDetail (selectedBudget あり) or list
+  // 戻るボタン制御: 'list' 以外の view では popstate を捕捉して 1 段戻す。
+  // pushState はクリックハンドラ側で同期的に実行するので、
+  // ここでは popstate リスナの登録/解除のみ行う。
+  // useEffect の実行タイミングを待たないことで「ロード中に戻る」の
+  // 早押しでも確実に履歴が積まれている。
+  // 最新値は ref 経由で参照 (依存を [view] のみにして余計な再実行を防ぐ)
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const selectedBudgetRef = useRef(selectedBudget);
+  selectedBudgetRef.current = selectedBudget;
+
   useEffect(() => {
-    if (view === 'list') return;
-
-    // popstate 経由の view 変更ではここでは push しない (履歴の二重積みを防ぐ)
-    if (popstateNavRef.current) {
+    if (view === 'list') {
+      // list に戻ってきたら popstateNavRef をリセット (再ナビゲーションで再 push できるように)
       popstateNavRef.current = false;
-    } else {
-      try {
-        window.history.pushState(
-          { ...(window.history.state || {}), accView: view },
-          '',
-          window.location.href,
-        );
-      } catch {}
+      return;
     }
-
     const handler = () => {
       popstateNavRef.current = true;
-      // 現在の view に応じて1段戻す
-      if (view === 'expenseDetail') {
+      const currentView = viewRef.current;
+      const currentBudget = selectedBudgetRef.current;
+      if (currentView === 'expenseDetail') {
         setSelectedExpense(null);
-        setView(selectedBudget ? 'budgetDetail' : 'list');
-      } else if (view === 'budgetDetail') {
+        setView(currentBudget ? 'budgetDetail' : 'list');
+      } else if (currentView === 'budgetDetail') {
         setSelectedBudget(null);
         setView('list');
       } else {
@@ -212,8 +211,23 @@ export function AccountingManagement({
     };
     window.addEventListener('popstate', handler);
     return () => window.removeEventListener('popstate', handler);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view]);
+
+  // 'list' 以外の view へ遷移する時に history.pushState する共通ヘルパ
+  // (popstate 経由で view が変わった時は popstateNavRef.current = true なので push しない)
+  const pushAccViewState = (nextView: ViewType) => {
+    if (popstateNavRef.current) {
+      popstateNavRef.current = false;
+      return;
+    }
+    try {
+      window.history.pushState(
+        { ...(window.history.state || {}), accView: nextView },
+        '',
+        window.location.href,
+      );
+    } catch {}
+  };
 
   // 通知からの支出伺い詳細遷移
   useEffect(() => {
@@ -742,6 +756,7 @@ export function AccountingManagement({
   const openBudgetDetail = (item: BudgetItem) => {
     setSelectedBudget(item);
     fetchBudgetDetail(item.id);
+    pushAccViewState('budgetDetail');
     setView('budgetDetail');
   };
 
@@ -752,6 +767,7 @@ export function AccountingManagement({
     setShowReceipts(false);
     setChangeAmount('');
     setReceiptFiles([]);
+    pushAccViewState('expenseDetail');
     setView('expenseDetail');
     setDetailLoading(true);
     // 2) バックグラウンドで最新の詳細 (receipts 等を含む) を取得
@@ -962,7 +978,7 @@ export function AccountingManagement({
           <div className="flex flex-wrap gap-2">
             {isAdmin && (
               <button
-                onClick={() => setView('addBudget')}
+                onClick={() => { pushAccViewState('addBudget'); setView('addBudget'); }}
                 className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all text-sm"
               >
                 <Plus className="w-4 h-4" />
@@ -970,7 +986,7 @@ export function AccountingManagement({
               </button>
             )}
             <button
-              onClick={() => setView('addExpense')}
+              onClick={() => { pushAccViewState('addExpense'); setView('addExpense'); }}
               className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all text-sm"
             >
               <FileText className="w-4 h-4" />
@@ -1173,7 +1189,7 @@ export function AccountingManagement({
       <div key="acc-addBudget" className="max-w-lg mx-auto animate-view-enter">
         <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
           <div className="flex items-center gap-3 mb-6">
-            <button onClick={() => setView('list')} className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
+            <button onClick={() => window.history.back()} className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
               <ArrowLeft className="w-5 h-5 text-gray-600" />
             </button>
             <h2 className="text-gray-900 font-bold">予算項目登録</h2>
@@ -1242,7 +1258,7 @@ export function AccountingManagement({
       <div key="acc-addExpense" className="max-w-lg mx-auto animate-view-enter">
         <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
           <div className="flex items-center gap-3 mb-6">
-            <button onClick={() => setView('list')} className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
+            <button onClick={() => window.history.back()} className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
               <ArrowLeft className="w-5 h-5 text-gray-600" />
             </button>
             <h2 className="text-gray-900 font-bold">支出伺い登録</h2>
@@ -1409,7 +1425,7 @@ export function AccountingManagement({
       <div key="acc-budgetDetail" className="max-w-4xl mx-auto animate-view-enter">
         <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 mb-6">
           <div className="flex items-center gap-3 mb-4">
-            <button onClick={() => { setView('list'); setSelectedBudget(null); }} className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
+            <button onClick={() => window.history.back()} className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
               <ArrowLeft className="w-5 h-5 text-gray-600" />
             </button>
             <div>
@@ -1491,10 +1507,7 @@ export function AccountingManagement({
         <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
           <div className="flex items-center gap-3 mb-6">
             <button
-              onClick={() => {
-                setView(selectedBudget ? 'budgetDetail' : 'list');
-                setSelectedExpense(null);
-              }}
+              onClick={() => window.history.back()}
               className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
             >
               <ArrowLeft className="w-5 h-5 text-gray-600" />
