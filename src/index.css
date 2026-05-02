@@ -2724,7 +2724,10 @@ html {
    非モーダルの全画面ビュー（Dashboard 本体・Chatスプラッシュ等）には
    z-index が無いため影響を受けない。
    =========================================================== */
-.fixed.inset-0:where(
+/* :where() で全体を包んで specificity を 0,0,0 に下げる
+   → animate-modal-fade-out / animate-modal-slide-down を持つ
+     明示的な閉じるアニメが上書きできるようにする */
+:where(.fixed.inset-0):where(
   [class*="z-50"],
   [class~="z-[50]"],
   [class~="z-[60]"],
@@ -2734,13 +2737,13 @@ html {
   [class*="z-[100"],
   [class*="z-[200"],
   [class*="z-9"]
-) {
+):not(.animate-modal-fade-out):not(.animate-modal-fade-in) {
   animation: modalFadeIn 0.2s ease-out;
 }
 
 /* モーダル内のパネル本体（白背景 / 角丸 / シャドウのいずれかを持つ
    直接の子div）に対してスライドアップ */
-.fixed.inset-0:where(
+:where(.fixed.inset-0):where(
   [class*="z-50"],
   [class~="z-[50]"],
   [class~="z-[60]"],
@@ -2750,14 +2753,14 @@ html {
   [class*="z-[100"],
   [class*="z-[200"],
   [class*="z-9"]
-) > div:where(
+) > :where(div):where(
   [class*="bg-white"],
   [class*="rounded-2xl"],
   [class*="rounded-xl"],
   [class*="rounded-lg"],
   [class*="shadow-2xl"],
   [class*="shadow-xl"]
-):not([class*="absolute inset-0"]):not([class*="bg-black"]) {
+):not([class*="absolute inset-0"]):not([class*="bg-black"]):not(.animate-modal-slide-down):not(.animate-modal-slide-up) {
   animation: modalSlideUp 0.28s cubic-bezier(0.16, 1, 0.3, 1);
   will-change: opacity, transform;
 }
