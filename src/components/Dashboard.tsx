@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Calendar, MessageCircle, Users, Settings, LogOut, ArrowLeft, ListTodo, Plus, Folder, BookOpen, Megaphone, X, Check, Trash2, Clock, Loader2, Package, ClipboardList, Building2, Wallet, Home, Menu } from 'lucide-react';
+import { Calendar, MessageCircle, Users, Settings, LogOut, ArrowLeft, ListTodo, Plus, Folder, BookOpen, Megaphone, X, Check, Trash2, Clock, Loader2, Package, ClipboardList, Building2, Wallet, Home, Menu, FileText } from 'lucide-react';
 import { ConfirmDialog } from './ConfirmDialog';
 import { SharedCalendar } from './SharedCalendar';
 import { TodoList } from './TodoList';
@@ -13,6 +13,8 @@ import { EquipmentManagement } from './EquipmentManagement';
 import { Survey } from './Survey';
 import { AccountingManagement } from './AccountingManagement';
 import { AttendanceSection } from './AttendanceSection';
+import { MeetingMinutes } from './MeetingMinutes';
+import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { useIOSPWA } from '../hooks/useIOSPWA';
@@ -72,6 +74,11 @@ export function Dashboard({
   const [inEquipmentModal, setInEquipmentModal] = useState(false); // 備品管理系モーダル表示中
   const [inManualModal, setInManualModal] = useState(false); // マニュアル系モーダル表示中
   const [inMembersDetailView, setInMembersDetailView] = useState(false); // メンバー管理の詳細画面表示中
+  const [showMeetingMinutes, setShowMeetingMinutes] = useState(false); // 議事録機能表示中
+  const [inMeetingMinutesModal, setInMeetingMinutesModal] = useState(false); // 議事録系モーダル表示中
+
+  // 戻るボタンで議事録を閉じる
+  useBackButtonClose(showMeetingMinutes, () => setShowMeetingMinutes(false));
   // プッシュ通知からの支出伺い詳細ナビゲーション用
   const [initialExpenseId, setInitialExpenseId] = useState<string | null>(null);
   // チャットからのアンケートナビゲーション用
@@ -720,6 +727,23 @@ export function Dashboard({
                 <AttendanceSection organizationId={organizationId} currentUserId={userId} />
               )}
 
+              {/* 議事録ボタン（藤龍祭実行委員会のみ） */}
+              {organizationName === '藤龍祭実行委員会' && (
+                <button
+                  onClick={() => setShowMeetingMinutes(true)}
+                  className="w-full flex items-center gap-3 bg-white rounded-xl shadow-sm p-4 hover:bg-amber-50 active:bg-amber-100 transition-colors text-left border-2 border-transparent hover:border-amber-200"
+                >
+                  <div className="w-10 h-10 bg-amber-100 rounded-lg flex items-center justify-center flex-shrink-0">
+                    <FileText className="w-5 h-5 text-amber-700" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-gray-900 font-bold text-sm">議事録</p>
+                    <p className="text-xs text-gray-500 mt-0.5">部門ごとの議事録を登録・閲覧</p>
+                  </div>
+                  <span className="text-amber-700 text-xs font-medium">›</span>
+                </button>
+              )}
+
               {/* 全体通知 */}
               <div className="bg-white rounded-xl shadow-sm p-4">
                 <div className="flex items-center justify-between mb-3">
@@ -1003,7 +1027,8 @@ export function Dashboard({
         (activeTab === 'projects' && inProjectModal) ||
         (activeTab === 'more' && moreSubView === 'equipment' && inEquipmentModal) ||
         (activeTab === 'more' && moreSubView === 'manual' && inManualModal) ||
-        (activeTab === 'more' && moreSubView === 'members' && inMembersDetailView)
+        (activeTab === 'more' && moreSubView === 'members' && inMembersDetailView) ||
+        showMeetingMinutes
         ? 'hidden' : ''
       }`} style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
         <div className="flex items-center justify-around h-14">
@@ -1135,6 +1160,22 @@ export function Dashboard({
                 <button onClick={() => setShowAnnouncementDetail(null)} className="flex-1 px-4 py-2 border-2 border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50">閉じる</button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* 議事録機能（藤龍祭実行委員会のみ、フルスクリーンオーバーレイ） */}
+      {showMeetingMinutes && organizationName === '藤龍祭実行委員会' && (
+        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+          <div className="px-4 py-4">
+            <MeetingMinutes
+              organizationId={organizationId}
+              organizationName={organizationName}
+              currentUserId={userId}
+              currentUserRole={currentUserRole}
+              onBack={() => setShowMeetingMinutes(false)}
+              onModalOpenChange={setInMeetingMinutesModal}
+            />
           </div>
         </div>
       )}

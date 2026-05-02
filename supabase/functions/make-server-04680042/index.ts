@@ -1427,6 +1427,195 @@ app.put("/make-server-04680042/organizations/:organizationId/users/:userId/depar
   }
 });
 
+// =====================================================
+// 議事録 API (藤龍祭実行委員会専用)
+// =====================================================
+
+// 議事録一覧取得
+app.get("/make-server-04680042/meeting-minutes/:organizationId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    // 団体メンバーチェック
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const { data: minutes, error } = await supabase
+      .from('meeting_minutes')
+      .select('*')
+      .eq('organization_id', organizationId)
+      .order('meeting_date', { ascending: false });
+    if (error) {
+      console.error('Fetch minutes error:', error);
+      return c.json({ error: '議事録の取得に失敗しました' }, 500);
+    }
+
+    // PDFの署名URLを生成
+    const minutesWithUrls = await Promise.all((minutes || []).map(async (m: any) => {
+      let pdfUrl = '';
+      if (m.pdf_path) {
+        const { data: signed } = await supabase.storage
+          .from('meeting-minutes').createSignedUrl(m.pdf_path, 3600);
+        if (signed?.signedUrl) pdfUrl = signed.signedUrl;
+      }
+      return { ...m, pdf_url: pdfUrl };
+    }));
+
+    return c.json({ success: true, minutes: minutesWithUrls });
+  } catch (error: any) {
+    console.error('Get minutes error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// 議事録作成 (multipart/form-data で PDF も受け取る)
+app.post("/make-server-04680042/meeting-minutes/:organizationId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const formData = await c.req.formData();
+    const department = formData.get('department') as string;
+    const meetingDate = formData.get('meetingDate') as string;
+    const location = formData.get('location') as string;
+    const title = formData.get('title') as string;
+    const todayContent = formData.get('todayContent') as string;
+    const completedWork = (formData.get('completedWork') as string) || null;
+    const inProgressWork = (formData.get('inProgressWork') as string) || null;
+    const nextActions = (formData.get('nextActions') as string) || null;
+    const announcements = (formData.get('announcements') as string) || null;
+    const questionsIdeas = (formData.get('questionsIdeas') as string) || null;
+    const freeText = (formData.get('freeText') as string) || null;
+    const pdfFile = formData.get('pdf') as File | null;
+
+    if (!department || !meetingDate || !location || !title || !todayContent) {
+      return c.json({ error: '必須項目が未入力です' }, 400);
+    }
+
+    // 作成者名取得
+    const { data: senderData } = await supabase.auth.admin.getUserById(user.id);
+    const createdByName = senderData?.user?.user_metadata?.name || 'メンバー';
+
+    // PDFをStorageにアップロード
+    let pdfPath: string | null = null;
+    if (pdfFile && pdfFile.size > 0) {
+      const safeDept = department.replace(/[\\/]/g, '_');
+      const ts = Date.now();
+      pdfPath = `${organizationId}/${safeDept}/${ts}.pdf`;
+      const arrayBuffer = await pdfFile.arrayBuffer();
+      const { error: upErr } = await supabase.storage
+        .from('meeting-minutes')
+        .upload(pdfPath, arrayBuffer, { contentType: 'application/pdf' });
+      if (upErr) {
+        console.error('PDF upload error:', upErr);
+        pdfPath = null;
+      }
+    }
+
+    const { data: inserted, error: insertError } = await supabase
+      .from('meeting_minutes')
+      .insert({
+        organization_id: organizationId,
+        department,
+        meeting_date: meetingDate,
+        location,
+        title,
+        today_content: todayContent,
+        completed_work: completedWork,
+        in_progress_work: inProgressWork,
+        next_actions: nextActions,
+        announcements,
+        questions_ideas: questionsIdeas,
+        free_text: freeText,
+        pdf_path: pdfPath,
+        created_by: user.id,
+        created_by_name: createdByName,
+      })
+      .select()
+      .single();
+
+    if (insertError) {
+      console.error('Insert minute error:', insertError);
+      return c.json({ error: '議事録の保存に失敗しました' }, 500);
+    }
+
+    return c.json({ success: true, minute: inserted });
+  } catch (error: any) {
+    console.error('Create minute error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// 議事録削除
+app.delete("/make-server-04680042/meeting-minutes/:organizationId/:minuteId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const minuteId = c.req.param('minuteId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const { data: minute } = await supabase
+      .from('meeting_minutes').select('created_by, pdf_path')
+      .eq('id', minuteId).eq('organization_id', organizationId).maybeSingle();
+    if (!minute) return c.json({ error: '議事録が見つかりません' }, 404);
+    // 作成者または管理者のみ削除可
+    if (minute.created_by !== user.id && membership.role !== 'admin') {
+      return c.json({ error: '削除権限がありません' }, 403);
+    }
+
+    if (minute.pdf_path) {
+      await supabase.storage.from('meeting-minutes').remove([minute.pdf_path]);
+    }
+    const { error: delErr } = await supabase
+      .from('meeting_minutes').delete()
+      .eq('id', minuteId).eq('organization_id', organizationId);
+    if (delErr) {
+      console.error('Delete minute error:', delErr);
+      return c.json({ error: '削除に失敗しました' }, 500);
+    }
+    return c.json({ success: true });
+  } catch (error: any) {
+    console.error('Delete minute error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
 // メンバーロール変更エンドポイント
 app.put("/make-server-04680042/organizations/:organizationId/members/:userId", async (c) => {
   try {
