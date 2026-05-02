@@ -170,8 +170,8 @@ export function AttendanceSection({ organizationId, currentUserId }: AttendanceS
     <>
       <div className="bg-white rounded-xl shadow-sm p-4">
         <div className="flex items-center gap-2 mb-3">
-          <div className="w-8 h-8 bg-rose-500 rounded-lg flex items-center justify-center">
-            <CheckCircle2 className="w-4 h-4 text-white" />
+          <div className="w-8 h-8 bg-rose-100 rounded-lg flex items-center justify-center">
+            <CheckCircle2 className="w-4 h-4 text-rose-600" />
           </div>
           <h3 className="text-gray-900 font-bold text-sm">出席</h3>
           <span className="text-xs text-gray-500">直近のイベント</span>
@@ -219,12 +219,13 @@ export function AttendanceSection({ organizationId, currentUserId }: AttendanceS
                       <button
                         onClick={() => handleAttend(ev.id)}
                         disabled={submittingId === ev.id || isUpcoming}
-                        className={`flex-1 px-3 py-2 rounded-lg text-sm font-bold disabled:opacity-50 transition-all ${
+                        className={`flex-1 px-3 py-2 rounded-lg text-sm font-bold disabled:opacity-50 transition-all border-2 flex items-center justify-center gap-1.5 ${
                           isUpcoming
-                            ? 'bg-gray-200 text-gray-500 cursor-not-allowed'
-                            : 'bg-rose-500 text-white hover:bg-rose-600 shadow-md'
+                            ? 'bg-gray-100 text-gray-500 border-gray-300 cursor-not-allowed'
+                            : 'bg-rose-100 text-rose-700 border-rose-500 hover:bg-rose-200 shadow-sm'
                         }`}
                       >
+                        {!isUpcoming && submittingId !== ev.id && <CheckCircle2 className="w-4 h-4" />}
                         {isUpcoming ? '開始までお待ちください' : (submittingId === ev.id ? '登録中...' : '出席する')}
                       </button>
                     )}

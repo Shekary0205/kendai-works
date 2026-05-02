@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { ChevronLeft, ChevronRight, Plus, X, Users as UsersIcon, Building2, MessageCircle, Send, Pencil, Trash2, Loader2, User, Clock, Calendar as CalendarIcon, MapPin, FileText, CheckSquare, Square, Bell, BellOff } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, X, Users as UsersIcon, Building2, MessageCircle, Send, Pencil, Trash2, Loader2, User, Clock, Calendar as CalendarIcon, MapPin, FileText, CheckSquare, Square, Bell, BellOff, Download } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { fetchSWR, prefetch, endpoints, getCached } from '../utils/dataCache';
@@ -1176,12 +1176,142 @@ interface EventDetailModalProps {
 
 // イベント詳細内で出席状況を表示するセクション
 // ボタンをタップすると出席者・欠席者一覧モーダルを開く（人数が多い場合に対応）
-function AttendanceStatusSection({ eventId, organizationId, participants }: { eventId: string; organizationId: string; participants: { id: string; name: string }[] }) {
+function AttendanceStatusSection({ eventId, organizationId, participants, eventTitle, eventDate, eventStartTime, eventEndTime, organizationName }: {
+  eventId: string;
+  organizationId: string;
+  participants: { id: string; name: string }[];
+  eventTitle: string;
+  eventDate: Date | string;
+  eventStartTime?: string;
+  eventEndTime?: string;
+  organizationName?: string;
+}) {
   const [attendees, setAttendees] = useState<{ id: string; name: string; attendedAt: string }[]>([]);
   const [absentees, setAbsentees] = useState<{ id: string; name: string }[]>([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const supabase = createClient();
+
+  // Excel出力
+  const handleExportExcel = async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      // 動的インポート: ExcelJSは初回ロード時には読み込まず、Excel出力時にのみ取得
+      const ExcelJSModule = await import('exceljs');
+      const ExcelJS = ExcelJSModule.default;
+
+      const wb = new ExcelJS.Workbook();
+      wb.creator = 'KENDAI WORKS';
+      wb.created = new Date();
+      const ws = wb.addWorksheet('出席状況');
+
+      // 列幅
+      ws.columns = [
+        { width: 6 },   // No
+        { width: 24 },  // 名前
+        { width: 12 },  // 出欠
+        { width: 18 },  // 出席時刻
+      ];
+
+      // タイトル行
+      const titleRow = ws.addRow([`${eventTitle} 出席状況`]);
+      ws.mergeCells(`A${titleRow.number}:D${titleRow.number}`);
+      titleRow.font = { size: 14, bold: true };
+      titleRow.alignment = { vertical: 'middle', horizontal: 'center' };
+      titleRow.height = 24;
+
+      // メタ情報
+      const dateObj = typeof eventDate === 'string' ? new Date(eventDate) : eventDate;
+      const dateStr = `${dateObj.getFullYear()}年${dateObj.getMonth() + 1}月${dateObj.getDate()}日`;
+      const timeStr = eventStartTime && eventEndTime ? `${eventStartTime} 〜 ${eventEndTime}` : '';
+      const metaRow1 = ws.addRow([`日時: ${dateStr}${timeStr ? '  ' + timeStr : ''}`]);
+      ws.mergeCells(`A${metaRow1.number}:D${metaRow1.number}`);
+      metaRow1.font = { size: 11 };
+      if (organizationName) {
+        const metaRow2 = ws.addRow([`団体: ${organizationName}`]);
+        ws.mergeCells(`A${metaRow2.number}:D${metaRow2.number}`);
+        metaRow2.font = { size: 11 };
+      }
+      const summaryRow = ws.addRow([`出席 ${attendees.length}名 / 欠席 ${absentees.length}名 / 計 ${participants.length}名`]);
+      ws.mergeCells(`A${summaryRow.number}:D${summaryRow.number}`);
+      summaryRow.font = { size: 11, color: { argb: 'FF555555' } };
+
+      ws.addRow([]); // 空行
+
+      // ヘッダー行
+      const headerRow = ws.addRow(['No', '名前', '出欠', '出席時刻']);
+      headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+      headerRow.alignment = { vertical: 'middle', horizontal: 'center' };
+      headerRow.eachCell((cell) => {
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF4F46E5' } };
+        cell.border = {
+          top: { style: 'thin', color: { argb: 'FFCCCCCC' } },
+          bottom: { style: 'thin', color: { argb: 'FFCCCCCC' } },
+          left: { style: 'thin', color: { argb: 'FFCCCCCC' } },
+          right: { style: 'thin', color: { argb: 'FFCCCCCC' } },
+        };
+      });
+
+      // 出席者を先に、欠席者を後に並べる
+      const attendedMap = new Map(attendees.map(a => [a.id, a.attendedAt]));
+      const sorted = [
+        ...attendees.map(a => ({ id: a.id, name: a.name, status: '出席', attendedAt: a.attendedAt })),
+        ...absentees.map(a => ({ id: a.id, name: a.name, status: '欠席', attendedAt: '' })),
+      ];
+
+      sorted.forEach((member, idx) => {
+        const timeStr = member.attendedAt
+          ? new Date(member.attendedAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })
+          : '';
+        const row = ws.addRow([idx + 1, member.name, member.status, timeStr]);
+        row.alignment = { vertical: 'middle', horizontal: 'center' };
+        row.getCell(2).alignment = { vertical: 'middle', horizontal: 'left' };
+        // 出欠セルに色付け
+        const statusCell = row.getCell(3);
+        if (member.status === '出席') {
+          statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD1FAE5' } };
+          statusCell.font = { color: { argb: 'FF065F46' }, bold: true };
+        } else {
+          statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3F4F6' } };
+          statusCell.font = { color: { argb: 'FF6B7280' } };
+        }
+        row.eachCell((cell) => {
+          cell.border = {
+            top: { style: 'thin', color: { argb: 'FFEEEEEE' } },
+            bottom: { style: 'thin', color: { argb: 'FFEEEEEE' } },
+            left: { style: 'thin', color: { argb: 'FFEEEEEE' } },
+            right: { style: 'thin', color: { argb: 'FFEEEEEE' } },
+          };
+        });
+      });
+
+      // ファイル名（ファイル名に使えない文字を置換）
+      const safeTitle = eventTitle.replace(/[\\/:*?"<>|]/g, '_');
+      const yyyy = dateObj.getFullYear();
+      const mm = String(dateObj.getMonth() + 1).padStart(2, '0');
+      const dd = String(dateObj.getDate()).padStart(2, '0');
+      const filename = `出席状況_${safeTitle}_${yyyy}${mm}${dd}.xlsx`;
+
+      // ダウンロード
+      const buffer = await wb.xlsx.writeBuffer();
+      const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      console.error('[Attendance] Excel export error:', error);
+      alert('Excel出力に失敗しました');
+    } finally {
+      setExporting(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -1254,11 +1384,26 @@ function AttendanceStatusSection({ eventId, organizationId, participants }: { ev
             onTouchMove={(e) => e.stopPropagation()}
           >
             {/* ヘッダー */}
-            <div className="flex items-center justify-between p-4 border-b flex-shrink-0">
+            <div className="flex items-center justify-between p-4 border-b flex-shrink-0 gap-2">
               <h3 className="font-bold text-gray-900">出席状況</h3>
-              <button onClick={() => setShowModal(false)} className="p-1 hover:bg-gray-100 rounded">
-                <X className="w-5 h-5 text-gray-500" />
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleExportExcel}
+                  disabled={exporting}
+                  className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-100 hover:bg-emerald-200 disabled:opacity-50 text-emerald-700 text-xs font-bold rounded-lg transition-colors border border-emerald-300"
+                  title="Excelファイルで出力"
+                >
+                  {exporting ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" />
+                  )}
+                  <span>Excel出力</span>
+                </button>
+                <button onClick={() => setShowModal(false)} className="p-1 hover:bg-gray-100 rounded">
+                  <X className="w-5 h-5 text-gray-500" />
+                </button>
+              </div>
             </div>
 
             {/* タブ風のサマリー */}
@@ -1545,6 +1690,10 @@ function EventDetailModal({ event, organizationId, organizationMembers, currentU
               eventId={event.id}
               organizationId={organizationId}
               participants={event.participants}
+              eventTitle={event.title}
+              eventDate={event.date}
+              eventStartTime={event.startTime}
+              eventEndTime={event.endTime}
             />
           )}
 
