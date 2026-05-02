@@ -1427,6 +1427,196 @@ app.put("/make-server-04680042/organizations/:organizationId/users/:userId/depar
   }
 });
 
+// 部門所属メンバー一覧取得 (藤龍祭実行委員会向け)
+// メンバーのプロフィール情報込みで返す
+app.get("/make-server-04680042/organizations/:organizationId/departments/:department/members", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const department = decodeURIComponent(c.req.param('department'));
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    // 部門に所属している user_id 一覧
+    const { data: assignments, error: assignError } = await supabase
+      .from('organization_member_departments')
+      .select('user_id')
+      .eq('organization_id', organizationId)
+      .eq('department', department);
+    if (assignError) {
+      console.error('Get dept members error:', assignError);
+      return c.json({ error: '部門メンバーの取得に失敗しました' }, 500);
+    }
+    const userIds = (assignments || []).map((a: any) => a.user_id);
+    if (userIds.length === 0) {
+      return c.json({ success: true, members: [] });
+    }
+
+    // 全ユーザー取得 → 該当のみ抽出 (admin.listUsers を使用)
+    const { data: { users: allUsers } } = await supabase.auth.admin.listUsers({ perPage: 1000 });
+    const userMap = new Map((allUsers || []).map((u: any) => [u.id, u]));
+
+    // メンバー詳細を構築 (役職, 役割, busyness は organization_members から)
+    const { data: orgMembers } = await supabase
+      .from('organization_members')
+      .select('user_id, role, position')
+      .eq('organization_id', organizationId)
+      .in('user_id', userIds);
+    const orgMemberMap = new Map((orgMembers || []).map((m: any) => [m.user_id, m]));
+
+    const members = userIds.map((uid: string) => {
+      const u: any = userMap.get(uid);
+      const meta = u?.user_metadata || {};
+      const orgInfo: any = orgMemberMap.get(uid) || {};
+      return {
+        id: uid,
+        name: meta.name || u?.email || 'Unknown',
+        email: u?.email || '',
+        profileImageUrl: meta.profile_image_url || meta.profileImageUrl || null,
+        faculty: meta.faculty || '',
+        department: meta.department || '',
+        course: meta.course || '',
+        grade: meta.grade || '',
+        role: orgInfo.role || 'member',
+        position: orgInfo.position || '',
+      };
+    }).filter((m: any) => userMap.has(m.id));
+
+    // 名前順
+    members.sort((a: any, b: any) => a.name.localeCompare(b.name, 'ja'));
+
+    return c.json({ success: true, members });
+  } catch (error: any) {
+    console.error('Get dept members error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// 部門メンバーの出席状況一覧
+// 返り値: メンバーごとに、自分が参加者として登録されたイベントとその出席結果
+app.get("/make-server-04680042/organizations/:organizationId/departments/:department/attendance-history", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const department = decodeURIComponent(c.req.param('department'));
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    // 部門所属 user_id
+    const { data: assignments } = await supabase
+      .from('organization_member_departments')
+      .select('user_id')
+      .eq('organization_id', organizationId)
+      .eq('department', department);
+    const userIds = (assignments || []).map((a: any) => a.user_id);
+    if (userIds.length === 0) {
+      return c.json({ success: true, members: [] });
+    }
+
+    // 団体の全イベント取得 (新しい順、終了済のもののみ)
+    const nowIso = new Date().toISOString();
+    const { data: events } = await supabase
+      .from('events')
+      .select('id, title, event_date, start_time, end_time')
+      .eq('organization_id', organizationId)
+      .order('event_date', { ascending: false });
+    const eventList = (events || []).filter((e: any) => {
+      // 終了時刻が現在より前のもの (= 開催済み) のみ対象
+      const dateStr = (e.event_date || '').substring(0, 10);
+      const endIso = `${dateStr}T${e.end_time || '23:59:59'}+09:00`;
+      return new Date(endIso).toISOString() < nowIso;
+    });
+    const eventIds = eventList.map((e: any) => e.id);
+
+    // 参加者・出席記録をまとめて取得
+    let participantsByUser = new Map<string, Set<string>>(); // user_id -> set<event_id>
+    let attendedByUser = new Map<string, Set<string>>();
+    if (eventIds.length > 0) {
+      const { data: participants } = await supabase
+        .from('event_participants')
+        .select('event_id, user_id')
+        .in('event_id', eventIds)
+        .in('user_id', userIds);
+      for (const p of participants || []) {
+        if (!participantsByUser.has(p.user_id)) participantsByUser.set(p.user_id, new Set());
+        participantsByUser.get(p.user_id)!.add(p.event_id);
+      }
+      const { data: attendance } = await supabase
+        .from('event_attendance')
+        .select('event_id, user_id')
+        .in('event_id', eventIds)
+        .in('user_id', userIds);
+      for (const a of attendance || []) {
+        if (!attendedByUser.has(a.user_id)) attendedByUser.set(a.user_id, new Set());
+        attendedByUser.get(a.user_id)!.add(a.event_id);
+      }
+    }
+
+    // ユーザー名・アイコン
+    const { data: { users: allUsers } } = await supabase.auth.admin.listUsers({ perPage: 1000 });
+    const userMap = new Map((allUsers || []).map((u: any) => [u.id, u]));
+
+    const members = userIds
+      .map((uid: string) => {
+        const u: any = userMap.get(uid);
+        if (!u) return null;
+        const meta = u.user_metadata || {};
+        const myParticipants = participantsByUser.get(uid) || new Set();
+        const myAttended = attendedByUser.get(uid) || new Set();
+        // このメンバーが参加対象のイベントだけを抽出 (新しい順)
+        const myEvents = eventList
+          .filter((ev: any) => myParticipants.has(ev.id))
+          .map((ev: any) => ({
+            id: ev.id,
+            title: ev.title,
+            eventDate: ev.event_date,
+            attended: myAttended.has(ev.id),
+          }));
+        const attendedCount = myEvents.filter((e: any) => e.attended).length;
+        return {
+          id: uid,
+          name: meta.name || u.email || 'Unknown',
+          profileImageUrl: meta.profile_image_url || meta.profileImageUrl || null,
+          totalCount: myEvents.length,
+          attendedCount,
+          absentCount: myEvents.length - attendedCount,
+          events: myEvents,
+        };
+      })
+      .filter((m: any) => m !== null);
+
+    // 名前順
+    members.sort((a: any, b: any) => a.name.localeCompare(b.name, 'ja'));
+
+    return c.json({ success: true, members });
+  } catch (error: any) {
+    console.error('Get dept attendance history error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
 // =====================================================
 // 議事録 API
 // - 藤龍祭実行委員会: 部門 (固定リスト)
