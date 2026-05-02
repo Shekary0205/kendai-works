@@ -63,11 +63,10 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
     return () => onModalOpenChange?.(false);
   }, [onModalOpenChange]);
 
-  // 戻るボタン
-  // - 登録画面では一覧へ戻る
-  // - 一覧画面ではホーム (onBack) へ戻る
+  // 戻るボタン: 登録画面では一覧へ戻る
+  // (一覧→ホームの戻り処理は Dashboard 側の useBackButtonClose で処理されているため
+  //  ここでは登録画面の hook のみ。両方を有効にすると history stack が競合する)
   useBackButtonClose(view === 'create', () => setView('list'));
-  useBackButtonClose(view === 'list', onBack);
 
   const fetchMinutes = useCallback(async () => {
     try {
@@ -107,21 +106,13 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
     return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   };
 
-  // PDFをタップ → 保存して開く（ネイティブ: Filesystem+Share, Web: 直接ダウンロード）
+  // PDFをタップ → ビューワーですぐに開く
+  // - ネイティブアプリ: Browser プラグイン (なければ window.open) で外部ブラウザを起動
+  // - Webブラウザ: 新規タブで PDF URL を直接開く
   const handleOpenPdf = async (minute: Minute) => {
     if (!minute.pdf_url || openingPdfId) return;
     setOpeningPdfId(minute.id);
     try {
-      // 1) PDF を fetch して Blob にする
-      const res = await fetch(minute.pdf_url);
-      if (!res.ok) throw new Error(`PDFの取得に失敗しました (HTTP ${res.status})`);
-      const blob = await res.blob();
-
-      // 2) ファイル名を作成（OS で許容される文字に置換）
-      const safeTitle = minute.title.replace(/[\\/:*?"<>|]/g, '_');
-      const filename = `${safeTitle}.pdf`;
-
-      // 3) ネイティブアプリ判定
       const w = window as any;
       const isNative = !!(w.Capacitor && (
         (typeof w.Capacitor.isNativePlatform === 'function' && w.Capacitor.isNativePlatform()) ||
@@ -130,61 +121,23 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
       ));
 
       if (isNative) {
-        // Capacitor Filesystem + Share プラグインで保存して共有/オープン
+        // Capacitor Browser プラグインがあればそれで開く（外部ブラウザでPDF表示）
         try {
-          const [{ Filesystem, Directory }, { Share }] = await Promise.all([
-            import('@capacitor/filesystem'),
-            import('@capacitor/share'),
-          ]);
-
-          // Blob を base64 に変換
-          const base64 = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onloadend = () => {
-              const result = reader.result as string;
-              const idx = result.indexOf(',');
-              resolve(idx >= 0 ? result.substring(idx + 1) : result);
-            };
-            reader.onerror = () => reject(reader.error);
-            reader.readAsDataURL(blob);
-          });
-
-          const writeResult = await Filesystem.writeFile({
-            path: filename,
-            data: base64,
-            directory: Directory.Cache,
-          });
-
-          await Share.share({
-            title: minute.title,
-            url: writeResult.uri,
-            dialogTitle: 'PDFを開く/保存',
-          });
-        } catch (nativeErr: any) {
-          if (nativeErr?.message && nativeErr.message.toLowerCase().includes('cancel')) {
+          const browserMod = await import('@capacitor/browser').catch(() => null as any);
+          if (browserMod?.Browser?.open) {
+            await browserMod.Browser.open({ url: minute.pdf_url });
             return;
           }
-          console.error('[Minutes] Native open failed:', nativeErr);
-          alert(`PDFを開けませんでした\n${nativeErr?.message || ''}`);
+        } catch (e) {
+          console.warn('[Minutes] Browser plugin not available, falling back', e);
         }
+        // フォールバック: window.open でデフォルトブラウザに渡す
+        window.open(minute.pdf_url, '_blank');
         return;
       }
 
-      // Webブラウザ: 一時URL生成 → 新規タブで開く + ダウンロード属性
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      a.target = '_blank';
-      a.rel = 'noopener';
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(() => {
-        try {
-          document.body.removeChild(a);
-          URL.revokeObjectURL(url);
-        } catch {}
-      }, 1000);
+      // Webブラウザ: 新規タブで開く（ブラウザ内蔵PDFビューワーで表示）
+      window.open(minute.pdf_url, '_blank', 'noopener,noreferrer');
     } catch (e: any) {
       console.error('[Minutes] open pdf error:', e);
       alert(`PDFを開けませんでした\n${e?.message || ''}`);
