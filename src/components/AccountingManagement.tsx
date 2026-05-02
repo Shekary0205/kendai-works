@@ -706,7 +706,15 @@ export function AccountingManagement({
   };
 
   const openExpenseDetail = async (expense: ExpenseRequest) => {
-    // 常にAPIから詳細取得（receipts等も含む）
+    // 1) まずは既存データで即座に詳細画面へ遷移（フリーズ感を避ける）
+    setSelectedExpense(expense);
+    setShowSettlementForm(false);
+    setShowReceipts(false);
+    setChangeAmount('');
+    setReceiptFiles([]);
+    setView('expenseDetail');
+    setDetailLoading(true);
+    // 2) バックグラウンドで最新の詳細 (receipts 等を含む) を取得
     try {
       const session = await getSession();
       if (session) {
@@ -715,22 +723,14 @@ export function AccountingManagement({
         });
         if (response.ok) {
           const result = await response.json();
-          setSelectedExpense(result.expense);
-          setShowSettlementForm(false);
-          setShowReceipts(false);
-          setChangeAmount('');
-          setReceiptFiles([]);
-          setView('expenseDetail');
-          return;
+          if (result.expense) setSelectedExpense(result.expense);
         }
       }
     } catch (error) {
       console.error('Fetch expense detail error:', error);
+    } finally {
+      setDetailLoading(false);
     }
-    setSelectedExpense(expense);
-    setShowSettlementForm(false);
-    setShowReceipts(false);
-    setView('expenseDetail');
   };
 
   const formatDate = (dateStr: string) => {
@@ -1460,6 +1460,9 @@ export function AccountingManagement({
               <ArrowLeft className="w-5 h-5 text-gray-600" />
             </button>
             <h2 className="text-gray-900 font-bold">支出伺い詳細</h2>
+            {detailLoading && (
+              <Loader2 className="w-4 h-4 animate-spin text-blue-500 ml-auto" />
+            )}
           </div>
 
           <div className="space-y-4">

@@ -5,6 +5,7 @@ import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
 import { fetchSWR, getCached, endpoints } from '../utils/dataCache';
 import { useMemberFilter } from './MemberFilterBar';
+import { useBackButtonClose } from '../hooks/useBackButtonClose';
 
 interface Assignee {
   id: string;
@@ -169,6 +170,16 @@ export function ProjectManagement({
   useEffect(() => {
     return () => onModalOpenChange?.(false);
   }, [onModalOpenChange]);
+
+  // 戻るボタンで現在開いているモーダル/詳細を閉じる
+  // 開いている要素ごとに対応する setShow~(false) を呼ぶ
+  useBackButtonClose(showProjectNotesModal, () => setShowProjectNotesModal(false));
+  useBackButtonClose(showTaskDetailModal, () => setShowTaskDetailModal(false));
+  useBackButtonClose(showTaskShareModal, () => setShowTaskShareModal(false));
+  useBackButtonClose(showAddProjectModal, () => setShowAddProjectModal(false));
+  useBackButtonClose(showEditProjectModal, () => setShowEditProjectModal(false));
+  useBackButtonClose(showAddTaskModal, () => setShowAddTaskModal(false));
+
   const [sharingTaskProject, setSharingTaskProject] = useState<Project | null>(null);
   const [shareTab, setShareTab] = useState<'members' | 'groups'>('members');
   const [shareTargetMembers, setShareTargetMembers] = useState<ShareMemberEntry[]>([]);
