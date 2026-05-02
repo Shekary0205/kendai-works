@@ -1287,7 +1287,7 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
         type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       });
 
-      // 8) ネイティブアプリ判定 → Web Share API でファイル共有
+      // 8) ネイティブアプリ判定
       const w = window as any;
       const isNative = !!(w.Capacitor && (
         (typeof w.Capacitor.isNativePlatform === 'function' && w.Capacitor.isNativePlatform()) ||
@@ -1295,21 +1295,57 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
         w.Capacitor.platform === 'ios'
       ));
 
-      if (isNative && typeof (navigator as any).share === 'function') {
+      if (isNative) {
+        // ネイティブアプリ: Capacitor Filesystem + Share プラグインでファイル保存＋共有
         try {
-          const file = new File([blob], filename, { type: blob.type });
-          const shareData: any = { files: [file], title: filename };
-          if (!(navigator as any).canShare || (navigator as any).canShare(shareData)) {
-            await (navigator as any).share(shareData);
-            console.log('[Attendance] Shared via native share');
+          const [{ Filesystem, Directory }, { Share }] = await Promise.all([
+            import('@capacitor/filesystem'),
+            import('@capacitor/share'),
+          ]);
+
+          // ArrayBuffer を base64 に変換
+          const base64 = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onloadend = () => {
+              const result = reader.result as string;
+              // "data:...;base64,XXXX" → "XXXX" だけ抽出
+              const idx = result.indexOf(',');
+              resolve(idx >= 0 ? result.substring(idx + 1) : result);
+            };
+            reader.onerror = () => reject(reader.error);
+            reader.readAsDataURL(blob);
+          });
+
+          // Cache に保存（一時ファイル領域）
+          const writeResult = await Filesystem.writeFile({
+            path: filename,
+            data: base64,
+            directory: Directory.Cache,
+          });
+          console.log('[Attendance] Saved to filesystem:', writeResult.uri);
+
+          // 共有シートで開く
+          await Share.share({
+            title: filename,
+            text: `${eventTitle} の出席状況`,
+            url: writeResult.uri,
+            dialogTitle: 'Excelファイルを共有/保存',
+          });
+          console.log('[Attendance] Shared via Capacitor Share');
+          return;
+        } catch (nativeErr: any) {
+          // 共有がキャンセルされた場合はエラーにしない
+          if (nativeErr?.message && nativeErr.message.toLowerCase().includes('cancel')) {
+            console.log('[Attendance] Share cancelled by user');
             return;
           }
-        } catch (shareErr) {
-          console.warn('[Attendance] Native share failed, falling back:', shareErr);
+          console.error('[Attendance] Capacitor Filesystem/Share failed:', nativeErr);
+          alert(`ネイティブ保存に失敗しました\n${nativeErr?.message || ''}`);
+          return;
         }
       }
 
-      // 9) 通常ダウンロード（Webブラウザ）
+      // 9) Webブラウザ: <a download> でダウンロード
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -1323,7 +1359,7 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
           URL.revokeObjectURL(url);
         } catch {}
       }, 1000);
-      console.log('[Attendance] Download triggered');
+      console.log('[Attendance] Download triggered (web)');
     } catch (error: any) {
       console.error('[Attendance] Excel export error:', error);
       alert(`Excel出力に失敗しました\n${error?.message || ''}`);
