@@ -24,6 +24,7 @@ import {
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
+import { useBackButtonClose } from '../hooks/useBackButtonClose';
 
 interface Equipment {
   id: string;
@@ -140,6 +141,21 @@ export function EquipmentManagement({
   const [historyEquipment, setHistoryEquipment] = useState<Equipment | null>(null);
   const [historyData, setHistoryData] = useState<EquipmentHistory[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
+
+  // 戻るボタンで現在開いているモーダル/詳細を閉じる
+  useBackButtonClose(showDetailModal, () => {
+    setShowDetailModal(false);
+    setSelectedEquipment(null);
+  });
+  useBackButtonClose(showAddModal, () => setShowAddModal(false));
+  useBackButtonClose(showEditModal, () => {
+    setShowEditModal(false);
+    setSelectedEquipment(null);
+  });
+  useBackButtonClose(showHistoryModal, () => {
+    setShowHistoryModal(false);
+    setHistoryEquipment(null);
+  });
 
   // 画像アップロード
   const [imageFile, setImageFile] = useState<File | null>(null);

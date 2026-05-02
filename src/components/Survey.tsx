@@ -95,14 +95,27 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
 
   // スクロール位置を管理するためのスタック
   const scrollStackRef = useRef<{ view: string; scrollY: number }[]>([]);
+  // 戻るボタン経由の view 変更で history.pushState をスキップするためのフラグ
+  const popstateNavRef = useRef(false);
 
-  // ビュー変更時にスクロール位置を保存
+  // ビュー変更時にスクロール位置を保存 + 履歴に積む
   const setView = useCallback((newView: typeof viewState, saveScroll = true) => {
     if (saveScroll && viewState !== newView) {
       scrollStackRef.current.push({
         view: viewState,
         scrollY: window.scrollY,
       });
+      // 戻るボタン経由でない、かつ list 以外への遷移なら history.pushState
+      if (!popstateNavRef.current && newView !== 'list') {
+        try {
+          window.history.pushState(
+            { ...(window.history.state || {}), surveyView: newView },
+            '',
+            window.location.href,
+          );
+        } catch {}
+      }
+      if (popstateNavRef.current) popstateNavRef.current = false;
     }
     setViewState(newView);
     if (saveScroll) {
@@ -127,6 +140,31 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
 
   // view変数を使用する部分のためにエイリアス
   const view = viewState;
+
+  // 戻るボタン: list 以外の view では popstate を捕捉して 1 段戻す
+  useEffect(() => {
+    if (view === 'list') {
+      popstateNavRef.current = false;
+      return;
+    }
+    const handler = () => {
+      popstateNavRef.current = true;
+      // スクロール復元付きで戻る (内部で setViewState を呼ぶため履歴は積まない)
+      const previous = scrollStackRef.current.pop();
+      if (previous) {
+        setViewState(previous.view as typeof viewState);
+        requestAnimationFrame(() => {
+          window.scrollTo(0, previous.scrollY);
+        });
+      } else {
+        // 戻る先がなければ list に戻す (selectedSurvey 等もクリア)
+        setViewState('list');
+        setSelectedSurvey(null);
+      }
+    };
+    window.addEventListener('popstate', handler);
+    return () => window.removeEventListener('popstate', handler);
+  }, [view]);
   const [responses, setResponses] = useState<SurveyResponse[]>([]);
   const [responsesLoading, setResponsesLoading] = useState(false);
 
