@@ -173,7 +173,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
   // ===== 一覧画面 =====
   if (view === 'list') {
     return (
-      <div className="max-w-4xl mx-auto space-y-4">
+      <div key="minutes-list" className="max-w-4xl mx-auto space-y-4 animate-view-enter">
         {/* ヘッダー（薄い青） */}
         <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
           <button
@@ -525,7 +525,7 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, onBack, o
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-gray-50 flex flex-col" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+    <div key="minutes-create" className="fixed inset-0 z-50 bg-gray-50 flex flex-col animate-view-enter" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
       {/* ヘッダー（白背景 + 薄い青アクセント） */}
       <div className="bg-white flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 flex-shrink-0 border-b border-gray-200">
         <button

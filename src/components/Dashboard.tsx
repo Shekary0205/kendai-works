@@ -1166,7 +1166,7 @@ export function Dashboard({
 
       {/* 議事録機能（藤龍祭実行委員会のみ、フルスクリーンオーバーレイ） */}
       {showMeetingMinutes && organizationName === '藤龍祭実行委員会' && (
-        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
           <div className="px-4 py-4">
             <MeetingMinutes
               organizationId={organizationId}
