@@ -2960,30 +2960,71 @@ app.get("/make-server-04680042/projects/:organizationId", async (c) => {
       })
     );
 
-    // 他団体プロジェクト（このorgのメンバーが担当者に含まれているもの）を取得
-    // 「自分が他団体のプロジェクトの担当者」だけでなく
-    // 「現在閲覧中の団体メンバーが担当者になっている他団体プロジェクト」を表示する
+    // 他団体プロジェクト（接続済み団体のメンバーが担当者として含まれているもの）を取得
+    // ルール: 別団体 X のプロジェクトが現団体 Y に表示されるのは、
+    //   X のプロジェクトの担当者の中に「Y のメンバーであり、かつ X のメンバー
+    //   ではない」人 (= 真の他団体ブリッジ) が存在する場合のみ。
+    //   X のメンバー兼 Y のメンバーがいるだけでは Y には表示しない。
     let crossOrgProjects: any[] = [];
     try {
-      // 現在の団体のメンバーIDを取得
+      // 1) 現在の団体 (Y) のメンバーIDを取得
       const { data: orgMembers } = await supabase
         .from('organization_members')
         .select('user_id')
         .eq('organization_id', organizationId);
       const orgMemberIds = (orgMembers || []).map((m: { user_id: string }) => m.user_id);
 
-      // 現在orgのメンバーがアサインされている全プロジェクトIDを取得
+      // 2) 現在 org のメンバーがアサインされているプロジェクト assignment を全部取得
       const { data: orgAssignments } = orgMemberIds.length > 0
         ? await supabase
             .from('project_assignees')
-            .select('project_id')
+            .select('project_id, user_id')
             .in('user_id', orgMemberIds)
         : { data: [] };
 
       if (orgAssignments && orgAssignments.length > 0) {
-        const assignedProjectIds = [...new Set((orgAssignments as Array<{ project_id: string }>).map(a => a.project_id))];
+        const candidateProjectIds = [...new Set((orgAssignments as Array<{ project_id: string }>).map(a => a.project_id))];
         const ownProjectIds = (projects || []).map((p: { id: string }) => p.id);
-        const crossOrgProjectIds = assignedProjectIds.filter((id: string) => !ownProjectIds.includes(id));
+        const candidateExtIds = candidateProjectIds.filter((id: string) => !ownProjectIds.includes(id));
+
+        // 3) 候補プロジェクトの source organization_id を取得
+        let crossOrgProjectIds: string[] = [];
+        if (candidateExtIds.length > 0) {
+          const { data: candidateProjects } = await supabase
+            .from('projects')
+            .select('id, organization_id')
+            .in('id', candidateExtIds);
+          const projectSourceMap = new Map<string, string>(
+            (candidateProjects || []).map((p: { id: string; organization_id: string }) => [p.id, p.organization_id])
+          );
+
+          // 4) 候補の source org 一覧の各メンバーを取得（source 兼 current の人を後で除外）
+          const sourceOrgIds = [...new Set([...projectSourceMap.values()])];
+          const { data: allSourceMembers } = sourceOrgIds.length > 0
+            ? await supabase
+                .from('organization_members')
+                .select('organization_id, user_id')
+                .in('organization_id', sourceOrgIds)
+            : { data: [] };
+          const sourceMemberMap = new Map<string, Set<string>>();
+          for (const m of (allSourceMembers || []) as Array<{ organization_id: string; user_id: string }>) {
+            if (!sourceMemberMap.has(m.organization_id)) sourceMemberMap.set(m.organization_id, new Set());
+            sourceMemberMap.get(m.organization_id)!.add(m.user_id);
+          }
+
+          // 5) 各候補プロジェクトについて、「Y のメンバーであり source org のメンバーで
+          //    ない真の他団体ブリッジ assignee」がいるかチェック
+          for (const projId of candidateExtIds) {
+            const sourceOrgId = projectSourceMap.get(projId);
+            if (!sourceOrgId) continue;
+            const sourceMembers = sourceMemberMap.get(sourceOrgId) || new Set();
+            const assigneesInY = (orgAssignments as Array<{ project_id: string; user_id: string }>)
+              .filter(a => a.project_id === projId)
+              .map(a => a.user_id);
+            const hasTrueBridge = assigneesInY.some(uid => !sourceMembers.has(uid));
+            if (hasTrueBridge) crossOrgProjectIds.push(projId);
+          }
+        }
 
         if (crossOrgProjectIds.length > 0) {
           const { data: crossProjects } = await supabase
