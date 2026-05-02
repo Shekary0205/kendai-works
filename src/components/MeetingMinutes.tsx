@@ -362,6 +362,7 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, onBack, o
   const [questionsIdeas, setQuestionsIdeas] = useState('');
   const [freeText, setFreeText] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [generatingPdf, setGeneratingPdf] = useState(false);
   const previewRef = useRef<HTMLDivElement>(null);
 
   const isValid = meetingDate && location.trim() && department && title.trim() && todayContent.trim();
@@ -372,33 +373,57 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, onBack, o
     return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日（${wd}） ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!isValid || submitting) return;
-    setSubmitting(true);
+  // PDFを生成して Blob を返す（失敗時は null）
+  const generatePdfBlob = async (): Promise<Blob | null> => {
     try {
-      // 1) PDF を html2canvas + jsPDF で生成
+      console.log('[Minutes] PDF生成開始');
       const [{ default: html2canvas }, { default: jsPDF }] = await Promise.all([
         import('html2canvas'),
         import('jspdf'),
       ]);
+      console.log('[Minutes] ライブラリ読み込み完了');
 
       if (!previewRef.current) {
-        alert('PDFテンプレートが見つかりません');
-        return;
+        console.error('[Minutes] previewRef.current が null');
+        return null;
       }
 
-      // テンプレートを表示状態にする (常に block で off-screen に配置済み)
-      // 1フレーム待ってブラウザがレイアウト/ペイントを完了してから html2canvas を実行
-      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-      const canvas = await html2canvas(previewRef.current, {
+      // テンプレートを画面内に opacity:1 で表示（オーバーレイで隠す）
+      // html2canvas が確実に要素をキャプチャできるように
+      setGeneratingPdf(true);
+      // 3フレーム待つ（state→render→paint）
+      await new Promise(r => requestAnimationFrame(() =>
+        requestAnimationFrame(() => requestAnimationFrame(r))
+      ));
+
+      const el = previewRef.current;
+      const w = el.offsetWidth;
+      const h = el.offsetHeight;
+      console.log('[Minutes] テンプレート寸法:', w, 'x', h);
+      if (w === 0 || h === 0) {
+        console.error('[Minutes] テンプレート寸法が 0');
+        setGeneratingPdf(false);
+        return null;
+      }
+
+      const canvas = await html2canvas(el, {
         scale: 2,
         backgroundColor: '#ffffff',
         useCORS: true,
         logging: false,
         windowWidth: 794,
+        width: w,
+        height: h,
+        scrollX: 0,
+        scrollY: 0,
       });
-      console.log('[Minutes] canvas size:', canvas.width, 'x', canvas.height);
+      console.log('[Minutes] canvas:', canvas.width, 'x', canvas.height);
+      setGeneratingPdf(false);
+
+      if (canvas.width === 0 || canvas.height === 0) {
+        console.error('[Minutes] canvas サイズが 0');
+        return null;
+      }
 
       // A4 サイズ (210mm x 297mm) で PDF 生成
       const pdf = new jsPDF({ unit: 'mm', format: 'a4' });
@@ -407,20 +432,54 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, onBack, o
       const imgW = pdfW;
       const imgH = (canvas.height * imgW) / canvas.width;
 
+      const imgData = canvas.toDataURL('image/jpeg', 0.92);
+      console.log('[Minutes] imgData長さ:', imgData.length);
+      if (!imgData || imgData.length < 100) {
+        console.error('[Minutes] imgData が空');
+        return null;
+      }
+
       let position = 0;
       let remaining = imgH;
-      pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', 0, position, imgW, imgH);
+      pdf.addImage(imgData, 'JPEG', 0, position, imgW, imgH);
       remaining -= pdfH;
 
       // 複数ページ対応
       while (remaining > 0) {
         position -= pdfH;
         pdf.addPage();
-        pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', 0, position, imgW, imgH);
+        pdf.addImage(imgData, 'JPEG', 0, position, imgW, imgH);
         remaining -= pdfH;
       }
 
       const pdfBlob = pdf.output('blob');
+      console.log('[Minutes] PDF blob size:', pdfBlob.size, 'bytes');
+      if (pdfBlob.size === 0) {
+        console.error('[Minutes] PDF blob が空');
+        return null;
+      }
+      return pdfBlob;
+    } catch (e: any) {
+      console.error('[Minutes] PDF生成エラー:', e);
+      setGeneratingPdf(false);
+      return null;
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isValid || submitting) return;
+    setSubmitting(true);
+    try {
+      // 1) PDF生成（失敗してもデータ送信は続行）
+      const pdfBlob = await generatePdfBlob();
+      if (!pdfBlob) {
+        const proceed = confirm('PDFの生成に失敗しました。PDFなしで議事録を保存しますか？\n（保存後、一覧画面から再度登録し直すこともできます）');
+        if (!proceed) {
+          setSubmitting(false);
+          return;
+        }
+      }
 
       // 2) サーバーへ multipart で送信
       const fd = new FormData();
@@ -435,7 +494,9 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, onBack, o
       if (announcements.trim()) fd.append('announcements', announcements.trim());
       if (questionsIdeas.trim()) fd.append('questionsIdeas', questionsIdeas.trim());
       if (freeText.trim()) fd.append('freeText', freeText.trim());
-      fd.append('pdf', pdfBlob, `${title.trim() || 'minute'}.pdf`);
+      if (pdfBlob) {
+        fd.append('pdf', pdfBlob, `${title.trim() || 'minute'}.pdf`);
+      }
 
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) throw new Error('未ログイン');
@@ -595,13 +656,35 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, onBack, o
         </button>
       </div>
 
-      {/* PDF テンプレート (オフスクリーンに常時配置) */}
+      {/* PDF生成中のローディングオーバーレイ（テンプレートを隠す） */}
+      {generatingPdf && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 99999,
+            background: 'rgba(255,255,255,0.96)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            flexDirection: 'column',
+            gap: 12,
+          }}
+        >
+          <Loader2 className="w-8 h-8 animate-spin text-blue-500" />
+          <p className="text-gray-700 font-medium text-sm">PDF生成中...</p>
+        </div>
+      )}
+
+      {/* PDF テンプレート - 生成中は画面内に opacity:1 で表示
+          （オーバーレイで隠れるのでユーザーには見えない）
+          通常時はオフスクリーンに配置 */}
       <div
         ref={previewRef}
         aria-hidden="true"
         style={{
           position: 'fixed',
-          left: '-99999px',
+          left: generatingPdf ? '0px' : '-99999px',
           top: 0,
           width: '794px',  // A4幅 (96dpi)
           padding: '40px 48px',
@@ -611,7 +694,8 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, onBack, o
           fontSize: '13px',
           lineHeight: 1.6,
           boxSizing: 'border-box',
-          zIndex: -1,
+          zIndex: generatingPdf ? 50000 : -1,
+          opacity: 1,
           pointerEvents: 'none',
         }}
       >
