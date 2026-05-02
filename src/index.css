@@ -2668,3 +2668,50 @@ html {
   animation: viewFadeOnly 0.18s ease-out;
   will-change: opacity;
 }
+
+/* ===========================================================
+   全モーダル共通アニメーション
+   ----------------------------------------------------------
+   .fixed.inset-0 を持つ要素のうち、モーダル（z-50, z-[60], z-[100],
+   z-[200], z-[9999] など）に自動でフェードインを適用する。
+   z-10/z-20 程度のドロップダウン等は対象外。
+   非モーダルの全画面ビュー（Dashboard 本体・Chatスプラッシュ等）には
+   z-index が無いため影響を受けない。
+   =========================================================== */
+.fixed.inset-0:where(
+  [class*="z-50"],
+  [class~="z-[50]"],
+  [class~="z-[60]"],
+  [class*="z-[60"],
+  [class*="z-[70"],
+  [class*="z-[80"],
+  [class*="z-[100"],
+  [class*="z-[200"],
+  [class*="z-9"]
+) {
+  animation: modalFadeIn 0.2s ease-out;
+}
+
+/* モーダル内のパネル本体（白背景 / 角丸 / シャドウのいずれかを持つ
+   直接の子div）に対してスライドアップ */
+.fixed.inset-0:where(
+  [class*="z-50"],
+  [class~="z-[50]"],
+  [class~="z-[60]"],
+  [class*="z-[60"],
+  [class*="z-[70"],
+  [class*="z-[80"],
+  [class*="z-[100"],
+  [class*="z-[200"],
+  [class*="z-9"]
+) > div:where(
+  [class*="bg-white"],
+  [class*="rounded-2xl"],
+  [class*="rounded-xl"],
+  [class*="rounded-lg"],
+  [class*="shadow-2xl"],
+  [class*="shadow-xl"]
+):not([class*="absolute inset-0"]):not([class*="bg-black"]) {
+  animation: modalSlideUp 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: opacity, transform;
+}

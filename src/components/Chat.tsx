@@ -2166,12 +2166,12 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
         </div>
 
         {/* チャットエリア */}
-        <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+        <div
+          className={`flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden ${selectedTarget ? 'animate-view-fade' : ''}`}
+          key={selectedTarget ? `${selectedTarget.type}-${selectedTarget.data.id}` : 'empty'}
+        >
           {selectedTarget ? (
-            <div
-              key={`${selectedTarget.type}-${selectedTarget.data.id}`}
-              className="flex-1 flex flex-col min-h-0 animate-view-enter"
-            >
+            <>
               {/* チャットヘッダー */}
               <div className="p-3 sm:p-4 border-b border-gray-200 flex items-center justify-between flex-shrink-0">
                 <div className="flex items-center gap-2 sm:gap-3 min-w-0">
@@ -3179,7 +3179,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
               </div>
               </>
               )}
-            </div>
+            </>
           ) : (
             <div className="flex-1 flex flex-col items-center justify-center text-gray-500 p-4 lg:hidden">
               <Users className="w-16 h-16 text-gray-300 mb-4" />
@@ -4217,7 +4217,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
 
       {/* グループにメンバーを追加するモーダル - 最前面に表示するため最後に配置 */}
       {showAddMemberToGroupModal && selectedTarget?.type === 'group' && (
-        <div className="fixed inset-0 flex items-center justify-center p-4" style={{ zIndex: 9999 }}>
+        <div className="fixed inset-0 flex items-center justify-center p-4 animate-modal-fade-in" style={{ zIndex: 9999 }}>
           <div
             className="absolute inset-0 bg-black bg-opacity-50"
             onClick={() => {
@@ -4225,7 +4225,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
               setSelectedMembersToAdd([]);
             }}
           />
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full max-h-[80vh] flex flex-col relative" style={{ zIndex: 10000 }}>
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full max-h-[80vh] flex flex-col relative animate-modal-slide-up" style={{ zIndex: 10000 }}>
             <div className="p-4 sm:p-6 border-b border-gray-200 flex items-center justify-between flex-shrink-0">
               <div>
                 <h3 className="text-gray-900 font-bold">メンバーを追加</h3>
