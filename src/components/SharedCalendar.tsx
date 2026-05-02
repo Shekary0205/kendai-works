@@ -1194,31 +1194,31 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
   const [exporting, setExporting] = useState(false);
   const supabase = createClient();
 
-  // Excel出力
+  // Excel出力（テンプレートベース）
   const handleExportExcel = async () => {
     if (exporting) return;
     setExporting(true);
     console.log('[Attendance] Excel export started');
     try {
-      // 動的インポート: ExcelJSは初回ロード時には読み込まず、Excel出力時にのみ取得
+      // 1) ExcelJS を動的import
       const ExcelJSModule: any = await import('exceljs');
       const ExcelJS: any = ExcelJSModule.default || ExcelJSModule;
       console.log('[Attendance] ExcelJS loaded');
 
+      // 2) テンプレートファイルを取得
+      const tplResp = await fetch('/attendance_template.xlsx');
+      if (!tplResp.ok) {
+        throw new Error(`テンプレート取得失敗: ${tplResp.status}`);
+      }
+      const tplBuffer = await tplResp.arrayBuffer();
+      console.log('[Attendance] Template loaded, size:', tplBuffer.byteLength);
+
+      // 3) テンプレートから Workbook を構築
       const wb = new ExcelJS.Workbook();
-      wb.creator = 'KENDAI WORKS';
-      wb.created = new Date();
-      const ws = wb.addWorksheet('出席状況');
+      await wb.xlsx.load(tplBuffer);
+      const ws = wb.worksheets[0];
 
-      // 列幅
-      ws.columns = [
-        { width: 6 },   // No
-        { width: 24 },  // 名前
-        { width: 12 },  // 出欠
-        { width: 18 },  // 出席時刻
-      ];
-
-      // 日付情報
+      // 4) 日付情報
       const dateObj = typeof eventDate === 'string' ? new Date(eventDate) : eventDate;
       const yyyy = dateObj.getFullYear();
       const mm = String(dateObj.getMonth() + 1).padStart(2, '0');
@@ -1226,56 +1226,33 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
       const dateStr = `${yyyy}年${dateObj.getMonth() + 1}月${dateObj.getDate()}日`;
       const eventTimeStr = eventStartTime && eventEndTime ? `${eventStartTime} 〜 ${eventEndTime}` : '';
 
-      // タイトル行
-      const titleRow = ws.addRow([`${eventTitle} 出席状況`]);
-      ws.mergeCells(`A${titleRow.number}:D${titleRow.number}`);
-      titleRow.font = { size: 14, bold: true };
-      titleRow.alignment = { vertical: 'middle', horizontal: 'center' };
-      titleRow.height = 24;
+      // 5) プレースホルダーを置換
+      // A1: タイトル
+      ws.getCell('A1').value = `${eventTitle} 出席状況`;
+      // A2: 日時
+      ws.getCell('A2').value = `日時: ${dateStr}${eventTimeStr ? '  ' + eventTimeStr : ''}`;
+      // A3: 団体名（未指定時は空）
+      ws.getCell('A3').value = organizationName ? `団体: ${organizationName}` : '';
+      // A4: サマリー
+      ws.getCell('A4').value = `出席 ${attendees.length}名 / 欠席 ${absentees.length}名 / 計 ${participants.length}名`;
 
-      // メタ情報
-      const metaRow1 = ws.addRow([`日時: ${dateStr}${eventTimeStr ? '  ' + eventTimeStr : ''}`]);
-      ws.mergeCells(`A${metaRow1.number}:D${metaRow1.number}`);
-      metaRow1.font = { size: 11 };
-      if (organizationName) {
-        const metaRow2 = ws.addRow([`団体: ${organizationName}`]);
-        ws.mergeCells(`A${metaRow2.number}:D${metaRow2.number}`);
-        metaRow2.font = { size: 11 };
-      }
-      const summaryRow = ws.addRow([`出席 ${attendees.length}名 / 欠席 ${absentees.length}名 / 計 ${participants.length}名`]);
-      ws.mergeCells(`A${summaryRow.number}:D${summaryRow.number}`);
-      summaryRow.font = { size: 11, color: { argb: 'FF555555' } };
-
-      ws.addRow([]); // 空行
-
-      // ヘッダー行
-      const headerRow = ws.addRow(['No', '名前', '出欠', '出席時刻']);
-      headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
-      headerRow.alignment = { vertical: 'middle', horizontal: 'center' };
-      headerRow.eachCell((cell: any) => {
-        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF4F46E5' } };
-        cell.border = {
-          top: { style: 'thin', color: { argb: 'FFCCCCCC' } },
-          bottom: { style: 'thin', color: { argb: 'FFCCCCCC' } },
-          left: { style: 'thin', color: { argb: 'FFCCCCCC' } },
-          right: { style: 'thin', color: { argb: 'FFCCCCCC' } },
-        };
-      });
-
-      // 出席者を先に、欠席者を後に並べる
+      // 6) データ行を追加（7行目以降に挿入）
       const sorted = [
         ...attendees.map(a => ({ id: a.id, name: a.name, status: '出席', attendedAt: a.attendedAt })),
         ...absentees.map(a => ({ id: a.id, name: a.name, status: '欠席', attendedAt: '' })),
       ];
 
+      const dataStartRow = 7;
       sorted.forEach((member, idx) => {
+        const rowNum = dataStartRow + idx;
         const memberTimeStr = member.attendedAt
           ? new Date(member.attendedAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })
           : '';
-        const row = ws.addRow([idx + 1, member.name, member.status, memberTimeStr]);
+        const row = ws.getRow(rowNum);
+        row.values = [idx + 1, member.name, member.status, memberTimeStr];
         row.alignment = { vertical: 'middle', horizontal: 'center' };
         row.getCell(2).alignment = { vertical: 'middle', horizontal: 'left' };
-        // 出欠セルに色付け
+        // 出欠セルの色付け
         const statusCell = row.getCell(3);
         if (member.status === '出席') {
           statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD1FAE5' } };
@@ -1284,7 +1261,9 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
           statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3F4F6' } };
           statusCell.font = { color: { argb: 'FF6B7280' } };
         }
-        row.eachCell((cell: any) => {
+        // 罫線
+        ['A', 'B', 'C', 'D'].forEach((col) => {
+          const cell = row.getCell(col);
           cell.border = {
             top: { style: 'thin', color: { argb: 'FFEEEEEE' } },
             bottom: { style: 'thin', color: { argb: 'FFEEEEEE' } },
@@ -1292,9 +1271,11 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
             right: { style: 'thin', color: { argb: 'FFEEEEEE' } },
           };
         });
+        row.commit();
       });
 
-      console.log('[Attendance] Workbook built, generating buffer...');
+      // 7) バッファ生成
+      console.log('[Attendance] Generating buffer...');
       const buffer = await wb.xlsx.writeBuffer();
       console.log('[Attendance] Buffer ready, size:', buffer.byteLength);
 
@@ -1306,7 +1287,7 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
         type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       });
 
-      // ネイティブアプリ判定（Capacitor WebView では blob ダウンロードが効かない場合があるため）
+      // 8) ネイティブアプリ判定 → Web Share API でファイル共有
       const w = window as any;
       const isNative = !!(w.Capacitor && (
         (typeof w.Capacitor.isNativePlatform === 'function' && w.Capacitor.isNativePlatform()) ||
@@ -1315,32 +1296,27 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
       ));
 
       if (isNative && typeof (navigator as any).share === 'function') {
-        // ネイティブ: Web Share API でファイル共有を試みる
         try {
           const file = new File([blob], filename, { type: blob.type });
           const shareData: any = { files: [file], title: filename };
-          if ((navigator as any).canShare && !(navigator as any).canShare(shareData)) {
-            throw new Error('canShare returned false');
+          if (!(navigator as any).canShare || (navigator as any).canShare(shareData)) {
+            await (navigator as any).share(shareData);
+            console.log('[Attendance] Shared via native share');
+            return;
           }
-          await (navigator as any).share(shareData);
-          console.log('[Attendance] Shared via native share');
-          return;
         } catch (shareErr) {
-          console.warn('[Attendance] Native share failed, falling back to download:', shareErr);
-          // フォールスルーして a タグダウンロードを試行
+          console.warn('[Attendance] Native share failed, falling back:', shareErr);
         }
       }
 
-      // 通常ダウンロード（Webブラウザ・iOS Safari ほか）
+      // 9) 通常ダウンロード（Webブラウザ）
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
       a.download = filename;
       a.rel = 'noopener';
-      a.target = '_blank';
       document.body.appendChild(a);
       a.click();
-      // revoke を遅延（ダウンロード開始を確実にするため）
       setTimeout(() => {
         try {
           document.body.removeChild(a);

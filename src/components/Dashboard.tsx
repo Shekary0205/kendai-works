@@ -661,7 +661,7 @@ export function Dashboard({
       {/* メインコンテンツエリア */}
       <div className="flex-1 overflow-hidden relative">
         {/* ホーム */}
-        <div style={{ display: activeTab === 'home' ? 'flex' : 'none' }} className="h-full flex-col">
+        <div style={{ display: activeTab === 'home' ? 'flex' : 'none' }} className="h-full flex-col animate-view-fade">
           <div className="flex-1 overflow-y-auto">
             <div className="px-4 py-4 space-y-4">
               {/* サマリーカード */}
@@ -786,7 +786,7 @@ export function Dashboard({
         </div>
 
         {/* トーク（Chat） */}
-        <div style={{ display: activeTab === 'chat' ? 'block' : 'none' }} className="h-full relative overflow-hidden">
+        <div style={{ display: activeTab === 'chat' ? 'block' : 'none' }} className="h-full relative overflow-hidden animate-view-fade">
           <Chat
             organizationName={organizationName}
             organizationId={organizationId}
@@ -807,7 +807,7 @@ export function Dashboard({
         </div>
 
         {/* スケジュール */}
-        <div style={{ display: activeTab === 'calendar' ? 'flex' : 'none' }} className="h-full flex-col overflow-y-auto">
+        <div style={{ display: activeTab === 'calendar' ? 'flex' : 'none' }} className="h-full flex-col overflow-y-auto animate-view-fade">
           <div className="px-4 py-4">
             <SharedCalendar
               organizationName={organizationName}
@@ -823,7 +823,7 @@ export function Dashboard({
         </div>
 
         {/* プロジェクト */}
-        <div style={{ display: activeTab === 'projects' ? 'flex' : 'none' }} className="h-full flex-col overflow-y-auto">
+        <div style={{ display: activeTab === 'projects' ? 'flex' : 'none' }} className="h-full flex-col overflow-y-auto animate-view-fade">
           <div className="px-4 py-4">
             <ProjectManagement
               organizationName={organizationName}
@@ -844,10 +844,10 @@ export function Dashboard({
         </div>
 
         {/* その他 */}
-        <div style={{ display: activeTab === 'more' ? 'flex' : 'none' }} className="h-full flex-col">
+        <div style={{ display: activeTab === 'more' ? 'flex' : 'none' }} className="h-full flex-col animate-view-fade">
           {/* サブビューがない場合、グリッドメニュー */}
           {!moreSubView && (
-            <div className="flex-1 overflow-y-auto">
+            <div className="flex-1 overflow-y-auto animate-view-enter">
               <div className="px-4 py-4">
                 <h2 className="text-gray-900 font-bold text-lg mb-4">その他</h2>
                 <div className="grid grid-cols-2 gap-3">
@@ -871,7 +871,7 @@ export function Dashboard({
 
           {/* サブビュー（各機能画面） */}
           {moreSubView === 'accounting' && (
-            <div className="flex-1 overflow-y-auto">
+            <div className="flex-1 overflow-y-auto animate-view-enter">
               <AccountingManagement
                 organizationName={organizationName}
                 organizationId={organizationId}
@@ -885,7 +885,7 @@ export function Dashboard({
             </div>
           )}
           {moreSubView === 'survey' && (
-            <div className="flex-1 overflow-y-auto">
+            <div className="flex-1 overflow-y-auto animate-view-enter">
               <Survey
                 organizationName={organizationName}
                 organizationId={organizationId}
@@ -904,7 +904,7 @@ export function Dashboard({
             </div>
           )}
           {moreSubView === 'equipment' && (
-            <div className="flex-1 overflow-y-auto">
+            <div className="flex-1 overflow-y-auto animate-view-enter">
               <EquipmentManagement
                 organizationName={organizationName}
                 organizationId={organizationId}
@@ -913,7 +913,7 @@ export function Dashboard({
             </div>
           )}
           {moreSubView === 'manual' && (
-            <div className="flex-1 overflow-y-auto">
+            <div className="flex-1 overflow-y-auto animate-view-enter">
               <div className="px-4 py-4">
                 <button onClick={() => setMoreSubView(null)} className="mb-3 flex items-center text-gray-600 hover:text-gray-900 text-sm">
                   <ArrowLeft className="w-4 h-4 mr-1" />戻る
@@ -929,7 +929,7 @@ export function Dashboard({
             </div>
           )}
           {moreSubView === 'members' && (
-            <div className="flex-1 overflow-y-auto">
+            <div className="flex-1 overflow-y-auto animate-view-enter">
               <MemberManagement
                 organizationName={organizationName}
                 organizationId={organizationId}
@@ -941,7 +941,7 @@ export function Dashboard({
             </div>
           )}
           {moreSubView === 'todo' && (
-            <div className="flex-1 overflow-y-auto">
+            <div className="flex-1 overflow-y-auto animate-view-enter">
               <div className="px-4 py-4">
                 <button onClick={() => setMoreSubView(null)} className="mb-3 flex items-center text-gray-600 hover:text-gray-900 text-sm">
                   <ArrowLeft className="w-4 h-4 mr-1" />戻る
@@ -964,7 +964,7 @@ export function Dashboard({
             </div>
           )}
           {moreSubView === 'settings' && (
-            <div className="flex-1 overflow-y-auto">
+            <div className="flex-1 overflow-y-auto animate-view-enter">
               <SettingsComponent
                 organizationName={organizationName}
                 organizationId={organizationId}

@@ -2639,3 +2639,32 @@ html {
 .animate-modal-fade-in {
   animation: modalFadeIn 0.2s ease-out;
 }
+
+/* 画面遷移用フェード（display:none→可視で再生される） */
+@keyframes viewFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-view-enter {
+  animation: viewFadeIn 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+  /* GPU合成でアニメーションをスムーズに */
+  will-change: opacity, transform;
+}
+
+/* 軽量フェード（タブ切替など、移動なしで違和感のないフェードのみ） */
+@keyframes viewFadeOnly {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.animate-view-fade {
+  animation: viewFadeOnly 0.18s ease-out;
+  will-change: opacity;
+}
