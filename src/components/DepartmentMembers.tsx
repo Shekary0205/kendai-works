@@ -12,7 +12,6 @@ import {
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { UserProfile } from './UserProfile';
-import { useBackButtonClose } from '../hooks/useBackButtonClose';
 
 const DEPARTMENTS = ['内部', '外部', '企画', '広報', '門', '花火', '会計', '書記'] as const;
 
@@ -68,10 +67,11 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
     return () => onModalOpenChange?.(false);
   }, [onModalOpenChange]);
 
-  // 戻るボタン
-  useBackButtonClose(view === 'list', () => setView('select'));
-  useBackButtonClose(view === 'profile', () => setView('list'));
-  useBackButtonClose(view === 'attendance', () => setView('list'));
+  // 戻るボタン処理
+  // Android システム戻るボタンは Dashboard 側の useBackButtonClose で
+  // DepartmentMembers 全体を閉じるため、ここでは画面内の戻るボタンのみ対応。
+  // 内部的に useBackButtonClose を使うと history.back() 競合で
+  // list → profile 遷移直後に list に戻ってしまうため使用しない。
 
   // 部門メンバー取得
   const fetchMembers = useCallback(async (dept: string) => {
@@ -169,15 +169,16 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
   }
 
   // ===================== メンバー詳細 (UserProfile) =====================
+  // MemberManagement と同じパターンでラップせずに直接レンダリング
+  // (animate-view-enter のラッパーは transform を生成して UserProfile 内の
+  //  position:fixed 要素のレイアウトを壊すため避ける)
   if (view === 'profile' && selectedMember) {
     return (
-      <div key="dept-profile" className="animate-view-enter">
-        <UserProfile
-          userId={selectedMember.id}
-          userName={selectedMember.name}
-          onBack={() => setView('list')}
-        />
-      </div>
+      <UserProfile
+        userId={selectedMember.id}
+        userName={selectedMember.name}
+        onBack={() => setView('list')}
+      />
     );
   }
 
