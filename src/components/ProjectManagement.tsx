@@ -1601,20 +1601,19 @@ function ProjectModal({ mode, project, organizationId, organizationName, organiz
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black bg-opacity-50" onClick={onClose} />
-      <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto relative z-10 p-6">
-        <div className="flex items-center justify-between mb-6">
-          <h3 className="text-gray-900">{mode === 'create' ? '新規案件追加' : '案件編集'}</h3>
-          <button
-            onClick={onClose}
-            className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
-          >
-            <X className="w-5 h-5 text-gray-600" />
-          </button>
-        </div>
+    <div className="fixed inset-0 z-50 bg-white flex flex-col" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+      <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-gray-200 flex-shrink-0">
+        <h3 className="text-gray-900 font-bold">{mode === 'create' ? '新規案件追加' : '案件編集'}</h3>
+        <button
+          onClick={onClose}
+          className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+        >
+          <X className="w-5 h-5 text-gray-600" />
+        </button>
+      </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+      <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-6">
+        <form onSubmit={handleSubmit} className="space-y-4 max-w-2xl mx-auto">
           <div>
             <label className="block text-gray-700 mb-2">案件名 *</label>
             <input
@@ -1827,20 +1826,19 @@ function TaskModal({ mode, task, organizationId, organizationName, organizationM
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black bg-opacity-50" onClick={onClose} />
-      <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto relative z-10 p-6">
-        <div className="flex items-center justify-between mb-6">
-          <h3 className="text-gray-900">{mode === 'create' ? 'タスク追加' : 'タスク編集'}</h3>
-          <button
-            onClick={onClose}
-            className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
-          >
-            <X className="w-5 h-5 text-gray-600" />
-          </button>
-        </div>
+    <div className="fixed inset-0 z-50 bg-white flex flex-col" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+      <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-gray-200 flex-shrink-0">
+        <h3 className="text-gray-900 font-bold">{mode === 'create' ? 'タスク追加' : 'タスク編集'}</h3>
+        <button
+          onClick={onClose}
+          className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+        >
+          <X className="w-5 h-5 text-gray-600" />
+        </button>
+      </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+      <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-6">
+        <form onSubmit={handleSubmit} className="space-y-4 max-w-2xl mx-auto">
           <div>
             <label className="block text-gray-700 mb-2">タスク名 *</label>
             <input
