@@ -2962,9 +2962,15 @@ app.get("/make-server-04680042/projects/:organizationId", async (c) => {
 
     // 他団体プロジェクト（接続済み団体のメンバーが担当者として含まれているもの）を取得
     // ルール: 別団体 X のプロジェクトが現団体 Y に表示されるのは、
-    //   X のプロジェクトの担当者の中に「Y のメンバーであり、かつ X のメンバー
-    //   ではない」人 (= 真の他団体ブリッジ) が存在する場合のみ。
-    //   X のメンバー兼 Y のメンバーがいるだけでは Y には表示しない。
+    //   担当者 A について以下が成立する場合のみ:
+    //     1) A が Y のメンバー
+    //     2) A が X のメンバーではない (= 真の cross-org assignee)
+    //     3) X の接続済み団体一覧 (org_connections:X) を順に見て、A が
+    //        所属している最初の org が Y である (= A の primary via_org が Y)
+    // (3) の条件により、A が複数の他団体に所属していても、その中の最初の
+    // 接続団体だけにプロジェクトが表示される。例: 学友会(X)→[KPAL,藤龍祭]
+    //   と接続、B が KPAL+藤龍祭 所属 → primary via_org = KPAL となり、
+    //   学友会 と KPAL に表示、藤龍祭 には非表示。
     let crossOrgProjects: any[] = [];
     try {
       // 1) 現在の団体 (Y) のメンバーIDを取得
@@ -2987,9 +2993,9 @@ app.get("/make-server-04680042/projects/:organizationId", async (c) => {
         const ownProjectIds = (projects || []).map((p: { id: string }) => p.id);
         const candidateExtIds = candidateProjectIds.filter((id: string) => !ownProjectIds.includes(id));
 
-        // 3) 候補プロジェクトの source organization_id を取得
         let crossOrgProjectIds: string[] = [];
         if (candidateExtIds.length > 0) {
+          // 3) 候補プロジェクトの source organization_id を取得
           const { data: candidateProjects } = await supabase
             .from('projects')
             .select('id, organization_id')
@@ -2998,7 +3004,7 @@ app.get("/make-server-04680042/projects/:organizationId", async (c) => {
             (candidateProjects || []).map((p: { id: string; organization_id: string }) => [p.id, p.organization_id])
           );
 
-          // 4) 候補の source org 一覧の各メンバーを取得（source 兼 current の人を後で除外）
+          // 4) 候補の source org の (a) members と (b) connections を取得
           const sourceOrgIds = [...new Set([...projectSourceMap.values()])];
           const { data: allSourceMembers } = sourceOrgIds.length > 0
             ? await supabase
@@ -3012,17 +3018,55 @@ app.get("/make-server-04680042/projects/:organizationId", async (c) => {
             sourceMemberMap.get(m.organization_id)!.add(m.user_id);
           }
 
-          // 5) 各候補プロジェクトについて、「Y のメンバーであり source org のメンバーで
-          //    ない真の他団体ブリッジ assignee」がいるかチェック
+          // source org の connections を KV から取得
+          const sourceConnectionsMap = new Map<string, string[]>();
+          for (const sid of sourceOrgIds) {
+            try {
+              const conns = await kv.get(`org_connections:${sid}`);
+              sourceConnectionsMap.set(sid, Array.isArray(conns) ? conns : []);
+            } catch {
+              sourceConnectionsMap.set(sid, []);
+            }
+          }
+
+          // 5) 候補 assignee 全員の所属 orgs 一覧を取得
+          const candidateUserIds = [...new Set((orgAssignments as Array<{ user_id: string }>).map(a => a.user_id))];
+          const { data: userOrgsList } = candidateUserIds.length > 0
+            ? await supabase
+                .from('organization_members')
+                .select('user_id, organization_id')
+                .in('user_id', candidateUserIds)
+            : { data: [] };
+          const userOrgsMap = new Map<string, Set<string>>();
+          for (const u of (userOrgsList || []) as Array<{ user_id: string; organization_id: string }>) {
+            if (!userOrgsMap.has(u.user_id)) userOrgsMap.set(u.user_id, new Set());
+            userOrgsMap.get(u.user_id)!.add(u.organization_id);
+          }
+
+          // 6) 各候補プロジェクトについて、primary via_org == Y となる assignee を探す
           for (const projId of candidateExtIds) {
             const sourceOrgId = projectSourceMap.get(projId);
             if (!sourceOrgId) continue;
             const sourceMembers = sourceMemberMap.get(sourceOrgId) || new Set();
+            const connections = sourceConnectionsMap.get(sourceOrgId) || [];
             const assigneesInY = (orgAssignments as Array<{ project_id: string; user_id: string }>)
               .filter(a => a.project_id === projId)
               .map(a => a.user_id);
-            const hasTrueBridge = assigneesInY.some(uid => !sourceMembers.has(uid));
-            if (hasTrueBridge) crossOrgProjectIds.push(projId);
+
+            let visibleInY = false;
+            for (const userId of assigneesInY) {
+              // source 兼 Y のメンバー (内部 assignee) は cross-org bridge にならない
+              if (sourceMembers.has(userId)) continue;
+              // この assignee の所属 orgs
+              const userOrgs = userOrgsMap.get(userId) || new Set();
+              // source の connections 順に走査して、最初に user 所属の org を取得 = primary via_org
+              const primaryViaOrg = connections.find(c => userOrgs.has(c));
+              if (primaryViaOrg === organizationId) {
+                visibleInY = true;
+                break;
+              }
+            }
+            if (visibleInY) crossOrgProjectIds.push(projId);
           }
         }
 
