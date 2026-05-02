@@ -191,16 +191,34 @@ app.post("/make-server-04680042/auth/signup", async (c) => {
       return c.json({ error: "招待コードが必要です" }, 400);
     }
 
-    // 招待コードの検証
-    const inviteCodeKey = `invite_code:${inviteCode}`;
-    const inviteData = await kv.get(inviteCodeKey);
+    // 招待コードの検証（大文字小文字を区別せず、永続コードに対応）
+    // 通常コードは大文字保存だが、永続コード "toryu2026" のような任意のキーも検索する
+    const inviteCodeRaw = inviteCode.trim();
+    let inviteCodeKey = `invite_code:${inviteCodeRaw}`;
+    let inviteData = await kv.get(inviteCodeKey);
+    if (!inviteData) {
+      // 大文字版でも検索
+      const upperKey = `invite_code:${inviteCodeRaw.toUpperCase()}`;
+      if (upperKey !== inviteCodeKey) {
+        inviteData = await kv.get(upperKey);
+        if (inviteData) inviteCodeKey = upperKey;
+      }
+    }
+    if (!inviteData) {
+      // 小文字版でも検索
+      const lowerKey = `invite_code:${inviteCodeRaw.toLowerCase()}`;
+      if (lowerKey !== inviteCodeKey) {
+        inviteData = await kv.get(lowerKey);
+        if (inviteData) inviteCodeKey = lowerKey;
+      }
+    }
 
     if (!inviteData) {
       return c.json({ error: "無効な招待コードです" }, 400);
     }
 
-    // 招待コードの有効期限と使用状況を確認
-    if (inviteData.used) {
+    // 招待コードの有効期限と使用状況を確認（永続コードはスキップ）
+    if (!inviteData.permanent && inviteData.used) {
       return c.json({ error: "この招待コードは既に使用されています" }, 400);
     }
 
@@ -279,14 +297,16 @@ app.post("/make-server-04680042/auth/signup", async (c) => {
       }
     }
 
-    // 招待コードを削除
-    await kv.del(inviteCodeKey);
+    // 招待コードを削除（永続コードは保持）
+    if (!inviteData.permanent) {
+      await kv.del(inviteCodeKey);
 
-    // 組織の招待コード一覧から削除
-    const orgCodesKey = `org_invite_codes:${inviteData.organizationId}`;
-    const orgCodes = await kv.get(orgCodesKey) || [];
-    const updatedCodes = orgCodes.filter((code: string) => code !== inviteCode);
-    await kv.set(orgCodesKey, updatedCodes);
+      // 組織の招待コード一覧から削除
+      const orgCodesKey = `org_invite_codes:${inviteData.organizationId}`;
+      const orgCodes = await kv.get(orgCodesKey) || [];
+      const updatedCodes = orgCodes.filter((code: string) => code !== inviteCode);
+      await kv.set(orgCodesKey, updatedCodes);
+    }
 
     console.log('User created successfully:', {
       id: data.user.id,
@@ -538,15 +558,30 @@ app.post("/make-server-04680042/organizations/join", async (c) => {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
 
-    // 招待コードの検証
-    const inviteCodeKey = `invite_code:${inviteCode.trim().toUpperCase()}`;
-    const inviteData = await kv.get(inviteCodeKey);
+    // 招待コードの検証（大文字版・原文・小文字版を順に検索、永続コードに対応）
+    const inviteCodeRaw = inviteCode.trim();
+    let inviteCodeKey = `invite_code:${inviteCodeRaw.toUpperCase()}`;
+    let inviteData = await kv.get(inviteCodeKey);
+    if (!inviteData) {
+      const exactKey = `invite_code:${inviteCodeRaw}`;
+      if (exactKey !== inviteCodeKey) {
+        inviteData = await kv.get(exactKey);
+        if (inviteData) inviteCodeKey = exactKey;
+      }
+    }
+    if (!inviteData) {
+      const lowerKey = `invite_code:${inviteCodeRaw.toLowerCase()}`;
+      if (lowerKey !== inviteCodeKey) {
+        inviteData = await kv.get(lowerKey);
+        if (inviteData) inviteCodeKey = lowerKey;
+      }
+    }
 
     if (!inviteData) {
       return c.json({ error: '無効な招待コードです' }, 400);
     }
 
-    if (inviteData.used) {
+    if (!inviteData.permanent && inviteData.used) {
       return c.json({ error: 'この招待コードは既に使用されています' }, 400);
     }
 
@@ -598,18 +633,21 @@ app.post("/make-server-04680042/organizations/join", async (c) => {
       console.error('User metadata update error:', updateError);
     }
 
-    // 招待コードを削除
-    await kv.del(inviteCodeKey);
+    // 招待コードを削除（永続コードは保持）
+    if (!inviteData.permanent) {
+      await kv.del(inviteCodeKey);
 
-    // 組織の招待コード一覧から削除
-    const orgCodesKey = `org_invite_codes:${inviteData.organizationId}`;
-    const orgCodes = await kv.get(orgCodesKey) || [];
-    const updatedCodes = orgCodes.filter((code: string) => code !== inviteCode.trim().toUpperCase());
-    await kv.set(orgCodesKey, updatedCodes);
+      // 組織の招待コード一覧から削除
+      const orgCodesKey = `org_invite_codes:${inviteData.organizationId}`;
+      const orgCodes = await kv.get(orgCodesKey) || [];
+      const updatedCodes = orgCodes.filter((code: string) => code !== inviteCode.trim().toUpperCase());
+      await kv.set(orgCodesKey, updatedCodes);
+    }
 
     console.log('User joined organization:', {
       userId: user.id,
       organizationId: inviteData.organizationId,
+      permanent: !!inviteData.permanent,
     });
 
     return c.json({
@@ -2922,19 +2960,30 @@ app.get("/make-server-04680042/projects/:organizationId", async (c) => {
       })
     );
 
-    // 他団体プロジェクト（自分が担当者に含まれているもの）を取得
+    // 他団体プロジェクト（このorgのメンバーが担当者に含まれているもの）を取得
+    // 「自分が他団体のプロジェクトの担当者」だけでなく
+    // 「現在閲覧中の団体メンバーが担当者になっている他団体プロジェクト」を表示する
     let crossOrgProjects: any[] = [];
     try {
-      // 自分がアサインされている全プロジェクトIDを取得
-      const { data: myAssignments } = await supabase
-        .from('project_assignees')
-        .select('project_id')
-        .eq('user_id', user.id);
+      // 現在の団体のメンバーIDを取得
+      const { data: orgMembers } = await supabase
+        .from('organization_members')
+        .select('user_id')
+        .eq('organization_id', organizationId);
+      const orgMemberIds = (orgMembers || []).map((m: { user_id: string }) => m.user_id);
 
-      if (myAssignments && myAssignments.length > 0) {
-        const myProjectIds = myAssignments.map((a: { project_id: string }) => a.project_id);
+      // 現在orgのメンバーがアサインされている全プロジェクトIDを取得
+      const { data: orgAssignments } = orgMemberIds.length > 0
+        ? await supabase
+            .from('project_assignees')
+            .select('project_id')
+            .in('user_id', orgMemberIds)
+        : { data: [] };
+
+      if (orgAssignments && orgAssignments.length > 0) {
+        const assignedProjectIds = [...new Set((orgAssignments as Array<{ project_id: string }>).map(a => a.project_id))];
         const ownProjectIds = (projects || []).map((p: { id: string }) => p.id);
-        const crossOrgProjectIds = myProjectIds.filter((id: string) => !ownProjectIds.includes(id));
+        const crossOrgProjectIds = assignedProjectIds.filter((id: string) => !ownProjectIds.includes(id));
 
         if (crossOrgProjectIds.length > 0) {
           const { data: crossProjects } = await supabase

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useMemberFilter } from './MemberFilterBar';
+import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { ChevronLeft, ChevronRight, Plus, X, Users as UsersIcon, Building2, MessageCircle, Send, Pencil, Trash2, Loader2, User, Clock, Calendar as CalendarIcon, MapPin, FileText, CheckSquare, Square, Bell, BellOff, Download } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -1201,6 +1202,9 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
   const [exporting, setExporting] = useState(false);
   const supabase = createClient();
 
+  // モーダル開閉アニメーション
+  const attendanceModal = useAnimatedModal(showModal, () => setShowModal(false));
+
   // フィルタ用：参加者全員を FilterableMember として渡す
   const filterableParticipants = useMemo(() => {
     const memberMap = new Map((organizationMembers || []).map(m => [m.id, m]));
@@ -1511,14 +1515,14 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
       </div>
 
       {/* 出席者・欠席者一覧モーダル（Portalで body にレンダー、親のスタッキングコンテキストを回避） */}
-      {showModal && createPortal(
+      {attendanceModal.render && createPortal(
         <div
-          className="fixed inset-0 z-[200] flex items-end sm:items-center justify-center sm:p-4 bg-black/50 animate-modal-fade-in"
-          onClick={() => setShowModal(false)}
+          className={`fixed inset-0 z-[200] flex items-end sm:items-center justify-center sm:p-4 bg-black/50 ${attendanceModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
+          onClick={attendanceModal.requestClose}
           onTouchMove={(e) => e.preventDefault()}
         >
           <div
-            className="bg-white w-full sm:w-96 sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden animate-modal-slide-up h-[92vh] sm:h-auto sm:max-h-[88vh]"
+            className={`bg-white w-full sm:w-96 sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden h-[92vh] sm:h-auto sm:max-h-[88vh] ${attendanceModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
             onClick={(e) => e.stopPropagation()}
             onTouchMove={(e) => e.stopPropagation()}
           >
@@ -1539,7 +1543,7 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
                   )}
                   <span>Excel出力</span>
                 </button>
-                <button onClick={() => setShowModal(false)} className="p-1 hover:bg-gray-100 rounded">
+                <button onClick={attendanceModal.requestClose} className="p-1 hover:bg-gray-100 rounded">
                   <X className="w-5 h-5 text-gray-500" />
                 </button>
               </div>
@@ -1620,6 +1624,11 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
 }
 
 function EventDetailModal({ event, organizationId, organizationName, organizationMembers, currentUserId, userRole, onClose, onEdit, onDelete }: EventDetailModalProps) {
+  // モーダル開閉アニメ（mountと同時にtrue、closeアニメ後に親へonClose通知）
+  const [isOpen, setIsOpen] = useState(true);
+  const animModal = useAnimatedModal(isOpen, onClose);
+  const handleAnimatedClose = () => setIsOpen(false);
+
   // コメントの初期stateをキャッシュから同期取得（ロード時間ゼロ化）
   const commentsUrl = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}/${event.id}/comments`;
   const cachedComments = (() => {
@@ -1736,10 +1745,11 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
     }
   };
 
+  if (!animModal.render) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 animate-modal-fade-in">
-      <div className="absolute inset-0 bg-black opacity-50" onClick={onClose}></div>
-      <div className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-2xl max-h-[90vh] overflow-y-auto relative z-10 animate-modal-slide-up">
+    <div className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 ${animModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}>
+      <div className="absolute inset-0 bg-black opacity-50" onClick={handleAnimatedClose}></div>
+      <div className={`bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-2xl max-h-[90vh] overflow-y-auto relative z-10 ${animModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}>
         {/* ヘッダー（イベントカラー） */}
         <div className={`${event.color} px-4 sm:px-6 py-4 sm:py-6 rounded-t-2xl`}>
           <div className="flex items-start justify-between">
@@ -1762,7 +1772,7 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
                   <Pencil className="w-5 h-5 text-blue-500" />
                 </button>
               )}
-              <button onClick={onClose} className="text-white/80 hover:text-white p-1">
+              <button onClick={handleAnimatedClose} className="text-white/80 hover:text-white p-1">
                 <X className="w-6 h-6" />
               </button>
             </div>
@@ -1968,7 +1978,7 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
             )}
             {!canEdit && (
               <button
-                onClick={onClose}
+                onClick={handleAnimatedClose}
                 className="flex-1 px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
               >
                 閉じる
@@ -2005,6 +2015,11 @@ interface EventModalProps {
 }
 
 function EventModal({ date, event, organizationId, organizationName, organizationMembers, currentUserId, onClose, onSave, onDelete }: EventModalProps) {
+  // モーダル開閉アニメ
+  const [isOpen, setIsOpen] = useState(true);
+  const animModal = useAnimatedModal(isOpen, onClose);
+  const handleAnimatedClose = () => setIsOpen(false);
+
   const { filterMember, FilterBar } = useMemberFilter({ organizationId, organizationName, members: organizationMembers });
   const [title, setTitle] = useState(event?.title || '');
   const [eventDate, setEventDate] = useState(event?.date || date || new Date());
@@ -2068,15 +2083,16 @@ function EventModal({ date, event, organizationId, organizationName, organizatio
     }
   };
 
+  if (!animModal.render) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4">
-      <div className="absolute inset-0 bg-black opacity-50" onClick={onClose}></div>
-      <div className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-2xl max-h-[90vh] overflow-y-auto relative z-10">
+    <div className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 ${animModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}>
+      <div className="absolute inset-0 bg-black opacity-50" onClick={handleAnimatedClose}></div>
+      <div className={`bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-2xl max-h-[90vh] overflow-y-auto relative z-10 ${animModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}>
         <div className="sticky top-0 bg-white border-b border-gray-200 px-4 sm:px-6 py-3 sm:py-4 flex items-center justify-between rounded-t-2xl">
           <h3 className="text-gray-900 text-sm sm:text-base font-medium">
             {event ? 'イベント編集' : '新規イベント作成'}
           </h3>
-          <button onClick={onClose} className="text-gray-500 hover:text-gray-700 p-1">
+          <button onClick={handleAnimatedClose} className="text-gray-500 hover:text-gray-700 p-1">
             <X className="w-5 h-5 sm:w-6 sm:h-6" />
           </button>
         </div>
@@ -2300,7 +2316,7 @@ function EventModal({ date, event, organizationId, organizationName, organizatio
           <div className="flex gap-2 sm:gap-3 pt-3 sm:pt-4">
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleAnimatedClose}
               className="flex-1 px-4 sm:px-6 py-2 text-sm sm:text-base border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
             >
               キャンセル

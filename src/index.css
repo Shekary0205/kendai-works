@@ -2632,12 +2632,40 @@ html {
   }
 }
 
+@keyframes modalSlideDown {
+  from {
+    transform: translateY(0);
+    opacity: 1;
+  }
+  to {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+}
+
+@keyframes modalFadeOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
 .animate-modal-slide-up {
   animation: modalSlideUp 0.28s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .animate-modal-fade-in {
   animation: modalFadeIn 0.2s ease-out;
+}
+
+.animate-modal-slide-down {
+  animation: modalSlideDown 0.22s cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+.animate-modal-fade-out {
+  animation: modalFadeOut 0.2s ease-in forwards;
 }
 
 /* 画面遷移用フェード（display:none→可視で再生される） */
