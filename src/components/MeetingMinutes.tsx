@@ -133,34 +133,32 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
   if (view === 'list') {
     return (
       <div className="max-w-4xl mx-auto space-y-4">
-        {/* ヘッダー（青グラデーション） */}
-        <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
-          <div className="bg-gradient-to-r from-blue-500 to-indigo-600 px-4 sm:px-6 py-4">
-            <button
-              onClick={onBack}
-              className="flex items-center gap-2 text-blue-50 hover:text-white mb-3 transition-colors text-sm"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              ホームに戻る
-            </button>
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 bg-blue-100 rounded-lg flex items-center justify-center">
-                  <FileText className="w-5 h-5 text-blue-700" />
-                </div>
-                <div>
-                  <h2 className="text-blue-50 font-bold text-lg">議事録</h2>
-                  <p className="text-blue-100 text-xs">{organizationName}</p>
-                </div>
+        {/* ヘッダー（薄い青） */}
+        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+          <button
+            onClick={onBack}
+            className="flex items-center gap-2 text-gray-600 hover:text-gray-900 mb-4 transition-colors text-sm"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            ホームに戻る
+          </button>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 bg-blue-50 rounded-lg flex items-center justify-center border border-blue-200">
+                <FileText className="w-5 h-5 text-blue-500" />
               </div>
-              <button
-                onClick={() => setView('create')}
-                className="flex items-center justify-center gap-2 px-4 py-2 bg-blue-100 hover:bg-blue-200 text-blue-800 border-2 border-blue-200 rounded-lg transition-colors font-bold text-sm shadow-sm"
-              >
-                <Plus className="w-4 h-4" />
-                議事録を登録
-              </button>
+              <div>
+                <h2 className="text-gray-900 font-bold text-lg">議事録</h2>
+                <p className="text-gray-500 text-xs">{organizationName}</p>
+              </div>
             </div>
+            <button
+              onClick={() => setView('create')}
+              className="flex items-center justify-center gap-2 px-4 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 border-2 border-blue-200 rounded-lg transition-colors font-bold text-sm"
+            >
+              <Plus className="w-4 h-4" />
+              議事録を登録
+            </button>
           </div>
         </div>
 
@@ -176,13 +174,13 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                   onClick={() => setActiveDept(d)}
                   className={`px-3 py-2 rounded-lg text-sm font-medium transition-colors flex-shrink-0 ${
                     isActive
-                      ? 'bg-blue-100 text-blue-800 border-2 border-blue-500 shadow-sm'
+                      ? 'bg-blue-50 text-blue-700 border-2 border-blue-300'
                       : 'bg-gray-50 text-gray-700 border-2 border-transparent hover:bg-blue-50 hover:border-blue-200'
                   }`}
                 >
                   {d}
                   {count > 0 && (
-                    <span className={`ml-1.5 px-1.5 py-0.5 text-[10px] rounded-full ${isActive ? 'bg-blue-200 text-blue-900' : 'bg-gray-200 text-gray-600'}`}>
+                    <span className={`ml-1.5 px-1.5 py-0.5 text-[10px] rounded-full ${isActive ? 'bg-blue-100 text-blue-700' : 'bg-gray-200 text-gray-600'}`}>
                       {count}
                     </span>
                   )}
@@ -199,69 +197,75 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
               <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
             </div>
           ) : filteredMinutes.length === 0 ? (
-            <div className="text-center py-12 px-4 bg-gradient-to-b from-blue-50 to-white">
-              <div className="w-16 h-16 bg-blue-100 rounded-2xl flex items-center justify-center mx-auto mb-3">
-                <FileText className="w-8 h-8 text-blue-400" />
+            <div className="text-center py-12 px-4 bg-blue-50/40">
+              <div className="w-16 h-16 bg-blue-50 rounded-2xl flex items-center justify-center mx-auto mb-3 border border-blue-100">
+                <FileText className="w-8 h-8 text-blue-300" />
               </div>
               <p className="text-gray-700 font-medium text-sm">{activeDept} の議事録はまだありません</p>
               <p className="text-gray-500 text-xs mt-1">右上の「議事録を登録」から追加できます</p>
             </div>
           ) : (
             <div className="divide-y divide-gray-100">
-              {filteredMinutes.map(m => (
-                <div
-                  key={m.id}
-                  onClick={() => {
-                    if (m.pdf_url) {
-                      setPreviewPdf({ url: m.pdf_url, title: m.title });
-                    } else {
-                      alert('PDFファイルが見つかりません');
-                    }
-                  }}
-                  className="p-4 hover:bg-blue-50/50 transition-colors cursor-pointer active:bg-blue-100/50"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap mb-1.5">
-                        <h3 className="text-gray-900 font-bold text-sm sm:text-base truncate">{m.title}</h3>
-                        <span className="px-2 py-0.5 text-[10px] bg-blue-100 text-blue-800 rounded-full font-bold border border-blue-200">
-                          {m.department}
-                        </span>
+              {filteredMinutes.map(m => {
+                const hasPdf = !!m.pdf_url;
+                return (
+                  <div
+                    key={m.id}
+                    onClick={() => {
+                      if (hasPdf) setPreviewPdf({ url: m.pdf_url!, title: m.title });
+                    }}
+                    className={`p-4 transition-colors ${hasPdf ? 'hover:bg-blue-50/50 active:bg-blue-100/50 cursor-pointer' : 'opacity-70'}`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap mb-1.5">
+                          <h3 className="text-gray-900 font-bold text-sm sm:text-base truncate">{m.title}</h3>
+                          <span className="px-2 py-0.5 text-[10px] bg-blue-50 text-blue-700 rounded-full font-bold border border-blue-200">
+                            {m.department}
+                          </span>
+                          {!hasPdf && (
+                            <span className="px-2 py-0.5 text-[10px] bg-gray-100 text-gray-600 rounded-full">
+                              PDF未生成
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-3 text-xs text-gray-600 flex-wrap">
+                          <span className="flex items-center gap-1">
+                            <Calendar className="w-3 h-3 text-blue-400" />
+                            {formatDate(m.meeting_date)}
+                          </span>
+                          <span className="flex items-center gap-1">
+                            <MapPin className="w-3 h-3 text-blue-400" />
+                            {m.location}
+                          </span>
+                        </div>
+                        {m.created_by_name && (
+                          <p className="text-xs text-gray-500 mt-1">作成者: {m.created_by_name}</p>
+                        )}
                       </div>
-                      <div className="flex items-center gap-3 text-xs text-gray-600 flex-wrap">
-                        <span className="flex items-center gap-1">
-                          <Calendar className="w-3 h-3 text-blue-500" />
-                          {formatDate(m.meeting_date)}
-                        </span>
-                        <span className="flex items-center gap-1">
-                          <MapPin className="w-3 h-3 text-blue-500" />
-                          {m.location}
-                        </span>
+                      <div className="flex items-center gap-1 flex-shrink-0">
+                        {hasPdf && (
+                          <div className="p-2 text-blue-500">
+                            <FileText className="w-4 h-4" />
+                          </div>
+                        )}
+                        {(m.created_by === currentUserId || currentUserRole === 'admin') && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDeleteTarget(m);
+                            }}
+                            className="p-2 text-red-500 hover:bg-red-50 rounded-lg transition-colors"
+                            title="削除"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                       </div>
-                      {m.created_by_name && (
-                        <p className="text-xs text-gray-500 mt-1">作成者: {m.created_by_name}</p>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-1 flex-shrink-0">
-                      <div className="p-2 text-blue-700">
-                        <FileText className="w-4 h-4" />
-                      </div>
-                      {(m.created_by === currentUserId || currentUserRole === 'admin') && (
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setDeleteTarget(m);
-                          }}
-                          className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                          title="削除"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )}
                     </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -279,9 +283,9 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
 
         {/* PDFプレビューモーダル */}
         {previewPdf && (
-          <div className="fixed inset-0 z-[100] bg-black/80 flex flex-col" onClick={() => setPreviewPdf(null)}>
-            <div className="flex items-center justify-between p-3 sm:p-4 bg-gradient-to-r from-blue-500 to-indigo-600 border-b">
-              <h3 className="text-blue-50 font-bold text-sm truncate flex-1 min-w-0">{previewPdf.title}</h3>
+          <div className="fixed inset-0 z-[100] bg-black/70 flex flex-col" onClick={() => setPreviewPdf(null)}>
+            <div className="flex items-center justify-between p-3 sm:p-4 bg-white border-b border-gray-200">
+              <h3 className="text-gray-900 font-bold text-sm truncate flex-1 min-w-0">{previewPdf.title}</h3>
               <div className="flex items-center gap-2 flex-shrink-0 ml-2">
                 <a
                   href={previewPdf.url}
@@ -289,16 +293,16 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                   rel="noopener noreferrer"
                   download={`${previewPdf.title}.pdf`}
                   onClick={(e) => e.stopPropagation()}
-                  className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-100 hover:bg-blue-200 text-blue-800 border border-blue-300 text-xs font-bold rounded-lg transition-colors"
+                  className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border-2 border-blue-200 text-xs font-bold rounded-lg transition-colors"
                 >
                   <Download className="w-3.5 h-3.5" />
                   開く/保存
                 </a>
                 <button
                   onClick={(e) => { e.stopPropagation(); setPreviewPdf(null); }}
-                  className="p-2 hover:bg-white/20 rounded-lg"
+                  className="p-2 hover:bg-gray-100 rounded-lg"
                 >
-                  <X className="w-5 h-5 text-blue-50" />
+                  <X className="w-5 h-5 text-gray-700" />
                 </button>
               </div>
             </div>
@@ -309,7 +313,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
               onClick={(e) => e.stopPropagation()}
             />
             {/* PDF閲覧できない場合のヒント */}
-            <div className="px-3 py-2 bg-gray-900/80 text-center flex-shrink-0">
+            <div className="px-3 py-2 bg-gray-800 text-center flex-shrink-0">
               <p className="text-blue-100 text-[11px]">
                 表示されない場合は右上の「開く/保存」をご利用ください
               </p>
@@ -384,16 +388,17 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, onBack, o
         return;
       }
 
-      // テンプレートを表示状態にする (オフスクリーン)
-      const originalDisplay = previewRef.current.style.display;
-      previewRef.current.style.display = 'block';
+      // テンプレートを表示状態にする (常に block で off-screen に配置済み)
+      // 1フレーム待ってブラウザがレイアウト/ペイントを完了してから html2canvas を実行
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
       const canvas = await html2canvas(previewRef.current, {
         scale: 2,
         backgroundColor: '#ffffff',
         useCORS: true,
         logging: false,
+        windowWidth: 794,
       });
-      previewRef.current.style.display = originalDisplay;
+      console.log('[Minutes] canvas size:', canvas.width, 'x', canvas.height);
 
       // A4 サイズ (210mm x 297mm) で PDF 生成
       const pdf = new jsPDF({ unit: 'mm', format: 'a4' });
@@ -455,16 +460,16 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, onBack, o
 
   return (
     <div className="fixed inset-0 z-50 bg-gray-50 flex flex-col" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
-      {/* ヘッダー（青グラデーション） */}
-      <div className="bg-gradient-to-r from-blue-500 to-indigo-600 flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 flex-shrink-0">
+      {/* ヘッダー（白背景 + 薄い青アクセント） */}
+      <div className="bg-white flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 flex-shrink-0 border-b border-gray-200">
         <button
           onClick={onBack}
-          className="flex items-center gap-2 text-blue-50 hover:text-white transition-colors"
+          className="flex items-center gap-2 text-gray-600 hover:text-gray-900 transition-colors"
         >
           <ArrowLeft className="w-5 h-5" />
           <span className="text-sm">戻る</span>
         </button>
-        <h3 className="text-blue-50 font-bold">議事録登録</h3>
+        <h3 className="text-gray-900 font-bold">議事録登録</h3>
         <div className="w-16" />
       </div>
 
@@ -503,8 +508,8 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, onBack, o
                   onClick={() => setDepartment(d)}
                   className={`px-2 py-2 text-sm font-medium rounded-lg border-2 transition-colors ${
                     department === d
-                      ? 'bg-blue-100 text-blue-800 border-blue-500 shadow-sm'
-                      : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-blue-50 hover:border-blue-300'
+                      ? 'bg-blue-50 text-blue-700 border-blue-300'
+                      : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-blue-50 hover:border-blue-200'
                   }`}
                 >
                   {d}
@@ -579,10 +584,10 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, onBack, o
           type="button"
           onClick={handleSubmit as any}
           disabled={!isValid || submitting}
-          className={`flex-1 px-4 py-2 rounded-lg transition-all font-bold flex items-center justify-center gap-2 ${
+          className={`flex-1 px-4 py-2 rounded-lg transition-all font-bold flex items-center justify-center gap-2 border-2 ${
             !isValid || submitting
-              ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
-              : 'bg-gradient-to-r from-blue-500 to-indigo-600 text-blue-50 hover:from-blue-600 hover:to-indigo-700 shadow-md'
+              ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed'
+              : 'bg-blue-50 text-blue-700 border-blue-300 hover:bg-blue-100'
           }`}
         >
           {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
@@ -590,9 +595,10 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, onBack, o
         </button>
       </div>
 
-      {/* PDF テンプレート (オフスクリーン) */}
+      {/* PDF テンプレート (オフスクリーンに常時配置) */}
       <div
         ref={previewRef}
+        aria-hidden="true"
         style={{
           position: 'fixed',
           left: '-99999px',
@@ -605,7 +611,8 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, onBack, o
           fontSize: '13px',
           lineHeight: 1.6,
           boxSizing: 'border-box',
-          display: 'none',
+          zIndex: -1,
+          pointerEvents: 'none',
         }}
       >
         {/* タイトル */}

@@ -731,16 +731,16 @@ export function Dashboard({
               {organizationName === '藤龍祭実行委員会' && (
                 <button
                   onClick={() => setShowMeetingMinutes(true)}
-                  className="w-full flex items-center gap-3 bg-white rounded-xl shadow-sm p-4 hover:bg-amber-50 active:bg-amber-100 transition-colors text-left border-2 border-transparent hover:border-amber-200"
+                  className="w-full flex items-center gap-3 bg-white rounded-xl shadow-sm p-4 hover:bg-blue-50 active:bg-blue-100 transition-colors text-left border-2 border-transparent hover:border-blue-200"
                 >
-                  <div className="w-10 h-10 bg-amber-100 rounded-lg flex items-center justify-center flex-shrink-0">
-                    <FileText className="w-5 h-5 text-amber-700" />
+                  <div className="w-10 h-10 bg-blue-50 rounded-lg flex items-center justify-center flex-shrink-0 border border-blue-200">
+                    <FileText className="w-5 h-5 text-blue-500" />
                   </div>
                   <div className="flex-1 min-w-0">
                     <p className="text-gray-900 font-bold text-sm">議事録</p>
                     <p className="text-xs text-gray-500 mt-0.5">部門ごとの議事録を登録・閲覧</p>
                   </div>
-                  <span className="text-amber-700 text-xs font-medium">›</span>
+                  <span className="text-blue-500 text-xs font-medium">›</span>
                 </button>
               )}
 
