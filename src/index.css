@@ -2711,8 +2711,10 @@ html {
 
 .animate-view-enter {
   animation: viewFadeIn 0.22s cubic-bezier(0.4, 0, 0.2, 1);
-  /* GPU合成でアニメーションをスムーズに */
-  will-change: opacity, transform;
+  /* will-change: transform を入れると containing block が生成されてしまい
+     子要素の position:fixed が viewport ではなくこの要素に対して効くように
+     なるので意図的に外してある (備品詳細モーダルが viewport 全画面に
+     ならない問題への対策) */
 }
 
 /* 軽量フェード（タブ切替など、移動なしで違和感のないフェードのみ） */
