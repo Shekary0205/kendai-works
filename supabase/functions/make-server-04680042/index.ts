@@ -3149,9 +3149,112 @@ app.get("/make-server-04680042/projects/:organizationId", async (c) => {
       console.error('Cross-org projects fetch error:', crossOrgError);
     }
 
+    // 各プロジェクトの「関係している団体一覧 (involved_orgs)」を計算
+    // = source org + 各 external assignee の primary via_org の集合
+    // フロントは現在 view org を除外して "他団体名" として表示する
+    const allProjectsForOrgs = [...projectsWithDetails, ...crossOrgProjects];
+    try {
+      // 必要なソース org / ユーザー ID を集計
+      const allSourceOrgIds = new Set<string>();
+      const allUserIds = new Set<string>();
+      for (const p of allProjectsForOrgs) {
+        if (p.organization_id) allSourceOrgIds.add(p.organization_id);
+        for (const a of p.assignees || []) allUserIds.add(a.id);
+      }
+
+      // 各 source org の connections と members
+      const conns: Record<string, string[]> = {};
+      for (const sid of allSourceOrgIds) {
+        try {
+          const arr = await kv.get(`org_connections:${sid}`);
+          conns[sid] = Array.isArray(arr) ? arr : [];
+        } catch { conns[sid] = []; }
+      }
+      const sourceMembersByOrg: Record<string, Set<string>> = {};
+      if (allSourceOrgIds.size > 0) {
+        const { data: srcMembers } = await supabase
+          .from('organization_members')
+          .select('organization_id, user_id')
+          .in('organization_id', [...allSourceOrgIds]);
+        for (const m of (srcMembers || []) as Array<{ organization_id: string; user_id: string }>) {
+          if (!sourceMembersByOrg[m.organization_id]) sourceMembersByOrg[m.organization_id] = new Set();
+          sourceMembersByOrg[m.organization_id].add(m.user_id);
+        }
+      }
+      // 各 user の orgs
+      const userOrgs: Record<string, Set<string>> = {};
+      if (allUserIds.size > 0) {
+        const { data: userMems } = await supabase
+          .from('organization_members')
+          .select('user_id, organization_id')
+          .in('user_id', [...allUserIds]);
+        for (const u of (userMems || []) as Array<{ user_id: string; organization_id: string }>) {
+          if (!userOrgs[u.user_id]) userOrgs[u.user_id] = new Set();
+          userOrgs[u.user_id].add(u.organization_id);
+        }
+      }
+      // 必要な org の name
+      const involvedOrgIdSet = new Set<string>();
+      for (const p of allProjectsForOrgs) {
+        if (p.organization_id) involvedOrgIdSet.add(p.organization_id);
+        const sourceMembers = sourceMembersByOrg[p.organization_id] || new Set();
+        const sourceConns = conns[p.organization_id] || [];
+        for (const a of p.assignees || []) {
+          if (sourceMembers.has(a.id)) continue;
+          const uOrgs = userOrgs[a.id] || new Set();
+          const primary = sourceConns.find(c => uOrgs.has(c));
+          if (primary) involvedOrgIdSet.add(primary);
+        }
+      }
+      const orgNameMap: Record<string, string> = {};
+      if (involvedOrgIdSet.size > 0) {
+        const { data: orgRows } = await supabase
+          .from('organizations')
+          .select('id, name')
+          .in('id', [...involvedOrgIdSet]);
+        for (const o of (orgRows || []) as Array<{ id: string; name: string }>) {
+          orgNameMap[o.id] = o.name;
+        }
+        // organizations テーブルに name が無い場合のフォールバック
+        // organization_members の organization_name を引く
+        const missingOrgs = [...involvedOrgIdSet].filter(id => !orgNameMap[id]);
+        if (missingOrgs.length > 0) {
+          const { data: nameFromMembers } = await supabase
+            .from('organization_members')
+            .select('organization_id, organization_name')
+            .in('organization_id', missingOrgs);
+          for (const m of (nameFromMembers || []) as Array<{ organization_id: string; organization_name: string | null }>) {
+            if (m.organization_name && !orgNameMap[m.organization_id]) {
+              orgNameMap[m.organization_id] = m.organization_name;
+            }
+          }
+        }
+      }
+
+      // 各 project に involved_orgs を付与
+      for (const p of allProjectsForOrgs) {
+        const ids = new Set<string>();
+        if (p.organization_id) ids.add(p.organization_id);
+        const sourceMembers = sourceMembersByOrg[p.organization_id] || new Set();
+        const sourceConns = conns[p.organization_id] || [];
+        for (const a of p.assignees || []) {
+          if (sourceMembers.has(a.id)) continue;
+          const uOrgs = userOrgs[a.id] || new Set();
+          const primary = sourceConns.find(c => uOrgs.has(c));
+          if (primary) ids.add(primary);
+        }
+        (p as any).involved_orgs = [...ids].map(id => ({
+          id,
+          name: orgNameMap[id] || '他団体',
+        }));
+      }
+    } catch (err) {
+      console.error('Compute involved_orgs error:', err);
+    }
+
     return c.json({
       success: true,
-      projects: [...projectsWithDetails, ...crossOrgProjects],
+      projects: allProjectsForOrgs,
       currentUserRole: membership.role,
     });
 

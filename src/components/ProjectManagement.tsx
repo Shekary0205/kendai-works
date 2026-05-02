@@ -49,6 +49,7 @@ export interface Project {
   createdByName?: string;
   source_organization_id?: string;
   source_organization_name?: string;
+  involved_orgs?: { id: string; name: string }[];
 }
 
 interface Member {
@@ -918,7 +919,17 @@ export function ProjectManagement({
                         <span className={`px-3 py-1 rounded-full text-xs ${getPriorityColor(project.priority)}`}>
                           優先度: {getPriorityText(project.priority)}
                         </span>
-                        {project.source_organization_name && (
+                        {/* 関係する他団体（現在閲覧中の団体は除外） */}
+                        {(project.involved_orgs || [])
+                          .filter(o => o.id !== organizationId)
+                          .map(o => (
+                            <span key={o.id} className="px-3 py-1 rounded-full text-xs bg-purple-100 text-purple-700 flex items-center gap-1">
+                              <Building2 className="w-3 h-3" />
+                              {o.name}
+                            </span>
+                          ))}
+                        {/* involved_orgs が無い旧データ用の fallback */}
+                        {(!project.involved_orgs || project.involved_orgs.length === 0) && project.source_organization_name && project.source_organization_id !== organizationId && (
                           <span className="px-3 py-1 rounded-full text-xs bg-purple-100 text-purple-700 flex items-center gap-1">
                             <Building2 className="w-3 h-3" />
                             {project.source_organization_name}
