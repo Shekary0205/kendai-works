@@ -12,6 +12,7 @@ import {
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { UserProfile } from './UserProfile';
+import { useBackButtonClose } from '../hooks/useBackButtonClose';
 
 const DEPARTMENTS = ['内部', '外部', '企画', '広報', '門', '花火', '会計', '書記'] as const;
 
@@ -67,11 +68,23 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
     return () => onModalOpenChange?.(false);
   }, [onModalOpenChange]);
 
-  // 戻るボタン処理
-  // Android システム戻るボタンは Dashboard 側の useBackButtonClose で
-  // DepartmentMembers 全体を閉じるため、ここでは画面内の戻るボタンのみ対応。
-  // 内部的に useBackButtonClose を使うと history.back() 競合で
-  // list → profile 遷移直後に list に戻ってしまうため使用しない。
+  // 戻るボタン処理 (階層化された 2 段の hook)
+  //
+  // 過去の不具合: 各 view 専用に hook を 3 つ持たせると、list → profile 遷移時に
+  // list hook が isOpen=false になり cleanup で history.back() を発火、これが
+  // profile が直前に push した state を pop して即座に list に戻ってしまった。
+  //
+  // 解決: hook 階層を分け、list/profile/attendance を全て「上位 hook が open」
+  // として扱う。これで list → profile 遷移では上位 hook の isOpen は変化せず
+  // 余計な history.back() が走らない。
+  //
+  // Level 1: select 以外なら open (back で select へ)
+  useBackButtonClose(view !== 'select', () => setView('select'));
+  // Level 2: profile/attendance のみ open (back で list へ)
+  useBackButtonClose(
+    view === 'profile' || view === 'attendance',
+    () => setView('list')
+  );
 
   // 部門メンバー取得
   const fetchMembers = useCallback(async (dept: string) => {
@@ -169,16 +182,19 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
   }
 
   // ===================== メンバー詳細 (UserProfile) =====================
-  // MemberManagement と同じパターンでラップせずに直接レンダリング
-  // (animate-view-enter のラッパーは transform を生成して UserProfile 内の
-  //  position:fixed 要素のレイアウトを壊すため避ける)
+  // animate-view-fade は opacity のみで transform を使わないため
+  // containing block を生成せず、UserProfile 内の position:fixed 要素も
+  // 正しく viewport 基準で表示される (animate-view-enter は transform を
+  // 使うので避ける)
   if (view === 'profile' && selectedMember) {
     return (
-      <UserProfile
-        userId={selectedMember.id}
-        userName={selectedMember.name}
-        onBack={() => setView('list')}
-      />
+      <div key="dept-profile" className="animate-view-fade">
+        <UserProfile
+          userId={selectedMember.id}
+          userName={selectedMember.name}
+          onBack={() => setView('list')}
+        />
+      </div>
     );
   }
 
