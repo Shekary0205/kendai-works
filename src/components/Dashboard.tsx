@@ -722,27 +722,25 @@ export function Dashboard({
                 )}
               </div>
 
-              {/* 出席機能（藤龍祭実行委員会のみ） */}
-              {organizationName === '藤龍祭実行委員会' && (
-                <AttendanceSection organizationId={organizationId} currentUserId={userId} />
-              )}
+              {/* 出席機能（全団体共通） */}
+              <AttendanceSection organizationId={organizationId} currentUserId={userId} />
 
-              {/* 議事録ボタン（藤龍祭実行委員会のみ） */}
-              {organizationName === '藤龍祭実行委員会' && (
-                <button
-                  onClick={() => setShowMeetingMinutes(true)}
-                  className="w-full flex items-center gap-3 bg-white rounded-xl shadow-sm p-4 hover:bg-blue-50 active:bg-blue-100 transition-colors text-left border-2 border-transparent hover:border-blue-200"
-                >
-                  <div className="w-10 h-10 bg-blue-50 rounded-lg flex items-center justify-center flex-shrink-0 border border-blue-200">
-                    <FileText className="w-5 h-5 text-blue-500" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-gray-900 font-bold text-sm">議事録</p>
-                    <p className="text-xs text-gray-500 mt-0.5">部門ごとの議事録を登録・閲覧</p>
-                  </div>
-                  <span className="text-blue-500 text-xs font-medium">›</span>
-                </button>
-              )}
+              {/* 議事録ボタン（全団体共通） */}
+              <button
+                onClick={() => setShowMeetingMinutes(true)}
+                className="w-full flex items-center gap-3 bg-white rounded-xl shadow-sm p-4 hover:bg-blue-50 active:bg-blue-100 transition-colors text-left border-2 border-transparent hover:border-blue-200"
+              >
+                <div className="w-10 h-10 bg-blue-50 rounded-lg flex items-center justify-center flex-shrink-0 border border-blue-200">
+                  <FileText className="w-5 h-5 text-blue-500" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="text-gray-900 font-bold text-sm">議事録</p>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    {organizationName === '藤龍祭実行委員会' ? '部門ごとの議事録を登録・閲覧' : 'カテゴリごとの議事録を登録・閲覧'}
+                  </p>
+                </div>
+                <span className="text-blue-500 text-xs font-medium">›</span>
+              </button>
 
               {/* 全体通知 */}
               <div className="bg-white rounded-xl shadow-sm p-4">
@@ -1164,8 +1162,8 @@ export function Dashboard({
         </div>
       )}
 
-      {/* 議事録機能（藤龍祭実行委員会のみ、フルスクリーンオーバーレイ） */}
-      {showMeetingMinutes && organizationName === '藤龍祭実行委員会' && (
+      {/* 議事録機能（全団体共通、フルスクリーンオーバーレイ） */}
+      {showMeetingMinutes && (
         <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
           <div className="px-4 py-4">
             <MeetingMinutes

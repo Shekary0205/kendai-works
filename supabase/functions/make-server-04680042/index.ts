@@ -1428,8 +1428,127 @@ app.put("/make-server-04680042/organizations/:organizationId/users/:userId/depar
 });
 
 // =====================================================
-// 議事録 API (藤龍祭実行委員会専用)
+// 議事録 API
+// - 藤龍祭実行委員会: 部門 (固定リスト)
+// - その他団体: カテゴリ (各団体が自分で登録)
 // =====================================================
+
+// 議事録カテゴリ一覧取得 (藤龍祭以外)
+app.get("/make-server-04680042/meeting-minute-categories/:organizationId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const { data: categories, error } = await supabase
+      .from('meeting_minute_categories')
+      .select('*')
+      .eq('organization_id', organizationId)
+      .order('created_at', { ascending: true });
+    if (error) {
+      console.error('Fetch categories error:', error);
+      return c.json({ error: 'カテゴリの取得に失敗しました' }, 500);
+    }
+    return c.json({ success: true, categories: categories || [] });
+  } catch (error: any) {
+    console.error('Get categories error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// カテゴリ追加
+app.post("/make-server-04680042/meeting-minute-categories/:organizationId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const body = await c.req.json();
+    const name = (body.name || '').trim();
+    if (!name) return c.json({ error: 'カテゴリ名は必須です' }, 400);
+    if (name.length > 30) return c.json({ error: 'カテゴリ名は30文字以下にしてください' }, 400);
+
+    const { data: created, error } = await supabase
+      .from('meeting_minute_categories')
+      .insert({ organization_id: organizationId, name, created_by: user.id })
+      .select()
+      .single();
+    if (error) {
+      if (error.code === '23505') {
+        return c.json({ error: 'そのカテゴリは既に登録されています' }, 409);
+      }
+      console.error('Insert category error:', error);
+      return c.json({ error: 'カテゴリの追加に失敗しました' }, 500);
+    }
+    return c.json({ success: true, category: created });
+  } catch (error: any) {
+    console.error('Add category error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// カテゴリ削除
+app.delete("/make-server-04680042/meeting-minute-categories/:organizationId/:categoryId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const categoryId = c.req.param('categoryId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    if (membership.role !== 'admin') {
+      return c.json({ error: 'カテゴリの削除は管理者のみ可能です' }, 403);
+    }
+
+    const { error } = await supabase
+      .from('meeting_minute_categories')
+      .delete()
+      .eq('id', categoryId)
+      .eq('organization_id', organizationId);
+    if (error) {
+      console.error('Delete category error:', error);
+      return c.json({ error: 'カテゴリの削除に失敗しました' }, 500);
+    }
+    return c.json({ success: true });
+  } catch (error: any) {
+    console.error('Delete category error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
 
 // 議事録一覧取得
 app.get("/make-server-04680042/meeting-minutes/:organizationId", async (c) => {
@@ -1521,7 +1640,7 @@ app.post("/make-server-04680042/meeting-minutes/:organizationId", async (c) => {
     const createdByName = senderData?.user?.user_metadata?.name || 'メンバー';
 
     // PDFをStorageにアップロード
-    // 日本語パス回避のため部門コードでファイル名を生成
+    // 日本語パス回避のため部門/カテゴリをASCIIスラッグに変換
     const DEPT_CODE: Record<string, string> = {
       '全体': 'all', '幹部': 'exec', '内部': 'internal', '外部': 'external',
       '広報': 'pr', '企画': 'plan', '門': 'gate', '花火': 'fireworks',
@@ -1530,7 +1649,10 @@ app.post("/make-server-04680042/meeting-minutes/:organizationId", async (c) => {
     let pdfPath: string | null = null;
     let pdfUploadError: string | null = null;
     if (pdfFile && pdfFile.size > 0) {
-      const deptCode = DEPT_CODE[department] || 'other';
+      // 既知の部門名はコードに、それ以外（カテゴリ）は ASCII 限定スラッグに変換
+      const deptCode = DEPT_CODE[department]
+        || department.replace(/[^a-zA-Z0-9_-]/g, '_').replace(/^_+|_+$/g, '').substring(0, 30)
+        || 'cat';
       const ts = Date.now();
       const rand = Math.random().toString(36).slice(2, 8);
       pdfPath = `${organizationId}/${deptCode}/${ts}_${rand}.pdf`;

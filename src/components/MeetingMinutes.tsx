@@ -1,18 +1,24 @@
 /**
- * 議事録機能（藤龍祭実行委員会専用）
- * - 議事録一覧 (部門別タブ切替)
+ * 議事録機能（全団体共通）
+ * - 藤龍祭実行委員会: 固定部門で分類
+ * - その他団体: 各団体が自分で登録するカテゴリで分類
+ * - 議事録一覧 (タブ切替)
  * - 議事録登録 (PDF自動生成 + アップロード)
  * - PDFを開く / 削除
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { ArrowLeft, Plus, FileText, Loader2, Calendar, MapPin, Trash2 } from 'lucide-react';
+import { ArrowLeft, Plus, FileText, Loader2, Calendar, MapPin, Trash2, Settings, X } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
 
 const DEPARTMENTS = ['全体', '幹部', '内部', '外部', '広報', '企画', '門', '花火', '会計', '書記'] as const;
-type Department = typeof DEPARTMENTS[number];
+
+interface Category {
+  id: string;
+  name: string;
+}
 
 interface Minute {
   id: string;
@@ -44,29 +50,40 @@ interface MeetingMinutesProps {
 }
 
 export function MeetingMinutes({ organizationId, organizationName, currentUserId, currentUserRole, onBack, onModalOpenChange }: MeetingMinutesProps) {
+  const isFujiryusai = organizationName === '藤龍祭実行委員会';
+
   const [minutes, setMinutes] = useState<Minute[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
   const [view, setView] = useState<'list' | 'create'>('list');
-  const [activeDept, setActiveDept] = useState<Department>('全体');
+  // 藤龍祭は部門名(string)、それ以外はカテゴリ名(string)で識別
+  const [activeTab, setActiveTab] = useState<string>(isFujiryusai ? '全体' : '');
   const [deleteTarget, setDeleteTarget] = useState<Minute | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [openingPdfId, setOpeningPdfId] = useState<string | null>(null);
+  // カテゴリ管理 (藤龍祭以外)
+  const [showCategoryManager, setShowCategoryManager] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [addingCategory, setAddingCategory] = useState(false);
+  const [deleteCategoryTarget, setDeleteCategoryTarget] = useState<Category | null>(null);
+  const [deletingCategory, setDeletingCategory] = useState(false);
 
   const supabase = createClient();
   const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/meeting-minutes/${organizationId}`;
+  const categoryApiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/meeting-minute-categories/${organizationId}`;
 
   // モーダル開閉時にタブバー非表示
   useEffect(() => {
-    onModalOpenChange?.(view !== 'list');
-  }, [view, onModalOpenChange]);
+    onModalOpenChange?.(view !== 'list' || showCategoryManager);
+  }, [view, showCategoryManager, onModalOpenChange]);
   useEffect(() => {
     return () => onModalOpenChange?.(false);
   }, [onModalOpenChange]);
 
-  // 戻るボタン: 登録画面では一覧へ戻る
-  // (一覧→ホームの戻り処理は Dashboard 側の useBackButtonClose で処理されているため
-  //  ここでは登録画面の hook のみ。両方を有効にすると history stack が競合する)
+  // 戻るボタン: 登録画面/カテゴリ管理 → 一覧へ
+  // (一覧→ホームの戻り処理は Dashboard 側の useBackButtonClose で処理)
   useBackButtonClose(view === 'create', () => setView('list'));
+  useBackButtonClose(showCategoryManager, () => setShowCategoryManager(false));
 
   const fetchMinutes = useCallback(async () => {
     try {
@@ -89,17 +106,107 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
 
   useEffect(() => { fetchMinutes(); }, [fetchMinutes]);
 
-  // フィルタ済み議事録（タブの部門でフィルタ）
-  const filteredMinutes = useMemo(() =>
-    minutes.filter(m => m.department === activeDept)
-  , [minutes, activeDept]);
+  // カテゴリ取得 (藤龍祭以外のみ)
+  const fetchCategories = useCallback(async () => {
+    if (isFujiryusai) return;
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const res = await fetch(categoryApiBase, {
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+      const r = await res.json();
+      if (res.ok && r.success) {
+        const cats: Category[] = r.categories || [];
+        setCategories(cats);
+        // activeTab が未設定 or 削除されたカテゴリの場合は先頭に切替
+        setActiveTab(prev => {
+          if (cats.length === 0) return '';
+          if (!prev || !cats.some(c => c.name === prev)) return cats[0].name;
+          return prev;
+        });
+      }
+    } catch (e) {
+      console.error('[Minutes] fetch categories error:', e);
+    }
+  }, [organizationId, isFujiryusai]);
+  useEffect(() => { fetchCategories(); }, [fetchCategories]);
 
-  // 部門別の件数
+  // タブリスト (藤龍祭は固定部門、それ以外は登録カテゴリ)
+  const tabNames = useMemo<string[]>(() => {
+    return isFujiryusai ? [...DEPARTMENTS] : categories.map(c => c.name);
+  }, [isFujiryusai, categories]);
+
+  // フィルタ済み議事録 (タブでフィルタ)
+  const filteredMinutes = useMemo(() =>
+    activeTab ? minutes.filter(m => m.department === activeTab) : []
+  , [minutes, activeTab]);
+
+  // タブ別の件数
   const deptCount = useMemo(() => {
     const counts = new Map<string, number>();
     for (const m of minutes) counts.set(m.department, (counts.get(m.department) || 0) + 1);
     return counts;
   }, [minutes]);
+
+  // カテゴリ追加
+  const handleAddCategory = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const name = newCategoryName.trim();
+    if (!name || addingCategory) return;
+    setAddingCategory(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const res = await fetch(categoryApiBase, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${session.access_token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ name }),
+      });
+      const r = await res.json();
+      if (res.ok && r.success) {
+        setNewCategoryName('');
+        await fetchCategories();
+        // 追加直後にそのカテゴリをアクティブに
+        setActiveTab(name);
+      } else {
+        alert(r.error || 'カテゴリの追加に失敗しました');
+      }
+    } catch (err) {
+      console.error('[Minutes] add category error:', err);
+      alert('カテゴリの追加中にエラーが発生しました');
+    } finally {
+      setAddingCategory(false);
+    }
+  };
+
+  // カテゴリ削除
+  const handleDeleteCategory = async () => {
+    if (!deleteCategoryTarget) return;
+    setDeletingCategory(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const res = await fetch(`${categoryApiBase}/${deleteCategoryTarget.id}`, {
+        method: 'DELETE',
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+      const r = await res.json().catch(() => ({}));
+      if (res.ok) {
+        await fetchCategories();
+      } else {
+        alert(r.error || 'カテゴリの削除に失敗しました');
+      }
+    } catch (err) {
+      console.error('[Minutes] delete category error:', err);
+    } finally {
+      setDeletingCategory(false);
+      setDeleteCategoryTarget(null);
+    }
+  };
 
   const formatDate = (iso: string) => {
     const d = new Date(iso);
@@ -193,43 +300,83 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                 <p className="text-gray-500 text-xs">{organizationName}</p>
               </div>
             </div>
-            <button
-              onClick={() => setView('create')}
-              className="flex items-center justify-center gap-2 px-4 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 border-2 border-blue-200 rounded-lg transition-colors font-bold text-sm"
-            >
-              <Plus className="w-4 h-4" />
-              議事録を登録
-            </button>
+            <div className="flex items-center gap-2">
+              {/* カテゴリ管理 (藤龍祭以外、管理者のみ) */}
+              {!isFujiryusai && currentUserRole === 'admin' && (
+                <button
+                  onClick={() => setShowCategoryManager(true)}
+                  className="flex items-center justify-center gap-2 px-3 py-2 bg-gray-50 hover:bg-gray-100 text-gray-700 border-2 border-gray-200 rounded-lg transition-colors font-bold text-sm"
+                  title="カテゴリ管理"
+                >
+                  <Settings className="w-4 h-4" />
+                </button>
+              )}
+              <button
+                onClick={() => {
+                  if (!isFujiryusai && categories.length === 0) {
+                    alert('議事録を登録するには、先にカテゴリを追加してください');
+                    if (currentUserRole === 'admin') setShowCategoryManager(true);
+                    return;
+                  }
+                  setView('create');
+                }}
+                className="flex items-center justify-center gap-2 px-4 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 border-2 border-blue-200 rounded-lg transition-colors font-bold text-sm"
+              >
+                <Plus className="w-4 h-4" />
+                議事録を登録
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* 部門タブ */}
-        <div className="bg-white rounded-2xl shadow-lg p-2 sm:p-3 overflow-x-auto">
-          <div className="flex gap-1 min-w-max">
-            {DEPARTMENTS.map(d => {
-              const count = deptCount.get(d) || 0;
-              const isActive = activeDept === d;
-              return (
-                <button
-                  key={d}
-                  onClick={() => setActiveDept(d)}
-                  className={`px-3 py-2 rounded-lg text-sm font-medium transition-colors flex-shrink-0 ${
-                    isActive
-                      ? 'bg-blue-50 text-blue-700 border-2 border-blue-300'
-                      : 'bg-gray-50 text-gray-700 border-2 border-transparent hover:bg-blue-50 hover:border-blue-200'
-                  }`}
-                >
-                  {d}
-                  {count > 0 && (
-                    <span className={`ml-1.5 px-1.5 py-0.5 text-[10px] rounded-full ${isActive ? 'bg-blue-100 text-blue-700' : 'bg-gray-200 text-gray-600'}`}>
-                      {count}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+        {/* タブ (藤龍祭: 部門 / その他: カテゴリ) */}
+        {tabNames.length > 0 ? (
+          <div className="bg-white rounded-2xl shadow-lg p-2 sm:p-3 overflow-x-auto">
+            <div className="flex gap-1 min-w-max">
+              {tabNames.map(d => {
+                const count = deptCount.get(d) || 0;
+                const isActive = activeTab === d;
+                return (
+                  <button
+                    key={d}
+                    onClick={() => setActiveTab(d)}
+                    className={`px-3 py-2 rounded-lg text-sm font-medium transition-colors flex-shrink-0 ${
+                      isActive
+                        ? 'bg-blue-50 text-blue-700 border-2 border-blue-300'
+                        : 'bg-gray-50 text-gray-700 border-2 border-transparent hover:bg-blue-50 hover:border-blue-200'
+                    }`}
+                  >
+                    {d}
+                    {count > 0 && (
+                      <span className={`ml-1.5 px-1.5 py-0.5 text-[10px] rounded-full ${isActive ? 'bg-blue-100 text-blue-700' : 'bg-gray-200 text-gray-600'}`}>
+                        {count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
+        ) : !isFujiryusai && (
+          <div className="bg-white rounded-2xl shadow-lg p-6 text-center">
+            <div className="w-12 h-12 bg-blue-50 rounded-full flex items-center justify-center mx-auto mb-3 border border-blue-100">
+              <Settings className="w-6 h-6 text-blue-400" />
+            </div>
+            <p className="text-gray-700 font-medium text-sm mb-1">カテゴリがまだありません</p>
+            <p className="text-gray-500 text-xs mb-3">議事録を分類するカテゴリを追加してください</p>
+            {currentUserRole === 'admin' ? (
+              <button
+                onClick={() => setShowCategoryManager(true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 border-2 border-blue-200 rounded-lg transition-colors font-bold text-sm"
+              >
+                <Plus className="w-4 h-4" />
+                カテゴリを追加
+              </button>
+            ) : (
+              <p className="text-gray-400 text-xs">管理者にカテゴリの追加を依頼してください</p>
+            )}
+          </div>
+        )}
 
         {/* 議事録リスト */}
         <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
@@ -242,7 +389,9 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
               <div className="w-16 h-16 bg-blue-50 rounded-2xl flex items-center justify-center mx-auto mb-3 border border-blue-100">
                 <FileText className="w-8 h-8 text-blue-300" />
               </div>
-              <p className="text-gray-700 font-medium text-sm">{activeDept} の議事録はまだありません</p>
+              <p className="text-gray-700 font-medium text-sm">
+                {activeTab ? `${activeTab} の議事録はまだありません` : '議事録はまだありません'}
+              </p>
               <p className="text-gray-500 text-xs mt-1">右上の「議事録を登録」から追加できます</p>
             </div>
           ) : (
@@ -321,6 +470,87 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
           onConfirm={handleDelete}
           onCancel={() => setDeleteTarget(null)}
         />
+
+        {/* カテゴリ削除確認 */}
+        <ConfirmDialog
+          isOpen={!!deleteCategoryTarget}
+          title="カテゴリを削除"
+          message={`カテゴリ「${deleteCategoryTarget?.name}」を削除します。よろしいですか？\n（このカテゴリの議事録は削除されませんが、カテゴリ表示はなくなります）`}
+          confirmText={deletingCategory ? '削除中...' : '削除'}
+          cancelText="キャンセル"
+          onConfirm={handleDeleteCategory}
+          onCancel={() => setDeleteCategoryTarget(null)}
+        />
+
+        {/* カテゴリ管理モーダル */}
+        {showCategoryManager && (
+          <div
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 animate-modal-fade-in"
+            onClick={() => setShowCategoryManager(false)}
+          >
+            <div
+              className="bg-white w-full max-w-md sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden animate-modal-slide-up"
+              style={{ maxHeight: '85vh' }}
+              onClick={e => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between p-4 border-b border-gray-200">
+                <h3 className="text-gray-900 font-bold flex items-center gap-2">
+                  <Settings className="w-4 h-4 text-blue-500" />
+                  カテゴリ管理
+                </h3>
+                <button onClick={() => setShowCategoryManager(false)} className="p-1.5 hover:bg-gray-100 rounded-lg">
+                  <X className="w-5 h-5 text-gray-600" />
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto p-4 space-y-3">
+                {/* 追加フォーム */}
+                <form onSubmit={handleAddCategory} className="flex gap-2">
+                  <input
+                    type="text"
+                    value={newCategoryName}
+                    onChange={(e) => setNewCategoryName(e.target.value)}
+                    placeholder="新しいカテゴリ名"
+                    maxLength={30}
+                    className="flex-1 px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:ring-2 focus:ring-blue-200 focus:outline-none text-gray-900 text-sm"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!newCategoryName.trim() || addingCategory}
+                    className="px-4 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 border-2 border-blue-200 rounded-lg font-bold text-sm disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
+                  >
+                    {addingCategory ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+                    追加
+                  </button>
+                </form>
+
+                {/* 一覧 */}
+                {categories.length === 0 ? (
+                  <div className="text-center py-8 text-sm text-gray-500">
+                    カテゴリがまだありません
+                  </div>
+                ) : (
+                  <ul className="space-y-1.5">
+                    {categories.map(cat => (
+                      <li
+                        key={cat.id}
+                        className="flex items-center justify-between px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg"
+                      >
+                        <span className="text-sm text-gray-800 font-medium truncate">{cat.name}</span>
+                        <button
+                          onClick={() => setDeleteCategoryTarget(cat)}
+                          className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg transition-colors flex-shrink-0"
+                          title="削除"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -331,6 +561,9 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
       organizationName={organizationName}
       organizationId={organizationId}
       apiBase={apiBase}
+      isFujiryusai={isFujiryusai}
+      categories={categories}
+      defaultTab={activeTab}
       onBack={() => setView('list')}
       onCreated={() => { setView('list'); fetchMinutes(); }}
     />
@@ -340,20 +573,29 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
 // =====================
 // 議事録登録フォーム
 // =====================
-function CreateMinuteForm({ organizationName, organizationId, apiBase, onBack, onCreated }: {
+function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryusai, categories, defaultTab, onBack, onCreated }: {
   organizationName: string;
   organizationId: string;
   apiBase: string;
+  isFujiryusai: boolean;
+  categories: Category[];
+  defaultTab: string;
   onBack: () => void;
   onCreated: () => void;
 }) {
   const supabase = createClient();
+  // 藤龍祭以外でカテゴリラベルを使う
+  const tabLabel = isFujiryusai ? '部門' : 'カテゴリ';
+  const tabOptions = isFujiryusai ? [...DEPARTMENTS] : categories.map(c => c.name);
   const now = new Date();
   const isoLocal = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}T${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 
   const [meetingDate, setMeetingDate] = useState(isoLocal);
   const [location, setLocation] = useState('');
-  const [department, setDepartment] = useState<Department>('全体');
+  const [department, setDepartment] = useState<string>(() => {
+    if (defaultTab) return defaultTab;
+    return tabOptions[0] || '';
+  });
   const [title, setTitle] = useState('');
   const [todayContent, setTodayContent] = useState('');
   const [completedWork, setCompletedWork] = useState('');
@@ -564,24 +806,30 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, onBack, o
             />
           </Field>
 
-          {/* 部門 */}
-          <Field label="部門" required>
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-              {DEPARTMENTS.map(d => (
-                <button
-                  key={d}
-                  type="button"
-                  onClick={() => setDepartment(d)}
-                  className={`px-2 py-2 text-sm font-medium rounded-lg border-2 transition-colors ${
-                    department === d
-                      ? 'bg-blue-50 text-blue-700 border-blue-300'
-                      : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-blue-50 hover:border-blue-200'
-                  }`}
-                >
-                  {d}
-                </button>
-              ))}
-            </div>
+          {/* 部門 / カテゴリ */}
+          <Field label={tabLabel} required>
+            {tabOptions.length === 0 ? (
+              <p className="text-sm text-gray-500 px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg">
+                登録済みのカテゴリがありません。一覧画面の「カテゴリ管理」から先に追加してください。
+              </p>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                {tabOptions.map(d => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => setDepartment(d)}
+                    className={`px-2 py-2 text-sm font-medium rounded-lg border-2 transition-colors ${
+                      department === d
+                        ? 'bg-blue-50 text-blue-700 border-blue-300'
+                        : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-blue-50 hover:border-blue-200'
+                    }`}
+                  >
+                    {d}
+                  </button>
+                ))}
+              </div>
+            )}
           </Field>
 
           {/* タイトル */}
@@ -711,7 +959,7 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, onBack, o
           marginBottom: '16px',
         }}>
           <div style={{ fontSize: '11px', color: '#4338ca', fontWeight: 600, marginBottom: '4px', letterSpacing: '0.5px' }}>
-            議事録 / {department}
+            議事録 / {tabLabel}: {department}
           </div>
           <div style={{ fontSize: '24px', color: '#111827', fontWeight: 700 }}>
             {title || '(無題)'}
@@ -730,7 +978,7 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, onBack, o
               <td style={{ padding: '6px 8px', borderBottom: '1px solid #bfdbfe' }}>{location}</td>
             </tr>
             <tr>
-              <td style={{ padding: '6px 8px', background: '#dbeafe', color: '#1e3a8a', fontWeight: 600, borderBottom: '1px solid #bfdbfe' }}>部門</td>
+              <td style={{ padding: '6px 8px', background: '#dbeafe', color: '#1e3a8a', fontWeight: 600, borderBottom: '1px solid #bfdbfe' }}>{tabLabel}</td>
               <td style={{ padding: '6px 8px', borderBottom: '1px solid #bfdbfe' }}>{department}</td>
             </tr>
             <tr>
