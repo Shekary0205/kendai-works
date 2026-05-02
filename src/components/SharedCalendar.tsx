@@ -1940,14 +1940,16 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
                     </p>
                   </div>
                 </div>
-                {/* トグルスイッチ */}
-                <div className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors flex-shrink-0 ${
-                  sendNotification ? 'bg-blue-600' : 'bg-gray-300'
-                }`}>
+                {/* トグルスイッチ（横長ピル + 白丸ノブ） */}
+                <div
+                  className={`relative h-7 w-12 rounded-full transition-colors duration-200 flex-shrink-0 ${
+                    sendNotification ? 'bg-blue-600' : 'bg-gray-300'
+                  }`}
+                  aria-hidden="true"
+                >
                   <span
-                    className={`inline-block h-4 w-4 transform rounded-full bg-gray-50 shadow-sm transition-transform ${
-                      sendNotification ? 'translate-x-6' : 'translate-x-1'
-                    }`}
+                    className="absolute top-1 left-1 h-5 w-5 rounded-full bg-white shadow-md transition-transform duration-200"
+                    style={{ transform: sendNotification ? 'translateX(20px)' : 'translateX(0)' }}
                   />
                 </div>
               </button>
