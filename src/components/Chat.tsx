@@ -2168,7 +2168,10 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
         {/* チャットエリア */}
         <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
           {selectedTarget ? (
-            <>
+            <div
+              key={`${selectedTarget.type}-${selectedTarget.data.id}`}
+              className="flex-1 flex flex-col min-h-0 animate-view-enter"
+            >
               {/* チャットヘッダー */}
               <div className="p-3 sm:p-4 border-b border-gray-200 flex items-center justify-between flex-shrink-0">
                 <div className="flex items-center gap-2 sm:gap-3 min-w-0">
@@ -3176,7 +3179,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
               </div>
               </>
               )}
-            </>
+            </div>
           ) : (
             <div className="flex-1 flex flex-col items-center justify-center text-gray-500 p-4 lg:hidden">
               <Users className="w-16 h-16 text-gray-300 mb-4" />
@@ -3291,7 +3294,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
 
       {/* モバイル用メンバー/グループリスト */}
       {showMemberList && (
-        <div className="absolute inset-0 bg-white z-40 lg:hidden flex flex-col">
+        <div className="absolute inset-0 bg-white z-40 lg:hidden flex flex-col animate-view-fade">
           <div className="p-4 border-b border-gray-200 flex items-center justify-between">
             <div className="flex items-center gap-3">
               <button
