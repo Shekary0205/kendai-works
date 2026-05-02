@@ -26,6 +26,11 @@ export function useAnimatedModal(isOpen: boolean, onClose: () => void, duration 
   const closingRef = useRef(false);
   const historyPushedRef = useRef(false);
   const popstateClosingRef = useRef(false);
+  // onClose は毎レンダーで新しい arrow function が来るので ref で最新値を保持
+  // effect の依存に入れずに済むようにする (effect の再実行で history.back() が
+  // 余計に走るのを避ける)
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   // isOpen の変化を反映
   useEffect(() => {
@@ -57,15 +62,10 @@ export function useAnimatedModal(isOpen: boolean, onClose: () => void, duration 
     closingRef.current = true;
     setClosing(true);
     setTimeout(() => {
-      // 1. レンダリングを止める（コンポーネントの視覚的アンマウント）
       setRender(false);
       setClosing(false);
       closingRef.current = false;
-      // 2. 親に通知（親が showModal=false 等で再描画しない場合でも、
-      //    上記 setRender(false) で portal/null が返るので画面から消える）
-      onClose();
-      // 3. 戻るボタン以外で閉じた場合は履歴のモーダルマーカーを取り除く
-      //    (popstate 経由で閉じた場合は popstateClosingRef.current === true)
+      onCloseRef.current();
       if (historyPushedRef.current && !popstateClosingRef.current) {
         historyPushedRef.current = false;
         try { window.history.back(); } catch {}
@@ -74,12 +74,13 @@ export function useAnimatedModal(isOpen: boolean, onClose: () => void, duration 
         historyPushedRef.current = false;
       }
     }, duration);
-  }, [onClose, duration]);
+  }, [duration]);
 
   // モーダルが「描画されている間」だけブラウザ戻るボタン対応を有効にする
+  // 依存は [render] のみ。onClose は ref で最新を読むので effect の再実行を
+  // 防げる。
   useEffect(() => {
     if (!render) return;
-    // 既に push 済みなら何もしない
     if (!historyPushedRef.current) {
       try {
         window.history.pushState(
@@ -91,11 +92,8 @@ export function useAnimatedModal(isOpen: boolean, onClose: () => void, duration 
       } catch {}
     }
     const handler = (_e: PopStateEvent) => {
-      // 閉じる処理が既に進行中なら何もしない
       if (closingRef.current) return;
-      // popstate 経由で閉じることをマーク
       popstateClosingRef.current = true;
-      // requestClose ではなく直接アニメ後に親通知 (history.back() は呼ばない)
       closingRef.current = true;
       setClosing(true);
       setTimeout(() => {
@@ -104,12 +102,12 @@ export function useAnimatedModal(isOpen: boolean, onClose: () => void, duration 
         closingRef.current = false;
         historyPushedRef.current = false;
         popstateClosingRef.current = false;
-        onClose();
+        onCloseRef.current();
       }, duration);
     };
     window.addEventListener('popstate', handler);
     return () => window.removeEventListener('popstate', handler);
-  }, [render, onClose, duration]);
+  }, [render, duration]);
 
   return { render, closing, requestClose };
 }
