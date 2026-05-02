@@ -1373,13 +1373,12 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
       {/* 出席者・欠席者一覧モーダル */}
       {showModal && (
         <div
-          className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center p-4 bg-black/50"
+          className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center sm:p-4 bg-black/50 animate-modal-fade-in"
           onClick={() => setShowModal(false)}
           onTouchMove={(e) => e.preventDefault()}
         >
           <div
-            className="bg-white w-full sm:w-96 sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden"
-            style={{ maxHeight: '80vh' }}
+            className="bg-white w-full sm:w-96 sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden animate-modal-slide-up h-[92vh] sm:h-auto sm:max-h-[88vh]"
             onClick={(e) => e.stopPropagation()}
             onTouchMove={(e) => e.stopPropagation()}
           >
@@ -1618,7 +1617,10 @@ function EventDetailModal({ event, organizationId, organizationMembers, currentU
           </div>
         </div>
 
-        <div className="p-4 sm:p-6 space-y-4 sm:space-y-5">
+        <div
+          className="p-4 sm:p-6 space-y-4 sm:space-y-5"
+          style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))' }}
+        >
           {/* 日時 */}
           <div className="flex items-start gap-3">
             <div className="w-10 h-10 bg-blue-100 rounded-lg flex items-center justify-center flex-shrink-0">
@@ -1761,13 +1763,13 @@ function EventDetailModal({ event, organizationId, organizationMembers, currentU
             </div>
 
             {/* コメント入力 */}
-            <div className="flex gap-2">
+            <div className="flex gap-2 items-stretch">
               <input
                 type="text"
                 value={newComment}
                 onChange={(e) => setNewComment(e.target.value)}
                 placeholder="コメントを入力..."
-                className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
+                className="flex-1 min-w-0 px-3 sm:px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
@@ -1778,7 +1780,8 @@ function EventDetailModal({ event, organizationId, organizationMembers, currentU
               <button
                 onClick={addComment}
                 disabled={!newComment.trim() || sendingComment}
-                className="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                className="flex-shrink-0 w-11 h-11 flex items-center justify-center bg-blue-500 text-white rounded-lg hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                aria-label="送信"
               >
                 {sendingComment ? (
                   <Loader2 className="w-5 h-5 animate-spin" />

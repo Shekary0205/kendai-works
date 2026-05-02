@@ -2611,3 +2611,31 @@ html {
 .animate-slide-up {
   animation: slideUp 0.3s ease-out;
 }
+
+@keyframes modalSlideUp {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes modalFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-modal-slide-up {
+  animation: modalSlideUp 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-modal-fade-in {
+  animation: modalFadeIn 0.2s ease-out;
+}
