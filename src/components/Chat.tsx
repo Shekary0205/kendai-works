@@ -840,7 +840,11 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
       const targetId = selectedTarget?.data.id;
       if (!targetId) return;
 
-      const url = isGroup
+      // 他団体メンバー宛のリアクションは cross-org-chats のエンドポイントへ
+      const isCrossOrg = selectedTarget?.type === 'crossOrgMember';
+      const url = isCrossOrg
+        ? `https://${projectId}.supabase.co/functions/v1/make-server-04680042/cross-org-chats/${organizationId}/${targetId}/messages/${messageId}/reactions`
+        : isGroup
         ? `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/groups/${targetId}/messages/${messageId}/reactions`
         : `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/${targetId}/messages/${messageId}/reactions`;
 

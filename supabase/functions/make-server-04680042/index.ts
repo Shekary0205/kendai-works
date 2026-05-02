@@ -12132,6 +12132,9 @@ app.post("/make-server-04680042/cross-org-chats/:organizationId/:partnerId/messa
     let fileUrl = '';
     let fileName = '';
     let fileSize = 0;
+    let replyToId: string | undefined;
+    let replyToContent: string | undefined;
+    let replyToSenderName: string | undefined;
 
     if (contentType.includes('multipart/form-data')) {
       // ファイルアップロード
@@ -12173,6 +12176,9 @@ app.post("/make-server-04680042/cross-org-chats/:organizationId/:partnerId/messa
       const body = await c.req.json();
       type = body.type || 'text';
       content = body.content;
+      replyToId = body.replyToId;
+      replyToContent = body.replyToContent;
+      replyToSenderName = body.replyToSenderName;
 
       if (!content) {
         return c.json({ error: 'メッセージ内容が必要です' }, 400);
@@ -12184,7 +12190,7 @@ app.post("/make-server-04680042/cross-org-chats/:organizationId/:partnerId/messa
     const messagesKey = `cross_org_chat:${chatKey}:messages`;
 
     // 新しいメッセージを作成
-    const newMessage = {
+    const newMessage: any = {
       id: crypto.randomUUID(),
       senderId: user.id,
       senderName: user.user_metadata?.name || user.email,
@@ -12196,7 +12202,11 @@ app.post("/make-server-04680042/cross-org-chats/:organizationId/:partnerId/messa
       fileName: fileName || undefined,
       fileSize: fileSize || undefined,
       isRead: false,
+      reactions: [],
     };
+    if (replyToId) newMessage.replyToId = replyToId;
+    if (replyToContent) newMessage.replyToContent = replyToContent;
+    if (replyToSenderName) newMessage.replyToSenderName = replyToSenderName;
 
     // メッセージを保存
     const messages = await kv.get(messagesKey) || [];
@@ -12242,6 +12252,79 @@ app.post("/make-server-04680042/cross-org-chats/:organizationId/:partnerId/messa
   } catch (error) {
     console.error('Send cross-org chat message error:', error);
     return c.json({ error: `メッセージ送信中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// 団体間個人チャットのリアクション切替（KVベース）
+app.post("/make-server-04680042/cross-org-chats/:organizationId/:partnerId/messages/:messageId/reactions", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const partnerId = c.req.param('partnerId');
+    const messageId = c.req.param('messageId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    const { emoji } = await c.req.json();
+    if (!emoji) {
+      return c.json({ error: '絵文字が必要です' }, 400);
+    }
+
+    // チャットキーを生成
+    const chatKey = [user.id, partnerId].sort().join(':');
+    const messagesKey = `cross_org_chat:${chatKey}:messages`;
+
+    // メッセージを取得
+    const messages: any[] = await kv.get(messagesKey) || [];
+    const idx = messages.findIndex((m: any) => m.id === messageId);
+    if (idx === -1) {
+      return c.json({ error: 'メッセージが見つかりません' }, 404);
+    }
+
+    const userName = user.user_metadata?.name || user.email || 'Unknown';
+
+    // 既存のリアクション配列（無ければ初期化）
+    const reactions: any[] = Array.isArray(messages[idx].reactions) ? messages[idx].reactions : [];
+
+    // 自分の既存リアクション
+    const myExistingIdx = reactions.findIndex((r: any) => r.userId === user.id);
+
+    if (myExistingIdx >= 0) {
+      const existing = reactions[myExistingIdx];
+      if (existing.emoji === emoji) {
+        // 同じ絵文字 → 削除（トグル）
+        reactions.splice(myExistingIdx, 1);
+      } else {
+        // 違う絵文字 → 更新
+        reactions[myExistingIdx] = { ...existing, emoji, updatedAt: new Date().toISOString() };
+      }
+    } else {
+      // 新規リアクション追加
+      reactions.push({
+        userId: user.id,
+        userName,
+        emoji,
+        createdAt: new Date().toISOString(),
+      });
+    }
+
+    messages[idx].reactions = reactions;
+    await kv.set(messagesKey, messages);
+
+    return c.json({ success: true, reactions });
+  } catch (error) {
+    console.error('Cross-org reaction error:', error);
+    return c.json({ error: `リアクション切替中にエラーが発生しました: ${error.message}` }, 500);
   }
 });
 
