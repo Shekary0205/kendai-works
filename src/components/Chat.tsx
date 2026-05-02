@@ -2179,7 +2179,10 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
         </div>
 
         {/* チャットエリア */}
-        <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+        <div
+          className={`flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden ${selectedTarget ? 'animate-view-fade' : ''}`}
+          key={selectedTarget ? `${selectedTarget.type}-${selectedTarget.data.id}` : 'empty'}
+        >
           {selectedTarget ? (
             <>
               {/* チャットヘッダー */}

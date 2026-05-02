@@ -2668,6 +2668,24 @@ html {
   animation: modalFadeOut 0.2s ease-in forwards;
 }
 
+/* Tailwind arbitrary values that aren't pre-compiled */
+.h-\[82vh\] {
+  height: 82vh;
+}
+
+.max-h-\[82vh\] {
+  max-height: 82vh;
+}
+
+@media (min-width: 640px) {
+  .sm\:max-h-\[88vh\] {
+    max-height: 88vh;
+  }
+  .sm\:max-h-\[85vh\] {
+    max-height: 85vh;
+  }
+}
+
 /* 画面遷移用フェード（display:none→可視で再生される） */
 @keyframes viewFadeIn {
   from {
