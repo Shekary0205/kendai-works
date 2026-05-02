@@ -506,7 +506,11 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, onBack, o
         body: fd,
       });
       const r = await res.json();
+      console.log('[Minutes] サーバー応答:', r);
       if (res.ok && r.success) {
+        if (r.pdfUploadError) {
+          alert(`議事録を保存しましたが、PDFのアップロードに失敗しました:\n${r.pdfUploadError}`);
+        }
         onCreated();
       } else {
         alert(r.error || '登録に失敗しました');

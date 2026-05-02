@@ -1521,19 +1521,43 @@ app.post("/make-server-04680042/meeting-minutes/:organizationId", async (c) => {
     const createdByName = senderData?.user?.user_metadata?.name || 'メンバー';
 
     // PDFをStorageにアップロード
+    // 日本語パス回避のため部門コードでファイル名を生成
+    const DEPT_CODE: Record<string, string> = {
+      '全体': 'all', '幹部': 'exec', '内部': 'internal', '外部': 'external',
+      '広報': 'pr', '企画': 'plan', '門': 'gate', '花火': 'fireworks',
+      '会計': 'accounting', '書記': 'secretary',
+    };
     let pdfPath: string | null = null;
+    let pdfUploadError: string | null = null;
     if (pdfFile && pdfFile.size > 0) {
-      const safeDept = department.replace(/[\\/]/g, '_');
+      const deptCode = DEPT_CODE[department] || 'other';
       const ts = Date.now();
-      pdfPath = `${organizationId}/${safeDept}/${ts}.pdf`;
-      const arrayBuffer = await pdfFile.arrayBuffer();
-      const { error: upErr } = await supabase.storage
-        .from('meeting-minutes')
-        .upload(pdfPath, arrayBuffer, { contentType: 'application/pdf' });
-      if (upErr) {
-        console.error('PDF upload error:', upErr);
+      const rand = Math.random().toString(36).slice(2, 8);
+      pdfPath = `${organizationId}/${deptCode}/${ts}_${rand}.pdf`;
+      try {
+        // File を Blob に変換して uploadする (一部環境で File 直接渡しが失敗するため)
+        const arrayBuffer = await pdfFile.arrayBuffer();
+        console.log(`[Minutes] PDF buffer size: ${arrayBuffer.byteLength}, path: ${pdfPath}`);
+        const { error: upErr } = await supabase.storage
+          .from('meeting-minutes')
+          .upload(pdfPath, new Uint8Array(arrayBuffer), {
+            contentType: 'application/pdf',
+            upsert: false,
+          });
+        if (upErr) {
+          console.error('[Minutes] PDF upload error:', upErr);
+          pdfUploadError = `${upErr.message || ''} ${(upErr as any)?.statusCode || ''}`.trim();
+          pdfPath = null;
+        } else {
+          console.log('[Minutes] PDF uploaded successfully:', pdfPath);
+        }
+      } catch (uploadException: any) {
+        console.error('[Minutes] PDF upload exception:', uploadException);
+        pdfUploadError = uploadException?.message || 'unknown upload error';
         pdfPath = null;
       }
+    } else {
+      console.log('[Minutes] PDFファイルが未受信 (pdfFile:', pdfFile, ', size:', pdfFile?.size, ')');
     }
 
     const { data: inserted, error: insertError } = await supabase
@@ -1563,7 +1587,7 @@ app.post("/make-server-04680042/meeting-minutes/:organizationId", async (c) => {
       return c.json({ error: '議事録の保存に失敗しました' }, 500);
     }
 
-    return c.json({ success: true, minute: inserted });
+    return c.json({ success: true, minute: inserted, pdfUploadError });
   } catch (error: any) {
     console.error('Create minute error:', error);
     return c.json({ error: `エラー: ${error.message}` }, 500);
