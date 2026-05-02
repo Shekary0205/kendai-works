@@ -1625,10 +1625,9 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
 }
 
 function EventDetailModal({ event, organizationId, organizationName, organizationMembers, currentUserId, userRole, onClose, onEdit, onDelete }: EventDetailModalProps) {
-  // モーダル開閉アニメ（mountと同時にtrue、closeアニメ後に親へonClose通知）
-  const [isOpen, setIsOpen] = useState(true);
-  const animModal = useAnimatedModal(isOpen, onClose);
-  const handleAnimatedClose = () => setIsOpen(false);
+  // モーダル開閉アニメ（mountと同時に表示、requestCloseでアニメ後に親へonClose通知）
+  const animModal = useAnimatedModal(true, onClose);
+  const handleAnimatedClose = animModal.requestClose;
 
   // コメントの初期stateをキャッシュから同期取得（ロード時間ゼロ化）
   const commentsUrl = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}/${event.id}/comments`;
@@ -2019,10 +2018,9 @@ interface EventModalProps {
 }
 
 function EventModal({ date, event, organizationId, organizationName, organizationMembers, currentUserId, onClose, onSave, onDelete }: EventModalProps) {
-  // モーダル開閉アニメ
-  const [isOpen, setIsOpen] = useState(true);
-  const animModal = useAnimatedModal(isOpen, onClose);
-  const handleAnimatedClose = () => setIsOpen(false);
+  // モーダル開閉アニメ（mountと同時に表示、requestCloseでアニメ後に親へonClose通知）
+  const animModal = useAnimatedModal(true, onClose);
+  const handleAnimatedClose = animModal.requestClose;
 
   const { filterMember, FilterBar } = useMemberFilter({ organizationId, organizationName, members: organizationMembers });
   const [title, setTitle] = useState(event?.title || '');
