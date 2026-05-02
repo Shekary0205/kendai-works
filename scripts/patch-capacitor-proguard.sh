@@ -14,6 +14,8 @@ node_modules/@capacitor/push-notifications/android/build.gradle
 node_modules/@capacitor/preferences/android/build.gradle
 node_modules/@capacitor/android/capacitor/build.gradle
 node_modules/@capacitor/status-bar/android/build.gradle
+node_modules/@capacitor/filesystem/android/build.gradle
+node_modules/@capacitor/share/android/build.gradle
 "
 
 # OS判定で sed の構文を使い分け
