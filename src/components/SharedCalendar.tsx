@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Plus, X, Users as UsersIcon, Building2, MessageCircle, Send, Pencil, Trash2, Loader2, User, Clock, Calendar as CalendarIcon, MapPin, FileText, CheckSquare, Square, Bell, BellOff, Download } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -1197,10 +1198,12 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
   const handleExportExcel = async () => {
     if (exporting) return;
     setExporting(true);
+    console.log('[Attendance] Excel export started');
     try {
       // 動的インポート: ExcelJSは初回ロード時には読み込まず、Excel出力時にのみ取得
-      const ExcelJSModule = await import('exceljs');
-      const ExcelJS = ExcelJSModule.default;
+      const ExcelJSModule: any = await import('exceljs');
+      const ExcelJS: any = ExcelJSModule.default || ExcelJSModule;
+      console.log('[Attendance] ExcelJS loaded');
 
       const wb = new ExcelJS.Workbook();
       wb.creator = 'KENDAI WORKS';
@@ -1215,6 +1218,14 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
         { width: 18 },  // 出席時刻
       ];
 
+      // 日付情報
+      const dateObj = typeof eventDate === 'string' ? new Date(eventDate) : eventDate;
+      const yyyy = dateObj.getFullYear();
+      const mm = String(dateObj.getMonth() + 1).padStart(2, '0');
+      const dd = String(dateObj.getDate()).padStart(2, '0');
+      const dateStr = `${yyyy}年${dateObj.getMonth() + 1}月${dateObj.getDate()}日`;
+      const eventTimeStr = eventStartTime && eventEndTime ? `${eventStartTime} 〜 ${eventEndTime}` : '';
+
       // タイトル行
       const titleRow = ws.addRow([`${eventTitle} 出席状況`]);
       ws.mergeCells(`A${titleRow.number}:D${titleRow.number}`);
@@ -1223,10 +1234,7 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
       titleRow.height = 24;
 
       // メタ情報
-      const dateObj = typeof eventDate === 'string' ? new Date(eventDate) : eventDate;
-      const dateStr = `${dateObj.getFullYear()}年${dateObj.getMonth() + 1}月${dateObj.getDate()}日`;
-      const timeStr = eventStartTime && eventEndTime ? `${eventStartTime} 〜 ${eventEndTime}` : '';
-      const metaRow1 = ws.addRow([`日時: ${dateStr}${timeStr ? '  ' + timeStr : ''}`]);
+      const metaRow1 = ws.addRow([`日時: ${dateStr}${eventTimeStr ? '  ' + eventTimeStr : ''}`]);
       ws.mergeCells(`A${metaRow1.number}:D${metaRow1.number}`);
       metaRow1.font = { size: 11 };
       if (organizationName) {
@@ -1244,7 +1252,7 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
       const headerRow = ws.addRow(['No', '名前', '出欠', '出席時刻']);
       headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
       headerRow.alignment = { vertical: 'middle', horizontal: 'center' };
-      headerRow.eachCell((cell) => {
+      headerRow.eachCell((cell: any) => {
         cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF4F46E5' } };
         cell.border = {
           top: { style: 'thin', color: { argb: 'FFCCCCCC' } },
@@ -1255,17 +1263,16 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
       });
 
       // 出席者を先に、欠席者を後に並べる
-      const attendedMap = new Map(attendees.map(a => [a.id, a.attendedAt]));
       const sorted = [
         ...attendees.map(a => ({ id: a.id, name: a.name, status: '出席', attendedAt: a.attendedAt })),
         ...absentees.map(a => ({ id: a.id, name: a.name, status: '欠席', attendedAt: '' })),
       ];
 
       sorted.forEach((member, idx) => {
-        const timeStr = member.attendedAt
+        const memberTimeStr = member.attendedAt
           ? new Date(member.attendedAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })
           : '';
-        const row = ws.addRow([idx + 1, member.name, member.status, timeStr]);
+        const row = ws.addRow([idx + 1, member.name, member.status, memberTimeStr]);
         row.alignment = { vertical: 'middle', horizontal: 'center' };
         row.getCell(2).alignment = { vertical: 'middle', horizontal: 'left' };
         // 出欠セルに色付け
@@ -1277,7 +1284,7 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
           statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3F4F6' } };
           statusCell.font = { color: { argb: 'FF6B7280' } };
         }
-        row.eachCell((cell) => {
+        row.eachCell((cell: any) => {
           cell.border = {
             top: { style: 'thin', color: { argb: 'FFEEEEEE' } },
             bottom: { style: 'thin', color: { argb: 'FFEEEEEE' } },
@@ -1287,27 +1294,63 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
         });
       });
 
+      console.log('[Attendance] Workbook built, generating buffer...');
+      const buffer = await wb.xlsx.writeBuffer();
+      console.log('[Attendance] Buffer ready, size:', buffer.byteLength);
+
       // ファイル名（ファイル名に使えない文字を置換）
       const safeTitle = eventTitle.replace(/[\\/:*?"<>|]/g, '_');
-      const yyyy = dateObj.getFullYear();
-      const mm = String(dateObj.getMonth() + 1).padStart(2, '0');
-      const dd = String(dateObj.getDate()).padStart(2, '0');
       const filename = `出席状況_${safeTitle}_${yyyy}${mm}${dd}.xlsx`;
 
-      // ダウンロード
-      const buffer = await wb.xlsx.writeBuffer();
-      const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const blob = new Blob([buffer], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
+
+      // ネイティブアプリ判定（Capacitor WebView では blob ダウンロードが効かない場合があるため）
+      const w = window as any;
+      const isNative = !!(w.Capacitor && (
+        (typeof w.Capacitor.isNativePlatform === 'function' && w.Capacitor.isNativePlatform()) ||
+        w.Capacitor.platform === 'android' ||
+        w.Capacitor.platform === 'ios'
+      ));
+
+      if (isNative && typeof (navigator as any).share === 'function') {
+        // ネイティブ: Web Share API でファイル共有を試みる
+        try {
+          const file = new File([blob], filename, { type: blob.type });
+          const shareData: any = { files: [file], title: filename };
+          if ((navigator as any).canShare && !(navigator as any).canShare(shareData)) {
+            throw new Error('canShare returned false');
+          }
+          await (navigator as any).share(shareData);
+          console.log('[Attendance] Shared via native share');
+          return;
+        } catch (shareErr) {
+          console.warn('[Attendance] Native share failed, falling back to download:', shareErr);
+          // フォールスルーして a タグダウンロードを試行
+        }
+      }
+
+      // 通常ダウンロード（Webブラウザ・iOS Safari ほか）
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
       a.download = filename;
+      a.rel = 'noopener';
+      a.target = '_blank';
       document.body.appendChild(a);
       a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-    } catch (error) {
+      // revoke を遅延（ダウンロード開始を確実にするため）
+      setTimeout(() => {
+        try {
+          document.body.removeChild(a);
+          URL.revokeObjectURL(url);
+        } catch {}
+      }, 1000);
+      console.log('[Attendance] Download triggered');
+    } catch (error: any) {
       console.error('[Attendance] Excel export error:', error);
-      alert('Excel出力に失敗しました');
+      alert(`Excel出力に失敗しました\n${error?.message || ''}`);
     } finally {
       setExporting(false);
     }
@@ -1370,10 +1413,10 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
         </div>
       </div>
 
-      {/* 出席者・欠席者一覧モーダル */}
-      {showModal && (
+      {/* 出席者・欠席者一覧モーダル（Portalで body にレンダー、親のスタッキングコンテキストを回避） */}
+      {showModal && createPortal(
         <div
-          className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center sm:p-4 bg-black/50 animate-modal-fade-in"
+          className="fixed inset-0 z-[200] flex items-end sm:items-center justify-center sm:p-4 bg-black/50 animate-modal-fade-in"
           onClick={() => setShowModal(false)}
           onTouchMove={(e) => e.preventDefault()}
         >
@@ -1461,7 +1504,8 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
               </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </>
   );
@@ -1585,9 +1629,9 @@ function EventDetailModal({ event, organizationId, organizationMembers, currentU
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 animate-modal-fade-in">
       <div className="absolute inset-0 bg-black opacity-50" onClick={onClose}></div>
-      <div className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-2xl max-h-[90vh] overflow-y-auto relative z-10">
+      <div className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-2xl max-h-[90vh] overflow-y-auto relative z-10 animate-modal-slide-up">
         {/* ヘッダー（イベントカラー） */}
         <div className={`${event.color} px-4 sm:px-6 py-4 sm:py-6 rounded-t-2xl`}>
           <div className="flex items-start justify-between">
@@ -1763,13 +1807,13 @@ function EventDetailModal({ event, organizationId, organizationMembers, currentU
             </div>
 
             {/* コメント入力 */}
-            <div className="flex gap-2 items-stretch">
+            <div className="flex gap-2">
               <input
                 type="text"
                 value={newComment}
                 onChange={(e) => setNewComment(e.target.value)}
                 placeholder="コメントを入力..."
-                className="flex-1 min-w-0 px-3 sm:px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
+                className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
@@ -1780,8 +1824,7 @@ function EventDetailModal({ event, organizationId, organizationMembers, currentU
               <button
                 onClick={addComment}
                 disabled={!newComment.trim() || sendingComment}
-                className="flex-shrink-0 w-11 h-11 flex items-center justify-center bg-blue-500 text-white rounded-lg hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                aria-label="送信"
+                className="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
                 {sendingComment ? (
                   <Loader2 className="w-5 h-5 animate-spin" />
