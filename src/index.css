@@ -2673,8 +2673,16 @@ html {
   height: 82vh;
 }
 
+.h-\[92vh\] {
+  height: 92vh;
+}
+
 .max-h-\[82vh\] {
   max-height: 82vh;
+}
+
+.max-h-\[92vh\] {
+  max-height: 92vh;
 }
 
 @media (min-width: 640px) {
@@ -2683,6 +2691,9 @@ html {
   }
   .sm\:max-h-\[85vh\] {
     max-height: 85vh;
+  }
+  .sm\:max-h-\[90vh\] {
+    max-height: 90vh;
   }
 }
 
