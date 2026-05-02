@@ -67,8 +67,9 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
   const [addingCategory, setAddingCategory] = useState(false);
   const [deleteCategoryTarget, setDeleteCategoryTarget] = useState<Category | null>(null);
   const [deletingCategory, setDeletingCategory] = useState(false);
-  // IME (日本語入力) 中フラグ — true の間は Enter キーで送信されないようにする
-  const [isComposingCategory, setIsComposingCategory] = useState(false);
+  // IME (日本語入力) 中フラグ — useRef で re-render を起こさず IME state を壊さない
+  // (Android Capacitor WebView は controlled input の value 再代入で IME composition を中断する)
+  const isComposingCategoryRef = useRef(false);
 
   const supabase = createClient();
   const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/meeting-minutes/${organizationId}`;
@@ -506,46 +507,61 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
               </div>
               <div className="flex-1 overflow-y-auto p-4 space-y-3">
                 {/* 追加フォーム
-                    IME (日本語入力) 確定時の Enter で誤って submit が走るのを防ぐ:
-                    - compositionstart/end で isComposingCategory を切替
-                    - onSubmit で IME 中は処理を中断
-                    - onKeyDown でも IME 中の Enter は無効化 */}
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (isComposingCategory) return;
-                    handleAddCategory();
-                  }}
-                  className="flex gap-2"
-                >
+                    Android WebView IME 対応:
+                    - <form> ではなく <div> を使用 (Enter で予期せぬ submit を起こさない)
+                    - composition フラグは useRef (state 更新による re-render が IME state を破壊するため)
+                    - compositionend で value を最終同期
+                    - keyCode 229 / nativeEvent.isComposing も Enter ガード */}
+                <div className="flex gap-2">
                   <input
                     type="text"
                     value={newCategoryName}
-                    onChange={(e) => setNewCategoryName(e.target.value)}
-                    onCompositionStart={() => setIsComposingCategory(true)}
-                    onCompositionEnd={() => setIsComposingCategory(false)}
+                    onChange={(e) => {
+                      // IME composition 中は value 再代入で composition が壊れるため
+                      // composition 中は state 更新せず、compositionend で最終確定する
+                      if (isComposingCategoryRef.current) return;
+                      setNewCategoryName(e.target.value);
+                    }}
+                    onCompositionStart={() => {
+                      isComposingCategoryRef.current = true;
+                    }}
+                    onCompositionEnd={(e) => {
+                      isComposingCategoryRef.current = false;
+                      // composition 終了時にその時点の最終 value を state に取り込む
+                      setNewCategoryName((e.target as HTMLInputElement).value);
+                    }}
                     onKeyDown={(e) => {
-                      // IME 確定中の Enter (keyCode 229 / isComposing true) はスキップ
+                      // IME 確定 Enter は無視
                       if (e.key === 'Enter') {
-                        if (isComposingCategory || (e.nativeEvent as any).isComposing || e.keyCode === 229) {
+                        if (
+                          isComposingCategoryRef.current
+                          || (e.nativeEvent as any).isComposing
+                          || e.keyCode === 229
+                        ) {
                           return;
+                        }
+                        e.preventDefault();
+                        if (newCategoryName.trim() && !addingCategory) {
+                          handleAddCategory();
                         }
                       }
                     }}
                     placeholder="新しいカテゴリ名"
                     maxLength={30}
                     enterKeyHint="done"
+                    autoComplete="off"
                     className="flex-1 px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:ring-2 focus:ring-blue-200 focus:outline-none text-gray-900 text-sm"
                   />
                   <button
-                    type="submit"
+                    type="button"
+                    onClick={() => handleAddCategory()}
                     disabled={!newCategoryName.trim() || addingCategory}
                     className="px-4 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 border-2 border-blue-200 rounded-lg font-bold text-sm disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
                   >
                     {addingCategory ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
                     追加
                   </button>
-                </form>
+                </div>
 
                 {/* 一覧 */}
                 {categories.length === 0 ? (
