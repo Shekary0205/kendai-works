@@ -103,6 +103,7 @@ interface ProjectManagementProps {
   onClearSelection?: () => void;
   unreadTaskNotifications?: UnreadTaskNotification[];
   onTaskNotificationsRead?: (notificationIds: string[]) => void;
+  onModalOpenChange?: (open: boolean) => void;
 }
 
 export function ProjectManagement({
@@ -116,7 +117,8 @@ export function ProjectManagement({
   initialSelectedProjectId,
   onClearSelection,
   unreadTaskNotifications = [],
-  onTaskNotificationsRead
+  onTaskNotificationsRead,
+  onModalOpenChange
 }: ProjectManagementProps) {
   // キャッシュから初期値を同期取得（ロード時間ゼロ化）
   const initialProjects = (() => {
@@ -151,6 +153,22 @@ export function ProjectManagement({
   interface ShareGroupEntry { id: string; name: string; memberCount: number }
   const [showTaskShareModal, setShowTaskShareModal] = useState(false);
   const [sharingTask, setSharingTask] = useState<ProjectTask | null>(null);
+
+  // モーダル/詳細表示中はタブバーを非表示にする (Dashboard 経由)
+  useEffect(() => {
+    const anyOpen = showAddProjectModal || showEditProjectModal || showAddTaskModal
+      || showTaskDetailModal || showProjectNotesModal || showTaskShareModal;
+    onModalOpenChange?.(anyOpen);
+  }, [
+    showAddProjectModal, showEditProjectModal, showAddTaskModal,
+    showTaskDetailModal, showProjectNotesModal, showTaskShareModal,
+    onModalOpenChange,
+  ]);
+
+  // アンマウント時もOFFを通知
+  useEffect(() => {
+    return () => onModalOpenChange?.(false);
+  }, [onModalOpenChange]);
   const [sharingTaskProject, setSharingTaskProject] = useState<Project | null>(null);
   const [shareTab, setShareTab] = useState<'members' | 'groups'>('members');
   const [shareTargetMembers, setShareTargetMembers] = useState<ShareMemberEntry[]>([]);

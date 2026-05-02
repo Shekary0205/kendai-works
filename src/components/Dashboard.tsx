@@ -68,6 +68,7 @@ export function Dashboard({
   // チャット会話中（相手選択済み）かどうか
   const [inChatConversation, setInChatConversation] = useState(false);
   const [inCalendarModal, setInCalendarModal] = useState(false); // スケジュール系モーダル表示中
+  const [inProjectModal, setInProjectModal] = useState(false); // プロジェクト系モーダル表示中
   // プッシュ通知からの支出伺い詳細ナビゲーション用
   const [initialExpenseId, setInitialExpenseId] = useState<string | null>(null);
   // チャットからのアンケートナビゲーション用
@@ -846,6 +847,7 @@ export function Dashboard({
                 .filter(n => !n.read && (n.type === 'task_assigned' || n.type === 'task_comment') && n.relatedId)
                 .map(n => ({ notificationId: n.id, relatedId: n.relatedId! }))}
               onTaskNotificationsRead={(ids) => markNotificationsByIdsAsRead(ids)}
+              onModalOpenChange={setInProjectModal}
             />
           </div>
         </div>
@@ -987,8 +989,8 @@ export function Dashboard({
         </div>
       </div>
 
-      {/* 下部タブバー（チャット会話中・スケジュール系モーダル表示中は非表示） */}
-      <nav className={`bg-white border-t border-gray-200 flex-shrink-0 ${(activeTab === 'chat' && inChatConversation) || inCalendarModal ? 'hidden' : ''}`} style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+      {/* 下部タブバー（チャット会話中・スケジュール/プロジェクト系モーダル表示中は非表示） */}
+      <nav className={`bg-white border-t border-gray-200 flex-shrink-0 ${(activeTab === 'chat' && inChatConversation) || inCalendarModal || inProjectModal ? 'hidden' : ''}`} style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
         <div className="flex items-center justify-around h-14">
           {tabs.map(tab => (
             <button
