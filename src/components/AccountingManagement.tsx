@@ -898,7 +898,7 @@ export function AccountingManagement({
   // ===== ビュー: 予算項目一覧 =====
   if (view === 'list') {
     return (
-      <div className="max-w-4xl mx-auto">
+      <div key="acc-list" className="max-w-4xl mx-auto animate-view-enter">
         {/* ヘッダー */}
         <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 mb-6">
           <div className="flex items-center justify-between mb-4">
@@ -1130,7 +1130,7 @@ export function AccountingManagement({
   // ===== ビュー: 予算項目登録 =====
   if (view === 'addBudget') {
     return (
-      <div className="max-w-lg mx-auto">
+      <div key="acc-addBudget" className="max-w-lg mx-auto animate-view-enter">
         <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
           <div className="flex items-center gap-3 mb-6">
             <button onClick={() => setView('list')} className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
@@ -1199,7 +1199,7 @@ export function AccountingManagement({
     const approvedItems = budgetItems.filter(item => item.status === 'approved');
 
     return (
-      <div className="max-w-lg mx-auto">
+      <div key="acc-addExpense" className="max-w-lg mx-auto animate-view-enter">
         <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
           <div className="flex items-center gap-3 mb-6">
             <button onClick={() => setView('list')} className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
@@ -1366,7 +1366,7 @@ export function AccountingManagement({
   // ===== ビュー: 予算項目詳細 =====
   if (view === 'budgetDetail' && selectedBudget) {
     return (
-      <div className="max-w-4xl mx-auto">
+      <div key="acc-budgetDetail" className="max-w-4xl mx-auto animate-view-enter">
         <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 mb-6">
           <div className="flex items-center gap-3 mb-4">
             <button onClick={() => { setView('list'); setSelectedBudget(null); }} className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
@@ -1447,7 +1447,7 @@ export function AccountingManagement({
   // ===== ビュー: 支出伺い詳細 =====
   if (view === 'expenseDetail' && selectedExpense) {
     return (
-      <div className="max-w-lg mx-auto">
+      <div key="acc-expenseDetail" className="max-w-lg mx-auto animate-view-enter">
         <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
           <div className="flex items-center gap-3 mb-6">
             <button

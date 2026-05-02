@@ -892,7 +892,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
   }
 
   return (
-    <div className="space-y-6">
+    <div key={`survey-${view}`} className="space-y-6 animate-view-enter">
       {/* ヘッダー */}
       <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
         <button
