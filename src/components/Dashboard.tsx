@@ -206,7 +206,7 @@ export function Dashboard({
   }, [navigatedFromCalendar, setActiveTab]);
 
   // メンバー情報
-  interface Member { id: string; name: string; }
+  interface Member { id: string; name: string; role?: string; position?: string; }
   interface CrossOrgMemberGroup { organizationName: string; members: Member[]; }
   const [members, setMembers] = useState<Member[]>([]);
   const [crossOrgMemberGroups, setCrossOrgMemberGroups] = useState<CrossOrgMemberGroup[]>([]);
@@ -227,7 +227,12 @@ export function Dashboard({
         const applyMembersResult = (result: any) => {
           if (result?.currentUserRole) setCurrentUserRole(result.currentUserRole);
           if (result?.members) {
-            setMembers(result.members.map((m: { id: string; name: string }) => ({ id: m.id, name: m.name })));
+            setMembers(result.members.map((m: { id: string; name: string; role?: string; position?: string }) => ({
+              id: m.id,
+              name: m.name,
+              role: m.role,
+              position: m.position,
+            })));
           }
         };
         await fetchSWR<any>(

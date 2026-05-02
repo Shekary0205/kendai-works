@@ -3,6 +3,7 @@ import { Plus, X, User, Calendar, Trash2, MapPin, Loader2, Folder, Tag, ArrowLef
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
+import { useMemberFilter } from './MemberFilterBar';
 
 interface Assignee {
   id: string;
@@ -74,6 +75,8 @@ interface TaskHistory {
 interface Member {
   id: string;
   name: string;
+  role?: string;
+  position?: string;
 }
 
 interface CrossOrgMemberGroup {
@@ -104,6 +107,8 @@ export function TodoList({
   onClearSelection,
   onTaskDetailOpen
 }: TodoListProps) {
+  // メンバー絞り込み（部門・役職）— インライン編集フォームで使用
+  const editFilter = useMemberFilter({ organizationId, organizationName, members: organizationMembers });
   const [todos, setTodos] = useState<Todo[]>([]);
   const [assignedTodos, setAssignedTodos] = useState<Todo[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -804,6 +809,8 @@ export function TodoList({
       {showAddModal && (
         <TodoModal
           mode="create"
+          organizationId={organizationId}
+          organizationName={organizationName}
           organizationMembers={organizationMembers}
           crossOrgMemberGroups={crossOrgMemberGroups}
           projects={projects}
@@ -882,6 +889,8 @@ export function TodoList({
 interface TodoModalProps {
   mode: 'create' | 'edit';
   todo?: Todo;
+  organizationId: string;
+  organizationName: string;
   organizationMembers: Member[];
   crossOrgMemberGroups?: CrossOrgMemberGroup[];
   projects: Project[];
@@ -899,7 +908,8 @@ interface TodoModalProps {
   }) => Promise<void>;
 }
 
-function TodoModal({ mode, todo, organizationMembers, crossOrgMemberGroups = [], projects, categories, currentUserId, onClose, onSave }: TodoModalProps) {
+function TodoModal({ mode, todo, organizationId, organizationName, organizationMembers, crossOrgMemberGroups = [], projects, categories, currentUserId, onClose, onSave }: TodoModalProps) {
+  const { filterMember, FilterBar } = useMemberFilter({ organizationId, organizationName, members: organizationMembers });
   const [title, setTitle] = useState(todo?.title || '');
   const [description, setDescription] = useState(todo?.description || '');
   const [dueDate, setDueDate] = useState(todo?.due_date || '');
@@ -1044,9 +1054,10 @@ function TodoModal({ mode, todo, organizationMembers, crossOrgMemberGroups = [],
                 </button>
               </div>
             )}
+            {!showCrossOrg && <FilterBar />}
             <div className={`border rounded-lg p-3 sm:p-4 max-h-36 sm:max-h-48 overflow-y-auto ${selectedAssignees.length === 0 ? 'border-red-300' : 'border-gray-300'}`}>
               {!showCrossOrg ? (
-                organizationMembers.map((member) => (
+                organizationMembers.filter(filterMember).map((member) => (
                   <label key={member.id} className="flex items-center py-1.5 sm:py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
                     <input type="checkbox" checked={selectedAssignees.includes(member.id)} onChange={() => toggleAssignee(member.id)} className="w-4 h-4 text-green-600 rounded focus:ring-2 focus:ring-green-500" />
                     <span className="ml-3 text-gray-700 text-sm sm:text-base">{member.name}</span>
@@ -1897,9 +1908,10 @@ function TodoDetailView({
                       </button>
                     </div>
                   )}
+                  {!showCrossOrgEdit && <editFilter.FilterBar />}
                   <div className="border border-gray-300 rounded-lg p-4 max-h-48 overflow-y-auto">
                     {!showCrossOrgEdit ? (
-                      organizationMembers.map((member) => (
+                      organizationMembers.filter(editFilter.filterMember).map((member) => (
                         <label key={member.id} className="flex items-center py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
                           <input type="checkbox" checked={editAssignees.includes(member.id)} onChange={() => toggleAssignee(member.id)} className="w-4 h-4 text-green-600 rounded focus:ring-2 focus:ring-green-500" />
                           <span className="ml-3 text-gray-700">{member.name}</span>

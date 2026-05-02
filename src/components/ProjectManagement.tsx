@@ -4,6 +4,7 @@ import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
 import { fetchSWR, getCached, endpoints } from '../utils/dataCache';
+import { useMemberFilter } from './MemberFilterBar';
 
 interface Assignee {
   id: string;
@@ -53,6 +54,8 @@ export interface Project {
 interface Member {
   id: string;
   name: string;
+  role?: string;
+  position?: string;
 }
 
 interface TaskHistory {
@@ -1147,6 +1150,8 @@ export function ProjectManagement({
       {showAddProjectModal && (
         <ProjectModal
           mode="create"
+          organizationId={organizationId}
+          organizationName={organizationName}
           organizationMembers={organizationMembers}
           crossOrgMemberGroups={crossOrgMemberGroups}
           onClose={() => setShowAddProjectModal(false)}
@@ -1164,6 +1169,8 @@ export function ProjectManagement({
         <ProjectModal
           mode="edit"
           project={selectedProject}
+          organizationId={organizationId}
+          organizationName={organizationName}
           organizationMembers={organizationMembers}
           crossOrgMemberGroups={crossOrgMemberGroups}
           onClose={() => {
@@ -1184,6 +1191,8 @@ export function ProjectManagement({
       {showAddTaskModal && selectedProject && (
         <TaskModal
           mode="create"
+          organizationId={organizationId}
+          organizationName={organizationName}
           organizationMembers={organizationMembers}
           crossOrgMemberGroups={crossOrgMemberGroups}
           onClose={() => {
@@ -1523,7 +1532,8 @@ interface ProjectModalProps {
   }) => Promise<void>;
 }
 
-function ProjectModal({ mode, project, organizationMembers, crossOrgMemberGroups = [], onClose, onSave }: ProjectModalProps) {
+function ProjectModal({ mode, project, organizationId, organizationName, organizationMembers, crossOrgMemberGroups = [], onClose, onSave }: ProjectModalProps & { organizationId: string; organizationName: string }) {
+  const { filterMember, FilterBar } = useMemberFilter({ organizationId, organizationName, members: organizationMembers });
   const [title, setTitle] = useState(project?.title || '');
   const [description, setDescription] = useState(project?.description || '');
   const [status, setStatus] = useState(project?.status || 'planning');
@@ -1662,9 +1672,10 @@ function ProjectModal({ mode, project, organizationMembers, crossOrgMemberGroups
                 </button>
               </div>
             )}
+            {!showCrossOrg && <FilterBar />}
             <div className="border border-gray-300 rounded-lg p-4 max-h-48 overflow-y-auto">
               {!showCrossOrg ? (
-                organizationMembers.map((member) => (
+                organizationMembers.filter(filterMember).map((member) => (
                   <label key={member.id} className="flex items-center py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
                     <input
                       type="checkbox"
@@ -1737,6 +1748,8 @@ function ProjectModal({ mode, project, organizationMembers, crossOrgMemberGroups
 interface TaskModalProps {
   mode: 'create' | 'edit';
   task?: ProjectTask;
+  organizationId: string;
+  organizationName: string;
   organizationMembers: Member[];
   crossOrgMemberGroups?: CrossOrgMemberGroup[];
   onClose: () => void;
@@ -1749,7 +1762,8 @@ interface TaskModalProps {
   }) => Promise<void>;
 }
 
-function TaskModal({ mode, task, organizationMembers, crossOrgMemberGroups = [], onClose, onSave }: TaskModalProps) {
+function TaskModal({ mode, task, organizationId, organizationName, organizationMembers, crossOrgMemberGroups = [], onClose, onSave }: TaskModalProps) {
+  const { filterMember, FilterBar } = useMemberFilter({ organizationId, organizationName, members: organizationMembers });
   const [title, setTitle] = useState(task?.title || '');
   const [description, setDescription] = useState(task?.description || '');
   const [dueDate, setDueDate] = useState(task?.due_date || '');
@@ -1856,9 +1870,10 @@ function TaskModal({ mode, task, organizationMembers, crossOrgMemberGroups = [],
                 </button>
               </div>
             )}
+            {!showCrossOrg && <FilterBar />}
             <div className="border border-gray-300 rounded-lg p-4 max-h-48 overflow-y-auto">
               {!showCrossOrg ? (
-                organizationMembers.map((member) => (
+                organizationMembers.filter(filterMember).map((member) => (
                   <label key={member.id} className="flex items-center py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
                     <input
                       type="checkbox"

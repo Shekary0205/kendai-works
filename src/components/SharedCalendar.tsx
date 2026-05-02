@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
+import { useMemberFilter } from './MemberFilterBar';
 import { ChevronLeft, ChevronRight, Plus, X, Users as UsersIcon, Building2, MessageCircle, Send, Pencil, Trash2, Loader2, User, Clock, Calendar as CalendarIcon, MapPin, FileText, CheckSquare, Square, Bell, BellOff, Download } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -80,6 +81,8 @@ interface Comment {
 interface Member {
   id: string;
   name: string;
+  role?: string;
+  position?: string;
 }
 
 interface SharedCalendarProps {
@@ -975,6 +978,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
         <EventDetailModal
           event={selectedEvent}
           organizationId={organizationId}
+          organizationName={organizationName}
           organizationMembers={organizationMembers}
           currentUserId={currentUserId}
           userRole={userRole}
@@ -999,6 +1003,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
           date={selectedDate}
           event={selectedEvent}
           organizationId={organizationId}
+          organizationName={organizationName}
           organizationMembers={organizationMembers}
           currentUserId={currentUserId}
           onClose={() => {
@@ -1167,6 +1172,7 @@ function OtherOrgTaskModal({ task, onClose }: OtherOrgTaskModalProps) {
 interface EventDetailModalProps {
   event: Event;
   organizationId: string;
+  organizationName: string;
   organizationMembers: Member[];
   currentUserId: string;
   userRole: 'admin' | 'member';
@@ -1177,7 +1183,7 @@ interface EventDetailModalProps {
 
 // イベント詳細内で出席状況を表示するセクション
 // ボタンをタップすると出席者・欠席者一覧モーダルを開く（人数が多い場合に対応）
-function AttendanceStatusSection({ eventId, organizationId, participants, eventTitle, eventDate, eventStartTime, eventEndTime, organizationName }: {
+function AttendanceStatusSection({ eventId, organizationId, participants, eventTitle, eventDate, eventStartTime, eventEndTime, organizationName, organizationMembers }: {
   eventId: string;
   organizationId: string;
   participants: { id: string; name: string }[];
@@ -1186,6 +1192,7 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
   eventStartTime?: string;
   eventEndTime?: string;
   organizationName?: string;
+  organizationMembers?: Member[];
 }) {
   const [attendees, setAttendees] = useState<{ id: string; name: string; attendedAt: string }[]>([]);
   const [absentees, setAbsentees] = useState<{ id: string; name: string }[]>([]);
@@ -1193,6 +1200,21 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
   const [showModal, setShowModal] = useState(false);
   const [exporting, setExporting] = useState(false);
   const supabase = createClient();
+
+  // フィルタ用：参加者全員を FilterableMember として渡す
+  const filterableParticipants = useMemo(() => {
+    const memberMap = new Map((organizationMembers || []).map(m => [m.id, m]));
+    return participants.map(p => {
+      const m = memberMap.get(p.id);
+      return { id: p.id, name: p.name, role: m?.role, position: m?.position };
+    });
+  }, [participants, organizationMembers]);
+
+  const { filterMember, FilterBar, deptMap, isFujiryusai } = useMemberFilter({
+    organizationId,
+    organizationName: organizationName || '',
+    members: filterableParticipants,
+  });
 
   // Excel出力（テンプレートベース）
   const handleExportExcel = async () => {
@@ -1236,43 +1258,106 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
       // A4: サマリー
       ws.getCell('A4').value = `出席 ${attendees.length}名 / 欠席 ${absentees.length}名 / 計 ${participants.length}名`;
 
-      // 6) データ行を追加（7行目以降に挿入）
+      // 6) データ行を追加（7行目以降に挿入）— 全体シート
       const sorted = [
         ...attendees.map(a => ({ id: a.id, name: a.name, status: '出席', attendedAt: a.attendedAt })),
         ...absentees.map(a => ({ id: a.id, name: a.name, status: '欠席', attendedAt: '' })),
       ];
 
-      const dataStartRow = 7;
-      sorted.forEach((member, idx) => {
-        const rowNum = dataStartRow + idx;
-        const memberTimeStr = member.attendedAt
-          ? new Date(member.attendedAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })
-          : '';
-        const row = ws.getRow(rowNum);
-        row.values = [idx + 1, member.name, member.status, memberTimeStr];
-        row.alignment = { vertical: 'middle', horizontal: 'center' };
-        row.getCell(2).alignment = { vertical: 'middle', horizontal: 'left' };
-        // 出欠セルの色付け
-        const statusCell = row.getCell(3);
-        if (member.status === '出席') {
-          statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD1FAE5' } };
-          statusCell.font = { color: { argb: 'FF065F46' }, bold: true };
-        } else {
-          statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3F4F6' } };
-          statusCell.font = { color: { argb: 'FF6B7280' } };
-        }
-        // 罫線
-        ['A', 'B', 'C', 'D'].forEach((col) => {
-          const cell = row.getCell(col);
-          cell.border = {
-            top: { style: 'thin', color: { argb: 'FFEEEEEE' } },
-            bottom: { style: 'thin', color: { argb: 'FFEEEEEE' } },
-            left: { style: 'thin', color: { argb: 'FFEEEEEE' } },
-            right: { style: 'thin', color: { argb: 'FFEEEEEE' } },
-          };
+      const fillRows = (sheet: any, list: typeof sorted, startRow: number) => {
+        list.forEach((member, idx) => {
+          const rowNum = startRow + idx;
+          const memberTimeStr = member.attendedAt
+            ? new Date(member.attendedAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })
+            : '';
+          const row = sheet.getRow(rowNum);
+          row.values = [idx + 1, member.name, member.status, memberTimeStr];
+          row.alignment = { vertical: 'middle', horizontal: 'center' };
+          row.getCell(2).alignment = { vertical: 'middle', horizontal: 'left' };
+          // 出欠セルの色付け
+          const statusCell = row.getCell(3);
+          if (member.status === '出席') {
+            statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD1FAE5' } };
+            statusCell.font = { color: { argb: 'FF065F46' }, bold: true };
+          } else {
+            statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3F4F6' } };
+            statusCell.font = { color: { argb: 'FF6B7280' } };
+          }
+          // 罫線
+          ['A', 'B', 'C', 'D'].forEach((col) => {
+            const cell = row.getCell(col);
+            cell.border = {
+              top: { style: 'thin', color: { argb: 'FFEEEEEE' } },
+              bottom: { style: 'thin', color: { argb: 'FFEEEEEE' } },
+              left: { style: 'thin', color: { argb: 'FFEEEEEE' } },
+              right: { style: 'thin', color: { argb: 'FFEEEEEE' } },
+            };
+          });
+          row.commit();
         });
-        row.commit();
-      });
+      };
+
+      fillRows(ws, sorted, 7);
+
+      // 6.5) 藤龍祭実行委員会の場合は部門ごとのシートも追加
+      if (isFujiryusai && deptMap.size > 0) {
+        const FUJIRYUSAI_DEPARTMENTS = ['内部', '外部', '広報', '企画', '門', '花火', '会計', '書記'];
+        // 元シート名を「全体」へリネーム
+        ws.name = '全体';
+
+        for (const dept of FUJIRYUSAI_DEPARTMENTS) {
+          const deptList = sorted.filter(m => (deptMap.get(m.id) || []).includes(dept));
+          if (deptList.length === 0) continue;
+
+          const deptWs = wb.addWorksheet(dept);
+          deptWs.columns = [
+            { width: 6 },
+            { width: 24 },
+            { width: 12 },
+            { width: 18 },
+          ];
+          // ヘッダー領域をコピー（タイトル/日時/団体/サマリー/列ヘッダー）
+          const deptAttended = deptList.filter(m => m.status === '出席').length;
+          const deptAbsent = deptList.length - deptAttended;
+
+          deptWs.getCell('A1').value = `${eventTitle} 出席状況 - ${dept}`;
+          deptWs.mergeCells('A1:D1');
+          deptWs.getCell('A1').font = { size: 14, bold: true };
+          deptWs.getCell('A1').alignment = { vertical: 'middle', horizontal: 'center' };
+          deptWs.getRow(1).height = 26;
+
+          deptWs.getCell('A2').value = `日時: ${dateStr}${eventTimeStr ? '  ' + eventTimeStr : ''}`;
+          deptWs.mergeCells('A2:D2');
+          deptWs.getCell('A2').font = { size: 11 };
+
+          deptWs.getCell('A3').value = `部門: ${dept}`;
+          deptWs.mergeCells('A3:D3');
+          deptWs.getCell('A3').font = { size: 11, bold: true, color: { argb: 'FF6D28D9' } };
+
+          deptWs.getCell('A4').value = `出席 ${deptAttended}名 / 欠席 ${deptAbsent}名 / 計 ${deptList.length}名`;
+          deptWs.mergeCells('A4:D4');
+          deptWs.getCell('A4').font = { size: 11, color: { argb: 'FF555555' } };
+
+          // 列ヘッダー(6行目)
+          const deptHeader = deptWs.getRow(6);
+          deptHeader.values = ['No', '名前', '出欠', '出席時刻'];
+          deptHeader.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+          deptHeader.alignment = { vertical: 'middle', horizontal: 'center' };
+          deptHeader.height = 22;
+          ['A6', 'B6', 'C6', 'D6'].forEach((addr: string) => {
+            const c = deptWs.getCell(addr);
+            c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF4F46E5' } };
+            c.border = {
+              top: { style: 'thin', color: { argb: 'FFCCCCCC' } },
+              bottom: { style: 'thin', color: { argb: 'FFCCCCCC' } },
+              left: { style: 'thin', color: { argb: 'FFCCCCCC' } },
+              right: { style: 'thin', color: { argb: 'FFCCCCCC' } },
+            };
+          });
+
+          fillRows(deptWs, deptList, 7);
+        }
+      }
 
       // 7) バッファ生成
       console.log('[Attendance] Generating buffer...');
@@ -1460,61 +1545,72 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
               </div>
             </div>
 
-            {/* タブ風のサマリー */}
-            <div className="grid grid-cols-2 border-b flex-shrink-0">
-              <div className="px-4 py-3 text-center bg-green-50">
-                <div className="text-xs text-green-700 font-medium mb-0.5">出席</div>
-                <div className="text-2xl font-bold text-green-700">{attendees.length}</div>
-              </div>
-              <div className="px-4 py-3 text-center bg-gray-50">
-                <div className="text-xs text-gray-600 font-medium mb-0.5">欠席</div>
-                <div className="text-2xl font-bold text-gray-600">{absentees.length}</div>
-              </div>
-            </div>
+            {/* タブ風のサマリー（フィルタ後の人数） */}
+            {(() => {
+              const filteredAttendees = attendees.filter(a => filterMember({ id: a.id, name: a.name }));
+              const filteredAbsentees = absentees.filter(a => filterMember({ id: a.id, name: a.name }));
+              return (
+                <>
+                  <div className="grid grid-cols-2 border-b flex-shrink-0">
+                    <div className="px-4 py-3 text-center bg-green-50">
+                      <div className="text-xs text-green-700 font-medium mb-0.5">出席</div>
+                      <div className="text-2xl font-bold text-green-700">{filteredAttendees.length}</div>
+                    </div>
+                    <div className="px-4 py-3 text-center bg-gray-50">
+                      <div className="text-xs text-gray-600 font-medium mb-0.5">欠席</div>
+                      <div className="text-2xl font-bold text-gray-600">{filteredAbsentees.length}</div>
+                    </div>
+                  </div>
 
-            {/* 一覧 */}
-            <div className="flex-1 overflow-y-auto p-4">
-              {/* 出席者 */}
-              <div className="mb-5">
-                <h4 className="text-sm font-bold text-green-700 mb-2 flex items-center gap-1.5">
-                  <span className="w-2 h-2 bg-green-500 rounded-full"></span>
-                  出席（{attendees.length}名）
-                </h4>
-                {attendees.length === 0 ? (
-                  <p className="text-gray-400 text-xs px-1">まだ出席者はいません</p>
-                ) : (
-                  <ul className="space-y-1">
-                    {attendees.map(a => (
-                      <li key={a.id} className="px-3 py-2 bg-green-50 border border-green-100 rounded-lg text-sm text-gray-800 flex items-center justify-between">
-                        <span>{a.name}</span>
-                        <span className="text-xs text-green-600">
-                          {new Date(a.attendedAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
+                  {/* 一覧 */}
+                  <div className="flex-1 overflow-y-auto p-4">
+                    {/* フィルタ */}
+                    <FilterBar />
 
-              {/* 欠席者 */}
-              <div>
-                <h4 className="text-sm font-bold text-gray-500 mb-2 flex items-center gap-1.5">
-                  <span className="w-2 h-2 bg-gray-400 rounded-full"></span>
-                  欠席（{absentees.length}名）
-                </h4>
-                {absentees.length === 0 ? (
-                  <p className="text-gray-400 text-xs px-1">全員出席しています</p>
-                ) : (
-                  <ul className="space-y-1">
-                    {absentees.map(a => (
-                      <li key={a.id} className="px-3 py-2 bg-gray-50 border border-gray-100 rounded-lg text-sm text-gray-600">
-                        {a.name}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            </div>
+                    {/* 出席者 */}
+                    <div className="mb-5">
+                      <h4 className="text-sm font-bold text-green-700 mb-2 flex items-center gap-1.5">
+                        <span className="w-2 h-2 bg-green-500 rounded-full"></span>
+                        出席（{filteredAttendees.length}名）
+                      </h4>
+                      {filteredAttendees.length === 0 ? (
+                        <p className="text-gray-400 text-xs px-1">{attendees.length === 0 ? 'まだ出席者はいません' : '該当する出席者はいません'}</p>
+                      ) : (
+                        <ul className="space-y-1">
+                          {filteredAttendees.map(a => (
+                            <li key={a.id} className="px-3 py-2 bg-green-50 border border-green-100 rounded-lg text-sm text-gray-800 flex items-center justify-between">
+                              <span>{a.name}</span>
+                              <span className="text-xs text-green-600">
+                                {new Date(a.attendedAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+
+                    {/* 欠席者 */}
+                    <div>
+                      <h4 className="text-sm font-bold text-gray-500 mb-2 flex items-center gap-1.5">
+                        <span className="w-2 h-2 bg-gray-400 rounded-full"></span>
+                        欠席（{filteredAbsentees.length}名）
+                      </h4>
+                      {filteredAbsentees.length === 0 ? (
+                        <p className="text-gray-400 text-xs px-1">{absentees.length === 0 ? '全員出席しています' : '該当する欠席者はいません'}</p>
+                      ) : (
+                        <ul className="space-y-1">
+                          {filteredAbsentees.map(a => (
+                            <li key={a.id} className="px-3 py-2 bg-gray-50 border border-gray-100 rounded-lg text-sm text-gray-600">
+                              {a.name}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
           </div>
         </div>,
         document.body
@@ -1523,7 +1619,7 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
   );
 }
 
-function EventDetailModal({ event, organizationId, organizationMembers, currentUserId, userRole, onClose, onEdit, onDelete }: EventDetailModalProps) {
+function EventDetailModal({ event, organizationId, organizationName, organizationMembers, currentUserId, userRole, onClose, onEdit, onDelete }: EventDetailModalProps) {
   // コメントの初期stateをキャッシュから同期取得（ロード時間ゼロ化）
   const commentsUrl = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}/${event.id}/comments`;
   const cachedComments = (() => {
@@ -1747,6 +1843,8 @@ function EventDetailModal({ event, organizationId, organizationMembers, currentU
             <AttendanceStatusSection
               eventId={event.id}
               organizationId={organizationId}
+              organizationName={organizationName}
+              organizationMembers={organizationMembers}
               participants={event.participants}
               eventTitle={event.title}
               eventDate={event.date}
@@ -1887,6 +1985,7 @@ interface EventModalProps {
   date: Date | null;
   event: Event | null;
   organizationId: string;
+  organizationName: string;
   organizationMembers: Member[];
   currentUserId: string;
   onClose: () => void;
@@ -1905,7 +2004,8 @@ interface EventModalProps {
   onDelete: (eventId: string) => Promise<void>;
 }
 
-function EventModal({ date, event, organizationId, organizationMembers, currentUserId, onClose, onSave, onDelete }: EventModalProps) {
+function EventModal({ date, event, organizationId, organizationName, organizationMembers, currentUserId, onClose, onSave, onDelete }: EventModalProps) {
+  const { filterMember, FilterBar } = useMemberFilter({ organizationId, organizationName, members: organizationMembers });
   const [title, setTitle] = useState(event?.title || '');
   const [eventDate, setEventDate] = useState(event?.date || date || new Date());
   const [startTime, setStartTime] = useState(event?.startTime || '09:00');
@@ -2087,19 +2187,31 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
                 <button
                   type="button"
                   onClick={() => {
-                    const allIds = organizationMembers.map(m => m.id);
-                    const isAllSelected = allIds.length > 0 && allIds.every(id => selectedParticipants.includes(id));
-                    // setState を直接呼ぶ（toggleParticipantをループで呼ぶとstaleクロージャで動かない）
-                    setSelectedParticipants(isAllSelected ? [] : allIds);
+                    // フィルタ済みメンバーに対して全選択/全解除
+                    const filteredIds = organizationMembers.filter(filterMember).map(m => m.id);
+                    const isAllSelected = filteredIds.length > 0 && filteredIds.every(id => selectedParticipants.includes(id));
+                    if (isAllSelected) {
+                      // フィルタ済みのみ解除
+                      setSelectedParticipants(prev => prev.filter(id => !filteredIds.includes(id)));
+                    } else {
+                      // フィルタ済みを追加（既存選択は維持）
+                      setSelectedParticipants(prev => Array.from(new Set([...prev, ...filteredIds])));
+                    }
                   }}
                   className="px-3 py-1 text-xs bg-blue-50 text-blue-600 border border-blue-200 rounded hover:bg-blue-100 transition-colors"
                 >
-                  {organizationMembers.length > 0 && organizationMembers.every(m => selectedParticipants.includes(m.id)) ? '全解除' : '全員選択'}
+                  {(() => {
+                    const filteredIds = organizationMembers.filter(filterMember).map(m => m.id);
+                    return filteredIds.length > 0 && filteredIds.every(id => selectedParticipants.includes(id)) ? '全解除' : '全員選択';
+                  })()}
                 </button>
               </div>
             </div>
+            <div className="w-[90%]">
+              <FilterBar />
+            </div>
             <div className="w-[90%] border border-gray-300 rounded-lg p-3 sm:p-4 max-h-36 sm:max-h-48 overflow-y-auto">
-              {organizationMembers.map((member) => (
+              {organizationMembers.filter(filterMember).map((member) => (
                 <label key={member.id} className="flex items-center py-1.5 sm:py-2 hover:bg-gray-50 rounded px-2 cursor-pointer">
                   <input
                     type="checkbox"
@@ -2110,6 +2222,9 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
                   <span className="ml-3 text-gray-700 text-sm sm:text-base">{member.name}</span>
                 </label>
               ))}
+              {organizationMembers.filter(filterMember).length === 0 && (
+                <p className="text-xs text-gray-400 text-center py-2">該当するメンバーがいません</p>
+              )}
             </div>
             {selectedParticipants.length > 0 && (
               <div className="mt-1.5 sm:mt-2 text-gray-600 text-sm">

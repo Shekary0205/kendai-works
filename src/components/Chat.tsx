@@ -5,6 +5,7 @@ import { projectId } from '../utils/supabase/info';
 import { useIOSPWA } from '../hooks/useIOSPWA';
 import { UserProfile } from './UserProfile';
 import { fetchSWR, endpoints, getCached, prefetchChatMessages } from '../utils/dataCache';
+import { useMemberFilter } from './MemberFilterBar';
 
 interface ReadInfo {
   id: string;
@@ -90,6 +91,7 @@ interface OrganizationMember {
   organizationId?: string;
   organizationName?: string;
   role?: string;
+  position?: string;
 }
 
 interface ChatProps {
@@ -122,12 +124,19 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   const initialCrossOrg = crossOrgCache?.data?.success && crossOrgCache.data.conversations
     ? crossOrgCache.data.conversations : [];
   const initialOrgMembers = orgMembersCache?.data?.members
-    ? orgMembersCache.data.members.map((m: any) => ({ id: m.id, name: m.name }))
+    ? orgMembersCache.data.members.map((m: any) => ({ id: m.id, name: m.name, role: m.role, position: m.position }))
     : [];
 
   const [members, setMembers] = useState<Member[]>(initialConversations);
   const [groups, setGroups] = useState<Group[]>(initialGroups);
   const [organizationMembers, setOrganizationMembers] = useState<OrganizationMember[]>(initialOrgMembers);
+
+  // メンバー絞り込み（部門・役職）— グループ作成モーダル等で使用
+  const groupFilter = useMemberFilter({
+    organizationId,
+    organizationName,
+    members: organizationMembers,
+  });
   // キャッシュ自体が存在すればloading=false（中身が空でも構わない）
   // → 「conversations取得済みだけど0件」のユーザーでもロード画面を出さない
   const hasCachedResponse = !!conversationsCache || !!groupsCache || !!crossOrgCache || !!orgMembersCache;
@@ -3402,11 +3411,13 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                 <label className="block text-gray-700 mb-2 text-sm font-medium">
                   参加メンバー <span className="text-red-500">*</span>
                 </label>
+                <groupFilter.FilterBar />
                 <div className="border border-gray-300 rounded-lg p-3 max-h-48 overflow-y-auto">
                   {/* 自分の団体のメンバー */}
                   <p className="text-xs text-gray-500 mb-2 font-medium">{organizationName}</p>
                   {organizationMembers
                     .filter(m => m.id !== currentUserId)
+                    .filter(groupFilter.filterMember)
                     .map((member) => (
                       <label
                         key={member.id}
@@ -4246,9 +4257,11 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
               </button>
             </div>
             <div className="p-4 sm:p-6 overflow-y-auto flex-1 min-h-0">
+              <groupFilter.FilterBar />
               <div className="space-y-2">
                 {organizationMembers
                   .filter(m => m.id !== currentUserId && !groupMembers.some(gm => gm.id === m.id))
+                  .filter(groupFilter.filterMember)
                   .map((member) => (
                     <button
                       key={member.id}
