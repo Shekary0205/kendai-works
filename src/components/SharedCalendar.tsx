@@ -95,6 +95,7 @@ interface SharedCalendarProps {
   onNavigateToTask?: (taskType: 'todo' | 'project', taskId: string, projectId?: string) => void;
   initialShowTasks?: boolean;
   onShowTasksChange?: (show: boolean) => void;
+  onModalOpenChange?: (open: boolean) => void;
 }
 
 // 団体リスト（共有先選択用）
@@ -106,7 +107,7 @@ const ORGANIZATIONS = [
   { id: 'org-005', name: '部長会' },
 ];
 
-export function SharedCalendar({ organizationName, organizationId, organizationMembers, currentUserId, userRole = 'member', onNavigateToTask, initialShowTasks = false, onShowTasksChange }: SharedCalendarProps) {
+export function SharedCalendar({ organizationName, organizationId, organizationMembers, currentUserId, userRole = 'member', onNavigateToTask, initialShowTasks = false, onShowTasksChange, onModalOpenChange }: SharedCalendarProps) {
   const [currentDate, setCurrentDate] = useState(new Date());
 
   // 現在月のキャッシュから初期events/sharedEventsを同期取得
@@ -140,6 +141,17 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
   const [loading, setLoading] = useState(!initial.hasCache);
   const [showEventModal, setShowEventModal] = useState(false);
   const [showEventDetail, setShowEventDetail] = useState(false);
+
+  // スケジュール詳細・編集モーダルが開いている間は親 (Dashboard) の
+  // タブバーを非表示にしてもらうため、状態変化を通知
+  useEffect(() => {
+    onModalOpenChange?.(showEventModal || showEventDetail);
+  }, [showEventModal, showEventDetail, onModalOpenChange]);
+
+  // アンマウント時もOFFを通知（クリーンアップ）
+  useEffect(() => {
+    return () => onModalOpenChange?.(false);
+  }, [onModalOpenChange]);
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<Event | null>(null);
   // 他団体表示用
