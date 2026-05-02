@@ -78,6 +78,8 @@ export function AccountingManagement({
   onInitialExpenseHandled,
 }: AccountingManagementProps) {
   const [view, setView] = useState<ViewType>('list');
+  // 戻るボタンによる view 変更で history.pushState をスキップするためのフラグ
+  const popstateNavRef = useRef(false);
   // 予算項目: キャッシュから初期値を同期取得
   const budgetItemsCacheUrl = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/accounting/${organizationId}/budget-items`;
   const initialBudgetItems = (() => {
@@ -174,6 +176,44 @@ export function AccountingManagement({
   useEffect(() => {
     fetchBudgetItems();
   }, [organizationId]);
+
+  // 戻るボタン: 'list' 以外の view にいる時は1段戻す
+  // - addBudget / addExpense / budgetDetail → list
+  // - expenseDetail → budgetDetail (selectedBudget あり) or list
+  useEffect(() => {
+    if (view === 'list') return;
+
+    // popstate 経由の view 変更ではここでは push しない (履歴の二重積みを防ぐ)
+    if (popstateNavRef.current) {
+      popstateNavRef.current = false;
+    } else {
+      try {
+        window.history.pushState(
+          { ...(window.history.state || {}), accView: view },
+          '',
+          window.location.href,
+        );
+      } catch {}
+    }
+
+    const handler = () => {
+      popstateNavRef.current = true;
+      // 現在の view に応じて1段戻す
+      if (view === 'expenseDetail') {
+        setSelectedExpense(null);
+        setView(selectedBudget ? 'budgetDetail' : 'list');
+      } else if (view === 'budgetDetail') {
+        setSelectedBudget(null);
+        setView('list');
+      } else {
+        // addBudget / addExpense
+        setView('list');
+      }
+    };
+    window.addEventListener('popstate', handler);
+    return () => window.removeEventListener('popstate', handler);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view]);
 
   // 通知からの支出伺い詳細遷移
   useEffect(() => {
