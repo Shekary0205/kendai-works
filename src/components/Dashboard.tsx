@@ -70,6 +70,8 @@ export function Dashboard({
   const [inCalendarModal, setInCalendarModal] = useState(false); // スケジュール系モーダル表示中
   const [inProjectModal, setInProjectModal] = useState(false); // プロジェクト系モーダル表示中
   const [inEquipmentModal, setInEquipmentModal] = useState(false); // 備品管理系モーダル表示中
+  const [inManualModal, setInManualModal] = useState(false); // マニュアル系モーダル表示中
+  const [inMembersDetailView, setInMembersDetailView] = useState(false); // メンバー管理の詳細画面表示中
   // プッシュ通知からの支出伺い詳細ナビゲーション用
   const [initialExpenseId, setInitialExpenseId] = useState<string | null>(null);
   // チャットからのアンケートナビゲーション用
@@ -935,6 +937,7 @@ export function Dashboard({
                   organizationMembers={members}
                   currentUserId={userId}
                   currentUserRole={currentUserRole}
+                  onModalOpenChange={setInManualModal}
                 />
               </div>
             </div>
@@ -948,6 +951,7 @@ export function Dashboard({
                 currentUserId={userId}
                 currentUserRole={currentUserRole}
                 onBack={() => setMoreSubView(null)}
+                onModalOpenChange={setInMembersDetailView}
               />
             </div>
           )}
@@ -992,7 +996,15 @@ export function Dashboard({
       </div>
 
       {/* 下部タブバー（各タブで該当のモーダルが開いている時のみ非表示） */}
-      <nav className={`bg-white border-t border-gray-200 flex-shrink-0 ${(activeTab === 'chat' && inChatConversation) || (activeTab === 'calendar' && inCalendarModal) || (activeTab === 'projects' && inProjectModal) || (activeTab === 'more' && moreSubView === 'equipment' && inEquipmentModal) ? 'hidden' : ''}`} style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+      <nav className={`bg-white border-t border-gray-200 flex-shrink-0 ${
+        (activeTab === 'chat' && inChatConversation) ||
+        (activeTab === 'calendar' && inCalendarModal) ||
+        (activeTab === 'projects' && inProjectModal) ||
+        (activeTab === 'more' && moreSubView === 'equipment' && inEquipmentModal) ||
+        (activeTab === 'more' && moreSubView === 'manual' && inManualModal) ||
+        (activeTab === 'more' && moreSubView === 'members' && inMembersDetailView)
+        ? 'hidden' : ''
+      }`} style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
         <div className="flex items-center justify-around h-14">
           {tabs.map(tab => (
             <button

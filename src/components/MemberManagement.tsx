@@ -3,6 +3,7 @@ import { Users, Shield, Trash2, Activity, ArrowLeft, Loader2, User, Briefcase, C
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
+import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { UserProfile } from './UserProfile';
 import { DepartmentManagement } from './DepartmentManagement';
 
@@ -24,6 +25,7 @@ interface MemberManagementProps {
   currentUserId: string;
   currentUserRole: 'admin' | 'member' | 'accountant';
   onBack: () => void;
+  onModalOpenChange?: (open: boolean) => void;
 }
 
 export function MemberManagement({
@@ -32,7 +34,8 @@ export function MemberManagement({
   currentUser,
   currentUserId,
   currentUserRole,
-  onBack
+  onBack,
+  onModalOpenChange,
 }: MemberManagementProps) {
   const [members, setMembers] = useState<Member[]>([]);
   const [loading, setLoading] = useState(true);
@@ -53,6 +56,18 @@ export function MemberManagement({
 
   // 部門管理画面表示用
   const [showDepartmentManagement, setShowDepartmentManagement] = useState(false);
+
+  // 戻るボタンで部門管理画面を閉じる
+  useBackButtonClose(showDepartmentManagement, () => setShowDepartmentManagement(false));
+
+  // 部門管理画面表示中はタブバーを非表示にする (Dashboard 経由)
+  useEffect(() => {
+    onModalOpenChange?.(showDepartmentManagement);
+  }, [showDepartmentManagement, onModalOpenChange]);
+
+  useEffect(() => {
+    return () => onModalOpenChange?.(false);
+  }, [onModalOpenChange]);
 
   // 部門所属マップ（user_id -> department[]）
   const [departmentMap, setDepartmentMap] = useState<Map<string, string[]>>(new Map());

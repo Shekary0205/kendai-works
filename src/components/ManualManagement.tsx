@@ -3,6 +3,7 @@ import { Plus, X, Search, FileText, Download, Trash2, Loader2, Users, Lock, Glob
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
+import { useBackButtonClose } from '../hooks/useBackButtonClose';
 
 interface Member {
   id: string;
@@ -39,6 +40,7 @@ interface ManualManagementProps {
   organizationMembers: Member[];
   currentUserId: string;
   currentUserRole: 'admin' | 'member';
+  onModalOpenChange?: (open: boolean) => void;
 }
 
 const CATEGORY_COLORS = [
@@ -56,7 +58,8 @@ export function ManualManagement({
   organizationId,
   organizationMembers,
   currentUserId,
-  currentUserRole
+  currentUserRole,
+  onModalOpenChange,
 }: ManualManagementProps) {
   const [manuals, setManuals] = useState<Manual[]>([]);
   const [categories, setCategories] = useState<ManualCategory[]>([]);
@@ -80,6 +83,20 @@ export function ManualManagement({
     supabaseRef.current = createClient();
   }
   const supabase = supabaseRef.current;
+
+  // モーダル/カテゴリ管理表示中はタブバーを非表示にする (Dashboard 経由)
+  useEffect(() => {
+    const anyOpen = showAddModal || showCategoryModal;
+    onModalOpenChange?.(anyOpen);
+  }, [showAddModal, showCategoryModal, onModalOpenChange]);
+
+  useEffect(() => {
+    return () => onModalOpenChange?.(false);
+  }, [onModalOpenChange]);
+
+  // 戻るボタンでモーダルを閉じる
+  useBackButtonClose(showAddModal, () => setShowAddModal(false));
+  useBackButtonClose(showCategoryModal, () => setShowCategoryModal(false));
 
   // カテゴリ一覧取得
   const fetchCategories = useCallback(async () => {
@@ -1095,21 +1112,20 @@ function ManualModal({ organizationMembers, categories, onClose, onSave }: Manua
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black bg-opacity-50" onClick={onClose} />
-      <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto relative z-10">
-        {/* ヘッダー */}
-        <div className="sticky top-0 bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between">
-          <h3 className="text-gray-900 font-bold">マニュアルを追加</h3>
-          <button
-            onClick={onClose}
-            className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
-          >
-            <X className="w-5 h-5 text-gray-600" />
-          </button>
-        </div>
+    <div className="fixed inset-0 z-50 bg-white flex flex-col" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+      {/* ヘッダー */}
+      <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-gray-200 flex-shrink-0">
+        <h3 className="text-gray-900 font-bold">マニュアルを追加</h3>
+        <button
+          onClick={onClose}
+          className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+        >
+          <X className="w-5 h-5 text-gray-600" />
+        </button>
+      </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+      <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-6">
+        <form onSubmit={handleSubmit} className="space-y-4 max-w-2xl mx-auto">
           {/* タイトル */}
           <div>
             <label className="block text-gray-700 mb-2">タイトル *</label>

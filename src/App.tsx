@@ -1048,12 +1048,33 @@ function FirstLoginGuideModal({ onClose }: { onClose: () => void }) {
 
         {/* フッター */}
         <div className="px-6 py-4 bg-gray-50 border-t border-gray-200">
-          <button
-            onClick={onClose}
-            className="w-full py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all font-medium"
-          >
-            はじめる
-          </button>
+          {(() => {
+            // 通知をオンにするまで「はじめる」を押せないようにする
+            // granted / unsupported / denied の場合は許可とみなして開始可能
+            const canStart = notificationStatus === 'granted'
+              || notificationStatus === 'unsupported'
+              || notificationStatus === 'denied';
+            return (
+              <>
+                <button
+                  onClick={onClose}
+                  disabled={!canStart}
+                  className={`w-full py-3 rounded-lg transition-all font-medium ${
+                    canStart
+                      ? 'bg-gradient-to-r from-blue-500 to-indigo-600 text-white hover:from-blue-600 hover:to-indigo-700 shadow-md'
+                      : 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                  }`}
+                >
+                  はじめる
+                </button>
+                {!canStart && (
+                  <p className="text-xs text-gray-500 mt-2 text-center">
+                    通知を有効にしてからはじめられます
+                  </p>
+                )}
+              </>
+            );
+          })()}
         </div>
       </div>
     </div>
