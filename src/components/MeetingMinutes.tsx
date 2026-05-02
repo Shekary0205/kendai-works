@@ -5,7 +5,7 @@
  * - PDFを開く / 削除
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { ArrowLeft, Plus, FileText, Loader2, Calendar, MapPin, Trash2, Download, X } from 'lucide-react';
+import { ArrowLeft, Plus, FileText, Loader2, Calendar, MapPin, Trash2 } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -50,22 +50,24 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
   const [activeDept, setActiveDept] = useState<Department>('全体');
   const [deleteTarget, setDeleteTarget] = useState<Minute | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [previewPdf, setPreviewPdf] = useState<{ url: string; title: string } | null>(null);
+  const [openingPdfId, setOpeningPdfId] = useState<string | null>(null);
 
   const supabase = createClient();
   const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/meeting-minutes/${organizationId}`;
 
   // モーダル開閉時にタブバー非表示
   useEffect(() => {
-    onModalOpenChange?.(view !== 'list' || !!previewPdf);
-  }, [view, previewPdf, onModalOpenChange]);
+    onModalOpenChange?.(view !== 'list');
+  }, [view, onModalOpenChange]);
   useEffect(() => {
     return () => onModalOpenChange?.(false);
   }, [onModalOpenChange]);
 
   // 戻るボタン
+  // - 登録画面では一覧へ戻る
+  // - 一覧画面ではホーム (onBack) へ戻る
   useBackButtonClose(view === 'create', () => setView('list'));
-  useBackButtonClose(!!previewPdf, () => setPreviewPdf(null));
+  useBackButtonClose(view === 'list', onBack);
 
   const fetchMinutes = useCallback(async () => {
     try {
@@ -103,6 +105,92 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
   const formatDate = (iso: string) => {
     const d = new Date(iso);
     return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  };
+
+  // PDFをタップ → 保存して開く（ネイティブ: Filesystem+Share, Web: 直接ダウンロード）
+  const handleOpenPdf = async (minute: Minute) => {
+    if (!minute.pdf_url || openingPdfId) return;
+    setOpeningPdfId(minute.id);
+    try {
+      // 1) PDF を fetch して Blob にする
+      const res = await fetch(minute.pdf_url);
+      if (!res.ok) throw new Error(`PDFの取得に失敗しました (HTTP ${res.status})`);
+      const blob = await res.blob();
+
+      // 2) ファイル名を作成（OS で許容される文字に置換）
+      const safeTitle = minute.title.replace(/[\\/:*?"<>|]/g, '_');
+      const filename = `${safeTitle}.pdf`;
+
+      // 3) ネイティブアプリ判定
+      const w = window as any;
+      const isNative = !!(w.Capacitor && (
+        (typeof w.Capacitor.isNativePlatform === 'function' && w.Capacitor.isNativePlatform()) ||
+        w.Capacitor.platform === 'android' ||
+        w.Capacitor.platform === 'ios'
+      ));
+
+      if (isNative) {
+        // Capacitor Filesystem + Share プラグインで保存して共有/オープン
+        try {
+          const [{ Filesystem, Directory }, { Share }] = await Promise.all([
+            import('@capacitor/filesystem'),
+            import('@capacitor/share'),
+          ]);
+
+          // Blob を base64 に変換
+          const base64 = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onloadend = () => {
+              const result = reader.result as string;
+              const idx = result.indexOf(',');
+              resolve(idx >= 0 ? result.substring(idx + 1) : result);
+            };
+            reader.onerror = () => reject(reader.error);
+            reader.readAsDataURL(blob);
+          });
+
+          const writeResult = await Filesystem.writeFile({
+            path: filename,
+            data: base64,
+            directory: Directory.Cache,
+          });
+
+          await Share.share({
+            title: minute.title,
+            url: writeResult.uri,
+            dialogTitle: 'PDFを開く/保存',
+          });
+        } catch (nativeErr: any) {
+          if (nativeErr?.message && nativeErr.message.toLowerCase().includes('cancel')) {
+            return;
+          }
+          console.error('[Minutes] Native open failed:', nativeErr);
+          alert(`PDFを開けませんでした\n${nativeErr?.message || ''}`);
+        }
+        return;
+      }
+
+      // Webブラウザ: 一時URL生成 → 新規タブで開く + ダウンロード属性
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.target = '_blank';
+      a.rel = 'noopener';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        try {
+          document.body.removeChild(a);
+          URL.revokeObjectURL(url);
+        } catch {}
+      }, 1000);
+    } catch (e: any) {
+      console.error('[Minutes] open pdf error:', e);
+      alert(`PDFを開けませんでした\n${e?.message || ''}`);
+    } finally {
+      setOpeningPdfId(null);
+    }
   };
 
   const handleDelete = async () => {
@@ -208,11 +296,12 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
             <div className="divide-y divide-gray-100">
               {filteredMinutes.map(m => {
                 const hasPdf = !!m.pdf_url;
+                const isOpening = openingPdfId === m.id;
                 return (
                   <div
                     key={m.id}
                     onClick={() => {
-                      if (hasPdf) setPreviewPdf({ url: m.pdf_url!, title: m.title });
+                      if (hasPdf && !isOpening) handleOpenPdf(m);
                     }}
                     className={`p-4 transition-colors ${hasPdf ? 'hover:bg-blue-50/50 active:bg-blue-100/50 cursor-pointer' : 'opacity-70'}`}
                   >
@@ -220,9 +309,6 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap mb-1.5">
                           <h3 className="text-gray-900 font-bold text-sm sm:text-base truncate">{m.title}</h3>
-                          <span className="px-2 py-0.5 text-[10px] bg-blue-50 text-blue-700 rounded-full font-bold border border-blue-200">
-                            {m.department}
-                          </span>
                           {!hasPdf && (
                             <span className="px-2 py-0.5 text-[10px] bg-gray-100 text-gray-600 rounded-full">
                               PDF未生成
@@ -246,7 +332,9 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                       <div className="flex items-center gap-1 flex-shrink-0">
                         {hasPdf && (
                           <div className="p-2 text-blue-500">
-                            <FileText className="w-4 h-4" />
+                            {isOpening
+                              ? <Loader2 className="w-4 h-4 animate-spin" />
+                              : <FileText className="w-4 h-4" />}
                           </div>
                         )}
                         {(m.created_by === currentUserId || currentUserRole === 'admin') && (
@@ -280,46 +368,6 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
           onConfirm={handleDelete}
           onCancel={() => setDeleteTarget(null)}
         />
-
-        {/* PDFプレビューモーダル */}
-        {previewPdf && (
-          <div className="fixed inset-0 z-[100] bg-black/70 flex flex-col" onClick={() => setPreviewPdf(null)}>
-            <div className="flex items-center justify-between p-3 sm:p-4 bg-white border-b border-gray-200">
-              <h3 className="text-gray-900 font-bold text-sm truncate flex-1 min-w-0">{previewPdf.title}</h3>
-              <div className="flex items-center gap-2 flex-shrink-0 ml-2">
-                <a
-                  href={previewPdf.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  download={`${previewPdf.title}.pdf`}
-                  onClick={(e) => e.stopPropagation()}
-                  className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border-2 border-blue-200 text-xs font-bold rounded-lg transition-colors"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  開く/保存
-                </a>
-                <button
-                  onClick={(e) => { e.stopPropagation(); setPreviewPdf(null); }}
-                  className="p-2 hover:bg-gray-100 rounded-lg"
-                >
-                  <X className="w-5 h-5 text-gray-700" />
-                </button>
-              </div>
-            </div>
-            <iframe
-              src={previewPdf.url}
-              title={previewPdf.title}
-              className="flex-1 w-full bg-white"
-              onClick={(e) => e.stopPropagation()}
-            />
-            {/* PDF閲覧できない場合のヒント */}
-            <div className="px-3 py-2 bg-gray-800 text-center flex-shrink-0">
-              <p className="text-blue-100 text-[11px]">
-                表示されない場合は右上の「開く/保存」をご利用ください
-              </p>
-            </div>
-          </div>
-        )}
       </div>
     );
   }
