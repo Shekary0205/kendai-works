@@ -57,13 +57,14 @@ export function MemberManagement({
   // 部門管理画面表示用
   const [showDepartmentManagement, setShowDepartmentManagement] = useState(false);
 
-  // 戻るボタンで部門管理画面を閉じる
+  // 戻るボタンで部門管理画面 / メンバー詳細画面を閉じる
   useBackButtonClose(showDepartmentManagement, () => setShowDepartmentManagement(false));
+  useBackButtonClose(!!selectedMember, () => setSelectedMember(null));
 
-  // 部門管理画面表示中はタブバーを非表示にする (Dashboard 経由)
+  // 部門管理画面/メンバー詳細表示中はタブバーを非表示にする (Dashboard 経由)
   useEffect(() => {
-    onModalOpenChange?.(showDepartmentManagement);
-  }, [showDepartmentManagement, onModalOpenChange]);
+    onModalOpenChange?.(showDepartmentManagement || !!selectedMember);
+  }, [showDepartmentManagement, selectedMember, onModalOpenChange]);
 
   useEffect(() => {
     return () => onModalOpenChange?.(false);

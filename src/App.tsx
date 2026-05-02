@@ -1026,20 +1026,23 @@ function FirstLoginGuideModal({ onClose }: { onClose: () => void }) {
                     <Check className="w-5 h-5" />
                     <span className="text-sm font-medium">通知が有効になっています</span>
                   </div>
-                ) : notificationStatus === 'denied' ? (
-                  <p className="text-sm text-red-600">
-                    {isNative
-                      ? '通知がブロックされています。Android端末の「設定 → アプリ → KENDAI WORKS → 通知」から許可してください。'
-                      : '通知がブロックされています。ブラウザの設定から許可してください。'}
-                  </p>
                 ) : (
-                  <button
-                    onClick={requestNotificationPermission}
-                    disabled={requestingPermission}
-                    className="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors text-sm font-medium disabled:opacity-50 shadow-md"
-                  >
-                    {requestingPermission ? '確認中...' : '通知を有効にする'}
-                  </button>
+                  <>
+                    {notificationStatus === 'denied' && (
+                      <p className="text-xs text-red-600 mb-2">
+                        {isNative
+                          ? '通知がブロックされています。再度「通知を有効にする」を押すか、端末の「設定 → アプリ → KENDAI WORKS → 通知」から許可してください。'
+                          : '通知がブロックされています。ブラウザの設定から許可するか、再度ボタンを押してください。'}
+                      </p>
+                    )}
+                    <button
+                      onClick={requestNotificationPermission}
+                      disabled={requestingPermission}
+                      className="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors text-sm font-medium disabled:opacity-50 shadow-md"
+                    >
+                      {requestingPermission ? '確認中...' : '通知を有効にする'}
+                    </button>
+                  </>
                 )}
               </div>
             </div>
@@ -1049,11 +1052,11 @@ function FirstLoginGuideModal({ onClose }: { onClose: () => void }) {
         {/* フッター */}
         <div className="px-6 py-4 bg-gray-50 border-t border-gray-200">
           {(() => {
-            // 通知をオンにするまで「はじめる」を押せないようにする
-            // granted / unsupported / denied の場合は許可とみなして開始可能
+            // 通知をONにするまで「はじめる」を押せないようにする
+            // granted ＝ 通知許可済 / unsupported ＝ 端末/ブラウザ非対応の場合のみ開始可能
+            // default / denied は通知をONにしてもらう必要があるためロック
             const canStart = notificationStatus === 'granted'
-              || notificationStatus === 'unsupported'
-              || notificationStatus === 'denied';
+              || notificationStatus === 'unsupported';
             return (
               <>
                 <button
