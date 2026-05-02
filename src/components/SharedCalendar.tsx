@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { ChevronLeft, ChevronRight, Plus, X, Users as UsersIcon, Building2, MessageCircle, Send, Pencil, Trash2, Loader2, User, Clock, Calendar as CalendarIcon, MapPin, FileText, CheckSquare, Square } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, X, Users as UsersIcon, Building2, MessageCircle, Send, Pencil, Trash2, Loader2, User, Clock, Calendar as CalendarIcon, MapPin, FileText, CheckSquare, Square, Bell, BellOff } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { fetchSWR, prefetch, endpoints, getCached } from '../utils/dataCache';
@@ -574,6 +574,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     color: string;
     participantIds: string[];
     sharedOrganizationIds: string[];
+    sendNotification?: boolean;
   }) => {
     try {
       const { data: { session } } = await supabase.auth.getSession();
@@ -1692,6 +1693,7 @@ interface EventModalProps {
     color: string;
     participantIds: string[];
     sharedOrganizationIds: string[];
+    sendNotification?: boolean;
   }) => Promise<void>;
   onDelete: (eventId: string) => Promise<void>;
 }
@@ -1709,6 +1711,7 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
   const [color, setColor] = useState(event?.color || 'bg-blue-500');
   const [sharedWith, setSharedWith] = useState<string[]>(event?.sharedWith || []);
   const [participatingOrganizations, setParticipatingOrganizations] = useState(event?.participatingOrganizations || '');
+  const [sendNotification, setSendNotification] = useState(true); // 新規作成時のみ使用、デフォルトON
   const [saving, setSaving] = useState(false);
 
   const colorOptions = [
@@ -1744,6 +1747,8 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
       participantIds: selectedParticipants,
       sharedOrganizationIds: sharedWith,
       participatingOrganizations,
+      // 新規作成時のみ通知設定を送信（編集時は通知を送らない）
+      sendNotification: !event ? sendNotification : false,
     });
     setSaving(false);
   };
@@ -1905,6 +1910,49 @@ function EventModal({ date, event, organizationId, organizationMembers, currentU
               </div>
             )}
           </div>
+
+          {/* プッシュ通知の送信設定（新規作成時のみ） */}
+          {!event && (
+            <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 sm:p-4">
+              <button
+                type="button"
+                onClick={() => setSendNotification(!sendNotification)}
+                className="w-full flex items-center justify-between gap-3 text-left"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className={`w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 ${
+                    sendNotification ? 'bg-blue-100' : 'bg-gray-200'
+                  }`}>
+                    {sendNotification ? (
+                      <Bell className="w-4 h-4 text-blue-600" />
+                    ) : (
+                      <BellOff className="w-4 h-4 text-gray-500" />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-gray-900">参加者へプッシュ通知を送信</p>
+                    <p className="text-xs text-gray-500 mt-0.5">
+                      {sendNotification
+                        ? selectedParticipants.length > 0
+                          ? `${selectedParticipants.length}名の参加者に通知を送ります`
+                          : '参加者を選択すると通知が送信されます'
+                        : '通知は送信されません'}
+                    </p>
+                  </div>
+                </div>
+                {/* トグルスイッチ */}
+                <div className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors flex-shrink-0 ${
+                  sendNotification ? 'bg-blue-600' : 'bg-gray-300'
+                }`}>
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-gray-50 shadow-sm transition-transform ${
+                      sendNotification ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </div>
+              </button>
+            </div>
+          )}
 
           {/* 参加団体 */}
           <div>

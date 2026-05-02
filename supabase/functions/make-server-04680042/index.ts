@@ -2050,7 +2050,9 @@ app.post("/make-server-04680042/events/:organizationId", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
     const organizationId = c.req.param('organizationId');
-    const { title, date, startTime, endTime, location, description, color, participantIds, sharedOrganizationIds, participatingOrganizations } = await c.req.json();
+    const { title, date, startTime, endTime, location, description, color, participantIds, sharedOrganizationIds, participatingOrganizations, sendNotification } = await c.req.json();
+    // sendNotification: 未指定の場合は true（互換性のためデフォルトON）
+    const shouldNotify = sendNotification !== false;
 
     if (!accessToken) {
       return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
@@ -2139,6 +2141,35 @@ app.post("/make-server-04680042/events/:organizationId", async (c) => {
     }
 
     console.log('Event created:', event.id);
+
+    // 参加者へプッシュ通知を送信（shouldNotify=trueかつ参加者がいる場合のみ）
+    // 自分自身（作成者）には通知しない
+    if (shouldNotify && participantIds && participantIds.length > 0) {
+      try {
+        // 作成者名を取得
+        const { data: senderData } = await supabase.auth.admin.getUserById(user.id);
+        const senderName = senderData?.user?.user_metadata?.name || 'メンバー';
+
+        const targets = participantIds.filter((uid: string) => uid !== user.id);
+        // 各参加者へ並列で通知作成
+        await Promise.all(targets.map((targetUserId: string) =>
+          createNotification(
+            supabase,
+            targetUserId,
+            organizationId,
+            'event_participant',
+            '新しいスケジュールに登録されました',
+            `${senderName}さんが「${title}」の参加者にあなたを登録しました`,
+            user.id,
+            senderName,
+            event.id,
+            'calendar'
+          ).catch((err: any) => console.error('Event notification create error:', err))
+        ));
+      } catch (notifyError) {
+        console.error('Event notify block error:', notifyError);
+      }
+    }
 
     return c.json({
       success: true,
@@ -9860,6 +9891,7 @@ async function createNotification(
       'expense_submitted',
       'expense_approved',
       'expense_settled',
+      'event_participant',
     ];
     if (pushNotificationTypes.includes(type)) {
       sendPushNotification(supabase, userId, organizationId, {
