@@ -50,8 +50,13 @@ export function useAnimatedModal(isOpen: boolean, onClose: () => void, duration 
     closingRef.current = true;
     setClosing(true);
     setTimeout(() => {
+      // 1. レンダリングを止める（コンポーネントの視覚的アンマウント）
+      setRender(false);
+      setClosing(false);
+      closingRef.current = false;
+      // 2. 親に通知（親が showModal=false 等で再描画しない場合でも、
+      //    上記 setRender(false) で portal/null が返るので画面から消える）
       onClose();
-      // render は isOpen=false 反映後に false へ
     }, duration);
   }, [onClose, duration]);
 
