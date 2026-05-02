@@ -624,7 +624,8 @@ export function Dashboard({
     { id: 'equipment' as MoreSubView, label: '備品管理', icon: Package, bgColor: 'bg-orange-100', iconColor: 'text-orange-600', badge: 0 },
     { id: 'manual' as MoreSubView, label: 'マニュアル', icon: BookOpen, bgColor: 'bg-gray-100', iconColor: 'text-gray-600', badge: 0 },
     { id: 'members' as MoreSubView, label: 'メンバー管理', icon: Users, bgColor: 'bg-purple-100', iconColor: 'text-purple-600', badge: 0 },
-    { id: 'todo' as MoreSubView, label: 'Todoリスト', icon: ListTodo, bgColor: 'bg-green-100', iconColor: 'text-green-600', badge: 0 },
+    // Todoリストは非表示（ユーザー要望により2026-05非表示）
+    // { id: 'todo' as MoreSubView, label: 'Todoリスト', icon: ListTodo, bgColor: 'bg-green-100', iconColor: 'text-green-600', badge: 0 },
     { id: 'settings' as MoreSubView, label: '設定', icon: Settings, bgColor: 'bg-gray-100', iconColor: 'text-gray-600', badge: 0 },
   ];
 
