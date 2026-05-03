@@ -316,7 +316,20 @@ export default function App() {
         return;
       }
 
-      const { data: { session } } = await supabase.auth.getSession();
+      // セッション取得: getSession() は一時的に null を返すことがある (起動直後の
+      // localStorage 復元前 / ネットワーク不調時の自動更新失敗 など)。
+      // null の場合は明示的に refreshSession() で再取得を試みてから判定する。
+      let { data: { session } } = await supabase.auth.getSession();
+      if (!session) {
+        try {
+          const refreshed = await supabase.auth.refreshSession();
+          if (refreshed.data?.session) {
+            session = refreshed.data.session;
+          }
+        } catch (e) {
+          console.warn('[Auth] refreshSession failed during checkSession:', e);
+        }
+      }
 
       if (session?.user) {
         // ユーザー情報を取得
@@ -462,18 +475,32 @@ export default function App() {
           setCurrentScreenState('organizationSelector');
         }
       } else {
-        // 未ログインの場合: キャッシュをクリアしてログイン画面に戻す
-        // (キャッシュからダッシュボードを楽観的に表示していた場合に対応)
-        setUserDataCached(null);
-        setSelectedOrganization(null);
-        localStorage.removeItem('selectedOrganization');
-
-        // 招待リンクデータがあれば登録画面へ
-        const pendingInviteData = localStorage.getItem('pendingInviteData');
-        if (pendingInviteData) {
-          setCurrentScreenState('register');
+        // セッション取得に失敗
+        // パターン A: 本当に未ログイン (refresh_token も無い / 切れている)
+        // パターン B: 一時的な障害 (ネットワーク断 / localStorage 同期遅延)
+        //
+        // キャッシュ済みのユーザーデータがあれば、パターン B の可能性が高いため
+        // 強制ログアウトせずダッシュボードのまま維持する。SIGNED_OUT イベントが
+        // 来た時 (= サーバーで明示的に無効化された時) のみ完全ログアウトする。
+        const cached = loadCachedUserData();
+        const cachedOrg = loadCachedOrganization();
+        if (cached && cachedOrg) {
+          console.log('[Auth] No session but cached user found — staying logged in (offline / refresh in flight)');
+          setSelectedOrganization(cachedOrg);
+          setCurrentScreenState('dashboard');
         } else {
-          setCurrentScreenState('login');
+          // キャッシュも無い → 通常の未ログイン扱い
+          setUserDataCached(null);
+          setSelectedOrganization(null);
+          localStorage.removeItem('selectedOrganization');
+
+          // 招待リンクデータがあれば登録画面へ
+          const pendingInviteData = localStorage.getItem('pendingInviteData');
+          if (pendingInviteData) {
+            setCurrentScreenState('register');
+          } else {
+            setCurrentScreenState('login');
+          }
         }
       }
       setLoading(false);
