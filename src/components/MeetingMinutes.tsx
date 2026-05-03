@@ -657,9 +657,6 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
   };
 
   // PDFを生成して Blob を返す（失敗時は null）
-  // ブロック単位 ([data-pdf-block]) で個別にレンダリングし、ページ境界では
-  // 枠を一旦閉じて次ページの先頭から次ブロックを始めることで、文章が枠の途中で
-  // 切れてページをまたぐ問題を回避する。
   const generatePdfBlob = async (): Promise<Blob | null> => {
     try {
       console.log('[Minutes] PDF生成開始');
@@ -674,8 +671,10 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
         return null;
       }
 
-      // テンプレートを画面内に表示（オーバーレイで隠す）
+      // テンプレートを画面内に opacity:1 で表示（オーバーレイで隠す）
+      // html2canvas が確実に要素をキャプチャできるように
       setGeneratingPdf(true);
+      // 3フレーム待つ（state→render→paint）
       await new Promise(r => requestAnimationFrame(() =>
         requestAnimationFrame(() => requestAnimationFrame(r))
       ));
@@ -690,73 +689,50 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
         return null;
       }
 
-      // 各ブロックを取得してそれぞれを個別にキャンバス化する
-      const blocks = Array.from(el.querySelectorAll<HTMLElement>('[data-pdf-block]'));
-      if (blocks.length === 0) {
-        console.error('[Minutes] PDF ブロックが見つかりません');
-        setGeneratingPdf(false);
-        return null;
-      }
-      console.log('[Minutes] ブロック数:', blocks.length);
-
-      const SCALE = 2;
-      const blockCanvases: HTMLCanvasElement[] = [];
-      for (let i = 0; i < blocks.length; i++) {
-        const b = blocks[i];
-        const c = await html2canvas(b, {
-          scale: SCALE,
-          backgroundColor: '#ffffff',
-          useCORS: true,
-          logging: false,
-          windowWidth: 794,
-          width: b.offsetWidth,
-          height: b.offsetHeight,
-          scrollX: 0,
-          scrollY: 0,
-        });
-        blockCanvases.push(c);
-        console.log(`[Minutes] ブロック ${i + 1}/${blocks.length}: ${c.width}x${c.height}`);
-      }
+      const canvas = await html2canvas(el, {
+        scale: 2,
+        backgroundColor: '#ffffff',
+        useCORS: true,
+        logging: false,
+        windowWidth: 794,
+        width: w,
+        height: h,
+        scrollX: 0,
+        scrollY: 0,
+      });
+      console.log('[Minutes] canvas:', canvas.width, 'x', canvas.height);
       setGeneratingPdf(false);
 
-      // A4: 210mm x 297mm
+      if (canvas.width === 0 || canvas.height === 0) {
+        console.error('[Minutes] canvas サイズが 0');
+        return null;
+      }
+
+      // A4 サイズ (210mm x 297mm) で PDF 生成
       const pdf = new jsPDF({ unit: 'mm', format: 'a4' });
       const pdfW = pdf.internal.pageSize.getWidth();
       const pdfH = pdf.internal.pageSize.getHeight();
-      const MARGIN_X = 10; // 左右マージン (mm)
-      const MARGIN_TOP = 10;
-      const MARGIN_BOTTOM = 10;
-      const GAP = 4; // ブロック間の余白 (mm)
-      const contentW = pdfW - MARGIN_X * 2;
-      const contentH = pdfH - MARGIN_TOP - MARGIN_BOTTOM;
+      const imgW = pdfW;
+      const imgH = (canvas.height * imgW) / canvas.width;
 
-      let cursorY = MARGIN_TOP;
-      let pageStarted = true;
+      const imgData = canvas.toDataURL('image/jpeg', 0.92);
+      console.log('[Minutes] imgData長さ:', imgData.length);
+      if (!imgData || imgData.length < 100) {
+        console.error('[Minutes] imgData が空');
+        return null;
+      }
 
-      for (let i = 0; i < blockCanvases.length; i++) {
-        const c = blockCanvases[i];
-        const blockMm = (c.height / c.width) * contentW;
-        const fits = cursorY + blockMm <= MARGIN_TOP + contentH;
+      let position = 0;
+      let remaining = imgH;
+      pdf.addImage(imgData, 'JPEG', 0, position, imgW, imgH);
+      remaining -= pdfH;
 
-        if (!fits && !pageStarted) {
-          // 改ページ
-          pdf.addPage();
-          cursorY = MARGIN_TOP;
-          pageStarted = true;
-        }
-
-        // 1 ブロックがページ高さよりも大きい場合は、その場で縮小して 1 ページに収める
-        const finalBlockMm = blockMm > contentH ? contentH : blockMm;
-        const finalBlockW = blockMm > contentH
-          ? (contentH / blockMm) * contentW
-          : contentW;
-        const finalX = MARGIN_X + (contentW - finalBlockW) / 2;
-
-        const imgData = c.toDataURL('image/jpeg', 0.92);
-        pdf.addImage(imgData, 'JPEG', finalX, cursorY, finalBlockW, finalBlockMm);
-
-        cursorY += finalBlockMm + GAP;
-        pageStarted = false;
+      // 複数ページ対応
+      while (remaining > 0) {
+        position -= pdfH;
+        pdf.addPage();
+        pdf.addImage(imgData, 'JPEG', 0, position, imgW, imgH);
+        remaining -= pdfH;
       }
 
       const pdfBlob = pdf.output('blob');
@@ -1017,7 +993,7 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
         }}
       >
         {/* タイトル */}
-        <div data-pdf-block="title" style={{
+        <div style={{
           borderBottom: '3px solid #4f46e5',
           paddingBottom: '12px',
           marginBottom: '16px',
@@ -1031,7 +1007,7 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
         </div>
 
         {/* メタ情報 */}
-        <table data-pdf-block="meta" style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '20px', fontSize: '12px' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '20px', fontSize: '12px' }}>
           <tbody>
             <tr>
               <td style={{ padding: '6px 8px', background: '#dbeafe', color: '#1e3a8a', fontWeight: 600, width: '90px', borderBottom: '1px solid #bfdbfe' }}>日時</td>
@@ -1079,7 +1055,7 @@ function Field({ label, required, children }: { label: string; required?: boolea
 
 function PdfSection({ title, content }: { title: string; content: string }) {
   return (
-    <div data-pdf-block="section" style={{ marginBottom: '16px' }}>
+    <div style={{ marginBottom: '16px' }}>
       <div style={{
         fontSize: '14px',
         fontWeight: 700,
