@@ -13,7 +13,10 @@ const config: CapacitorConfig = {
   },
   android: {
     allowMixedContent: false,
-    captureInput: true,
+    // captureInput は WebView がハードウェアキーイベントを横取りする設定。
+    // true にすると Android WebView の IME (日本語入力) と衝突して
+    // 入力中の文字が確定できなくなるため、明示的に false にする。
+    captureInput: false,
     webContentsDebuggingEnabled: true,
     // ネイティブアプリ判定用にユーザーエージェントへ識別子を追加
     appendUserAgent: 'CapacitorWebView KendaiWorksApp',
