@@ -3284,39 +3284,42 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
 
       {/* モバイル用メンバー/グループリスト
           チャット相手選択は「チャット機能の最上位ページ」のため戻る矢印なし。
-          下部タブバーで他機能へ遷移する想定。 */}
-      {showMemberList && (
-        <div className="absolute inset-0 bg-white z-40 lg:hidden flex flex-col animate-view-fade">
-          <div className="p-4 border-b border-gray-200 flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <h3 className="text-gray-900 font-bold">チャット</h3>
-            </div>
-            <div className="flex items-center gap-2">
-              {/* 団体選択ボタン */}
-              {connectedOrganizations.length > 0 && (
-                <button
-                  onClick={() => setShowOrgSelectModal(true)}
-                  className="p-2 rounded-lg hover:bg-gray-100 transition-colors relative"
-                  title="接続済み団体"
-                >
-                  <Building2 className="w-5 h-5 text-gray-600" />
-                </button>
-              )}
-              {/* 団体接続ボタン（管理者のみ） */}
-              {isAdmin && (
-                <button
-                  onClick={() => setShowConnectionModal(true)}
-                  className="p-2 rounded-lg hover:bg-gray-100 transition-colors"
-                  title="団体接続"
-                >
-                  <Link2 className="w-5 h-5 text-gray-600" />
-                </button>
-              )}
-            </div>
+          下部タブバーで他機能へ遷移する想定。
+          表示/非表示は条件レンダリングではなく inline style で切替えることで、
+          会話に入っても DOM とスクロール位置が保持される。 */}
+      <div
+        className="absolute inset-0 bg-white z-40 lg:hidden flex flex-col"
+        style={!showMemberList ? { display: 'none' } : undefined}
+      >
+        <div className="p-4 border-b border-gray-200 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <h3 className="text-gray-900 font-bold">チャット</h3>
           </div>
-          {renderList()}
+          <div className="flex items-center gap-2">
+            {/* 団体選択ボタン */}
+            {connectedOrganizations.length > 0 && (
+              <button
+                onClick={() => setShowOrgSelectModal(true)}
+                className="p-2 rounded-lg hover:bg-gray-100 transition-colors relative"
+                title="接続済み団体"
+              >
+                <Building2 className="w-5 h-5 text-gray-600" />
+              </button>
+            )}
+            {/* 団体接続ボタン（管理者のみ） */}
+            {isAdmin && (
+              <button
+                onClick={() => setShowConnectionModal(true)}
+                className="p-2 rounded-lg hover:bg-gray-100 transition-colors"
+                title="団体接続"
+              >
+                <Link2 className="w-5 h-5 text-gray-600" />
+              </button>
+            )}
+          </div>
         </div>
-      )}
+        {renderList()}
+      </div>
 
       {/* グループ作成モーダル */}
       {showCreateGroupModal && (
