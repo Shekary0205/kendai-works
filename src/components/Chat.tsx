@@ -1045,14 +1045,31 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   }, [initialChatTargetId, initialRestoreDone, members, groups, crossOrgConversations]);
 
   // 会話一覧を定期的に更新（新着メッセージをメンバーリストに反映）
+  // - polling 間隔: 2 秒。プレビュー / 未読バッジの遅延を最小化。
+  // - visibilitychange / focus: タブやアプリがフォアグラウンドに戻った瞬間に
+  //   即座に再取得 (5 秒待たずに最新を反映)。
   useEffect(() => {
     if (loading) return;
-    const listPolling = setInterval(() => {
+
+    const refreshAll = () => {
       fetchConversations();
       fetchGroups();
       fetchCrossOrgConversations();
-    }, 5000);
-    return () => clearInterval(listPolling);
+    };
+
+    const listPolling = setInterval(refreshAll, 2000);
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refreshAll();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', refreshAll);
+
+    return () => {
+      clearInterval(listPolling);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', refreshAll);
+    };
   }, [loading, fetchConversations, fetchGroups, fetchCrossOrgConversations]);
 
   // ターゲット選択時にメッセージを取得
