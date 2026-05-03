@@ -889,7 +889,7 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
             <textarea
               value={todayContent}
               onChange={(e) => setTodayContent(e.target.value)}
-              rows={4}
+              rows={8}
               className="w-full px-4 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:ring-2 focus:ring-blue-200 focus:outline-none text-gray-900 resize-none"
               placeholder="本日の会議の内容をまとめて記入してください"
               required
