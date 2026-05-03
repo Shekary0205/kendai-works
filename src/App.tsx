@@ -10,6 +10,7 @@ import { Calendar, MessageCircle, Users, X, Smartphone, Bell, Check } from 'luci
 import logoImage from 'figma:asset/338bfdeb86299bc349401f922f97a4d9c57b8c84.png';
 import { projectId, publicAnonKey } from './utils/supabase/info';
 import { useIOSPWA } from './hooks/useIOSPWA';
+import { useSwipeBackGesture } from './hooks/useSwipeBackGesture';
 import { prefetchDashboardData } from './utils/dataCache';
 import { setNativePushUserId } from './utils/nativePushNotification';
 
@@ -123,6 +124,9 @@ export default function App() {
     };
   }, []);
   const { isIOSPWA, viewportHeight } = useIOSPWA();
+
+  // 左端から右へのスワイプで戻る（アプリ・サイト共通）
+  useSwipeBackGesture();
 
   // userDataの現在の値を参照するためのref（onAuthStateChange内で使用）
   const userDataRef = useRef<UserData | null>(null);
