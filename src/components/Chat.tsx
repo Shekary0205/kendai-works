@@ -3173,12 +3173,16 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                       placeholder="メッセージを入力..."
                       disabled={sending || uploading}
                       rows={1}
-                      className="w-full px-3 sm:px-4 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-base disabled:opacity-50 resize-none overflow-hidden"
-                      style={{ minHeight: '40px', maxHeight: '120px' }}
+                      // 入力に応じて高さを自動調整。max を超えたら内部スクロール
+                      className="w-full px-3 sm:px-4 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-base disabled:opacity-50 resize-none overflow-y-auto"
+                      style={{ minHeight: '40px', maxHeight: '240px' }}
                       onInput={(e) => {
                         const target = e.target as HTMLTextAreaElement;
+                        const MAX_HEIGHT = 240;
                         target.style.height = 'auto';
-                        target.style.height = Math.min(target.scrollHeight, 120) + 'px';
+                        target.style.height = Math.min(target.scrollHeight, MAX_HEIGHT) + 'px';
+                        // 上限に達したら overflow を auto にして内部スクロールを有効化
+                        target.style.overflowY = target.scrollHeight > MAX_HEIGHT ? 'auto' : 'hidden';
                       }}
                     />
                   </div>
