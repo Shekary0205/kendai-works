@@ -3153,9 +3153,19 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
                         if (e.key === 'Escape' && showMentionSuggestions) {
                           setShowMentionSuggestions(false);
                         }
-                        // PC: Shift+Enterで送信、Enterで改行。モバイル: Enterで改行のみ
+                        // 送信ショートカット (Enter 単独は改行)
+                        // - Mac: ⌘ (Command) + Enter で送信
+                        // - Windows / Linux: Alt + Enter で送信
+                        // - モバイル: Enter は常に改行 (送信ボタン使用)
                         const isMobileDevice = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
-                        if (e.key === 'Enter' && e.shiftKey && !showMentionSuggestions && !isMobileDevice) {
+                        const isMac = /Mac|iPhone|iPad|iPod/.test((navigator as any).platform || navigator.userAgent);
+                        const sendComboPressed = isMac ? e.metaKey : e.altKey;
+                        if (
+                          e.key === 'Enter'
+                          && sendComboPressed
+                          && !showMentionSuggestions
+                          && !isMobileDevice
+                        ) {
                           e.preventDefault();
                           handleSendMessage();
                         }
