@@ -323,7 +323,12 @@ export default function App() {
         const userMetadata = session.user.user_metadata;
 
         // APIから所属団体を取得
+        // - 取得成功 → fresh データで上書き
+        // - 取得失敗 (ネットワーク不調 / 401 など) → キャッシュを維持
+        //   (空配列で上書きしてしまうと、団体選択画面で「所属団体なし」表示や
+        //    selectedOrganization の不当クリアが起きるため)
         let organizations: Organization[] = [];
+        let orgsFetchSucceeded = false;
         try {
           const response = await fetch(
             `https://${projectId}.supabase.co/functions/v1/make-server-04680042/users/organizations`,
@@ -334,14 +339,23 @@ export default function App() {
             }
           );
           const result = await response.json();
-          if (response.ok && result.organizations) {
+          if (response.ok && Array.isArray(result.organizations)) {
             organizations = result.organizations;
+            orgsFetchSucceeded = true;
           }
         } catch (error) {
           console.error('Failed to fetch organizations:', error);
-          // フォールバック: user_metadataから取得
-          const metaOrgs = userMetadata.organizations || [];
-          organizations = metaOrgs.map((org: string) => ({ id: org, name: org }));
+        }
+
+        if (!orgsFetchSucceeded) {
+          // 取得失敗 → キャッシュ優先 → user_metadata フォールバック
+          const cached = loadCachedUserData();
+          if (cached && Array.isArray(cached.organizations) && cached.organizations.length > 0) {
+            organizations = cached.organizations;
+          } else {
+            const metaOrgs = userMetadata.organizations || [];
+            organizations = metaOrgs.map((org: string) => ({ id: org, name: org }));
+          }
         }
 
         // 招待リンクからの自動参加処理
@@ -412,23 +426,38 @@ export default function App() {
         }
 
         // 保存された団体情報があり、現在も所属していればダッシュボードへ
+        // 注意: organizations の取得が失敗した場合 (orgsFetchSucceeded=false)、
+        // 「所属していない」と誤判定して selectedOrganization を消してしまう
+        // バグがあったため、検証は「取得成功時のみ」実施する。
+        // 取得失敗時はキャッシュされた選択団体をそのまま使ってダッシュボードへ。
         const savedOrg = localStorage.getItem('selectedOrganization');
         if (savedOrg) {
           try {
             const parsedOrg = JSON.parse(savedOrg);
-            const stillMember = organizations.some((org: Organization) => org.id === parsedOrg.id);
-            if (stillMember) {
+            if (orgsFetchSucceeded) {
+              const stillMember = organizations.some((org: Organization) => org.id === parsedOrg.id);
+              if (stillMember) {
+                setSelectedOrganization(parsedOrg);
+                setCurrentScreenState('dashboard');
+              } else {
+                // 所属していない団体なのでクリア
+                localStorage.removeItem('selectedOrganization');
+                setCurrentScreenState('organizationSelector');
+              }
+            } else {
+              // 取得失敗時はキャッシュ優先でダッシュボードを開く
               setSelectedOrganization(parsedOrg);
               setCurrentScreenState('dashboard');
-            } else {
-              // 所属していない団体なのでクリア
-              localStorage.removeItem('selectedOrganization');
-              setCurrentScreenState('organizationSelector');
             }
           } catch {
             localStorage.removeItem('selectedOrganization');
             setCurrentScreenState('organizationSelector');
           }
+        } else if (organizations.length === 0 && !orgsFetchSucceeded) {
+          // 完全に何も無い + 取得失敗 → やむなくログイン画面ではなく
+          // 一旦 organizationSelector を出すが、エラー文字を出さないように
+          // ログイン状態は維持する。再起動で取れることが多い。
+          setCurrentScreenState('organizationSelector');
         } else {
           setCurrentScreenState('organizationSelector');
         }
