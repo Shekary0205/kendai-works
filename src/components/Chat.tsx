@@ -3188,31 +3188,14 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
               )}
             </>
           ) : (
-            <div className="flex-1 flex flex-col items-center justify-center text-gray-500 p-4 lg:hidden">
-              <Users className="w-16 h-16 text-gray-300 mb-4" />
-              <p className="text-gray-700 mb-2">チャット相手を選択してください</p>
-              <p className="text-gray-500 text-sm text-center mb-6">
-                メンバーまたはグループを選択してください
-              </p>
-              <button
-                onClick={() => setShowMemberList(true)}
-                className="px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all"
-              >
-                選択する
-              </button>
-            </div>
+            // モバイルで selectedTarget なし → メンバーリストオーバーレイが
+            // 自動で覆うため、ここはプレースホルダなしの空コンテナにする。
+            // (オーバーレイが「最上位ページ」として常に表示されるため)
+            <div className="flex-1 lg:hidden" />
           )}
 
-          {/* デスクトップでターゲット未選択時 */}
-          {!selectedTarget && (
-            <div className="hidden lg:flex flex-1 flex-col items-center justify-center text-gray-500 p-4">
-              <Users className="w-16 h-16 text-gray-300 mb-4" />
-              <p className="text-gray-700 mb-2">チャット相手を選択してください</p>
-              <p className="text-gray-500 text-sm text-center">
-                左のリストからメンバーまたはグループを選択してください
-              </p>
-            </div>
-          )}
+          {/* デスクトップでターゲット未選択時は何も表示しない
+              (左ペインの相手選択が常に見えており、それが最上位の状態) */}
         </div>
       </div>
 
@@ -3299,18 +3282,14 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
         </div>
       )}
 
-      {/* モバイル用メンバー/グループリスト */}
+      {/* モバイル用メンバー/グループリスト
+          チャット相手選択は「チャット機能の最上位ページ」のため戻る矢印なし。
+          下部タブバーで他機能へ遷移する想定。 */}
       {showMemberList && (
         <div className="absolute inset-0 bg-white z-40 lg:hidden flex flex-col animate-view-fade">
           <div className="p-4 border-b border-gray-200 flex items-center justify-between">
             <div className="flex items-center gap-3">
-              <button
-                onClick={() => setShowMemberList(false)}
-                className="p-2 hover:bg-gray-100 rounded-lg"
-              >
-                <ArrowLeft className="w-5 h-5 text-gray-600" />
-              </button>
-              <h3 className="text-gray-900">チャット</h3>
+              <h3 className="text-gray-900 font-bold">チャット</h3>
             </div>
             <div className="flex items-center gap-2">
               {/* 団体選択ボタン */}
