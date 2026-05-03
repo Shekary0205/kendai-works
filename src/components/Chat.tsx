@@ -3,6 +3,7 @@ import { ArrowLeft, Send, Plus, Users, Activity, X, File, Image as ImageIcon, Vi
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { useIOSPWA } from '../hooks/useIOSPWA';
+import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { UserProfile } from './UserProfile';
 import { fetchSWR, endpoints, getCached, prefetchChatMessages } from '../utils/dataCache';
 import { useMemberFilter } from './MemberFilterBar';
@@ -149,22 +150,26 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     onConversationChange?.(!!selectedTarget);
   }, [selectedTarget]);
 
-  // チャット相手選択時にブラウザ履歴を更新
+  // チャット相手選択
+  // 履歴管理は useBackButtonClose に任せ、ここでは URL のみ replaceState で更新
+  // (shareable な URL のため。ブラウザ戻るは useBackButtonClose の popstate で処理)
   const setSelectedTarget = (target: ChatTarget) => {
     setSelectedTargetState(target);
     if (target) {
       const url = new URL(window.location.href);
       url.searchParams.set('chatTarget', target.type === 'group' ? `group:${target.data.id}` : `member:${target.data.id}`);
-      window.history.pushState({ chatTarget: target }, '', url.toString());
+      // pushState ではなく replaceState で URL のみ更新
+      // (履歴 push は useBackButtonClose 側が行う)
+      window.history.replaceState(window.history.state, '', url.toString());
     }
   };
 
-  // チャット相手選択を解除（履歴に追加しない内部用）
+  // チャット相手選択を解除
   const clearSelectedTarget = () => {
     setSelectedTargetState(null);
     const url = new URL(window.location.href);
     url.searchParams.delete('chatTarget');
-    window.history.replaceState({}, '', url.toString());
+    window.history.replaceState(window.history.state, '', url.toString());
   };
 
   const [messages, setMessages] = useState<Message[]>([]);
@@ -340,29 +345,18 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     return false;
   }, [members, groups, crossOrgConversations]);
 
-  // ブラウザの戻る・進むボタンに対応
-  useEffect(() => {
-    const handlePopState = (event: PopStateEvent) => {
-      if (event.state?.chatTarget) {
-        // チャット相手が保存されている場合は復元
-        setSelectedTargetState(event.state.chatTarget);
-        setShowMemberList(false);
-      } else {
-        // チャット相手がない場合はURLから復元を試みる
-        const restored = restoreChatTargetFromUrl();
-        if (!restored) {
-          setSelectedTargetState(null);
-          setShowMemberList(true);
-        }
-      }
-    };
-
-    window.addEventListener('popstate', handlePopState);
-
-    return () => {
-      window.removeEventListener('popstate', handlePopState);
-    };
-  }, [restoreChatTargetFromUrl]);
+  // ブラウザ/システム戻るボタン対応
+  // 会話を開いている時 (selectedTarget あり) に戻るを押すと相手選択画面に戻る
+  useBackButtonClose(!!selectedTarget, () => {
+    setSelectedTargetState(null);
+    setShowMemberList(true);
+    // URL からも chatTarget を削除
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('chatTarget')) {
+      url.searchParams.delete('chatTarget');
+      window.history.replaceState(window.history.state, '', url.toString());
+    }
+  });
 
   // 会話一覧を取得
   const fetchConversations = useCallback(async () => {

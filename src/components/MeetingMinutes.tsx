@@ -807,7 +807,7 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
   };
 
   return (
-    <div key="minutes-create" className="fixed inset-0 z-50 bg-gray-50 flex flex-col animate-view-enter" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+    <div key="minutes-create" className="fixed inset-0 z-50 bg-gray-50 flex flex-col animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
       {/* ヘッダー（白背景 + 薄い青アクセント） */}
       <div className="bg-white flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 flex-shrink-0 border-b border-gray-200">
         <button

@@ -2729,6 +2729,39 @@ html {
 }
 
 /* ===========================================================
+   セーフエリア対応 (iOS Safari URL バー / ノッチ対応)
+   ----------------------------------------------------------
+   iOS Safari では `position: fixed; inset: 0` の要素が URL バー・ノッチの
+   下に潜り込む。padding-top/bottom で safe-area-inset を確保することで
+   モーダルヘッダーが見えなくなる問題を回避する。
+   .pt-safe / .pb-safe / .py-safe / .pt-safe-extra などを必要に応じて適用。
+   =========================================================== */
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.py-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* iOS Safari (web) でフルスクリーンモーダル (.fixed.inset-0.z-50, z-40 など) の
+   上部が URL バーの裏に隠れないように、自動で padding-top を付与する。
+   既存の inline style で paddingTop が指定されていない要素にだけ効くように
+   :where() で詳細度を 0 に下げる (ユーザの inline style が優先)。 */
+@supports (padding-top: env(safe-area-inset-top)) {
+  :where(.fixed.inset-0.z-40),
+  :where(.fixed.inset-0.z-50),
+  :where(.fixed.inset-0.z-\[60\]),
+  :where(.fixed.inset-0.z-\[100\]),
+  :where(.fixed.inset-0.z-\[200\]) {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+}
+
+/* ===========================================================
    全モーダル共通アニメーション
    ----------------------------------------------------------
    .fixed.inset-0 を持つ要素のうち、モーダル（z-50, z-[60], z-[100],
