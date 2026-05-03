@@ -175,7 +175,7 @@ app.get("/make-server-04680042/health", (c) => {
 // User registration endpoint
 app.post("/make-server-04680042/auth/signup", async (c) => {
   try {
-    const { name, email, password, organizations, inviteCode } = await c.req.json();
+    const { name, email, password, organizations, inviteCode, faculty, department, grade } = await c.req.json();
 
     // Validation
     if (!name || !email || !password) {
@@ -236,9 +236,12 @@ app.post("/make-server-04680042/auth/signup", async (c) => {
     const { data, error } = await supabase.auth.admin.createUser({
       email: email,
       password: password,
-      user_metadata: { 
+      user_metadata: {
         name: name,
         organizations: [inviteData.organizationId],
+        ...(faculty ? { faculty } : {}),
+        ...(department ? { department } : {}),
+        ...(grade ? { grade } : {}),
       },
       // Automatically confirm the user's email since an email server hasn't been configured.
       email_confirm: true
@@ -13971,7 +13974,7 @@ app.post("/make-server-04680042/invite-links/join", async (c) => {
 // 新規ユーザーが招待リンク経由で登録
 app.post("/make-server-04680042/auth/signup-with-link", async (c) => {
   try {
-    const { name, email, password, token } = await c.req.json();
+    const { name, email, password, token, faculty, department, grade } = await c.req.json();
 
     if (!name || !email || !password) {
       return c.json({ error: '必要な情報が不足しています' }, 400);
@@ -14007,6 +14010,9 @@ app.post("/make-server-04680042/auth/signup-with-link", async (c) => {
       user_metadata: {
         name,
         organizations: [inviteData.organizationId],
+        ...(faculty ? { faculty } : {}),
+        ...(department ? { department } : {}),
+        ...(grade ? { grade } : {}),
       },
       email_confirm: true,
     });

@@ -1,7 +1,17 @@
 import React, { useState } from 'react';
-import { Mail, Lock, User, Users, Check, Key, Bell, Link } from 'lucide-react';
+import { Mail, Lock, User, Users, Check, Key, Bell, Link, GraduationCap, Building2 } from 'lucide-react';
 import { projectId, publicAnonKey } from '../utils/supabase/info';
 import { isPushNotificationSupported, registerServiceWorker, requestNotificationPermission } from '../utils/pushNotification';
+
+// 学部 → 学科のマッピング (Settings.tsx と同期)
+const FACULTY_DEPARTMENTS: { [key: string]: string[] } = {
+  '健康福祉学部': ['医療情報学科', '社会福祉学科', '健康栄養学科'],
+  '人間発達学部': ['子ども教育学科', '心理学科'],
+  '農学部': ['生物生産学科'],
+  '薬学部': ['薬学科'],
+  '保健医療学部': ['看護学科', '理学療法学科'],
+};
+const FACULTIES = Object.keys(FACULTY_DEPARTMENTS);
 
 interface RegistrationFormProps {
   onSwitchToLogin: () => void;
@@ -28,6 +38,9 @@ export function RegistrationForm({ onSwitchToLogin, inviteLinkData }: Registrati
     confirmPassword: '',
     inviteCode: '',
     organizations: [] as string[],
+    faculty: '',
+    department: '',
+    grade: '',
   });
   const [agreedToTerms, setAgreedToTerms] = useState(false);
   const [enablePushNotification, setEnablePushNotification] = useState(false);
@@ -53,7 +66,17 @@ export function RegistrationForm({ onSwitchToLogin, inviteLinkData }: Registrati
     if (!inviteLinkData && (!formData.inviteCode || formData.inviteCode.trim() === '')) {
       newErrors.inviteCode = '招待コードを入力してください';
     }
-    
+
+    if (!formData.faculty) {
+      newErrors.faculty = '学部を選択してください';
+    }
+    if (!formData.department) {
+      newErrors.department = '学科を選択してください';
+    }
+    if (!formData.grade) {
+      newErrors.grade = '学年を選択してください';
+    }
+
     if (!agreedToTerms) {
       newErrors.terms = '利用規約に同意してください';
     }
@@ -77,12 +100,18 @@ export function RegistrationForm({ onSwitchToLogin, inviteLinkData }: Registrati
             email: formData.email,
             password: formData.password,
             token: inviteLinkData.token,
+            faculty: formData.faculty,
+            department: formData.department,
+            grade: formData.grade,
           }
         : {
             name: formData.name,
             email: formData.email,
             password: formData.password,
             inviteCode: formData.inviteCode.trim().toUpperCase(),
+            faculty: formData.faculty,
+            department: formData.department,
+            grade: formData.grade,
           };
 
       const response = await fetch(apiEndpoint, {
@@ -281,6 +310,115 @@ export function RegistrationForm({ onSwitchToLogin, inviteLinkData }: Registrati
             </div>
             {errors.password && (
               <p className="mt-1 text-red-500">{errors.password}</p>
+            )}
+          </div>
+
+          {/* 学部 */}
+          <div>
+            <label htmlFor="faculty" className="block text-gray-700 mb-2">
+              学部
+            </label>
+            <div className="relative">
+              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                <Building2 className="h-5 w-5 text-gray-400" />
+              </div>
+              <select
+                id="faculty"
+                value={formData.faculty}
+                onChange={(e) => {
+                  const newFaculty = e.target.value;
+                  setFormData(prev => {
+                    const next = {
+                      ...prev,
+                      faculty: newFaculty,
+                      department: '', // 学部変更時は学科リセット
+                      // 薬学部以外で5/6年が選択されていた場合はリセット
+                      grade: (newFaculty !== '薬学部' && (prev.grade === '5' || prev.grade === '6'))
+                        ? '' : prev.grade,
+                    };
+                    return next;
+                  });
+                  setErrors(prev => ({ ...prev, faculty: '', department: '' }));
+                }}
+                className={`block w-full pl-10 pr-3 py-3 border rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all bg-white ${
+                  errors.faculty ? 'border-red-500' : 'border-gray-300'
+                }`}
+                required
+              >
+                <option value="">選択してください</option>
+                {FACULTIES.map((f) => (
+                  <option key={f} value={f}>{f}</option>
+                ))}
+              </select>
+            </div>
+            {errors.faculty && (
+              <p className="mt-1 text-red-500">{errors.faculty}</p>
+            )}
+          </div>
+
+          {/* 学科 */}
+          <div>
+            <label htmlFor="department" className="block text-gray-700 mb-2">
+              学科
+            </label>
+            <div className="relative">
+              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                <Building2 className="h-5 w-5 text-gray-400" />
+              </div>
+              <select
+                id="department"
+                value={formData.department}
+                onChange={(e) => handleChange('department', e.target.value)}
+                disabled={!formData.faculty}
+                className={`block w-full pl-10 pr-3 py-3 border rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all bg-white disabled:bg-gray-100 disabled:text-gray-500 ${
+                  errors.department ? 'border-red-500' : 'border-gray-300'
+                }`}
+                required
+              >
+                <option value="">選択してください</option>
+                {formData.faculty && FACULTY_DEPARTMENTS[formData.faculty]?.map((d) => (
+                  <option key={d} value={d}>{d}</option>
+                ))}
+              </select>
+            </div>
+            {errors.department && (
+              <p className="mt-1 text-red-500">{errors.department}</p>
+            )}
+          </div>
+
+          {/* 学年 */}
+          <div>
+            <label htmlFor="grade" className="block text-gray-700 mb-2">
+              学年
+            </label>
+            <div className="relative">
+              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                <GraduationCap className="h-5 w-5 text-gray-400" />
+              </div>
+              <select
+                id="grade"
+                value={formData.grade}
+                onChange={(e) => handleChange('grade', e.target.value)}
+                className={`block w-full pl-10 pr-3 py-3 border rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all bg-white ${
+                  errors.grade ? 'border-red-500' : 'border-gray-300'
+                }`}
+                required
+              >
+                <option value="">選択してください</option>
+                <option value="1">1年</option>
+                <option value="2">2年</option>
+                <option value="3">3年</option>
+                <option value="4">4年</option>
+                {formData.faculty === '薬学部' && (
+                  <>
+                    <option value="5">5年</option>
+                    <option value="6">6年</option>
+                  </>
+                )}
+              </select>
+            </div>
+            {errors.grade && (
+              <p className="mt-1 text-red-500">{errors.grade}</p>
             )}
           </div>
 
