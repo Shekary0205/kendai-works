@@ -1046,31 +1046,69 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
   }, [initialChatTargetId, initialRestoreDone, members, groups, crossOrgConversations]);
 
   // ===== Supabase Realtime: 1on1 / グループの新着メッセージ即時反映 =====
-  // INSERT イベントを購読して、会話一覧 (プレビュー/未読) と現在の会話の
-  // メッセージリストを即座に更新する。
+  // INSERT イベントを購読して、現在開いている会話のメッセージは「直接 append」、
+  // 会話一覧 (プレビュー/未読) は fetch で更新する。
+  // 直接 append により、楽観的 tempMessage の置換と Realtime 配信のレースで
+  // メッセージが一瞬消える問題を回避する。dedup は id ベース。
   // クロス団体チャットは KV 管理のため Realtime 対象外 (ポーリング維持)。
   useChatRealtime({
     enabled: !loading,
     userId: currentUserId,
     groupIds: groups.map((g) => g.id),
-    onDirectMessage: (msg) => {
+    onDirectMessage: (row) => {
       // 会話一覧を更新 (プレビュー / 未読バッジ反映)
       fetchConversations();
-      // 現在開いている 1on1 会話の片方なら、その会話メッセージも再取得
+      // 現在開いている 1on1 会話の片方なら、メッセージを直接 append
       if (
         selectedTarget?.type === 'member' &&
-        (msg.sender_id === selectedTarget.data.id || msg.receiver_id === selectedTarget.data.id)
+        (row.sender_id === selectedTarget.data.id || row.receiver_id === selectedTarget.data.id)
       ) {
-        fetchMessages(selectedTarget.data.id);
+        const incoming: Message = {
+          id: row.id,
+          senderId: row.sender_id,
+          senderName: row.sender_id === currentUserId ? currentUserName : (selectedTarget.data.name || ''),
+          content: row.content || '',
+          type: (row.message_type as any) || 'text',
+          timestamp: row.created_at,
+          fileUrl: row.file_url || undefined,
+          fileName: row.file_name || undefined,
+          fileSize: row.file_size || undefined,
+          replyToId: row.reply_to_id || undefined,
+          replyToContent: row.reply_to_content || undefined,
+          replyToSenderName: row.reply_to_sender_name || undefined,
+          stampUrl: row.stamp_url || undefined,
+        } as any;
+        setMessages(prev => {
+          if (prev.some(m => m.id === incoming.id)) return prev; // dedup
+          return [...prev, incoming];
+        });
       }
     },
-    onGroupMessage: (msg) => {
+    onGroupMessage: (row) => {
       fetchGroups();
       if (
         selectedTarget?.type === 'group' &&
-        msg.group_id === selectedTarget.data.id
+        row.group_id === selectedTarget.data.id
       ) {
-        fetchGroupMessages(selectedTarget.data.id);
+        const incoming: Message = {
+          id: row.id,
+          senderId: row.sender_id,
+          senderName: row.sender_id === currentUserId ? currentUserName : '',
+          content: row.content || '',
+          type: (row.message_type as any) || 'text',
+          timestamp: row.created_at,
+          fileUrl: row.file_url || undefined,
+          fileName: row.file_name || undefined,
+          fileSize: row.file_size || undefined,
+          replyToId: row.reply_to_id || undefined,
+          replyToContent: row.reply_to_content || undefined,
+          replyToSenderName: row.reply_to_sender_name || undefined,
+          stampUrl: row.stamp_url || undefined,
+        } as any;
+        setMessages(prev => {
+          if (prev.some(m => m.id === incoming.id)) return prev; // dedup
+          return [...prev, incoming];
+        });
       }
     },
   });
@@ -1506,9 +1544,16 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
 
       const result = await response.json();
       if (response.ok && result.success) {
-        setMessages(prev => prev.map(msg =>
-          msg.id === tempMessage.id ? result.message : msg
-        ));
+        // temp を取り除き、Realtime が既に同 id を追加していなければ正本を追加
+        // これで Realtime 配信が応答より早くても遅くても、重複や一瞬の消失が
+        // 起きなくなる
+        setMessages(prev => {
+          const withoutTemp = prev.filter(msg => msg.id !== tempMessage.id);
+          if (withoutTemp.some(m => m.id === result.message.id)) {
+            return withoutTemp;
+          }
+          return [...withoutTemp, result.message];
+        });
       } else {
         setMessages(prev => prev.filter(msg => msg.id !== tempMessage.id));
         alert(result.error || 'メッセージの送信に失敗しました');
@@ -1552,7 +1597,10 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
 
       const result = await response.json();
       if (response.ok && result.success) {
-        setMessages(prev => [...prev, result.message]);
+        setMessages(prev => {
+          if (prev.some(m => m.id === result.message.id)) return prev; // realtime 先回り済
+          return [...prev, result.message];
+        });
       } else {
         alert(result.error || 'ファイルの送信に失敗しました');
       }

@@ -63,55 +63,85 @@ export function useChatRealtime({
     if (!enabled || !userId) return;
 
     const supabase = createClient();
-    const channel = supabase.channel(`chat-rt-${userId}`);
+    let channel: any = null;
+    let cleaned = false;
 
-    // 1on1: RLS により自分宛 / 自分発の INSERT のみ届く
-    channel.on(
-      'postgres_changes' as any,
-      {
-        event: 'INSERT',
-        schema: 'public',
-        table: 'chat_messages',
-      },
-      (payload: any) => {
+    const setup = async () => {
+      // ★Realtime に現在の access_token をセットする
+      // これがないと WebSocket が anon ロールで接続され、
+      // chat_messages の RLS (auth.uid() = sender_id OR auth.uid() = receiver_id)
+      // が常に false 評価になり INSERT イベントが配信されない
+      const { data: { session } } = await supabase.auth.getSession();
+      if (cleaned) return;
+      if (session?.access_token) {
         try {
-          directHandlerRef.current(payload.new as ChatMessageRow);
+          await supabase.realtime.setAuth(session.access_token);
         } catch (e) {
-          console.error('[Realtime] direct message handler error:', e);
+          console.warn('[Realtime] setAuth failed:', e);
         }
-      },
-    );
+      }
 
-    // グループ: 加入グループごとにフィルタ購読
-    for (const gid of groupIds) {
+      channel = supabase.channel(`chat-rt-${userId}`);
+
+      // 1on1: RLS により自分宛 / 自分発の INSERT のみ届く
       channel.on(
         'postgres_changes' as any,
         {
           event: 'INSERT',
           schema: 'public',
-          table: 'chat_group_messages',
-          filter: `group_id=eq.${gid}`,
+          table: 'chat_messages',
         },
         (payload: any) => {
           try {
-            groupHandlerRef.current(payload.new as ChatGroupMessageRow);
+            directHandlerRef.current(payload.new as ChatMessageRow);
           } catch (e) {
-            console.error('[Realtime] group message handler error:', e);
+            console.error('[Realtime] direct message handler error:', e);
           }
         },
       );
-    }
 
-    channel.subscribe((status) => {
-      if (status === 'SUBSCRIBED') {
-        console.log('[Realtime] chat subscribed', { userId, groupCount: groupIds.length });
-      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
-        console.warn('[Realtime] channel status:', status);
+      // グループ: 加入グループごとにフィルタ購読
+      for (const gid of groupIds) {
+        channel.on(
+          'postgres_changes' as any,
+          {
+            event: 'INSERT',
+            schema: 'public',
+            table: 'chat_group_messages',
+            filter: `group_id=eq.${gid}`,
+          },
+          (payload: any) => {
+            try {
+              groupHandlerRef.current(payload.new as ChatGroupMessageRow);
+            } catch (e) {
+              console.error('[Realtime] group message handler error:', e);
+            }
+          },
+        );
+      }
+
+      channel.subscribe((status: string) => {
+        if (status === 'SUBSCRIBED') {
+          console.log('[Realtime] chat subscribed', { userId, groupCount: groupIds.length });
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          console.warn('[Realtime] channel status:', status);
+        }
+      });
+    };
+
+    setup();
+
+    // トークン更新時に Realtime にも同期
+    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.access_token) {
+        supabase.realtime.setAuth(session.access_token).catch(() => {});
       }
     });
 
     return () => {
-      supabase.removeChannel(channel);
+      cleaned = true;
+      if (channel) supabase.removeChannel(channel);
+      authListener?.subscription?.unsubscribe?.();
     };
   }, [enabled, userId, groupIdsKey]);
 }
