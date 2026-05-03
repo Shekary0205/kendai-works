@@ -67,9 +67,6 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
   const [addingCategory, setAddingCategory] = useState(false);
   const [deleteCategoryTarget, setDeleteCategoryTarget] = useState<Category | null>(null);
   const [deletingCategory, setDeletingCategory] = useState(false);
-  // IME (日本語入力) 中フラグ — useRef で re-render を起こさず IME state を壊さない
-  // (Android Capacitor WebView は controlled input の value 再代入で IME composition を中断する)
-  const isComposingCategoryRef = useRef(false);
 
   const supabase = createClient();
   const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/meeting-minutes/${organizationId}`;
@@ -507,39 +504,20 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
               </div>
               <div className="flex-1 overflow-y-auto p-4 space-y-3">
                 {/* 追加フォーム
-                    Android WebView IME 対応:
-                    - <form> ではなく <div> を使用 (Enter で予期せぬ submit を起こさない)
-                    - composition フラグは useRef (state 更新による re-render が IME state を破壊するため)
-                    - compositionend で value を最終同期
-                    - keyCode 229 / nativeEvent.isComposing も Enter ガード */}
+                    captureInput=false で IME が正常動作するため、標準的な
+                    controlled input でOK。Enter キーは確定 Enter (IME) を
+                    nativeEvent.isComposing で除外しつつ submit する。 */}
                 <div className="flex gap-2">
                   <input
                     type="text"
                     value={newCategoryName}
-                    onChange={(e) => {
-                      // IME composition 中は value 再代入で composition が壊れるため
-                      // composition 中は state 更新せず、compositionend で最終確定する
-                      if (isComposingCategoryRef.current) return;
-                      setNewCategoryName(e.target.value);
-                    }}
-                    onCompositionStart={() => {
-                      isComposingCategoryRef.current = true;
-                    }}
-                    onCompositionEnd={(e) => {
-                      isComposingCategoryRef.current = false;
-                      // composition 終了時にその時点の最終 value を state に取り込む
-                      setNewCategoryName((e.target as HTMLInputElement).value);
-                    }}
+                    onChange={(e) => setNewCategoryName(e.target.value)}
                     onKeyDown={(e) => {
-                      // IME 確定 Enter は無視
-                      if (e.key === 'Enter') {
-                        if (
-                          isComposingCategoryRef.current
-                          || (e.nativeEvent as any).isComposing
-                          || e.keyCode === 229
-                        ) {
-                          return;
-                        }
+                      if (
+                        e.key === 'Enter'
+                        && !(e.nativeEvent as any).isComposing
+                        && e.keyCode !== 229
+                      ) {
                         e.preventDefault();
                         if (newCategoryName.trim() && !addingCategory) {
                           handleAddCategory();
