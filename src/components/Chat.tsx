@@ -4,6 +4,7 @@ import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { useIOSPWA } from '../hooks/useIOSPWA';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
+import { authedFetch } from '../utils/authedFetch';
 import { UserProfile } from './UserProfile';
 import { fetchSWR, endpoints, getCached, prefetchChatMessages } from '../utils/dataCache';
 import { useMemberFilter } from './MemberFilterBar';
@@ -1431,9 +1432,6 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     }
 
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-
       let url: string;
       if (selectedTarget.type === 'group') {
         url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/groups/${selectedTarget.data.id}/messages`;
@@ -1443,12 +1441,10 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
         url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/${selectedTarget.data.id}/messages`;
       }
 
-      const response = await fetch(url, {
+      // authedFetch を使用: token 期限が近ければ事前 refresh、401 時は再試行
+      const response = await authedFetch(url, {
         method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${session.access_token}`,
-          'Content-Type': 'application/json',
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           type: 'text',
           content: inputContent,
@@ -1483,9 +1479,6 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     setUploading(true);
 
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-
       const formData = new FormData();
       formData.append('file', file);
       formData.append('type', type);
@@ -1499,11 +1492,9 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
         url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/${selectedTarget.data.id}/messages`;
       }
 
-      const response = await fetch(url, {
+      // authedFetch を使用: token 期限が近ければ事前 refresh、401 時は再試行
+      const response = await authedFetch(url, {
         method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${session.access_token}`,
-        },
         body: formData,
       });
 
