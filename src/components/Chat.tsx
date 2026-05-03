@@ -4,6 +4,7 @@ import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { useIOSPWA } from '../hooks/useIOSPWA';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
+import { useChatRealtime } from '../hooks/useChatRealtime';
 import { authedFetch } from '../utils/authedFetch';
 import { UserProfile } from './UserProfile';
 import { fetchSWR, endpoints, getCached, prefetchChatMessages } from '../utils/dataCache';
@@ -1044,10 +1045,41 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     onClearInitialTarget?.();
   }, [initialChatTargetId, initialRestoreDone, members, groups, crossOrgConversations]);
 
-  // 会話一覧を定期的に更新（新着メッセージをメンバーリストに反映）
-  // - polling 間隔: 2 秒。プレビュー / 未読バッジの遅延を最小化。
-  // - visibilitychange / focus: タブやアプリがフォアグラウンドに戻った瞬間に
-  //   即座に再取得 (5 秒待たずに最新を反映)。
+  // ===== Supabase Realtime: 1on1 / グループの新着メッセージ即時反映 =====
+  // INSERT イベントを購読して、会話一覧 (プレビュー/未読) と現在の会話の
+  // メッセージリストを即座に更新する。
+  // クロス団体チャットは KV 管理のため Realtime 対象外 (ポーリング維持)。
+  useChatRealtime({
+    enabled: !loading,
+    userId: currentUserId,
+    groupIds: groups.map((g) => g.id),
+    onDirectMessage: (msg) => {
+      // 会話一覧を更新 (プレビュー / 未読バッジ反映)
+      fetchConversations();
+      // 現在開いている 1on1 会話の片方なら、その会話メッセージも再取得
+      if (
+        selectedTarget?.type === 'member' &&
+        (msg.sender_id === selectedTarget.data.id || msg.receiver_id === selectedTarget.data.id)
+      ) {
+        fetchMessages(selectedTarget.data.id);
+      }
+    },
+    onGroupMessage: (msg) => {
+      fetchGroups();
+      if (
+        selectedTarget?.type === 'group' &&
+        msg.group_id === selectedTarget.data.id
+      ) {
+        fetchGroupMessages(selectedTarget.data.id);
+      }
+    },
+  });
+
+  // フォールバック polling: Realtime が切れた時 / クロス団体チャット用 / 取りこぼし対策
+  // - Realtime が動いていれば実質出番はないため、サーバー負荷削減のため緩めに
+  //   (15 秒ごと)
+  // - visibilitychange / focus: タブやアプリがフォアグラウンドに戻った瞬間は
+  //   即座に再取得 (Realtime 再接続の取りこぼしカバー)
   useEffect(() => {
     if (loading) return;
 
@@ -1057,7 +1089,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
       fetchCrossOrgConversations();
     };
 
-    const listPolling = setInterval(refreshAll, 2000);
+    const listPolling = setInterval(refreshAll, 15000);
 
     const onVisible = () => {
       if (document.visibilityState === 'visible') refreshAll();
@@ -1098,17 +1130,20 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
         setMessagesLoading(true);
       }
 
+      // 1on1 / group は Realtime が即時反映するので polling は緩めに (15s)
+      // フォールバック / リアクション・既読など Realtime 対象外データの取得用
+      // crossOrgMember は KV ベースで Realtime 未対応のため 3s 維持
       if (selectedTarget.type === 'member') {
         fetchMessages(selectedTarget.data.id);
         pollingRef.current = setInterval(() => {
           fetchMessages(selectedTarget.data.id);
-        }, 3000);
+        }, 15000);
       } else if (selectedTarget.type === 'group') {
         fetchGroupMessages(selectedTarget.data.id);
         fetchGroupMembers(selectedTarget.data.id);
         pollingRef.current = setInterval(() => {
           fetchGroupMessages(selectedTarget.data.id);
-        }, 3000);
+        }, 15000);
       } else if (selectedTarget.type === 'crossOrgMember') {
         fetchCrossOrgMessages(selectedTarget.data.id);
         pollingRef.current = setInterval(() => {
