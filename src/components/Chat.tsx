@@ -1148,6 +1148,20 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
       // メッセージを開いたのでチャット通知を既読にする
       onMessagesRead?.();
 
+      // ★楽観的更新: 開いた会話の未読バッジをその場で 0 にする
+      // (サーバーの既読化 + 次回 fetchConversations を待たずにすぐ反映)
+      if (selectedTarget.type === 'member') {
+        const id = selectedTarget.data.id;
+        setMembers(prev => prev.map(m =>
+          m.id === id && (m.unreadCount ?? 0) > 0 ? { ...m, unreadCount: 0 } : m
+        ));
+      } else if (selectedTarget.type === 'crossOrgMember') {
+        const id = selectedTarget.data.id;
+        setCrossOrgConversations(prev => prev.map(m =>
+          m.id === id && (m.unreadCount ?? 0) > 0 ? { ...m, unreadCount: 0 } : m
+        ));
+      }
+
       // ★前のターゲットのメッセージを即座にクリアして、誤表示を防ぐ
       // 新しいターゲットのキャッシュがあれば同期的に取得して即表示
       let url = '';
