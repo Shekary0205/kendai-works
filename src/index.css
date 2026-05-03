@@ -734,10 +734,12 @@
 
   .h-\[90vh\] {
     height: 90vh;
+    height: 90dvh;
   }
 
   .h-\[calc\(100vh-73px\)\] {
     height: calc(100vh - 73px);
+    height: calc(100dvh - 73px);
   }
 
   .h-full {
@@ -750,14 +752,17 @@
 
   .max-h-\[80vh\] {
     max-height: 80vh;
+    max-height: 80dvh;
   }
 
   .max-h-\[85vh\] {
     max-height: 85vh;
+    max-height: 85dvh;
   }
 
   .max-h-\[90vh\] {
     max-height: 90vh;
+    max-height: 90dvh;
   }
 
   .max-h-\[calc\(80vh-88px\)\] {
@@ -2673,27 +2678,36 @@ html {
   height: 82vh;
 }
 
+/* dvh (dynamic viewport height) は iOS Safari の URL バーを考慮した
+   実際の表示領域。vh は URL バー込みの大きい viewport を返すため、
+   dvh をサポートしないブラウザ向けの fallback として残す。 */
 .h-\[92vh\] {
   height: 92vh;
+  height: 92dvh;
 }
 
 .max-h-\[82vh\] {
   max-height: 82vh;
+  max-height: 82dvh;
 }
 
 .max-h-\[92vh\] {
   max-height: 92vh;
+  max-height: 92dvh;
 }
 
 @media (min-width: 640px) {
   .sm\:max-h-\[88vh\] {
     max-height: 88vh;
+    max-height: 88dvh;
   }
   .sm\:max-h-\[85vh\] {
     max-height: 85vh;
+    max-height: 85dvh;
   }
   .sm\:max-h-\[90vh\] {
     max-height: 90vh;
+    max-height: 90dvh;
   }
 }
 
