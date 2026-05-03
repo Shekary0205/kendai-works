@@ -898,23 +898,23 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
 
           {/* 任意項目 */}
           <Field label="完了した仕事">
-            <textarea value={completedWork} onChange={(e) => setCompletedWork(e.target.value)} rows={3}
+            <textarea value={completedWork} onChange={(e) => setCompletedWork(e.target.value)} rows={6}
               className="w-full px-4 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:ring-2 focus:ring-blue-200 focus:outline-none text-gray-900 resize-none" />
           </Field>
           <Field label="進行中の仕事">
-            <textarea value={inProgressWork} onChange={(e) => setInProgressWork(e.target.value)} rows={3}
+            <textarea value={inProgressWork} onChange={(e) => setInProgressWork(e.target.value)} rows={6}
               className="w-full px-4 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:ring-2 focus:ring-blue-200 focus:outline-none text-gray-900 resize-none" />
           </Field>
           <Field label="次回やること">
-            <textarea value={nextActions} onChange={(e) => setNextActions(e.target.value)} rows={3}
+            <textarea value={nextActions} onChange={(e) => setNextActions(e.target.value)} rows={6}
               className="w-full px-4 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:ring-2 focus:ring-blue-200 focus:outline-none text-gray-900 resize-none" />
           </Field>
           <Field label="周知事項">
-            <textarea value={announcements} onChange={(e) => setAnnouncements(e.target.value)} rows={3}
+            <textarea value={announcements} onChange={(e) => setAnnouncements(e.target.value)} rows={6}
               className="w-full px-4 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:ring-2 focus:ring-blue-200 focus:outline-none text-gray-900 resize-none" />
           </Field>
           <Field label="質問・アイデア・やりたいこと">
-            <textarea value={questionsIdeas} onChange={(e) => setQuestionsIdeas(e.target.value)} rows={3}
+            <textarea value={questionsIdeas} onChange={(e) => setQuestionsIdeas(e.target.value)} rows={6}
               className="w-full px-4 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:ring-2 focus:ring-blue-200 focus:outline-none text-gray-900 resize-none" />
           </Field>
           <Field label="自由記述">
