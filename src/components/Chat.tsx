@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { ArrowLeft, Send, Plus, Users, Activity, X, File, Image as ImageIcon, Video, Download, Search, Loader2, UsersRound, Camera, User, Trash2, Check, Link2, Building2, Copy, CheckCircle2, Lock, UserPlus, UserMinus, Crown, Smile, Reply, CornerUpLeft, ClipboardList, ChevronRight, StickyNote, Paperclip, MessageCircle, Calendar } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -1109,34 +1109,36 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     };
   }, [selectedTarget, organizationId, fetchMessages, fetchGroupMessages, fetchGroupMembers, fetchCrossOrgMessages]);
 
-  // 新しいメッセージが追加された時にスクロール（scrollIntoViewはiOSでwindowスクロールを誘発するためscrollTopを使用）
+  // チャット相手切替時に「初回ロード判定」をリセット
+  const isFirstChatLoadRef = useRef(true);
   useEffect(() => {
-    const shouldScroll = messages.length > 0 && messages.length > prevMessageCountRef.current;
-    prevMessageCountRef.current = messages.length;
-
-    if (shouldScroll) {
-      const timeoutId = setTimeout(() => {
-        const msgContainer = messagesEndRef.current?.parentElement;
-        if (msgContainer) {
-          msgContainer.scrollTo({ top: msgContainer.scrollHeight, behavior: 'smooth' });
-        }
-      }, 50);
-      return () => clearTimeout(timeoutId);
-    }
-  }, [messages]);
-
-  // チャット相手切り替え時に最下部にスクロール（初回のみ）
-  useEffect(() => {
-    if (selectedTarget?.data?.id) {
-      const timeoutId = setTimeout(() => {
-        const msgContainer = messagesEndRef.current?.parentElement;
-        if (msgContainer) {
-          msgContainer.scrollTop = msgContainer.scrollHeight;
-        }
-      }, 300);
-      return () => clearTimeout(timeoutId);
-    }
+    isFirstChatLoadRef.current = true;
+    prevMessageCountRef.current = 0;
   }, [selectedTarget?.data?.id]);
+
+  // メッセージスクロール制御
+  // - 初回ロード: useLayoutEffect で paint 前に即時 scrollTop=scrollHeight
+  //   (scroll アニメーション無し → 開いた瞬間から最新メッセージが見える)
+  // - 新着メッセージ: scrollTo with smooth (滑らかにスクロール)
+  // scrollIntoView は iOS で window scroll を誘発するため scrollTop / scrollTo 使用
+  useLayoutEffect(() => {
+    if (messages.length === 0) return;
+    const msgContainer = messagesEndRef.current?.parentElement;
+    if (!msgContainer) return;
+
+    if (isFirstChatLoadRef.current) {
+      // 初回 paint 前に最下部へ瞬時ジャンプ
+      msgContainer.scrollTop = msgContainer.scrollHeight;
+      isFirstChatLoadRef.current = false;
+    } else if (messages.length > prevMessageCountRef.current) {
+      // 既存スクロールを smooth で最下部へ (新着メッセージ)
+      // useLayoutEffect 内で smooth は若干唐突になるので setTimeout で次フレームへ
+      setTimeout(() => {
+        msgContainer.scrollTo({ top: msgContainer.scrollHeight, behavior: 'smooth' });
+      }, 0);
+    }
+    prevMessageCountRef.current = messages.length;
+  }, [messages]);
 
   // ノートビューやプレビューモーダルから戻った時にスクロール位置を復元
   const savedScrollPositionRef = useRef<number | null>(null);
