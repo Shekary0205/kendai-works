@@ -471,18 +471,9 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
           onCancel={() => setDeleteTarget(null)}
         />
 
-        {/* カテゴリ削除確認 */}
-        <ConfirmDialog
-          isOpen={!!deleteCategoryTarget}
-          title="カテゴリを削除"
-          message={`カテゴリ「${deleteCategoryTarget?.name}」を削除します。よろしいですか？\n（このカテゴリの議事録は削除されませんが、カテゴリ表示はなくなります）`}
-          confirmText={deletingCategory ? '削除中...' : '削除'}
-          cancelText="キャンセル"
-          onConfirm={handleDeleteCategory}
-          onCancel={() => setDeleteCategoryTarget(null)}
-        />
-
-        {/* カテゴリ管理モーダル */}
+        {/* カテゴリ管理モーダル
+            カテゴリ削除の ConfirmDialog はこのモーダルの「後」に配置することで、
+            同じ z-50 でも DOM 順序により ConfirmDialog が上に表示される。 */}
         {showCategoryManager && (
           <div
             className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 animate-modal-fade-in"
@@ -569,6 +560,17 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
             </div>
           </div>
         )}
+
+        {/* カテゴリ削除確認 (カテゴリ管理モーダルより後に配置して上に重ねる) */}
+        <ConfirmDialog
+          isOpen={!!deleteCategoryTarget}
+          title="カテゴリを削除"
+          message={`カテゴリ「${deleteCategoryTarget?.name}」を削除します。よろしいですか？\n（このカテゴリの議事録は削除されませんが、カテゴリ表示はなくなります）`}
+          confirmText={deletingCategory ? '削除中...' : '削除'}
+          cancelText="キャンセル"
+          onConfirm={handleDeleteCategory}
+          onCancel={() => setDeleteCategoryTarget(null)}
+        />
       </div>
     );
   }
