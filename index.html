@@ -110,23 +110,51 @@
         var rootEl = document.getElementById('root');
         if (rootEl) observer.observe(rootEl, { childList: true });
 
-        // フェイルセーフ: 10秒経ってもReactがマウントしない場合は
-        // スプラッシュ下部にエラー表示を出す（無限スピナー回避）
-        setTimeout(function() {
+        // フェイルセーフ表示（段階的）
+        // 初回ロード時は JS バンドル取得に時間がかかることがあるため、
+        // すぐにエラーと表記するのではなく、まず控えめに「読み込み中」、
+        // それでもさらに長引いた場合に再読み込みボタンを出す。
+        // 観察は継続するので、後から React がマウントすればスプラッシュは
+        // 自動で閉じる。
+        var slowMsg = null;
+        var errBox = null;
+
+        // 10 秒経過: 控えめな案内（青系・再読み込み無し）
+        var slowTimer = setTimeout(function() {
           var root = document.getElementById('root');
-          if (root && root.children.length === 0) {
-            var splash = document.getElementById('initial-splash');
-            if (splash) {
-              var errBox = document.createElement('div');
-              errBox.style.cssText = 'margin-top:24px;padding:12px 16px;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;max-width:300px;font-size:12px;color:#991b1b;text-align:center;';
-              errBox.innerHTML = 'アプリの起動に時間がかかっています。<br>ネットワーク接続を確認してください。<br><button id="reload-btn" style="margin-top:8px;padding:6px 16px;background:#3b82f6;color:white;border:none;border-radius:4px;font-size:12px;">再読み込み</button>';
-              splash.appendChild(errBox);
-              document.getElementById('reload-btn').addEventListener('click', function() {
-                window.location.reload();
-              });
-            }
+          if (root && root.children.length > 0) return;
+          var splash = document.getElementById('initial-splash');
+          if (splash && !slowMsg) {
+            slowMsg = document.createElement('div');
+            slowMsg.style.cssText = 'margin-top:24px;padding:10px 14px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;max-width:300px;font-size:12px;color:#1e3a8a;text-align:center;line-height:1.6;';
+            slowMsg.innerHTML = '読み込みに時間がかかっています…<br>通信状況によっては数十秒かかる場合があります。';
+            splash.appendChild(slowMsg);
           }
         }, 10000);
+
+        // 30 秒経過: 再読み込みボタンを表示（明確なエラー）
+        var failTimer = setTimeout(function() {
+          var root = document.getElementById('root');
+          if (root && root.children.length > 0) return;
+          var splash = document.getElementById('initial-splash');
+          if (splash && !errBox) {
+            errBox = document.createElement('div');
+            errBox.style.cssText = 'margin-top:12px;padding:12px 16px;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;max-width:300px;font-size:12px;color:#991b1b;text-align:center;line-height:1.6;';
+            errBox.innerHTML = 'うまく読み込めない場合は、<br>ネットワーク接続を確認のうえ再読み込みしてください。<br><button id="reload-btn" style="margin-top:8px;padding:6px 16px;background:#3b82f6;color:white;border:none;border-radius:4px;font-size:12px;">再読み込み</button>';
+            splash.appendChild(errBox);
+            document.getElementById('reload-btn').addEventListener('click', function() {
+              window.location.reload();
+            });
+          }
+        }, 30000);
+
+        // React がマウントされたら未発火タイマーを止める
+        var origDisconnect = observer.disconnect.bind(observer);
+        observer.disconnect = function() {
+          clearTimeout(slowTimer);
+          clearTimeout(failTimer);
+          origDisconnect();
+        };
       })();
     </script>
   </body>
