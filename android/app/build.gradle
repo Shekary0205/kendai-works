@@ -1,5 +1,13 @@
 apply plugin: 'com.android.application'
 
+// リリース署名情報を ../keystore.properties から読み込む
+// (このファイルは .gitignore で除外され、リポジトリには含まれない)
+def keystorePropertiesFile = rootProject.file("keystore.properties")
+def keystoreProperties = new Properties()
+if (keystorePropertiesFile.exists()) {
+    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+}
+
 android {
     namespace "com.kendaiworks.twa"
     compileSdk rootProject.ext.compileSdkVersion
@@ -16,10 +24,24 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        release {
+            // keystore.properties に値があれば設定する。
+            // 無い場合は debug 署名にフォールバック (Play 配布には使えない)
+            if (keystoreProperties['storeFile']) {
+                storeFile file(keystoreProperties['storeFile'])
+                storePassword keystoreProperties['storePassword']
+                keyAlias keystoreProperties['keyAlias']
+                keyPassword keystoreProperties['keyPassword']
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            // 署名鍵が設定されていれば release signingConfig を使用、なければ debug 署名
+            signingConfig keystoreProperties['storeFile'] ? signingConfigs.release : signingConfigs.debug
         }
     }
 }

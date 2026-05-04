@@ -26,3 +26,10 @@ npm-debug.log*
 
 # テスト
 coverage/
+
+# Android リリース署名 (絶対にコミットしない)
+android/keystore.properties
+android/app/*.keystore
+android/app/*.jks
+*.keystore
+*.jks
