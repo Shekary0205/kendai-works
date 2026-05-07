@@ -7,7 +7,7 @@
  * - PDFを開く / 削除
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { ArrowLeft, Plus, FileText, Loader2, Calendar, MapPin, Trash2, Settings, X } from 'lucide-react';
+import { ArrowLeft, Plus, FileText, Loader2, Calendar, MapPin, Trash2, Settings, X, Pencil } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -55,7 +55,8 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
   const [minutes, setMinutes] = useState<Minute[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
-  const [view, setView] = useState<'list' | 'create'>('list');
+  const [view, setView] = useState<'list' | 'create' | 'edit'>('list');
+  const [editingMinute, setEditingMinute] = useState<Minute | null>(null);
   // 藤龍祭は部門名(string)、それ以外はカテゴリ名(string)で識別
   const [activeTab, setActiveTab] = useState<string>(isFujiryusai ? '全体' : '');
   const [deleteTarget, setDeleteTarget] = useState<Minute | null>(null);
@@ -80,9 +81,9 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
     return () => onModalOpenChange?.(false);
   }, [onModalOpenChange]);
 
-  // 戻るボタン: 登録画面/カテゴリ管理 → 一覧へ
+  // 戻るボタン: 登録/編集画面/カテゴリ管理 → 一覧へ
   // (一覧→ホームの戻り処理は Dashboard 側の useBackButtonClose で処理)
-  useBackButtonClose(view === 'create', () => setView('list'));
+  useBackButtonClose(view !== 'list', () => { setView('list'); setEditingMinute(null); });
   useBackButtonClose(showCategoryManager, () => setShowCategoryManager(false));
 
   const fetchMinutes = useCallback(async () => {
@@ -475,6 +476,19 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
+                              setEditingMinute(m);
+                              setView('edit');
+                            }}
+                            className="p-2 text-blue-500 hover:bg-blue-50 rounded-lg transition-colors"
+                            title="編集"
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                        )}
+                        {(m.created_by === currentUserId || currentUserRole === 'admin') && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
                               setDeleteTarget(m);
                             }}
                             className="p-2 text-red-500 hover:bg-red-50 rounded-lg transition-colors"
@@ -607,7 +621,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
     );
   }
 
-  // ===== 登録画面 =====
+  // ===== 登録 / 編集画面 =====
   return (
     <CreateMinuteForm
       organizationName={organizationName}
@@ -616,46 +630,72 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
       isFujiryusai={isFujiryusai}
       categories={categories}
       defaultTab={activeTab}
-      onBack={() => setView('list')}
-      onCreated={() => { setView('list'); fetchMinutes(); }}
+      // 編集モードのみ既存データを渡す
+      editingMinute={view === 'edit' ? editingMinute : null}
+      onBack={() => { setView('list'); setEditingMinute(null); }}
+      onCreated={() => { setView('list'); setEditingMinute(null); fetchMinutes(); }}
     />
   );
 }
 
 // =====================
-// 議事録登録フォーム
+// 議事録登録 / 編集フォーム
+// editingMinute が指定されていれば編集モードで動作:
+// - 既存値を初期値としてプリフィル
+// - PUT /:minuteId でサーバーへ送信し、PDF も再生成して差し替え
 // =====================
-function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryusai, categories, defaultTab, onBack, onCreated }: {
+function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryusai, categories, defaultTab, editingMinute, onBack, onCreated }: {
   organizationName: string;
   organizationId: string;
   apiBase: string;
   isFujiryusai: boolean;
   categories: Category[];
   defaultTab: string;
+  editingMinute?: Minute | null;
   onBack: () => void;
   onCreated: () => void;
 }) {
   const supabase = createClient();
+  const isEditing = !!editingMinute;
   // 藤龍祭以外でカテゴリラベルを使う
   const tabLabel = isFujiryusai ? '部門' : 'カテゴリ';
   const tabOptions = isFujiryusai ? [...DEPARTMENTS] : categories.map(c => c.name);
   const now = new Date();
   const isoLocal = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}T${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 
-  const [meetingDate, setMeetingDate] = useState(isoLocal);
-  const [location, setLocation] = useState('');
+  // ISO 文字列を <input type="datetime-local"> 用のローカル文字列に変換
+  const toLocalInput = (iso: string): string => {
+    try {
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return isoLocal;
+      const y = d.getFullYear();
+      const M = String(d.getMonth() + 1).padStart(2, '0');
+      const D = String(d.getDate()).padStart(2, '0');
+      const h = String(d.getHours()).padStart(2, '0');
+      const m = String(d.getMinutes()).padStart(2, '0');
+      return `${y}-${M}-${D}T${h}:${m}`;
+    } catch {
+      return isoLocal;
+    }
+  };
+
+  const [meetingDate, setMeetingDate] = useState(
+    editingMinute ? toLocalInput(editingMinute.meeting_date) : isoLocal
+  );
+  const [location, setLocation] = useState(editingMinute?.location || '');
   const [department, setDepartment] = useState<string>(() => {
+    if (editingMinute?.department) return editingMinute.department;
     if (defaultTab) return defaultTab;
     return tabOptions[0] || '';
   });
-  const [title, setTitle] = useState('');
-  const [todayContent, setTodayContent] = useState('');
-  const [completedWork, setCompletedWork] = useState('');
-  const [inProgressWork, setInProgressWork] = useState('');
-  const [nextActions, setNextActions] = useState('');
-  const [announcements, setAnnouncements] = useState('');
-  const [questionsIdeas, setQuestionsIdeas] = useState('');
-  const [freeText, setFreeText] = useState('');
+  const [title, setTitle] = useState(editingMinute?.title || '');
+  const [todayContent, setTodayContent] = useState(editingMinute?.today_content || '');
+  const [completedWork, setCompletedWork] = useState(editingMinute?.completed_work || '');
+  const [inProgressWork, setInProgressWork] = useState(editingMinute?.in_progress_work || '');
+  const [nextActions, setNextActions] = useState(editingMinute?.next_actions || '');
+  const [announcements, setAnnouncements] = useState(editingMinute?.announcements || '');
+  const [questionsIdeas, setQuestionsIdeas] = useState(editingMinute?.questions_ideas || '');
+  const [freeText, setFreeText] = useState(editingMinute?.free_text || '');
   const [submitting, setSubmitting] = useState(false);
   const [generatingPdf, setGeneratingPdf] = useState(false);
   const previewRef = useRef<HTMLDivElement>(null);
@@ -769,7 +809,10 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
       // 1) PDF生成（失敗してもデータ送信は続行）
       const pdfBlob = await generatePdfBlob();
       if (!pdfBlob) {
-        const proceed = confirm('PDFの生成に失敗しました。PDFなしで議事録を保存しますか？\n（保存後、一覧画面から再度登録し直すこともできます）');
+        const msg = isEditing
+          ? 'PDFの生成に失敗しました。PDFを更新せず、本文のみ保存しますか？\n（PDFは前回の内容のままになります）'
+          : 'PDFの生成に失敗しました。PDFなしで議事録を保存しますか？\n（保存後、一覧画面から再度登録し直すこともできます）';
+        const proceed = confirm(msg);
         if (!proceed) {
           setSubmitting(false);
           return;
@@ -795,8 +838,14 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
 
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) throw new Error('未ログイン');
-      const res = await fetch(apiBase, {
-        method: 'POST',
+
+      // 編集モード: PUT /:minuteId、新規モード: POST
+      const url = isEditing && editingMinute
+        ? `${apiBase}/${editingMinute.id}`
+        : apiBase;
+      const method = isEditing ? 'PUT' : 'POST';
+      const res = await fetch(url, {
+        method,
         headers: { 'Authorization': `Bearer ${session.access_token}` },
         body: fd,
       });
@@ -804,22 +853,25 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
       console.log('[Minutes] サーバー応答:', r);
       if (res.ok && r.success) {
         if (r.pdfUploadError) {
-          alert(`議事録を保存しましたが、PDFのアップロードに失敗しました:\n${r.pdfUploadError}`);
+          const msg = isEditing
+            ? `議事録を更新しましたが、PDFのアップロードに失敗しました:\n${r.pdfUploadError}`
+            : `議事録を保存しましたが、PDFのアップロードに失敗しました:\n${r.pdfUploadError}`;
+          alert(msg);
         }
         onCreated();
       } else {
-        alert(r.error || '登録に失敗しました');
+        alert(r.error || (isEditing ? '更新に失敗しました' : '登録に失敗しました'));
       }
     } catch (e: any) {
-      console.error('[Minutes] create error:', e);
-      alert(`登録に失敗しました: ${e?.message || ''}`);
+      console.error('[Minutes] save error:', e);
+      alert(`${isEditing ? '更新' : '登録'}に失敗しました: ${e?.message || ''}`);
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div key="minutes-create" className="fixed inset-0 z-50 bg-gray-50 flex flex-col animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+    <div key={isEditing ? 'minutes-edit' : 'minutes-create'} className="fixed inset-0 z-50 bg-gray-50 flex flex-col animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
       {/* ヘッダー（白背景 + 薄い青アクセント） */}
       <div className="bg-white flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 flex-shrink-0 border-b border-gray-200">
         <button
@@ -829,7 +881,7 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
           <ArrowLeft className="w-5 h-5" />
           <span className="text-sm">戻る</span>
         </button>
-        <h3 className="text-gray-900 font-bold">議事録登録</h3>
+        <h3 className="text-gray-900 font-bold">{isEditing ? '議事録編集' : '議事録登録'}</h3>
         <div className="w-16" />
       </div>
 
@@ -957,7 +1009,7 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
           }`}
         >
           {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
-          {submitting ? 'PDF生成中...' : '登録'}
+          {submitting ? 'PDF生成中...' : (isEditing ? '更新' : '登録')}
         </button>
       </div>
 

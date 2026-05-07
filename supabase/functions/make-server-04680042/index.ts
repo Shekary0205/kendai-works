@@ -1936,6 +1936,136 @@ app.post("/make-server-04680042/meeting-minutes/:organizationId", async (c) => {
   }
 });
 
+// 議事録更新（再編集）
+// - 本文フィールドを更新
+// - PDF が同梱されていれば新しい Storage パスにアップロードして
+//   旧 PDF をベストエフォートで削除する
+// - 権限: 作成者本人または管理者
+app.put("/make-server-04680042/meeting-minutes/:organizationId/:minuteId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const minuteId = c.req.param('minuteId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const { data: existing } = await supabase
+      .from('meeting_minutes').select('created_by, pdf_path')
+      .eq('id', minuteId).eq('organization_id', organizationId).maybeSingle();
+    if (!existing) return c.json({ error: '議事録が見つかりません' }, 404);
+    if (existing.created_by !== user.id && membership.role !== 'admin') {
+      return c.json({ error: '編集権限がありません' }, 403);
+    }
+
+    const formData = await c.req.formData();
+    const department = formData.get('department') as string;
+    const meetingDate = formData.get('meetingDate') as string;
+    const location = formData.get('location') as string;
+    const title = formData.get('title') as string;
+    const todayContent = formData.get('todayContent') as string;
+    const completedWork = (formData.get('completedWork') as string) || null;
+    const inProgressWork = (formData.get('inProgressWork') as string) || null;
+    const nextActions = (formData.get('nextActions') as string) || null;
+    const announcements = (formData.get('announcements') as string) || null;
+    const questionsIdeas = (formData.get('questionsIdeas') as string) || null;
+    const freeText = (formData.get('freeText') as string) || null;
+    const pdfFile = formData.get('pdf') as File | null;
+
+    if (!department || !meetingDate || !location || !title || !todayContent) {
+      return c.json({ error: '必須項目が未入力です' }, 400);
+    }
+
+    // PDF が同梱されている場合のみ新パスにアップロード（POSTと同じロジック）
+    const DEPT_CODE: Record<string, string> = {
+      '全体': 'all', '幹部': 'exec', '内部': 'internal', '外部': 'external',
+      '広報': 'pr', '企画': 'plan', '門': 'gate', '花火': 'fireworks',
+      '会計': 'accounting', '書記': 'secretary',
+    };
+    let newPdfPath: string | null = null;
+    let pdfUploadError: string | null = null;
+    if (pdfFile && pdfFile.size > 0) {
+      const deptCode = DEPT_CODE[department]
+        || department.replace(/[^a-zA-Z0-9_-]/g, '_').replace(/^_+|_+$/g, '').substring(0, 30)
+        || 'cat';
+      const ts = Date.now();
+      const rand = Math.random().toString(36).slice(2, 8);
+      newPdfPath = `${organizationId}/${deptCode}/${ts}_${rand}.pdf`;
+      try {
+        const arrayBuffer = await pdfFile.arrayBuffer();
+        const { error: upErr } = await supabase.storage
+          .from('meeting-minutes')
+          .upload(newPdfPath, new Uint8Array(arrayBuffer), {
+            contentType: 'application/pdf',
+            upsert: false,
+          });
+        if (upErr) {
+          console.error('[Minutes] PUT PDF upload error:', upErr);
+          pdfUploadError = `${upErr.message || ''} ${(upErr as any)?.statusCode || ''}`.trim();
+          newPdfPath = null;
+        }
+      } catch (uploadException: any) {
+        console.error('[Minutes] PUT PDF upload exception:', uploadException);
+        pdfUploadError = uploadException?.message || 'unknown upload error';
+        newPdfPath = null;
+      }
+    }
+
+    // 更新フィールドを組み立て: PDF をアップロードできた場合のみ pdf_path を差し替え
+    const updateRow: Record<string, any> = {
+      department,
+      meeting_date: meetingDate,
+      location,
+      title,
+      today_content: todayContent,
+      completed_work: completedWork,
+      in_progress_work: inProgressWork,
+      next_actions: nextActions,
+      announcements,
+      questions_ideas: questionsIdeas,
+      free_text: freeText,
+    };
+    if (newPdfPath) updateRow.pdf_path = newPdfPath;
+
+    const { data: updated, error: updateError } = await supabase
+      .from('meeting_minutes')
+      .update(updateRow)
+      .eq('id', minuteId)
+      .eq('organization_id', organizationId)
+      .select()
+      .single();
+
+    if (updateError) {
+      console.error('Update minute error:', updateError);
+      // アップロード済みの新 PDF はベストエフォートで巻き戻す
+      if (newPdfPath) {
+        try { await supabase.storage.from('meeting-minutes').remove([newPdfPath]); } catch { /* ignore */ }
+      }
+      return c.json({ error: '議事録の更新に失敗しました' }, 500);
+    }
+
+    // 新 PDF アップロードに成功していれば旧 PDF を削除（ベストエフォート）
+    if (newPdfPath && existing.pdf_path && existing.pdf_path !== newPdfPath) {
+      try { await supabase.storage.from('meeting-minutes').remove([existing.pdf_path]); } catch { /* ignore */ }
+    }
+
+    return c.json({ success: true, minute: updated, pdfUploadError });
+  } catch (error: any) {
+    console.error('Update minute error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
 // 議事録削除
 app.delete("/make-server-04680042/meeting-minutes/:organizationId/:minuteId", async (c) => {
   try {
