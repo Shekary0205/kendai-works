@@ -663,24 +663,25 @@ export default function App() {
     setSelectedOrganization(organization);
     localStorage.setItem('selectedOrganization', JSON.stringify(organization));
 
-    // ダッシュボード遷移前に全主要データのプリフェッチを完全に完了させる
-    // → ダッシュボード以降のロード時間をゼロにするため、待ち時間がかかってもここで全て取得
-    // 念のため最大15秒の保護タイムアウト（ネットワーク異常時のフォールバック）
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (session?.access_token) {
-        await Promise.race([
-          prefetchDashboardData(organization.id, session.access_token),
-          new Promise(resolve => setTimeout(resolve, 15000)),
-        ]);
-      }
-    } catch (e) {
-      console.warn('[handleSelectOrganization] prefetch failed:', e);
-    }
-
+    // ダッシュボードに即時遷移
+    // 旧実装では prefetchDashboardData を最大 15 秒 await していたため、
+    // 団体選択ボタンを押してから画面切替まで体感的に長い待ち時間が発生していた。
+    // ダッシュボード側はキャッシュベースで即時描画 + Realtime + バックグラウンド
+    // フェッチに改修済みなので、ここでブロックする必要はない。
     setCurrentScreenState('dashboard');
-    // ダッシュボードに移動時にURLをクリア
     window.history.pushState({ screen: 'dashboard' }, '', window.location.pathname);
+
+    // プリフェッチはバックグラウンドで継続 (ダッシュボードの体感ロードを短縮)
+    (async () => {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (session?.access_token) {
+          prefetchDashboardData(organization.id, session.access_token).catch(() => {});
+        }
+      } catch (e) {
+        console.warn('[handleSelectOrganization] prefetch failed:', e);
+      }
+    })();
   };
 
   const handleOrganizationJoined = (org: Organization) => {
