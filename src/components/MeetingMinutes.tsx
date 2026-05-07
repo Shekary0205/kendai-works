@@ -1355,26 +1355,24 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
                 {images.length > 0 && (
                   <div className="flex flex-wrap gap-3 mb-2">
                     {images.map(im => {
-                      // 縦横比を維持しつつ、最大サイズを抑える
-                      // 縦長画像は高さ基準、横長画像は幅基準で 180px に揃える
-                      const isPortrait = im.height > im.width;
-                      const maxSide = 180;
-                      const w = im.width && im.height
-                        ? (isPortrait ? Math.round((im.width * maxSide) / im.height) : maxSide)
-                        : maxSide;
-                      const h = im.width && im.height
-                        ? (isPortrait ? maxSide : Math.round((im.height * maxSide) / im.width))
-                        : maxSide;
+                      // 長辺基準で 160px に等比縮小（縦横比は厳密に保持）
+                      const maxSide = 160;
+                      const natW = im.width || maxSide;
+                      const natH = im.height || maxSide;
+                      const ratio = Math.min(maxSide / natW, maxSide / natH, 1);
+                      const w = Math.round(natW * ratio);
+                      const h = Math.round(natH * ratio);
                       return (
                         <div
                           key={im.id}
-                          className="relative group bg-white rounded-lg overflow-hidden border border-gray-200 shadow-sm"
+                          className="relative group bg-white rounded-lg overflow-hidden border border-gray-200 shadow-sm flex-shrink-0"
                           style={{ width: `${w}px`, height: `${h}px` }}
                         >
                           <img
                             src={im.dataUrl}
                             alt={im.name}
-                            className="w-full h-full object-cover"
+                            className="block"
+                            style={{ width: `${w}px`, height: `${h}px` }}
                           />
                           {/* 削除ボタン (大きめ・常時表示) */}
                           <button
@@ -1580,11 +1578,9 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
         {freeText.trim() && <PdfSection title="自由記述" content={freeText} />}
 
         {/* 添付画像
-            - 各画像は元の縦横比を保ったまま PDF に表示
-            - PDF (A4幅 794px、padding 込み) のコンテンツ幅 ≒ 698px を上限に、
-              幅が大きい画像は等比率で縮小、小さい画像は実寸で表示
-            - 縦長/横長で見え方が破綻しないよう <img> に明示的な
-              width/height を計算して与える */}
+            - 各画像は元の縦横比を維持したまま、十分に小さく縮小して PDF に配置
+            - 長辺基準で最大 320px に収まるように等比率で縮小（"縮小しながら縦横比を保つ"）
+            - flex-wrap で横並び、画像サイズが小さければ複数枚が同じ行に並ぶ */}
         {images.length > 0 && (
           <div style={{ marginBottom: '16px' }}>
             <div style={{
@@ -1597,21 +1593,15 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
             }}>
               添付画像（{images.length}枚）
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'flex-start' }}>
               {images.map(im => {
-                // PDF コンテンツ領域内の最大幅 (px)。上限超なら等比率で縮小。
-                const maxW = 698;
-                const maxH = 900; // ページ高さに収まりやすい上限 (A4高さ ≒ 1123px)
-                let w = im.width || maxW;
-                let h = im.height || (maxW * 0.75);
-                if (w > maxW) {
-                  h = Math.round((h * maxW) / w);
-                  w = maxW;
-                }
-                if (h > maxH) {
-                  w = Math.round((w * maxH) / h);
-                  h = maxH;
-                }
+                // 長辺を 320px に揃える等比縮小（縦横比は厳密に保持）
+                const maxSide = 320;
+                const natW = im.width || maxSide;
+                const natH = im.height || maxSide;
+                const ratio = Math.min(maxSide / natW, maxSide / natH, 1);
+                const w = Math.round(natW * ratio);
+                const h = Math.round(natH * ratio);
                 return (
                   <div key={im.id} style={{
                     border: '1px solid #bfdbfe',
@@ -1619,10 +1609,10 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
                     overflow: 'hidden',
                     background: '#ffffff',
                     padding: '4px',
-                    boxSizing: 'border-box',
-                    alignSelf: 'flex-start',
+                    boxSizing: 'content-box',
                     pageBreakInside: 'avoid' as any,
                     breakInside: 'avoid',
+                    flex: '0 0 auto',
                   }}>
                     <img
                       src={im.dataUrl}
