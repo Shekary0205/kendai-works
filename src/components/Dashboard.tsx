@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Calendar, MessageCircle, Users, Settings, LogOut, ArrowLeft, ListTodo, Plus, Folder, BookOpen, Megaphone, X, Check, Trash2, Clock, Loader2, Package, ClipboardList, Building2, Wallet, Home, Menu, FileText } from 'lucide-react';
+import { Calendar, MessageCircle, Users, Settings, LogOut, ArrowLeft, ListTodo, Plus, Folder, BookOpen, Megaphone, X, Check, Trash2, Clock, Loader2, Package, ClipboardList, Building2, Wallet, Home, Menu, FileText, RefreshCw } from 'lucide-react';
 import { ConfirmDialog } from './ConfirmDialog';
 import { SharedCalendar } from './SharedCalendar';
 import { TodoList } from './TodoList';
@@ -89,6 +89,33 @@ export function Dashboard({
   const [initialExpenseId, setInitialExpenseId] = useState<string | null>(null);
   // チャットからのアンケートナビゲーション用
   const [initialSurveyId, setInitialSurveyId] = useState<string | null>(null);
+
+  // ヘッダーの更新ボタン: 各画面のデータ再取得を促す
+  // - localStorage キャッシュをクリア (kw-cache:* 接頭辞のもの)
+  // - 'appRefresh' カスタムイベントを dispatch → 各コンポーネントが listen して
+  //   それぞれの fetch を実行する (画面遷移はしない)
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const handleRefresh = useCallback(() => {
+    if (isRefreshing) return;
+    setIsRefreshing(true);
+    try {
+      // localStorage の API キャッシュをクリア
+      const toRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && (k.startsWith('kw-cache:') || k.startsWith('kw-deptmap:'))) {
+          toRemove.push(k);
+        }
+      }
+      toRemove.forEach(k => localStorage.removeItem(k));
+    } catch {}
+    // 各画面に再取得を促す (画面状態は維持)
+    try {
+      window.dispatchEvent(new CustomEvent('appRefresh'));
+    } catch {}
+    // 視覚的フィードバック (アイコン回転) は 1 秒で停止
+    setTimeout(() => setIsRefreshing(false), 1000);
+  }, [isRefreshing]);
 
   // タブナビゲーション
   const [activeTab, setActiveTabState] = useState<TabType>(() => {
@@ -509,6 +536,16 @@ export function Dashboard({
     fetchAnnouncements(currentUserRole === 'admin');
   }, [organizationId, currentUserRole]);
 
+  // ヘッダー更新ボタンによる appRefresh イベントで通知 + 全体通知を再取得
+  useEffect(() => {
+    const onRefresh = () => {
+      fetchNotifications();
+      fetchAnnouncements(currentUserRole === 'admin');
+    };
+    window.addEventListener('appRefresh', onRefresh);
+    return () => window.removeEventListener('appRefresh', onRefresh);
+  }, [currentUserRole]);
+
   // Realtime: 全体通知の即時反映
   // 新規 INSERT / UPDATE / DELETE が発生したらフルリストを再取得
   // (承認状態や所属チェックの判定をサーバー側に委ねるため fetch は維持)
@@ -712,6 +749,14 @@ export function Dashboard({
               <h1 className="text-gray-900 text-lg font-bold truncate">{organizationName}</h1>
             </div>
             <div className="flex items-center gap-3">
+              <button
+                onClick={handleRefresh}
+                disabled={isRefreshing}
+                className="p-1.5 text-gray-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors disabled:opacity-50"
+                title="最新の情報に更新"
+              >
+                <RefreshCw className={`w-5 h-5 ${isRefreshing ? 'animate-spin' : ''}`} />
+              </button>
               <NotificationBadge count={unreadCount} onClick={() => setShowNotifications(true)} />
               <button onClick={handleLogoutClick} className="p-1.5 text-gray-500 hover:text-gray-900 transition-colors">
                 <LogOut className="w-5 h-5" />

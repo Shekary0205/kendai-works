@@ -1140,10 +1140,14 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('focus', refreshAll);
 
+    // ヘッダー更新ボタンの appRefresh イベントで全リスト再取得
+    window.addEventListener('appRefresh', refreshAll);
+
     return () => {
       clearInterval(crossOrgPolling);
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('focus', refreshAll);
+      window.removeEventListener('appRefresh', refreshAll);
     };
   }, [loading, fetchConversations, fetchGroups, fetchCrossOrgConversations]);
 

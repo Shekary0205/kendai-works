@@ -164,6 +164,13 @@ export function AttendanceSection({ organizationId, currentUserId }: AttendanceS
     // (上の useEffect でやっている)。
   }, [fetchOngoingEvents]);
 
+  // ヘッダー更新ボタンの appRefresh イベントでイベント一覧を再取得
+  useEffect(() => {
+    const onRefresh = () => fetchOngoingEvents();
+    window.addEventListener('appRefresh', onRefresh);
+    return () => window.removeEventListener('appRefresh', onRefresh);
+  }, [fetchOngoingEvents]);
+
   // Realtime: イベント / 参加者 / 出席状況の即時反映
   // - events: 新規イベントが追加されたら 24h 以内対象なら表示
   // - event_participants: 自分が参加者に追加/除外されたら一覧を更新

@@ -125,6 +125,13 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
 
   useEffect(() => { fetchMinutes(); }, [fetchMinutes]);
 
+  // ヘッダー更新ボタンの appRefresh イベントで議事録一覧再取得
+  useEffect(() => {
+    const onRefresh = () => fetchMinutes();
+    window.addEventListener('appRefresh', onRefresh);
+    return () => window.removeEventListener('appRefresh', onRefresh);
+  }, [fetchMinutes]);
+
   // カテゴリ取得 (藤龍祭以外のみ)
   const fetchCategories = useCallback(async () => {
     if (isFujiryusai) return;
@@ -149,6 +156,13 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
     }
   }, [organizationId, isFujiryusai]);
   useEffect(() => { fetchCategories(); }, [fetchCategories]);
+
+  // ヘッダー更新ボタンの appRefresh イベントでカテゴリ再取得
+  useEffect(() => {
+    const onRefresh = () => fetchCategories();
+    window.addEventListener('appRefresh', onRefresh);
+    return () => window.removeEventListener('appRefresh', onRefresh);
+  }, [fetchCategories]);
 
   // タブリスト (藤龍祭は固定部門、それ以外は登録カテゴリ)
   const tabNames = useMemo<string[]>(() => {

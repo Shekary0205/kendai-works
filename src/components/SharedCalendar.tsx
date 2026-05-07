@@ -580,6 +580,16 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     fetchEvents();
   }, [fetchEvents]);
 
+  // ヘッダー更新ボタンの appRefresh イベントでイベント・タスク再取得
+  useEffect(() => {
+    const onRefresh = () => {
+      fetchEvents();
+      fetchTasks();
+    };
+    window.addEventListener('appRefresh', onRefresh);
+    return () => window.removeEventListener('appRefresh', onRefresh);
+  }, [fetchEvents]);
+
   // イベント作成
   const createEvent = async (eventData: {
     title: string;
