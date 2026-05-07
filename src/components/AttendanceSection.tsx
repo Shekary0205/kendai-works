@@ -89,7 +89,20 @@ export function AttendanceSection({ organizationId, currentUserId }: AttendanceS
   const [events, setEvents] = useState<OngoingEvent[]>(initialFromCache || []);
   // キャッシュがあればローディング表示せず、即イベントを描画
   const [loading, setLoading] = useState(initialFromCache === null);
-  const [attendingMap, setAttendingMap] = useState<Record<string, boolean>>({});
+
+  // 出席状況: localStorage に永続化して 更新ボタン / 画面再マウント / アプリ再起動を
+  // またいでも「出席済み」表示が消えないようにする。
+  const ATTENDED_KEY = `kw-attended:${organizationId}:${currentUserId}`;
+  const [attendingMap, setAttendingMap] = useState<Record<string, boolean>>(() => {
+    try {
+      const raw = localStorage.getItem(ATTENDED_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch { return {}; }
+  });
+  // 変化のたびに localStorage へ書き戻す
+  useEffect(() => {
+    try { localStorage.setItem(ATTENDED_KEY, JSON.stringify(attendingMap)); } catch {}
+  }, [ATTENDED_KEY, attendingMap]);
   const [submittingId, setSubmittingId] = useState<string | null>(null);
   const [attendanceListEventId, setAttendanceListEventId] = useState<string | null>(null);
   const [attendanceList, setAttendanceList] = useState<{ attendees: { id: string; name: string; attendedAt: string }[]; absentees: { id: string; name: string }[] } | null>(null);
@@ -141,12 +154,21 @@ export function AttendanceSection({ organizationId, currentUserId }: AttendanceS
 
       // 出席状況をバックグラウンドで取得 (UI ブロックしない)
       // 各レスポンスごとに即 setState して、揃ったものから順次表示
+      // ★sticky true ルール: 既に true のものはサーバーの false で
+      //   上書きしない (送信成功直後の race condition 対策、Edge Function
+      //   過負荷で出席登録が遅延した場合でも UI は正しく出席済み表示を維持)
       ongoing.forEach((ev) => {
         fetch(`${apiBase}/events/${organizationId}/${ev.id}/attendance`, { headers })
           .then(res => res.json())
           .then(r => {
             if (r?.success) {
-              setAttendingMap(prev => ({ ...prev, [ev.id]: !!r.hasAttended }));
+              setAttendingMap(prev => {
+                if (prev[ev.id] === true && !r.hasAttended) {
+                  // 既に出席済み判定なら維持
+                  return prev;
+                }
+                return { ...prev, [ev.id]: !!r.hasAttended };
+              });
             }
           })
           .catch(() => {});
