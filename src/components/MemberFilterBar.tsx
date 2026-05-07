@@ -11,7 +11,7 @@
  *   <FilterBar />
  *   { filtered.map(...) }
  */
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Filter, X } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -31,24 +31,52 @@ interface UseMemberFilterParams {
   members: FilterableMember[];
 }
 
+// localStorage に部門マップをキャッシュして、初回マウント時に
+// ネットワーク往復なしで即時表示できるようにする (TTL 10 分)
+const DEPT_CACHE_PREFIX = 'kw-deptmap:';
+const DEPT_CACHE_TTL_MS = 10 * 60 * 1000;
+function loadDeptCache(orgId: string): Map<string, string[]> | null {
+  try {
+    const raw = localStorage.getItem(DEPT_CACHE_PREFIX + orgId);
+    if (!raw) return null;
+    const { data, timestamp } = JSON.parse(raw);
+    if (Date.now() - timestamp > DEPT_CACHE_TTL_MS) return null;
+    return new Map(data);
+  } catch { return null; }
+}
+function saveDeptCache(orgId: string, map: Map<string, string[]>) {
+  try {
+    localStorage.setItem(
+      DEPT_CACHE_PREFIX + orgId,
+      JSON.stringify({ data: Array.from(map.entries()), timestamp: Date.now() }),
+    );
+  } catch {}
+}
+
+// API スロットル間隔。直近フェッチから 30 秒以内なら再フェッチをスキップ
+const FETCH_THROTTLE_MS = 30 * 1000;
+
 export function useMemberFilter({ organizationId, organizationName, members }: UseMemberFilterParams) {
   const isFujiryusai = organizationName === '藤龍祭実行委員会';
-  const [deptMap, setDeptMap] = useState<Map<string, string[]>>(new Map());
+  // localStorage キャッシュから初期化 (初回表示が即時)
+  const [deptMap, setDeptMap] = useState<Map<string, string[]>>(() =>
+    isFujiryusai ? (loadDeptCache(organizationId) || new Map()) : new Map()
+  );
   const [selectedDept, setSelectedDept] = useState<string | null>(null);
   const [selectedRole, setSelectedRole] = useState<string | null>(null);
   const [showFilter, setShowFilter] = useState(false);
+  const lastFetchRef = useRef<number>(0);
   const supabase = createClient();
   const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
 
   // 部門データ取得 (藤龍祭実行委員会のみ)
-  // 取得タイミング:
-  // - 初回マウント時
-  // - フィルタパネルを開いた時 (showFilter=true)
-  // - 'memberDepartmentsUpdated' カスタムイベント受信時
-  //   (DepartmentManagement で部門を変更したら他の開いてる画面にも反映)
-  // - visibilitychange / focus (タブやアプリ復帰時)
-  const fetchDepartments = useCallback(async () => {
+  // - force=true で強制取得 (memberDepartmentsUpdated 等)
+  // - それ以外は 30 秒スロットル (短時間の重複呼び出しをスキップ)
+  const fetchDepartments = useCallback(async (force: boolean = false) => {
     if (!isFujiryusai) return;
+    const now = Date.now();
+    if (!force && now - lastFetchRef.current < FETCH_THROTTLE_MS) return;
+    lastFetchRef.current = now;
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
@@ -64,35 +92,30 @@ export function useMemberFilter({ organizationId, organizationName, members }: U
           m.set(a.user_id, arr);
         }
         setDeptMap(m);
+        saveDeptCache(organizationId, m);
       }
     } catch (e) {
       console.error('[MemberFilter] fetch dept error:', e);
     }
   }, [organizationId, isFujiryusai]);
 
-  // 初回マウント
+  // 初回マウント (キャッシュがあればバックグラウンド更新のみ)
   useEffect(() => {
     fetchDepartments();
   }, [fetchDepartments]);
 
-  // フィルタを開いた時に再取得 (ユーザーが操作する直前なので最新を保証)
+  // 他画面 (DepartmentManagement) が部門を更新したら強制再取得
   useEffect(() => {
-    if (showFilter) fetchDepartments();
-  }, [showFilter, fetchDepartments]);
-
-  // 他画面 (DepartmentManagement) が部門を更新したら追従
-  useEffect(() => {
-    const onUpdated = () => fetchDepartments();
-    window.addEventListener('memberDepartmentsUpdated', onUpdated);
+    const onUpdated = () => fetchDepartments(true); // force
     const onVisible = () => {
       if (document.visibilityState === 'visible') fetchDepartments();
     };
+    window.addEventListener('memberDepartmentsUpdated', onUpdated);
     document.addEventListener('visibilitychange', onVisible);
-    window.addEventListener('focus', onUpdated);
+    window.addEventListener('focus', () => fetchDepartments());
     return () => {
       window.removeEventListener('memberDepartmentsUpdated', onUpdated);
       document.removeEventListener('visibilitychange', onVisible);
-      window.removeEventListener('focus', onUpdated);
     };
   }, [fetchDepartments]);
 

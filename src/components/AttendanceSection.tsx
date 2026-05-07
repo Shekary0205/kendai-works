@@ -104,7 +104,8 @@ export function AttendanceSection({ organizationId, currentUserId }: AttendanceS
   }, []);
 
   // 自分が参加者の進行中のイベントを取得
-  // - 当月と翌月の両方を並列フェッチ (月末に翌月の 24h 以内イベントを取れる)
+  // - 当月のみ取得 (通常時)。月末2日 (28〜31日) のときだけ翌月も取得して
+  //   月境界またぎ 24h 以内のイベントをカバー (リクエスト数を最小化)
   // - イベント取得が完了したらまずレンダリング (loading=false)
   // - 出席状況フェッチは Promise.all を await せず、各イベントごとに並列で
   //   バックグラウンド実行 (UI ブロックしない)
@@ -116,22 +117,23 @@ export function AttendanceSection({ organizationId, currentUserId }: AttendanceS
 
       const now = new Date();
       const curUrl = endpoints.events(organizationId, now.getFullYear(), now.getMonth() + 1);
-      const nextDate = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-      const nextUrl = endpoints.events(organizationId, nextDate.getFullYear(), nextDate.getMonth() + 1);
+      // 月末 2 日以内なら翌月も取得 (24h 後が翌月にまたぐ可能性)
+      const isMonthEnd = now.getDate() >= 28;
 
-      // 両月並列取得
-      const [curRes, nextRes] = await Promise.all([
+      const fetches: Promise<Response | null>[] = [
         fetch(curUrl, { headers }).catch(() => null),
-        fetch(nextUrl, { headers }).catch(() => null),
-      ]);
-
-      const curJson = curRes ? await curRes.json().catch(() => null) : null;
-      const nextJson = nextRes ? await nextRes.json().catch(() => null) : null;
-
-      const all = [
-        ...(curJson?.events || []),
-        ...(nextJson?.events || []),
       ];
+      if (isMonthEnd) {
+        const nextDate = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+        const nextUrl = endpoints.events(organizationId, nextDate.getFullYear(), nextDate.getMonth() + 1);
+        fetches.push(fetch(nextUrl, { headers }).catch(() => null));
+      }
+
+      const responses = await Promise.all(fetches);
+      const jsons = await Promise.all(
+        responses.map(r => (r ? r.json().catch(() => null) : null))
+      );
+      const all = jsons.flatMap(j => (j?.events || []));
 
       const ongoing = pickOngoing(all, currentUserId, now);
       setEvents(ongoing);
