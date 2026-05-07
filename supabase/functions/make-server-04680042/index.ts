@@ -1859,20 +1859,48 @@ app.post("/make-server-04680042/meeting-minutes/:organizationId", async (c) => {
     const { data: senderData } = await supabase.auth.admin.getUserById(user.id);
     const createdByName = senderData?.user?.user_metadata?.name || 'メンバー';
 
-    // PDFをStorageにアップロード
     // 日本語パス回避のため部門/カテゴリをASCIIスラッグに変換
     const DEPT_CODE: Record<string, string> = {
       '全体': 'all', '幹部': 'exec', '内部': 'internal', '外部': 'external',
       '広報': 'pr', '企画': 'plan', '門': 'gate', '花火': 'fireworks',
       '会計': 'accounting', '書記': 'secretary',
     };
+    const deptCode = DEPT_CODE[department]
+      || department.replace(/[^a-zA-Z0-9_-]/g, '_').replace(/^_+|_+$/g, '').substring(0, 30)
+      || 'cat';
+
+    // 添付画像をStorageにアップロード (image0, image1, ... の連番フィールド)
+    const uploadedImagePaths: string[] = [];
+    {
+      let idx = 0;
+      while (idx < 20) {
+        const f = formData.get(`image${idx}`) as File | null;
+        if (!f || !f.size) break;
+        const ext = (f.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '').substring(0, 5) || 'jpg';
+        const ts2 = Date.now();
+        const rand2 = Math.random().toString(36).slice(2, 8);
+        const path = `${organizationId}/${deptCode}/images/${ts2}_${rand2}.${ext}`;
+        try {
+          const ab = await f.arrayBuffer();
+          const { error: imgErr } = await supabase.storage
+            .from('meeting-minutes')
+            .upload(path, new Uint8Array(ab), {
+              contentType: f.type || 'image/jpeg',
+              upsert: false,
+            });
+          if (!imgErr) uploadedImagePaths.push(path);
+          else console.error('[Minutes] image upload error:', imgErr);
+        } catch (e) {
+          console.error('[Minutes] image upload exception:', e);
+        }
+        idx++;
+      }
+    }
+
+    // PDFをStorageにアップロード
     let pdfPath: string | null = null;
     let pdfUploadError: string | null = null;
     if (pdfFile && pdfFile.size > 0) {
-      // 既知の部門名はコードに、それ以外（カテゴリ）は ASCII 限定スラッグに変換
-      const deptCode = DEPT_CODE[department]
-        || department.replace(/[^a-zA-Z0-9_-]/g, '_').replace(/^_+|_+$/g, '').substring(0, 30)
-        || 'cat';
       const ts = Date.now();
       const rand = Math.random().toString(36).slice(2, 8);
       pdfPath = `${organizationId}/${deptCode}/${ts}_${rand}.pdf`;
@@ -1918,6 +1946,7 @@ app.post("/make-server-04680042/meeting-minutes/:organizationId", async (c) => {
         questions_ideas: questionsIdeas,
         free_text: freeText,
         pdf_path: pdfPath,
+        image_paths: uploadedImagePaths,
         created_by: user.id,
         created_by_name: createdByName,
       })
@@ -1961,7 +1990,7 @@ app.put("/make-server-04680042/meeting-minutes/:organizationId/:minuteId", async
     if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
 
     const { data: existing } = await supabase
-      .from('meeting_minutes').select('created_by, pdf_path')
+      .from('meeting_minutes').select('created_by, pdf_path, image_paths')
       .eq('id', minuteId).eq('organization_id', organizationId).maybeSingle();
     if (!existing) return c.json({ error: '議事録が見つかりません' }, 404);
     if (existing.created_by !== user.id && membership.role !== 'admin') {
@@ -1981,6 +2010,13 @@ app.put("/make-server-04680042/meeting-minutes/:organizationId/:minuteId", async
     const questionsIdeas = (formData.get('questionsIdeas') as string) || null;
     const freeText = (formData.get('freeText') as string) || null;
     const pdfFile = formData.get('pdf') as File | null;
+    // クライアントから送られる「保持する既存画像パス」JSON 配列
+    // 含まれていない既存パスは削除対象
+    const keepImagePathsRaw = formData.get('keepImagePaths') as string | null;
+    let keepImagePaths: string[] = [];
+    try {
+      keepImagePaths = keepImagePathsRaw ? (JSON.parse(keepImagePathsRaw) as string[]) : [];
+    } catch { keepImagePaths = []; }
 
     if (!department || !meetingDate || !location || !title || !todayContent) {
       return c.json({ error: '必須項目が未入力です' }, 400);
@@ -1992,12 +2028,48 @@ app.put("/make-server-04680042/meeting-minutes/:organizationId/:minuteId", async
       '広報': 'pr', '企画': 'plan', '門': 'gate', '花火': 'fireworks',
       '会計': 'accounting', '書記': 'secretary',
     };
+    const deptCode = DEPT_CODE[department]
+      || department.replace(/[^a-zA-Z0-9_-]/g, '_').replace(/^_+|_+$/g, '').substring(0, 30)
+      || 'cat';
+
+    // 新しく追加された画像をアップロード
+    const newlyUploadedImagePaths: string[] = [];
+    {
+      let idx = 0;
+      while (idx < 20) {
+        const f = formData.get(`image${idx}`) as File | null;
+        if (!f || !f.size) break;
+        const ext = (f.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '').substring(0, 5) || 'jpg';
+        const ts2 = Date.now();
+        const rand2 = Math.random().toString(36).slice(2, 8);
+        const path = `${organizationId}/${deptCode}/images/${ts2}_${rand2}.${ext}`;
+        try {
+          const ab = await f.arrayBuffer();
+          const { error: imgErr } = await supabase.storage
+            .from('meeting-minutes')
+            .upload(path, new Uint8Array(ab), {
+              contentType: f.type || 'image/jpeg',
+              upsert: false,
+            });
+          if (!imgErr) newlyUploadedImagePaths.push(path);
+          else console.error('[Minutes] PUT image upload error:', imgErr);
+        } catch (e) {
+          console.error('[Minutes] PUT image upload exception:', e);
+        }
+        idx++;
+      }
+    }
+
+    // 既存画像のうち keepImagePaths に含まれないものは削除対象
+    const existingImagePaths: string[] = (existing.image_paths || []) as string[];
+    const removedImagePaths = existingImagePaths.filter(p => !keepImagePaths.includes(p));
+
+    // 最終的な image_paths = 保持する既存 + 新規アップロード
+    const finalImagePaths = [...keepImagePaths.filter(p => existingImagePaths.includes(p)), ...newlyUploadedImagePaths];
+
     let newPdfPath: string | null = null;
     let pdfUploadError: string | null = null;
     if (pdfFile && pdfFile.size > 0) {
-      const deptCode = DEPT_CODE[department]
-        || department.replace(/[^a-zA-Z0-9_-]/g, '_').replace(/^_+|_+$/g, '').substring(0, 30)
-        || 'cat';
       const ts = Date.now();
       const rand = Math.random().toString(36).slice(2, 8);
       newPdfPath = `${organizationId}/${deptCode}/${ts}_${rand}.pdf`;
@@ -2034,6 +2106,7 @@ app.put("/make-server-04680042/meeting-minutes/:organizationId/:minuteId", async
       announcements,
       questions_ideas: questionsIdeas,
       free_text: freeText,
+      image_paths: finalImagePaths,
     };
     if (newPdfPath) updateRow.pdf_path = newPdfPath;
 
@@ -2057,6 +2130,11 @@ app.put("/make-server-04680042/meeting-minutes/:organizationId/:minuteId", async
     // 新 PDF アップロードに成功していれば旧 PDF を削除（ベストエフォート）
     if (newPdfPath && existing.pdf_path && existing.pdf_path !== newPdfPath) {
       try { await supabase.storage.from('meeting-minutes').remove([existing.pdf_path]); } catch { /* ignore */ }
+    }
+
+    // 削除対象の旧画像を Storage から削除（ベストエフォート）
+    if (removedImagePaths.length > 0) {
+      try { await supabase.storage.from('meeting-minutes').remove(removedImagePaths); } catch { /* ignore */ }
     }
 
     return c.json({ success: true, minute: updated, pdfUploadError });

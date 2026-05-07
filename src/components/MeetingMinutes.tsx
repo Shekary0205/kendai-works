@@ -7,7 +7,7 @@
  * - PDFを開く / 削除
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { ArrowLeft, Plus, FileText, Loader2, Calendar, MapPin, Trash2, Settings, X, Pencil } from 'lucide-react';
+import { ArrowLeft, Plus, FileText, Loader2, Calendar, MapPin, Trash2, Settings, X, Pencil, ImagePlus } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -35,6 +35,7 @@ interface Minute {
   free_text?: string;
   pdf_path?: string;
   pdf_url?: string;
+  image_paths?: string[];
   created_by: string;
   created_by_name?: string;
   created_at: string;
@@ -57,6 +58,11 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
   const [loading, setLoading] = useState(true);
   const [view, setView] = useState<'list' | 'create' | 'edit'>('list');
   const [editingMinute, setEditingMinute] = useState<Minute | null>(null);
+  // 「下書きから開始」フラグ。create に遷移する際にこのフラグが true なら
+  // 下書きを復元し、false なら空のフォームを開く。
+  const [resumeFromDraft, setResumeFromDraft] = useState(false);
+  // 下書きの存在状態 (一覧画面の「下書きから開始」ボタン表示判定用)
+  const [hasDraft, setHasDraft] = useState(false);
   // 藤龍祭は部門名(string)、それ以外はカテゴリ名(string)で識別
   const [activeTab, setActiveTab] = useState<string>(isFujiryusai ? '全体' : '');
   const [deleteTarget, setDeleteTarget] = useState<Minute | null>(null);
@@ -72,6 +78,26 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
   const supabase = createClient();
   const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/meeting-minutes/${organizationId}`;
   const categoryApiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/meeting-minute-categories/${organizationId}`;
+  // 下書きキー (CreateMinuteForm と一致させること)
+  const draftKey = `kw-minute-draft:${organizationId}:${currentUserId}`;
+
+  // 下書きの存在判定 (一覧表示時 / create→list に戻ったときに再評価)
+  const refreshHasDraft = useCallback(() => {
+    try {
+      const raw = localStorage.getItem(draftKey);
+      if (!raw) { setHasDraft(false); return; }
+      const obj = JSON.parse(raw);
+      if (!obj || typeof obj !== 'object') { setHasDraft(false); return; }
+      const fields = ['location','title','todayContent','completedWork','inProgressWork','nextActions','announcements','questionsIdeas','freeText'];
+      const hasAny = fields.some(k => (obj[k] || '').trim().length > 0);
+      setHasDraft(hasAny);
+    } catch { setHasDraft(false); }
+  }, [draftKey]);
+
+  // 一覧表示時 / view 切替時に下書き存在を再評価
+  useEffect(() => {
+    if (view === 'list') refreshHasDraft();
+  }, [view, refreshHasDraft]);
 
   // モーダル開閉時にタブバー非表示
   useEffect(() => {
@@ -344,6 +370,25 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                   <Settings className="w-4 h-4" />
                 </button>
               )}
+              {/* 下書きから開始 (下書きが存在するときだけ表示) */}
+              {hasDraft && (
+                <button
+                  onClick={() => {
+                    if (!isFujiryusai && categories.length === 0) {
+                      alert('議事録を登録するには、先にカテゴリを追加してください');
+                      if (currentUserRole === 'admin') setShowCategoryManager(true);
+                      return;
+                    }
+                    setResumeFromDraft(true);
+                    setView('create');
+                  }}
+                  className="flex items-center justify-center gap-2 px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-700 border-2 border-amber-200 rounded-lg transition-colors font-bold text-sm"
+                  title="保存した下書きから続きを書く"
+                >
+                  <FileText className="w-4 h-4" />
+                  下書きから開始
+                </button>
+              )}
               <button
                 onClick={() => {
                   if (!isFujiryusai && categories.length === 0) {
@@ -351,6 +396,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                     if (currentUserRole === 'admin') setShowCategoryManager(true);
                     return;
                   }
+                  setResumeFromDraft(false);
                   setView('create');
                 }}
                 className="flex items-center justify-center gap-2 px-4 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 border-2 border-blue-200 rounded-lg transition-colors font-bold text-sm"
@@ -633,8 +679,19 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
       currentUserId={currentUserId}
       // 編集モードのみ既存データを渡す
       editingMinute={view === 'edit' ? editingMinute : null}
-      onBack={() => { setView('list'); setEditingMinute(null); }}
-      onCreated={() => { setView('list'); setEditingMinute(null); fetchMinutes(); }}
+      // 「下書きから開始」経由のときだけ true
+      resumeFromDraft={view === 'create' && resumeFromDraft}
+      onBack={() => {
+        setView('list');
+        setEditingMinute(null);
+        setResumeFromDraft(false);
+      }}
+      onCreated={() => {
+        setView('list');
+        setEditingMinute(null);
+        setResumeFromDraft(false);
+        fetchMinutes();
+      }}
     />
   );
 }
@@ -645,7 +702,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
 // - 既存値を初期値としてプリフィル
 // - PUT /:minuteId でサーバーへ送信し、PDF も再生成して差し替え
 // =====================
-function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryusai, categories, defaultTab, currentUserId, editingMinute, onBack, onCreated }: {
+function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryusai, categories, defaultTab, currentUserId, editingMinute, resumeFromDraft, onBack, onCreated }: {
   organizationName: string;
   organizationId: string;
   apiBase: string;
@@ -654,6 +711,7 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
   defaultTab: string;
   currentUserId: string;
   editingMinute?: Minute | null;
+  resumeFromDraft?: boolean;
   onBack: () => void;
   onCreated: () => void;
 }) {
@@ -683,12 +741,12 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
     }
   };
 
-  // 下書き読み込み (新規作成モード時のみ)
-  // - localStorage に保存されている下書きがあり、何らかのフィールドが入力済みなら
-  //   useState の初期値として採用 (画面が開いた瞬間に復元される)
-  // - 復元時には小さく "下書きを復元しました" インジケータを出す
+  // 下書き読み込み (新規作成モードかつ resumeFromDraft=true のときのみ)
+  // - 「下書きから開始」ボタン経由で来たときだけ復元する
+  // - 通常の「議事録を登録」では下書きを引き継がず、まっさらなフォームを開く
   const initialDraft = (() => {
     if (isEditing) return null;
+    if (!resumeFromDraft) return null;
     try {
       const raw = localStorage.getItem(draftKey);
       if (!raw) return null;
@@ -728,7 +786,126 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
   const [lastSavedAt, setLastSavedAt] = useState<number | null>(initialDraft?.savedAt ?? null);
   const [savingDraft, setSavingDraft] = useState(false);
   const [draftRestored, setDraftRestored] = useState(!!initialDraft);
+  // 「下書きを保存しました」の一時通知 (3秒で自動非表示)
+  const [draftSavedToast, setDraftSavedToast] = useState(false);
+  // 自動保存の有効化フラグ:
+  // - resumeFromDraft (下書きから開始) で来たときは即時 true
+  // - 「議事録を登録」で来たとき (resumeFromDraft=false) は false にしておき、
+  //   ユーザーが「下書き保存」を一度押した後で初めて true に上げる。
+  //   これにより、誤って「議事録を登録」を開いた人が既存下書きを上書きしない。
+  const [autoSaveEnabled, setAutoSaveEnabled] = useState(!!resumeFromDraft);
   const previewRef = useRef<HTMLDivElement>(null);
+
+  // 添付画像
+  // 新規追加分: { dataUrl, file, name } / 既存(編集): { existingPath, dataUrl, name }
+  type AttachedImage = {
+    id: string;
+    dataUrl: string;
+    name: string;
+    file?: File;
+    existingPath?: string;
+  };
+  const [images, setImages] = useState<AttachedImage[]>([]);
+  const [loadingExistingImages, setLoadingExistingImages] = useState(!!editingMinute?.image_paths?.length);
+
+  // 編集モードで既存画像をsigned URL→dataURLにロード
+  useEffect(() => {
+    if (!editingMinute?.image_paths?.length) {
+      setLoadingExistingImages(false);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data: signed } = await supabase.storage
+          .from('meeting-minutes')
+          .createSignedUrls(editingMinute.image_paths!, 3600);
+        if (cancelled || !signed) return;
+        const loaded: AttachedImage[] = [];
+        for (const s of signed) {
+          if (!s.path || !s.signedUrl) continue;
+          try {
+            const r = await fetch(s.signedUrl);
+            const blob = await r.blob();
+            const dataUrl = await new Promise<string>((resolve, reject) => {
+              const fr = new FileReader();
+              fr.onload = () => resolve(fr.result as string);
+              fr.onerror = () => reject(fr.error);
+              fr.readAsDataURL(blob);
+            });
+            loaded.push({
+              id: s.path,
+              dataUrl,
+              name: s.path.split('/').pop() || 'image',
+              existingPath: s.path,
+            });
+          } catch (e) {
+            console.warn('[Minutes] failed to load existing image', s.path, e);
+          }
+        }
+        if (!cancelled) setImages(loaded);
+      } finally {
+        if (!cancelled) setLoadingExistingImages(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [editingMinute, supabase]);
+
+  // ファイル選択 → リサイズして dataURL + File を保持
+  // 大きすぎる写真をそのままアップロードするとPDFが膨大になるため
+  // 最大幅 1600px, JPEG 品質 0.85 にクライアント側で縮小する
+  const resizeImage = async (file: File): Promise<{ dataUrl: string; blob: Blob }> => {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      const reader = new FileReader();
+      reader.onload = () => {
+        img.onload = () => {
+          const maxW = 1600;
+          let w = img.width, h = img.height;
+          if (w > maxW) { h = (h * maxW) / w; w = maxW; }
+          const canvas = document.createElement('canvas');
+          canvas.width = w; canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) { reject(new Error('canvas context null')); return; }
+          ctx.drawImage(img, 0, 0, w, h);
+          canvas.toBlob((blob) => {
+            if (!blob) { reject(new Error('toBlob failed')); return; }
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+            resolve({ dataUrl, blob });
+          }, 'image/jpeg', 0.85);
+        };
+        img.onerror = () => reject(new Error('image load error'));
+        img.src = reader.result as string;
+      };
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(file);
+    });
+  };
+
+  const handlePickImages = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const next: AttachedImage[] = [];
+    for (const f of Array.from(files)) {
+      if (!f.type.startsWith('image/')) continue;
+      try {
+        const { dataUrl, blob } = await resizeImage(f);
+        const resizedFile = new File([blob], (f.name.replace(/\.[^.]+$/, '') || 'image') + '.jpg', { type: 'image/jpeg' });
+        next.push({
+          id: `new-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          dataUrl,
+          name: f.name,
+          file: resizedFile,
+        });
+      } catch (e) {
+        console.warn('[Minutes] failed to attach image', f.name, e);
+      }
+    }
+    if (next.length > 0) setImages(prev => [...prev, ...next].slice(0, 20)); // max 20
+  };
+
+  const handleRemoveImage = (id: string) => {
+    setImages(prev => prev.filter(im => im.id !== id));
+  };
 
   const isValid = meetingDate && location.trim() && department && title.trim() && todayContent.trim();
 
@@ -855,9 +1032,10 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
   }, [location, title, todayContent, completedWork, inProgressWork, nextActions, announcements, questionsIdeas, freeText]);
 
   // 自動保存: フォーム値が変化してから 1.5 秒で localStorage に書き込む
-  // (編集モードでは無効、空のフォームではスキップ)
+  // (編集モードでは無効、空のフォームではスキップ、autoSaveEnabled=false 中もスキップ)
   useEffect(() => {
     if (isEditing) return;
+    if (!autoSaveEnabled) return;
     if (isDraftEmpty()) return;
     const timer = window.setTimeout(() => {
       try {
@@ -869,7 +1047,7 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
       }
     }, 1500);
     return () => window.clearTimeout(timer);
-  }, [isEditing, draftKey, buildDraft, isDraftEmpty]);
+  }, [isEditing, autoSaveEnabled, draftKey, buildDraft, isDraftEmpty]);
 
   // 手動保存: ボタンタップで即座に下書きを保存
   const handleSaveDraft = useCallback(() => {
@@ -885,6 +1063,11 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
       localStorage.setItem(draftKey, JSON.stringify(draft));
       setLastSavedAt(draft.savedAt);
       setDraftRestored(false); // 「復元しました」表示は手動保存後は隠す
+      // 手動保存以降は自動保存も有効化 (継続編集される下書き=自分のものとみなす)
+      setAutoSaveEnabled(true);
+      // 一時的に「下書きを保存しました」トーストを表示 (3秒で消える)
+      setDraftSavedToast(true);
+      window.setTimeout(() => setDraftSavedToast(false), 3000);
     } catch (e) {
       console.error('[Minutes] save draft error:', e);
       alert('下書きの保存に失敗しました（ストレージ容量不足の可能性があります）');
@@ -954,6 +1137,20 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
       if (freeText.trim()) fd.append('freeText', freeText.trim());
       if (pdfBlob) {
         fd.append('pdf', pdfBlob, `${title.trim() || 'minute'}.pdf`);
+      }
+
+      // 添付画像: 新規追加分のみ multipart に詰める (image0, image1, ...)
+      let imgIdx = 0;
+      for (const im of images) {
+        if (im.file) {
+          fd.append(`image${imgIdx}`, im.file, im.name || `image${imgIdx}.jpg`);
+          imgIdx++;
+        }
+      }
+      // 編集時: 保持する既存画像パス一覧
+      if (isEditing) {
+        const keep = images.filter(im => im.existingPath).map(im => im.existingPath!);
+        fd.append('keepImagePaths', JSON.stringify(keep));
       }
 
       const { data: { session } } = await supabase.auth.getSession();
@@ -1132,6 +1329,54 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
             <textarea value={freeText} onChange={(e) => setFreeText(e.target.value)} rows={3}
               className="w-full px-4 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:ring-2 focus:ring-blue-200 focus:outline-none text-gray-900 resize-none" />
           </Field>
+
+          {/* 添付画像 */}
+          <Field label={`添付画像（${images.length}枚 / 最大20枚）`}>
+            {loadingExistingImages ? (
+              <div className="flex items-center justify-center py-4 text-sm text-gray-500">
+                <Loader2 className="w-4 h-4 animate-spin mr-2" />
+                既存の画像を読み込み中...
+              </div>
+            ) : (
+              <>
+                {images.length > 0 && (
+                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 mb-2">
+                    {images.map(im => (
+                      <div key={im.id} className="relative group aspect-square bg-gray-100 rounded-lg overflow-hidden border border-gray-200">
+                        <img src={im.dataUrl} alt={im.name} className="w-full h-full object-cover" />
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveImage(im.id)}
+                          className="absolute top-1 right-1 w-6 h-6 bg-black/60 hover:bg-red-600 text-white rounded-full flex items-center justify-center transition-colors"
+                          title="この画像を削除"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {images.length < 20 && (
+                  <label className="flex items-center justify-center gap-2 px-4 py-3 border-2 border-dashed border-gray-300 hover:border-blue-400 hover:bg-blue-50 text-gray-600 hover:text-blue-700 rounded-lg cursor-pointer transition-colors text-sm font-medium">
+                    <ImagePlus className="w-4 h-4" />
+                    <span>画像を追加 (PNG/JPEG)</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      className="hidden"
+                      onChange={(e) => {
+                        handlePickImages(e.target.files);
+                        // 同じファイルを再選択できるようにリセット
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                )}
+                <p className="text-xs text-gray-500 mt-1">添付した画像はPDFの末尾に追加されます。撮った写真は自動的に縮小されます。</p>
+              </>
+            )}
+          </Field>
         </form>
       </div>
 
@@ -1190,6 +1435,21 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
           {submitting ? 'PDF生成中...' : (isEditing ? '更新' : '登録')}
         </button>
       </div>
+
+      {/* 下書き保存完了トースト (画面下部、3秒で自動非表示) */}
+      {draftSavedToast && (
+        <div
+          className="fixed left-1/2 z-50 px-4 py-2 bg-amber-500 text-white rounded-full shadow-lg text-sm font-medium animate-modal-fade-in flex items-center gap-2"
+          style={{
+            transform: 'translateX(-50%)',
+            bottom: 'calc(80px + env(safe-area-inset-bottom, 0px))',
+            pointerEvents: 'none',
+          }}
+        >
+          <FileText className="w-4 h-4" />
+          下書きを保存しました
+        </div>
+      )}
 
       {/* PDF生成中のローディングオーバーレイ（テンプレートを隠す） */}
       {generatingPdf && (
@@ -1278,6 +1538,47 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
         {announcements.trim() && <PdfSection title="周知事項" content={announcements} />}
         {questionsIdeas.trim() && <PdfSection title="質問・アイデア・やりたいこと" content={questionsIdeas} />}
         {freeText.trim() && <PdfSection title="自由記述" content={freeText} />}
+
+        {/* 添付画像 */}
+        {images.length > 0 && (
+          <div style={{ marginBottom: '16px' }}>
+            <div style={{
+              fontSize: '14px',
+              fontWeight: 700,
+              color: '#1e40af',
+              borderLeft: '4px solid #4f46e5',
+              paddingLeft: '10px',
+              marginBottom: '8px',
+            }}>
+              添付画像（{images.length}枚）
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+              {images.map(im => (
+                <div key={im.id} style={{
+                  flex: '0 0 calc(50% - 4px)',
+                  border: '1px solid #bfdbfe',
+                  borderRadius: '4px',
+                  overflow: 'hidden',
+                  background: '#eff6ff',
+                  padding: '4px',
+                  boxSizing: 'border-box',
+                }}>
+                  <img
+                    src={im.dataUrl}
+                    alt={im.name}
+                    style={{
+                      width: '100%',
+                      height: 'auto',
+                      maxHeight: '320px',
+                      objectFit: 'contain',
+                      display: 'block',
+                    }}
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
