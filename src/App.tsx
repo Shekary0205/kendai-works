@@ -1142,11 +1142,14 @@ function FirstLoginGuideModal({ onClose }: { onClose: () => void }) {
         {/* フッター */}
         <div className="px-6 py-4 bg-gray-50 border-t border-gray-200">
           {(() => {
-            // 通知をONにするまで「はじめる」を押せないようにする
-            // granted ＝ 通知許可済 / unsupported ＝ 端末/ブラウザ非対応の場合のみ開始可能
-            // default / denied は通知をONにしてもらう必要があるためロック
-            const canStart = notificationStatus === 'granted'
-              || notificationStatus === 'unsupported';
+            // 「はじめる」を押せる条件:
+            //  - ネイティブアプリ: 通知許可済 (granted) または非対応 (unsupported) のみ
+            //    → スマホアプリではプッシュ通知が体験の核なので必須化
+            //  - サイト版 (Web ブラウザ): 通知の状態に関わらず常に押せる
+            //    → 通知未対応端末でもサイトを使い始められるようにする
+            const canStart = isNative
+              ? (notificationStatus === 'granted' || notificationStatus === 'unsupported')
+              : true;
             return (
               <>
                 <button
@@ -1163,6 +1166,12 @@ function FirstLoginGuideModal({ onClose }: { onClose: () => void }) {
                 {!canStart && (
                   <p className="text-xs text-gray-500 mt-2 text-center">
                     通知を有効にしてからはじめられます
+                  </p>
+                )}
+                {/* サイト版で通知未許可のまま開始する場合の補足案内 */}
+                {!isNative && canStart && notificationStatus !== 'granted' && notificationStatus !== 'unsupported' && (
+                  <p className="text-xs text-gray-500 mt-2 text-center">
+                    通知は後から設定画面で有効にできます
                   </p>
                 )}
               </>
