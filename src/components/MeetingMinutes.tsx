@@ -1353,9 +1353,7 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
             ) : (
               <>
                 {images.length > 0 && (
-                  // 削除ボタンを画像の右上から少しはみ出して配置するため
-                  // 親は overflow-visible、内側の画像枠だけ overflow-hidden にする
-                  <div className="flex flex-wrap gap-4 mb-2 pt-2 pr-2">
+                  <div className="flex flex-wrap gap-3 mb-2">
                     {images.map(im => {
                       // 長辺基準で 160px に等比縮小（縦横比は厳密に保持）
                       const maxSide = 160;
@@ -1367,36 +1365,30 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
                       return (
                         <div
                           key={im.id}
-                          className="relative flex-shrink-0"
+                          className="relative flex-shrink-0 bg-white rounded-lg overflow-hidden border border-gray-200 shadow-sm"
                           style={{ width: `${w}px`, height: `${h}px` }}
                         >
-                          {/* 画像本体 (角丸クリッピング) */}
-                          <div
-                            className="bg-white rounded-lg overflow-hidden border border-gray-200 shadow-sm"
+                          <img
+                            src={im.dataUrl}
+                            alt={im.name}
+                            className="block"
                             style={{ width: `${w}px`, height: `${h}px` }}
-                          >
-                            <img
-                              src={im.dataUrl}
-                              alt={im.name}
-                              className="block"
-                              style={{ width: `${w}px`, height: `${h}px` }}
-                            />
-                            {im.existingPath && (
-                              <span className="absolute bottom-1 left-1 px-1.5 py-0.5 text-[10px] bg-blue-600/90 text-white rounded">
-                                既存
-                              </span>
-                            )}
-                          </div>
-                          {/* 削除アイコン (右上から少しはみ出して常時表示)
-                              赤い丸 + 白いリングで画像の中身に左右されず視認できる */}
+                          />
+                          {im.existingPath && (
+                            <span className="absolute bottom-1 left-1 px-1.5 py-0.5 text-[10px] bg-blue-600/90 text-white rounded">
+                              既存
+                            </span>
+                          )}
+                          {/* 削除アイコン: 画像の右上内側に常時表示。
+                              半透明ダーク背景 + 白アイコンで写真の中身に依存せず視認できる。 */}
                           <button
                             type="button"
                             onClick={() => handleRemoveImage(im.id)}
                             aria-label="この画像を削除"
                             title="この画像を削除"
-                            className="absolute -top-2 -right-2 w-7 h-7 bg-red-500 hover:bg-red-600 active:bg-red-700 text-white rounded-full flex items-center justify-center shadow-lg ring-2 ring-white transition-colors z-10"
+                            className="absolute top-1 right-1 w-7 h-7 bg-black/60 hover:bg-red-600 active:bg-red-700 text-white rounded-full flex items-center justify-center shadow-md transition-colors"
                           >
-                            <X className="w-4 h-4" strokeWidth={3} />
+                            <X className="w-4 h-4" strokeWidth={2.5} />
                           </button>
                         </div>
                       );
