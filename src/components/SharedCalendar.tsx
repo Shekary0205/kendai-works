@@ -677,35 +677,51 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     }
   };
 
-  // イベント削除
+  // イベント削除 (楽観的更新)
+  // - ローカル state から即時に取り除く → モーダルもすぐ閉じる
+  // - DELETE 自体はバックグラウンドで送信
+  // - 失敗時はイベントを復元してエラー表示
+  // (旧実装: DELETE 完了 + fetchEvents() 完了まで await していたため、
+  //  Edge Function 過負荷時に削除完了が見えるまで数十秒かかった)
   const deleteEvent = async (eventId: string) => {
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return false;
+    // ローカルから即時削除 (楽観的更新)
+    let removedEvent: Event | undefined;
+    setEvents(prev => {
+      removedEvent = prev.find(e => e.id === eventId);
+      return prev.filter(e => e.id !== eventId);
+    });
 
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}/${eventId}`,
-        {
-          method: 'DELETE',
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-          },
+    // バックグラウンドで DELETE 送信。await しないが、失敗時は state を巻き戻す。
+    (async () => {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session) {
+          // セッション喪失 → ロールバック
+          if (removedEvent) setEvents(prev => prev.some(e => e.id === eventId) ? prev : [...prev, removedEvent!]);
+          return;
         }
-      );
-
-      const result = await response.json();
-      if (response.ok && result.success) {
-        await fetchEvents();
-        return true;
-      } else {
-        alert(result.error || 'イベントの削除に失敗しました');
-        return false;
+        const response = await fetch(
+          `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}/${eventId}`,
+          { method: 'DELETE', headers: { 'Authorization': `Bearer ${session.access_token}` } },
+        );
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || !result.success) {
+          // ロールバック + エラー表示
+          if (removedEvent) {
+            setEvents(prev => prev.some(e => e.id === eventId) ? prev : [...prev, removedEvent!]);
+          }
+          alert(result.error || 'イベントの削除に失敗しました');
+        }
+      } catch (error) {
+        console.error('Failed to delete event:', error);
+        if (removedEvent) {
+          setEvents(prev => prev.some(e => e.id === eventId) ? prev : [...prev, removedEvent!]);
+        }
+        alert('イベントの削除に失敗しました');
       }
-    } catch (error) {
-      console.error('Failed to delete event:', error);
-      alert('イベントの削除に失敗しました');
-      return false;
-    }
+    })();
+
+    return true;
   };
 
   // カレンダーの日付配列を生成
