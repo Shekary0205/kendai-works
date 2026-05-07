@@ -797,11 +797,13 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
   const previewRef = useRef<HTMLDivElement>(null);
 
   // 添付画像
-  // 新規追加分: { dataUrl, file, name } / 既存(編集): { existingPath, dataUrl, name }
+  // 新規追加分: { dataUrl, file, name, width, height } / 既存(編集): { existingPath, dataUrl, name, width, height }
   type AttachedImage = {
     id: string;
     dataUrl: string;
     name: string;
+    width: number;   // 自然サイズ (px) - 縦横比保持に使う
+    height: number;
     file?: File;
     existingPath?: string;
   };
@@ -833,10 +835,19 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
               fr.onerror = () => reject(fr.error);
               fr.readAsDataURL(blob);
             });
+            // 画像の自然サイズ (縦横比) を取得
+            const dims = await new Promise<{ w: number; h: number }>((resolve) => {
+              const im = new Image();
+              im.onload = () => resolve({ w: im.naturalWidth, h: im.naturalHeight });
+              im.onerror = () => resolve({ w: 0, h: 0 });
+              im.src = dataUrl;
+            });
             loaded.push({
               id: s.path,
               dataUrl,
               name: s.path.split('/').pop() || 'image',
+              width: dims.w,
+              height: dims.h,
               existingPath: s.path,
             });
           } catch (e) {
@@ -854,7 +865,7 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
   // ファイル選択 → リサイズして dataURL + File を保持
   // 大きすぎる写真をそのままアップロードするとPDFが膨大になるため
   // 最大幅 1600px, JPEG 品質 0.85 にクライアント側で縮小する
-  const resizeImage = async (file: File): Promise<{ dataUrl: string; blob: Blob }> => {
+  const resizeImage = async (file: File): Promise<{ dataUrl: string; blob: Blob; width: number; height: number }> => {
     return new Promise((resolve, reject) => {
       const img = new Image();
       const reader = new FileReader();
@@ -871,7 +882,7 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
           canvas.toBlob((blob) => {
             if (!blob) { reject(new Error('toBlob failed')); return; }
             const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
-            resolve({ dataUrl, blob });
+            resolve({ dataUrl, blob, width: w, height: h });
           }, 'image/jpeg', 0.85);
         };
         img.onerror = () => reject(new Error('image load error'));
@@ -888,12 +899,14 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
     for (const f of Array.from(files)) {
       if (!f.type.startsWith('image/')) continue;
       try {
-        const { dataUrl, blob } = await resizeImage(f);
+        const { dataUrl, blob, width, height } = await resizeImage(f);
         const resizedFile = new File([blob], (f.name.replace(/\.[^.]+$/, '') || 'image') + '.jpg', { type: 'image/jpeg' });
         next.push({
           id: `new-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           dataUrl,
           name: f.name,
+          width,
+          height,
           file: resizedFile,
         });
       } catch (e) {
@@ -1340,20 +1353,47 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
             ) : (
               <>
                 {images.length > 0 && (
-                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 mb-2">
-                    {images.map(im => (
-                      <div key={im.id} className="relative group aspect-square bg-gray-100 rounded-lg overflow-hidden border border-gray-200">
-                        <img src={im.dataUrl} alt={im.name} className="w-full h-full object-cover" />
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveImage(im.id)}
-                          className="absolute top-1 right-1 w-6 h-6 bg-black/60 hover:bg-red-600 text-white rounded-full flex items-center justify-center transition-colors"
-                          title="この画像を削除"
+                  <div className="flex flex-wrap gap-3 mb-2">
+                    {images.map(im => {
+                      // 縦横比を維持しつつ、最大サイズを抑える
+                      // 縦長画像は高さ基準、横長画像は幅基準で 180px に揃える
+                      const isPortrait = im.height > im.width;
+                      const maxSide = 180;
+                      const w = im.width && im.height
+                        ? (isPortrait ? Math.round((im.width * maxSide) / im.height) : maxSide)
+                        : maxSide;
+                      const h = im.width && im.height
+                        ? (isPortrait ? maxSide : Math.round((im.height * maxSide) / im.width))
+                        : maxSide;
+                      return (
+                        <div
+                          key={im.id}
+                          className="relative group bg-white rounded-lg overflow-hidden border border-gray-200 shadow-sm"
+                          style={{ width: `${w}px`, height: `${h}px` }}
                         >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ))}
+                          <img
+                            src={im.dataUrl}
+                            alt={im.name}
+                            className="w-full h-full object-cover"
+                          />
+                          {/* 削除ボタン (大きめ・常時表示) */}
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveImage(im.id)}
+                            aria-label="この画像を削除"
+                            className="absolute top-1.5 right-1.5 w-8 h-8 bg-black/70 hover:bg-red-600 active:bg-red-700 text-white rounded-full flex items-center justify-center transition-colors shadow-md"
+                            title="この画像を削除"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                          {im.existingPath && (
+                            <span className="absolute bottom-1 left-1 px-1.5 py-0.5 text-[10px] bg-blue-600/90 text-white rounded">
+                              既存
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
                 {images.length < 20 && (
@@ -1539,7 +1579,12 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
         {questionsIdeas.trim() && <PdfSection title="質問・アイデア・やりたいこと" content={questionsIdeas} />}
         {freeText.trim() && <PdfSection title="自由記述" content={freeText} />}
 
-        {/* 添付画像 */}
+        {/* 添付画像
+            - 各画像は元の縦横比を保ったまま PDF に表示
+            - PDF (A4幅 794px、padding 込み) のコンテンツ幅 ≒ 698px を上限に、
+              幅が大きい画像は等比率で縮小、小さい画像は実寸で表示
+            - 縦長/横長で見え方が破綻しないよう <img> に明示的な
+              width/height を計算して与える */}
         {images.length > 0 && (
           <div style={{ marginBottom: '16px' }}>
             <div style={{
@@ -1552,30 +1597,47 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
             }}>
               添付画像（{images.length}枚）
             </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-              {images.map(im => (
-                <div key={im.id} style={{
-                  flex: '0 0 calc(50% - 4px)',
-                  border: '1px solid #bfdbfe',
-                  borderRadius: '4px',
-                  overflow: 'hidden',
-                  background: '#eff6ff',
-                  padding: '4px',
-                  boxSizing: 'border-box',
-                }}>
-                  <img
-                    src={im.dataUrl}
-                    alt={im.name}
-                    style={{
-                      width: '100%',
-                      height: 'auto',
-                      maxHeight: '320px',
-                      objectFit: 'contain',
-                      display: 'block',
-                    }}
-                  />
-                </div>
-              ))}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              {images.map(im => {
+                // PDF コンテンツ領域内の最大幅 (px)。上限超なら等比率で縮小。
+                const maxW = 698;
+                const maxH = 900; // ページ高さに収まりやすい上限 (A4高さ ≒ 1123px)
+                let w = im.width || maxW;
+                let h = im.height || (maxW * 0.75);
+                if (w > maxW) {
+                  h = Math.round((h * maxW) / w);
+                  w = maxW;
+                }
+                if (h > maxH) {
+                  w = Math.round((w * maxH) / h);
+                  h = maxH;
+                }
+                return (
+                  <div key={im.id} style={{
+                    border: '1px solid #bfdbfe',
+                    borderRadius: '4px',
+                    overflow: 'hidden',
+                    background: '#ffffff',
+                    padding: '4px',
+                    boxSizing: 'border-box',
+                    alignSelf: 'flex-start',
+                    pageBreakInside: 'avoid' as any,
+                    breakInside: 'avoid',
+                  }}>
+                    <img
+                      src={im.dataUrl}
+                      alt={im.name}
+                      width={w}
+                      height={h}
+                      style={{
+                        width: `${w}px`,
+                        height: `${h}px`,
+                        display: 'block',
+                      }}
+                    />
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}
