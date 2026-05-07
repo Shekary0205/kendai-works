@@ -1,9 +1,36 @@
 import { Hono } from "npm:hono";
 import { cors } from "npm:hono/cors";
 import { logger } from "npm:hono/logger";
-import { createClient } from "npm:@supabase/supabase-js@2";
+import { createClient as _createSupabaseClient } from "npm:@supabase/supabase-js@2";
 import webpush from "npm:web-push";
 import * as kv from "./kv_store.ts";
+
+// =====================================================
+// Supabase admin client SINGLETON
+// 各リクエストごとに createClient() するとコネクションが毎回張り直されて
+// 並列負荷時に Edge Function が詰まる原因になる。
+// モジュールスコープで 1 度だけ生成して全ハンドラから共有する。
+// 全 createClient() 呼出はこの singleton を返す軽量ラッパーで上書きされる。
+// =====================================================
+const _SUPABASE_URL_ENV = Deno.env.get('SUPABASE_URL') ?? '';
+const _SERVICE_ROLE_KEY_ENV = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+const _supabaseAdminSingleton = _createSupabaseClient(_SUPABASE_URL_ENV, _SERVICE_ROLE_KEY_ENV, {
+  auth: {
+    persistSession: false,
+    autoRefreshToken: false,
+    detectSessionInUrl: false,
+  },
+  global: {
+    // Edge Function 内ではユーザー JWT ではなく service_role を使うため、
+    // 接続使い回しでもセッション混線は発生しない
+    headers: { 'X-Client-Info': 'kendai-works-edge' },
+  },
+});
+// 既存コードの `createClient(...)` 呼び出し (~180 箇所) はこの関数を経由して
+// 同じ singleton を受け取るようになる。引数は無視。
+function createClient(_url?: string, _key?: string, _options?: unknown) {
+  return _supabaseAdminSingleton;
+}
 
 /*
  * 必要なテーブル作成SQL（chat_group_message_reads - グループメッセージ既読管理）:

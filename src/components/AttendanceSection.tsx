@@ -159,9 +159,9 @@ export function AttendanceSection({ organizationId, currentUserId }: AttendanceS
 
   useEffect(() => {
     fetchOngoingEvents();
-    // 30秒ごとに更新（イベントの開始/終了の検知のため）
-    const interval = setInterval(fetchOngoingEvents, 30000);
-    return () => clearInterval(interval);
+    // ポーリング撤廃: events / event_attendance テーブルは Realtime 配信対象。
+    // 開始/終了の時間境界判定は 1 分 timer で setNow するだけで十分
+    // (上の useEffect でやっている)。
   }, [fetchOngoingEvents]);
 
   // Realtime: イベント / 参加者 / 出席状況の即時反映

@@ -62,7 +62,10 @@
           manualChunks: (id) => {
             if (id.includes('node_modules')) {
               // 動的インポートで遅延ロードする重量級ライブラリは独立チャンクに
+              // (それぞれ機能を使うときだけネットワークから取得される)
               if (id.includes('exceljs')) return 'vendor-exceljs';
+              if (id.includes('jspdf')) return 'vendor-jspdf';
+              if (id.includes('html2canvas')) return 'vendor-html2canvas';
               if (id.includes('recharts') || id.includes('d3-') || id.includes('victory-vendor')) return 'vendor-charts';
               // 順番が重要: より具体的なものから先に判定
               if (id.includes('lucide-react')) return 'vendor-icons';

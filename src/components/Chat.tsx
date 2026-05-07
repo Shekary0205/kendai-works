@@ -1127,7 +1127,12 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
       fetchCrossOrgConversations();
     };
 
-    const listPolling = setInterval(refreshAll, 15000);
+    // ポーリング撤廃: chat_messages / chat_group_messages は Realtime 配信対象。
+    // crossOrg のみ KV ベースで Realtime 未対応のため 60 秒ごとに crossOrg だけ更新。
+    // Realtime が来た瞬間に handler が fetchConversations を呼ぶので主要更新は即時。
+    const crossOrgPolling = setInterval(() => {
+      fetchCrossOrgConversations();
+    }, 60000);
 
     const onVisible = () => {
       if (document.visibilityState === 'visible') refreshAll();
@@ -1136,7 +1141,7 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
     window.addEventListener('focus', refreshAll);
 
     return () => {
-      clearInterval(listPolling);
+      clearInterval(crossOrgPolling);
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('focus', refreshAll);
     };
@@ -1182,25 +1187,22 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
         setMessagesLoading(true);
       }
 
-      // 1on1 / group は Realtime が即時反映するので polling は緩めに (15s)
-      // フォールバック / リアクション・既読など Realtime 対象外データの取得用
-      // crossOrgMember は KV ベースで Realtime 未対応のため 3s 維持
+      // 1on1 / group は Realtime 完全対応のためポーリング撤廃。
+      // crossOrgMember は KV ベースで Realtime 未対応のため 5 秒間隔で維持
+      // (3 秒は Edge Function に過負荷だったため緩めに)
       if (selectedTarget.type === 'member') {
         fetchMessages(selectedTarget.data.id);
-        pollingRef.current = setInterval(() => {
-          fetchMessages(selectedTarget.data.id);
-        }, 15000);
+        // ポーリング無し: Realtime ハンドラが新着を直接 append
       } else if (selectedTarget.type === 'group') {
         fetchGroupMessages(selectedTarget.data.id);
         fetchGroupMembers(selectedTarget.data.id);
-        pollingRef.current = setInterval(() => {
-          fetchGroupMessages(selectedTarget.data.id);
-        }, 15000);
+        // ポーリング無し: Realtime ハンドラが新着を直接 append
       } else if (selectedTarget.type === 'crossOrgMember') {
         fetchCrossOrgMessages(selectedTarget.data.id);
+        // KV ベースのため Realtime 不可。Edge Function 負荷を考慮して 5 秒に緩和
         pollingRef.current = setInterval(() => {
           fetchCrossOrgMessages(selectedTarget.data.id);
-        }, 3000);
+        }, 5000);
       }
     } else {
       // ターゲットが解除されたらメッセージもクリア
