@@ -510,66 +510,130 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
   }, [currentDate, organizationId]);
 
   // イベント取得（キャッシュファースト + 隣月プリフェッチ）
+  // Direct Supabase access でイベント + 参加者 + 共有団体 + プロフィールを一括取得
+  // Edge Function 旧実装は events × participants × users で 300+ 個の auth.admin
+  // クエリを発行していたため、Disk I/O を浪費していた。
+  // 新実装は IN(...) で一括取得する 5〜8 クエリ程度に集約する。
   const fetchEvents = useCallback(async () => {
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-
       const year = currentDate.getFullYear();
       const month = currentDate.getMonth() + 1;
+      const startDate = `${year}-${String(month).padStart(2, '0')}-01`;
+      const lastDay = new Date(year, month, 0).getDate();
+      const endDate = `${year}-${String(month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
 
-      const init = { headers: { 'Authorization': `Bearer ${session.access_token}` } };
+      // 1. 自団体のイベント
+      const { data: ownEvents } = await supabase
+        .from('events')
+        .select('*')
+        .eq('organization_id', organizationId)
+        .gte('event_date', startDate)
+        .lte('event_date', endDate)
+        .order('event_date', { ascending: true });
 
-      const apply = (result: any) => {
-        if (!result?.success) return;
-        const convertedEvents = (result.events || []).map((e: any) => ({
-          id: e.id,
-          title: e.title,
-          date: parseDateString(e.event_date),
-          startTime: e.start_time?.substring(0, 5) || '',
-          endTime: e.end_time?.substring(0, 5) || '',
-          location: e.location || '',
-          description: e.description,
-          color: e.color,
-          createdBy: e.created_by,
-          createdByName: e.createdByName,
-          participants: e.participants || [],
-          sharedWith: e.sharedWith || [],
-          participatingOrganizations: e.participating_organizations || '',
-        }));
-        const convertedSharedEvents = (result.sharedEvents || []).map((e: any) => ({
-          id: e.id,
-          title: e.title,
-          date: parseDateString(e.event_date),
-          startTime: e.start_time?.substring(0, 5) || '',
-          endTime: e.end_time?.substring(0, 5) || '',
-          location: e.location || '',
-          description: e.description,
-          color: e.color,
-          createdBy: e.created_by,
-          createdByName: e.createdByName,
-          participants: e.participants || [],
+      // 2. 自団体に共有されたイベントの id を取得
+      const { data: sharedRel } = await supabase
+        .from('event_shared_organizations')
+        .select('event_id')
+        .eq('shared_organization_id', organizationId);
+      const sharedIds = (sharedRel || []).map((s: any) => s.event_id);
+
+      // 3. 共有イベント本体 (該当月のみ)
+      let sharedEventsData: any[] = [];
+      if (sharedIds.length > 0) {
+        const { data } = await supabase
+          .from('events')
+          .select('*')
+          .in('id', sharedIds)
+          .gte('event_date', startDate)
+          .lte('event_date', endDate)
+          .order('event_date', { ascending: true });
+        sharedEventsData = data || [];
+      }
+
+      const allEvents = [...(ownEvents || []), ...sharedEventsData];
+      const allEventIds = allEvents.map(e => e.id);
+
+      // 4. 全イベントの participants を一括取得
+      let participantsByEvent: Record<string, string[]> = {};
+      let allUserIds = new Set<string>();
+      if (allEventIds.length > 0) {
+        const { data: parts } = await supabase
+          .from('event_participants')
+          .select('event_id, user_id')
+          .in('event_id', allEventIds);
+        for (const p of parts || []) {
+          if (!participantsByEvent[p.event_id]) participantsByEvent[p.event_id] = [];
+          participantsByEvent[p.event_id].push(p.user_id);
+          allUserIds.add(p.user_id);
+        }
+      }
+      // 作成者の名前用にも追加
+      for (const e of allEvents) if (e.created_by) allUserIds.add(e.created_by);
+
+      // 5. 関係する全ユーザーのプロフィールを一括取得
+      const userMap = new Map<string, string>();
+      if (allUserIds.size > 0) {
+        const { data: profiles } = await supabase
+          .from('public_user_profiles')
+          .select('id, name')
+          .in('id', Array.from(allUserIds));
+        for (const p of profiles || []) userMap.set(p.id, p.name || '');
+      }
+
+      // 6. 共有先一覧 (自団体イベントのみ)
+      const sharedWithByEvent: Record<string, string[]> = {};
+      if (ownEvents && ownEvents.length > 0) {
+        const ownIds = ownEvents.map(e => e.id);
+        const { data: sharedOrgs } = await supabase
+          .from('event_shared_organizations')
+          .select('event_id, shared_organization_id')
+          .in('event_id', ownIds);
+        for (const s of sharedOrgs || []) {
+          if (!sharedWithByEvent[s.event_id]) sharedWithByEvent[s.event_id] = [];
+          sharedWithByEvent[s.event_id].push(s.shared_organization_id);
+        }
+      }
+
+      // 7. 共有元の組織名を取得 (sharedEventsData の organization_id 一覧)
+      const sharedFromOrgIds = Array.from(new Set(sharedEventsData.map(e => e.organization_id)));
+      const orgNameMap = new Map<string, string>();
+      if (sharedFromOrgIds.length > 0) {
+        const { data: orgRows } = await supabase
+          .from('organization_members')
+          .select('organization_id, organization_name')
+          .in('organization_id', sharedFromOrgIds)
+          .limit(sharedFromOrgIds.length * 2);
+        for (const o of orgRows || []) orgNameMap.set(o.organization_id, o.organization_name);
+      }
+
+      const buildEvent = (e: any, isShared: boolean) => ({
+        id: e.id,
+        title: e.title,
+        date: parseDateString(e.event_date),
+        startTime: e.start_time?.substring(0, 5) || '',
+        endTime: e.end_time?.substring(0, 5) || '',
+        location: e.location || '',
+        description: e.description,
+        color: e.color,
+        createdBy: e.created_by,
+        createdByName: userMap.get(e.created_by) || 'Unknown',
+        participants: (participantsByEvent[e.id] || []).map(uid => ({
+          id: uid,
+          name: userMap.get(uid) || 'Unknown',
+        })),
+        ...(isShared ? {
           isShared: true,
-          sharedFrom: e.sharedFrom,
-          participatingOrganizations: e.participating_organizations || '',
-        }));
-        setEvents(convertedEvents);
-        setSharedEvents(convertedSharedEvents);
-        setLoading(false);
-      };
+          sharedFrom: orgNameMap.get(e.organization_id) || e.organization_id,
+        } : {
+          sharedWith: sharedWithByEvent[e.id] || [],
+        }),
+        participatingOrganizations: e.participating_organizations || '',
+      });
 
-      // キャッシュ即表示＋裏で更新
-      await fetchSWR<any>(
-        endpoints.events(organizationId, year, month),
-        init,
-        { onCached: apply, onFresh: apply }
-      ).then(apply).catch(() => { setLoading(false); });
-
-      // 隣月（前後）も先読みしておく → 月切替が0秒
-      const prev = new Date(year, month - 2, 1);
-      const next = new Date(year, month, 1);
-      prefetch(endpoints.events(organizationId, prev.getFullYear(), prev.getMonth() + 1), init);
-      prefetch(endpoints.events(organizationId, next.getFullYear(), next.getMonth() + 1), init);
+      setEvents((ownEvents || []).map(e => buildEvent(e, false)));
+      setSharedEvents(sharedEventsData.map(e => buildEvent(e, true)));
+      setLoading(false);
     } catch (error) {
       console.error('Failed to fetch events:', error);
       setLoading(false);

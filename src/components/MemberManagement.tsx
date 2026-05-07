@@ -92,50 +92,59 @@ export function MemberManagement({
     return colors[level - 1] || colors[2];
   };
 
-  // メンバー一覧を取得
+  // メンバー一覧を取得 (直接 Supabase 経由 + public_user_profiles ビューと結合)
   useEffect(() => {
     const fetchMembers = async () => {
       try {
         const supabase = createClient();
-        const { data: { session } } = await supabase.auth.getSession();
 
-        if (!session?.access_token) {
-          setError('ログインセッションが切れています');
-          setLoading(false);
-          return;
-        }
-        const headers = { 'Authorization': `Bearer ${session.access_token}` };
+        // 1. 団体メンバー一覧
+        const { data: memberRows, error: memberErr } = await supabase
+          .from('organization_members')
+          .select('id, user_id, role, position, joined_at')
+          .eq('organization_id', organizationId);
+        if (memberErr) throw memberErr;
 
-        const response = await fetch(
-          `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/members`,
-          { headers }
-        );
-
-        const result = await response.json();
-
-        if (response.ok && result.members) {
-          setMembers(result.members);
-        } else {
-          setError(result.error || 'メンバーの取得に失敗しました');
+        // 2. プロフィール情報を一括取得
+        const userIds = (memberRows || []).map((m: any) => m.user_id);
+        let profileMap = new Map<string, any>();
+        if (userIds.length > 0) {
+          const { data: profiles } = await supabase
+            .from('public_user_profiles')
+            .select('id, email, name, profile_image_url, busyness_level')
+            .in('id', userIds);
+          for (const p of profiles || []) profileMap.set(p.id, p);
         }
 
-        // 藤龍祭実行委員会の場合は部門情報も取得
+        const enrichedMembers: Member[] = (memberRows || []).map((m: any) => {
+          const p = profileMap.get(m.user_id) || {};
+          return {
+            id: m.user_id,
+            name: p.name || 'Unknown',
+            email: p.email || '',
+            role: m.role,
+            busynessLevel: p.busyness_level ?? 3,
+            joinedDate: m.joined_at,
+            profileImageUrl: p.profile_image_url || undefined,
+            position: m.position || '',
+          };
+        });
+        setMembers(enrichedMembers);
+
+        // 3. 藤龍祭実行委員会の場合は部門情報も取得
         if (isFujiryusai) {
           try {
-            const deptRes = await fetch(
-              `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/departments`,
-              { headers }
-            );
-            const deptResult = await deptRes.json();
-            if (deptRes.ok && deptResult.success) {
-              const map = new Map<string, string[]>();
-              for (const a of (deptResult.assignments || [])) {
-                const arr = map.get(a.user_id) || [];
-                arr.push(a.department);
-                map.set(a.user_id, arr);
-              }
-              setDepartmentMap(map);
+            const { data: deptData } = await supabase
+              .from('organization_member_departments')
+              .select('user_id, department')
+              .eq('organization_id', organizationId);
+            const map = new Map<string, string[]>();
+            for (const a of (deptData || []) as { user_id: string; department: string }[]) {
+              const arr = map.get(a.user_id) || [];
+              arr.push(a.department);
+              map.set(a.user_id, arr);
             }
+            setDepartmentMap(map);
           } catch (e) {
             console.error('[MemberMgmt] fetch departments error:', e);
           }
