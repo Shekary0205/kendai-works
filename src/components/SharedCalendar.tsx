@@ -1837,31 +1837,47 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
           )}
 
           {/* 参加者 */}
-          {event.participants && event.participants.length > 0 && (
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 bg-purple-100 rounded-lg flex items-center justify-center flex-shrink-0">
-                <UsersIcon className="w-5 h-5 text-purple-600" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-gray-500 text-sm">参加者（{event.participants.length}名）</p>
-                <div className="flex flex-wrap gap-2 mt-1">
-                  {event.participants.map((participant) => (
-                    <span
-                      key={participant.id}
-                      className={`px-3 py-1 rounded-full text-sm ${
-                        participant.id === currentUserId
-                          ? 'bg-blue-100 text-blue-700 font-medium'
-                          : 'bg-gray-100 text-gray-700'
-                      }`}
-                    >
-                      {participant.name}
-                      {participant.id === currentUserId && ' (自分)'}
-                    </span>
-                  ))}
+          {event.participants && event.participants.length > 0 && (() => {
+            // 参加者が団体メンバー全員と一致する場合は「全員」と表示
+            const orgIds = new Set((organizationMembers || []).map(m => m.id));
+            const partIds = new Set(event.participants.map(p => p.id));
+            const isEveryone =
+              orgIds.size > 0 &&
+              partIds.size >= orgIds.size &&
+              [...orgIds].every(id => partIds.has(id));
+
+            return (
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 bg-purple-100 rounded-lg flex items-center justify-center flex-shrink-0">
+                  <UsersIcon className="w-5 h-5 text-purple-600" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="text-gray-500 text-sm">参加者（{event.participants.length}名）</p>
+                  <div className="flex flex-wrap gap-2 mt-1">
+                    {isEveryone ? (
+                      <span className="px-3 py-1 rounded-full text-sm bg-purple-100 text-purple-700 font-medium">
+                        全員
+                      </span>
+                    ) : (
+                      event.participants.map((participant) => (
+                        <span
+                          key={participant.id}
+                          className={`px-3 py-1 rounded-full text-sm ${
+                            participant.id === currentUserId
+                              ? 'bg-blue-100 text-blue-700 font-medium'
+                              : 'bg-gray-100 text-gray-700'
+                          }`}
+                        >
+                          {participant.name}
+                          {participant.id === currentUserId && ' (自分)'}
+                        </span>
+                      ))
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* 出席状況（参加者がいる場合のみ） */}
           {event.participants && event.participants.length > 0 && (
