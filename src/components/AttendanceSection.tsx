@@ -11,6 +11,7 @@ import { Loader2, MapPin, Clock, Users, CheckCircle2, X } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { getCached, endpoints } from '../utils/dataCache';
+import { useDashboardRealtime } from '../hooks/useDashboardRealtime';
 
 interface OngoingEvent {
   id: string;
@@ -160,6 +161,33 @@ export function AttendanceSection({ organizationId, currentUserId }: AttendanceS
     const interval = setInterval(fetchOngoingEvents, 30000);
     return () => clearInterval(interval);
   }, [fetchOngoingEvents]);
+
+  // Realtime: イベント / 参加者 / 出席状況の即時反映
+  // - events: 新規イベントが追加されたら 24h 以内対象なら表示
+  // - event_participants: 自分が参加者に追加/除外されたら一覧を更新
+  // - event_attendance: 自分や他メンバーが出席したら attendingMap を即更新
+  useDashboardRealtime({
+    enabled: !!currentUserId,
+    userId: currentUserId,
+    organizationId,
+    onEventChange: () => {
+      // events テーブルの変更があれば一覧を再取得 (24h 以内かどうかの判定が必要)
+      fetchOngoingEvents();
+    },
+    onParticipantChange: (row, eventType) => {
+      // 自分の参加者状態が変わった場合のみ反応
+      if (row.user_id !== currentUserId) return;
+      fetchOngoingEvents();
+    },
+    onAttendanceChange: (row) => {
+      // 自分の出席が変わった場合は attendingMap を即時更新 (UI 即反映)
+      if (row.user_id === currentUserId) {
+        setAttendingMap(prev => ({ ...prev, [row.event_id]: true }));
+      }
+      // 他人の出席変動でも、表示中イベントの出席者数表示が変わる場合があるので
+      // 軽く再取得トリガー (出席者一覧を開いている場合のため)
+    },
+  });
 
   // 出席ボタン
   const handleAttend = async (eventId: string) => {

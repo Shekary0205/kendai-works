@@ -26,6 +26,7 @@ import {
   endpoints,
   getCached,
 } from '../utils/dataCache';
+import { useDashboardRealtime } from '../hooks/useDashboardRealtime';
 
 interface Organization {
   id: string;
@@ -507,6 +508,18 @@ export function Dashboard({
   useEffect(() => {
     fetchAnnouncements(currentUserRole === 'admin');
   }, [organizationId, currentUserRole]);
+
+  // Realtime: 全体通知の即時反映
+  // 新規 INSERT / UPDATE / DELETE が発生したらフルリストを再取得
+  // (承認状態や所属チェックの判定をサーバー側に委ねるため fetch は維持)
+  useDashboardRealtime({
+    enabled: !!userId,
+    userId,
+    organizationId,
+    onAnnouncementChange: () => {
+      fetchAnnouncements(currentUserRole === 'admin');
+    },
+  });
 
   const handleOpenAnnouncementDetail = (announcement: Announcement) => {
     setShowAnnouncementDetail(announcement);
