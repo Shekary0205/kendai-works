@@ -14,7 +14,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Filter, X } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
-import { projectId } from '../utils/supabase/info';
 
 const FUJIRYUSAI_DEPARTMENTS = ['内部', '外部', '広報', '企画', '門', '花火', '会計', '書記'] as const;
 
@@ -67,33 +66,30 @@ export function useMemberFilter({ organizationId, organizationName, members }: U
   const [showFilter, setShowFilter] = useState(false);
   const lastFetchRef = useRef<number>(0);
   const supabase = createClient();
-  const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
 
   // 部門データ取得 (藤龍祭実行委員会のみ)
   // - force=true で強制取得 (memberDepartmentsUpdated 等)
   // - それ以外は 30 秒スロットル (短時間の重複呼び出しをスキップ)
+  // - Direct Supabase access: organization_member_departments テーブル
   const fetchDepartments = useCallback(async (force: boolean = false) => {
     if (!isFujiryusai) return;
     const now = Date.now();
     if (!force && now - lastFetchRef.current < FETCH_THROTTLE_MS) return;
     lastFetchRef.current = now;
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-      const res = await fetch(`${apiBase}/organizations/${organizationId}/departments`, {
-        headers: { 'Authorization': `Bearer ${session.access_token}` },
-      });
-      const r = await res.json();
-      if (res.ok && r.success) {
-        const m = new Map<string, string[]>();
-        for (const a of r.assignments || []) {
-          const arr = m.get(a.user_id) || [];
-          arr.push(a.department);
-          m.set(a.user_id, arr);
-        }
-        setDeptMap(m);
-        saveDeptCache(organizationId, m);
+      const { data, error } = await supabase
+        .from('organization_member_departments')
+        .select('user_id, department')
+        .eq('organization_id', organizationId);
+      if (error) throw error;
+      const m = new Map<string, string[]>();
+      for (const a of (data || []) as { user_id: string; department: string }[]) {
+        const arr = m.get(a.user_id) || [];
+        arr.push(a.department);
+        m.set(a.user_id, arr);
       }
+      setDeptMap(m);
+      saveDeptCache(organizationId, m);
     } catch (e) {
       console.error('[MemberFilter] fetch dept error:', e);
     }

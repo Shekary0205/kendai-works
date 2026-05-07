@@ -385,27 +385,21 @@ export function Dashboard({
 
   const fetchNotifications = async () => {
     try {
+      // Direct Supabase access: notifications テーブル
+      // RLS は authenticated_select=true (open) なので user_id でクライアント絞込
       const supabase = createClient();
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session?.access_token) return;
-
-      const applyResult = (result: any) => {
-        if (result?.notifications) {
-          setNotifications(result.notifications.map((n: any) => ({
-            id: n.id, type: n.type, title: n.title, description: n.message,
-            timestamp: new Date(n.created_at), read: n.is_read, sender: n.sender_name,
-            link: n.link, relatedId: n.related_id,
-          })));
-        }
-      };
-
-      // キャッシュ即表示＋バックグラウンド更新
-      const init = { headers: { 'Authorization': `Bearer ${session.access_token}` } };
-      await fetchSWR<any>(
-        endpoints.notifications(organizationId),
-        init,
-        { onCached: applyResult, onFresh: applyResult }
-      ).then(applyResult).catch(() => {});
+      const { data, error } = await supabase
+        .from('notifications')
+        .select('*')
+        .eq('organization_id', organizationId)
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false });
+      if (error) throw error;
+      setNotifications((data || []).map((n: any) => ({
+        id: n.id, type: n.type, title: n.title, description: n.message,
+        timestamp: new Date(n.created_at), read: n.is_read, sender: n.sender_name,
+        link: n.link, relatedId: n.related_id,
+      })));
     } catch (error) {
       console.error('Failed to fetch notifications:', error);
     } finally {
@@ -482,22 +476,28 @@ export function Dashboard({
       if (cached?.data?.announcements) {
         setAnnouncements(cached.data.announcements);
         setPendingCount(cached.data.pendingCount || 0);
-        // キャッシュがあるならスピナーは出さない
         setAnnouncementsLoading(false);
       } else {
         setAnnouncementsLoading(true);
       }
 
+      // Direct Supabase access (Edge Function 経由を回避して高速化)
+      // RLS: authenticated_all で全認証ユーザー read 可、organization_id で絞込
       const supabase = createClient();
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session?.access_token) return;
-      const url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/announcements/${organizationId}${includePending ? '?includePending=true' : ''}`;
-      const response = await fetch(url, { headers: { 'Authorization': `Bearer ${session.access_token}` } });
-      const result = await response.json();
-      if (response.ok && result.announcements) {
-        setAnnouncements(result.announcements);
-        setPendingCount(result.pendingCount || 0);
-      }
+      const { data, error } = await supabase
+        .from('organization_announcements')
+        .select('*')
+        .eq('organization_id', organizationId)
+        .order('created_at', { ascending: false });
+      if (error) throw error;
+
+      const all = (data || []) as Announcement[];
+      // 管理者は承認待ちも含めて全件、一般ユーザーは承認済みのみ
+      const visible = includePending ? all : all.filter(a => a.is_approved !== false);
+      const pending = all.filter(a => a.is_approved === false).length;
+
+      setAnnouncements(visible);
+      setPendingCount(pending);
     } catch (error) {
       console.error('Failed to fetch announcements:', error);
     } finally {

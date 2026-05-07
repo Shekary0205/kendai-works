@@ -88,15 +88,34 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
   const fetchMinutes = useCallback(async () => {
     try {
       setLoading(true);
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-      const res = await fetch(apiBase, {
-        headers: { 'Authorization': `Bearer ${session.access_token}` },
-      });
-      const r = await res.json();
-      if (res.ok && r.success) {
-        setMinutes(r.minutes || []);
+      // Direct Supabase access: meeting_minutes テーブル + Storage signed URL
+      const { data, error } = await supabase
+        .from('meeting_minutes')
+        .select('*')
+        .eq('organization_id', organizationId)
+        .order('meeting_date', { ascending: false });
+      if (error) throw error;
+
+      const rows = (data || []) as Minute[];
+      // PDF 署名 URL をまとめて生成 (1時間有効)
+      const paths = rows
+        .map(m => m.pdf_path)
+        .filter((p): p is string => !!p);
+      let urlMap: Map<string, string> = new Map();
+      if (paths.length > 0) {
+        const { data: signed } = await supabase.storage
+          .from('meeting-minutes')
+          .createSignedUrls(paths, 3600);
+        urlMap = new Map(
+          (signed || []).map(s => [s.path || '', s.signedUrl])
+            .filter(([k, v]) => k && v),
+        );
       }
+      const enriched = rows.map(m => ({
+        ...m,
+        pdf_url: m.pdf_path ? urlMap.get(m.pdf_path) : undefined,
+      }));
+      setMinutes(enriched);
     } catch (e) {
       console.error('[Minutes] fetch error:', e);
     } finally {
@@ -110,22 +129,21 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
   const fetchCategories = useCallback(async () => {
     if (isFujiryusai) return;
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-      const res = await fetch(categoryApiBase, {
-        headers: { 'Authorization': `Bearer ${session.access_token}` },
+      // Direct Supabase access: meeting_minute_categories テーブル
+      const { data, error } = await supabase
+        .from('meeting_minute_categories')
+        .select('*')
+        .eq('organization_id', organizationId)
+        .order('created_at', { ascending: true });
+      if (error) throw error;
+      const cats = (data || []) as Category[];
+      setCategories(cats);
+      // activeTab が未設定 or 削除されたカテゴリの場合は先頭に切替
+      setActiveTab(prev => {
+        if (cats.length === 0) return '';
+        if (!prev || !cats.some(c => c.name === prev)) return cats[0].name;
+        return prev;
       });
-      const r = await res.json();
-      if (res.ok && r.success) {
-        const cats: Category[] = r.categories || [];
-        setCategories(cats);
-        // activeTab が未設定 or 削除されたカテゴリの場合は先頭に切替
-        setActiveTab(prev => {
-          if (cats.length === 0) return '';
-          if (!prev || !cats.some(c => c.name === prev)) return cats[0].name;
-          return prev;
-        });
-      }
     } catch (e) {
       console.error('[Minutes] fetch categories error:', e);
     }
