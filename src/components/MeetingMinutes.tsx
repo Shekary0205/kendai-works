@@ -1380,15 +1380,35 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
                             </span>
                           )}
                           {/* 削除アイコン: 画像の右上内側に常時表示。
-                              半透明ダーク背景 + 白アイコンで写真の中身に依存せず視認できる。 */}
+                              Tailwind 生成タイミングの揺れを避けるため位置・色は
+                              inline style で確実に当てる。 */}
                           <button
                             type="button"
                             onClick={() => handleRemoveImage(im.id)}
                             aria-label="この画像を削除"
                             title="この画像を削除"
-                            className="absolute top-1 right-1 w-7 h-7 bg-black/60 hover:bg-red-600 active:bg-red-700 text-white rounded-full flex items-center justify-center shadow-md transition-colors"
+                            style={{
+                              position: 'absolute',
+                              top: '6px',
+                              right: '6px',
+                              width: '28px',
+                              height: '28px',
+                              borderRadius: '9999px',
+                              background: 'rgba(0,0,0,0.65)',
+                              color: '#ffffff',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              cursor: 'pointer',
+                              boxShadow: '0 2px 6px rgba(0,0,0,0.25)',
+                              border: 'none',
+                              padding: 0,
+                              zIndex: 2,
+                            }}
+                            onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = '#dc2626'; }}
+                            onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = 'rgba(0,0,0,0.65)'; }}
                           >
-                            <X className="w-4 h-4" strokeWidth={2.5} />
+                            <X size={16} strokeWidth={2.5} />
                           </button>
                         </div>
                       );
