@@ -1820,6 +1820,8 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
   })();
   const [comments, setComments] = useState<Comment[]>(cachedComments);
   const [newComment, setNewComment] = useState('');
+  // 参加者一覧の表示トグル: 「参加者を見る」ボタンで開閉
+  const [showParticipants, setShowParticipants] = useState(false);
   // キャッシュがあればロード表示しない
   const [loadingComments, setLoadingComments] = useState(cachedComments.length === 0 && !getCached<any>(commentsUrl));
   const [sendingComment, setSendingComment] = useState(false);
@@ -2023,28 +2025,43 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
                   <UsersIcon className="w-5 h-5 text-purple-600" />
                 </div>
                 <div className="flex-1 min-w-0">
-                  <p className="text-gray-500 text-sm">参加者（{event.participants.length}名）</p>
-                  <div className="flex flex-wrap gap-2 mt-1">
-                    {isEveryone ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-gray-500 text-sm">参加者（{event.participants.length}名）</p>
+                    {!isEveryone && (
+                      <button
+                        type="button"
+                        onClick={() => setShowParticipants(v => !v)}
+                        className="px-3 py-1 text-xs rounded-full bg-purple-100 text-purple-700 hover:bg-purple-200 transition-colors font-medium whitespace-nowrap"
+                      >
+                        {showParticipants ? '参加者を隠す' : '参加者を見る'}
+                      </button>
+                    )}
+                  </div>
+                  {isEveryone ? (
+                    <div className="flex flex-wrap gap-2 mt-1">
                       <span className="px-3 py-1 rounded-full text-sm bg-purple-100 text-purple-700 font-medium">
                         全員
                       </span>
-                    ) : (
-                      event.participants.map((participant) => (
-                        <span
-                          key={participant.id}
-                          className={`px-3 py-1 rounded-full text-sm ${
-                            participant.id === currentUserId
-                              ? 'bg-blue-100 text-blue-700 font-medium'
-                              : 'bg-gray-100 text-gray-700'
-                          }`}
-                        >
-                          {participant.name}
-                          {participant.id === currentUserId && ' (自分)'}
-                        </span>
-                      ))
-                    )}
-                  </div>
+                    </div>
+                  ) : (
+                    showParticipants && (
+                      <div className="flex flex-wrap gap-2 mt-2">
+                        {event.participants.map((participant) => (
+                          <span
+                            key={participant.id}
+                            className={`px-3 py-1 rounded-full text-sm ${
+                              participant.id === currentUserId
+                                ? 'bg-blue-100 text-blue-700 font-medium'
+                                : 'bg-gray-100 text-gray-700'
+                            }`}
+                          >
+                            {participant.name}
+                            {participant.id === currentUserId && ' (自分)'}
+                          </span>
+                        ))}
+                      </div>
+                    )
+                  )}
                 </div>
               </div>
             );
