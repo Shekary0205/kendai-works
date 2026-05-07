@@ -729,11 +729,23 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
 
   const getEventsForDate = (date: Date) => {
     const allEvents = [...events, ...sharedEvents, ...otherOrgEvents];
-    return allEvents.filter(event =>
-      event.date.getFullYear() === date.getFullYear() &&
-      event.date.getMonth() === date.getMonth() &&
-      event.date.getDate() === date.getDate()
-    );
+    return allEvents
+      .filter(event =>
+        event.date.getFullYear() === date.getFullYear() &&
+        event.date.getMonth() === date.getMonth() &&
+        event.date.getDate() === date.getDate()
+      )
+      // 時間帯順にソート (startTime は "HH:mm" 形式のため文字列比較で OK)
+      // 開始時刻が同じ場合は終了時刻、それも同じ場合はタイトルで安定ソート
+      .sort((a, b) => {
+        const sa = a.startTime || '';
+        const sb = b.startTime || '';
+        if (sa !== sb) return sa.localeCompare(sb);
+        const ea = a.endTime || '';
+        const eb = b.endTime || '';
+        if (ea !== eb) return ea.localeCompare(eb);
+        return (a.title || '').localeCompare(b.title || '', 'ja');
+      });
   };
 
   const getTasksForDate = (date: Date) => {
