@@ -319,15 +319,31 @@ export default function App() {
       // セッション取得: getSession() は一時的に null を返すことがある (起動直後の
       // localStorage 復元前 / ネットワーク不調時の自動更新失敗 など)。
       // null の場合は明示的に refreshSession() で再取得を試みてから判定する。
-      let { data: { session } } = await supabase.auth.getSession();
-      if (!session) {
-        try {
-          const refreshed = await supabase.auth.refreshSession();
-          if (refreshed.data?.session) {
-            session = refreshed.data.session;
-          }
-        } catch (e) {
-          console.warn('[Auth] refreshSession failed during checkSession:', e);
+      // ★全 Supabase 呼び出しにタイムアウトを付ける: ネットワーク不調等で
+      //   無限に待ってしまうと初回起動が止まるため。
+      const withTimeout = <T,>(p: Promise<T>, ms: number, label: string): Promise<T | null> =>
+        Promise.race<T | null>([
+          p as Promise<T | null>,
+          new Promise<null>(resolve => setTimeout(() => {
+            console.warn(`[Auth] ${label} timed out (${ms}ms)`);
+            resolve(null);
+          }, ms)),
+        ]);
+
+      const sessionResult = await withTimeout(supabase.auth.getSession(), 5000, 'getSession');
+      let session = sessionResult?.data?.session ?? null;
+
+      // refreshSession は「以前ログインしていた可能性がある (=キャッシュあり)」場合のみ。
+      // キャッシュなしのフレッシュインストールでは refresh_token が無いので呼ぶ価値がなく、
+      // 逆にネットワークが悪いと数十秒待たされるのでスキップ。
+      if (!session && loadCachedUserData()) {
+        const refreshed = await withTimeout(
+          supabase.auth.refreshSession(),
+          5000,
+          'refreshSession',
+        );
+        if (refreshed?.data?.session) {
+          session = refreshed.data.session;
         }
       }
 
@@ -343,14 +359,17 @@ export default function App() {
         let organizations: Organization[] = [];
         let orgsFetchSucceeded = false;
         try {
+          // 10秒タイムアウト付き fetch: Edge Function ハング時に無限に待たないように
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 10000);
           const response = await fetch(
             `https://${projectId}.supabase.co/functions/v1/make-server-04680042/users/organizations`,
             {
-              headers: {
-                'Authorization': `Bearer ${session.access_token}`,
-              },
+              headers: { 'Authorization': `Bearer ${session.access_token}` },
+              signal: ctrl.signal,
             }
           );
+          clearTimeout(timer);
           const result = await response.json();
           if (response.ok && Array.isArray(result.organizations)) {
             organizations = result.organizations;
@@ -508,6 +527,19 @@ export default function App() {
 
     checkSession();
 
+    // 安全網: 何らかの理由で setLoading(false) が呼ばれずに 20 秒経過したら
+    // 強制的にログイン画面に遷移する (起動が無限ロードに陥るのを防ぐ)
+    const startupSafetyTimer = setTimeout(() => {
+      setLoading(prev => {
+        if (prev) {
+          console.warn('[Auth] Startup safety net engaged: forcing loading=false');
+          // currentScreen が初期値のままなら login へフォールバック
+          setCurrentScreenState(s => (s === 'dashboard' && !loadCachedOrganization()) ? 'login' : s);
+        }
+        return false;
+      });
+    }, 20000);
+
     // 認証状態の変更を監視
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
       // パスワードリカバリーイベントを検出
@@ -641,6 +673,7 @@ export default function App() {
 
     return () => {
       subscription.unsubscribe();
+      clearTimeout(startupSafetyTimer);
     };
   }, []);
 
