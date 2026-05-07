@@ -26,14 +26,19 @@ const DEFAULT_TTL_MS = 5 * 60 * 1000; // 5分
 // parsed data の Promise を保持することで、Response の body 二重読み問題を回避
 const inflightRequests = new Map<string, Promise<{ data: any; status: number; ok: boolean }>>();
 
-// fetch を実行して JSON にパース → キャッシュ保存。inflight管理付き
+// クライアント側タイムアウト: Edge Function がハングしてもユーザを長時間待たせない
+const FETCH_TIMEOUT_MS = 20 * 1000; // 20秒
+
+// fetch を実行して JSON にパース → キャッシュ保存。inflight管理 + タイムアウト付き
 async function executeFetch(url: string, init?: RequestInit): Promise<{ data: any; status: number; ok: boolean }> {
   const existing = inflightRequests.get(url);
   if (existing) return existing;
 
   const promise = (async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
     try {
-      const response = await fetch(url, init);
+      const response = await fetch(url, { ...init, signal: controller.signal });
       let data: any = null;
       try {
         data = await response.json();
@@ -45,7 +50,14 @@ async function executeFetch(url: string, init?: RequestInit): Promise<{ data: an
         setCached(url, data, response.status);
       }
       return result;
+    } catch (e: any) {
+      // タイムアウト / ネットワーク失敗時はキャッシュしない
+      if (e?.name === 'AbortError') {
+        console.warn('[dataCache] fetch timed out:', url);
+      }
+      return { data: null, status: 0, ok: false };
     } finally {
+      clearTimeout(timer);
       inflightRequests.delete(url);
     }
   })();
@@ -238,66 +250,40 @@ export const endpoints = {
  * ダッシュボード起動時の主要データを並列でプリフェッチする
  * 認証付きで叩いて、キャッシュに格納する
  *
- * 第2段で会話のメッセージも先読みする（団体選択時のロード時間を集約）
+ * 設計方針 (2026-05 改修):
+ *  - Edge Function が並列リクエスト殺到で 504 / 50〜150 秒応答になる事象が発生
+ *  - 「ホーム画面に絶対必要」なものだけに絞り、残りは画面遷移時に lazy fetch
+ *  - 第2段のメッセージ大量先読み (最大 30 件) は廃止 → 各会話を開いた時に取得
  */
 export async function prefetchDashboardData(orgId: string, accessToken: string): Promise<void> {
   const headers = { 'Authorization': `Bearer ${accessToken}` };
   const init: RequestInit = { headers };
 
-  // 第1段: メイン一覧データを並列取得
+  // ホーム画面に直接表示される最小セットのみ (6 件)
+  // - notifications: 通知バッジ
+  // - chatConversations / chatGroups: チャット相手選択リスト
+  // - organizationMembers: メンバー (各機能のフィルタで使用)
+  // - events: 出席セクション
+  // - announcements: 全体通知
+  //
+  // ↓は除外 (画面遷移時に lazy fetch する)
+  // - crossOrgConversations: チャットタブを開いた時で十分
+  // - organizationConnections: 同上
+  // - expenseCounts / projects / budgetItems / todosAll: 各機能タップ時
   const now = new Date();
   const mainUrls = [
     endpoints.notifications(orgId),
     endpoints.chatConversations(orgId),
     endpoints.chatGroups(orgId),
-    endpoints.crossOrgConversations(orgId),
     endpoints.organizationMembers(orgId),
-    endpoints.organizationConnections(orgId),
     endpoints.events(orgId, now.getFullYear(), now.getMonth() + 1),
     endpoints.announcements(orgId),
-    endpoints.expenseCounts(orgId),
-    endpoints.projects(orgId),       // ← プロジェクト管理画面用
-    endpoints.budgetItems(orgId),    // ← 会計管理画面用
-    endpoints.todosAll(orgId),       // ← Todo一覧用
   ];
 
   await Promise.allSettled(mainUrls.map(url => prefetch(url, init)));
 
-  // 第2段: チャット会話とグループのメッセージを並列先読み
-  // この時点で第1段のキャッシュが揃っているので getCached で取得可能
-  const conversationsCache = getCached<any>(endpoints.chatConversations(orgId));
-  const groupsCache = getCached<any>(endpoints.chatGroups(orgId));
-  const crossOrgCache = getCached<any>(endpoints.crossOrgConversations(orgId));
-
-  const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
-  const messageUrls: string[] = [];
-
-  if (conversationsCache?.data?.conversations) {
-    conversationsCache.data.conversations.slice(0, 10).forEach((c: any) => {
-      messageUrls.push(`${apiBase}/chats/${orgId}/${c.id}/messages`);
-    });
-  }
-  if (groupsCache?.data?.groups) {
-    groupsCache.data.groups.slice(0, 10).forEach((g: any) => {
-      messageUrls.push(`${apiBase}/chats/${orgId}/groups/${g.id}/messages`);
-    });
-  }
-  if (crossOrgCache?.data?.conversations) {
-    crossOrgCache.data.conversations.slice(0, 10).forEach((c: any) => {
-      messageUrls.push(`${apiBase}/cross-org-chats/${orgId}/${c.id}/messages`);
-    });
-  }
-
-  // 接続済み団体のメンバーも先読み
-  const connectionsCache = getCached<any>(endpoints.organizationConnections(orgId));
-  const memberUrls: string[] = [];
-  if (connectionsCache?.data?.connections) {
-    connectionsCache.data.connections.forEach((conn: any) => {
-      memberUrls.push(endpoints.connectionMembers(orgId, conn.id));
-    });
-  }
-
-  await Promise.allSettled([...messageUrls, ...memberUrls].map(url => prefetch(url, init)));
+  // 第2段のメッセージ大量先読みは廃止。
+  // 各会話を開いた時に Realtime + 個別 fetch で取得する設計に移行済み。
 }
 
 /**
