@@ -24,6 +24,7 @@ import {
   prefetchCrossOrgMembers,
   fetchSWR,
   endpoints,
+  getCached,
 } from '../utils/dataCache';
 
 interface Organization {
@@ -423,9 +424,25 @@ export function Dashboard({
     created_by: string; created_by_name: string; is_approved: boolean; created_at: string;
   }
 
-  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
-  const [announcementsLoading, setAnnouncementsLoading] = useState(false);
-  const [pendingCount, setPendingCount] = useState(0);
+  // 全体通知: キャッシュがあれば初期表示として即時利用しスピナーを出さない
+  const [announcements, setAnnouncements] = useState<Announcement[]>(() => {
+    try {
+      const cached = getCached<any>(endpoints.announcements(organizationId));
+      return cached?.data?.announcements || [];
+    } catch { return []; }
+  });
+  const [announcementsLoading, setAnnouncementsLoading] = useState(() => {
+    try {
+      const cached = getCached<any>(endpoints.announcements(organizationId));
+      return !cached?.data?.announcements;
+    } catch { return true; }
+  });
+  const [pendingCount, setPendingCount] = useState(() => {
+    try {
+      const cached = getCached<any>(endpoints.announcements(organizationId));
+      return cached?.data?.pendingCount || 0;
+    } catch { return 0; }
+  });
   const [readAnnouncementIds, setReadAnnouncementIds] = useState<Set<string>>(() => {
     try {
       const stored = localStorage.getItem(`read_announcements_${userId}`);
@@ -458,7 +475,18 @@ export function Dashboard({
 
   const fetchAnnouncements = async (includePending = false) => {
     try {
-      setAnnouncementsLoading(true);
+      // キャッシュ即表示で長いロードを回避
+      const cachedUrl = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/announcements/${organizationId}`;
+      const cached = getCached<any>(cachedUrl);
+      if (cached?.data?.announcements) {
+        setAnnouncements(cached.data.announcements);
+        setPendingCount(cached.data.pendingCount || 0);
+        // キャッシュがあるならスピナーは出さない
+        setAnnouncementsLoading(false);
+      } else {
+        setAnnouncementsLoading(true);
+      }
+
       const supabase = createClient();
       const { data: { session } } = await supabase.auth.getSession();
       if (!session?.access_token) return;

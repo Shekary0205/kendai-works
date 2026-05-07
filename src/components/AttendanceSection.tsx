@@ -10,6 +10,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { Loader2, MapPin, Clock, Users, CheckCircle2, X } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
+import { getCached, endpoints } from '../utils/dataCache';
 
 interface OngoingEvent {
   id: string;
@@ -28,9 +29,65 @@ interface AttendanceSectionProps {
   currentUserId: string;
 }
 
+// イベント配列から自分が参加対象かつ「開催中 / 24h以内開始」のイベントを抽出
+function pickOngoing(rawEvents: any[], currentUserId: string, now: Date): OngoingEvent[] {
+  const ongoing: OngoingEvent[] = [];
+  const oneDayMs = 24 * 60 * 60 * 1000;
+  for (const e of rawEvents || []) {
+    const participantIds = (e.participants || []).map((p: any) => p.id);
+    if (!participantIds.includes(currentUserId)) continue;
+    const dateStr = (e.event_date || '').substring(0, 10);
+    if (!dateStr) continue;
+    const start = new Date(`${dateStr}T${e.start_time || '00:00:00'}+09:00`);
+    const end = new Date(`${dateStr}T${e.end_time || '23:59:59'}+09:00`);
+    const isOngoing = now >= start && now <= end;
+    const isUpcomingSoon = now < start && (start.getTime() - now.getTime()) <= oneDayMs;
+    if (isOngoing || isUpcomingSoon) {
+      ongoing.push({
+        id: e.id,
+        title: e.title,
+        event_date: dateStr,
+        start_time: e.start_time?.substring(0, 5) || '',
+        end_time: e.end_time?.substring(0, 5) || '',
+        location: e.location || '',
+        description: e.description || '',
+        participants: e.participants || [],
+        isUpcoming: !isOngoing,
+      });
+    }
+  }
+  // 開始時刻でソート (JST基準)
+  ongoing.sort((a, b) => {
+    const aStart = new Date(`${a.event_date}T${a.start_time || '00:00'}+09:00`).getTime();
+    const bStart = new Date(`${b.event_date}T${b.start_time || '00:00'}+09:00`).getTime();
+    return aStart - bStart;
+  });
+  return ongoing;
+}
+
 export function AttendanceSection({ organizationId, currentUserId }: AttendanceSectionProps) {
-  const [events, setEvents] = useState<OngoingEvent[]>([]);
-  const [loading, setLoading] = useState(true);
+  // キャッシュから初期表示を作る (即時 paint で長いロードを回避)
+  // 当月 + 翌月の両方を見て月境界をまたぐ 24h 以内のイベントも拾う
+  const initialFromCache = (() => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = now.getMonth() + 1;
+    const cur = getCached<any>(endpoints.events(organizationId, y, m));
+    const nextDate = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+    const next = getCached<any>(
+      endpoints.events(organizationId, nextDate.getFullYear(), nextDate.getMonth() + 1)
+    );
+    const all = [
+      ...(cur?.data?.events || []),
+      ...(next?.data?.events || []),
+    ];
+    if (all.length === 0 && !cur && !next) return null;
+    return pickOngoing(all, currentUserId, now);
+  })();
+
+  const [events, setEvents] = useState<OngoingEvent[]>(initialFromCache || []);
+  // キャッシュがあればローディング表示せず、即イベントを描画
+  const [loading, setLoading] = useState(initialFromCache === null);
   const [attendingMap, setAttendingMap] = useState<Record<string, boolean>>({});
   const [submittingId, setSubmittingId] = useState<string | null>(null);
   const [attendanceListEventId, setAttendanceListEventId] = useState<string | null>(null);
@@ -46,72 +103,53 @@ export function AttendanceSection({ organizationId, currentUserId }: AttendanceS
   }, []);
 
   // 自分が参加者の進行中のイベントを取得
+  // - 当月と翌月の両方を並列フェッチ (月末に翌月の 24h 以内イベントを取れる)
+  // - イベント取得が完了したらまずレンダリング (loading=false)
+  // - 出席状況フェッチは Promise.all を await せず、各イベントごとに並列で
+  //   バックグラウンド実行 (UI ブロックしない)
   const fetchOngoingEvents = useCallback(async () => {
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) { setLoading(false); return; }
+      const headers = { 'Authorization': `Bearer ${session.access_token}` };
 
       const now = new Date();
-      const year = now.getFullYear();
-      const month = now.getMonth() + 1;
-      const response = await fetch(
-        `${apiBase}/events/${organizationId}?year=${year}&month=${month}`,
-        { headers: { 'Authorization': `Bearer ${session.access_token}` } }
-      );
-      const result = await response.json();
-      if (!response.ok || !result.success) { setLoading(false); return; }
+      const curUrl = endpoints.events(organizationId, now.getFullYear(), now.getMonth() + 1);
+      const nextDate = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+      const nextUrl = endpoints.events(organizationId, nextDate.getFullYear(), nextDate.getMonth() + 1);
 
-      // 自分が参加者で、進行中または近日中（24時間以内）のイベント
-      // JST基準で時刻を判定（タイムゾーン非依存）
-      const ongoing: OngoingEvent[] = [];
-      const attendingMap: Record<string, boolean> = {};
-      const oneDayMs = 24 * 60 * 60 * 1000;
-      for (const e of (result.events || [])) {
-        const participantIds = (e.participants || []).map((p: any) => p.id);
-        if (!participantIds.includes(currentUserId)) continue;
-        const dateStr = e.event_date.substring(0, 10);
-        const start = new Date(`${dateStr}T${e.start_time || '00:00:00'}+09:00`);
-        const end = new Date(`${dateStr}T${e.end_time || '23:59:59'}+09:00`);
-        const isOngoing = now >= start && now <= end;
-        const isUpcomingSoon = now < start && (start.getTime() - now.getTime()) <= oneDayMs;
-        if (isOngoing || isUpcomingSoon) {
-          ongoing.push({
-            id: e.id,
-            title: e.title,
-            event_date: dateStr,
-            start_time: e.start_time?.substring(0, 5) || '',
-            end_time: e.end_time?.substring(0, 5) || '',
-            location: e.location || '',
-            description: e.description || '',
-            participants: e.participants || [],
-            isUpcoming: !isOngoing,
-          });
-        }
-      }
-      // 開始時刻でソート（JST基準）
-      ongoing.sort((a, b) => {
-        const aStart = new Date(`${a.event_date}T${a.start_time || '00:00'}+09:00`).getTime();
-        const bStart = new Date(`${b.event_date}T${b.start_time || '00:00'}+09:00`).getTime();
-        return aStart - bStart;
-      });
+      // 両月並列取得
+      const [curRes, nextRes] = await Promise.all([
+        fetch(curUrl, { headers }).catch(() => null),
+        fetch(nextUrl, { headers }).catch(() => null),
+      ]);
+
+      const curJson = curRes ? await curRes.json().catch(() => null) : null;
+      const nextJson = nextRes ? await nextRes.json().catch(() => null) : null;
+
+      const all = [
+        ...(curJson?.events || []),
+        ...(nextJson?.events || []),
+      ];
+
+      const ongoing = pickOngoing(all, currentUserId, now);
       setEvents(ongoing);
+      setLoading(false);
 
-      // 各イベントの出席状況を取得
-      await Promise.all(ongoing.map(async ev => {
-        try {
-          const res = await fetch(`${apiBase}/events/${organizationId}/${ev.id}/attendance`, {
-            headers: { 'Authorization': `Bearer ${session.access_token}` },
-          });
-          const r = await res.json();
-          if (res.ok && r.success) {
-            attendingMap[ev.id] = !!r.hasAttended;
-          }
-        } catch {}
-      }));
-      setAttendingMap(attendingMap);
+      // 出席状況をバックグラウンドで取得 (UI ブロックしない)
+      // 各レスポンスごとに即 setState して、揃ったものから順次表示
+      ongoing.forEach((ev) => {
+        fetch(`${apiBase}/events/${organizationId}/${ev.id}/attendance`, { headers })
+          .then(res => res.json())
+          .then(r => {
+            if (r?.success) {
+              setAttendingMap(prev => ({ ...prev, [ev.id]: !!r.hasAttended }));
+            }
+          })
+          .catch(() => {});
+      });
     } catch (e) {
       console.error('Fetch ongoing events error:', e);
-    } finally {
       setLoading(false);
     }
   }, [organizationId, currentUserId]);
