@@ -603,38 +603,85 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     sharedOrganizationIds: string[];
     sendNotification?: boolean;
   }) => {
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return false;
+    // 楽観的更新: 仮 ID で即座にローカル state に追加 → モーダル閉じる
+    const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const participants = eventData.participantIds.map(id => {
+      const m = organizationMembers.find(om => om.id === id);
+      return { id, name: m?.name || '' };
+    });
+    const optimistic: Event = {
+      id: tempId,
+      title: eventData.title,
+      date: parseDateString(eventData.date),
+      startTime: eventData.startTime,
+      endTime: eventData.endTime,
+      location: eventData.location,
+      description: eventData.description,
+      color: eventData.color,
+      participants,
+      sharedWith: [],
+      createdBy: currentUserId,
+    };
+    setEvents(prev => [...prev, optimistic]);
 
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}`,
-        {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(eventData),
+    // バックグラウンドで POST 送信
+    (async () => {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session) {
+          setEvents(prev => prev.filter(e => e.id !== tempId));
+          return;
         }
-      );
-
-      const result = await response.json();
-      if (response.ok && result.success) {
-        await fetchEvents();
-        return true;
-      } else {
-        alert(result.error || 'イベントの作成に失敗しました');
-        return false;
+        const response = await fetch(
+          `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}`,
+          {
+            method: 'POST',
+            headers: { 'Authorization': `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify(eventData),
+          },
+        );
+        const result = await response.json().catch(() => ({}));
+        if (response.ok && result.success) {
+          // サーバーから返った正本データに置き換え
+          // (id が確定し、createdByName 等のサーバー生成フィールドが入る)
+          const serverEvent = result.event;
+          if (serverEvent) {
+            const real: Event = {
+              id: serverEvent.id,
+              title: serverEvent.title,
+              date: parseDateString(serverEvent.event_date),
+              startTime: serverEvent.start_time?.substring(0, 5) || eventData.startTime,
+              endTime: serverEvent.end_time?.substring(0, 5) || eventData.endTime,
+              location: serverEvent.location || eventData.location,
+              description: serverEvent.description ?? eventData.description,
+              color: serverEvent.color || eventData.color,
+              createdBy: serverEvent.created_by || currentUserId,
+              createdByName: serverEvent.createdByName,
+              participants: serverEvent.participants || participants,
+              sharedWith: serverEvent.sharedWith || [],
+              participatingOrganizations: serverEvent.participating_organizations || '',
+            };
+            setEvents(prev => prev.map(e => (e.id === tempId ? real : e)));
+          } else {
+            // event 構造が無い場合は再フェッチで補正 (await しない)
+            fetchEvents();
+          }
+        } else {
+          // ロールバック
+          setEvents(prev => prev.filter(e => e.id !== tempId));
+          alert(result.error || 'イベントの作成に失敗しました');
+        }
+      } catch (error) {
+        console.error('Failed to create event:', error);
+        setEvents(prev => prev.filter(e => e.id !== tempId));
+        alert('イベントの作成に失敗しました');
       }
-    } catch (error) {
-      console.error('Failed to create event:', error);
-      alert('イベントの作成に失敗しました');
-      return false;
-    }
+    })();
+
+    return true;
   };
 
-  // イベント更新
+  // イベント更新 (楽観的更新)
   const updateEvent = async (eventId: string, eventData: {
     title: string;
     date: string;
@@ -646,35 +693,57 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     participantIds: string[];
     sharedOrganizationIds: string[];
   }) => {
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return false;
+    // ローカルに即時反映
+    let previous: Event | undefined;
+    setEvents(prev => {
+      previous = prev.find(e => e.id === eventId);
+      if (!previous) return prev;
+      const participants = eventData.participantIds.map(id => {
+        const m = organizationMembers.find(om => om.id === id);
+        return { id, name: m?.name || '' };
+      });
+      return prev.map(e => e.id === eventId ? {
+        ...e,
+        title: eventData.title,
+        date: parseDateString(eventData.date),
+        startTime: eventData.startTime,
+        endTime: eventData.endTime,
+        location: eventData.location,
+        description: eventData.description,
+        color: eventData.color,
+        participants,
+      } : e);
+    });
 
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}/${eventId}`,
-        {
-          method: 'PUT',
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(eventData),
+    // バックグラウンドで PUT 送信
+    (async () => {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session) {
+          if (previous) setEvents(prev => prev.map(e => e.id === eventId ? previous! : e));
+          return;
         }
-      );
-
-      const result = await response.json();
-      if (response.ok && result.success) {
-        await fetchEvents();
-        return true;
-      } else {
-        alert(result.error || 'イベントの更新に失敗しました');
-        return false;
+        const response = await fetch(
+          `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}/${eventId}`,
+          {
+            method: 'PUT',
+            headers: { 'Authorization': `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify(eventData),
+          },
+        );
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || !result.success) {
+          if (previous) setEvents(prev => prev.map(e => e.id === eventId ? previous! : e));
+          alert(result.error || 'イベントの更新に失敗しました');
+        }
+      } catch (error) {
+        console.error('Failed to update event:', error);
+        if (previous) setEvents(prev => prev.map(e => e.id === eventId ? previous! : e));
+        alert('イベントの更新に失敗しました');
       }
-    } catch (error) {
-      console.error('Failed to update event:', error);
-      alert('イベントの更新に失敗しました');
-      return false;
-    }
+    })();
+
+    return true;
   };
 
   // イベント削除 (楽観的更新)
