@@ -630,6 +630,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
       isFujiryusai={isFujiryusai}
       categories={categories}
       defaultTab={activeTab}
+      currentUserId={currentUserId}
       // 編集モードのみ既存データを渡す
       editingMinute={view === 'edit' ? editingMinute : null}
       onBack={() => { setView('list'); setEditingMinute(null); }}
@@ -644,19 +645,22 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
 // - 既存値を初期値としてプリフィル
 // - PUT /:minuteId でサーバーへ送信し、PDF も再生成して差し替え
 // =====================
-function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryusai, categories, defaultTab, editingMinute, onBack, onCreated }: {
+function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryusai, categories, defaultTab, currentUserId, editingMinute, onBack, onCreated }: {
   organizationName: string;
   organizationId: string;
   apiBase: string;
   isFujiryusai: boolean;
   categories: Category[];
   defaultTab: string;
+  currentUserId: string;
   editingMinute?: Minute | null;
   onBack: () => void;
   onCreated: () => void;
 }) {
   const supabase = createClient();
   const isEditing = !!editingMinute;
+  // 下書きキー: 新規作成専用 (編集モードはサーバーが正本のためキャッシュしない)
+  const draftKey = `kw-minute-draft:${organizationId}:${currentUserId}`;
   // 藤龍祭以外でカテゴリラベルを使う
   const tabLabel = isFujiryusai ? '部門' : 'カテゴリ';
   const tabOptions = isFujiryusai ? [...DEPARTMENTS] : categories.map(c => c.name);
@@ -679,25 +683,51 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
     }
   };
 
+  // 下書き読み込み (新規作成モード時のみ)
+  // - localStorage に保存されている下書きがあり、何らかのフィールドが入力済みなら
+  //   useState の初期値として採用 (画面が開いた瞬間に復元される)
+  // - 復元時には小さく "下書きを復元しました" インジケータを出す
+  const initialDraft = (() => {
+    if (isEditing) return null;
+    try {
+      const raw = localStorage.getItem(draftKey);
+      if (!raw) return null;
+      const obj = JSON.parse(raw);
+      if (!obj || typeof obj !== 'object') return null;
+      // すべて空の下書きは無視
+      const fields = ['location','title','todayContent','completedWork','inProgressWork','nextActions','announcements','questionsIdeas','freeText'];
+      const hasAny = fields.some(k => (obj[k] || '').trim().length > 0);
+      if (!hasAny) return null;
+      return obj as Record<string, string> & { savedAt?: number };
+    } catch { return null; }
+  })();
+
   const [meetingDate, setMeetingDate] = useState(
-    editingMinute ? toLocalInput(editingMinute.meeting_date) : isoLocal
+    editingMinute
+      ? toLocalInput(editingMinute.meeting_date)
+      : (initialDraft?.meetingDate || isoLocal)
   );
-  const [location, setLocation] = useState(editingMinute?.location || '');
+  const [location, setLocation] = useState(editingMinute?.location || initialDraft?.location || '');
   const [department, setDepartment] = useState<string>(() => {
     if (editingMinute?.department) return editingMinute.department;
+    if (initialDraft?.department && tabOptions.includes(initialDraft.department)) return initialDraft.department;
     if (defaultTab) return defaultTab;
     return tabOptions[0] || '';
   });
-  const [title, setTitle] = useState(editingMinute?.title || '');
-  const [todayContent, setTodayContent] = useState(editingMinute?.today_content || '');
-  const [completedWork, setCompletedWork] = useState(editingMinute?.completed_work || '');
-  const [inProgressWork, setInProgressWork] = useState(editingMinute?.in_progress_work || '');
-  const [nextActions, setNextActions] = useState(editingMinute?.next_actions || '');
-  const [announcements, setAnnouncements] = useState(editingMinute?.announcements || '');
-  const [questionsIdeas, setQuestionsIdeas] = useState(editingMinute?.questions_ideas || '');
-  const [freeText, setFreeText] = useState(editingMinute?.free_text || '');
+  const [title, setTitle] = useState(editingMinute?.title || initialDraft?.title || '');
+  const [todayContent, setTodayContent] = useState(editingMinute?.today_content || initialDraft?.todayContent || '');
+  const [completedWork, setCompletedWork] = useState(editingMinute?.completed_work || initialDraft?.completedWork || '');
+  const [inProgressWork, setInProgressWork] = useState(editingMinute?.in_progress_work || initialDraft?.inProgressWork || '');
+  const [nextActions, setNextActions] = useState(editingMinute?.next_actions || initialDraft?.nextActions || '');
+  const [announcements, setAnnouncements] = useState(editingMinute?.announcements || initialDraft?.announcements || '');
+  const [questionsIdeas, setQuestionsIdeas] = useState(editingMinute?.questions_ideas || initialDraft?.questionsIdeas || '');
+  const [freeText, setFreeText] = useState(editingMinute?.free_text || initialDraft?.freeText || '');
   const [submitting, setSubmitting] = useState(false);
   const [generatingPdf, setGeneratingPdf] = useState(false);
+  // 下書き保存状態
+  const [lastSavedAt, setLastSavedAt] = useState<number | null>(initialDraft?.savedAt ?? null);
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [draftRestored, setDraftRestored] = useState(!!initialDraft);
   const previewRef = useRef<HTMLDivElement>(null);
 
   const isValid = meetingDate && location.trim() && department && title.trim() && todayContent.trim();
@@ -801,6 +831,96 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
     }
   };
 
+  // 下書き本体を組み立てる (現在のフォーム値スナップショット)
+  const buildDraft = useCallback(() => ({
+    meetingDate,
+    location,
+    department,
+    title,
+    todayContent,
+    completedWork,
+    inProgressWork,
+    nextActions,
+    announcements,
+    questionsIdeas,
+    freeText,
+    savedAt: Date.now(),
+  }), [meetingDate, location, department, title, todayContent, completedWork, inProgressWork, nextActions, announcements, questionsIdeas, freeText]);
+
+  // 下書きが空かどうか (全フィールドが空文字)
+  const isDraftEmpty = useCallback(() => {
+    return !location.trim() && !title.trim() && !todayContent.trim()
+      && !completedWork.trim() && !inProgressWork.trim() && !nextActions.trim()
+      && !announcements.trim() && !questionsIdeas.trim() && !freeText.trim();
+  }, [location, title, todayContent, completedWork, inProgressWork, nextActions, announcements, questionsIdeas, freeText]);
+
+  // 自動保存: フォーム値が変化してから 1.5 秒で localStorage に書き込む
+  // (編集モードでは無効、空のフォームではスキップ)
+  useEffect(() => {
+    if (isEditing) return;
+    if (isDraftEmpty()) return;
+    const timer = window.setTimeout(() => {
+      try {
+        const draft = buildDraft();
+        localStorage.setItem(draftKey, JSON.stringify(draft));
+        setLastSavedAt(draft.savedAt);
+      } catch (e) {
+        console.warn('[Minutes] auto-save draft error:', e);
+      }
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [isEditing, draftKey, buildDraft, isDraftEmpty]);
+
+  // 手動保存: ボタンタップで即座に下書きを保存
+  const handleSaveDraft = useCallback(() => {
+    if (isEditing) return;
+    if (savingDraft) return;
+    if (isDraftEmpty()) {
+      alert('入力内容がありません');
+      return;
+    }
+    setSavingDraft(true);
+    try {
+      const draft = buildDraft();
+      localStorage.setItem(draftKey, JSON.stringify(draft));
+      setLastSavedAt(draft.savedAt);
+      setDraftRestored(false); // 「復元しました」表示は手動保存後は隠す
+    } catch (e) {
+      console.error('[Minutes] save draft error:', e);
+      alert('下書きの保存に失敗しました（ストレージ容量不足の可能性があります）');
+    } finally {
+      setTimeout(() => setSavingDraft(false), 400);
+    }
+  }, [isEditing, savingDraft, draftKey, buildDraft, isDraftEmpty]);
+
+  // 下書きを破棄 (フォームをリセット)
+  const handleDiscardDraft = useCallback(() => {
+    if (!confirm('下書きを破棄してフォームをリセットしますか？')) return;
+    try { localStorage.removeItem(draftKey); } catch { /* ignore */ }
+    setMeetingDate(isoLocal);
+    setLocation('');
+    setDepartment(defaultTab || tabOptions[0] || '');
+    setTitle('');
+    setTodayContent('');
+    setCompletedWork('');
+    setInProgressWork('');
+    setNextActions('');
+    setAnnouncements('');
+    setQuestionsIdeas('');
+    setFreeText('');
+    setLastSavedAt(null);
+    setDraftRestored(false);
+  }, [draftKey, isoLocal, defaultTab, tabOptions]);
+
+  // 下書き保存時刻のフォーマット
+  const formatSavedAt = (ts: number): string => {
+    const diff = Date.now() - ts;
+    if (diff < 60000) return 'たった今';
+    if (diff < 3600000) return `${Math.floor(diff / 60000)}分前`;
+    const d = new Date(ts);
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isValid || submitting) return;
@@ -858,6 +978,10 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
             : `議事録を保存しましたが、PDFのアップロードに失敗しました:\n${r.pdfUploadError}`;
           alert(msg);
         }
+        // 新規作成成功時のみ下書きをクリア
+        if (!isEditing) {
+          try { localStorage.removeItem(draftKey); } catch { /* ignore */ }
+        }
         onCreated();
       } else {
         alert(r.error || (isEditing ? '更新に失敗しました' : '登録に失敗しました'));
@@ -887,6 +1011,29 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
 
       <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-6">
         <form onSubmit={handleSubmit} className="space-y-4 max-w-2xl mx-auto bg-white rounded-2xl shadow-sm p-4 sm:p-6">
+          {/* 下書き復元バナー (新規作成モードのみ) */}
+          {!isEditing && draftRestored && lastSavedAt && (
+            <div className="flex items-start gap-2 px-3 py-2 bg-amber-50 border border-amber-200 rounded-lg text-sm">
+              <FileText className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />
+              <div className="flex-1 min-w-0 text-amber-800">
+                前回の下書きを復元しました（{formatSavedAt(lastSavedAt)}保存）
+              </div>
+              <button
+                type="button"
+                onClick={() => setDraftRestored(false)}
+                className="p-1 hover:bg-amber-100 rounded text-amber-600"
+                title="閉じる"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* 下書き状態インジケータ (新規作成モードのみ、保存済みのとき) */}
+          {!isEditing && !draftRestored && lastSavedAt && (
+            <p className="text-xs text-gray-500">下書きを保存しました（{formatSavedAt(lastSavedAt)}）</p>
+          )}
+
           {/* 日時 */}
           <Field label="日時" required>
             <input
@@ -989,15 +1136,46 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
       </div>
 
       {/* フッター */}
-      <div className="bg-white border-t border-gray-200 px-4 sm:px-6 py-3 sm:py-4 flex gap-3 flex-shrink-0">
-        <button
-          type="button"
-          onClick={onBack}
-          disabled={submitting}
-          className="flex-1 px-4 py-2 border-2 border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors font-medium disabled:opacity-50"
-        >
-          キャンセル
-        </button>
+      <div className="bg-white border-t border-gray-200 px-4 sm:px-6 py-3 sm:py-4 flex flex-col sm:flex-row gap-2 sm:gap-3 flex-shrink-0">
+        <div className="flex gap-2 sm:gap-3">
+          <button
+            type="button"
+            onClick={onBack}
+            disabled={submitting}
+            className="flex-1 sm:flex-none sm:px-4 px-4 py-2 border-2 border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors font-medium disabled:opacity-50 text-sm"
+          >
+            キャンセル
+          </button>
+          {/* 下書き保存ボタン (新規作成モードのみ) */}
+          {!isEditing && (
+            <button
+              type="button"
+              onClick={handleSaveDraft}
+              disabled={submitting || savingDraft || isDraftEmpty()}
+              className={`flex-1 sm:flex-none sm:px-4 px-4 py-2 rounded-lg transition-all font-medium border-2 flex items-center justify-center gap-1.5 text-sm ${
+                submitting || savingDraft || isDraftEmpty()
+                  ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed'
+                  : 'bg-amber-50 text-amber-700 border-amber-300 hover:bg-amber-100'
+              }`}
+              title="入力中の内容をこの端末に保存します（後で続きを書けます）"
+            >
+              {savingDraft && <Loader2 className="w-4 h-4 animate-spin" />}
+              下書き保存
+            </button>
+          )}
+          {/* 下書き破棄 (下書きが存在するときのみ) */}
+          {!isEditing && lastSavedAt && (
+            <button
+              type="button"
+              onClick={handleDiscardDraft}
+              disabled={submitting}
+              className="px-3 py-2 rounded-lg border-2 border-gray-200 text-gray-500 hover:bg-gray-50 disabled:opacity-50 text-sm"
+              title="下書きを破棄してフォームをリセット"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          )}
+        </div>
         <button
           type="button"
           onClick={handleSubmit as any}
