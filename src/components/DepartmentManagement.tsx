@@ -142,6 +142,11 @@ export function DepartmentManagement({ organizationId, organizationName, onBack 
         alert(result.error || '部門の更新に失敗しました');
         // 失敗時はリロード
         await fetchData();
+      } else {
+        // 他画面 (useMemberFilter 等) のキャッシュ更新を促す
+        try {
+          window.dispatchEvent(new CustomEvent('memberDepartmentsUpdated'));
+        } catch {}
       }
     } catch (e) {
       console.error('[Department] toggle error:', e);

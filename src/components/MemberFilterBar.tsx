@@ -40,33 +40,61 @@ export function useMemberFilter({ organizationId, organizationName, members }: U
   const supabase = createClient();
   const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
 
-  // 部門データ取得（藤龍祭実行委員会のみ）
-  useEffect(() => {
+  // 部門データ取得 (藤龍祭実行委員会のみ)
+  // 取得タイミング:
+  // - 初回マウント時
+  // - フィルタパネルを開いた時 (showFilter=true)
+  // - 'memberDepartmentsUpdated' カスタムイベント受信時
+  //   (DepartmentManagement で部門を変更したら他の開いてる画面にも反映)
+  // - visibilitychange / focus (タブやアプリ復帰時)
+  const fetchDepartments = useCallback(async () => {
     if (!isFujiryusai) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const { data: { session } } = await supabase.auth.getSession();
-        if (!session) return;
-        const res = await fetch(`${apiBase}/organizations/${organizationId}/departments`, {
-          headers: { 'Authorization': `Bearer ${session.access_token}` },
-        });
-        const r = await res.json();
-        if (!cancelled && res.ok && r.success) {
-          const m = new Map<string, string[]>();
-          for (const a of r.assignments || []) {
-            const arr = m.get(a.user_id) || [];
-            arr.push(a.department);
-            m.set(a.user_id, arr);
-          }
-          setDeptMap(m);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const res = await fetch(`${apiBase}/organizations/${organizationId}/departments`, {
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+      const r = await res.json();
+      if (res.ok && r.success) {
+        const m = new Map<string, string[]>();
+        for (const a of r.assignments || []) {
+          const arr = m.get(a.user_id) || [];
+          arr.push(a.department);
+          m.set(a.user_id, arr);
         }
-      } catch (e) {
-        console.error('[MemberFilter] fetch dept error:', e);
+        setDeptMap(m);
       }
-    })();
-    return () => { cancelled = true; };
+    } catch (e) {
+      console.error('[MemberFilter] fetch dept error:', e);
+    }
   }, [organizationId, isFujiryusai]);
+
+  // 初回マウント
+  useEffect(() => {
+    fetchDepartments();
+  }, [fetchDepartments]);
+
+  // フィルタを開いた時に再取得 (ユーザーが操作する直前なので最新を保証)
+  useEffect(() => {
+    if (showFilter) fetchDepartments();
+  }, [showFilter, fetchDepartments]);
+
+  // 他画面 (DepartmentManagement) が部門を更新したら追従
+  useEffect(() => {
+    const onUpdated = () => fetchDepartments();
+    window.addEventListener('memberDepartmentsUpdated', onUpdated);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') fetchDepartments();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onUpdated);
+    return () => {
+      window.removeEventListener('memberDepartmentsUpdated', onUpdated);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onUpdated);
+    };
+  }, [fetchDepartments]);
 
   // 利用可能な役職一覧（重複排除）
   const availableRoles = useMemo(() => {
