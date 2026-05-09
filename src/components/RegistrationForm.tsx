@@ -1,5 +1,8 @@
 import React, { useState } from 'react';
-import { Mail, Lock, User, Users, Check, Key, Bell, Link, GraduationCap, Building2 } from 'lucide-react';
+import { Mail, Lock, User, Users, Check, Key, Bell, Link, GraduationCap, Building2, IdCard } from 'lucide-react';
+
+// 高崎健康福祉大学の学校配布メールアドレスドメイン
+const SCHOOL_EMAIL_DOMAIN = '@takasaki-u.ac.jp';
 import { projectId, publicAnonKey } from '../utils/supabase/info';
 import { isPushNotificationSupported, registerServiceWorker, requestNotificationPermission } from '../utils/pushNotification';
 
@@ -33,7 +36,7 @@ const ORGANIZATIONS = [
 export function RegistrationForm({ onSwitchToLogin, inviteLinkData }: RegistrationFormProps) {
   const [formData, setFormData] = useState({
     name: '',
-    email: '',
+    studentId: '',  // 学籍番号 (この値に @takasaki-u.ac.jp を付けたものが email)
     password: '',
     confirmPassword: '',
     inviteCode: '',
@@ -42,6 +45,7 @@ export function RegistrationForm({ onSwitchToLogin, inviteLinkData }: Registrati
     department: '',
     grade: '',
   });
+  const [registrationCompleted, setRegistrationCompleted] = useState<{ email: string } | null>(null);
   const [agreedToTerms, setAgreedToTerms] = useState(false);
   const [enablePushNotification, setEnablePushNotification] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
@@ -54,15 +58,25 @@ export function RegistrationForm({ onSwitchToLogin, inviteLinkData }: Registrati
 
     // バリデーション
     const newErrors: Record<string, string> = {};
-    
+
+    // 学籍番号の検証 (英数字、半角、3〜15文字程度)
+    const studentId = formData.studentId.trim();
+    if (!studentId) {
+      newErrors.studentId = '学籍番号を入力してください';
+    } else if (!/^[A-Za-z0-9_-]+$/.test(studentId)) {
+      newErrors.studentId = '学籍番号は半角英数字で入力してください';
+    } else if (studentId.length < 3 || studentId.length > 20) {
+      newErrors.studentId = '学籍番号の桁数が正しくありません';
+    }
+
     if (formData.password !== formData.confirmPassword) {
       newErrors.confirmPassword = 'パスワードが一致しません';
     }
-    
+
     if (formData.password.length < 8) {
       newErrors.password = 'パスワードは8文字以上で入力してください';
     }
-    
+
     if (!inviteLinkData && (!formData.inviteCode || formData.inviteCode.trim() === '')) {
       newErrors.inviteCode = '招待コードを入力してください';
     }
@@ -94,10 +108,14 @@ export function RegistrationForm({ onSwitchToLogin, inviteLinkData }: Registrati
         ? `https://${projectId}.supabase.co/functions/v1/make-server-04680042/auth/signup-with-link`
         : `https://${projectId}.supabase.co/functions/v1/make-server-04680042/auth/signup`;
 
+      // 学籍番号からフルメールアドレスを構築
+      const fullEmail = `${studentId}${SCHOOL_EMAIL_DOMAIN}`;
+
       const requestBody = inviteLinkData
         ? {
             name: formData.name,
-            email: formData.email,
+            email: fullEmail,
+            studentId,
             password: formData.password,
             token: inviteLinkData.token,
             faculty: formData.faculty,
@@ -106,7 +124,8 @@ export function RegistrationForm({ onSwitchToLogin, inviteLinkData }: Registrati
           }
         : {
             name: formData.name,
-            email: formData.email,
+            email: fullEmail,
+            studentId,
             password: formData.password,
             inviteCode: formData.inviteCode.trim().toUpperCase(),
             faculty: formData.faculty,
@@ -137,27 +156,18 @@ export function RegistrationForm({ onSwitchToLogin, inviteLinkData }: Registrati
         localStorage.removeItem('pendingInviteData');
       }
 
-      // プッシュ通知を有効にする場合
+      // プッシュ通知を有効にする (任意、エラーは無視)
       if (enablePushNotification && pushSupported) {
         try {
-          // Service Workerを登録
           await registerServiceWorker();
-          // 通知の許可をリクエスト
-          const permission = await requestNotificationPermission();
-          if (permission === 'granted') {
-            alert('新規登録が完了しました！プッシュ通知も有効になりました。ログイン後に通知設定が完了します。');
-          } else {
-            alert('新規登録が完了しました！プッシュ通知の許可が得られませんでした。後から設定画面で有効にできます。');
-          }
+          await requestNotificationPermission();
         } catch (error) {
           console.error('Push notification setup error:', error);
-          alert('新規登録が完了しました！プッシュ通知の設定に失敗しましたが、後から設定画面で有効にできます。');
         }
-      } else {
-        // 登録成功
-        alert('新規登録が完了しました！ログイン画面に戻ります。');
       }
-      onSwitchToLogin();
+
+      // 確認メール送信完了画面に切り替え
+      setRegistrationCompleted({ email: fullEmail });
       
     } catch (error) {
       console.error('Registration error:', error);
@@ -187,6 +197,46 @@ export function RegistrationForm({ onSwitchToLogin, inviteLinkData }: Registrati
       setErrors({ ...errors, organizations: '' });
     }
   };
+
+  // ===== 確認メール送信後の完了画面 =====
+  if (registrationCompleted) {
+    return (
+      <div>
+        <div className="text-center mb-6">
+          <h2 className="text-gray-900 mb-2">確認メールを送信しました</h2>
+          <p className="text-gray-600">
+            登録を完了するため、メール内のリンクをタップしてください
+          </p>
+        </div>
+
+        <div className="bg-white rounded-2xl shadow-xl p-8 space-y-5">
+          <div className="flex items-start gap-3 p-4 bg-blue-50 border border-blue-200 rounded-lg">
+            <Mail className="w-6 h-6 text-blue-600 flex-shrink-0 mt-0.5" />
+            <div className="text-sm text-blue-900">
+              <p className="font-bold mb-1">送信先</p>
+              <p className="break-all">{registrationCompleted.email}</p>
+            </div>
+          </div>
+
+          <div className="text-sm text-gray-700 space-y-2">
+            <p>大学配布のメール ({SCHOOL_EMAIL_DOMAIN}) をご確認ください。</p>
+            <p>
+              メールが届かない場合は迷惑メールフォルダもご確認ください。
+              数分待っても届かない場合は学籍番号をお間違えでないか確認のうえ、もう一度お試しください。
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={onSwitchToLogin}
+            className="w-full bg-gradient-to-r from-blue-500 to-indigo-600 text-white py-3 rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md"
+          >
+            ログイン画面に戻る
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div>
@@ -222,25 +272,42 @@ export function RegistrationForm({ onSwitchToLogin, inviteLinkData }: Registrati
             </div>
           </div>
 
-          {/* メールアドレス入力 */}
+          {/* 学籍番号入力 (大学配布の @takasaki-u.ac.jp は自動付与) */}
           <div>
-            <label htmlFor="email" className="block text-gray-700 mb-2">
-              メールアドレス
+            <label htmlFor="studentId" className="block text-gray-700 mb-2">
+              学籍番号
             </label>
-            <div className="relative">
-              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                <Mail className="h-5 w-5 text-gray-400" />
+            <div className="relative flex items-stretch">
+              <div className="relative flex-1">
+                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                  <IdCard className="h-5 w-5 text-gray-400" />
+                </div>
+                <input
+                  id="studentId"
+                  type="text"
+                  inputMode="text"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  value={formData.studentId}
+                  onChange={(e) => handleChange('studentId', e.target.value.trim())}
+                  className={`block w-full pl-10 pr-3 py-3 border rounded-l-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all ${
+                    errors.studentId ? 'border-red-500' : 'border-gray-300'
+                  }`}
+                  placeholder="例: 2411035"
+                  required
+                />
               </div>
-              <input
-                id="email"
-                type="email"
-                value={formData.email}
-                onChange={(e) => handleChange('email', e.target.value)}
-                className="block w-full pl-10 pr-3 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all"
-                placeholder="student@example.com"
-                required
-              />
+              <span className="inline-flex items-center px-3 py-3 border border-l-0 border-gray-300 bg-gray-50 text-gray-600 text-sm rounded-r-lg select-none whitespace-nowrap">
+                {SCHOOL_EMAIL_DOMAIN}
+              </span>
             </div>
+            {errors.studentId && (
+              <p className="mt-1 text-red-500">{errors.studentId}</p>
+            )}
+            <p className="mt-1 text-sm text-gray-500">
+              大学配布のメールアドレス (学籍番号{SCHOOL_EMAIL_DOMAIN}) として登録されます
+            </p>
           </div>
 
           {/* 招待リンクモード: 団体名バナー / 通常モード: 招待コード入力 */}
