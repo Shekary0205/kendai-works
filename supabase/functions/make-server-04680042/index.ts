@@ -2322,6 +2322,8 @@ app.delete("/make-server-04680042/organizations/:organizationId/members/:userId"
     }
 
     // organization_members から削除
+    // (DBトリガーで organization_member_departments も自動削除されるが、
+    //  万一トリガーが無効化された場合の保険として明示的にも削除する)
     const { error: deleteError } = await supabase
       .from('organization_members')
       .delete()
@@ -2331,6 +2333,17 @@ app.delete("/make-server-04680042/organizations/:organizationId/members/:userId"
     if (deleteError) {
       console.error('Member delete error:', deleteError);
       return c.json({ error: 'メンバーの削除に失敗しました' }, 500);
+    }
+
+    // 部門所属を念のため明示的に削除（トリガーの二重防御）
+    try {
+      await supabase
+        .from('organization_member_departments')
+        .delete()
+        .eq('user_id', targetUserId)
+        .eq('organization_id', organizationId);
+    } catch (e) {
+      console.warn('[Members] cleanup department rows failed (non-fatal):', e);
     }
 
     // user_metadata.organizations から削除
