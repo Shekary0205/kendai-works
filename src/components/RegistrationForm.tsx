@@ -55,7 +55,6 @@ export function RegistrationForm({ onSwitchToLogin, inviteLinkData }: Registrati
     department: '',
     grade: '',
   });
-  const [registrationCompleted, setRegistrationCompleted] = useState<{ email: string } | null>(null);
   const [agreedToTerms, setAgreedToTerms] = useState(false);
   const [enablePushNotification, setEnablePushNotification] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
@@ -167,18 +166,24 @@ export function RegistrationForm({ onSwitchToLogin, inviteLinkData }: Registrati
         localStorage.removeItem('pendingInviteData');
       }
 
-      // プッシュ通知を有効にする (任意、エラーは無視)
+      // プッシュ通知を有効にする場合
       if (enablePushNotification && pushSupported) {
         try {
           await registerServiceWorker();
-          await requestNotificationPermission();
+          const permission = await requestNotificationPermission();
+          if (permission === 'granted') {
+            alert('新規登録が完了しました！プッシュ通知も有効になりました。ログイン後に通知設定が完了します。');
+          } else {
+            alert('新規登録が完了しました！プッシュ通知の許可が得られませんでした。後から設定画面で有効にできます。');
+          }
         } catch (error) {
           console.error('Push notification setup error:', error);
+          alert('新規登録が完了しました！プッシュ通知の設定に失敗しましたが、後から設定画面で有効にできます。');
         }
+      } else {
+        alert('新規登録が完了しました！ログイン画面に戻ります。');
       }
-
-      // 確認メール送信完了画面に切り替え
-      setRegistrationCompleted({ email: fullEmail });
+      onSwitchToLogin();
       
     } catch (error) {
       console.error('Registration error:', error);
@@ -208,46 +213,6 @@ export function RegistrationForm({ onSwitchToLogin, inviteLinkData }: Registrati
       setErrors({ ...errors, organizations: '' });
     }
   };
-
-  // ===== 確認メール送信後の完了画面 =====
-  if (registrationCompleted) {
-    return (
-      <div>
-        <div className="text-center mb-6">
-          <h2 className="text-gray-900 mb-2">確認メールを送信しました</h2>
-          <p className="text-gray-600">
-            登録を完了するため、メール内のリンクをタップしてください
-          </p>
-        </div>
-
-        <div className="bg-white rounded-2xl shadow-xl p-8 space-y-5">
-          <div className="flex items-start gap-3 p-4 bg-blue-50 border border-blue-200 rounded-lg">
-            <Mail className="w-6 h-6 text-blue-600 flex-shrink-0 mt-0.5" />
-            <div className="text-sm text-blue-900">
-              <p className="font-bold mb-1">送信先</p>
-              <p className="break-all">{registrationCompleted.email}</p>
-            </div>
-          </div>
-
-          <div className="text-sm text-gray-700 space-y-2">
-            <p>大学配布のメール ({SCHOOL_EMAIL_DOMAIN}) をご確認ください。</p>
-            <p>
-              メールが届かない場合は迷惑メールフォルダもご確認ください。
-              数分待っても届かない場合は学籍番号をお間違えでないか確認のうえ、もう一度お試しください。
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={onSwitchToLogin}
-            className="w-full bg-gradient-to-r from-blue-500 to-indigo-600 text-white py-3 rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md"
-          >
-            ログイン画面に戻る
-          </button>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div>

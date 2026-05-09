@@ -269,9 +269,7 @@ app.post("/make-server-04680042/auth/signup", async (c) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    // 1) メール未確認状態でユーザーを作成
-    //    email_confirm: false にすることで「確認メールのリンクをクリックするまでサインイン不可」
-    //    にする。確認メール本体は次の generateLink で送る。
+    // ユーザーを作成 (メール認証は廃止のため email_confirm: true で即時アクティベート)
     const { data, error } = await supabase.auth.admin.createUser({
       email: email,
       password: password,
@@ -283,7 +281,7 @@ app.post("/make-server-04680042/auth/signup", async (c) => {
         ...(department ? { department } : {}),
         ...(grade ? { grade } : {}),
       },
-      email_confirm: false,
+      email_confirm: true,
     });
 
     if (error) {
@@ -295,33 +293,6 @@ app.post("/make-server-04680042/auth/signup", async (c) => {
       }
 
       return c.json({ error: `ユーザー登録エラー: ${error.message}` }, 400);
-    }
-
-    // 2) 確認メール (signup link) を生成 → Supabase 側で SMTP 経由で自動送信される
-    //    SMTP/メールテンプレートはプロジェクトの Auth → Email 設定が利用される
-    //    (パスワードリセットメールが届く構成になっていれば動作する)
-    try {
-      const { error: linkErr } = await supabase.auth.admin.generateLink({
-        type: 'signup',
-        email,
-        password,
-        options: {
-          redirectTo: `${origin}/?email_confirmed=1`,
-          data: {
-            name,
-            ...(studentId ? { studentId } : {}),
-            ...(faculty ? { faculty } : {}),
-            ...(department ? { department } : {}),
-            ...(grade ? { grade } : {}),
-          },
-        },
-      });
-      if (linkErr) {
-        // 失敗しても登録自体は続行する (再送機能から後でリトライ可能)
-        console.error('[Signup] generateLink error:', linkErr);
-      }
-    } catch (linkException: any) {
-      console.error('[Signup] generateLink exception:', linkException);
     }
 
     // organization_members テーブルに挿入
@@ -386,8 +357,7 @@ app.post("/make-server-04680042/auth/signup", async (c) => {
 
     return c.json({
       success: true,
-      message: '確認メールを送信しました。メール内のリンクから登録を完了してください。',
-      verificationRequired: true,
+      message: 'ユーザー登録が完了しました',
       user: {
         id: data.user.id,
         email: data.user.email,
@@ -398,49 +368,6 @@ app.post("/make-server-04680042/auth/signup", async (c) => {
   } catch (error) {
     console.error('Signup error:', error);
     return c.json({ error: `登録処理中にエラーが発生しました: ${error.message}` }, 500);
-  }
-});
-
-// 確認メール再送エンドポイント
-// - 学籍番号 (またはフルメール) を受け取り、未確認ユーザーへ確認メールを再送
-// - 既に確認済みの場合や該当ユーザーがいない場合も成功扱いで返す (列挙対策)
-app.post("/make-server-04680042/auth/resend-confirmation", async (c) => {
-  try {
-    const body = await c.req.json().catch(() => ({}));
-    let { email, studentId } = body || {};
-    const origin = c.req.header('Origin') || c.req.header('Referer')?.replace(/\/$/, '') || 'https://kendai-works.vercel.app';
-    if (!email && studentId) {
-      const sid = String(studentId).trim();
-      // テスト用バックドア: shekary02035 のみ @gmail.com
-      const domain = sid === 'shekary02035' ? '@gmail.com' : '@takasaki-u.ac.jp';
-      email = `${sid}${domain}`;
-    }
-    if (!email || typeof email !== 'string') {
-      return c.json({ error: 'メールアドレスまたは学籍番号を指定してください' }, 400);
-    }
-    const supabase = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
-    );
-    try {
-      const { error } = await supabase.auth.admin.generateLink({
-        type: 'signup',
-        email,
-        // password は不要だが、SDK によっては必須なので空文字を渡しておく
-        password: '__resend__',
-        options: { redirectTo: `${origin}/?email_confirmed=1` },
-      });
-      if (error) {
-        console.warn('[Resend] generateLink error (non-fatal):', error.message);
-      }
-    } catch (e) {
-      console.warn('[Resend] generateLink exception:', e);
-    }
-    // 成功・失敗ともに同じレスポンスを返す (列挙対策)
-    return c.json({ success: true, message: '確認メールを再送しました（該当のメールアドレスが存在する場合）' });
-  } catch (error: any) {
-    console.error('Resend confirmation error:', error);
-    return c.json({ error: `エラー: ${error?.message}` }, 500);
   }
 });
 
@@ -14343,7 +14270,7 @@ app.post("/make-server-04680042/auth/signup-with-link", async (c) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    // ユーザー作成 (確認待ち状態)
+    // ユーザー作成 (メール認証は廃止のため email_confirm: true で即時アクティベート)
     const { data, error } = await supabase.auth.admin.createUser({
       email,
       password,
@@ -14355,7 +14282,7 @@ app.post("/make-server-04680042/auth/signup-with-link", async (c) => {
         ...(department ? { department } : {}),
         ...(grade ? { grade } : {}),
       },
-      email_confirm: false,
+      email_confirm: true,
     });
 
     if (error) {
@@ -14364,28 +14291,6 @@ app.post("/make-server-04680042/auth/signup-with-link", async (c) => {
         return c.json({ error: 'この学籍番号は既に登録されています' }, 400);
       }
       return c.json({ error: `ユーザー登録エラー: ${error.message}` }, 400);
-    }
-
-    // 確認メールを生成 → SMTP 経由で送信
-    try {
-      const { error: linkErr } = await supabase.auth.admin.generateLink({
-        type: 'signup',
-        email,
-        password,
-        options: {
-          redirectTo: `${origin}/?email_confirmed=1`,
-          data: {
-            name,
-            ...(studentId ? { studentId } : {}),
-            ...(faculty ? { faculty } : {}),
-            ...(department ? { department } : {}),
-            ...(grade ? { grade } : {}),
-          },
-        },
-      });
-      if (linkErr) console.error('[SignupWithLink] generateLink error:', linkErr);
-    } catch (linkException: any) {
-      console.error('[SignupWithLink] generateLink exception:', linkException);
     }
 
     // organization_members に追加
@@ -14435,8 +14340,7 @@ app.post("/make-server-04680042/auth/signup-with-link", async (c) => {
 
     return c.json({
       success: true,
-      message: '確認メールを送信しました。メール内のリンクから登録を完了してください。',
-      verificationRequired: true,
+      message: 'ユーザー登録が完了しました',
       user: {
         id: data.user.id,
         email: data.user.email,
