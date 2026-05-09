@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { Users, Shield, Trash2, Activity, ArrowLeft, Loader2, User, Briefcase, Check, X, Building2, ChevronRight } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { Users, Shield, Trash2, Activity, ArrowLeft, Loader2, User, Briefcase, Check, X, Building2, ChevronRight, Filter } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -75,6 +75,12 @@ export function MemberManagement({
 
   // 藤龍祭実行委員会判定
   const isFujiryusai = organizationName === '藤龍祭実行委員会';
+
+  // 絞り込みフィルタ (藤龍祭のみ)
+  // - filterDepartment: '' = すべて / '__none__' = 未所属 / 部門名 = 該当部門のみ
+  // - filterRole: '' = すべて / 'admin' / 'accountant' / 'member' のいずれか
+  const [filterDepartment, setFilterDepartment] = useState<string>('');
+  const [filterRole, setFilterRole] = useState<string>('');
 
   const getBusynessLabel = (level: number) => {
     const labels = ['とても余裕', '余裕', '普通', '忙しい', 'とても忙しい'];
@@ -338,6 +344,42 @@ export function MemberManagement({
   const adminCount = members.filter(m => m.role === 'admin').length;
   const memberCount = members.filter(m => m.role === 'member').length;
 
+  // 利用可能な部門一覧 (departmentMap から実際に使われている部門名を抽出)
+  // 藤龍祭の固定 8 部門を順序基準にして、map に存在するもののみ並べる
+  const FUJIRYUSAI_DEPT_ORDER = ['幹部', '内部', '外部', '広報', '企画', '門', '花火', '会計', '書記'];
+  const availableDepartments = useMemo(() => {
+    if (!isFujiryusai) return [] as string[];
+    const used = new Set<string>();
+    departmentMap.forEach(arr => arr.forEach(d => used.add(d)));
+    const ordered = FUJIRYUSAI_DEPT_ORDER.filter(d => used.has(d));
+    // 想定外の部門名があれば末尾に追加
+    used.forEach(d => { if (!ordered.includes(d)) ordered.push(d); });
+    return ordered;
+  }, [isFujiryusai, departmentMap]);
+
+  // 絞り込み後のメンバー
+  const filteredMembers = useMemo(() => {
+    if (!isFujiryusai) return members;
+    return members.filter(m => {
+      // 部門フィルタ
+      if (filterDepartment) {
+        const userDepts = departmentMap.get(m.id) || [];
+        if (filterDepartment === '__none__') {
+          if (userDepts.length > 0) return false;
+        } else {
+          if (!userDepts.includes(filterDepartment)) return false;
+        }
+      }
+      // 権限フィルタ
+      if (filterRole) {
+        if (m.role !== filterRole) return false;
+      }
+      return true;
+    });
+  }, [isFujiryusai, members, departmentMap, filterDepartment, filterRole]);
+
+  const isFiltering = isFujiryusai && (!!filterDepartment || !!filterRole);
+
   if (loading) {
     return (
       <div className="flex items-center justify-center min-h-[400px]">
@@ -471,14 +513,85 @@ export function MemberManagement({
 
       {/* メンバーリスト */}
       <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <h3 className="text-gray-900 mb-4">メンバー一覧</h3>
+        <div className="flex items-center justify-between gap-2 mb-4 flex-wrap">
+          <h3 className="text-gray-900">
+            メンバー一覧
+            {isFiltering && (
+              <span className="ml-2 text-sm text-gray-500 font-normal">
+                {filteredMembers.length} / {members.length}件
+              </span>
+            )}
+          </h3>
+        </div>
+
+        {/* 絞り込みフィルタ (藤龍祭実行委員会のみ) */}
+        {isFujiryusai && (
+          <div className="mb-4 p-3 bg-purple-50 border border-purple-100 rounded-lg">
+            <div className="flex items-center gap-2 mb-2">
+              <Filter className="w-4 h-4 text-purple-600" />
+              <span className="text-sm font-bold text-purple-900">絞り込み</span>
+              {isFiltering && (
+                <button
+                  type="button"
+                  onClick={() => { setFilterDepartment(''); setFilterRole(''); }}
+                  className="ml-auto text-xs text-purple-700 hover:text-purple-900 underline"
+                >
+                  クリア
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {/* 部門フィルタ */}
+              <div>
+                <label className="block text-xs text-gray-600 mb-1">部門</label>
+                <select
+                  value={filterDepartment}
+                  onChange={(e) => setFilterDepartment(e.target.value)}
+                  className="w-full px-3 py-2 border-2 border-gray-200 rounded-lg text-sm bg-white focus:border-purple-400 focus:outline-none"
+                >
+                  <option value="">すべての部門</option>
+                  {availableDepartments.map(d => (
+                    <option key={d} value={d}>{d}</option>
+                  ))}
+                  <option value="__none__">部門未所属</option>
+                </select>
+              </div>
+              {/* 権限フィルタ */}
+              <div>
+                <label className="block text-xs text-gray-600 mb-1">権限</label>
+                <select
+                  value={filterRole}
+                  onChange={(e) => setFilterRole(e.target.value)}
+                  className="w-full px-3 py-2 border-2 border-gray-200 rounded-lg text-sm bg-white focus:border-purple-400 focus:outline-none"
+                >
+                  <option value="">すべての権限</option>
+                  <option value="admin">管理者</option>
+                  <option value="accountant">会計</option>
+                  <option value="member">一般メンバー</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        )}
+
         {members.length === 0 ? (
           <p className="text-center text-gray-500 py-8">
             メンバーがいません
           </p>
+        ) : filteredMembers.length === 0 ? (
+          <div className="text-center py-8">
+            <p className="text-gray-500 text-sm">条件に一致するメンバーが見つかりません</p>
+            <button
+              type="button"
+              onClick={() => { setFilterDepartment(''); setFilterRole(''); }}
+              className="mt-2 text-sm text-purple-700 hover:text-purple-900 underline"
+            >
+              絞り込みをクリア
+            </button>
+          </div>
         ) : (
           <div className="space-y-4">
-            {members.map((member) => (
+            {filteredMembers.map((member) => (
               <div
                 key={member.id}
                 className="border-2 border-gray-200 rounded-lg p-4 hover:border-blue-300 transition-colors cursor-pointer"
