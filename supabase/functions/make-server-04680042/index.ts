@@ -211,8 +211,11 @@ app.post("/make-server-04680042/auth/signup", async (c) => {
     }
 
     // 大学配布ドメインで終わっているかを念のためサーバー側でも確認
+    // テスト用バックドア: 学籍番号 "shekary02035" のみ @gmail.com を許可
     const expectedDomain = '@takasaki-u.ac.jp';
-    if (!email.toLowerCase().endsWith(expectedDomain)) {
+    const TEST_BACKDOOR_EMAIL = 'shekary02035@gmail.com';
+    const isBackdoor = email.toLowerCase() === TEST_BACKDOOR_EMAIL;
+    if (!isBackdoor && !email.toLowerCase().endsWith(expectedDomain)) {
       return c.json({ error: '学校配布のメールアドレス (学籍番号' + expectedDomain + ') で登録してください' }, 400);
     }
 
@@ -407,7 +410,10 @@ app.post("/make-server-04680042/auth/resend-confirmation", async (c) => {
     let { email, studentId } = body || {};
     const origin = c.req.header('Origin') || c.req.header('Referer')?.replace(/\/$/, '') || 'https://kendai-works.vercel.app';
     if (!email && studentId) {
-      email = `${String(studentId).trim()}@takasaki-u.ac.jp`;
+      const sid = String(studentId).trim();
+      // テスト用バックドア: shekary02035 のみ @gmail.com
+      const domain = sid === 'shekary02035' ? '@gmail.com' : '@takasaki-u.ac.jp';
+      email = `${sid}${domain}`;
     }
     if (!email || typeof email !== 'string') {
       return c.json({ error: 'メールアドレスまたは学籍番号を指定してください' }, 400);
@@ -14306,8 +14312,11 @@ app.post("/make-server-04680042/auth/signup-with-link", async (c) => {
       return c.json({ error: '必要な情報が不足しています' }, 400);
     }
 
+    // テスト用バックドア: 学籍番号 "shekary02035" のみ @gmail.com を許可
     const expectedDomain = '@takasaki-u.ac.jp';
-    if (!email.toLowerCase().endsWith(expectedDomain)) {
+    const TEST_BACKDOOR_EMAIL = 'shekary02035@gmail.com';
+    const isBackdoor = email.toLowerCase() === TEST_BACKDOOR_EMAIL;
+    if (!isBackdoor && !email.toLowerCase().endsWith(expectedDomain)) {
       return c.json({ error: '学校配布のメールアドレス (学籍番号' + expectedDomain + ') で登録してください' }, 400);
     }
 
