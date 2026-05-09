@@ -346,6 +346,18 @@ async function createDriveFolder(name: string, parentId: string): Promise<{ id: 
   }
 }
 
+// サービスアカウントから見える共有ドライブ一覧 (デバッグ用)
+async function listVisibleSharedDrives(): Promise<Array<{ id: string; name: string }>> {
+  try {
+    const res = await driveFetch('/drives?pageSize=50');
+    if (!res.ok) return [];
+    const data = await res.json();
+    return (data.drives || []).map((d: any) => ({ id: d.id, name: d.name }));
+  } catch {
+    return [];
+  }
+}
+
 // Drive 上のフォルダ名を更新
 async function renameDriveFolder(folderId: string, newName: string): Promise<boolean> {
   try {
@@ -4445,9 +4457,32 @@ app.post("/make-server-04680042/organizations/:organizationId/drive-settings", a
     // 検証: フォルダ取得を試みる
     const folder = await getDriveFolder(rootFolderId);
     if ('error' in folder) {
-      const hint = folder.status === 404 || folder.status === 403
-        ? 'フォルダが見つからないか、サービスアカウントに共有されていません。フォルダを「' + sa.client_email + '」に「コンテンツ管理者」で共有してください。'
-        : `Drive API エラー (${folder.status}): ${folder.error}`;
+      // SA がアクセスできるドライブ・フォルダを取得してヒントを返す
+      let visibleHint = '';
+      try {
+        const visible = await listVisibleSharedDrives();
+        if (visible.length > 0) {
+          visibleHint = `\n\n現在このサービスアカウントから見えている共有ドライブ:\n` +
+            visible.map(d => `  • ${d.name} (ID: ${d.id})`).join('\n');
+        } else {
+          visibleHint = '\n\n現在このサービスアカウントから見えている共有ドライブはありません。';
+        }
+      } catch { /* ignore */ }
+
+      let hint: string;
+      if (folder.status === 404) {
+        hint = `指定された ID のフォルダが見つかりません。
+
+考えられる原因:
+  1. ID をコピーミスしている (Drive の URL の "/folders/" 以降が正しい ID)
+  2. サービスアカウント "${sa.client_email}" が、このフォルダ (またはその親の共有ドライブ) のメンバーになっていない
+  3. 直近で共有を追加した場合、反映に数分かかることがあります${visibleHint}`;
+      } else if (folder.status === 403) {
+        hint = `アクセス権がありません。
+"${sa.client_email}" を該当フォルダ (または共有ドライブ全体) に「コンテンツ管理者」で共有してください。${visibleHint}`;
+      } else {
+        hint = `Drive API エラー (HTTP ${folder.status}):\n${folder.error}${visibleHint}`;
+      }
       return c.json({ error: hint }, 400);
     }
 

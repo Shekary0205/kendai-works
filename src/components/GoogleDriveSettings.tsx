@@ -108,13 +108,35 @@ export function GoogleDriveSettings({
     return () => window.removeEventListener('appRefresh', onRefresh);
   }, [organizationId]);
 
+  // Drive URL からフォルダ ID を抽出する。
+  // 受け付ける形:
+  //   https://drive.google.com/drive/folders/1AbCdEf...
+  //   https://drive.google.com/drive/u/0/folders/1AbCdEf...
+  //   https://drive.google.com/drive/folders/1AbCdEf...?usp=sharing
+  //   1AbCdEf... (ID をそのまま)
+  const extractFolderId = (input: string): string => {
+    const trimmed = input.trim();
+    // URL の場合
+    const m = trimmed.match(/\/folders\/([a-zA-Z0-9_-]+)/);
+    if (m) return m[1];
+    // open?id=... の場合
+    const m2 = trimmed.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+    if (m2) return m2[1];
+    // ID 単体
+    return trimmed.replace(/[^a-zA-Z0-9_-]/g, '');
+  };
+
   const handleSave = async () => {
     setError(null);
     setSuccessMsg(null);
-    const id = folderInput.trim();
+    const id = extractFolderId(folderInput);
     if (!id) {
-      setError('フォルダ ID を入力してください');
+      setError('フォルダ ID または Drive の URL を入力してください');
       return;
+    }
+    if (id !== folderInput.trim()) {
+      // URL が貼られた場合は抽出した ID で入力欄も更新
+      setFolderInput(id);
     }
     setSaving(true);
     try {
@@ -275,17 +297,17 @@ export function GoogleDriveSettings({
             {isAdmin && (
               <div className={settings ? 'mt-4 pt-4 border-t border-gray-100' : ''}>
                 <label className="block text-sm font-medium text-gray-700 mb-2">
-                  ルートフォルダ ID
+                  ルートフォルダ ID または URL
                   <span className="ml-2 text-xs text-gray-400 font-normal">
-                    (Drive で開いた URL の末尾の文字列)
+                    (Drive のフォルダ画面の URL をそのまま貼り付け可)
                   </span>
                 </label>
                 <div className="flex flex-col sm:flex-row gap-2">
                   <input
                     type="text"
                     value={folderInput}
-                    onChange={(e) => setFolderInput(e.target.value.trim())}
-                    placeholder="例: 1AbCdEf-GhIjKlMnOpQrStUvWxYz_12345"
+                    onChange={(e) => setFolderInput(e.target.value)}
+                    placeholder="https://drive.google.com/drive/folders/1AbCd... または ID 単体"
                     style={{ fontSize: '16px' }}
                     className="flex-1 px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none text-sm"
                   />
