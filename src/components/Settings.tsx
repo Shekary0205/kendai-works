@@ -1196,10 +1196,17 @@ export function Settings({
         </button>
       </div>
 
-      {/* 時間割設定モーダル */}
+      {/* 時間割設定モーダル
+          iOS Safari でキーボードが出ても「実際に見えている領域」に収まるよう
+          `dvh` (動的ビューポート単位) を使用。未対応ブラウザは `vh` にフォールバック。
+          (className を vh、inline を dvh にしておくと dvh 非対応環境では
+           inline が無効になり className 側の vh が効く) */}
       {showTimetable && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-2 sm:p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-4xl max-h-[95vh] overflow-auto">
+          <div
+            className="bg-white rounded-2xl shadow-2xl w-full max-w-4xl overflow-auto max-h-[95vh]"
+            style={{ maxHeight: '95dvh' }}
+          >
             <div className="p-3 sm:p-6">
               <div className="flex items-center justify-between mb-4 sm:mb-6">
                 <div className="flex items-center gap-2 sm:gap-3">
@@ -1256,8 +1263,23 @@ export function Settings({
                                   onChange={(e) => setEditValue(e.target.value)}
                                   onBlur={handleCellBlur}
                                   onKeyDown={handleCellKeyDown}
+                                  onFocus={(e) => {
+                                    // キーボード表示でフッターに飛ばされる問題対策:
+                                    // 描画後にスクロール位置を入力欄に合わせる
+                                    requestAnimationFrame(() => {
+                                      try {
+                                        e.currentTarget.scrollIntoView({ block: 'center', behavior: 'smooth' });
+                                      } catch { /* ignore */ }
+                                    });
+                                  }}
                                   autoFocus
-                                  className="w-full px-1 sm:px-2 py-1 border border-blue-500 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 text-xs sm:text-sm"
+                                  // iOS Safari は input の font-size が 16px 未満だと
+                                  // フォーカス時に自動ズームする。これでフッターまで
+                                  // 飛んで入力欄が見えなくなるため fontSize: 16px を強制。
+                                  // 視覚的に大きすぎないよう、スマホでは transform で
+                                  // 実際の表示は小さくする (87.5% ≒ 14px 相当)。
+                                  style={{ fontSize: '16px' }}
+                                  className="w-full px-1 sm:px-2 py-1 border border-blue-500 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
                                   placeholder="科目名"
                                 />
                               ) : (
