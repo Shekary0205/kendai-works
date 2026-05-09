@@ -51,6 +51,10 @@ export interface Project {
   source_organization_id?: string;
   source_organization_name?: string;
   involved_orgs?: { id: string; name: string }[];
+  // Google Drive 連携 (任意)
+  drive_folder_id?: string | null;
+  drive_folder_url?: string | null;
+  drive_folder_name?: string | null;
 }
 
 interface Member {
