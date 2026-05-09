@@ -519,21 +519,25 @@ export function GoogleDriveSettings({
 
                 <form onSubmit={handleSearchSubmit} className="flex items-center gap-2">
                   <div className="relative flex-1">
-                    <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                    {/* iOS 自動ズーム対策で fontSize:16px を強制しているため、
+                        標準より文字が大きい。アイコンとの間隔を確保するため
+                        pl-10 (40px) に。type=text にして type=search の
+                        ブラウザデフォルト UI による余分な詰まりも回避。 */}
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
                     <input
-                      type="search"
+                      type="text"
                       value={searchInput}
                       onChange={(e) => setSearchInput(e.target.value)}
                       placeholder="このフォルダ内を検索"
                       style={{ fontSize: '16px' }}
-                      className="w-full pl-8 pr-3 py-2 border border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none text-sm"
+                      className="w-full pl-10 pr-3 py-2 border border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none"
                     />
                   </div>
                   {searchTerm && (
                     <button
                       type="button"
                       onClick={() => { setSearchInput(''); setSearchTerm(''); }}
-                      className="text-xs text-gray-500 hover:text-gray-700 px-2"
+                      className="text-xs text-gray-500 hover:text-gray-700 px-2 flex-shrink-0"
                     >
                       クリア
                     </button>
