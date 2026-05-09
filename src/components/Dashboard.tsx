@@ -77,6 +77,7 @@ export function Dashboard({
   const [inEquipmentModal, setInEquipmentModal] = useState(false); // 備品管理系モーダル表示中
   const [inManualModal, setInManualModal] = useState(false); // マニュアル系モーダル表示中
   const [inMembersDetailView, setInMembersDetailView] = useState(false); // メンバー管理の詳細画面表示中
+  const [inSettingsModal, setInSettingsModal] = useState(false); // 設定画面内のモーダル (時間割など) 表示中
   const [showMeetingMinutes, setShowMeetingMinutes] = useState(false); // 議事録機能表示中
   const [inMeetingMinutesModal, setInMeetingMinutesModal] = useState(false); // 議事録系モーダル表示中
   const [showDeptMembers, setShowDeptMembers] = useState(false); // 部門別メンバー一覧 (藤龍祭のみ)
@@ -1125,6 +1126,7 @@ export function Dashboard({
                 onBack={() => setMoreSubView(null)}
                 onOrganizationJoined={onOrganizationJoined}
                 onOrganizationDeleted={onBackToOrganizationSelector}
+                onModalOpenChange={setInSettingsModal}
               />
             </div>
           )}
@@ -1139,6 +1141,7 @@ export function Dashboard({
         (activeTab === 'more' && moreSubView === 'equipment' && inEquipmentModal) ||
         (activeTab === 'more' && moreSubView === 'manual' && inManualModal) ||
         (activeTab === 'more' && moreSubView === 'members' && inMembersDetailView) ||
+        (activeTab === 'more' && moreSubView === 'settings' && inSettingsModal) ||
         showMeetingMinutes ||
         showDeptMembers
         ? 'hidden' : ''

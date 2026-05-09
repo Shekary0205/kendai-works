@@ -2,7 +2,10 @@
 <html lang="ja">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <!-- interactive-widget=resizes-content: 仮想キーボード表示時に layout viewport も
+         縮めることで、position: fixed のモーダルがキーボードの背後に隠れない
+         (iOS 16.4+ / Chromium 108+ でサポート、未対応ブラウザは無視されるだけ) -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>KENDAI WORKS</title>
 
     <!-- リソースヒント: Supabase APIへの接続を事前確立してロード時間を短縮 -->

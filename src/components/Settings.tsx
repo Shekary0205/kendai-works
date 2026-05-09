@@ -40,6 +40,8 @@ interface SettingsProps {
   onOrganizationJoined?: (org: Organization) => void;
   onProfileUpdated?: (name: string, profileImageUrl?: string) => void;
   onOrganizationDeleted?: () => void;
+  // Settings 内のモーダル (時間割など) が開閉した際に親へ通知 (タブバー非表示など)
+  onModalOpenChange?: (open: boolean) => void;
 }
 
 export function Settings({
@@ -51,7 +53,8 @@ export function Settings({
   onBack,
   onOrganizationJoined,
   onProfileUpdated,
-  onOrganizationDeleted
+  onOrganizationDeleted,
+  onModalOpenChange,
 }: SettingsProps) {
   const [userName, setUserName] = useState(currentUser);
   const [profileImage, setProfileImage] = useState<string>('');
@@ -100,6 +103,16 @@ export function Settings({
   const [isSavingTimetable, setIsSavingTimetable] = useState(false);
   const [editingCell, setEditingCell] = useState<string | null>(null);
   const [editValue, setEditValue] = useState('');
+
+  // 時間割モーダル開閉を親 (Dashboard) へ通知してタブバーを隠す。
+  // これがないとモバイルでキーボードが上がった際にタブバーが
+  // モーダルの上に被さって入力欄が見えなくなる。
+  useEffect(() => {
+    onModalOpenChange?.(showTimetable);
+  }, [showTimetable, onModalOpenChange]);
+  useEffect(() => {
+    return () => onModalOpenChange?.(false);
+  }, [onModalOpenChange]);
 
   // 団体削除機能
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -1197,12 +1210,16 @@ export function Settings({
       </div>
 
       {/* 時間割設定モーダル
-          iOS Safari でキーボードが出ても「実際に見えている領域」に収まるよう
-          `dvh` (動的ビューポート単位) を使用。未対応ブラウザは `vh` にフォールバック。
-          (className を vh、inline を dvh にしておくと dvh 非対応環境では
-           inline が無効になり className 側の vh が効く) */}
+          - 親 (Dashboard) には onModalOpenChange でタブバーを隠してもらう
+          - iOS Safari でキーボードが出ても「実際に見えている領域」に収まるよう
+            `dvh` (動的ビューポート単位) を使用。未対応ブラウザは `vh` にフォールバック。
+          - 外側オーバーレイの高さも dvh にしないと中央寄せの基準がキーボードの
+            背後にずれてしまうため、`bottom-0` の代わりに dvh で高さを与える。 */}
       {showTimetable && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-2 sm:p-4">
+        <div
+          className="fixed top-0 left-0 right-0 bg-black/50 flex items-center justify-center z-[60] p-2 sm:p-4 h-screen"
+          style={{ height: '100dvh' }}
+        >
           <div
             className="bg-white rounded-2xl shadow-2xl w-full max-w-4xl overflow-auto max-h-[95vh]"
             style={{ maxHeight: '95dvh' }}
