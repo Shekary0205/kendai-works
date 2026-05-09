@@ -45,6 +45,10 @@ interface GoogleDriveSettingsProps {
   organizationName: string;
   currentUserRole: 'admin' | 'member' | 'accountant';
   onBack: () => void;
+  // 外部 (例: ホーム画面のピン留め) から特定フォルダを開いた状態でこの画面に
+  // 入る場合に指定する。指定されている場合、ロード後にパンくずを
+  // ルート → そのフォルダ までセットして表示する。
+  initialFolder?: { id: string; name: string } | null;
 }
 
 interface DriveSettings {
@@ -120,6 +124,7 @@ export function GoogleDriveSettings({
   organizationName,
   currentUserRole,
   onBack,
+  initialFolder,
 }: GoogleDriveSettingsProps) {
   const supabase = createClient();
   const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
@@ -167,11 +172,17 @@ export function GoogleDriveSettings({
         setServiceAccountConfigured(!!json.serviceAccountConfigured);
         if (json.settings?.root_folder_id) {
           setFolderInput(json.settings.root_folder_id);
-          // 設定済みならルートからブラウザを開く
-          setBreadcrumb([{
+          // ホームのピン経由で initialFolder が指定されていればルート → そのフォルダ
+          // までパンくずを設定。それ以外はルートで開く。
+          const rootCrumb = {
             id: json.settings.root_folder_id,
             name: json.settings.root_folder_name || 'ルート',
-          }]);
+          };
+          if (initialFolder && initialFolder.id !== rootCrumb.id) {
+            setBreadcrumb([rootCrumb, { id: initialFolder.id, name: initialFolder.name }]);
+          } else {
+            setBreadcrumb([rootCrumb]);
+          }
         }
       }
     } catch (e) {

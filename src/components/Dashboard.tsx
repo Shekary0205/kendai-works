@@ -84,6 +84,17 @@ export function Dashboard({
   const [showDeptMembers, setShowDeptMembers] = useState(false); // 部門別メンバー一覧 (藤龍祭のみ)
   const [inDeptMembersSubView, setInDeptMembersSubView] = useState(false); // 部門メンバー機能のサブビュー表示中
 
+  // ホーム画面に表示する Drive ピン留め
+  type DrivePinHome = {
+    id: string;          // drive_file_id
+    name: string;
+    mimeType: string;
+    webViewLink?: string | null;
+  };
+  const [drivePins, setDrivePins] = useState<DrivePinHome[]>([]);
+  // ピン経由で Drive 画面に遷移する際に target フォルダを指定
+  const [driveInitialFolder, setDriveInitialFolder] = useState<{ id: string; name: string } | null>(null);
+
   // 戻るボタンで議事録/部門メンバーを閉じる
   useBackButtonClose(showMeetingMinutes, () => setShowMeetingMinutes(false));
   useBackButtonClose(showDeptMembers, () => setShowDeptMembers(false));
@@ -549,10 +560,40 @@ export function Dashboard({
     const onRefresh = () => {
       fetchNotifications();
       fetchAnnouncements(currentUserRole === 'admin');
+      fetchDrivePins();
     };
     window.addEventListener('appRefresh', onRefresh);
     return () => window.removeEventListener('appRefresh', onRefresh);
   }, [currentUserRole]);
+
+  // Drive ピン留め一覧 (ホーム画面のカード用)
+  const fetchDrivePins = useCallback(async () => {
+    try {
+      const supabase = createClient();
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const res = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/drive-pins`,
+        { headers: { Authorization: `Bearer ${session.access_token}` } },
+      );
+      if (!res.ok) return;
+      const json = await res.json();
+      const list = (json.pins || []).map((p: any) => ({
+        id: p.drive_file_id,
+        name: p.name || '',
+        mimeType: p.mime_type || '',
+        webViewLink: p.web_view_link || null,
+      }));
+      setDrivePins(list);
+    } catch (e) {
+      // 連携未設定や Drive 設定なしの団体では呼んでも害がないが
+      // ネットワーク例外も握り潰す (ホーム表示の補助機能なので)
+    }
+  }, [organizationId]);
+
+  useEffect(() => {
+    fetchDrivePins();
+  }, [fetchDrivePins]);
 
   // Realtime: 全体通知の即時反映
   // 新規 INSERT / UPDATE / DELETE が発生したらフルリストを再取得
@@ -858,6 +899,60 @@ export function Dashboard({
                 </button>
               )}
 
+              {/* Drive ピン留め (ピンが1件以上あるときだけ表示) */}
+              {drivePins.length > 0 && (
+                <div className="bg-white rounded-xl shadow-sm p-4">
+                  <div className="flex items-center justify-between gap-2 mb-3">
+                    <div className="flex items-center gap-2">
+                      <div className="w-8 h-8 bg-amber-50 border border-amber-200 rounded-lg flex items-center justify-center">
+                        <HardDrive className="w-4 h-4 text-amber-600" />
+                      </div>
+                      <h3 className="text-gray-900 font-bold text-sm">ピン留め</h3>
+                      <span className="text-xs text-gray-500">{drivePins.length}件</span>
+                    </div>
+                    <button
+                      onClick={() => {
+                        setDriveInitialFolder(null);
+                        setActiveTab('more');
+                        setMoreSubView('drive');
+                      }}
+                      className="text-xs text-blue-600 hover:text-blue-800 font-medium"
+                    >
+                      Drive を開く
+                    </button>
+                  </div>
+                  <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {drivePins.map((p) => {
+                      const isFolder = p.mimeType === 'application/vnd.google-apps.folder';
+                      return (
+                        <li
+                          key={p.id}
+                          className="flex items-center gap-2 px-3 py-2 bg-amber-50/40 border border-amber-200 rounded-lg cursor-pointer hover:bg-amber-100/60 active:bg-amber-100 transition-colors"
+                          onClick={() => {
+                            if (isFolder) {
+                              // フォルダ → Drive 画面に遷移して該当フォルダを開く
+                              setDriveInitialFolder({ id: p.id, name: p.name });
+                              setActiveTab('more');
+                              setMoreSubView('drive');
+                            } else if (p.webViewLink) {
+                              // ファイル → Drive で開く
+                              window.open(p.webViewLink, '_blank', 'noopener,noreferrer');
+                            }
+                          }}
+                        >
+                          <div className="w-7 h-7 flex items-center justify-center flex-shrink-0 bg-white rounded">
+                            {isFolder
+                              ? <Folder className="w-4 h-4 text-blue-500" />
+                              : <FileText className="w-4 h-4 text-gray-600" />}
+                          </div>
+                          <span className="flex-1 min-w-0 text-sm text-gray-900 truncate">{p.name}</span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+
               {/* 全体通知 */}
               <div className="bg-white rounded-xl shadow-sm p-4">
                 <div className="flex items-center justify-between mb-3">
@@ -1088,7 +1183,11 @@ export function Dashboard({
                   organizationId={organizationId}
                   organizationName={organizationName}
                   currentUserRole={currentUserRole}
-                  onBack={() => setMoreSubView(null)}
+                  initialFolder={driveInitialFolder}
+                  onBack={() => {
+                    setMoreSubView(null);
+                    setDriveInitialFolder(null);
+                  }}
                 />
               </div>
             </div>
