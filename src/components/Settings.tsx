@@ -1211,21 +1211,29 @@ export function Settings({
 
       {/* 時間割設定モーダル
           - 親 (Dashboard) には onModalOpenChange でタブバーを隠してもらう
-          - iOS Safari でキーボードが出ても「実際に見えている領域」に収まるよう
-            `dvh` (動的ビューポート単位) を使用。未対応ブラウザは `vh` にフォールバック。
-          - 外側オーバーレイの高さも dvh にしないと中央寄せの基準がキーボードの
-            背後にずれてしまうため、`bottom-0` の代わりに dvh で高さを与える。 */}
+          - キーボード表示時でも下まで見えるよう、画面の「上部にピン留め」する
+            (中央寄せではなく上揃えにする)。これにより、見えなくなるのは
+            画面下のキーボードの背後で、モーダル上部とヘッダーは常に見える。
+          - 内側カードはヘッダー固定 + 残り領域スクロールの 2 段構造にし、
+            画面に収まらないコンテンツは内部スクロールで到達可能。
+          - 高さは dvh ベース (キーボード表示で縮む可視領域) に揃え、未対応
+            ブラウザは vh にフォールバック。 */}
       {showTimetable && (
         <div
-          className="fixed top-0 left-0 right-0 bg-black/50 flex items-center justify-center z-[60] p-2 sm:p-4 h-screen"
+          className="fixed top-0 left-0 right-0 bg-black/50 flex items-start justify-center z-[60] p-2 sm:p-4 h-screen"
           style={{ height: '100dvh' }}
         >
           <div
-            className="bg-white rounded-2xl shadow-2xl w-full max-w-4xl overflow-auto max-h-[95vh]"
-            style={{ maxHeight: '95dvh' }}
+            className="bg-white rounded-2xl shadow-2xl w-full max-w-4xl flex flex-col max-h-[95vh] overflow-hidden"
+            style={{
+              maxHeight: '95dvh',
+              // safe-area-inset-top 分だけ天面を空ける (ノッチや時刻バー回避)
+              marginTop: 'max(0px, env(safe-area-inset-top))',
+            }}
           >
-            <div className="p-3 sm:p-6">
-              <div className="flex items-center justify-between mb-4 sm:mb-6">
+            <div className="flex flex-col flex-1 min-h-0">
+              {/* 固定ヘッダー */}
+              <div className="flex items-center justify-between p-3 sm:p-6 pb-3 flex-shrink-0 border-b border-gray-100">
                 <div className="flex items-center gap-2 sm:gap-3">
                   <div className="w-8 h-8 sm:w-10 sm:h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
                     <Calendar className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
@@ -1243,8 +1251,12 @@ export function Settings({
                 </button>
               </div>
 
+              {/* スクロール可能な中央領域 (テーブル + ヒント)
+                  flex-1 + overflow-y-auto でフッターとヘッダーは常時画面内に残し、
+                  入りきらない時間割は内側スクロールでアクセス可能 */}
+              <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-3">
               {/* 時間割テーブル */}
-              <div className="overflow-x-auto -mx-3 px-3 sm:mx-0 sm:px-0">
+              <div className="overflow-x-auto">
                 <table className="w-full border-collapse" style={{ minWidth: '320px' }}>
                   <thead>
                     <tr>
@@ -1318,8 +1330,11 @@ export function Settings({
               </div>
 
               <p className="text-gray-500 text-xs mt-3 sm:hidden">※ セルをタップして科目名を入力</p>
+              </div>
+              {/* / スクロール領域ここまで */}
 
-              <div className="mt-4 sm:mt-6 flex flex-col sm:flex-row gap-2 sm:gap-3 justify-end">
+              {/* 固定フッター (キャンセル / 保存) */}
+              <div className="flex flex-col sm:flex-row gap-2 sm:gap-3 justify-end p-3 sm:p-6 pt-3 flex-shrink-0 border-t border-gray-100 bg-white">
                 <button
                   onClick={() => setShowTimetable(false)}
                   className="px-4 sm:px-6 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors text-sm sm:text-base"
