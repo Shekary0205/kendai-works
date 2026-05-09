@@ -2824,3 +2824,14 @@ html {
   animation: modalSlideUp 0.28s cubic-bezier(0.16, 1, 0.3, 1);
   will-change: opacity, transform;
 }
+
+/* 追加カラー (灰色 / 淡色系)
+ * このファイルは事前ビルドされた Tailwind v4 CSS のため、新しい
+ * bg-* クラスはスキャナで自動生成されない。スケジュール / 全体通知の
+ * カラー選択肢に追加した classes をここで明示的に定義する。
+ */
+.bg-slate-400 { background-color: oklch(70.4% 0.04 256.788); }
+.bg-stone-400 { background-color: oklch(70.9% 0.01 56.259); }
+.bg-sky-300   { background-color: oklch(82.8% 0.111 230.318); }
+.bg-rose-300  { background-color: oklch(81% 0.117 11.638); }
+.bg-teal-300  { background-color: oklch(83.5% 0.121 178.503); }

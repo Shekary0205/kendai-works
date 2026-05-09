@@ -488,6 +488,12 @@ export function Dashboard({
     { value: 'yellow', label: '黄', bg: 'bg-yellow-500' },
     { value: 'pink', label: 'ピンク', bg: 'bg-pink-500' },
     { value: 'gray', label: 'グレー', bg: 'bg-gray-500' },
+    // 灰色 / 淡色系を追加
+    { value: 'slate', label: 'スレート', bg: 'bg-slate-400' },
+    { value: 'stone', label: 'ストーン', bg: 'bg-stone-400' },
+    { value: 'sky', label: '水色', bg: 'bg-sky-300' },
+    { value: 'rose', label: '桜色', bg: 'bg-rose-300' },
+    { value: 'teal', label: 'ミント', bg: 'bg-teal-300' },
   ];
 
   const getColorClass = (color: string) => {

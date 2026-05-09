@@ -2261,6 +2261,12 @@ function EventModal({ date, event, organizationId, organizationName, organizatio
     { value: 'bg-red-500', label: '赤' },
     { value: 'bg-yellow-500', label: '黄' },
     { value: 'bg-pink-500', label: 'ピンク' },
+    // 灰色 / 淡色系を追加
+    { value: 'bg-slate-400', label: 'スレート' },
+    { value: 'bg-stone-400', label: 'ストーン' },
+    { value: 'bg-sky-300', label: '水色' },
+    { value: 'bg-rose-300', label: '桜色' },
+    { value: 'bg-teal-300', label: 'ミント' },
   ];
 
   const toggleParticipant = (memberId: string) => {
