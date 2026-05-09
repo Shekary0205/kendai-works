@@ -1,14 +1,14 @@
 /**
  * Google Drive 連携 (その他機能)
  * - 管理者: 共有ドライブの「ルートフォルダ ID」を入力して連携設定
- * - 全メンバー: 連携状態とプロジェクトごとの Drive フォルダ一覧を確認
+ * - 全メンバー: 連携状態の確認 + Drive 内のファイル / フォルダをアプリ内で閲覧
  *
  * 仕組み:
  * - Edge Function (GOOGLE_SERVICE_ACCOUNT_JSON 環境変数) で Drive API を呼ぶ
  * - サービスアカウントの client_email を共有ドライブに「コンテンツ管理者」で
- *   共有しておく必要がある (ガイダンスを画面内に表示)
+ *   共有しておく必要がある
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   HardDrive,
@@ -17,11 +17,23 @@ import {
   AlertTriangle,
   Loader2,
   Folder,
+  FolderOpen,
   Trash2,
   Settings as SettingsIcon,
   Info,
   Copy,
   Check,
+  ChevronRight,
+  Home,
+  RefreshCw,
+  Search,
+  FileText,
+  FileSpreadsheet,
+  Image as ImageIcon,
+  Film,
+  Music,
+  FileArchive,
+  File as FileIcon,
 } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -40,13 +52,65 @@ interface DriveSettings {
   root_folder_url?: string;
 }
 
-interface ProjectFolder {
+interface DriveItem {
   id: string;
-  title: string;
-  status?: string;
-  drive_folder_id: string;
-  drive_folder_url: string | null;
-  drive_folder_name: string | null;
+  name: string;
+  mimeType: string;
+  webViewLink?: string;
+  iconLink?: string;
+  thumbnailLink?: string;
+  modifiedTime?: string;
+  size?: string;
+}
+
+interface BreadcrumbEntry {
+  id: string;
+  name: string;
+}
+
+const FOLDER_MIME = 'application/vnd.google-apps.folder';
+
+// MIME → アイコン
+function FileTypeIcon({ mimeType, className = 'w-5 h-5' }: { mimeType: string; className?: string }) {
+  if (mimeType === FOLDER_MIME) return <Folder className={`${className} text-blue-500`} />;
+  if (mimeType.includes('spreadsheet')) return <FileSpreadsheet className={`${className} text-emerald-600`} />;
+  if (mimeType.includes('document') || mimeType === 'application/pdf') return <FileText className={`${className} text-red-500`} />;
+  if (mimeType.startsWith('image/')) return <ImageIcon className={`${className} text-purple-500`} />;
+  if (mimeType.startsWith('video/')) return <Film className={`${className} text-pink-500`} />;
+  if (mimeType.startsWith('audio/')) return <Music className={`${className} text-orange-500`} />;
+  if (mimeType.includes('zip') || mimeType.includes('rar') || mimeType.includes('7z') || mimeType.includes('tar')) {
+    return <FileArchive className={`${className} text-amber-600`} />;
+  }
+  return <FileIcon className={`${className} text-gray-500`} />;
+}
+
+// バイト数を表示用にフォーマット
+function formatSize(size?: string): string {
+  if (!size) return '';
+  const n = Number(size);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0;
+  let v = n;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${v.toFixed(v < 10 ? 1 : 0)} ${units[i]}`;
+}
+
+// 更新日時表示
+function formatDate(iso?: string): string {
+  if (!iso) return '';
+  try {
+    const d = new Date(iso);
+    const now = new Date();
+    const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+    if (sameDay) return `今日 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
+  } catch {
+    return '';
+  }
 }
 
 export function GoogleDriveSettings({
@@ -62,7 +126,17 @@ export function GoogleDriveSettings({
   const [settings, setSettings] = useState<DriveSettings | null>(null);
   const [serviceAccountEmail, setServiceAccountEmail] = useState<string | null>(null);
   const [serviceAccountConfigured, setServiceAccountConfigured] = useState(false);
-  const [folders, setFolders] = useState<ProjectFolder[]>([]);
+  const [showSettings, setShowSettings] = useState(false);
+
+  // ブラウザ状態
+  const [breadcrumb, setBreadcrumb] = useState<BreadcrumbEntry[]>([]);
+  const [items, setItems] = useState<DriveItem[]>([]);
+  const [browserLoading, setBrowserLoading] = useState(false);
+  const [browserError, setBrowserError] = useState<string | null>(null);
+  const [searchInput, setSearchInput] = useState('');
+  const [searchTerm, setSearchTerm] = useState('');
+
+  // 設定編集
   const [folderInput, setFolderInput] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -70,73 +144,106 @@ export function GoogleDriveSettings({
   const [copied, setCopied] = useState(false);
 
   const isAdmin = currentUserRole === 'admin';
+  const currentFolderId = breadcrumb.length > 0 ? breadcrumb[breadcrumb.length - 1].id : null;
 
-  const loadAll = async () => {
+  // 設定読み込み
+  const loadSettings = async () => {
     setLoading(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
       const headers = { Authorization: `Bearer ${session.access_token}` };
-      const [settingsRes, foldersRes] = await Promise.all([
-        fetch(`${apiBase}/organizations/${organizationId}/drive-settings`, { headers }),
-        fetch(`${apiBase}/organizations/${organizationId}/drive-folders`, { headers }),
-      ]);
-      const settingsJson = await settingsRes.json();
-      const foldersJson = await foldersRes.json();
-      if (settingsRes.ok) {
-        setSettings(settingsJson.settings || null);
-        setServiceAccountEmail(settingsJson.serviceAccountEmail || null);
-        setServiceAccountConfigured(!!settingsJson.serviceAccountConfigured);
-        if (settingsJson.settings?.root_folder_id) {
-          setFolderInput(settingsJson.settings.root_folder_id);
+      const res = await fetch(`${apiBase}/organizations/${organizationId}/drive-settings`, { headers });
+      const json = await res.json();
+      if (res.ok) {
+        setSettings(json.settings || null);
+        setServiceAccountEmail(json.serviceAccountEmail || null);
+        setServiceAccountConfigured(!!json.serviceAccountConfigured);
+        if (json.settings?.root_folder_id) {
+          setFolderInput(json.settings.root_folder_id);
+          // 設定済みならルートからブラウザを開く
+          setBreadcrumb([{
+            id: json.settings.root_folder_id,
+            name: json.settings.root_folder_name || 'ルート',
+          }]);
         }
       }
-      if (foldersRes.ok) {
-        setFolders(foldersJson.folders || []);
-      }
     } catch (e) {
-      console.error('[Drive] load error:', e);
+      console.error('[Drive] load settings error:', e);
     } finally {
       setLoading(false);
     }
   };
 
-  useEffect(() => {
-    loadAll();
-    const onRefresh = () => loadAll();
-    window.addEventListener('appRefresh', onRefresh);
-    return () => window.removeEventListener('appRefresh', onRefresh);
-  }, [organizationId]);
-
-  // Drive URL からフォルダ ID を抽出する。
-  // 受け付ける形:
-  //   https://drive.google.com/drive/folders/1AbCdEf...
-  //   https://drive.google.com/drive/u/0/folders/1AbCdEf...
-  //   https://drive.google.com/drive/folders/1AbCdEf...?usp=sharing
-  //   1AbCdEf... (ID をそのまま)
-  const extractFolderId = (input: string): string => {
-    const trimmed = input.trim();
-    // URL の場合
-    const m = trimmed.match(/\/folders\/([a-zA-Z0-9_-]+)/);
-    if (m) return m[1];
-    // open?id=... の場合
-    const m2 = trimmed.match(/[?&]id=([a-zA-Z0-9_-]+)/);
-    if (m2) return m2[1];
-    // ID 単体
-    return trimmed.replace(/[^a-zA-Z0-9_-]/g, '');
+  // ブラウザ: フォルダ内のアイテム一覧
+  const loadItems = async (folderId: string, search: string = '') => {
+    setBrowserLoading(true);
+    setBrowserError(null);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const params = new URLSearchParams({ folderId });
+      if (search) params.set('search', search);
+      const res = await fetch(
+        `${apiBase}/organizations/${organizationId}/drive-list?${params.toString()}`,
+        { headers: { Authorization: `Bearer ${session.access_token}` } },
+      );
+      const json = await res.json();
+      if (!res.ok) {
+        setBrowserError(json.error || 'ファイル一覧の取得に失敗しました');
+        setItems([]);
+      } else {
+        setItems(json.files || []);
+      }
+    } catch (e: any) {
+      setBrowserError(e?.message || 'エラーが発生しました');
+      setItems([]);
+    } finally {
+      setBrowserLoading(false);
+    }
   };
 
-  const handleSave = async () => {
+  useEffect(() => {
+    loadSettings();
+    const onRefresh = () => {
+      loadSettings();
+      if (currentFolderId) loadItems(currentFolderId, searchTerm);
+    };
+    window.addEventListener('appRefresh', onRefresh);
+    return () => window.removeEventListener('appRefresh', onRefresh);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [organizationId]);
+
+  // breadcrumb / searchTerm 変化時にアイテム再取得
+  useEffect(() => {
+    if (currentFolderId) {
+      loadItems(currentFolderId, searchTerm);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentFolderId, searchTerm]);
+
+  // フォルダクリック → 階層を1つ深く
+  const enterFolder = (item: DriveItem) => {
+    setBreadcrumb((prev) => [...prev, { id: item.id, name: item.name }]);
+    setSearchInput('');
+    setSearchTerm('');
+  };
+
+  // パンくずクリック → 指定階層に戻る
+  const navigateTo = (index: number) => {
+    setBreadcrumb((prev) => prev.slice(0, index + 1));
+    setSearchInput('');
+    setSearchTerm('');
+  };
+
+  // 設定保存
+  const handleSaveSettings = async () => {
     setError(null);
     setSuccessMsg(null);
     const id = extractFolderId(folderInput);
     if (!id) {
       setError('フォルダ ID または Drive の URL を入力してください');
       return;
-    }
-    if (id !== folderInput.trim()) {
-      // URL が貼られた場合は抽出した ID で入力欄も更新
-      setFolderInput(id);
     }
     setSaving(true);
     try {
@@ -157,6 +264,9 @@ export function GoogleDriveSettings({
         setSettings(json.settings);
         setSuccessMsg('Drive 連携を保存しました');
         setTimeout(() => setSuccessMsg(null), 3000);
+        // ブラウザのルートも更新
+        setBreadcrumb([{ id: json.settings.root_folder_id, name: json.settings.root_folder_name || 'ルート' }]);
+        setShowSettings(false);
       }
     } catch (e: any) {
       setError(e?.message || 'エラーが発生しました');
@@ -176,6 +286,8 @@ export function GoogleDriveSettings({
       });
       setSettings(null);
       setFolderInput('');
+      setBreadcrumb([]);
+      setItems([]);
       setSuccessMsg('Drive 連携を解除しました');
       setTimeout(() => setSuccessMsg(null), 3000);
     } catch (e: any) {
@@ -192,8 +304,20 @@ export function GoogleDriveSettings({
     } catch { /* ignore */ }
   };
 
+  const handleSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setSearchTerm(searchInput.trim());
+  };
+
+  // フォルダとファイルを分離 (一応 API も folder,name で並ぶがフロント側でも保証)
+  const sortedItems = useMemo(() => {
+    const folders = items.filter(it => it.mimeType === FOLDER_MIME);
+    const files = items.filter(it => it.mimeType !== FOLDER_MIME);
+    return [...folders, ...files];
+  }, [items]);
+
   return (
-    <div className="max-w-3xl mx-auto space-y-4 animate-view-enter">
+    <div className="max-w-4xl mx-auto space-y-4 animate-view-enter">
       {/* ヘッダー */}
       <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
         <button
@@ -203,14 +327,37 @@ export function GoogleDriveSettings({
           <ArrowLeft className="w-4 h-4" />
           ホームに戻る
         </button>
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 bg-blue-50 rounded-lg flex items-center justify-center border border-blue-200">
-            <HardDrive className="w-5 h-5 text-blue-500" />
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 bg-blue-50 rounded-lg flex items-center justify-center border border-blue-200 flex-shrink-0">
+              <HardDrive className="w-5 h-5 text-blue-500" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-gray-900 font-bold text-lg">Google Drive</h2>
+              <p className="text-gray-500 text-xs truncate">{organizationName}</p>
+            </div>
           </div>
-          <div>
-            <h2 className="text-gray-900 font-bold text-lg">Google Drive 連携</h2>
-            <p className="text-gray-500 text-xs">{organizationName}</p>
-          </div>
+          {settings && (
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => currentFolderId && loadItems(currentFolderId, searchTerm)}
+                disabled={!currentFolderId || browserLoading}
+                className="p-2 text-gray-600 hover:bg-gray-100 rounded-lg disabled:opacity-50"
+                title="再読み込み"
+              >
+                <RefreshCw className={`w-4 h-4 ${browserLoading ? 'animate-spin' : ''}`} />
+              </button>
+              {isAdmin && (
+                <button
+                  onClick={() => setShowSettings(v => !v)}
+                  className="p-2 text-gray-600 hover:bg-gray-100 rounded-lg"
+                  title="連携設定"
+                >
+                  <SettingsIcon className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -220,7 +367,7 @@ export function GoogleDriveSettings({
         </div>
       ) : (
         <>
-          {/* サービスアカウント未設定の警告 */}
+          {/* サービスアカウント未設定 */}
           {!serviceAccountConfigured && (
             <div className="bg-amber-50 border-2 border-amber-200 rounded-2xl p-4 sm:p-5">
               <div className="flex items-start gap-3">
@@ -228,186 +375,262 @@ export function GoogleDriveSettings({
                 <div className="flex-1 text-sm">
                   <p className="font-bold text-amber-900 mb-1">サービスアカウント未設定</p>
                   <p className="text-amber-800 mb-2">
-                    Google Drive 連携を有効にするには、Edge Function に
-                    <code className="px-1 py-0.5 mx-1 bg-amber-100 rounded text-xs">GOOGLE_SERVICE_ACCOUNT_JSON</code>
-                    環境変数を設定する必要があります。
+                    Edge Function の Secret に <code className="px-1 py-0.5 mx-1 bg-amber-100 rounded text-xs">GOOGLE_SERVICE_ACCOUNT_JSON</code> を設定してください。
                   </p>
-                  <ol className="text-amber-800 list-decimal pl-4 space-y-1 text-xs">
-                    <li>Google Cloud Console でプロジェクトを作成し、Drive API を有効化</li>
-                    <li>サービスアカウントを作成して JSON キーをダウンロード</li>
-                    <li>Supabase ダッシュボード → Edge Functions → Secrets に <code>GOOGLE_SERVICE_ACCOUNT_JSON</code> として JSON 全体を貼り付け</li>
-                    <li>共有ドライブのルートフォルダに、このサービスアカウントを「コンテンツ管理者」で共有</li>
-                  </ol>
                 </div>
               </div>
             </div>
           )}
 
-          {/* 連携設定セクション */}
-          <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-            <div className="flex items-center gap-2 mb-3">
-              <SettingsIcon className="w-4 h-4 text-blue-500" />
-              <h3 className="font-bold text-gray-900">連携設定</h3>
-            </div>
+          {/* 連携未設定 or 設定編集モード */}
+          {(!settings || showSettings) && (
+            <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+              <div className="flex items-center gap-2 mb-3">
+                <SettingsIcon className="w-4 h-4 text-blue-500" />
+                <h3 className="font-bold text-gray-900">{settings ? '連携設定' : 'Drive 連携を設定'}</h3>
+              </div>
 
-            {settings ? (
-              <div className="space-y-3">
-                <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
+              {settings && (
+                <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 mb-3">
                   <div className="flex items-center gap-2 mb-1">
                     <CheckCircle2 className="w-4 h-4 text-blue-600" />
                     <span className="text-sm font-bold text-blue-900">連携中</span>
                   </div>
-                  <div className="text-sm text-blue-800 mb-2">
-                    プロジェクトを作成すると、ここで指定したフォルダ内に自動でサブフォルダが作られます。
-                  </div>
-                  <div className="bg-white rounded-md p-2 border border-blue-100">
-                    <p className="text-xs text-gray-500">ルートフォルダ</p>
-                    <p className="text-sm font-medium text-gray-900 break-all">
-                      {settings.root_folder_name || '(名称取得失敗)'}
-                    </p>
-                    <p className="text-[10px] text-gray-500 break-all mt-0.5">ID: {settings.root_folder_id}</p>
-                    {settings.root_folder_url && (
-                      <a
-                        href={settings.root_folder_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-xs text-blue-600 hover:text-blue-800 mt-1"
-                      >
-                        <ExternalLink className="w-3 h-3" />
-                        Drive で開く
-                      </a>
-                    )}
-                  </div>
+                  <p className="text-sm text-blue-800 truncate">
+                    {settings.root_folder_name || '(名称取得失敗)'}
+                  </p>
+                  <p className="text-[10px] text-blue-700 break-all mt-0.5">ID: {settings.root_folder_id}</p>
                 </div>
-                {isAdmin && (
-                  <button
-                    onClick={handleDisconnect}
-                    className="text-sm text-red-600 hover:text-red-800 inline-flex items-center gap-1"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                    連携を解除
-                  </button>
-                )}
-              </div>
-            ) : (
-              <div className="text-sm text-gray-600 mb-3">まだ連携されていません</div>
-            )}
+              )}
 
-            {/* 管理者のみ編集可能 */}
-            {isAdmin && (
-              <div className={settings ? 'mt-4 pt-4 border-t border-gray-100' : ''}>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  ルートフォルダ ID または URL
-                  <span className="ml-2 text-xs text-gray-400 font-normal">
-                    (Drive のフォルダ画面の URL をそのまま貼り付け可)
-                  </span>
-                </label>
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="text"
-                    value={folderInput}
-                    onChange={(e) => setFolderInput(e.target.value)}
-                    placeholder="https://drive.google.com/drive/folders/1AbCd... または ID 単体"
-                    style={{ fontSize: '16px' }}
-                    className="flex-1 px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none text-sm"
-                  />
-                  <button
-                    onClick={handleSave}
-                    disabled={saving || !folderInput.trim()}
-                    className="px-4 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 border-2 border-blue-300 rounded-lg font-bold text-sm disabled:opacity-50 flex items-center justify-center gap-1.5"
-                  >
-                    {saving && <Loader2 className="w-4 h-4 animate-spin" />}
-                    {settings ? '更新' : '連携する'}
-                  </button>
-                </div>
-                {error && (
-                  <p className="mt-2 text-sm text-red-600">{error}</p>
-                )}
-                {successMsg && (
-                  <p className="mt-2 text-sm text-green-600">{successMsg}</p>
-                )}
+              {isAdmin ? (
+                <>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    ルートフォルダ ID または URL
+                  </label>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      value={folderInput}
+                      onChange={(e) => setFolderInput(e.target.value)}
+                      placeholder="https://drive.google.com/drive/folders/1AbCd... または ID 単体"
+                      style={{ fontSize: '16px' }}
+                      className="flex-1 px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none text-sm"
+                    />
+                    <button
+                      onClick={handleSaveSettings}
+                      disabled={saving || !folderInput.trim()}
+                      className="px-4 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 border-2 border-blue-300 rounded-lg font-bold text-sm disabled:opacity-50 flex items-center justify-center gap-1.5"
+                    >
+                      {saving && <Loader2 className="w-4 h-4 animate-spin" />}
+                      {settings ? '更新' : '連携する'}
+                    </button>
+                  </div>
+                  {error && (
+                    <pre className="mt-2 text-xs text-red-700 bg-red-50 border border-red-200 rounded p-2 whitespace-pre-wrap break-words">
+                      {error}
+                    </pre>
+                  )}
+                  {successMsg && (
+                    <p className="mt-2 text-sm text-green-600">{successMsg}</p>
+                  )}
 
-                {/* サービスアカウント情報 (共有先案内) */}
-                {serviceAccountEmail && (
-                  <div className="mt-4 p-3 bg-gray-50 border border-gray-200 rounded-lg">
-                    <div className="flex items-start gap-2">
-                      <Info className="w-4 h-4 text-gray-500 flex-shrink-0 mt-0.5" />
-                      <div className="text-xs text-gray-700 flex-1 min-w-0">
-                        <p className="font-bold mb-1">サービスアカウントを共有してください</p>
-                        <p className="mb-2">
-                          連携前に、共有ドライブで対象フォルダを下記のメールアドレスに「コンテンツ管理者」として共有してください:
-                        </p>
-                        <div className="flex items-center gap-2">
-                          <code className="flex-1 min-w-0 px-2 py-1 bg-white border border-gray-200 rounded text-xs break-all">
-                            {serviceAccountEmail}
-                          </code>
-                          <button
-                            type="button"
-                            onClick={copyServiceAccountEmail}
-                            className="flex-shrink-0 p-1.5 text-gray-600 hover:bg-gray-100 rounded"
-                            title="コピー"
-                          >
-                            {copied ? <Check className="w-4 h-4 text-green-600" /> : <Copy className="w-4 h-4" />}
-                          </button>
+                  {/* SA email 案内 */}
+                  {serviceAccountEmail && (
+                    <div className="mt-4 p-3 bg-gray-50 border border-gray-200 rounded-lg">
+                      <div className="flex items-start gap-2">
+                        <Info className="w-4 h-4 text-gray-500 flex-shrink-0 mt-0.5" />
+                        <div className="text-xs text-gray-700 flex-1 min-w-0">
+                          <p className="font-bold mb-1">サービスアカウントの共有先 email</p>
+                          <p className="mb-2">
+                            共有ドライブで対象フォルダを下記のメールアドレスに「コンテンツ管理者」で共有してください:
+                          </p>
+                          <div className="flex items-center gap-2">
+                            <code className="flex-1 min-w-0 px-2 py-1 bg-white border border-gray-200 rounded text-xs break-all">
+                              {serviceAccountEmail}
+                            </code>
+                            <button
+                              type="button"
+                              onClick={copyServiceAccountEmail}
+                              className="flex-shrink-0 p-1.5 text-gray-600 hover:bg-gray-100 rounded"
+                              title="コピー"
+                            >
+                              {copied ? <Check className="w-4 h-4 text-green-600" /> : <Copy className="w-4 h-4" />}
+                            </button>
+                          </div>
                         </div>
                       </div>
                     </div>
-                  </div>
-                )}
-              </div>
-            )}
+                  )}
 
-            {!isAdmin && !settings && (
-              <p className="text-xs text-gray-500 mt-2">
-                連携の設定は団体の管理者のみが行えます。
-              </p>
-            )}
-          </div>
-
-          {/* プロジェクトフォルダ一覧 */}
-          <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2">
-                <Folder className="w-4 h-4 text-blue-500" />
-                <h3 className="font-bold text-gray-900">プロジェクトフォルダ</h3>
-                <span className="text-xs text-gray-500">{folders.length}件</span>
-              </div>
-            </div>
-            {folders.length === 0 ? (
-              <p className="text-sm text-gray-500 py-4 text-center">
-                まだ Drive フォルダが作成されたプロジェクトはありません
-              </p>
-            ) : (
-              <ul className="divide-y divide-gray-100">
-                {folders.map((f) => (
-                  <li key={f.id} className="py-3 flex items-center gap-3">
-                    <div className="w-9 h-9 bg-blue-50 rounded-lg flex items-center justify-center flex-shrink-0">
-                      <Folder className="w-4 h-4 text-blue-500" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-bold text-gray-900 truncate">
-                        {f.drive_folder_name || f.title}
-                      </p>
-                      <p className="text-xs text-gray-500 truncate">{f.title}</p>
-                    </div>
-                    {f.drive_folder_url ? (
-                      <a
-                        href={f.drive_folder_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex-shrink-0 inline-flex items-center gap-1 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg text-xs font-bold"
+                  {settings && (
+                    <div className="mt-4 pt-3 border-t border-gray-100 flex items-center gap-3">
+                      <button
+                        onClick={handleDisconnect}
+                        className="text-sm text-red-600 hover:text-red-800 inline-flex items-center gap-1"
                       >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        開く
-                      </a>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+                        <Trash2 className="w-4 h-4" />
+                        連携を解除
+                      </button>
+                      <button
+                        onClick={() => setShowSettings(false)}
+                        className="text-sm text-gray-500 hover:text-gray-700"
+                      >
+                        閉じる
+                      </button>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <p className="text-sm text-gray-500">
+                  連携の設定は団体の管理者のみが行えます。
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* ===== ブラウザ本体 ===== */}
+          {settings && !showSettings && (
+            <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
+              {/* パンくず + 検索 */}
+              <div className="px-4 sm:px-6 py-3 border-b border-gray-100 space-y-2">
+                <div className="flex items-center gap-1 overflow-x-auto text-sm">
+                  <button
+                    onClick={() => navigateTo(0)}
+                    className="flex-shrink-0 inline-flex items-center gap-1 text-blue-600 hover:text-blue-800"
+                    title="ルートに戻る"
+                  >
+                    <Home className="w-3.5 h-3.5" />
+                    <span className="font-medium">{breadcrumb[0]?.name || 'ルート'}</span>
+                  </button>
+                  {breadcrumb.slice(1).map((b, i) => (
+                    <span key={`${b.id}-${i}`} className="flex items-center gap-1 flex-shrink-0">
+                      <ChevronRight className="w-3.5 h-3.5 text-gray-400" />
+                      <button
+                        onClick={() => navigateTo(i + 1)}
+                        className="text-blue-600 hover:text-blue-800 truncate max-w-[180px]"
+                        title={b.name}
+                      >
+                        {b.name}
+                      </button>
+                    </span>
+                  ))}
+                </div>
+
+                <form onSubmit={handleSearchSubmit} className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                    <input
+                      type="search"
+                      value={searchInput}
+                      onChange={(e) => setSearchInput(e.target.value)}
+                      placeholder="このフォルダ内を検索"
+                      style={{ fontSize: '16px' }}
+                      className="w-full pl-8 pr-3 py-2 border border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none text-sm"
+                    />
+                  </div>
+                  {searchTerm && (
+                    <button
+                      type="button"
+                      onClick={() => { setSearchInput(''); setSearchTerm(''); }}
+                      className="text-xs text-gray-500 hover:text-gray-700 px-2"
+                    >
+                      クリア
+                    </button>
+                  )}
+                </form>
+              </div>
+
+              {/* リスト */}
+              {browserLoading ? (
+                <div className="py-12 flex items-center justify-center">
+                  <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
+                </div>
+              ) : browserError ? (
+                <div className="p-6 bg-red-50 border-y border-red-200">
+                  <pre className="text-sm text-red-700 whitespace-pre-wrap break-words">{browserError}</pre>
+                </div>
+              ) : sortedItems.length === 0 ? (
+                <div className="py-12 text-center text-sm text-gray-500">
+                  {searchTerm ? '検索条件に一致するファイルが見つかりません' : 'このフォルダは空です'}
+                </div>
+              ) : (
+                <ul className="divide-y divide-gray-100">
+                  {sortedItems.map((item) => {
+                    const isFolder = item.mimeType === FOLDER_MIME;
+                    return (
+                      <li
+                        key={item.id}
+                        className={`flex items-center gap-3 px-4 sm:px-6 py-3 transition-colors ${
+                          isFolder ? 'cursor-pointer hover:bg-blue-50/40 active:bg-blue-50' : 'hover:bg-gray-50'
+                        }`}
+                        onClick={() => isFolder && enterFolder(item)}
+                      >
+                        <div className="w-9 h-9 flex items-center justify-center flex-shrink-0 bg-gray-50 rounded-lg">
+                          {isFolder ? (
+                            <FolderOpen className="w-5 h-5 text-blue-500" />
+                          ) : (
+                            <FileTypeIcon mimeType={item.mimeType} />
+                          )}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-medium text-gray-900 truncate">{item.name}</p>
+                          <p className="text-xs text-gray-500">
+                            {formatDate(item.modifiedTime)}
+                            {item.size && !isFolder && (
+                              <span className="ml-2">{formatSize(item.size)}</span>
+                            )}
+                          </p>
+                        </div>
+                        {!isFolder && item.webViewLink && (
+                          <a
+                            href={item.webViewLink}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex-shrink-0 inline-flex items-center gap-1 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg text-xs font-bold"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            開く
+                          </a>
+                        )}
+                        {isFolder && (
+                          <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+
+              {/* フッター: ルート Drive で開く */}
+              {settings.root_folder_url && (
+                <div className="px-4 sm:px-6 py-3 border-t border-gray-100 bg-gray-50">
+                  <a
+                    href={settings.root_folder_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-800"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    Google Drive でこのフォルダを開く
+                  </a>
+                </div>
+              )}
+            </div>
+          )}
         </>
       )}
     </div>
   );
+}
+
+// Drive URL からフォルダ ID を抽出
+function extractFolderId(input: string): string {
+  const trimmed = input.trim();
+  const m = trimmed.match(/\/folders\/([a-zA-Z0-9_-]+)/);
+  if (m) return m[1];
+  const m2 = trimmed.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  if (m2) return m2[1];
+  return trimmed.replace(/[^a-zA-Z0-9_-]/g, '');
 }

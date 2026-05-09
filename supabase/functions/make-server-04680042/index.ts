@@ -4334,46 +4334,12 @@ app.post("/make-server-04680042/projects/:organizationId", async (c) => {
       }
     }
 
-    // Google Drive 連携: 団体に drive 設定があれば、プロジェクト用フォルダを自動作成
-    // (ベストエフォート: 失敗してもプロジェクト作成自体は成功とする)
-    let driveFolderInfo: { id?: string; url?: string; name?: string } = {};
-    try {
-      const { data: driveSettings } = await supabase
-        .from('organization_drive_settings')
-        .select('root_folder_id')
-        .eq('organization_id', organizationId)
-        .maybeSingle();
-      if (driveSettings?.root_folder_id && getGoogleServiceAccount()) {
-        const folderName = `${title}`.substring(0, 100);
-        const created = await createDriveFolder(folderName, driveSettings.root_folder_id);
-        if ('id' in created) {
-          driveFolderInfo = { id: created.id, url: created.webViewLink, name: created.name };
-          await supabase
-            .from('projects')
-            .update({
-              drive_folder_id: created.id,
-              drive_folder_url: created.webViewLink,
-              drive_folder_name: created.name,
-            })
-            .eq('id', project.id);
-          (project as any).drive_folder_id = created.id;
-          (project as any).drive_folder_url = created.webViewLink;
-          (project as any).drive_folder_name = created.name;
-        } else {
-          console.warn('[Drive] auto folder creation failed:', created);
-        }
-      }
-    } catch (e) {
-      console.warn('[Drive] auto folder creation exception (non-fatal):', e);
-    }
-
     console.log('Project created:', project.id);
 
     return c.json({
       success: true,
       message: 'プロジェクトを作成しました',
       project: project,
-      driveFolder: driveFolderInfo.id ? driveFolderInfo : undefined,
     });
 
   } catch (error) {
@@ -4543,12 +4509,12 @@ app.delete("/make-server-04680042/organizations/:organizationId/drive-settings",
   }
 });
 
-// 既存プロジェクトに Drive フォルダを作成 / 再作成
-app.post("/make-server-04680042/projects/:organizationId/:projectId/drive-folder", async (c) => {
+// Drive フォルダの中身一覧
+// クエリ: folderId (省略時は団体の rootFolderId)、pageToken (続きを取得)、search (フォルダ内検索)
+app.get("/make-server-04680042/organizations/:organizationId/drive-list", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
     const organizationId = c.req.param('organizationId');
-    const projectId = c.req.param('projectId');
     if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
     const supabase = createClient();
     const { data: { user } } = await supabase.auth.getUser(accessToken);
@@ -4558,7 +4524,6 @@ app.post("/make-server-04680042/projects/:organizationId/:projectId/drive-folder
       .eq('organization_id', organizationId).maybeSingle();
     if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
 
-    // 設定確認
     const { data: settings } = await supabase
       .from('organization_drive_settings')
       .select('root_folder_id')
@@ -4568,47 +4533,56 @@ app.post("/make-server-04680042/projects/:organizationId/:projectId/drive-folder
       return c.json({ error: 'Drive 連携が設定されていません' }, 400);
     }
 
-    // プロジェクト取得
-    const { data: project } = await supabase
-      .from('projects').select('id, title, drive_folder_id')
-      .eq('id', projectId).eq('organization_id', organizationId)
-      .maybeSingle();
-    if (!project) return c.json({ error: 'プロジェクトが見つかりません' }, 404);
-
-    if (project.drive_folder_id) {
-      return c.json({ error: '既に Drive フォルダが作成されています' }, 400);
+    const sa = getGoogleServiceAccount();
+    if (!sa) {
+      return c.json({ error: 'Google サービスアカウントが Edge Function に設定されていません' }, 500);
     }
 
-    const created = await createDriveFolder(project.title || 'Untitled', settings.root_folder_id);
-    if ('error' in created) {
-      return c.json({ error: `Drive フォルダ作成失敗: ${created.error}` }, 500);
+    const folderId = c.req.query('folderId') || settings.root_folder_id;
+    const pageToken = c.req.query('pageToken') || '';
+    const search = (c.req.query('search') || '').trim();
+
+    // クエリ式組み立て: 親フォルダ指定 + ゴミ箱除外 + 必要に応じて検索
+    const safeFolderId = folderId.replace(/'/g, "\\'");
+    let q = `'${safeFolderId}' in parents and trashed = false`;
+    if (search) {
+      const safeSearch = search.replace(/'/g, "\\'");
+      q += ` and name contains '${safeSearch}'`;
     }
 
-    await supabase
-      .from('projects')
-      .update({
-        drive_folder_id: created.id,
-        drive_folder_url: created.webViewLink,
-        drive_folder_name: created.name,
-      })
-      .eq('id', projectId);
+    const params = new URLSearchParams({
+      q,
+      pageSize: '100',
+      supportsAllDrives: 'true',
+      includeItemsFromAllDrives: 'true',
+      corpora: 'allDrives',
+      fields: 'nextPageToken,files(id,name,mimeType,webViewLink,iconLink,thumbnailLink,modifiedTime,size,parents,driveId)',
+      orderBy: 'folder,name',
+    });
+    if (pageToken) params.set('pageToken', pageToken);
 
+    const res = await driveFetch(`/files?${params.toString()}`);
+    if (!res.ok) {
+      const text = await res.text();
+      return c.json({ error: `Drive API エラー (${res.status}): ${text}` }, res.status === 403 ? 403 : 500);
+    }
+    const data = await res.json();
     return c.json({
       success: true,
-      driveFolder: { id: created.id, url: created.webViewLink, name: created.name },
+      files: data.files || [],
+      nextPageToken: data.nextPageToken || null,
     });
   } catch (error: any) {
-    console.error('Create project drive folder error:', error);
     return c.json({ error: `エラー: ${error.message}` }, 500);
   }
 });
 
-// プロジェクトと Drive フォルダの紐付けを解除 (Drive 上のフォルダは削除しない)
-app.delete("/make-server-04680042/projects/:organizationId/:projectId/drive-folder", async (c) => {
+// 単一ファイル/フォルダのメタ情報 (パンくず生成用)
+app.get("/make-server-04680042/organizations/:organizationId/drive-meta/:fileId", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
     const organizationId = c.req.param('organizationId');
-    const projectId = c.req.param('projectId');
+    const fileId = c.req.param('fileId');
     if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
     const supabase = createClient();
     const { data: { user } } = await supabase.auth.getUser(accessToken);
@@ -4618,39 +4592,22 @@ app.delete("/make-server-04680042/projects/:organizationId/:projectId/drive-fold
       .eq('organization_id', organizationId).maybeSingle();
     if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
 
-    await supabase
-      .from('projects')
-      .update({ drive_folder_id: null, drive_folder_url: null, drive_folder_name: null })
-      .eq('id', projectId)
-      .eq('organization_id', organizationId);
-    return c.json({ success: true });
-  } catch (error: any) {
-    return c.json({ error: `エラー: ${error.message}` }, 500);
-  }
-});
+    const sa = getGoogleServiceAccount();
+    if (!sa) {
+      return c.json({ error: 'Google サービスアカウントが Edge Function に設定されていません' }, 500);
+    }
 
-// 団体内の全プロジェクトの Drive フォルダ一覧
-app.get("/make-server-04680042/organizations/:organizationId/drive-folders", async (c) => {
-  try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
-    const supabase = createClient();
-    const { data: { user } } = await supabase.auth.getUser(accessToken);
-    if (!user) return c.json({ error: 'Unauthorized' }, 401);
-    const { data: membership } = await supabase
-      .from('organization_members').select('role').eq('user_id', user.id)
-      .eq('organization_id', organizationId).maybeSingle();
-    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
-
-    const { data: projects } = await supabase
-      .from('projects')
-      .select('id, title, drive_folder_id, drive_folder_url, drive_folder_name, status')
-      .eq('organization_id', organizationId)
-      .not('drive_folder_id', 'is', null)
-      .order('created_at', { ascending: false });
-
-    return c.json({ success: true, folders: projects || [] });
+    const params = new URLSearchParams({
+      supportsAllDrives: 'true',
+      fields: 'id,name,mimeType,webViewLink,parents,driveId',
+    });
+    const res = await driveFetch(`/files/${encodeURIComponent(fileId)}?${params.toString()}`);
+    if (!res.ok) {
+      const text = await res.text();
+      return c.json({ error: `Drive API エラー (${res.status}): ${text}` }, 500);
+    }
+    const data = await res.json();
+    return c.json({ success: true, file: data });
   } catch (error: any) {
     return c.json({ error: `エラー: ${error.message}` }, 500);
   }
