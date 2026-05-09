@@ -97,7 +97,7 @@ export function getCached<T = unknown>(url: string): CacheEntry<T> | null {
 }
 
 /**
- * キャッシュに保存
+ * キャッシュに保存 (内部用)
  */
 function setCached<T = unknown>(url: string, data: T, status: number): void {
   try {
@@ -113,6 +113,31 @@ function setCached<T = unknown>(url: string, data: T, status: number): void {
   } catch (e) {
     // localStorage 容量超過などのエラー
     console.warn('[dataCache] setCached failed:', e);
+  }
+}
+
+/**
+ * キャッシュを書き換える (公開版)。
+ * - 楽観的UI更新後にキャッシュを同期させる用途。
+ * - これを呼ばないと、後続の fetchSWR が onCached で「古い」データを返してしまい
+ *   ローカル state がロールバックされたように見える。
+ */
+export function writeCache<T = unknown>(url: string, data: T, status: number = 200): void {
+  setCached(url, data, status);
+}
+
+/**
+ * キャッシュ済みデータを update 関数で更新。
+ * 既存キャッシュが無ければ何もしない。
+ */
+export function updateCachedData<T = unknown>(url: string, updater: (current: T) => T): void {
+  const cached = getCached<T>(url);
+  if (!cached) return;
+  try {
+    const next = updater(cached.data);
+    setCached(url, next, cached.status);
+  } catch (e) {
+    console.warn('[dataCache] updateCachedData failed:', e);
   }
 }
 

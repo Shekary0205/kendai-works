@@ -7,7 +7,7 @@ import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { useChatRealtime } from '../hooks/useChatRealtime';
 import { authedFetch } from '../utils/authedFetch';
 import { UserProfile } from './UserProfile';
-import { fetchSWR, endpoints, getCached, prefetchChatMessages } from '../utils/dataCache';
+import { fetchSWR, endpoints, getCached, prefetchChatMessages, updateCachedData } from '../utils/dataCache';
 import { useMemberFilter } from './MemberFilterBar';
 
 interface ReadInfo {
@@ -1927,11 +1927,48 @@ export function Chat({ organizationName, organizationId, currentUserId, currentU
       const result = await response.json();
       if (response.ok && result.success) {
         // 削除されたメッセージを「送信を取り消しました」に置き換え
+        const deletedIds = new Set(messageIds);
         setMessages(prev => prev.map(msg =>
-          selectedMessagesForDelete.has(msg.id)
-            ? { ...msg, type: 'deleted' as const, content: '送信を取り消しました' }
+          deletedIds.has(msg.id)
+            ? {
+                ...msg,
+                type: 'deleted' as const,
+                content: '送信を取り消しました',
+                fileUrl: undefined,
+                fileName: undefined,
+                fileSize: undefined,
+              }
             : msg
         ));
+
+        // ★キャッシュも同じ内容に更新する。
+        //   これを忘れると、後で fetchSWR の onCached が古いキャッシュを返して
+        //   一瞬「元のメッセージ」に戻ったように見える (取り消しが効かないバグの主因)。
+        const cacheUrl = selectedTarget.type === 'group'
+          ? `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/groups/${selectedTarget.data.id}/messages`
+          : `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/${selectedTarget.data.id}/messages`;
+        updateCachedData<any>(cacheUrl, (cached) => {
+          if (!cached?.messages || !Array.isArray(cached.messages)) return cached;
+          return {
+            ...cached,
+            messages: cached.messages.map((m: any) => deletedIds.has(m.id)
+              ? {
+                  ...m,
+                  type: 'deleted',
+                  content: '送信を取り消しました',
+                  fileUrl: undefined,
+                  fileName: undefined,
+                  fileSize: undefined,
+                }
+              : m,
+            ),
+          };
+        });
+
+        // 会話一覧のプレビュー (最後のメッセージ) も更新
+        fetchConversations();
+        if (selectedTarget.type === 'group') fetchGroups();
+
         setIsDeleteMode(false);
         setSelectedMessagesForDelete(new Set());
       } else {
