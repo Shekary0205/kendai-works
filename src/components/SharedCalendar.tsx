@@ -1056,26 +1056,35 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
               const dayTasks = getTasksForDate(date);
               const isCurrentMonthDay = isCurrentMonth(date);
               const isTodayDate = isToday(date);
-              const totalItems = dayEvents.length + dayTasks.length;
-              const maxVisibleItems = 3;
 
               return (
                 <div
                   key={index}
                   onClick={() => handleDateClick(date)}
-                  className={`min-h-24 sm:min-h-36 p-1 sm:p-2 border rounded-lg cursor-pointer transition-all ${
+                  className={`min-h-24 sm:min-h-36 max-h-32 sm:max-h-40 p-1 sm:p-2 border rounded-lg cursor-pointer transition-all flex flex-col overflow-hidden ${
                     isCurrentMonthDay ? 'bg-white hover:bg-gray-50' : 'bg-gray-50 text-gray-400'
                   } ${isTodayDate ? 'ring-2 ring-blue-500' : 'border-gray-200'}`}
                 >
-                  <div className={`text-right text-xs sm:text-sm mb-0.5 sm:mb-1 ${
+                  <div className={`text-right text-xs sm:text-sm mb-0.5 sm:mb-1 flex-shrink-0 ${
                     index % 7 === 0 && isCurrentMonthDay ? 'text-red-600' :
                     index % 7 === 6 && isCurrentMonthDay ? 'text-blue-600' : ''
                   }`}>
                     {date.getDate()}
                   </div>
-                  <div className="space-y-1">
-                    {/* イベント表示 */}
-                    {dayEvents.slice(0, maxVisibleItems).map((event) => {
+                  {/* イベント・タスクのリスト
+                      4件以上ある日でもセル内スクロールで全件閲覧できるよう
+                      flex-1 + overflow-y-auto + 自前の細スクロールバーで対応。
+                      onClick はクリック判定のため、スクロール操作 (タッチ移動)
+                      では発火しないので日付タップでの新規作成と共存する。 */}
+                  <div
+                    className="space-y-1 flex-1 min-h-0 overflow-y-auto pr-0.5 calendar-day-scroll"
+                    style={{
+                      WebkitOverflowScrolling: 'touch',
+                      overscrollBehavior: 'contain',
+                    }}
+                  >
+                    {/* イベント表示 (全件) */}
+                    {dayEvents.map((event) => {
                       const isParticipant = event.participants.some(p => p.id === currentUserId);
                       return (
                         <div
@@ -1100,8 +1109,8 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                         </div>
                       );
                     })}
-                    {/* タスク表示 */}
-                    {dayEvents.length < maxVisibleItems && dayTasks.slice(0, maxVisibleItems - dayEvents.length).map((task) => (
+                    {/* タスク表示 (全件) */}
+                    {dayTasks.map((task) => (
                       <div
                         key={`task-${task.id}-${task.fromOrganizationId || 'own'}`}
                         className={`text-white px-1 py-0.5 rounded leading-tight flex items-center gap-0.5 cursor-pointer hover:opacity-80 transition-opacity ${
@@ -1144,11 +1153,6 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                         <span className="truncate min-w-0" style={{ fontSize: '8px' }}>{task.title}</span>
                       </div>
                     ))}
-                    {totalItems > maxVisibleItems && (
-                      <div className="text-gray-500 text-center" style={{ fontSize: '8px' }}>
-                        +{totalItems - maxVisibleItems}件
-                      </div>
-                    )}
                   </div>
                 </div>
               );
