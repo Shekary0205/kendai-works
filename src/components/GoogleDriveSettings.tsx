@@ -34,6 +34,10 @@ import {
   Music,
   FileArchive,
   File as FileIcon,
+  X,
+  Pin,
+  PinOff,
+  Download,
 } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -143,6 +147,13 @@ export function GoogleDriveSettings({
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
+  // ピン留め
+  const [pins, setPins] = useState<DriveItem[]>([]);
+  const [pinnedIds, setPinnedIds] = useState<Set<string>>(new Set());
+
+  // プレビューモーダル
+  const [previewItem, setPreviewItem] = useState<DriveItem | null>(null);
+
   const isAdmin = currentUserRole === 'admin';
   const currentFolderId = breadcrumb.length > 0 ? breadcrumb[breadcrumb.length - 1].id : null;
 
@@ -203,10 +214,79 @@ export function GoogleDriveSettings({
     }
   };
 
+  // ピン一覧を読み込む
+  const loadPins = async () => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const res = await fetch(`${apiBase}/organizations/${organizationId}/drive-pins`, {
+        headers: { Authorization: `Bearer ${session.access_token}` },
+      });
+      const json = await res.json();
+      if (res.ok) {
+        const pinList: DriveItem[] = (json.pins || []).map((p: any) => ({
+          id: p.drive_file_id,
+          name: p.name || '',
+          mimeType: p.mime_type || '',
+          webViewLink: p.web_view_link || undefined,
+          iconLink: p.icon_link || undefined,
+        }));
+        setPins(pinList);
+        setPinnedIds(new Set(pinList.map(p => p.id)));
+      }
+    } catch (e) {
+      console.warn('[Drive] load pins error:', e);
+    }
+  };
+
+  // ピン追加 / 解除
+  const togglePin = async (item: DriveItem) => {
+    const isPinned = pinnedIds.has(item.id);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      if (isPinned) {
+        await fetch(
+          `${apiBase}/organizations/${organizationId}/drive-pins/${encodeURIComponent(item.id)}`,
+          { method: 'DELETE', headers: { Authorization: `Bearer ${session.access_token}` } },
+        );
+        setPinnedIds(prev => {
+          const n = new Set(prev);
+          n.delete(item.id);
+          return n;
+        });
+        setPins(prev => prev.filter(p => p.id !== item.id));
+      } else {
+        const res = await fetch(`${apiBase}/organizations/${organizationId}/drive-pins`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            fileId: item.id,
+            name: item.name,
+            mimeType: item.mimeType,
+            webViewLink: item.webViewLink,
+            iconLink: item.iconLink,
+          }),
+        });
+        if (res.ok) {
+          setPinnedIds(prev => new Set(prev).add(item.id));
+          setPins(prev => [item, ...prev]);
+        }
+      }
+    } catch (e) {
+      console.error('[Drive] toggle pin error:', e);
+    }
+  };
+
   useEffect(() => {
     loadSettings();
+    loadPins();
     const onRefresh = () => {
       loadSettings();
+      loadPins();
       if (currentFolderId) loadItems(currentFolderId, searchTerm);
     };
     window.addEventListener('appRefresh', onRefresh);
@@ -489,6 +569,54 @@ export function GoogleDriveSettings({
             </div>
           )}
 
+          {/* ===== ピン留めセクション ===== */}
+          {settings && !showSettings && pins.length > 0 && (
+            <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+              <div className="flex items-center gap-2 mb-3">
+                <Pin className="w-4 h-4 text-amber-500 fill-current" />
+                <h3 className="font-bold text-gray-900">ピン留め</h3>
+                <span className="text-xs text-gray-500">{pins.length}件</span>
+              </div>
+              <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {pins.map((p) => {
+                  const isFolder = p.mimeType === FOLDER_MIME;
+                  return (
+                    <li
+                      key={p.id}
+                      className="flex items-center gap-2 px-3 py-2 bg-amber-50/50 border border-amber-200 rounded-lg cursor-pointer hover:bg-amber-100/60 transition-colors"
+                      onClick={() => {
+                        if (isFolder) {
+                          // ピン経由でフォルダに入る (パンくずを差し替え)
+                          setBreadcrumb([
+                            { id: settings.root_folder_id, name: settings.root_folder_name || 'ルート' },
+                            { id: p.id, name: p.name },
+                          ]);
+                          setSearchInput('');
+                          setSearchTerm('');
+                        } else {
+                          setPreviewItem(p);
+                        }
+                      }}
+                    >
+                      <div className="w-7 h-7 flex items-center justify-center flex-shrink-0 bg-white rounded">
+                        {isFolder ? <FolderOpen className="w-4 h-4 text-blue-500" /> : <FileTypeIcon mimeType={p.mimeType} className="w-4 h-4" />}
+                      </div>
+                      <span className="flex-1 min-w-0 text-sm text-gray-900 truncate">{p.name}</span>
+                      <button
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); togglePin(p); }}
+                        title="ピンを外す"
+                        className="flex-shrink-0 p-1 text-amber-600 hover:bg-amber-100 rounded"
+                      >
+                        <PinOff className="w-3.5 h-3.5" />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+
           {/* ===== ブラウザ本体 ===== */}
           {settings && !showSettings && (
             <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
@@ -562,13 +690,15 @@ export function GoogleDriveSettings({
                 <ul className="divide-y divide-gray-100">
                   {sortedItems.map((item) => {
                     const isFolder = item.mimeType === FOLDER_MIME;
+                    const isPinned = pinnedIds.has(item.id);
                     return (
                       <li
                         key={item.id}
-                        className={`flex items-center gap-3 px-4 sm:px-6 py-3 transition-colors ${
-                          isFolder ? 'cursor-pointer hover:bg-blue-50/40 active:bg-blue-50' : 'hover:bg-gray-50'
-                        }`}
-                        onClick={() => isFolder && enterFolder(item)}
+                        className="flex items-center gap-3 px-4 sm:px-6 py-3 transition-colors cursor-pointer hover:bg-blue-50/40 active:bg-blue-50"
+                        onClick={() => {
+                          if (isFolder) enterFolder(item);
+                          else setPreviewItem(item);
+                        }}
                       >
                         <div className="w-9 h-9 flex items-center justify-center flex-shrink-0 bg-gray-50 rounded-lg">
                           {isFolder ? (
@@ -586,18 +716,20 @@ export function GoogleDriveSettings({
                             )}
                           </p>
                         </div>
-                        {!isFolder && item.webViewLink && (
-                          <a
-                            href={item.webViewLink}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="flex-shrink-0 inline-flex items-center gap-1 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg text-xs font-bold"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" />
-                            開く
-                          </a>
-                        )}
+                        {/* ピン留めボタン */}
+                        <button
+                          type="button"
+                          onClick={(e) => { e.stopPropagation(); togglePin(item); }}
+                          aria-label={isPinned ? 'ピンを外す' : 'ピン留め'}
+                          title={isPinned ? 'ピンを外す' : 'ホームにピン留め'}
+                          className={`flex-shrink-0 p-1.5 rounded-lg transition-colors ${
+                            isPinned
+                              ? 'text-amber-600 hover:bg-amber-50'
+                              : 'text-gray-300 hover:text-amber-500 hover:bg-amber-50'
+                          }`}
+                        >
+                          {isPinned ? <Pin className="w-4 h-4 fill-current" /> : <Pin className="w-4 h-4" />}
+                        </button>
                         {isFolder && (
                           <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
                         )}
@@ -624,6 +756,198 @@ export function GoogleDriveSettings({
             </div>
           )}
         </>
+      )}
+
+      {/* ===== プレビューモーダル ===== */}
+      {previewItem && (
+        <DrivePreviewModal
+          item={previewItem}
+          organizationId={organizationId}
+          apiBase={apiBase}
+          onClose={() => setPreviewItem(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+// =====================
+// プレビューモーダル
+// - 画像: Edge Function プロキシ経由でバイト取得 (Google ログイン不要)
+// - PDF / 動画 / Google Docs / Sheets / Slides: Drive embed iframe
+//   (この場合、ブラウザに Google アカウントでログインしている必要あり)
+// - その他のタイプ: メタ情報 + 「Drive で開く」リンクのみ
+// =====================
+function DrivePreviewModal({
+  item,
+  organizationId,
+  apiBase,
+  onClose,
+}: {
+  item: DriveItem;
+  organizationId: string;
+  apiBase: string;
+  onClose: () => void;
+}) {
+  const supabase = createClient();
+  const [imageObjectUrl, setImageObjectUrl] = useState<string | null>(null);
+  const [imageLoading, setImageLoading] = useState(false);
+  const [imageError, setImageError] = useState<string | null>(null);
+
+  const isImage = item.mimeType.startsWith('image/');
+  const isPdf = item.mimeType === 'application/pdf';
+  const isVideo = item.mimeType.startsWith('video/');
+  const isGoogleDoc = item.mimeType === 'application/vnd.google-apps.document';
+  const isGoogleSheet = item.mimeType === 'application/vnd.google-apps.spreadsheet';
+  const isGoogleSlide = item.mimeType === 'application/vnd.google-apps.presentation';
+  const useEmbed = isPdf || isVideo || isGoogleDoc || isGoogleSheet || isGoogleSlide;
+
+  // 画像はプロキシ経由で取得 → Object URL 化して <img> に渡す
+  useEffect(() => {
+    if (!isImage) return;
+    let active = true;
+    let createdUrl: string | null = null;
+    (async () => {
+      setImageLoading(true);
+      setImageError(null);
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session) throw new Error('未ログイン');
+        const res = await fetch(
+          `${apiBase}/organizations/${organizationId}/drive-file-bytes/${encodeURIComponent(item.id)}`,
+          { headers: { Authorization: `Bearer ${session.access_token}` } },
+        );
+        if (!res.ok) {
+          const t = await res.text().catch(() => '');
+          throw new Error(`画像の取得に失敗しました (${res.status}) ${t}`);
+        }
+        const blob = await res.blob();
+        if (!active) return;
+        createdUrl = URL.createObjectURL(blob);
+        setImageObjectUrl(createdUrl);
+      } catch (e: any) {
+        if (active) setImageError(e?.message || 'エラーが発生しました');
+      } finally {
+        if (active) setImageLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [isImage, item.id, organizationId, apiBase, supabase]);
+
+  // Drive embed プレビュー URL
+  const embedSrc = useMemo(() => {
+    if (isGoogleDoc) return `https://docs.google.com/document/d/${item.id}/preview`;
+    if (isGoogleSheet) return `https://docs.google.com/spreadsheets/d/${item.id}/preview`;
+    if (isGoogleSlide) return `https://docs.google.com/presentation/d/${item.id}/preview`;
+    return `https://drive.google.com/file/d/${item.id}/preview`;
+  }, [item.id, isGoogleDoc, isGoogleSheet, isGoogleSlide]);
+
+  return (
+    <div
+      className="fixed inset-0 z-[70] flex flex-col bg-black/85"
+      onClick={onClose}
+    >
+      {/* ヘッダー */}
+      <div
+        className="flex items-center gap-3 px-3 sm:px-4 py-2 bg-black/40 text-white"
+        onClick={(e) => e.stopPropagation()}
+        style={{ paddingTop: 'calc(0.5rem + env(safe-area-inset-top, 0px))' }}
+      >
+        <FileTypeIcon mimeType={item.mimeType} className="w-5 h-5 flex-shrink-0" />
+        <p className="flex-1 min-w-0 text-sm truncate">{item.name}</p>
+        {item.webViewLink && (
+          <a
+            href={item.webViewLink}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex-shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 bg-white/15 hover:bg-white/25 rounded-lg text-xs"
+            title="Drive で開く"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Drive で開く</span>
+          </a>
+        )}
+        <button
+          type="button"
+          onClick={onClose}
+          className="flex-shrink-0 p-1.5 hover:bg-white/15 rounded-lg"
+          aria-label="閉じる"
+        >
+          <X className="w-5 h-5" />
+        </button>
+      </div>
+
+      {/* 本体 */}
+      <div
+        className="flex-1 min-h-0 flex items-center justify-center p-2 sm:p-4 overflow-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {isImage ? (
+          imageLoading ? (
+            <Loader2 className="w-8 h-8 animate-spin text-white" />
+          ) : imageError ? (
+            <div className="text-center text-white">
+              <AlertTriangle className="w-8 h-8 mx-auto mb-2 text-amber-400" />
+              <p className="text-sm">{imageError}</p>
+              {item.webViewLink && (
+                <a
+                  href={item.webViewLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 mt-3 px-3 py-1.5 bg-white/20 hover:bg-white/30 rounded-lg text-xs"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Drive で開く
+                </a>
+              )}
+            </div>
+          ) : imageObjectUrl ? (
+            <img
+              src={imageObjectUrl}
+              alt={item.name}
+              className="max-w-full max-h-full object-contain rounded-lg shadow-2xl bg-white"
+            />
+          ) : null
+        ) : useEmbed ? (
+          <iframe
+            src={embedSrc}
+            title={item.name}
+            allow="autoplay"
+            className="w-full h-full bg-white rounded-lg shadow-2xl"
+            style={{ minHeight: '60vh', border: 0 }}
+          />
+        ) : (
+          <div className="text-center text-white max-w-sm">
+            <FileTypeIcon mimeType={item.mimeType} className="w-12 h-12 mx-auto mb-3 text-white/70" />
+            <p className="text-sm break-all mb-1">{item.name}</p>
+            <p className="text-xs text-white/60 mb-4">このファイル形式はアプリ内プレビューに対応していません</p>
+            {item.webViewLink && (
+              <a
+                href={item.webViewLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 bg-white/15 hover:bg-white/25 rounded-lg text-sm"
+              >
+                <ExternalLink className="w-4 h-4" />
+                Drive で開く
+              </a>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* PDF / Embed プレビューについての注釈 */}
+      {useEmbed && (
+        <div
+          className="px-3 sm:px-4 py-2 bg-black/40 text-white/70 text-[11px] text-center"
+          onClick={(e) => e.stopPropagation()}
+          style={{ paddingBottom: 'calc(0.5rem + env(safe-area-inset-bottom, 0px))' }}
+        >
+          表示されない場合は同じブラウザで Google にログインしてください
+        </div>
       )}
     </div>
   );

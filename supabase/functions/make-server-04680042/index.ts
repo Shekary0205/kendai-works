@@ -4577,6 +4577,137 @@ app.get("/make-server-04680042/organizations/:organizationId/drive-list", async 
   }
 });
 
+// Drive ファイルの実体を取得してそのまま転送 (画像プレビュー用プロキシ)
+// - ユーザーが Google にログインしていなくても画像を見られるようにする
+// - サイズが大きいファイル (動画など) は使わず、画像のみ想定
+app.get("/make-server-04680042/organizations/:organizationId/drive-file-bytes/:fileId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const fileId = c.req.param('fileId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    const supabase = createClient();
+    const { data: { user } } = await supabase.auth.getUser(accessToken);
+    if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
+
+    const sa = getGoogleServiceAccount();
+    if (!sa) return c.json({ error: 'Google サービスアカウント未設定' }, 500);
+
+    // alt=media でバイナリ取得
+    const res = await driveFetch(`/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`);
+    if (!res.ok) {
+      const text = await res.text();
+      return c.json({ error: `Drive API エラー (${res.status}): ${text}` }, res.status === 403 ? 403 : 500);
+    }
+    // Edge Function はバイナリのまま中継できる
+    const headers = new Headers();
+    const contentType = res.headers.get('content-type') || 'application/octet-stream';
+    headers.set('content-type', contentType);
+    headers.set('cache-control', 'private, max-age=300');
+    return new Response(res.body, { status: 200, headers });
+  } catch (error: any) {
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// === ピン留め ===
+// 一覧
+app.get("/make-server-04680042/organizations/:organizationId/drive-pins", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    const supabase = createClient();
+    const { data: { user } } = await supabase.auth.getUser(accessToken);
+    if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
+
+    const { data: pins } = await supabase
+      .from('organization_drive_pins')
+      .select('*')
+      .eq('organization_id', organizationId)
+      .order('pinned_at', { ascending: false });
+    return c.json({ success: true, pins: pins || [] });
+  } catch (error: any) {
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// 追加 (body: { fileId, name, mimeType, webViewLink, iconLink? })
+app.post("/make-server-04680042/organizations/:organizationId/drive-pins", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    const supabase = createClient();
+    const { data: { user } } = await supabase.auth.getUser(accessToken);
+    if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
+
+    const body = await c.req.json().catch(() => ({}));
+    const fileId = (body.fileId || '').toString().trim();
+    if (!fileId) return c.json({ error: 'fileId が必要です' }, 400);
+
+    const { error: upsertErr, data: pin } = await supabase
+      .from('organization_drive_pins')
+      .upsert({
+        organization_id: organizationId,
+        drive_file_id: fileId,
+        name: body.name || '',
+        mime_type: body.mimeType || '',
+        web_view_link: body.webViewLink || null,
+        icon_link: body.iconLink || null,
+        pinned_by: user.id,
+        pinned_at: new Date().toISOString(),
+      }, { onConflict: 'organization_id,drive_file_id' })
+      .select()
+      .single();
+    if (upsertErr) {
+      console.error('[Drive] pin upsert error:', upsertErr);
+      return c.json({ error: 'ピン留めに失敗しました' }, 500);
+    }
+    return c.json({ success: true, pin });
+  } catch (error: any) {
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// 解除
+app.delete("/make-server-04680042/organizations/:organizationId/drive-pins/:fileId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const fileId = c.req.param('fileId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    const supabase = createClient();
+    const { data: { user } } = await supabase.auth.getUser(accessToken);
+    if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
+
+    await supabase
+      .from('organization_drive_pins')
+      .delete()
+      .eq('organization_id', organizationId)
+      .eq('drive_file_id', fileId);
+    return c.json({ success: true });
+  } catch (error: any) {
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
 // 単一ファイル/フォルダのメタ情報 (パンくず生成用)
 app.get("/make-server-04680042/organizations/:organizationId/drive-meta/:fileId", async (c) => {
   try {
