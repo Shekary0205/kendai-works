@@ -37,6 +37,8 @@ import {
   Pin,
   PinOff,
   Upload,
+  Clock,
+  CalendarRange,
 } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -201,6 +203,53 @@ export function GoogleDriveSettings({
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<{ current: number; total: number; name: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // 表示モード: 'browse' (通常のフォルダブラウザ) / 'today' / 'recent7'
+  type ViewMode = 'browse' | 'today' | 'recent7';
+  const [viewMode, setViewMode] = useState<ViewMode>('browse');
+  const [recentItems, setRecentItems] = useState<DriveItem[]>([]);
+  const [recentLoading, setRecentLoading] = useState(false);
+  const [recentError, setRecentError] = useState<string | null>(null);
+
+  // モード切替時に該当モードのデータをロード
+  const loadRecent = async (mode: 'today' | 'recent7') => {
+    setRecentLoading(true);
+    setRecentError(null);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const params = new URLSearchParams();
+      if (mode === 'today') {
+        params.set('mode', 'today');
+      } else {
+        params.set('days', '7');
+      }
+      const res = await fetch(
+        `${apiBase}/organizations/${organizationId}/drive-recent?${params.toString()}`,
+        { headers: { Authorization: `Bearer ${session.access_token}` } },
+      );
+      const json = await res.json();
+      if (!res.ok) {
+        setRecentError(json.error || '取得に失敗しました');
+        setRecentItems([]);
+      } else {
+        setRecentItems(json.files || []);
+      }
+    } catch (e: any) {
+      setRecentError(e?.message || 'エラーが発生しました');
+      setRecentItems([]);
+    } finally {
+      setRecentLoading(false);
+    }
+  };
+
+  // モードが today/recent7 になったら fetch
+  useEffect(() => {
+    if (viewMode === 'today' || viewMode === 'recent7') {
+      loadRecent(viewMode);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewMode]);
 
   const isAdmin = currentUserRole === 'admin';
   const currentFolderId = breadcrumb.length > 0 ? breadcrumb[breadcrumb.length - 1].id : null;
@@ -901,8 +950,114 @@ export function GoogleDriveSettings({
             </div>
           )}
 
-          {/* ===== ブラウザ本体 ===== */}
+          {/* 表示モード切替タブ */}
           {settings && !showSettings && (
+            <div className="bg-white rounded-xl shadow-sm p-1.5 flex items-center gap-1 overflow-x-auto">
+              {([
+                { id: 'browse' as ViewMode, label: 'ファイル', icon: FolderOpen },
+                { id: 'today' as ViewMode, label: '本日更新', icon: Clock },
+                { id: 'recent7' as ViewMode, label: '直近7日', icon: CalendarRange },
+              ]).map(t => {
+                const Active = viewMode === t.id;
+                const Icon = t.icon;
+                return (
+                  <button
+                    key={t.id}
+                    onClick={() => setViewMode(t.id)}
+                    className={`flex-shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-bold transition-colors ${
+                      Active
+                        ? 'bg-blue-50 text-blue-700 border-2 border-blue-300'
+                        : 'text-gray-600 hover:bg-gray-50 border-2 border-transparent'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4" />
+                    <span>{t.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* ===== 「本日 / 直近7日」モード: 最近更新ファイル一覧 ===== */}
+          {settings && !showSettings && (viewMode === 'today' || viewMode === 'recent7') && (
+            <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
+              <div className="px-4 sm:px-6 py-3 border-b border-gray-100 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  {viewMode === 'today' ? <Clock className="w-4 h-4 text-blue-500" /> : <CalendarRange className="w-4 h-4 text-blue-500" />}
+                  <h3 className="font-bold text-gray-900">
+                    {viewMode === 'today' ? '本日更新されたファイル' : '直近7日に更新されたファイル'}
+                  </h3>
+                  {!recentLoading && (
+                    <span className="text-xs text-gray-500">{recentItems.length}件</span>
+                  )}
+                </div>
+                <button
+                  onClick={() => loadRecent(viewMode)}
+                  disabled={recentLoading}
+                  className="p-2 text-gray-600 hover:bg-gray-100 rounded-lg disabled:opacity-50"
+                  title="再読み込み"
+                >
+                  <RefreshCw className={`w-4 h-4 ${recentLoading ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
+              {recentLoading ? (
+                <div className="py-12 flex items-center justify-center">
+                  <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
+                </div>
+              ) : recentError ? (
+                <div className="p-6 bg-red-50 border-y border-red-200">
+                  <pre className="text-sm text-red-700 whitespace-pre-wrap break-words">{recentError}</pre>
+                </div>
+              ) : recentItems.length === 0 ? (
+                <div className="py-12 text-center text-sm text-gray-500">
+                  {viewMode === 'today' ? '本日更新されたファイルはありません' : '直近7日に更新されたファイルはありません'}
+                </div>
+              ) : (
+                <ul className="divide-y divide-gray-100">
+                  {recentItems.map((item) => {
+                    const isFolder = item.mimeType === FOLDER_MIME;
+                    return (
+                      <li
+                        key={item.id}
+                        className="flex items-center gap-3 px-4 sm:px-6 py-3 hover:bg-gray-50 transition-colors"
+                      >
+                        <div className="w-9 h-9 flex items-center justify-center flex-shrink-0 bg-gray-50 rounded-lg">
+                          {isFolder ? (
+                            <FolderOpen className="w-5 h-5 text-blue-500" />
+                          ) : (
+                            <FileTypeIcon mimeType={item.mimeType} />
+                          )}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-medium text-gray-900 truncate">{item.name}</p>
+                          <p className="text-xs text-gray-500">
+                            {formatDate(item.modifiedTime)}
+                            {item.size && !isFolder && (
+                              <span className="ml-2">{formatSize(item.size)}</span>
+                            )}
+                          </p>
+                        </div>
+                        {item.webViewLink && (
+                          <a
+                            href={item.webViewLink}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex-shrink-0 inline-flex items-center gap-1 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg text-xs font-bold"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            開く
+                          </a>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {/* ===== ブラウザ本体 ===== */}
+          {settings && !showSettings && viewMode === 'browse' && (
             <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
               {/* パンくず + 検索 */}
               <div className="px-4 sm:px-6 py-3 border-b border-gray-100 space-y-2">

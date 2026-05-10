@@ -4802,6 +4802,95 @@ app.post("/make-server-04680042/organizations/:organizationId/drive-upload", asy
   }
 });
 
+// 最近更新されたファイル一覧
+// クエリ:
+//   - days=1   : 当日 (ローカル日付の 00:00:00 以降)
+//   - days=N   : N 日前以降 (24h * N)
+//   - includeFolders=1: フォルダも含める (デフォルトはファイルのみ)
+app.get("/make-server-04680042/organizations/:organizationId/drive-recent", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    const supabase = createClient();
+    const { data: { user } } = await supabase.auth.getUser(accessToken);
+    if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
+
+    const sa = getGoogleServiceAccount();
+    if (!sa) return c.json({ error: 'Google サービスアカウント未設定' }, 500);
+
+    const { data: settings } = await supabase
+      .from('organization_drive_settings')
+      .select('root_folder_id')
+      .eq('organization_id', organizationId)
+      .maybeSingle();
+    if (!settings?.root_folder_id) {
+      return c.json({ error: 'Drive 連携が設定されていません' }, 400);
+    }
+
+    const daysParam = parseInt(c.req.query('days') || '7', 10);
+    const days = Math.min(Math.max(daysParam || 7, 1), 90);
+    const includeFolders = c.req.query('includeFolders') === '1';
+    const mode = c.req.query('mode') || 'rolling'; // 'rolling' (24h*N) or 'today'
+
+    // 開始時刻 (UTC)
+    let sinceIso: string;
+    if (mode === 'today') {
+      // クライアントの日付の 00:00 (JST) → UTC に変換
+      // Edge Function は UTC で動くので、JST の 00:00 = UTC の前日 15:00
+      const nowJst = new Date(Date.now() + 9 * 60 * 60 * 1000); // shift to JST
+      const y = nowJst.getUTCFullYear();
+      const m = nowJst.getUTCMonth();
+      const d = nowJst.getUTCDate();
+      const startJst = new Date(Date.UTC(y, m, d, 0, 0, 0));
+      const startUtc = new Date(startJst.getTime() - 9 * 60 * 60 * 1000);
+      sinceIso = startUtc.toISOString();
+    } else {
+      sinceIso = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+    }
+
+    // Drive クエリ: ゴミ箱除外 + 更新時刻フィルタ + フォルダ除外 (デフォルト)
+    const qParts = [
+      'trashed = false',
+      `modifiedTime > '${sinceIso}'`,
+    ];
+    if (!includeFolders) {
+      qParts.push("mimeType != 'application/vnd.google-apps.folder'");
+    }
+    const q = qParts.join(' and ');
+
+    const params = new URLSearchParams({
+      q,
+      pageSize: '100',
+      supportsAllDrives: 'true',
+      includeItemsFromAllDrives: 'true',
+      corpora: 'allDrives',
+      orderBy: 'modifiedTime desc',
+      fields: 'files(id,name,mimeType,webViewLink,iconLink,thumbnailLink,modifiedTime,size,parents,driveId)',
+    });
+
+    const res = await driveFetch(`/files?${params.toString()}`);
+    if (!res.ok) {
+      const text = await res.text();
+      return c.json({ error: `Drive API エラー (${res.status}): ${text}` }, res.status === 403 ? 403 : 500);
+    }
+    const data = await res.json();
+    return c.json({
+      success: true,
+      files: data.files || [],
+      since: sinceIso,
+      mode,
+      days,
+    });
+  } catch (error: any) {
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
 // 単一ファイル/フォルダのメタ情報 (パンくず生成用)
 app.get("/make-server-04680042/organizations/:organizationId/drive-meta/:fileId", async (c) => {
   try {
