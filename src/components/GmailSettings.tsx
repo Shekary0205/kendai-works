@@ -19,14 +19,14 @@ import {
   Inbox,
   MailQuestion,
   FileEdit,
-  ShieldCheck,
   RefreshCw,
   Link as LinkIcon,
   Unlink,
   Send,
   Users,
-  Trash2,
   Check,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -73,7 +73,7 @@ interface DraftApproval {
   approvers: { user_id: string; name: string; approved_at: string }[];
 }
 
-type GmailTab = 'inbox' | 'unreplied' | 'drafts' | 'approvals';
+type GmailTab = 'inbox' | 'unreplied' | 'drafts';
 
 export function GmailSettings({
   organizationId,
@@ -105,9 +105,12 @@ export function GmailSettings({
   const [drafts, setDrafts] = useState<GmailDraft[]>([]);
   const [draftsLoading, setDraftsLoading] = useState(false);
 
-  // 承認 (組織共有された下書き)
+  // 承認 (組織共有された下書き) - 下書きタブで参照
   const [approvals, setApprovals] = useState<DraftApproval[]>([]);
   const [approvalsLoading, setApprovalsLoading] = useState(false);
+
+  // 各下書き行で「確認したN人」を展開しているか
+  const [expandedApproverDraftIds, setExpandedApproverDraftIds] = useState<Set<string>>(new Set());
 
   const [error, setError] = useState<string | null>(null);
 
@@ -286,29 +289,54 @@ export function GmailSettings({
     if (tab === 'inbox') loadInbox();
     else if (tab === 'unreplied') loadUnreplied();
     else if (tab === 'drafts') { loadDrafts(); loadApprovals(); }
-    else if (tab === 'approvals') loadApprovals();
     // eslint-disable-next-line
   }, [tab, connected]);
 
-  // 下書きを共有
-  const shareDraft = async (draftId: string) => {
+  // 確認済みボタンのトグル: 共有 + 自分の承認を一発で行う
+  // - 既に承認済み → 自分の承認を取り消し
+  // - まだ共有もされていない → 共有を作成して自分を承認に追加
+  // - 共有はあるが未承認 → 自分を承認に追加
+  const toggleConfirmDraft = async (draftId: string) => {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) return;
-    const r = await fetch(`${apiBase}/organizations/${organizationId}/gmail/drafts/share`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ draftId }),
-    });
-    if (!r.ok) {
-      const j = await r.json().catch(() => ({}));
-      alert(j.error || '共有に失敗しました');
-      return;
+    const headers = { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' };
+    const existing = approvals.find(a => a.draft_id === draftId);
+    try {
+      if (existing?.i_approved) {
+        // 取り消し
+        await fetch(`${apiBase}/organizations/${organizationId}/gmail/drafts/unapprove`, {
+          method: 'POST', headers,
+          body: JSON.stringify({ approvalId: existing.id }),
+        });
+      } else {
+        if (!existing) {
+          // 共有 (作成) ここで初めて共有レコードができる
+          const r = await fetch(`${apiBase}/organizations/${organizationId}/gmail/drafts/share`, {
+            method: 'POST', headers, body: JSON.stringify({ draftId }),
+          });
+          if (!r.ok) {
+            const j = await r.json().catch(() => ({}));
+            throw new Error(j.error || '共有に失敗しました');
+          }
+        }
+        // 承認を追加 (draftId 経由で approval を解決する版を使う)
+        const r2 = await fetch(`${apiBase}/organizations/${organizationId}/gmail/drafts/approve`, {
+          method: 'POST', headers, body: JSON.stringify({ draftId }),
+        });
+        if (!r2.ok) {
+          const j = await r2.json().catch(() => ({}));
+          throw new Error(j.error || '確認の登録に失敗しました');
+        }
+      }
+      await loadApprovals();
+    } catch (e: any) {
+      setError(e?.message || '確認操作に失敗しました');
     }
-    await loadApprovals();
   };
 
+  // 共有解除 (作成者がやり直したい時用)
   const unshareDraft = async (draftId: string) => {
-    if (!confirm('この下書きの送信許可を取り下げます。よろしいですか？')) return;
+    if (!confirm('この下書きの共有を取り下げます。確認した記録もすべて消えます。よろしいですか？')) return;
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) return;
     await fetch(`${apiBase}/organizations/${organizationId}/gmail/drafts/unshare`, {
@@ -319,28 +347,15 @@ export function GmailSettings({
     await loadApprovals();
   };
 
-  // 承認 / 取消
-  const approve = async (a: DraftApproval) => {
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session) return;
-    const action = a.i_approved ? 'unapprove' : 'approve';
-    await fetch(`${apiBase}/organizations/${organizationId}/gmail/drafts/${action}`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ approvalId: a.id }),
-    });
-    await loadApprovals();
-  };
-
   // 送信
-  const sendDraft = async (a: DraftApproval) => {
-    if (!confirm(`下書き「${a.subject || '(件名なし)'}」を送信します。よろしいですか？`)) return;
+  const sendDraft = async (draftId: string, subject: string) => {
+    if (!confirm(`下書き「${subject || '(件名なし)'}」を送信します。よろしいですか？`)) return;
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) return;
     const r = await fetch(`${apiBase}/organizations/${organizationId}/gmail/drafts/send`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ draftId: a.draft_id }),
+      body: JSON.stringify({ draftId }),
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) {
@@ -352,14 +367,62 @@ export function GmailSettings({
     await loadDrafts();
   };
 
-  // 共有済みの draft を高速判定するための Set
-  const sharedIds = new Set(approvals.map(a => a.draft_id));
+  const toggleApproverExpand = (draftId: string) => {
+    setExpandedApproverDraftIds(prev => {
+      const next = new Set(prev);
+      if (next.has(draftId)) next.delete(draftId);
+      else next.add(draftId);
+      return next;
+    });
+  };
+
+  // 下書き一覧 (自分のもの + 団体内で共有されたもの) を統合
+  // approvals に含まれる "他人の" 下書きと、自分の Gmail から取得した drafts を結合
+  type CombinedDraft = {
+    draftId: string;
+    isOwn: boolean;
+    ownerName: string;
+    subject: string;
+    to: string;
+    preview: string;
+    approval?: DraftApproval;
+  };
+  const combinedDrafts: CombinedDraft[] = (() => {
+    const out: CombinedDraft[] = [];
+    const ownIds = new Set<string>();
+    for (const d of drafts) {
+      ownIds.add(d.id);
+      const a = approvals.find(x => x.draft_id === d.id);
+      out.push({
+        draftId: d.id,
+        isOwn: true,
+        ownerName: 'あなた',
+        subject: d.subject,
+        to: d.to,
+        preview: a?.body_preview || d.snippet || '',
+        approval: a,
+      });
+    }
+    for (const a of approvals) {
+      if (ownIds.has(a.draft_id)) continue; // 自分のは既に追加済み
+      if (a.draft_owner_user_id === currentUserId) continue; // 念のため
+      out.push({
+        draftId: a.draft_id,
+        isOwn: false,
+        ownerName: a.owner_name,
+        subject: a.subject || '(件名なし)',
+        to: a.to_recipients || '',
+        preview: a.body_preview || '',
+        approval: a,
+      });
+    }
+    return out;
+  })();
 
   const tabs: { id: GmailTab; label: string; icon: any }[] = [
     { id: 'inbox', label: '受信箱', icon: Inbox },
     { id: 'unreplied', label: '未返信(30日)', icon: MailQuestion },
     { id: 'drafts', label: '下書き', icon: FileEdit },
-    { id: 'approvals', label: '送信許可', icon: ShieldCheck },
   ];
 
   return (
@@ -523,136 +586,109 @@ export function GmailSettings({
             </SectionCard>
           )}
 
-          {/* 下書き */}
+          {/* 下書き (確認 + 送信許可ワークフロー統合) */}
           {tab === 'drafts' && (
-            <SectionCard title="下書き" icon={FileEdit} loading={draftsLoading} onRefresh={() => { loadDrafts(); loadApprovals(); }}>
+            <SectionCard title="下書き" icon={FileEdit} loading={draftsLoading || approvalsLoading} onRefresh={() => { loadDrafts(); loadApprovals(); }}>
               <p className="px-4 sm:px-6 py-2 text-xs text-gray-500 bg-gray-50 border-b border-gray-100">
-                Gmail 上の下書きを「送信許可」のために団体内に共有できます
+                自分の下書き + 団体内で共有された下書きの一覧。
+                「確認済み」をタップすると送信許可を登録します (初回タップで自動共有、複数人可)
               </p>
-              {drafts.length === 0 ? (
+              {combinedDrafts.length === 0 ? (
                 <Empty text="下書きはありません" />
               ) : (
                 <ul className="divide-y divide-gray-100">
-                  {drafts.map(d => {
-                    const isShared = sharedIds.has(d.id);
+                  {combinedDrafts.map(d => {
+                    const a = d.approval;
+                    const isSent = !!a?.sent_at;
+                    const approvalCount = a?.approval_count || 0;
+                    const iApproved = a?.i_approved || false;
+                    const expanded = expandedApproverDraftIds.has(d.draftId);
                     return (
-                      <li key={d.id} className="px-4 sm:px-6 py-3 flex items-start gap-3">
-                        <FileEdit className="w-5 h-5 text-gray-400 flex-shrink-0 mt-0.5" />
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-bold text-gray-900 truncate">{d.subject || '(件名なし)'}</p>
-                          <p className="text-xs text-gray-500 truncate">宛先: {d.to || '(未指定)'}</p>
-                          {d.snippet && <p className="text-xs text-gray-600 truncate mt-1">{d.snippet}</p>}
-                        </div>
-                        {isShared ? (
-                          <button
-                            onClick={() => unshareDraft(d.id)}
-                            className="flex-shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-gray-600 hover:bg-gray-100 rounded-lg"
-                            title="共有を取り消す"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" /> 共有取消
-                          </button>
-                        ) : (
-                          <button
-                            onClick={() => shareDraft(d.id)}
-                            className="flex-shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 text-xs bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg font-bold"
-                            title="団体に送信許可を求める"
-                          >
-                            <ShieldCheck className="w-3.5 h-3.5" /> 送信許可を求める
-                          </button>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </SectionCard>
-          )}
-
-          {/* 送信許可 */}
-          {tab === 'approvals' && (
-            <SectionCard title="送信許可ワークフロー" icon={ShieldCheck} loading={approvalsLoading} onRefresh={loadApprovals}>
-              <p className="px-4 sm:px-6 py-2 text-xs text-gray-500 bg-gray-50 border-b border-gray-100">
-                団体内で共有された下書きの一覧。確認ボタンで送信許可を出せます (複数人可)
-              </p>
-              {approvals.length === 0 ? (
-                <Empty text="共有された下書きはありません" />
-              ) : (
-                <ul className="divide-y divide-gray-100">
-                  {approvals.map(a => {
-                    const isOwner = a.draft_owner_user_id === currentUserId;
-                    const isSent = !!a.sent_at;
-                    return (
-                      <li key={a.id} className="px-4 sm:px-6 py-4 space-y-2">
-                        <div className="flex items-start justify-between gap-3">
+                      <li key={d.draftId} className="px-4 sm:px-6 py-4 space-y-2">
+                        <div className="flex items-start gap-3">
+                          <FileEdit className="w-5 h-5 text-gray-400 flex-shrink-0 mt-0.5" />
                           <div className="flex-1 min-w-0">
-                            <div className="flex items-center gap-2 mb-1">
-                              <p className="text-sm font-bold text-gray-900 truncate">{a.subject || '(件名なし)'}</p>
+                            <div className="flex items-center gap-2 mb-1 flex-wrap">
+                              <p className="text-sm font-bold text-gray-900 truncate">{d.subject || '(件名なし)'}</p>
                               {isSent && <span className="px-1.5 py-0.5 text-[10px] bg-emerald-100 text-emerald-700 rounded">送信済</span>}
+                              {!d.isOwn && (
+                                <span className="px-1.5 py-0.5 text-[10px] bg-purple-100 text-purple-700 rounded">{d.ownerName} の下書き</span>
+                              )}
                             </div>
-                            <p className="text-xs text-gray-500 truncate">宛先: {a.to_recipients || '(未指定)'}</p>
-                            <p className="text-xs text-gray-400 mt-0.5">起案: {a.owner_name}・{new Date(a.shared_at).toLocaleString('ja-JP')}</p>
-                            {a.body_preview && (
-                              <pre className="mt-2 px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg text-xs text-gray-700 whitespace-pre-wrap break-words max-h-40 overflow-y-auto">
-                                {a.body_preview}
-                              </pre>
+                            <p className="text-xs text-gray-500 truncate">宛先: {d.to || '(未指定)'}</p>
+                            {d.preview && (
+                              <p className="text-xs text-gray-600 line-clamp-2 mt-1">{d.preview}</p>
                             )}
                           </div>
                         </div>
 
-                        {/* 承認状況 */}
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <Users className="w-3.5 h-3.5 text-gray-500" />
-                          <span className="text-xs text-gray-600 font-medium">
-                            送信許可 {a.approval_count} 件
-                          </span>
-                          {a.approvers.length > 0 && (
-                            <div className="flex items-center gap-1 flex-wrap">
-                              {a.approvers.map(p => (
-                                <span
-                                  key={p.user_id}
-                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded text-[10px]"
-                                  title={`${p.name} - ${new Date(p.approved_at).toLocaleString('ja-JP')}`}
-                                >
-                                  <CheckCircle2 className="w-2.5 h-2.5" />
-                                  {p.name}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-
-                        {/* アクション */}
+                        {/* アクション + 承認状況 */}
                         {!isSent && (
-                          <div className="flex items-center gap-2 pt-1 flex-wrap">
-                            {!isOwner && (
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => toggleConfirmDraft(d.draftId)}
+                              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                                iApproved
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                                  : 'bg-blue-50 hover:bg-blue-100 text-blue-700 border-blue-200'
+                              }`}
+                              title={iApproved ? '確認を取り消す' : '送信許可を出す'}
+                            >
+                              {iApproved
+                                ? <><CheckCircle2 className="w-3.5 h-3.5" /> 確認済み (取消)</>
+                                : <><Check className="w-3.5 h-3.5" /> 確認済み</>
+                              }
+                            </button>
+
+                            {/* 確認した人の一覧トグル */}
+                            <button
+                              type="button"
+                              onClick={() => toggleApproverExpand(d.draftId)}
+                              disabled={approvalCount === 0}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 rounded-lg text-xs font-bold disabled:opacity-50 disabled:cursor-not-allowed"
+                              title={approvalCount > 0 ? '確認した人を表示' : 'まだ誰も確認していません'}
+                            >
+                              <Users className="w-3.5 h-3.5" />
+                              確認 {approvalCount}人
+                              {approvalCount > 0 && (expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />)}
+                            </button>
+
+                            {d.isOwn && (
                               <button
-                                onClick={() => approve(a)}
-                                className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold border ${
-                                  a.i_approved
-                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
-                                    : 'bg-blue-50 hover:bg-blue-100 text-blue-700 border-blue-200'
-                                }`}
+                                type="button"
+                                onClick={() => sendDraft(d.draftId, d.subject)}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 bg-red-500 hover:bg-red-600 text-white rounded-lg text-xs font-bold"
+                                title="この下書きを送信"
                               >
-                                {a.i_approved ? <><CheckCircle2 className="w-3.5 h-3.5" /> 確認済 (取消)</> : <><Check className="w-3.5 h-3.5" /> 確認</>}
+                                <Send className="w-3.5 h-3.5" /> 送信
                               </button>
                             )}
-                            {isOwner && (
-                              <>
-                                <button
-                                  onClick={() => sendDraft(a)}
-                                  className="inline-flex items-center gap-1 px-3 py-1.5 bg-red-500 hover:bg-red-600 text-white rounded-lg text-xs font-bold"
-                                  title="この下書きを送信"
-                                >
-                                  <Send className="w-3.5 h-3.5" /> 送信
-                                </button>
-                                <button
-                                  onClick={() => unshareDraft(a.draft_id)}
-                                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs text-gray-600 hover:bg-gray-100 rounded-lg"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" /> 共有取消
-                                </button>
-                              </>
+                            {d.isOwn && a && (
+                              <button
+                                type="button"
+                                onClick={() => unshareDraft(d.draftId)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-gray-500 hover:bg-gray-100 rounded-lg"
+                                title="共有 + 確認記録を取り消す"
+                              >
+                                共有取消
+                              </button>
                             )}
+                          </div>
+                        )}
+
+                        {/* 確認した人の一覧 (展開時) */}
+                        {expanded && a && a.approvers.length > 0 && (
+                          <div className="ml-1 pl-4 border-l-2 border-emerald-200 space-y-1">
+                            {a.approvers.map(p => (
+                              <div key={p.user_id} className="flex items-center gap-2 text-xs">
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0" />
+                                <span className="text-gray-900 font-medium">{p.name}</span>
+                                <span className="text-gray-400">
+                                  {new Date(p.approved_at).toLocaleString('ja-JP', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                                </span>
+                              </div>
+                            ))}
                           </div>
                         )}
                       </li>
@@ -709,6 +745,45 @@ function Empty({ text }: { text: string }) {
   return <div className="py-12 text-center text-sm text-gray-500">{text}</div>;
 }
 
+// Gmail アプリで開く (なければブラウザ)。Capacitor / モバイル / デスクトップ判別。
+//   - iOS: googlegmail:// スキームでアプリ起動。インストール済みなら OS が引き取る。
+//     インストールされていない場合は時間内に visibility が変わらないことを検知して
+//     web にフォールバック。
+//   - Android: intent:// 形式で Gmail パッケージを直接指定し、未インストール時の
+//     S.browser_fallback_url を web URL にしておく (OS が自動でフォールバック)。
+//   - デスクトップ: そのまま web の Gmail を新規タブで開く。
+function openInGmailApp(threadId: string) {
+  const ua = (navigator.userAgent || '').toLowerCase();
+  const isAndroid = ua.includes('android');
+  const isIOS = /iphone|ipad|ipod/.test(ua);
+  const webUrl = `https://mail.google.com/mail/u/0/#inbox/${threadId}`;
+
+  if (isAndroid) {
+    // Android intent → Gmail app or fallback to web
+    const intentUrl = `intent://#Intent;scheme=googlegmail;package=com.google.android.gm;S.browser_fallback_url=${encodeURIComponent(webUrl)};end`;
+    window.location.href = intentUrl;
+    return;
+  }
+
+  if (isIOS) {
+    // iOS: try Gmail app scheme, fall back to web after a short delay if app didn't take over
+    let appOpened = false;
+    const onVis = () => { if (document.hidden) appOpened = true; };
+    document.addEventListener('visibilitychange', onVis);
+    window.location.href = 'googlegmail://';
+    window.setTimeout(() => {
+      document.removeEventListener('visibilitychange', onVis);
+      if (!appOpened) {
+        window.open(webUrl, '_blank', 'noopener,noreferrer');
+      }
+    }, 1200);
+    return;
+  }
+
+  // Desktop
+  window.open(webUrl, '_blank', 'noopener,noreferrer');
+}
+
 function MessageRow({ m, onDismiss }: { m: GmailMessage; onDismiss?: () => void }) {
   const fromName = m.from?.replace(/<.+>/, '').trim() || m.from;
   const dateStr = m.date ? new Date(m.date).toLocaleString('ja-JP', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
@@ -724,16 +799,15 @@ function MessageRow({ m, onDismiss }: { m: GmailMessage; onDismiss?: () => void 
         {m.snippet && <p className="text-xs text-gray-600 line-clamp-2 mt-0.5">{m.snippet}</p>}
       </div>
       <div className="flex flex-col sm:flex-row items-end sm:items-center gap-1.5 flex-shrink-0">
-        <a
-          href={`https://mail.google.com/mail/u/0/#inbox/${m.threadId}`}
-          target="_blank"
-          rel="noopener noreferrer"
+        <button
+          type="button"
+          onClick={() => openInGmailApp(m.threadId)}
           className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-lg text-xs font-bold"
-          title="Gmail で開く"
+          title="Gmail アプリで開く"
         >
           <ExternalLink className="w-3.5 h-3.5" />
           開く
-        </a>
+        </button>
         {onDismiss && (
           <button
             type="button"
