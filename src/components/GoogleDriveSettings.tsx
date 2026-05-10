@@ -161,6 +161,12 @@ export function GoogleDriveSettings({
   // ピンボタンのパルスアニメーション (toggle 後 0.4 秒だけ点灯)
   const [pulsedPinId, setPulsedPinId] = useState<string | null>(null);
 
+  // フォルダごとのアイテムキャッシュ
+  // 一度開いたフォルダの中身を保持し、再訪 (戻る/別フォルダから戻る) 時は
+  // ローダーを出さずに即座に表示して裏で fresh データを取りに行く SWR 方式。
+  // 検索結果はキャッシュ対象外 (search ありのときは毎回ネットワーク)。
+  const folderCacheRef = useRef<Map<string, DriveItem[]>>(new Map());
+
   const isAdmin = currentUserRole === 'admin';
   const currentFolderId = breadcrumb.length > 0 ? breadcrumb[breadcrumb.length - 1].id : null;
 
@@ -254,10 +260,23 @@ export function GoogleDriveSettings({
     }
   };
 
-  // ブラウザ: フォルダ内のアイテム一覧
+  // ブラウザ: フォルダ内のアイテム一覧 (キャッシュ優先 + 裏側で fresh 更新)
   const loadItems = async (folderId: string, search: string = '') => {
-    setBrowserLoading(true);
     setBrowserError(null);
+    const useCache = !search;
+    const cached = useCache ? folderCacheRef.current.get(folderId) : null;
+
+    if (cached) {
+      // 既にキャッシュがある → ローダーを出さずに即時表示
+      setItems(cached);
+      setBrowserLoading(false);
+    } else {
+      // 初回訪問 (またはキャッシュなし) → ローダー表示
+      setBrowserLoading(true);
+      // 旧フォルダのアイテムが残ったまま新フォルダを開くと混乱するのでクリア
+      setItems([]);
+    }
+
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
@@ -269,14 +288,21 @@ export function GoogleDriveSettings({
       );
       const json = await res.json();
       if (!res.ok) {
-        setBrowserError(json.error || 'ファイル一覧の取得に失敗しました');
-        setItems([]);
+        // エラー: キャッシュがある場合はそれを残す、無い場合のみエラーをセット
+        if (!cached) {
+          setBrowserError(json.error || 'ファイル一覧の取得に失敗しました');
+          setItems([]);
+        }
       } else {
-        setItems(json.files || []);
+        const files = (json.files || []) as DriveItem[];
+        setItems(files);
+        if (useCache) folderCacheRef.current.set(folderId, files);
       }
     } catch (e: any) {
-      setBrowserError(e?.message || 'エラーが発生しました');
-      setItems([]);
+      if (!cached) {
+        setBrowserError(e?.message || 'エラーが発生しました');
+        setItems([]);
+      }
     } finally {
       setBrowserLoading(false);
     }
@@ -358,6 +384,8 @@ export function GoogleDriveSettings({
     loadSettings();
     loadPins();
     const onRefresh = () => {
+      // 更新ボタンが押された時だけはキャッシュを破棄して必ずネットワーク取得
+      folderCacheRef.current.clear();
       loadSettings();
       loadPins();
       if (currentFolderId) loadItems(currentFolderId, searchTerm);
@@ -493,7 +521,12 @@ export function GoogleDriveSettings({
           {settings && (
             <div className="flex items-center gap-2">
               <button
-                onClick={() => currentFolderId && loadItems(currentFolderId, searchTerm)}
+                onClick={() => {
+                  if (!currentFolderId) return;
+                  // 手動リフレッシュ → 該当フォルダのキャッシュを破棄してから再取得
+                  folderCacheRef.current.delete(currentFolderId);
+                  loadItems(currentFolderId, searchTerm);
+                }}
                 disabled={!currentFolderId || browserLoading}
                 className="p-2 text-gray-600 hover:bg-gray-100 rounded-lg disabled:opacity-50"
                 title="再読み込み"
