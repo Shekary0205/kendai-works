@@ -808,7 +808,7 @@ function GmailPreviewModal({
             title="Gmail アプリで開く"
           >
             <ExternalLink className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Gmail で開く</span>
+            <span>Gmail で開く</span>
           </button>
         )}
         <button
@@ -962,9 +962,10 @@ function MessageRow({ m, onDismiss, onOpenPreview }: { m: GmailMessage; onDismis
       <div className="flex flex-col sm:flex-row items-end sm:items-center gap-1.5 flex-shrink-0" onClick={(e) => e.stopPropagation()}>
         <button
           type="button"
-          onClick={() => openInGmailApp(m.threadId)}
-          className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-lg text-xs font-bold"
-          title="Gmail アプリで開く"
+          onClick={() => onOpenPreview?.()}
+          disabled={!onOpenPreview}
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-lg text-xs font-bold disabled:opacity-50"
+          title="プレビューを開く"
         >
           <ExternalLink className="w-3.5 h-3.5" />
           開く
