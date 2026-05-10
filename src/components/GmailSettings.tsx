@@ -794,16 +794,16 @@ function GmailPreviewModal({
       onClick={onClose}
     >
       <div
-        className="flex items-center gap-3 px-3 sm:px-4 py-3 bg-gray-900 text-white shadow-md"
+        className="flex items-center gap-3 px-3 sm:px-4 py-3 bg-white text-gray-900"
         onClick={(e) => e.stopPropagation()}
       >
-        <Mail className="w-5 h-5 flex-shrink-0 text-red-300" />
-        <p className="flex-1 min-w-0 text-sm truncate">{m?.subject || '(件名なし)'}</p>
+        <Mail className="w-5 h-5 flex-shrink-0 text-red-500" />
+        <p className="flex-1 min-w-0 text-sm font-bold truncate">{m?.subject || '(件名なし)'}</p>
         {m?.threadId && (
           <button
             type="button"
             onClick={() => onOpenInGmailApp(m.threadId)}
-            className="flex-shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 bg-white/15 hover:bg-white/25 rounded-lg text-xs"
+            className="flex-shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-lg text-xs font-bold"
             title="Gmail アプリで開く"
           >
             <ExternalLink className="w-3.5 h-3.5" />
@@ -813,7 +813,7 @@ function GmailPreviewModal({
         <button
           type="button"
           onClick={onClose}
-          className="flex-shrink-0 p-1.5 hover:bg-white/15 rounded-lg"
+          className="flex-shrink-0 p-1.5 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg"
           aria-label="閉じる"
         >
           <X className="w-5 h-5" />
