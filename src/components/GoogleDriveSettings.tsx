@@ -8,7 +8,7 @@
  * - サービスアカウントの client_email を共有ドライブに「コンテンツ管理者」で
  *   共有しておく必要がある
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   HardDrive,
@@ -154,8 +154,29 @@ export function GoogleDriveSettings({
   const [pins, setPins] = useState<DriveItem[]>([]);
   const [pinnedIds, setPinnedIds] = useState<Set<string>>(new Set());
 
+  // 階層移動アニメーション方向: 'forward' (深く入る) / 'back' (戻る) / null (初期表示)
+  const [navDirection, setNavDirection] = useState<'forward' | 'back' | null>(null);
+  const prevDepthRef = useRef(0);
+
+  // ピンボタンのパルスアニメーション (toggle 後 0.4 秒だけ点灯)
+  const [pulsedPinId, setPulsedPinId] = useState<string | null>(null);
+
   const isAdmin = currentUserRole === 'admin';
   const currentFolderId = breadcrumb.length > 0 ? breadcrumb[breadcrumb.length - 1].id : null;
+
+  // breadcrumb の変化方向を追跡してアニメーションクラスを切替
+  useEffect(() => {
+    const curr = breadcrumb.length;
+    const prev = prevDepthRef.current;
+    if (curr === 0) {
+      setNavDirection(null);
+    } else if (curr > prev) {
+      setNavDirection(prev === 0 ? null : 'forward'); // 初期表示時は無し
+    } else if (curr < prev) {
+      setNavDirection('back');
+    }
+    prevDepthRef.current = curr;
+  }, [breadcrumb.length]);
   // 戻るボタンの動作:
   //   - 設定パネル展開中 → パネルを閉じる
   //   - サブフォルダ表示中 → 1 階層上のフォルダへ
@@ -289,6 +310,11 @@ export function GoogleDriveSettings({
   // ピン追加 / 解除
   const togglePin = async (item: DriveItem) => {
     const isPinned = pinnedIds.has(item.id);
+    // タップ時のフィードバック (即時にパルス開始 → 短時間で解除)
+    setPulsedPinId(item.id);
+    window.setTimeout(() => {
+      setPulsedPinId((prev) => (prev === item.id ? null : prev));
+    }, 360);
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
@@ -630,7 +656,7 @@ export function GoogleDriveSettings({
                   return (
                     <li
                       key={p.id}
-                      className="flex items-center gap-2 px-3 py-2 bg-amber-50/50 border border-amber-200 rounded-lg cursor-pointer hover:bg-amber-100/60 transition-colors"
+                      className="flex items-center gap-2 px-3 py-2 bg-amber-50/50 border border-amber-200 rounded-lg cursor-pointer hover:bg-amber-100/60 transition-colors animate-pin-appear"
                       onClick={() => {
                         if (isFolder) {
                           // ピン経由でフォルダに入る (パンくずを差し替え)
@@ -721,7 +747,17 @@ export function GoogleDriveSettings({
                 </form>
               </div>
 
-              {/* リスト */}
+              {/* リスト
+                  key=currentFolderId で階層移動のたびに再マウント、
+                  navDirection に応じて forward / back のアニメーションを再生 */}
+              <div
+                key={currentFolderId || 'root'}
+                className={
+                  navDirection === 'forward' ? 'animate-drive-forward'
+                  : navDirection === 'back' ? 'animate-drive-back'
+                  : ''
+                }
+              >
               {browserLoading ? (
                 <div className="py-12 flex items-center justify-center">
                   <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
@@ -773,7 +809,7 @@ export function GoogleDriveSettings({
                             isPinned
                               ? 'text-amber-600 hover:bg-amber-50'
                               : 'text-gray-300 hover:text-amber-500 hover:bg-amber-50'
-                          }`}
+                          } ${pulsedPinId === item.id ? 'animate-pin-pulse' : ''}`}
                         >
                           {isPinned ? <Pin className="w-4 h-4 fill-current" /> : <Pin className="w-4 h-4" />}
                         </button>
@@ -797,6 +833,7 @@ export function GoogleDriveSettings({
                   })}
                 </ul>
               )}
+              </div>
 
               {/* フッター: ルート Drive で開く */}
               {settings.root_folder_url && (

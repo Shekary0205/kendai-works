@@ -2857,3 +2857,49 @@ html {
 .calendar-day-scroll::-webkit-scrollbar-thumb:hover {
   background-color: rgba(99, 102, 241, 0.5);
 }
+
+/* ===========================================================
+   Drive ブラウザ内の階層移動アニメーション
+   - forward (深く入る): 右からスライドイン
+   - back (上の階層へ戻る): 左からスライドイン
+   - 短め(0.22s) のイージングで iOS 標準のページトランジションっぽさ
+   =========================================================== */
+@keyframes driveSlideInRight {
+  from { opacity: 0; transform: translateX(24px); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+@keyframes driveSlideInLeft {
+  from { opacity: 0; transform: translateX(-24px); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+.animate-drive-forward {
+  animation: driveSlideInRight 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+  will-change: transform, opacity;
+}
+.animate-drive-back {
+  animation: driveSlideInLeft 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+  will-change: transform, opacity;
+}
+
+/* ===========================================================
+   Drive ピン留めアイテム / ピンボタンのアニメーション
+   - pinAppear: ピン留めセクションに新たに追加されたアイテムが
+     ふわっと現れる
+   - pinPulse: ピンボタンのトグル時に一瞬だけ膨らむフィードバック
+   =========================================================== */
+@keyframes pinAppear {
+  from { opacity: 0; transform: translateY(-4px) scale(0.96); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+.animate-pin-appear {
+  animation: pinAppear 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+  will-change: transform, opacity;
+}
+@keyframes pinPulse {
+  0%   { transform: scale(1); }
+  35%  { transform: scale(1.25); }
+  100% { transform: scale(1); }
+}
+.animate-pin-pulse {
+  animation: pinPulse 0.32s cubic-bezier(0.34, 1.56, 0.64, 1);
+}

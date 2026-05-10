@@ -927,7 +927,7 @@ export function Dashboard({
                       return (
                         <li
                           key={p.id}
-                          className="flex items-center gap-2 px-3 py-2 bg-amber-50/40 border border-amber-200 rounded-lg cursor-pointer hover:bg-amber-100/60 active:bg-amber-100 transition-colors"
+                          className="flex items-center gap-2 px-3 py-2 bg-amber-50/40 border border-amber-200 rounded-lg cursor-pointer hover:bg-amber-100/60 active:bg-amber-100 transition-colors animate-pin-appear"
                           onClick={() => {
                             if (isFolder) {
                               // フォルダ → Drive 画面に遷移して該当フォルダを開く
