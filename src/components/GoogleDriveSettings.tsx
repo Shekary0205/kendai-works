@@ -200,7 +200,10 @@ export function GoogleDriveSettings({
       return;
     }
     if (!isAtRoot) {
-      setBreadcrumb(prev => prev.slice(0, -1));
+      const next = breadcrumb.slice(0, -1);
+      const targetId = next.length > 0 ? next[next.length - 1].id : null;
+      if (targetId) applyFolderSync(targetId);
+      setBreadcrumb(next);
       setSearchInput('');
       setSearchTerm('');
     } else {
@@ -487,8 +490,25 @@ export function GoogleDriveSettings({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentFolderId, searchTerm]);
 
+  // 遷移先フォルダのキャッシュを同期的に items に反映するヘルパー。
+  // useEffect 経由でキャッシュ読み込みを待つと breadcrumb と items の更新タイミングが
+  // ずれて「次のフォルダの breadcrumb なのに前のフォルダの中身」が一瞬表示される
+  // ので、breadcrumb を変える同じハンドラ内でこれも呼ぶ。
+  const applyFolderSync = (folderId: string) => {
+    const cached = folderCacheRef.current.get(folderId);
+    if (cached) {
+      setItems(cached);
+      setBrowserLoading(false);
+    } else {
+      setItems([]);
+      setBrowserLoading(true);
+    }
+    setBrowserError(null);
+  };
+
   // フォルダクリック → 階層を1つ深く
   const enterFolder = (item: DriveItem) => {
+    applyFolderSync(item.id);
     setBreadcrumb((prev) => [...prev, { id: item.id, name: item.name }]);
     setSearchInput('');
     setSearchTerm('');
@@ -496,7 +516,10 @@ export function GoogleDriveSettings({
 
   // パンくずクリック → 指定階層に戻る
   const navigateTo = (index: number) => {
-    setBreadcrumb((prev) => prev.slice(0, index + 1));
+    const next = breadcrumb.slice(0, index + 1);
+    const targetId = next.length > 0 ? next[next.length - 1].id : null;
+    if (targetId) applyFolderSync(targetId);
+    setBreadcrumb(next);
     setSearchInput('');
     setSearchTerm('');
   };
@@ -794,6 +817,7 @@ export function GoogleDriveSettings({
                       onClick={() => {
                         if (isFolder) {
                           // ピン経由でフォルダに入る (パンくずを差し替え)
+                          applyFolderSync(p.id);
                           setBreadcrumb([
                             { id: settings.root_folder_id, name: settings.root_folder_name || 'ルート' },
                             { id: p.id, name: p.name },
