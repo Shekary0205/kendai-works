@@ -788,13 +788,14 @@ function GmailPreviewModal({
   return (
     // アプリのヘッダー下からモーダルを表示するため、top をヘッダー高さ分だけ下げる。
     // 値: safe-area-inset-top (iOS ノッチ) + 56px (Dashboard ヘッダー高さ実測)
+    // 背景は白で統一し、件名バーと本文の境目を消す。
     <div
-      className="fixed left-0 right-0 bottom-0 z-[70] flex flex-col bg-black/85"
+      className="fixed left-0 right-0 bottom-0 z-[70] flex flex-col bg-white"
       style={{ top: 'calc(env(safe-area-inset-top, 0px) + 56px)' }}
       onClick={onClose}
     >
       <div
-        className="flex items-center gap-3 px-3 sm:px-4 py-3 bg-white text-gray-900"
+        className="flex items-center gap-3 px-3 sm:px-4 py-3 bg-white text-gray-900 border-b border-gray-100"
         onClick={(e) => e.stopPropagation()}
       >
         <Mail className="w-5 h-5 flex-shrink-0 text-red-500" />
@@ -820,10 +821,10 @@ function GmailPreviewModal({
         </button>
       </div>
       <div
-        className="flex-1 min-h-0 overflow-auto p-2 sm:p-4"
+        className="flex-1 min-h-0 overflow-auto bg-white"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="max-w-3xl mx-auto bg-white rounded-lg shadow-2xl overflow-hidden">
+        <div className="max-w-3xl mx-auto">
           {/* メタ情報 */}
           <div className="px-4 sm:px-6 py-3 border-b border-gray-100 bg-gray-50 space-y-1 text-xs sm:text-sm">
             <div><span className="text-gray-500">差出人: </span><span className="text-gray-900 break-all">{fromName}</span></div>
