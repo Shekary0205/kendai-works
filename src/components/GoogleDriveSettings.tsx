@@ -162,11 +162,40 @@ export function GoogleDriveSettings({
   // ピンボタンのパルスアニメーション (toggle 後 0.4 秒だけ点灯)
   const [pulsedPinId, setPulsedPinId] = useState<string | null>(null);
 
-  // フォルダごとのアイテムキャッシュ
-  // 一度開いたフォルダの中身を保持し、再訪 (戻る/別フォルダから戻る) 時は
-  // ローダーを出さずに即座に表示して裏で fresh データを取りに行く SWR 方式。
-  // 検索結果はキャッシュ対象外 (search ありのときは毎回ネットワーク)。
+  // フォルダごとのアイテムキャッシュ。
+  // 内部メモリ (Map) と localStorage の二段構成:
+  //   - 同セッション内ナビゲーションは Map で即時応答
+  //   - アプリ起動直後でも localStorage から「前回開いたときの中身」を初期表示し、
+  //     裏で fresh データを取りに行く (初回ロード体感ゼロ化)
+  // 検索結果はキャッシュ対象外。
   const folderCacheRef = useRef<Map<string, DriveItem[]>>(new Map());
+  const folderLsKey = (folderId: string) => `kw-drive-cache:${organizationId}:${folderId}`;
+  const readLsCache = (folderId: string): DriveItem[] | null => {
+    try {
+      const raw = localStorage.getItem(folderLsKey(folderId));
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed as DriveItem[];
+    } catch { /* ignore */ }
+    return null;
+  };
+  const writeLsCache = (folderId: string, items: DriveItem[]) => {
+    try {
+      localStorage.setItem(folderLsKey(folderId), JSON.stringify(items));
+    } catch { /* ignore (容量超過など) */ }
+  };
+  const clearLsCache = () => {
+    try {
+      const prefix = `kw-drive-cache:${organizationId}:`;
+      const keys = Object.keys(localStorage).filter(k => k.startsWith(prefix));
+      keys.forEach(k => localStorage.removeItem(k));
+    } catch { /* ignore */ }
+  };
+
+  // 古い stale な fetch がアクティブな表示を上書きしないようにするための
+  // ナビゲーショントークン。enterFolder 等で +1 され、loadItems は自分の
+  // 開始時のトークンと現在のトークンが一致するときだけ setItems する。
+  const navTokenRef = useRef(0);
 
   // アップロード state
   const [uploading, setUploading] = useState(false);
@@ -249,12 +278,16 @@ export function GoogleDriveSettings({
         setServiceAccountConfigured(!!json.serviceAccountConfigured);
         if (json.settings?.root_folder_id) {
           setFolderInput(json.settings.root_folder_id);
-          // ホームのピン経由で initialFolder が指定されていればルート → そのフォルダ
-          // までパンくずを設定。それ以外はルートで開く。
           const rootCrumb = {
             id: json.settings.root_folder_id,
             name: json.settings.root_folder_name || 'ルート',
           };
+          const targetId = initialFolder && initialFolder.id !== rootCrumb.id
+            ? initialFolder.id
+            : rootCrumb.id;
+          // 起動直後でも localStorage キャッシュがあれば即時表示
+          // (applyFolderSync が memory + LS の順でルックアップ)
+          applyFolderSync(targetId);
           if (initialFolder && initialFolder.id !== rootCrumb.id) {
             setBreadcrumb([rootCrumb, { id: initialFolder.id, name: initialFolder.name }]);
           } else {
@@ -270,21 +303,15 @@ export function GoogleDriveSettings({
   };
 
   // ブラウザ: フォルダ内のアイテム一覧 (キャッシュ優先 + 裏側で fresh 更新)
+  // navTokenRef で stale 判定: フェッチ開始時のトークンと現在のトークンが
+  // 一致しない場合は別フォルダにナビゲーション済みなので setState 全て破棄。
   const loadItems = async (folderId: string, search: string = '') => {
-    setBrowserError(null);
-    const useCache = !search;
-    const cached = useCache ? folderCacheRef.current.get(folderId) : null;
+    const myToken = navTokenRef.current;
+    const stillMine = () => myToken === navTokenRef.current;
 
-    if (cached) {
-      // 既にキャッシュがある → ローダーを出さずに即時表示
-      setItems(cached);
-      setBrowserLoading(false);
-    } else {
-      // 初回訪問 (またはキャッシュなし) → ローダー表示
-      setBrowserLoading(true);
-      // 旧フォルダのアイテムが残ったまま新フォルダを開くと混乱するのでクリア
-      setItems([]);
-    }
+    const useCache = !search;
+    const memCached = useCache ? folderCacheRef.current.get(folderId) : null;
+    const lsCached = useCache && !memCached ? readLsCache(folderId) : null;
 
     try {
       const { data: { session } } = await supabase.auth.getSession();
@@ -295,25 +322,31 @@ export function GoogleDriveSettings({
         `${apiBase}/organizations/${organizationId}/drive-list?${params.toString()}`,
         { headers: { Authorization: `Bearer ${session.access_token}` } },
       );
+      // ★stale 防御: 自分のフェッチ中にユーザーが別フォルダに飛んでいたら破棄
+      if (!stillMine()) return;
       const json = await res.json();
+      if (!stillMine()) return;
       if (!res.ok) {
-        // エラー: キャッシュがある場合はそれを残す、無い場合のみエラーをセット
-        if (!cached) {
+        if (!memCached && !lsCached) {
           setBrowserError(json.error || 'ファイル一覧の取得に失敗しました');
           setItems([]);
         }
       } else {
         const files = (json.files || []) as DriveItem[];
         setItems(files);
-        if (useCache) folderCacheRef.current.set(folderId, files);
+        if (useCache) {
+          folderCacheRef.current.set(folderId, files);
+          writeLsCache(folderId, files);
+        }
       }
     } catch (e: any) {
-      if (!cached) {
+      if (!stillMine()) return;
+      if (!memCached && !lsCached) {
         setBrowserError(e?.message || 'エラーが発生しました');
         setItems([]);
       }
     } finally {
-      setBrowserLoading(false);
+      if (stillMine()) setBrowserLoading(false);
     }
   };
 
@@ -342,10 +375,10 @@ export function GoogleDriveSettings({
     }
   };
 
-  // ファイルアップロード
-  // 1. Edge Function に init を要求 → リジューム可能アップロード URL を取得
-  // 2. ブラウザから直接 Drive (アップロード URL) に PUT で本体送信
-  //    Edge Function を経由しないため大容量ファイルでも詰まらない
+  // ファイルアップロード (Edge Function プロキシ経由)
+  // 1 ファイルあたりおよそ 25MB が現実的な上限 (Edge Function のリクエスト
+  // ボディサイズ制限のため)。それを超える場合はクライアント側でガードする。
+  const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
   const handleUploadFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     if (!currentFolderId) return;
@@ -361,42 +394,31 @@ export function GoogleDriveSettings({
     for (let i = 0; i < fileArr.length; i++) {
       const file = fileArr[i];
       setUploadProgress({ current: i + 1, total: fileArr.length, name: file.name });
+
+      // サイズ上限チェック (Edge Function 経由のため)
+      if (file.size > MAX_UPLOAD_BYTES) {
+        failed.push(`${file.name}: ファイルサイズが上限 (${Math.round(MAX_UPLOAD_BYTES / 1024 / 1024)}MB) を超えています`);
+        continue;
+      }
+
       try {
         const { data: { session } } = await supabase.auth.getSession();
         if (!session) throw new Error('未ログイン');
 
-        // 1) アップロード初期化 (Edge Function 経由)
-        const initRes = await fetch(
-          `${apiBase}/organizations/${organizationId}/drive-upload-init`,
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('parentFolderId', currentFolderId);
+
+        const res = await fetch(
+          `${apiBase}/organizations/${organizationId}/drive-upload`,
           {
             method: 'POST',
-            headers: {
-              Authorization: `Bearer ${session.access_token}`,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              name: file.name,
-              mimeType: file.type || 'application/octet-stream',
-              parentFolderId: currentFolderId,
-              size: file.size,
-            }),
+            headers: { Authorization: `Bearer ${session.access_token}` },
+            body: formData,
           },
         );
-        const initJson = await initRes.json();
-        if (!initRes.ok) throw new Error(initJson.error || 'アップロード初期化失敗');
-        const uploadUrl: string = initJson.uploadUrl;
-
-        // 2) 本体を直接 Drive へ PUT
-        const putRes = await fetch(uploadUrl, {
-          method: 'PUT',
-          headers: { 'Content-Type': file.type || 'application/octet-stream' },
-          body: file,
-        });
-        if (!putRes.ok) {
-          const text = await putRes.text().catch(() => '');
-          throw new Error(`アップロード失敗 (${putRes.status}) ${text}`);
-        }
-
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(json.error || `アップロード失敗 (${res.status})`);
         succeeded++;
       } catch (e: any) {
         console.error('[Drive] upload error:', file.name, e);
@@ -473,6 +495,7 @@ export function GoogleDriveSettings({
     const onRefresh = () => {
       // 更新ボタンが押された時だけはキャッシュを破棄して必ずネットワーク取得
       folderCacheRef.current.clear();
+      clearLsCache();
       loadSettings();
       loadPins();
       if (currentFolderId) loadItems(currentFolderId, searchTerm);
@@ -491,17 +514,26 @@ export function GoogleDriveSettings({
   }, [currentFolderId, searchTerm]);
 
   // 遷移先フォルダのキャッシュを同期的に items に反映するヘルパー。
-  // useEffect 経由でキャッシュ読み込みを待つと breadcrumb と items の更新タイミングが
-  // ずれて「次のフォルダの breadcrumb なのに前のフォルダの中身」が一瞬表示される
-  // ので、breadcrumb を変える同じハンドラ内でこれも呼ぶ。
+  // breadcrumb を変える同じハンドラ内で呼ぶことで前フォルダの一瞬残りを防ぐ。
+  // メモリ → localStorage の順で見て、どちらにも無ければ空 + ローダー表示。
+  // navTokenRef を進めて、過去の fetch レスポンスが setItems で上書きしないようにする。
   const applyFolderSync = (folderId: string) => {
-    const cached = folderCacheRef.current.get(folderId);
-    if (cached) {
-      setItems(cached);
+    navTokenRef.current += 1;
+    const memCached = folderCacheRef.current.get(folderId);
+    if (memCached) {
+      setItems(memCached);
       setBrowserLoading(false);
     } else {
-      setItems([]);
-      setBrowserLoading(true);
+      const lsCached = readLsCache(folderId);
+      if (lsCached) {
+        // メモリにも昇格させて以後の遷移を高速化
+        folderCacheRef.current.set(folderId, lsCached);
+        setItems(lsCached);
+        setBrowserLoading(false);
+      } else {
+        setItems([]);
+        setBrowserLoading(true);
+      }
     }
     setBrowserError(null);
   };
@@ -647,8 +679,9 @@ export function GoogleDriveSettings({
               <button
                 onClick={() => {
                   if (!currentFolderId) return;
-                  // 手動リフレッシュ → 該当フォルダのキャッシュを破棄してから再取得
+                  // 手動リフレッシュ → 該当フォルダのメモリ + LS キャッシュ両方破棄
                   folderCacheRef.current.delete(currentFolderId);
+                  try { localStorage.removeItem(folderLsKey(currentFolderId)); } catch { /* ignore */ }
                   loadItems(currentFolderId, searchTerm);
                 }}
                 disabled={!currentFolderId || browserLoading}
