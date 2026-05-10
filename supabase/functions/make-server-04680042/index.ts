@@ -5372,6 +5372,70 @@ app.post("/make-server-04680042/me/gmail/unreplied/restore", async (c) => {
   }
 });
 
+// メール本体 (件名・送信者・本文) を取得 - アプリ内プレビュー用
+// クエリ: ?id=<messageId> または ?threadId=<threadId> (threadId のときは最新メッセージ)
+app.get("/make-server-04680042/me/gmail/message", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    const supabase = createClient();
+    const { data: { user } } = await supabase.auth.getUser(accessToken);
+    if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    const tokInfo = await getUserGmailAccessToken(supabase, user.id);
+    if ('error' in tokInfo) return c.json({ error: tokInfo.error }, 400);
+
+    const messageId = c.req.query('id') || '';
+    const threadId = c.req.query('threadId') || '';
+
+    let resolvedMessageId = messageId;
+    if (!resolvedMessageId && threadId) {
+      const tr = await gmailFetch(tokInfo.token, `/users/me/threads/${threadId}?format=metadata`);
+      if (!tr.ok) return c.json({ error: 'スレッドが見つかりません' }, 404);
+      const td = await tr.json();
+      const msgs: any[] = td.messages || [];
+      if (msgs.length === 0) return c.json({ error: 'メッセージがありません' }, 404);
+      resolvedMessageId = msgs[msgs.length - 1].id;
+    }
+    if (!resolvedMessageId) return c.json({ error: 'id か threadId が必要です' }, 400);
+
+    const r = await gmailFetch(tokInfo.token, `/users/me/messages/${resolvedMessageId}?format=full`);
+    if (!r.ok) return c.json({ error: `Gmail API エラー (${r.status})` }, 500);
+    const msg = await r.json();
+    const meta = parseGmailMessage(msg);
+    const body = extractGmailPlainBody(msg);
+    // text/html も抽出 (もしあれば)
+    let html = '';
+    const findHtml = (part: any): string => {
+      if (!part) return '';
+      if (part.mimeType === 'text/html' && part.body?.data) {
+        try {
+          const norm = part.body.data.replace(/-/g, '+').replace(/_/g, '/');
+          return decodeURIComponent(escape(atob(norm)));
+        } catch { return ''; }
+      }
+      if (Array.isArray(part.parts)) {
+        for (const p of part.parts) {
+          const t = findHtml(p);
+          if (t) return t;
+        }
+      }
+      return '';
+    };
+    html = findHtml(msg.payload);
+
+    return c.json({
+      success: true,
+      message: {
+        ...meta,
+        body,         // text/plain
+        html,         // text/html (sanitize はクライアント側で iframe srcdoc 経由)
+      },
+    });
+  } catch (error: any) {
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
 // 自分の下書き一覧
 app.get("/make-server-04680042/me/gmail/drafts", async (c) => {
   try {

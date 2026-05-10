@@ -96,6 +96,14 @@ export function Dashboard({
   // ピン経由で Drive 画面に遷移する際に target フォルダを指定
   const [driveInitialFolder, setDriveInitialFolder] = useState<{ id: string; name: string } | null>(null);
 
+  // ホーム: 今日届いた受信メール
+  type GmailHomeMsg = {
+    id: string; threadId: string;
+    subject: string; from: string; date: string; snippet: string;
+  };
+  const [todayInbox, setTodayInbox] = useState<GmailHomeMsg[]>([]);
+  const [gmailConnected, setGmailConnected] = useState<boolean | null>(null);
+
   // 戻るボタンで議事録/部門メンバーを閉じる
   useBackButtonClose(showMeetingMinutes, () => setShowMeetingMinutes(false));
   useBackButtonClose(showDeptMembers, () => setShowDeptMembers(false));
@@ -562,6 +570,7 @@ export function Dashboard({
       fetchNotifications();
       fetchAnnouncements(currentUserRole === 'admin');
       fetchDrivePins();
+      fetchTodayInbox();
     };
     window.addEventListener('appRefresh', onRefresh);
     return () => window.removeEventListener('appRefresh', onRefresh);
@@ -595,6 +604,43 @@ export function Dashboard({
   useEffect(() => {
     fetchDrivePins();
   }, [fetchDrivePins]);
+
+  // 今日届いた Gmail 受信メール (Gmail 連携済みのときだけ表示)
+  const fetchTodayInbox = useCallback(async () => {
+    try {
+      const supabase = createClient();
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const headers = { Authorization: `Bearer ${session.access_token}` };
+      // 連携状態確認
+      const sRes = await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/me/gmail/status`, { headers });
+      if (!sRes.ok) { setGmailConnected(false); return; }
+      const sj = await sRes.json();
+      if (!sj.connected) { setGmailConnected(false); setTodayInbox([]); return; }
+      setGmailConnected(true);
+      // 受信箱の上位を取得し、今日 (JST 00:00) 以降だけフィルタ
+      const r = await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/me/gmail/inbox?limit=20`, { headers });
+      if (!r.ok) return;
+      const j = await r.json();
+      const startOfTodayJst = (() => {
+        const now = new Date();
+        const jstNow = new Date(now.getTime() + 9 * 3600 * 1000);
+        const y = jstNow.getUTCFullYear(); const m = jstNow.getUTCMonth(); const d = jstNow.getUTCDate();
+        return new Date(Date.UTC(y, m, d) - 9 * 3600 * 1000).getTime();
+      })();
+      const filtered: GmailHomeMsg[] = (j.messages || [])
+        .filter((m: any) => {
+          if (!m.date) return false;
+          const t = new Date(m.date).getTime();
+          return Number.isFinite(t) && t >= startOfTodayJst;
+        });
+      setTodayInbox(filtered);
+    } catch (e) {
+      // 失敗してもホーム表示の補助なので静かに無視
+    }
+  }, []);
+
+  useEffect(() => { fetchTodayInbox(); }, [fetchTodayInbox]);
 
   // Realtime: 全体通知の即時反映
   // 新規 INSERT / UPDATE / DELETE が発生したらフルリストを再取得
@@ -899,6 +945,54 @@ export function Dashboard({
                   </div>
                   <span className="text-blue-500 text-xs font-medium">›</span>
                 </button>
+              )}
+
+              {/* 受信メール (Gmail 連携済みなら本日中に届いたメールを表示) */}
+              {gmailConnected && (
+                <div className="bg-white rounded-xl shadow-sm p-4">
+                  <div className="flex items-center justify-between gap-2 mb-3">
+                    <div className="flex items-center gap-2">
+                      <div className="w-8 h-8 bg-red-50 border border-red-200 rounded-lg flex items-center justify-center">
+                        <Mail className="w-4 h-4 text-red-500" />
+                      </div>
+                      <h3 className="text-gray-900 font-bold text-sm">受信メール</h3>
+                      <span className="text-xs text-gray-500">本日 {todayInbox.length}件</span>
+                    </div>
+                    <button
+                      onClick={() => { setActiveTab('more'); setMoreSubView('gmail'); }}
+                      className="text-xs text-red-600 hover:text-red-800 font-medium"
+                    >
+                      Gmail を開く
+                    </button>
+                  </div>
+                  {todayInbox.length === 0 ? (
+                    <p className="text-xs text-gray-500 text-center py-4">本日届いたメールはまだありません</p>
+                  ) : (
+                    <ul className="divide-y divide-gray-100">
+                      {todayInbox.map(m => {
+                        const fromName = (m.from || '').replace(/<.+>/, '').trim() || (m.from || '');
+                        const dateStr = m.date ? new Date(m.date).toLocaleString('ja-JP', { hour: '2-digit', minute: '2-digit' }) : '';
+                        return (
+                          <li
+                            key={m.id}
+                            className="py-2 flex items-start gap-2 cursor-pointer hover:bg-red-50/40 active:bg-red-50 -mx-2 px-2 rounded"
+                            onClick={() => { setActiveTab('more'); setMoreSubView('gmail'); }}
+                          >
+                            <Mail className="w-4 h-4 text-red-400 flex-shrink-0 mt-0.5" />
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center justify-between gap-2">
+                                <p className="text-sm font-bold text-gray-900 truncate">{m.subject || '(件名なし)'}</p>
+                                {dateStr && <span className="text-[10px] text-gray-400 flex-shrink-0">{dateStr}</span>}
+                              </div>
+                              <p className="text-xs text-gray-500 truncate">{fromName}</p>
+                              {m.snippet && <p className="text-xs text-gray-600 truncate">{m.snippet}</p>}
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
               )}
 
               {/* Drive ピン留め (ピンが1件以上あるときだけ表示) */}

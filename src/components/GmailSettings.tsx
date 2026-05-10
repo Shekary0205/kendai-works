@@ -27,6 +27,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  X,
 } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -111,6 +112,38 @@ export function GmailSettings({
 
   // 各下書き行で「確認したN人」を展開しているか
   const [expandedApproverDraftIds, setExpandedApproverDraftIds] = useState<Set<string>>(new Set());
+
+  // メール本文プレビュー
+  type FullMessage = GmailMessage & { body: string; html: string };
+  const [previewing, setPreviewing] = useState<{ initial: GmailMessage | null; loading: boolean; data: FullMessage | null; error: string | null } | null>(null);
+
+  const openPreview = async (m: { id?: string; threadId?: string; subject?: string; from?: string; to?: string; date?: string; snippet?: string }) => {
+    const initial: GmailMessage | null = (m.threadId || m.id) ? {
+      id: m.id || '',
+      threadId: m.threadId || '',
+      subject: m.subject || '',
+      from: m.from || '',
+      to: m.to || '',
+      date: m.date || '',
+      snippet: m.snippet || '',
+    } : null;
+    setPreviewing({ initial, loading: true, data: null, error: null });
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) throw new Error('未ログイン');
+      const params = new URLSearchParams();
+      if (m.id) params.set('id', m.id);
+      else if (m.threadId) params.set('threadId', m.threadId);
+      const r = await fetch(`${apiBase}/me/gmail/message?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${session.access_token}` },
+      });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || '取得失敗');
+      setPreviewing({ initial, loading: false, data: j.message, error: null });
+    } catch (e: any) {
+      setPreviewing({ initial, loading: false, data: null, error: e?.message || 'エラー' });
+    }
+  };
 
   const [error, setError] = useState<string | null>(null);
 
@@ -541,7 +574,7 @@ export function GmailSettings({
               ) : (
                 <ul className="divide-y divide-gray-100">
                   {inbox.map(m => (
-                    <MessageRow key={m.id} m={m} />
+                    <MessageRow key={m.id} m={m} onOpenPreview={() => openPreview(m)} />
                   ))}
                 </ul>
               )}
@@ -563,6 +596,7 @@ export function GmailSettings({
                     <MessageRow
                       key={m.id}
                       m={m}
+                      onOpenPreview={() => openPreview(m)}
                       onDismiss={async () => {
                         // 楽観的にリストから除去
                         setUnreplied(prev => prev.filter(x => x.threadId !== m.threadId));
@@ -700,6 +734,102 @@ export function GmailSettings({
           )}
         </>
       )}
+
+      {/* メール本文プレビューモーダル */}
+      {previewing && (
+        <GmailPreviewModal
+          state={previewing}
+          onClose={() => setPreviewing(null)}
+          onOpenInGmailApp={(threadId) => openInGmailApp(threadId)}
+        />
+      )}
+    </div>
+  );
+}
+
+// =============================
+// メールプレビューモーダル
+// =============================
+function GmailPreviewModal({
+  state, onClose, onOpenInGmailApp,
+}: {
+  state: { initial: GmailMessage | null; loading: boolean; data: (GmailMessage & { body: string; html: string }) | null; error: string | null };
+  onClose: () => void;
+  onOpenInGmailApp: (threadId: string) => void;
+}) {
+  const m = state.data || state.initial;
+  const fromName = m?.from?.replace(/<.+>/, '').trim() || m?.from || '';
+  const toStr = m?.to || '';
+  const dateStr = m?.date ? new Date(m.date).toLocaleString('ja-JP') : '';
+  const html = state.data?.html || '';
+  const body = state.data?.body || '';
+  return (
+    <div className="fixed inset-0 z-[70] flex flex-col bg-black/85" onClick={onClose}>
+      <div
+        className="flex items-center gap-3 px-3 sm:px-4 py-2 bg-black/40 text-white"
+        onClick={(e) => e.stopPropagation()}
+        style={{ paddingTop: 'calc(0.5rem + env(safe-area-inset-top, 0px))' }}
+      >
+        <Mail className="w-5 h-5 flex-shrink-0 text-red-300" />
+        <p className="flex-1 min-w-0 text-sm truncate">{m?.subject || '(件名なし)'}</p>
+        {m?.threadId && (
+          <button
+            type="button"
+            onClick={() => onOpenInGmailApp(m.threadId)}
+            className="flex-shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 bg-white/15 hover:bg-white/25 rounded-lg text-xs"
+            title="Gmail アプリで開く"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Gmail で開く</span>
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={onClose}
+          className="flex-shrink-0 p-1.5 hover:bg-white/15 rounded-lg"
+          aria-label="閉じる"
+        >
+          <X className="w-5 h-5" />
+        </button>
+      </div>
+      <div
+        className="flex-1 min-h-0 overflow-auto p-2 sm:p-4"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="max-w-3xl mx-auto bg-white rounded-lg shadow-2xl overflow-hidden">
+          {/* メタ情報 */}
+          <div className="px-4 sm:px-6 py-3 border-b border-gray-100 bg-gray-50 space-y-1 text-xs sm:text-sm">
+            <div><span className="text-gray-500">差出人: </span><span className="text-gray-900 break-all">{fromName}</span></div>
+            {toStr && <div><span className="text-gray-500">宛先: </span><span className="text-gray-900 break-all">{toStr}</span></div>}
+            {dateStr && <div><span className="text-gray-500">日時: </span><span className="text-gray-900">{dateStr}</span></div>}
+          </div>
+          {/* 本文 */}
+          <div className="p-4 sm:p-6">
+            {state.loading ? (
+              <div className="py-12 flex items-center justify-center">
+                <Loader2 className="w-6 h-6 animate-spin text-red-500" />
+              </div>
+            ) : state.error ? (
+              <div className="py-6 text-center">
+                <AlertTriangle className="w-8 h-8 text-amber-500 mx-auto mb-2" />
+                <p className="text-sm text-red-700">{state.error}</p>
+              </div>
+            ) : html ? (
+              <iframe
+                title="email-html"
+                srcDoc={`<!doctype html><meta charset="utf-8"><base target="_blank"><style>body{font-family:-apple-system,BlinkMacSystemFont,'Hiragino Sans','Yu Gothic',sans-serif;font-size:14px;color:#1f2937;margin:0;padding:0;line-height:1.6;word-break:break-word}img{max-width:100%;height:auto}a{color:#2563eb}table{max-width:100%}</style>${html}`}
+                sandbox="allow-popups allow-popups-to-escape-sandbox"
+                className="w-full bg-white"
+                style={{ minHeight: '60vh', border: 0 }}
+              />
+            ) : body ? (
+              <pre className="whitespace-pre-wrap break-words text-sm text-gray-800 font-sans">{body}</pre>
+            ) : (
+              <p className="text-sm text-gray-500 text-center py-6">本文がありません</p>
+            )}
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
@@ -784,11 +914,14 @@ function openInGmailApp(threadId: string) {
   window.open(webUrl, '_blank', 'noopener,noreferrer');
 }
 
-function MessageRow({ m, onDismiss }: { m: GmailMessage; onDismiss?: () => void }) {
+function MessageRow({ m, onDismiss, onOpenPreview }: { m: GmailMessage; onDismiss?: () => void; onOpenPreview?: () => void }) {
   const fromName = m.from?.replace(/<.+>/, '').trim() || m.from;
   const dateStr = m.date ? new Date(m.date).toLocaleString('ja-JP', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
   return (
-    <li className="px-4 sm:px-6 py-3 flex items-start gap-3">
+    <li
+      className={`px-4 sm:px-6 py-3 flex items-start gap-3 transition-colors ${onOpenPreview ? 'cursor-pointer hover:bg-red-50/30 active:bg-red-50' : ''}`}
+      onClick={() => onOpenPreview?.()}
+    >
       <Mail className="w-5 h-5 text-red-400 flex-shrink-0 mt-0.5" />
       <div className="flex-1 min-w-0">
         <div className="flex items-center justify-between gap-2">
@@ -798,7 +931,7 @@ function MessageRow({ m, onDismiss }: { m: GmailMessage; onDismiss?: () => void 
         <p className="text-xs text-gray-500 truncate">{fromName}</p>
         {m.snippet && <p className="text-xs text-gray-600 line-clamp-2 mt-0.5">{m.snippet}</p>}
       </div>
-      <div className="flex flex-col sm:flex-row items-end sm:items-center gap-1.5 flex-shrink-0">
+      <div className="flex flex-col sm:flex-row items-end sm:items-center gap-1.5 flex-shrink-0" onClick={(e) => e.stopPropagation()}>
         <button
           type="button"
           onClick={() => openInGmailApp(m.threadId)}
