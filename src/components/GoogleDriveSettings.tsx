@@ -160,6 +160,52 @@ export function GoogleDriveSettings({
 
   const isAdmin = currentUserRole === 'admin';
   const currentFolderId = breadcrumb.length > 0 ? breadcrumb[breadcrumb.length - 1].id : null;
+  // 戻るボタンの動作:
+  //   - プレビュー表示中 → モーダルを閉じる
+  //   - 設定パネル展開中 → パネルを閉じる
+  //   - サブフォルダ表示中 → 1 階層上のフォルダへ
+  //   - ルート表示中 (breadcrumb.length <= 1) → 親 (その他メニュー) に戻る
+  const isAtRoot = breadcrumb.length <= 1;
+  const handleBack = () => {
+    if (previewItem) {
+      setPreviewItem(null);
+      return;
+    }
+    if (showSettings) {
+      setShowSettings(false);
+      return;
+    }
+    if (!isAtRoot) {
+      setBreadcrumb(prev => prev.slice(0, -1));
+      setSearchInput('');
+      setSearchTerm('');
+    } else {
+      onBack();
+    }
+  };
+
+  // ハードウェアバックボタン (Android / ブラウザ戻る) で 1 階層ずつ戻る。
+  //   useBackButtonClose は isOpen のフリップでしか再走しないので、
+  //   フォルダ階層が変化するたびマーカーを再プッシュできない。
+  //   そのため breadcrumb.length が変わるたびに自前で history.pushState する。
+  useEffect(() => {
+    if (isAtRoot) return; // ルート時は親(Dashboard)の戻る制御に任せる
+    try {
+      window.history.pushState(
+        { ...(window.history.state || {}), driveDepth: breadcrumb.length },
+        '',
+        window.location.href,
+      );
+    } catch { /* ignore */ }
+    const handler = () => {
+      // 戻る押下 → 1 階層上へ
+      setBreadcrumb(prev => (prev.length > 1 ? prev.slice(0, -1) : prev));
+      setSearchInput('');
+      setSearchTerm('');
+    };
+    window.addEventListener('popstate', handler);
+    return () => window.removeEventListener('popstate', handler);
+  }, [breadcrumb.length, isAtRoot]);
 
   // 設定読み込み
   const loadSettings = async () => {
@@ -411,11 +457,11 @@ export function GoogleDriveSettings({
       {/* ヘッダー */}
       <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
         <button
-          onClick={onBack}
+          onClick={handleBack}
           className="flex items-center gap-2 text-gray-600 hover:text-gray-900 mb-4 transition-colors text-sm"
         >
           <ArrowLeft className="w-4 h-4" />
-          ホームに戻る
+          {isAtRoot ? 'ホームに戻る' : '上の階層に戻る'}
         </button>
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
