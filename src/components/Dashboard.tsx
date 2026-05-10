@@ -16,7 +16,6 @@ import { AttendanceSection } from './AttendanceSection';
 import { MeetingMinutes } from './MeetingMinutes';
 import { DepartmentMembers } from './DepartmentMembers';
 import { GoogleDriveSettings } from './GoogleDriveSettings';
-import { DrivePreviewModal } from './DrivePreviewModal';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -95,8 +94,6 @@ export function Dashboard({
   const [drivePins, setDrivePins] = useState<DrivePinHome[]>([]);
   // ピン経由で Drive 画面に遷移する際に target フォルダを指定
   const [driveInitialFolder, setDriveInitialFolder] = useState<{ id: string; name: string } | null>(null);
-  // ホーム画面のピンファイルをタップした時のプレビューモーダル
-  const [drivePreviewPin, setDrivePreviewPin] = useState<DrivePinHome | null>(null);
 
   // 戻るボタンで議事録/部門メンバーを閉じる
   useBackButtonClose(showMeetingMinutes, () => setShowMeetingMinutes(false));
@@ -937,9 +934,9 @@ export function Dashboard({
                               setDriveInitialFolder({ id: p.id, name: p.name });
                               setActiveTab('more');
                               setMoreSubView('drive');
-                            } else {
-                              // ファイル → アプリ内モーダルでプレビュー
-                              setDrivePreviewPin(p);
+                            } else if (p.webViewLink) {
+                              // ファイル → Drive で開く (新規タブ)
+                              window.open(p.webViewLink, '_blank', 'noopener,noreferrer');
                             }
                           }}
                         >
@@ -1353,20 +1350,6 @@ export function Dashboard({
             </div>
           </div>
         </div>
-      )}
-
-      {/* Drive ピンファイルのプレビューモーダル */}
-      {drivePreviewPin && (
-        <DrivePreviewModal
-          item={{
-            id: drivePreviewPin.id,
-            name: drivePreviewPin.name,
-            mimeType: drivePreviewPin.mimeType,
-            webViewLink: drivePreviewPin.webViewLink || undefined,
-          }}
-          organizationId={organizationId}
-          onClose={() => setDrivePreviewPin(null)}
-        />
       )}
 
       {/* 通知詳細モーダル */}

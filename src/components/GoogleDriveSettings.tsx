@@ -39,7 +39,6 @@ import {
 } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
-import { DrivePreviewModal } from './DrivePreviewModal';
 
 interface GoogleDriveSettingsProps {
   organizationId: string;
@@ -155,22 +154,14 @@ export function GoogleDriveSettings({
   const [pins, setPins] = useState<DriveItem[]>([]);
   const [pinnedIds, setPinnedIds] = useState<Set<string>>(new Set());
 
-  // プレビューモーダル
-  const [previewItem, setPreviewItem] = useState<DriveItem | null>(null);
-
   const isAdmin = currentUserRole === 'admin';
   const currentFolderId = breadcrumb.length > 0 ? breadcrumb[breadcrumb.length - 1].id : null;
   // 戻るボタンの動作:
-  //   - プレビュー表示中 → モーダルを閉じる
   //   - 設定パネル展開中 → パネルを閉じる
   //   - サブフォルダ表示中 → 1 階層上のフォルダへ
   //   - ルート表示中 (breadcrumb.length <= 1) → 親 (その他メニュー) に戻る
   const isAtRoot = breadcrumb.length <= 1;
   const handleBack = () => {
-    if (previewItem) {
-      setPreviewItem(null);
-      return;
-    }
     if (showSettings) {
       setShowSettings(false);
       return;
@@ -649,9 +640,9 @@ export function GoogleDriveSettings({
                           ]);
                           setSearchInput('');
                           setSearchTerm('');
-                        } else {
-                          // ファイルはアプリ内モーダルでプレビュー
-                          setPreviewItem(p);
+                        } else if (p.webViewLink) {
+                          // ファイル → 新規タブで Drive で開く
+                          window.open(p.webViewLink, '_blank', 'noopener,noreferrer');
                         }
                       }}
                     >
@@ -751,11 +742,10 @@ export function GoogleDriveSettings({
                     return (
                       <li
                         key={item.id}
-                        className="flex items-center gap-3 px-4 sm:px-6 py-3 transition-colors cursor-pointer hover:bg-blue-50/40 active:bg-blue-50"
-                        onClick={() => {
-                          if (isFolder) enterFolder(item);
-                          else setPreviewItem(item);
-                        }}
+                        className={`flex items-center gap-3 px-4 sm:px-6 py-3 transition-colors ${
+                          isFolder ? 'cursor-pointer hover:bg-blue-50/40 active:bg-blue-50' : 'hover:bg-gray-50'
+                        }`}
+                        onClick={() => isFolder && enterFolder(item)}
                       >
                         <div className="w-9 h-9 flex items-center justify-center flex-shrink-0 bg-gray-50 rounded-lg">
                           {isFolder ? (
@@ -787,6 +777,18 @@ export function GoogleDriveSettings({
                         >
                           {isPinned ? <Pin className="w-4 h-4 fill-current" /> : <Pin className="w-4 h-4" />}
                         </button>
+                        {!isFolder && item.webViewLink && (
+                          <a
+                            href={item.webViewLink}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex-shrink-0 inline-flex items-center gap-1 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg text-xs font-bold"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            開く
+                          </a>
+                        )}
                         {isFolder && (
                           <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
                         )}
@@ -813,15 +815,6 @@ export function GoogleDriveSettings({
             </div>
           )}
         </>
-      )}
-
-      {/* プレビューモーダル (ファイルクリック時) */}
-      {previewItem && (
-        <DrivePreviewModal
-          item={previewItem}
-          organizationId={organizationId}
-          onClose={() => setPreviewItem(null)}
-        />
       )}
     </div>
   );
