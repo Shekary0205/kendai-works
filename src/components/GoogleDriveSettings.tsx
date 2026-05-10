@@ -36,6 +36,7 @@ import {
   File as FileIcon,
   Pin,
   PinOff,
+  Upload,
 } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -166,6 +167,11 @@ export function GoogleDriveSettings({
   // ローダーを出さずに即座に表示して裏で fresh データを取りに行く SWR 方式。
   // 検索結果はキャッシュ対象外 (search ありのときは毎回ネットワーク)。
   const folderCacheRef = useRef<Map<string, DriveItem[]>>(new Map());
+
+  // アップロード state
+  const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{ current: number; total: number; name: string } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const isAdmin = currentUserRole === 'admin';
   const currentFolderId = breadcrumb.length > 0 ? breadcrumb[breadcrumb.length - 1].id : null;
@@ -330,6 +336,84 @@ export function GoogleDriveSettings({
       }
     } catch (e) {
       console.warn('[Drive] load pins error:', e);
+    }
+  };
+
+  // ファイルアップロード
+  // 1. Edge Function に init を要求 → リジューム可能アップロード URL を取得
+  // 2. ブラウザから直接 Drive (アップロード URL) に PUT で本体送信
+  //    Edge Function を経由しないため大容量ファイルでも詰まらない
+  const handleUploadFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    if (!currentFolderId) return;
+    if (uploading) return;
+
+    setUploading(true);
+    setBrowserError(null);
+
+    let succeeded = 0;
+    const failed: string[] = [];
+    const fileArr = Array.from(files);
+
+    for (let i = 0; i < fileArr.length; i++) {
+      const file = fileArr[i];
+      setUploadProgress({ current: i + 1, total: fileArr.length, name: file.name });
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session) throw new Error('未ログイン');
+
+        // 1) アップロード初期化 (Edge Function 経由)
+        const initRes = await fetch(
+          `${apiBase}/organizations/${organizationId}/drive-upload-init`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${session.access_token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              name: file.name,
+              mimeType: file.type || 'application/octet-stream',
+              parentFolderId: currentFolderId,
+              size: file.size,
+            }),
+          },
+        );
+        const initJson = await initRes.json();
+        if (!initRes.ok) throw new Error(initJson.error || 'アップロード初期化失敗');
+        const uploadUrl: string = initJson.uploadUrl;
+
+        // 2) 本体を直接 Drive へ PUT
+        const putRes = await fetch(uploadUrl, {
+          method: 'PUT',
+          headers: { 'Content-Type': file.type || 'application/octet-stream' },
+          body: file,
+        });
+        if (!putRes.ok) {
+          const text = await putRes.text().catch(() => '');
+          throw new Error(`アップロード失敗 (${putRes.status}) ${text}`);
+        }
+
+        succeeded++;
+      } catch (e: any) {
+        console.error('[Drive] upload error:', file.name, e);
+        failed.push(`${file.name}: ${e?.message || 'unknown'}`);
+      }
+    }
+
+    setUploading(false);
+    setUploadProgress(null);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+
+    // 成功した分だけでも一覧を更新
+    if (succeeded > 0 && currentFolderId) {
+      folderCacheRef.current.delete(currentFolderId);
+      loadItems(currentFolderId, searchTerm);
+    }
+    if (failed.length > 0) {
+      setBrowserError(
+        `${failed.length} 件のアップロードに失敗しました${succeeded > 0 ? ` (${succeeded} 件は成功)` : ''}\n${failed.join('\n')}`,
+      );
     }
   };
 
@@ -520,6 +604,23 @@ export function GoogleDriveSettings({
           </div>
           {settings && (
             <div className="flex items-center gap-2">
+              {/* アップロードボタン: 現在のフォルダにファイル投入 */}
+              <button
+                onClick={() => fileInputRef.current?.click()}
+                disabled={!currentFolderId || uploading}
+                className="inline-flex items-center gap-1.5 px-3 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 border-2 border-blue-200 rounded-lg text-sm font-bold disabled:opacity-50"
+                title="現在のフォルダにアップロード"
+              >
+                {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+                <span className="hidden sm:inline">{uploading ? 'アップロード中' : 'アップロード'}</span>
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                className="hidden"
+                onChange={(e) => handleUploadFiles(e.target.files)}
+              />
               <button
                 onClick={() => {
                   if (!currentFolderId) return;
@@ -721,6 +822,19 @@ export function GoogleDriveSettings({
                   );
                 })}
               </ul>
+            </div>
+          )}
+
+          {/* アップロード進捗バナー */}
+          {uploading && uploadProgress && (
+            <div className="bg-blue-50 border-2 border-blue-200 rounded-2xl p-3 sm:p-4 flex items-center gap-3">
+              <Loader2 className="w-5 h-5 text-blue-600 animate-spin flex-shrink-0" />
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-bold text-blue-900">
+                  アップロード中 ({uploadProgress.current} / {uploadProgress.total})
+                </p>
+                <p className="text-xs text-blue-700 truncate">{uploadProgress.name}</p>
+              </div>
             </div>
           )}
 

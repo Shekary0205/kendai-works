@@ -4708,6 +4708,93 @@ app.delete("/make-server-04680042/organizations/:organizationId/drive-pins/:file
   }
 });
 
+// Drive へのファイルアップロード初期化
+// - サービスアカウントで「リジューム可能アップロードセッション」を生成し、
+//   生成された Location URL をクライアントに返す。
+// - クライアント (ブラウザ) はそのセッション URL に直接 PUT で本体を送る。
+//   これにより Edge Function のリクエストボディ上限を回避でき、大容量も可能。
+//
+// Body: { name, mimeType, parentFolderId?, size? }
+//   parentFolderId 省略時は団体のルートフォルダ
+app.post("/make-server-04680042/organizations/:organizationId/drive-upload-init", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    const supabase = createClient();
+    const { data: { user } } = await supabase.auth.getUser(accessToken);
+    if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
+
+    const sa = getGoogleServiceAccount();
+    if (!sa) return c.json({ error: 'Google サービスアカウント未設定' }, 500);
+
+    const { data: settings } = await supabase
+      .from('organization_drive_settings')
+      .select('root_folder_id')
+      .eq('organization_id', organizationId)
+      .maybeSingle();
+    if (!settings?.root_folder_id) {
+      return c.json({ error: 'Drive 連携が設定されていません' }, 400);
+    }
+
+    const body = await c.req.json().catch(() => ({}));
+    const name: string = body.name;
+    const mimeType: string = body.mimeType || 'application/octet-stream';
+    const parentFolderId: string = body.parentFolderId || settings.root_folder_id;
+    const size: number | undefined = typeof body.size === 'number' ? body.size : undefined;
+    if (!name) {
+      return c.json({ error: 'name (ファイル名) は必須です' }, 400);
+    }
+
+    const token = await getGoogleAccessToken();
+    if (!token) return c.json({ error: 'Drive 認証に失敗しました' }, 500);
+
+    // リジューム可能セッションを開始
+    const initRes = await fetch(
+      'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,name,webViewLink,mimeType',
+      {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json; charset=UTF-8',
+          'X-Upload-Content-Type': mimeType,
+          ...(size && size > 0 ? { 'X-Upload-Content-Length': String(size) } : {}),
+        },
+        body: JSON.stringify({
+          name,
+          parents: [parentFolderId],
+          mimeType,
+        }),
+      },
+    );
+
+    if (!initRes.ok) {
+      const text = await initRes.text().catch(() => '');
+      console.error('[Drive] resumable init failed:', initRes.status, text);
+      return c.json({ error: `Drive アップロード初期化失敗 (${initRes.status}): ${text}` }, 500);
+    }
+
+    const uploadUrl = initRes.headers.get('location');
+    if (!uploadUrl) {
+      return c.json({ error: 'アップロード URL を取得できませんでした' }, 500);
+    }
+
+    return c.json({
+      success: true,
+      uploadUrl,
+      // 期限の参考情報 (実際の有効期限は Drive 側 7 日)
+      expiresInSeconds: 7 * 24 * 60 * 60,
+    });
+  } catch (error: any) {
+    console.error('Upload init error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
 // 単一ファイル/フォルダのメタ情報 (パンくず生成用)
 app.get("/make-server-04680042/organizations/:organizationId/drive-meta/:fileId", async (c) => {
   try {
