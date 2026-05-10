@@ -935,7 +935,31 @@ export function Dashboard({
                               setActiveTab('more');
                               setMoreSubView('drive');
                             } else if (p.webViewLink) {
-                              // ファイル → Drive で開く (新規タブ)
+                              // ファイル → Drive で開く (新規タブ) + アクセスログ記録
+                              (async () => {
+                                try {
+                                  const supabase = createClient();
+                                  const { data: { session } } = await supabase.auth.getSession();
+                                  if (session) {
+                                    fetch(
+                                      `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/drive-access-log`,
+                                      {
+                                        method: 'POST',
+                                        headers: {
+                                          Authorization: `Bearer ${session.access_token}`,
+                                          'Content-Type': 'application/json',
+                                        },
+                                        body: JSON.stringify({
+                                          fileId: p.id,
+                                          fileName: p.name,
+                                          mimeType: p.mimeType,
+                                          via: 'pin-home',
+                                        }),
+                                      },
+                                    ).catch(() => { /* ignore */ });
+                                  }
+                                } catch { /* ignore */ }
+                              })();
                               window.open(p.webViewLink, '_blank', 'noopener,noreferrer');
                             }
                           }}

@@ -39,6 +39,8 @@ import {
   Upload,
   Clock,
   CalendarRange,
+  History,
+  User as UserIcon,
 } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -204,12 +206,84 @@ export function GoogleDriveSettings({
   const [uploadProgress, setUploadProgress] = useState<{ current: number; total: number; name: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // 表示モード: 'browse' (通常のフォルダブラウザ) / 'today' / 'recent7'
-  type ViewMode = 'browse' | 'today' | 'recent7';
+  // 表示モード: 'browse' (通常のフォルダブラウザ) / 'today' / 'recent7' / 'log' (admin)
+  type ViewMode = 'browse' | 'today' | 'recent7' | 'log';
   const [viewMode, setViewMode] = useState<ViewMode>('browse');
   const [recentItems, setRecentItems] = useState<DriveItem[]>([]);
   const [recentLoading, setRecentLoading] = useState(false);
   const [recentError, setRecentError] = useState<string | null>(null);
+
+  // アクセスログ (管理者のみ)
+  type AccessLogEntry = {
+    id: string;
+    user_id: string;
+    user_name: string;
+    drive_file_id: string;
+    file_name: string | null;
+    mime_type: string | null;
+    via: string | null;
+    accessed_at: string;
+  };
+  const [accessLogs, setAccessLogs] = useState<AccessLogEntry[]>([]);
+  const [accessLogLoading, setAccessLogLoading] = useState(false);
+  const [accessLogError, setAccessLogError] = useState<string | null>(null);
+
+  const loadAccessLogs = async () => {
+    if (!isAdmin) return;
+    setAccessLogLoading(true);
+    setAccessLogError(null);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const res = await fetch(
+        `${apiBase}/organizations/${organizationId}/drive-access-log?limit=200`,
+        { headers: { Authorization: `Bearer ${session.access_token}` } },
+      );
+      const json = await res.json();
+      if (!res.ok) {
+        setAccessLogError(json.error || 'アクセスログ取得に失敗しました');
+        setAccessLogs([]);
+      } else {
+        setAccessLogs(json.logs || []);
+      }
+    } catch (e: any) {
+      setAccessLogError(e?.message || 'エラーが発生しました');
+      setAccessLogs([]);
+    } finally {
+      setAccessLogLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (viewMode === 'log') loadAccessLogs();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewMode]);
+
+  // ファイル開封ログ記録 (best-effort、失敗しても無視)
+  const recordAccess = (item: { id: string; name?: string; mimeType?: string }, via: string) => {
+    (async () => {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session) return;
+        await fetch(
+          `${apiBase}/organizations/${organizationId}/drive-access-log`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${session.access_token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              fileId: item.id,
+              fileName: item.name || null,
+              mimeType: item.mimeType || null,
+              via,
+            }),
+          },
+        );
+      } catch { /* ignore */ }
+    })();
+  };
 
   // モード切替時に該当モードのデータをロード
   const loadRecent = async (mode: 'today' | 'recent7') => {
@@ -914,6 +988,7 @@ export function GoogleDriveSettings({
                           setSearchTerm('');
                         } else if (p.webViewLink) {
                           // ファイル → 新規タブで Drive で開く
+                          recordAccess({ id: p.id, name: p.name, mimeType: p.mimeType }, 'pin');
                           window.open(p.webViewLink, '_blank', 'noopener,noreferrer');
                         }
                       }}
@@ -954,10 +1029,11 @@ export function GoogleDriveSettings({
           {settings && !showSettings && (
             <div className="bg-white rounded-xl shadow-sm p-1.5 flex items-center gap-1 overflow-x-auto">
               {([
-                { id: 'browse' as ViewMode, label: 'ファイル', icon: FolderOpen },
-                { id: 'today' as ViewMode, label: '本日更新', icon: Clock },
-                { id: 'recent7' as ViewMode, label: '直近7日', icon: CalendarRange },
-              ]).map(t => {
+                { id: 'browse' as ViewMode, label: 'ファイル', icon: FolderOpen, adminOnly: false },
+                { id: 'today' as ViewMode, label: '本日更新', icon: Clock, adminOnly: false },
+                { id: 'recent7' as ViewMode, label: '直近7日', icon: CalendarRange, adminOnly: false },
+                { id: 'log' as ViewMode, label: 'アクセス履歴', icon: History, adminOnly: true },
+              ]).filter(t => !t.adminOnly || isAdmin).map(t => {
                 const Active = viewMode === t.id;
                 const Icon = t.icon;
                 return (
@@ -1042,6 +1118,7 @@ export function GoogleDriveSettings({
                             href={item.webViewLink}
                             target="_blank"
                             rel="noopener noreferrer"
+                            onClick={() => recordAccess({ id: item.id, name: item.name, mimeType: item.mimeType }, 'recent')}
                             className="flex-shrink-0 inline-flex items-center gap-1 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg text-xs font-bold"
                           >
                             <ExternalLink className="w-3.5 h-3.5" />
@@ -1051,6 +1128,74 @@ export function GoogleDriveSettings({
                       </li>
                     );
                   })}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {/* ===== アクセス履歴 (管理者のみ) ===== */}
+          {settings && !showSettings && viewMode === 'log' && isAdmin && (
+            <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
+              <div className="px-4 sm:px-6 py-3 border-b border-gray-100 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <History className="w-4 h-4 text-blue-500" />
+                  <h3 className="font-bold text-gray-900">アクセス履歴</h3>
+                  {!accessLogLoading && (
+                    <span className="text-xs text-gray-500">{accessLogs.length}件</span>
+                  )}
+                </div>
+                <button
+                  onClick={loadAccessLogs}
+                  disabled={accessLogLoading}
+                  className="p-2 text-gray-600 hover:bg-gray-100 rounded-lg disabled:opacity-50"
+                  title="再読み込み"
+                >
+                  <RefreshCw className={`w-4 h-4 ${accessLogLoading ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
+              <p className="px-4 sm:px-6 py-2 text-xs text-gray-500 bg-gray-50 border-b border-gray-100">
+                KENDAI 経由で Drive ファイルを開いた履歴です（管理者のみ閲覧可能、最新200件）
+              </p>
+              {accessLogLoading ? (
+                <div className="py-12 flex items-center justify-center">
+                  <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
+                </div>
+              ) : accessLogError ? (
+                <div className="p-6 bg-red-50 border-y border-red-200">
+                  <pre className="text-sm text-red-700 whitespace-pre-wrap break-words">{accessLogError}</pre>
+                </div>
+              ) : accessLogs.length === 0 ? (
+                <div className="py-12 text-center text-sm text-gray-500">
+                  まだアクセス履歴がありません
+                </div>
+              ) : (
+                <ul className="divide-y divide-gray-100">
+                  {accessLogs.map((log) => (
+                    <li key={log.id} className="px-4 sm:px-6 py-3 flex items-center gap-3 hover:bg-gray-50">
+                      <div className="w-9 h-9 flex items-center justify-center flex-shrink-0 bg-blue-50 rounded-full">
+                        <UserIcon className="w-4 h-4 text-blue-600" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm text-gray-900">
+                          <span className="font-bold">{log.user_name}</span>
+                          <span className="text-gray-500"> が </span>
+                          <span className="font-medium">{log.file_name || '(名称不明)'}</span>
+                          <span className="text-gray-500"> を開きました</span>
+                        </p>
+                        <p className="text-xs text-gray-500 mt-0.5">
+                          {new Date(log.accessed_at).toLocaleString('ja-JP', {
+                            year: 'numeric', month: '2-digit', day: '2-digit',
+                            hour: '2-digit', minute: '2-digit',
+                          })}
+                          {log.via && (
+                            <span className="ml-2 px-1.5 py-0.5 bg-gray-100 text-gray-600 rounded text-[10px]">
+                              {log.via === 'browser' ? '一覧' : log.via === 'recent' ? '最近の更新' : log.via === 'pin' ? 'ピン' : log.via === 'pin-home' ? 'ホームピン' : log.via}
+                            </span>
+                          )}
+                        </p>
+                      </div>
+                    </li>
+                  ))}
                 </ul>
               )}
             </div>
@@ -1184,7 +1329,10 @@ export function GoogleDriveSettings({
                             target="_blank"
                             rel="noopener noreferrer"
                             className="flex-shrink-0 inline-flex items-center gap-1 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg text-xs font-bold"
-                            onClick={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              recordAccess({ id: item.id, name: item.name, mimeType: item.mimeType }, 'browser');
+                            }}
                           >
                             <ExternalLink className="w-3.5 h-3.5" />
                             開く

@@ -4891,6 +4891,104 @@ app.get("/make-server-04680042/organizations/:organizationId/drive-recent", asyn
   }
 });
 
+// === アクセスログ ===
+// 記録 (誰でも、自分の行為のみ)
+// body: { fileId, fileName, mimeType?, via? }
+app.post("/make-server-04680042/organizations/:organizationId/drive-access-log", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    const supabase = createClient();
+    const { data: { user } } = await supabase.auth.getUser(accessToken);
+    if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
+
+    const body = await c.req.json().catch(() => ({}));
+    const fileId = (body.fileId || '').toString().trim();
+    if (!fileId) return c.json({ error: 'fileId が必要です' }, 400);
+
+    const { error: insErr } = await supabase
+      .from('drive_access_log')
+      .insert({
+        organization_id: organizationId,
+        user_id: user.id,
+        drive_file_id: fileId,
+        file_name: body.fileName || null,
+        mime_type: body.mimeType || null,
+        via: body.via || null,
+      });
+    if (insErr) {
+      console.error('[Drive] access log insert error:', insErr);
+      return c.json({ error: 'ログ記録に失敗しました' }, 500);
+    }
+    return c.json({ success: true });
+  } catch (error: any) {
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// 取得 (管理者のみ)
+// クエリ: ?limit=200&before=ISO_DATE
+app.get("/make-server-04680042/organizations/:organizationId/drive-access-log", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    const supabase = createClient();
+    const { data: { user } } = await supabase.auth.getUser(accessToken);
+    if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
+    if (membership.role !== 'admin') {
+      return c.json({ error: '管理者権限が必要です' }, 403);
+    }
+
+    const limit = Math.min(Math.max(parseInt(c.req.query('limit') || '200', 10), 1), 1000);
+
+    let query = supabase
+      .from('drive_access_log')
+      .select('*')
+      .eq('organization_id', organizationId)
+      .order('accessed_at', { ascending: false })
+      .limit(limit);
+    const before = c.req.query('before');
+    if (before) query = query.lt('accessed_at', before);
+
+    const { data: logs, error: logsErr } = await query;
+    if (logsErr) {
+      console.error('[Drive] access log fetch error:', logsErr);
+      return c.json({ error: 'ログ取得に失敗しました' }, 500);
+    }
+
+    // ユーザー名を結合
+    const userIds = Array.from(new Set((logs || []).map(l => l.user_id)));
+    let nameMap = new Map<string, string>();
+    if (userIds.length > 0) {
+      const { data: profiles } = await supabase
+        .from('public_user_profiles')
+        .select('id, name, email')
+        .in('id', userIds);
+      for (const p of profiles || []) {
+        nameMap.set(p.id, p.name || p.email || '');
+      }
+    }
+    const enriched = (logs || []).map(l => ({
+      ...l,
+      user_name: nameMap.get(l.user_id) || 'Unknown',
+    }));
+
+    return c.json({ success: true, logs: enriched });
+  } catch (error: any) {
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
 // 単一ファイル/フォルダのメタ情報 (パンくず生成用)
 app.get("/make-server-04680042/organizations/:organizationId/drive-meta/:fileId", async (c) => {
   try {
