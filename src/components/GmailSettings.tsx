@@ -794,7 +794,7 @@ function GmailPreviewModal({
       onClick={onClose}
     >
       <div
-        className="flex items-center gap-3 px-3 sm:px-4 py-2 bg-black/40 text-white"
+        className="flex items-center gap-3 px-3 sm:px-4 py-3 bg-gray-900 text-white shadow-md"
         onClick={(e) => e.stopPropagation()}
       >
         <Mail className="w-5 h-5 flex-shrink-0 text-red-300" />
