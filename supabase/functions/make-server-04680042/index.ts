@@ -5281,6 +5281,7 @@ app.get("/make-server-04680042/me/gmail/inbox", async (c) => {
 });
 
 // 直近 N 日 (デフォルト 30) で自分が返信していないスレッドを取得
+// ユーザーが「確認済み」にした thread_id は除外する
 app.get("/make-server-04680042/me/gmail/unreplied", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
@@ -5292,28 +5293,80 @@ app.get("/make-server-04680042/me/gmail/unreplied", async (c) => {
     if ('error' in tokInfo) return c.json({ error: tokInfo.error }, 400);
 
     const days = Math.min(Math.max(parseInt(c.req.query('days') || '30', 10), 1), 90);
-    // q: 受信箱 + 日数フィルタ
     const q = `in:inbox newer_than:${days}d`;
     const listRes = await gmailFetch(tokInfo.token, `/users/me/threads?maxResults=50&q=${encodeURIComponent(q)}`);
     if (!listRes.ok) return c.json({ error: `Gmail API エラー (${listRes.status})` }, 500);
     const list = await listRes.json();
     const threads: any[] = list.threads || [];
 
-    // 各スレッドの最新メッセージを取得して、SENT ラベルが含まれていない (= 自分が返信していない) ものを抽出
+    // 「確認済み」スレッド ID をまとめて取得して除外用 Set に
+    const { data: dismissed } = await supabase
+      .from('gmail_unreplied_dismissed')
+      .select('thread_id')
+      .eq('user_id', user.id);
+    const dismissedSet = new Set((dismissed || []).map((d: any) => d.thread_id));
+
     const out: any[] = [];
     for (const t of threads) {
+      if (dismissedSet.has(t.id)) continue; // 確認済みは除外
       const tr = await gmailFetch(tokInfo.token, `/users/me/threads/${t.id}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Date&metadataHeaders=To`);
       if (!tr.ok) continue;
       const td = await tr.json();
       const messages: any[] = td.messages || [];
-      // 自分が送ったメッセージが含まれているかチェック
       const hasSent = messages.some((m: any) => (m.labelIds || []).includes('SENT'));
       if (hasSent) continue;
-      // 最新メッセージを返す
       const latest = messages[messages.length - 1];
       out.push({ ...parseGmailMessage(latest), threadId: t.id });
     }
     return c.json({ success: true, threads: out, email: tokInfo.email });
+  } catch (error: any) {
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// 未返信スレッドを「確認済み」にして以降のリストから非表示
+// body: { threadId }
+app.post("/make-server-04680042/me/gmail/unreplied/dismiss", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    const supabase = createClient();
+    const { data: { user } } = await supabase.auth.getUser(accessToken);
+    if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    const body = await c.req.json().catch(() => ({}));
+    const threadId = (body.threadId || '').toString().trim();
+    if (!threadId) return c.json({ error: 'threadId が必要です' }, 400);
+    const { error: insErr } = await supabase
+      .from('gmail_unreplied_dismissed')
+      .upsert({
+        user_id: user.id,
+        thread_id: threadId,
+        dismissed_at: new Date().toISOString(),
+      }, { onConflict: 'user_id,thread_id' });
+    if (insErr) return c.json({ error: '保存に失敗しました' }, 500);
+    return c.json({ success: true });
+  } catch (error: any) {
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// 「確認済み」を取り消す (再びリストに戻す)
+app.post("/make-server-04680042/me/gmail/unreplied/restore", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    const supabase = createClient();
+    const { data: { user } } = await supabase.auth.getUser(accessToken);
+    if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    const body = await c.req.json().catch(() => ({}));
+    const threadId = (body.threadId || '').toString().trim();
+    if (!threadId) return c.json({ error: 'threadId が必要です' }, 400);
+    await supabase
+      .from('gmail_unreplied_dismissed')
+      .delete()
+      .eq('user_id', user.id)
+      .eq('thread_id', threadId);
+    return c.json({ success: true });
   } catch (error: any) {
     return c.json({ error: `エラー: ${error.message}` }, 500);
   }

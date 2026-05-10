@@ -489,14 +489,34 @@ export function GmailSettings({
           {tab === 'unreplied' && (
             <SectionCard title="直近30日で未返信" icon={MailQuestion} loading={unrepliedLoading} onRefresh={loadUnreplied}>
               <p className="px-4 sm:px-6 py-2 text-xs text-gray-500 bg-gray-50 border-b border-gray-100">
-                INBOX で受信したものの、まだ自分から返信していないスレッドです (最大50件)
+                INBOX で受信したものの、まだ自分から返信していないスレッドです (最大50件)。
+                返信不要のものは「確認済み」で非表示にできます。
               </p>
               {unreplied.length === 0 ? (
                 <Empty text="未返信のメールはありません 🎉" />
               ) : (
                 <ul className="divide-y divide-gray-100">
                   {unreplied.map(m => (
-                    <MessageRow key={m.id} m={m} />
+                    <MessageRow
+                      key={m.id}
+                      m={m}
+                      onDismiss={async () => {
+                        // 楽観的にリストから除去
+                        setUnreplied(prev => prev.filter(x => x.threadId !== m.threadId));
+                        try {
+                          const { data: { session } } = await supabase.auth.getSession();
+                          if (!session) return;
+                          await fetch(`${apiBase}/me/gmail/unreplied/dismiss`, {
+                            method: 'POST',
+                            headers: {
+                              Authorization: `Bearer ${session.access_token}`,
+                              'Content-Type': 'application/json',
+                            },
+                            body: JSON.stringify({ threadId: m.threadId }),
+                          });
+                        } catch { /* ignore - 楽観更新は維持 */ }
+                      }}
+                    />
                   ))}
                 </ul>
               )}
@@ -689,7 +709,7 @@ function Empty({ text }: { text: string }) {
   return <div className="py-12 text-center text-sm text-gray-500">{text}</div>;
 }
 
-function MessageRow({ m }: { m: GmailMessage }) {
+function MessageRow({ m, onDismiss }: { m: GmailMessage; onDismiss?: () => void }) {
   const fromName = m.from?.replace(/<.+>/, '').trim() || m.from;
   const dateStr = m.date ? new Date(m.date).toLocaleString('ja-JP', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
   return (
@@ -703,16 +723,29 @@ function MessageRow({ m }: { m: GmailMessage }) {
         <p className="text-xs text-gray-500 truncate">{fromName}</p>
         {m.snippet && <p className="text-xs text-gray-600 line-clamp-2 mt-0.5">{m.snippet}</p>}
       </div>
-      <a
-        href={`https://mail.google.com/mail/u/0/#inbox/${m.threadId}`}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="flex-shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-lg text-xs font-bold"
-        title="Gmail で開く"
-      >
-        <ExternalLink className="w-3.5 h-3.5" />
-        開く
-      </a>
+      <div className="flex flex-col sm:flex-row items-end sm:items-center gap-1.5 flex-shrink-0">
+        <a
+          href={`https://mail.google.com/mail/u/0/#inbox/${m.threadId}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-lg text-xs font-bold"
+          title="Gmail で開く"
+        >
+          <ExternalLink className="w-3.5 h-3.5" />
+          開く
+        </a>
+        {onDismiss && (
+          <button
+            type="button"
+            onClick={onDismiss}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-gray-50 hover:bg-emerald-50 text-gray-600 hover:text-emerald-700 border border-gray-200 hover:border-emerald-200 rounded-lg text-xs font-bold transition-colors"
+            title="このスレッドを未返信リストから除外"
+          >
+            <Check className="w-3.5 h-3.5" />
+            確認済み
+          </button>
+        )}
+      </div>
     </li>
   );
 }
