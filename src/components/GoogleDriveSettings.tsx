@@ -255,12 +255,18 @@ export function GoogleDriveSettings({
     } catch { /* ignore */ }
     const handler = () => {
       // 戻る押下 → 1 階層上へ
-      setBreadcrumb(prev => (prev.length > 1 ? prev.slice(0, -1) : prev));
+      // applyFolderSync を同じハンドラ内で呼んで items を即座に切り替え、
+      // 「戻った後に前の階層の中身が一瞬残る」現象を防ぐ。
+      const next = breadcrumb.length > 1 ? breadcrumb.slice(0, -1) : breadcrumb;
+      const targetId = next.length > 0 ? next[next.length - 1].id : null;
+      if (targetId) applyFolderSync(targetId);
+      setBreadcrumb(next);
       setSearchInput('');
       setSearchTerm('');
     };
     window.addEventListener('popstate', handler);
     return () => window.removeEventListener('popstate', handler);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [breadcrumb.length, isAtRoot]);
 
   // 設定読み込み
