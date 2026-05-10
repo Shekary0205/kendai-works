@@ -39,6 +39,7 @@ import {
 } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
+import { DrivePreviewModal } from './DrivePreviewModal';
 
 interface GoogleDriveSettingsProps {
   organizationId: string;
@@ -153,6 +154,9 @@ export function GoogleDriveSettings({
   // ピン留め
   const [pins, setPins] = useState<DriveItem[]>([]);
   const [pinnedIds, setPinnedIds] = useState<Set<string>>(new Set());
+
+  // プレビューモーダル
+  const [previewItem, setPreviewItem] = useState<DriveItem | null>(null);
 
   const isAdmin = currentUserRole === 'admin';
   const currentFolderId = breadcrumb.length > 0 ? breadcrumb[breadcrumb.length - 1].id : null;
@@ -599,9 +603,9 @@ export function GoogleDriveSettings({
                           ]);
                           setSearchInput('');
                           setSearchTerm('');
-                        } else if (p.webViewLink) {
-                          // ファイルは Drive で開く (新規タブ)
-                          window.open(p.webViewLink, '_blank', 'noopener,noreferrer');
+                        } else {
+                          // ファイルはアプリ内モーダルでプレビュー
+                          setPreviewItem(p);
                         }
                       }}
                     >
@@ -701,10 +705,11 @@ export function GoogleDriveSettings({
                     return (
                       <li
                         key={item.id}
-                        className={`flex items-center gap-3 px-4 sm:px-6 py-3 transition-colors ${
-                          isFolder ? 'cursor-pointer hover:bg-blue-50/40 active:bg-blue-50' : 'hover:bg-gray-50'
-                        }`}
-                        onClick={() => isFolder && enterFolder(item)}
+                        className="flex items-center gap-3 px-4 sm:px-6 py-3 transition-colors cursor-pointer hover:bg-blue-50/40 active:bg-blue-50"
+                        onClick={() => {
+                          if (isFolder) enterFolder(item);
+                          else setPreviewItem(item);
+                        }}
                       >
                         <div className="w-9 h-9 flex items-center justify-center flex-shrink-0 bg-gray-50 rounded-lg">
                           {isFolder ? (
@@ -736,18 +741,6 @@ export function GoogleDriveSettings({
                         >
                           {isPinned ? <Pin className="w-4 h-4 fill-current" /> : <Pin className="w-4 h-4" />}
                         </button>
-                        {!isFolder && item.webViewLink && (
-                          <a
-                            href={item.webViewLink}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="flex-shrink-0 inline-flex items-center gap-1 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg text-xs font-bold"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" />
-                            開く
-                          </a>
-                        )}
                         {isFolder && (
                           <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
                         )}
@@ -774,6 +767,15 @@ export function GoogleDriveSettings({
             </div>
           )}
         </>
+      )}
+
+      {/* プレビューモーダル (ファイルクリック時) */}
+      {previewItem && (
+        <DrivePreviewModal
+          item={previewItem}
+          organizationId={organizationId}
+          onClose={() => setPreviewItem(null)}
+        />
       )}
     </div>
   );
