@@ -1319,6 +1319,7 @@ export function Dashboard({
                   organizationId={organizationId}
                   organizationName={organizationName}
                   currentUserId={userId}
+                  currentUserName={userName}
                   currentUserRole={currentUserRole}
                   onBack={() => setMoreSubView(null)}
                 />

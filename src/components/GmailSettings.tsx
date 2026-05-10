@@ -22,7 +22,6 @@ import {
   RefreshCw,
   Link as LinkIcon,
   Unlink,
-  Send,
   Users,
   Check,
   ChevronDown,
@@ -36,6 +35,7 @@ interface GmailSettingsProps {
   organizationId: string;
   organizationName: string;
   currentUserId: string;
+  currentUserName: string;
   currentUserRole: 'admin' | 'member' | 'accountant';
   onBack: () => void;
 }
@@ -80,6 +80,7 @@ export function GmailSettings({
   organizationId,
   organizationName,
   currentUserId,
+  currentUserName,
   onBack,
 }: GmailSettingsProps) {
   const supabase = createClient();
@@ -300,8 +301,10 @@ export function GmailSettings({
       setDraftsLoading(false);
     }
   };
-  const loadApprovals = async () => {
-    setApprovalsLoading(true);
+  // silent=true なら approvalsLoading を立てずに裏で更新する。
+  // 楽観的更新の後にサーバー実態と同期するために使う (ホワイトアウト防止)。
+  const loadApprovals = async (silent = false) => {
+    if (!silent) setApprovalsLoading(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
@@ -310,9 +313,9 @@ export function GmailSettings({
       if (!r.ok) throw new Error(j.error || '取得失敗');
       setApprovals(j.approvals || []);
     } catch (e: any) {
-      setError(e?.message || 'エラー');
+      if (!silent) setError(e?.message || 'エラー');
     } finally {
-      setApprovalsLoading(false);
+      if (!silent) setApprovalsLoading(false);
     }
   };
 
@@ -325,25 +328,72 @@ export function GmailSettings({
     // eslint-disable-next-line
   }, [tab, connected]);
 
-  // 確認済みボタンのトグル: 共有 + 自分の承認を一発で行う
-  // - 既に承認済み → 自分の承認を取り消し
-  // - まだ共有もされていない → 共有を作成して自分を承認に追加
-  // - 共有はあるが未承認 → 自分を承認に追加
+  // 確認済みボタンのトグル (楽観的更新でホワイトアウトなし)
+  // - 即座に approvals state をローカル更新 → ボタンが瞬時に切り替わる
+  // - 裏で API 呼び出し → 成功時は silent モードでサーバー実態と同期
+  // - 失敗時は full reload でロールバック
   const toggleConfirmDraft = async (draftId: string) => {
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session) return;
-    const headers = { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' };
     const existing = approvals.find(a => a.draft_id === draftId);
+    const wasApproved = !!existing?.i_approved;
+    const draft = drafts.find(d => d.id === draftId);
+    const myApprover = {
+      user_id: currentUserId,
+      name: currentUserName || 'あなた',
+      approved_at: new Date().toISOString(),
+    };
+
+    // ----- 楽観的更新 -----
+    setApprovals(prev => {
+      const idx = prev.findIndex(a => a.draft_id === draftId);
+      if (idx >= 0) {
+        const cur = prev[idx];
+        if (wasApproved) {
+          // 取消
+          return prev.map((a, i) => i === idx ? {
+            ...a,
+            i_approved: false,
+            approval_count: Math.max(0, (a.approval_count || 0) - 1),
+            approvers: (a.approvers || []).filter(p => p.user_id !== currentUserId),
+          } : a);
+        }
+        // 既存共有に承認追加
+        return prev.map((a, i) => i === idx ? {
+          ...a,
+          i_approved: true,
+          approval_count: (a.approval_count || 0) + 1,
+          approvers: [...(a.approvers || []), myApprover],
+        } : a);
+      }
+      // まだ共有レコードがない → 仮の approval を 1 件追加
+      const optimistic: DraftApproval = {
+        id: 'temp-' + draftId,
+        draft_id: draftId,
+        draft_owner_user_id: currentUserId,
+        owner_name: currentUserName || 'あなた',
+        subject: draft?.subject || '(件名なし)',
+        to_recipients: draft?.to || '',
+        body_preview: draft?.snippet || '',
+        shared_at: new Date().toISOString(),
+        sent_at: null,
+        approval_count: 1,
+        i_approved: true,
+        approvers: [myApprover],
+      };
+      return [...prev, optimistic];
+    });
+
+    // ----- 裏でサーバー反映 -----
     try {
-      if (existing?.i_approved) {
-        // 取り消し
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const headers = { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' };
+      if (wasApproved && existing) {
         await fetch(`${apiBase}/organizations/${organizationId}/gmail/drafts/unapprove`, {
           method: 'POST', headers,
           body: JSON.stringify({ approvalId: existing.id }),
         });
       } else {
         if (!existing) {
-          // 共有 (作成) ここで初めて共有レコードができる
           const r = await fetch(`${apiBase}/organizations/${organizationId}/gmail/drafts/share`, {
             method: 'POST', headers, body: JSON.stringify({ draftId }),
           });
@@ -352,7 +402,6 @@ export function GmailSettings({
             throw new Error(j.error || '共有に失敗しました');
           }
         }
-        // 承認を追加 (draftId 経由で approval を解決する版を使う)
         const r2 = await fetch(`${apiBase}/organizations/${organizationId}/gmail/drafts/approve`, {
           method: 'POST', headers, body: JSON.stringify({ draftId }),
         });
@@ -361,9 +410,12 @@ export function GmailSettings({
           throw new Error(j.error || '確認の登録に失敗しました');
         }
       }
-      await loadApprovals();
+      // silent 同期 (ホワイトアウトしない)。サーバー側の正式 ID や 他人の承認 もここで反映される
+      await loadApprovals(true);
     } catch (e: any) {
       setError(e?.message || '確認操作に失敗しました');
+      // エラー時はサーバー実態にフルロールバック
+      await loadApprovals();
     }
   };
 
@@ -378,26 +430,6 @@ export function GmailSettings({
       body: JSON.stringify({ draftId }),
     });
     await loadApprovals();
-  };
-
-  // 送信
-  const sendDraft = async (draftId: string, subject: string) => {
-    if (!confirm(`下書き「${subject || '(件名なし)'}」を送信します。よろしいですか？`)) return;
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session) return;
-    const r = await fetch(`${apiBase}/organizations/${organizationId}/gmail/drafts/send`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ draftId }),
-    });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) {
-      alert(j.error || '送信に失敗しました');
-      return;
-    }
-    alert('送信しました');
-    await loadApprovals();
-    await loadDrafts();
   };
 
   const toggleApproverExpand = (draftId: string) => {
@@ -688,16 +720,6 @@ export function GmailSettings({
                               {approvalCount > 0 && (expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />)}
                             </button>
 
-                            {d.isOwn && (
-                              <button
-                                type="button"
-                                onClick={() => sendDraft(d.draftId, d.subject)}
-                                className="inline-flex items-center gap-1 px-3 py-1.5 bg-red-500 hover:bg-red-600 text-white rounded-lg text-xs font-bold"
-                                title="この下書きを送信"
-                              >
-                                <Send className="w-3.5 h-3.5" /> 送信
-                              </button>
-                            )}
                             {d.isOwn && a && (
                               <button
                                 type="button"
@@ -764,11 +786,16 @@ function GmailPreviewModal({
   const html = state.data?.html || '';
   const body = state.data?.body || '';
   return (
-    <div className="fixed inset-0 z-[70] flex flex-col bg-black/85" onClick={onClose}>
+    // アプリのヘッダー下からモーダルを表示するため、top をヘッダー高さ分だけ下げる。
+    // 値: safe-area-inset-top (iOS ノッチ) + 56px (Dashboard ヘッダー高さ実測)
+    <div
+      className="fixed left-0 right-0 bottom-0 z-[70] flex flex-col bg-black/85"
+      style={{ top: 'calc(env(safe-area-inset-top, 0px) + 56px)' }}
+      onClick={onClose}
+    >
       <div
         className="flex items-center gap-3 px-3 sm:px-4 py-2 bg-black/40 text-white"
         onClick={(e) => e.stopPropagation()}
-        style={{ paddingTop: 'calc(0.5rem + env(safe-area-inset-top, 0px))' }}
       >
         <Mail className="w-5 h-5 flex-shrink-0 text-red-300" />
         <p className="flex-1 min-w-0 text-sm truncate">{m?.subject || '(件名なし)'}</p>
