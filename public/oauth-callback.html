@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gmail 連携 - 認証中</title>
+  <style>
+    body {
+      margin: 0;
+      font-family: "Hiragino Sans", "Yu Gothic", system-ui, sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      background: linear-gradient(135deg, #eef2ff, #ddd6fe);
+      color: #1f2937;
+    }
+    .card {
+      background: #fff;
+      padding: 32px;
+      border-radius: 18px;
+      box-shadow: 0 12px 40px rgba(79, 70, 229, 0.2);
+      max-width: 380px;
+      text-align: center;
+    }
+    h1 { font-size: 18px; margin: 0 0 8px; color: #4338ca; }
+    p { font-size: 14px; color: #4b5563; }
+    .err { color: #b91c1c; }
+    .ok { color: #047857; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1 id="title">認証処理中...</h1>
+    <p id="msg">この画面は自動で閉じます</p>
+  </div>
+  <script>
+    (function () {
+      var params = new URLSearchParams(window.location.search);
+      var code = params.get('code');
+      var error = params.get('error');
+      var state = params.get('state');
+      var titleEl = document.getElementById('title');
+      var msgEl = document.getElementById('msg');
+
+      if (window.opener) {
+        try {
+          window.opener.postMessage(
+            {
+              type: 'kendai-google-oauth-callback',
+              code: code,
+              error: error,
+              state: state,
+            },
+            window.location.origin,
+          );
+          titleEl.textContent = code ? '認証完了しました' : 'エラー';
+          titleEl.className = code ? 'ok' : 'err';
+          msgEl.textContent = code
+            ? 'このウィンドウを閉じてアプリに戻ってください (自動で閉じます)'
+            : (error || '認証に失敗しました');
+          // 少し待ってから閉じる (postMessage が確実に届くように)
+          setTimeout(function () { try { window.close(); } catch (e) {} }, 800);
+        } catch (e) {
+          titleEl.textContent = 'エラー';
+          titleEl.className = 'err';
+          msgEl.textContent = '親ウィンドウへの通知に失敗しました: ' + e.message;
+        }
+      } else {
+        titleEl.textContent = code ? '認証完了' : 'エラー';
+        titleEl.className = code ? 'ok' : 'err';
+        msgEl.textContent = code
+          ? 'このウィンドウを閉じてアプリに戻ってください'
+          : (error || '認証に失敗しました');
+      }
+    })();
+  </script>
+</body>
+</html>
