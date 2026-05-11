@@ -8,7 +8,7 @@
  * GCP の OAuth 2.0 Client ID (Web application) を作成し、
  * 承認済みリダイレクト URI に "<アプリの origin>/oauth-callback.html" を登録する。
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Mail,
@@ -880,6 +880,15 @@ function GmailPreviewModal({
   const dateStr = m?.date ? new Date(m.date).toLocaleString('ja-JP') : '';
   const html = state.data?.html || '';
   const body = state.data?.body || '';
+  // iframe は本文長に応じて高さを自動調整する。
+  // 固定 minHeight だと長文 HTML メールが iframe 内スクロールに退化し、
+  // iOS WebView で完全にスクロール不能になる現象があるため、
+  // 中身の高さを測って iframe 自体を引き伸ばし、外側の overflow-auto で
+  // スクロールさせる。
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const [iframeHeight, setIframeHeight] = useState<number | null>(null);
+  // 別のメールを開いたら高さをリセット
+  useEffect(() => { setIframeHeight(null); }, [m?.id]);
   return (
     // アプリのヘッダー下からモーダルを表示するため、top をヘッダー高さ分だけ下げる。
     // 値: safe-area-inset-top (iOS ノッチ) + 56px (Dashboard ヘッダー高さ実測)
@@ -939,11 +948,58 @@ function GmailPreviewModal({
               </div>
             ) : html ? (
               <iframe
+                ref={iframeRef}
                 title="email-html"
-                srcDoc={`<!doctype html><meta charset="utf-8"><base target="_blank"><style>body{font-family:-apple-system,BlinkMacSystemFont,'Hiragino Sans','Yu Gothic',sans-serif;font-size:14px;color:#1f2937;margin:0;padding:0;line-height:1.6;word-break:break-word}img{max-width:100%;height:auto}a{color:#2563eb}table{max-width:100%}</style>${html}`}
-                sandbox="allow-popups allow-popups-to-escape-sandbox"
-                className="w-full bg-white"
-                style={{ minHeight: '60vh', border: 0 }}
+                // 重要: iframe 内部の overflow は触らない。
+                // 測定が成功すれば iframe 自体が伸びて外側 overflow-auto がスクロールを担う。
+                // 測定が失敗 (iOS WebKit の srcDoc+sandbox 同一オリジン制限等) しても、
+                // iframe 自身の内部スクロールがフォールバックとして機能する。
+                srcDoc={`<!doctype html><html><head><meta charset="utf-8"><base target="_blank"><style>body{font-family:-apple-system,BlinkMacSystemFont,'Hiragino Sans','Yu Gothic',sans-serif;font-size:14px;color:#1f2937;margin:0;padding:0;line-height:1.6;word-break:break-word;background:#fff}img{max-width:100%;height:auto}a{color:#2563eb}table{max-width:100%}</style></head><body>${html}</body></html>`}
+                sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+                scrolling="yes"
+                onLoad={() => {
+                  const iframe = iframeRef.current;
+                  if (!iframe) return;
+                  const measure = () => {
+                    try {
+                      const doc = iframe.contentDocument;
+                      if (!doc) return;
+                      const h = Math.max(
+                        doc.body?.scrollHeight || 0,
+                        doc.documentElement?.scrollHeight || 0,
+                        doc.body?.offsetHeight || 0,
+                        doc.documentElement?.offsetHeight || 0,
+                      );
+                      // 不自然に小さい値 (空ドキュメント直後など) は捨てる
+                      if (h > 32) setIframeHeight((prev) => (prev && Math.abs(prev - h) < 4 ? prev : h));
+                    } catch { /* 同一オリジンでアクセス不可な環境では諦める。iframe 内部スクロールにフォールバック */ }
+                  };
+                  // 即時 + 画像読み込み完了を見込んだ複数回再計測
+                  measure();
+                  [50, 150, 400, 900, 2000, 4000].forEach((d) => setTimeout(measure, d));
+                  // 動的コンテンツ (画像遅延ロード等) にも追従
+                  try {
+                    const doc = iframe.contentDocument;
+                    if (doc?.body && typeof ResizeObserver !== 'undefined') {
+                      const ro = new ResizeObserver(() => measure());
+                      ro.observe(doc.body);
+                      // iframe アンロード時のクリーンアップ
+                      const cleanup = () => { try { ro.disconnect(); } catch {} };
+                      iframe.addEventListener('beforeunload', cleanup);
+                      doc.defaultView?.addEventListener?.('unload', cleanup);
+                    }
+                  } catch {}
+                }}
+                className="w-full bg-white block"
+                style={{
+                  // 測定成功時: 中身ぴったり (外側スクロール)
+                  // 測定失敗時: 本文長から推定した高めの値で固定 (iframe 内部スクロール)
+                  // どちらのフォールバックでも長文メールがスクロールできるようにする
+                  height: iframeHeight
+                    ? `${iframeHeight}px`
+                    : `${Math.max(480, Math.min(html.length * 0.4, 8000))}px`,
+                  border: 0,
+                }}
               />
             ) : body ? (
               <pre className="whitespace-pre-wrap break-words text-sm text-gray-800 font-sans">{body}</pre>
