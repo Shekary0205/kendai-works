@@ -67,6 +67,7 @@ interface DraftApproval {
   subject: string | null;
   to_recipients: string | null;
   body_preview: string | null;
+  message_id: string | null;
   shared_at: string;
   sent_at: string | null;
   approval_count: number;
@@ -757,9 +758,26 @@ export function GmailSettings({
                     const approvalCount = a?.approval_count || 0;
                     const iApproved = a?.i_approved || false;
                     const expanded = expandedApproverDraftIds.has(d.draftId);
+                    // 下書きのメッセージ ID を取得 (自分の下書きはGmail API から直接、共有された他人の下書きは approvals に保存された message_id)
+                    const draftMessageId = (drafts.find(x => x.id === d.draftId)?.messageId) || a?.message_id || null;
                     return (
                       <li key={d.draftId} className="px-4 sm:px-6 py-4 space-y-2">
-                        <div className="flex items-start gap-3">
+                        {/* タップ可能領域: 本文プレビュー (件名・宛先・スニペットの行) */}
+                        <div
+                          className="flex items-start gap-3 -mx-2 px-2 py-1 rounded-lg cursor-pointer hover:bg-red-50/30 active:bg-red-50 transition-colors"
+                          onClick={() => {
+                            if (draftMessageId) {
+                              openPreview({
+                                id: draftMessageId,
+                                subject: d.subject,
+                                from: d.ownerName,
+                                to: d.to,
+                                snippet: d.preview,
+                              });
+                            }
+                          }}
+                          title={draftMessageId ? '本文プレビューを開く' : ''}
+                        >
                           <FileEdit className="w-5 h-5 text-gray-400 flex-shrink-0 mt-0.5" />
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-2 mb-1 flex-wrap">
@@ -775,8 +793,11 @@ export function GmailSettings({
                           </div>
                         </div>
 
-                        {/* アクション: 確認済みトグル + 確認したメンバー一覧 */}
-                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                        {/* アクション: 確認済みトグル + 確認したメンバー一覧 (タップが行プレビューに伝播しないように分離) */}
+                        <div
+                          className="flex flex-wrap items-center gap-2 pt-1"
+                          onClick={(e) => e.stopPropagation()}
+                        >
                           <button
                             type="button"
                             onClick={() => toggleConfirmDraft(d.draftId)}
