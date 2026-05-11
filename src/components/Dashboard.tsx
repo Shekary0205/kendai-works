@@ -92,17 +92,59 @@ export function Dashboard({
     mimeType: string;
     webViewLink?: string | null;
   };
-  const [drivePins, setDrivePins] = useState<DrivePinHome[]>([]);
-  // ピン経由で Drive 画面に遷移する際に target フォルダを指定
-  const [driveInitialFolder, setDriveInitialFolder] = useState<{ id: string; name: string } | null>(null);
+  // ホームに出すカードは localStorage キャッシュで「前回の状態」を初期値にして
+  // ネットワーク応答を待たず即時表示。フェッチ完了時に裏で差分更新する。
+  const drivePinsCacheKey = `kw-home-drive-pins:${organizationId}`;
+  const gmailHomeCacheKey = `kw-home-gmail-today:${organizationId}`;
 
-  // ホーム: 今日届いた受信メール
+  const readDrivePinsCache = (): DrivePinHome[] => {
+    try {
+      const raw = localStorage.getItem(drivePinsCacheKey);
+      if (!raw) return [];
+      const arr = JSON.parse(raw);
+      return Array.isArray(arr) ? arr as DrivePinHome[] : [];
+    } catch { return []; }
+  };
+  const writeDrivePinsCache = (pins: DrivePinHome[]) => {
+    try { localStorage.setItem(drivePinsCacheKey, JSON.stringify(pins)); } catch { /* ignore */ }
+  };
+
   type GmailHomeMsg = {
     id: string; threadId: string;
     subject: string; from: string; date: string; snippet: string;
   };
-  const [todayInbox, setTodayInbox] = useState<GmailHomeMsg[]>([]);
-  const [gmailConnected, setGmailConnected] = useState<boolean | null>(null);
+  // Gmail のキャッシュは「今日 (JST)」の枠で有効。日付が変わったら無効化。
+  const todayJstKey = (() => {
+    const now = new Date();
+    const j = new Date(now.getTime() + 9 * 3600 * 1000);
+    return `${j.getUTCFullYear()}-${j.getUTCMonth() + 1}-${j.getUTCDate()}`;
+  })();
+  const readGmailHomeCache = (): { connected: boolean; messages: GmailHomeMsg[] } | null => {
+    try {
+      const raw = localStorage.getItem(gmailHomeCacheKey);
+      if (!raw) return null;
+      const obj = JSON.parse(raw);
+      if (obj?.day !== todayJstKey) return null; // 日付が変わったらキャッシュ無効
+      return { connected: !!obj.connected, messages: Array.isArray(obj.messages) ? obj.messages : [] };
+    } catch { return null; }
+  };
+  const writeGmailHomeCache = (connected: boolean, messages: GmailHomeMsg[]) => {
+    try {
+      localStorage.setItem(gmailHomeCacheKey, JSON.stringify({ day: todayJstKey, connected, messages }));
+    } catch { /* ignore */ }
+  };
+
+  const _initialDrivePins = readDrivePinsCache();
+  const _initialGmail = readGmailHomeCache();
+  const [drivePins, setDrivePins] = useState<DrivePinHome[]>(_initialDrivePins);
+  // ピン経由で Drive 画面に遷移する際に target フォルダを指定
+  const [driveInitialFolder, setDriveInitialFolder] = useState<{ id: string; name: string } | null>(null);
+
+  // ホーム: 今日届いた受信メール (キャッシュがあればそれで即時表示)
+  const [todayInbox, setTodayInbox] = useState<GmailHomeMsg[]>(_initialGmail?.messages || []);
+  const [gmailConnected, setGmailConnected] = useState<boolean | null>(
+    _initialGmail ? _initialGmail.connected : null,
+  );
 
   // 戻るボタンで議事録/部門メンバーを閉じる
   useBackButtonClose(showMeetingMinutes, () => setShowMeetingMinutes(false));
@@ -595,10 +637,12 @@ export function Dashboard({
         webViewLink: p.web_view_link || null,
       }));
       setDrivePins(list);
+      writeDrivePinsCache(list);
     } catch (e) {
       // 連携未設定や Drive 設定なしの団体では呼んでも害がないが
       // ネットワーク例外も握り潰す (ホーム表示の補助機能なので)
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [organizationId]);
 
   useEffect(() => {
@@ -616,7 +660,12 @@ export function Dashboard({
       const sRes = await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/gmail/status`, { headers });
       if (!sRes.ok) { setGmailConnected(false); return; }
       const sj = await sRes.json();
-      if (!sj.connected) { setGmailConnected(false); setTodayInbox([]); return; }
+      if (!sj.connected) {
+        setGmailConnected(false);
+        setTodayInbox([]);
+        writeGmailHomeCache(false, []);
+        return;
+      }
       setGmailConnected(true);
       // 受信箱の上位を取得し、今日 (JST 00:00) 以降だけフィルタ
       const r = await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/gmail/inbox?limit=20`, { headers });
@@ -635,9 +684,11 @@ export function Dashboard({
           return Number.isFinite(t) && t >= startOfTodayJst;
         });
       setTodayInbox(filtered);
+      writeGmailHomeCache(true, filtered);
     } catch (e) {
       // 失敗してもホーム表示の補助なので静かに無視
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [organizationId]);
 
   useEffect(() => { fetchTodayInbox(); }, [fetchTodayInbox]);
