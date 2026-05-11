@@ -419,18 +419,6 @@ export function GmailSettings({
     }
   };
 
-  // 共有解除 (作成者がやり直したい時用)
-  const unshareDraft = async (draftId: string) => {
-    if (!confirm('この下書きの共有を取り下げます。確認した記録もすべて消えます。よろしいですか？')) return;
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session) return;
-    await fetch(`${apiBase}/organizations/${organizationId}/gmail/drafts/unshare`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ draftId }),
-    });
-    await loadApprovals();
-  };
 
   const toggleApproverExpand = (draftId: string) => {
     setExpandedApproverDraftIds(prev => {
@@ -652,12 +640,11 @@ export function GmailSettings({
             </SectionCard>
           )}
 
-          {/* 下書き (確認 + 送信許可ワークフロー統合) */}
+          {/* 下書き */}
           {tab === 'drafts' && (
             <SectionCard title="下書き" icon={FileEdit} loading={draftsLoading || approvalsLoading} onRefresh={() => { loadDrafts(); loadApprovals(); }}>
               <p className="px-4 sm:px-6 py-2 text-xs text-gray-500 bg-gray-50 border-b border-gray-100">
-                自分の下書き + 団体内で共有された下書きの一覧。
-                「確認済み」をタップすると送信許可を登録します (初回タップで自動共有、複数人可)
+                下書きの一覧です。「確認済み」をタップすると、確認したメンバーの一覧に追加されます
               </p>
               {combinedDrafts.length === 0 ? (
                 <Empty text="下書きはありません" />
@@ -665,7 +652,6 @@ export function GmailSettings({
                 <ul className="divide-y divide-gray-100">
                   {combinedDrafts.map(d => {
                     const a = d.approval;
-                    const isSent = !!a?.sent_at;
                     const approvalCount = a?.approval_count || 0;
                     const iApproved = a?.i_approved || false;
                     const expanded = expandedApproverDraftIds.has(d.draftId);
@@ -676,9 +662,8 @@ export function GmailSettings({
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-2 mb-1 flex-wrap">
                               <p className="text-sm font-bold text-gray-900 truncate">{d.subject || '(件名なし)'}</p>
-                              {isSent && <span className="px-1.5 py-0.5 text-[10px] bg-emerald-100 text-emerald-700 rounded">送信済</span>}
                               {!d.isOwn && (
-                                <span className="px-1.5 py-0.5 text-[10px] bg-purple-100 text-purple-700 rounded">{d.ownerName} の下書き</span>
+                                <span className="px-1.5 py-0.5 text-[10px] bg-gray-100 text-gray-600 rounded">{d.ownerName}</span>
                               )}
                             </div>
                             <p className="text-xs text-gray-500 truncate">宛先: {d.to || '(未指定)'}</p>
@@ -688,50 +673,37 @@ export function GmailSettings({
                           </div>
                         </div>
 
-                        {/* アクション + 承認状況 */}
-                        {!isSent && (
-                          <div className="flex flex-wrap items-center gap-2 pt-1">
-                            <button
-                              type="button"
-                              onClick={() => toggleConfirmDraft(d.draftId)}
-                              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
-                                iApproved
-                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
-                                  : 'bg-blue-50 hover:bg-blue-100 text-blue-700 border-blue-200'
-                              }`}
-                              title={iApproved ? '確認を取り消す' : '送信許可を出す'}
-                            >
-                              {iApproved
-                                ? <><CheckCircle2 className="w-3.5 h-3.5" /> 確認済み (取消)</>
-                                : <><Check className="w-3.5 h-3.5" /> 確認済み</>
-                              }
-                            </button>
+                        {/* アクション: 確認済みトグル + 確認したメンバー一覧 */}
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => toggleConfirmDraft(d.draftId)}
+                            className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                              iApproved
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                                : 'bg-blue-50 hover:bg-blue-100 text-blue-700 border-blue-200'
+                            }`}
+                            title={iApproved ? '確認を取り消す' : '確認済みにする'}
+                          >
+                            {iApproved
+                              ? <><CheckCircle2 className="w-3.5 h-3.5" /> 確認済み (取消)</>
+                              : <><Check className="w-3.5 h-3.5" /> 確認済み</>
+                            }
+                          </button>
 
-                            {/* 確認した人の一覧トグル */}
-                            <button
-                              type="button"
-                              onClick={() => toggleApproverExpand(d.draftId)}
-                              disabled={approvalCount === 0}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 rounded-lg text-xs font-bold disabled:opacity-50 disabled:cursor-not-allowed"
-                              title={approvalCount > 0 ? '確認した人を表示' : 'まだ誰も確認していません'}
-                            >
-                              <Users className="w-3.5 h-3.5" />
-                              確認 {approvalCount}人
-                              {approvalCount > 0 && (expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />)}
-                            </button>
-
-                            {d.isOwn && a && (
-                              <button
-                                type="button"
-                                onClick={() => unshareDraft(d.draftId)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-gray-500 hover:bg-gray-100 rounded-lg"
-                                title="共有 + 確認記録を取り消す"
-                              >
-                                共有取消
-                              </button>
-                            )}
-                          </div>
-                        )}
+                          {/* 確認した人の一覧トグル */}
+                          <button
+                            type="button"
+                            onClick={() => toggleApproverExpand(d.draftId)}
+                            disabled={approvalCount === 0}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 rounded-lg text-xs font-bold disabled:opacity-50 disabled:cursor-not-allowed"
+                            title={approvalCount > 0 ? '確認したメンバーを表示' : 'まだ誰も確認していません'}
+                          >
+                            <Users className="w-3.5 h-3.5" />
+                            確認 {approvalCount}人
+                            {approvalCount > 0 && (expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />)}
+                          </button>
+                        </div>
 
                         {/* 確認した人の一覧 (展開時) */}
                         {expanded && a && a.approvers.length > 0 && (
