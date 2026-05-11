@@ -875,30 +875,41 @@ function Empty({ text }: { text: string }) {
   return <div className="py-12 text-center text-sm text-gray-500">{text}</div>;
 }
 
-// Gmail アプリ (なければブラウザ) で「該当スレッドを直接」開く。
-//   - Android: intent:// に Gmail web URL とパッケージ名を埋め込む。
-//     Gmail アプリがインストール済みなら該当スレッドが直接 Gmail アプリ内で開き、
-//     未インストールなら S.browser_fallback_url の web URL に自動フォールバック。
-//   - iOS: Gmail iOS アプリは mail.google.com の Universal Link を登録しているため、
-//     web URL を新規タブで開くと OS が Gmail アプリにルーティングしてスレッドを表示。
-//     アプリ未導入の端末では SFSafariViewController で web 版が開く。
-//   - デスクトップ: web Gmail の該当スレッド URL を新規タブで開く。
-function openInGmailApp(threadId: string) {
+// Gmail アプリ (なければブラウザ) を「普通に」開く。スレッド固有遷移は行わない。
+//   - iOS: googlegmail:// スキームで Gmail アプリを起動。未インストールなら
+//     1.2 秒の visibility 変化を見て web 版にフォールバック。
+//   - Android: intent:// で Gmail パッケージを直接指定して起動。
+//     未インストール時は S.browser_fallback_url の web URL に自動フォールバック。
+//   - デスクトップ: web 版 Gmail を新規タブで開く。
+// threadId 引数は互換性のために残しているが、現在は使用しない。
+function openInGmailApp(_threadId?: string) {
   const ua = (navigator.userAgent || '').toLowerCase();
   const isAndroid = ua.includes('android');
-  const webUrl = `https://mail.google.com/mail/u/0/#inbox/${threadId}`;
+  const isIOS = /iphone|ipad|ipod/.test(ua);
+  const webUrl = 'https://mail.google.com/mail/u/0/';
 
   if (isAndroid) {
     const intentUrl =
-      `intent://mail.google.com/mail/u/0/#inbox/${threadId}` +
-      `#Intent;scheme=https;package=com.google.android.gm;` +
+      `intent://#Intent;scheme=googlegmail;package=com.google.android.gm;` +
       `S.browser_fallback_url=${encodeURIComponent(webUrl)};end`;
     window.location.href = intentUrl;
     return;
   }
 
-  // iOS と Desktop は同じ: スレッド固有 URL を新規タブで開く。
-  // iOS は Universal Link 経由で Gmail アプリの該当スレッドに切り替わる。
+  if (isIOS) {
+    let appOpened = false;
+    const onVis = () => { if (document.hidden) appOpened = true; };
+    document.addEventListener('visibilitychange', onVis);
+    window.location.href = 'googlegmail://';
+    window.setTimeout(() => {
+      document.removeEventListener('visibilitychange', onVis);
+      if (!appOpened) {
+        window.open(webUrl, '_blank', 'noopener,noreferrer');
+      }
+    }, 1200);
+    return;
+  }
+
   window.open(webUrl, '_blank', 'noopener,noreferrer');
 }
 
