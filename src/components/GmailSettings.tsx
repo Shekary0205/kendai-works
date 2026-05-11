@@ -903,42 +903,30 @@ function Empty({ text }: { text: string }) {
   return <div className="py-12 text-center text-sm text-gray-500">{text}</div>;
 }
 
-// Gmail アプリで開く (なければブラウザ)。Capacitor / モバイル / デスクトップ判別。
-//   - iOS: googlegmail:// スキームでアプリ起動。インストール済みなら OS が引き取る。
-//     インストールされていない場合は時間内に visibility が変わらないことを検知して
-//     web にフォールバック。
-//   - Android: intent:// 形式で Gmail パッケージを直接指定し、未インストール時の
-//     S.browser_fallback_url を web URL にしておく (OS が自動でフォールバック)。
-//   - デスクトップ: そのまま web の Gmail を新規タブで開く。
+// Gmail アプリ (なければブラウザ) で「該当スレッドを直接」開く。
+//   - Android: intent:// に Gmail web URL とパッケージ名を埋め込む。
+//     Gmail アプリがインストール済みなら該当スレッドが直接 Gmail アプリ内で開き、
+//     未インストールなら S.browser_fallback_url の web URL に自動フォールバック。
+//   - iOS: Gmail iOS アプリは mail.google.com の Universal Link を登録しているため、
+//     web URL を新規タブで開くと OS が Gmail アプリにルーティングしてスレッドを表示。
+//     アプリ未導入の端末では SFSafariViewController で web 版が開く。
+//   - デスクトップ: web Gmail の該当スレッド URL を新規タブで開く。
 function openInGmailApp(threadId: string) {
   const ua = (navigator.userAgent || '').toLowerCase();
   const isAndroid = ua.includes('android');
-  const isIOS = /iphone|ipad|ipod/.test(ua);
   const webUrl = `https://mail.google.com/mail/u/0/#inbox/${threadId}`;
 
   if (isAndroid) {
-    // Android intent → Gmail app or fallback to web
-    const intentUrl = `intent://#Intent;scheme=googlegmail;package=com.google.android.gm;S.browser_fallback_url=${encodeURIComponent(webUrl)};end`;
+    const intentUrl =
+      `intent://mail.google.com/mail/u/0/#inbox/${threadId}` +
+      `#Intent;scheme=https;package=com.google.android.gm;` +
+      `S.browser_fallback_url=${encodeURIComponent(webUrl)};end`;
     window.location.href = intentUrl;
     return;
   }
 
-  if (isIOS) {
-    // iOS: try Gmail app scheme, fall back to web after a short delay if app didn't take over
-    let appOpened = false;
-    const onVis = () => { if (document.hidden) appOpened = true; };
-    document.addEventListener('visibilitychange', onVis);
-    window.location.href = 'googlegmail://';
-    window.setTimeout(() => {
-      document.removeEventListener('visibilitychange', onVis);
-      if (!appOpened) {
-        window.open(webUrl, '_blank', 'noopener,noreferrer');
-      }
-    }, 1200);
-    return;
-  }
-
-  // Desktop
+  // iOS と Desktop は同じ: スレッド固有 URL を新規タブで開く。
+  // iOS は Universal Link 経由で Gmail アプリの該当スレッドに切り替わる。
   window.open(webUrl, '_blank', 'noopener,noreferrer');
 }
 
