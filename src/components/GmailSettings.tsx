@@ -114,6 +114,9 @@ export function GmailSettings({
   // 各下書き行で「確認したN人」を展開しているか
   const [expandedApproverDraftIds, setExpandedApproverDraftIds] = useState<Set<string>>(new Set());
 
+  // 直近に押された確認ボタンの draftId (パルスアニメ用、~0.4 秒)
+  const [pulsedConfirmDraftId, setPulsedConfirmDraftId] = useState<string | null>(null);
+
   // メール本文プレビュー
   type FullMessage = GmailMessage & { body: string; html: string };
   const [previewing, setPreviewing] = useState<{ initial: GmailMessage | null; loading: boolean; data: FullMessage | null; error: string | null } | null>(null);
@@ -330,7 +333,11 @@ export function GmailSettings({
 
   // 確認済みボタンのトグル (楽観的更新でホワイトアウトなし)
   // - 即座に approvals state をローカル更新 → ボタンが瞬時に切り替わる
-  // - 裏で API 呼び出し → 成功時は silent モードでサーバー実態と同期
+  // - 裏で API 呼び出し
+  // - 取消パスは silent refetch を行わない (Postgres レプリカ遅延で古い状態が
+  //   返ってボタンが一瞬戻る現象を防ぐため、楽観的状態を信頼する)
+  // - 新規共有時のみ、share API のレスポンスに含まれる正式 approval ID で
+  //   楽観的レコードを差し替える (refetch は不要)
   // - 失敗時は full reload でロールバック
   const toggleConfirmDraft = async (draftId: string) => {
     const existing = approvals.find(a => a.draft_id === draftId);
@@ -342,13 +349,17 @@ export function GmailSettings({
       approved_at: new Date().toISOString(),
     };
 
+    // タップフィードバック (0.4 秒だけスケールパルス)
+    setPulsedConfirmDraftId(draftId);
+    window.setTimeout(() => {
+      setPulsedConfirmDraftId(prev => (prev === draftId ? null : prev));
+    }, 400);
+
     // ----- 楽観的更新 -----
     setApprovals(prev => {
       const idx = prev.findIndex(a => a.draft_id === draftId);
       if (idx >= 0) {
-        const cur = prev[idx];
         if (wasApproved) {
-          // 取消
           return prev.map((a, i) => i === idx ? {
             ...a,
             i_approved: false,
@@ -356,7 +367,6 @@ export function GmailSettings({
             approvers: (a.approvers || []).filter(p => p.user_id !== currentUserId),
           } : a);
         }
-        // 既存共有に承認追加
         return prev.map((a, i) => i === idx ? {
           ...a,
           i_approved: true,
@@ -364,7 +374,6 @@ export function GmailSettings({
           approvers: [...(a.approvers || []), myApprover],
         } : a);
       }
-      // まだ共有レコードがない → 仮の approval を 1 件追加
       const optimistic: DraftApproval = {
         id: 'temp-' + draftId,
         draft_id: draftId,
@@ -382,24 +391,36 @@ export function GmailSettings({
       return [...prev, optimistic];
     });
 
-    // ----- 裏でサーバー反映 -----
+    // ----- 裏でサーバー反映 (silent refetch なし) -----
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
       const headers = { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' };
+
       if (wasApproved && existing) {
-        await fetch(`${apiBase}/organizations/${organizationId}/gmail/drafts/unapprove`, {
+        // 取消: API のみ。state は楽観的のまま (refetch しない)
+        const r = await fetch(`${apiBase}/organizations/${organizationId}/gmail/drafts/unapprove`, {
           method: 'POST', headers,
           body: JSON.stringify({ approvalId: existing.id }),
         });
+        if (!r.ok) {
+          const j = await r.json().catch(() => ({}));
+          throw new Error(j.error || '取消に失敗しました');
+        }
       } else {
         if (!existing) {
+          // 新規共有: API のレスポンスに含まれる正式 approval を取得して
+          // 楽観的レコードの id だけ差し替える (他フィールドは楽観的を維持)
           const r = await fetch(`${apiBase}/organizations/${organizationId}/gmail/drafts/share`, {
             method: 'POST', headers, body: JSON.stringify({ draftId }),
           });
           if (!r.ok) {
             const j = await r.json().catch(() => ({}));
             throw new Error(j.error || '共有に失敗しました');
+          }
+          const j = await r.json().catch(() => ({}));
+          if (j.approval?.id) {
+            setApprovals(prev => prev.map(a => a.draft_id === draftId ? { ...a, id: j.approval.id } : a));
           }
         }
         const r2 = await fetch(`${apiBase}/organizations/${organizationId}/gmail/drafts/approve`, {
@@ -410,11 +431,11 @@ export function GmailSettings({
           throw new Error(j.error || '確認の登録に失敗しました');
         }
       }
-      // silent 同期 (ホワイトアウトしない)。サーバー側の正式 ID や 他人の承認 もここで反映される
-      await loadApprovals(true);
+      // ★ refetch を行わない。楽観的状態がそのまま継続。
+      //   他のユーザーの承認は次回タブ切替やリフレッシュ時にまとめて反映される。
     } catch (e: any) {
       setError(e?.message || '確認操作に失敗しました');
-      // エラー時はサーバー実態にフルロールバック
+      // エラー時のみフルリロード
       await loadApprovals();
     }
   };
@@ -678,11 +699,11 @@ export function GmailSettings({
                           <button
                             type="button"
                             onClick={() => toggleConfirmDraft(d.draftId)}
-                            className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                            className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold border transition-all duration-200 active:scale-95 ${
                               iApproved
                                 ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
                                 : 'bg-blue-50 hover:bg-blue-100 text-blue-700 border-blue-200'
-                            }`}
+                            } ${pulsedConfirmDraftId === d.draftId ? 'animate-pin-pulse' : ''}`}
                             title={iApproved ? '確認を取り消す' : '確認済みにする'}
                           >
                             {iApproved
