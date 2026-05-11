@@ -221,26 +221,26 @@ async function refreshGmailAccessToken(refreshToken: string): Promise<{ access_t
   return await res.json();
 }
 
-// 指定ユーザーの有効なアクセストークンを取得 (期限切れなら自動 refresh)
-async function getUserGmailAccessToken(supabase: any, userId: string): Promise<{ token: string; email: string } | { error: string }> {
+// 団体単位の有効なアクセストークンを取得 (期限切れなら自動 refresh)
+// 団体単位の Gmail 連携: 管理者が一度連携すれば、団体メンバー全員が共有して使う
+async function getOrgGmailAccessToken(supabase: any, organizationId: string): Promise<{ token: string; email: string } | { error: string }> {
   const { data: row } = await supabase
-    .from('user_gmail_tokens').select('*').eq('user_id', userId).maybeSingle();
-  if (!row) return { error: 'Gmail 未連携です' };
+    .from('organization_gmail_tokens').select('*').eq('organization_id', organizationId).maybeSingle();
+  if (!row) return { error: '団体の Gmail が未連携です。管理者に連携を依頼してください。' };
 
   const now = Date.now();
   const exp = row.token_expires_at ? new Date(row.token_expires_at).getTime() : 0;
   if (row.access_token && exp - 60_000 > now) {
     return { token: row.access_token, email: row.email };
   }
-  // refresh
   const refreshed = await refreshGmailAccessToken(row.refresh_token);
   if ('error' in refreshed) return { error: refreshed.error };
   const newExp = new Date(Date.now() + (refreshed.expires_in || 3600) * 1000).toISOString();
-  await supabase.from('user_gmail_tokens').update({
+  await supabase.from('organization_gmail_tokens').update({
     access_token: refreshed.access_token,
     token_expires_at: newExp,
     updated_at: new Date().toISOString(),
-  }).eq('user_id', userId);
+  }).eq('organization_id', organizationId);
   return { token: refreshed.access_token, email: row.email };
 }
 
@@ -5167,31 +5167,60 @@ app.get("/make-server-04680042/me/gmail/oauth-config", async (c) => {
   });
 });
 
-// 連携状態確認
-app.get("/make-server-04680042/me/gmail/status", async (c) => {
+// 団体の Gmail 連携状態確認 (どのメンバーでも閲覧可)
+app.get("/make-server-04680042/organizations/:organizationId/gmail/status", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
     if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
     const supabase = createClient();
     const { data: { user } } = await supabase.auth.getUser(accessToken);
     if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
+
     const { data: row } = await supabase
-      .from('user_gmail_tokens').select('email, connected_at, scope').eq('user_id', user.id).maybeSingle();
-    return c.json({ success: true, connected: !!row, email: row?.email || null, connectedAt: row?.connected_at || null });
+      .from('organization_gmail_tokens')
+      .select('email, connected_at, scope, connected_by')
+      .eq('organization_id', organizationId)
+      .maybeSingle();
+
+    let connectedByName: string | null = null;
+    if (row?.connected_by) {
+      const { data: p } = await supabase
+        .from('public_user_profiles').select('name, email').eq('id', row.connected_by).maybeSingle();
+      connectedByName = p?.name || p?.email || null;
+    }
+    return c.json({
+      success: true,
+      connected: !!row,
+      email: row?.email || null,
+      connectedAt: row?.connected_at || null,
+      connectedByName,
+      isAdmin: membership.role === 'admin',
+    });
   } catch (error: any) {
     return c.json({ error: `エラー: ${error.message}` }, 500);
   }
 });
 
-// OAuth コードをトークンに交換して保存
+// OAuth コードをトークンに交換して団体単位で保存 (管理者のみ)
 // body: { code, redirectUri }
-app.post("/make-server-04680042/me/gmail/connect", async (c) => {
+app.post("/make-server-04680042/organizations/:organizationId/gmail/connect", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
     if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
     const supabase = createClient();
     const { data: { user } } = await supabase.auth.getUser(accessToken);
     if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
+    if (membership.role !== 'admin') return c.json({ error: '管理者権限が必要です' }, 403);
 
     const body = await c.req.json().catch(() => ({}));
     const { code, redirectUri } = body || {};
@@ -5203,7 +5232,6 @@ app.post("/make-server-04680042/me/gmail/connect", async (c) => {
       return c.json({ error: 'refresh_token が返されませんでした (OAuth 設定で access_type=offline と prompt=consent が必要)' }, 400);
     }
 
-    // メールアドレスを Gmail Profile API で取得
     const profRes = await gmailFetch(tok.access_token, '/users/me/profile');
     let email = '';
     if (profRes.ok) {
@@ -5212,15 +5240,16 @@ app.post("/make-server-04680042/me/gmail/connect", async (c) => {
     }
 
     const expiresAt = new Date(Date.now() + (tok.expires_in || 3600) * 1000).toISOString();
-    await supabase.from('user_gmail_tokens').upsert({
-      user_id: user.id,
+    await supabase.from('organization_gmail_tokens').upsert({
+      organization_id: organizationId,
       email,
       refresh_token: tok.refresh_token,
       access_token: tok.access_token,
       token_expires_at: expiresAt,
       scope: tok.scope || null,
+      connected_by: user.id,
       updated_at: new Date().toISOString(),
-    });
+    }, { onConflict: 'organization_id' });
     return c.json({ success: true, email });
   } catch (error: any) {
     console.error('[Gmail] connect error:', error);
@@ -5228,36 +5257,51 @@ app.post("/make-server-04680042/me/gmail/connect", async (c) => {
   }
 });
 
-// 連携解除
-app.post("/make-server-04680042/me/gmail/disconnect", async (c) => {
+// 連携解除 (管理者のみ)
+app.post("/make-server-04680042/organizations/:organizationId/gmail/disconnect", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
     if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
     const supabase = createClient();
     const { data: { user } } = await supabase.auth.getUser(accessToken);
     if (!user) return c.json({ error: 'Unauthorized' }, 401);
-    const { data: row } = await supabase.from('user_gmail_tokens').select('refresh_token').eq('user_id', user.id).maybeSingle();
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
+    if (membership.role !== 'admin') return c.json({ error: '管理者権限が必要です' }, 403);
+
+    const { data: row } = await supabase
+      .from('organization_gmail_tokens').select('refresh_token')
+      .eq('organization_id', organizationId).maybeSingle();
     if (row?.refresh_token) {
       try {
         await fetch('https://oauth2.googleapis.com/revoke?token=' + encodeURIComponent(row.refresh_token), { method: 'POST' });
       } catch { /* ignore */ }
     }
-    await supabase.from('user_gmail_tokens').delete().eq('user_id', user.id);
+    await supabase.from('organization_gmail_tokens').delete().eq('organization_id', organizationId);
     return c.json({ success: true });
   } catch (error: any) {
     return c.json({ error: `エラー: ${error.message}` }, 500);
   }
 });
 
-// 受信箱を取得 (最新N件)
-app.get("/make-server-04680042/me/gmail/inbox", async (c) => {
+// 受信箱を取得 (最新N件) - 団体単位
+app.get("/make-server-04680042/organizations/:organizationId/gmail/inbox", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
     if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
     const supabase = createClient();
     const { data: { user } } = await supabase.auth.getUser(accessToken);
     if (!user) return c.json({ error: 'Unauthorized' }, 401);
-    const tokInfo = await getUserGmailAccessToken(supabase, user.id);
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
+
+    const tokInfo = await getOrgGmailAccessToken(supabase, organizationId);
     if ('error' in tokInfo) return c.json({ error: tokInfo.error }, 400);
 
     const limit = Math.min(Math.max(parseInt(c.req.query('limit') || '20', 10), 1), 50);
@@ -5268,7 +5312,6 @@ app.get("/make-server-04680042/me/gmail/inbox", async (c) => {
     const list = await listRes.json();
     const ids: string[] = (list.messages || []).map((m: any) => m.id);
 
-    // 各メッセージの metadata を取得 (件名・送信者・日時のみ)
     const msgs = await Promise.all(ids.map(async (id) => {
       const r = await gmailFetch(tokInfo.token, `/users/me/messages/${id}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Date&metadataHeaders=To`);
       if (!r.ok) return null;
@@ -5280,16 +5323,22 @@ app.get("/make-server-04680042/me/gmail/inbox", async (c) => {
   }
 });
 
-// 直近 N 日 (デフォルト 30) で自分が返信していないスレッドを取得
-// ユーザーが「確認済み」にした thread_id は除外する
-app.get("/make-server-04680042/me/gmail/unreplied", async (c) => {
+// 直近 N 日 (デフォルト 30) で団体が返信していないスレッドを取得
+// 「確認済み」にした thread_id は団体単位で除外する
+app.get("/make-server-04680042/organizations/:organizationId/gmail/unreplied", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
     if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
     const supabase = createClient();
     const { data: { user } } = await supabase.auth.getUser(accessToken);
     if (!user) return c.json({ error: 'Unauthorized' }, 401);
-    const tokInfo = await getUserGmailAccessToken(supabase, user.id);
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
+
+    const tokInfo = await getOrgGmailAccessToken(supabase, organizationId);
     if ('error' in tokInfo) return c.json({ error: tokInfo.error }, 400);
 
     const days = Math.min(Math.max(parseInt(c.req.query('days') || '30', 10), 1), 90);
@@ -5299,16 +5348,15 @@ app.get("/make-server-04680042/me/gmail/unreplied", async (c) => {
     const list = await listRes.json();
     const threads: any[] = list.threads || [];
 
-    // 「確認済み」スレッド ID をまとめて取得して除外用 Set に
     const { data: dismissed } = await supabase
       .from('gmail_unreplied_dismissed')
       .select('thread_id')
-      .eq('user_id', user.id);
+      .eq('organization_id', organizationId);
     const dismissedSet = new Set((dismissed || []).map((d: any) => d.thread_id));
 
     const out: any[] = [];
     for (const t of threads) {
-      if (dismissedSet.has(t.id)) continue; // 確認済みは除外
+      if (dismissedSet.has(t.id)) continue;
       const tr = await gmailFetch(tokInfo.token, `/users/me/threads/${t.id}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Date&metadataHeaders=To`);
       if (!tr.ok) continue;
       const td = await tr.json();
@@ -5324,25 +5372,31 @@ app.get("/make-server-04680042/me/gmail/unreplied", async (c) => {
   }
 });
 
-// 未返信スレッドを「確認済み」にして以降のリストから非表示
-// body: { threadId }
-app.post("/make-server-04680042/me/gmail/unreplied/dismiss", async (c) => {
+// 未返信スレッドを団体単位で「確認済み」にする
+app.post("/make-server-04680042/organizations/:organizationId/gmail/unreplied/dismiss", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
     if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
     const supabase = createClient();
     const { data: { user } } = await supabase.auth.getUser(accessToken);
     if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
+
     const body = await c.req.json().catch(() => ({}));
     const threadId = (body.threadId || '').toString().trim();
     if (!threadId) return c.json({ error: 'threadId が必要です' }, 400);
     const { error: insErr } = await supabase
       .from('gmail_unreplied_dismissed')
       .upsert({
-        user_id: user.id,
+        organization_id: organizationId,
         thread_id: threadId,
+        dismissed_by_user_id: user.id,
         dismissed_at: new Date().toISOString(),
-      }, { onConflict: 'user_id,thread_id' });
+      }, { onConflict: 'organization_id,thread_id' });
     if (insErr) return c.json({ error: '保存に失敗しました' }, 500);
     return c.json({ success: true });
   } catch (error: any) {
@@ -5351,20 +5405,26 @@ app.post("/make-server-04680042/me/gmail/unreplied/dismiss", async (c) => {
 });
 
 // 「確認済み」を取り消す (再びリストに戻す)
-app.post("/make-server-04680042/me/gmail/unreplied/restore", async (c) => {
+app.post("/make-server-04680042/organizations/:organizationId/gmail/unreplied/restore", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
     if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
     const supabase = createClient();
     const { data: { user } } = await supabase.auth.getUser(accessToken);
     if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
+
     const body = await c.req.json().catch(() => ({}));
     const threadId = (body.threadId || '').toString().trim();
     if (!threadId) return c.json({ error: 'threadId が必要です' }, 400);
     await supabase
       .from('gmail_unreplied_dismissed')
       .delete()
-      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
       .eq('thread_id', threadId);
     return c.json({ success: true });
   } catch (error: any) {
@@ -5372,16 +5432,21 @@ app.post("/make-server-04680042/me/gmail/unreplied/restore", async (c) => {
   }
 });
 
-// メール本体 (件名・送信者・本文) を取得 - アプリ内プレビュー用
-// クエリ: ?id=<messageId> または ?threadId=<threadId> (threadId のときは最新メッセージ)
-app.get("/make-server-04680042/me/gmail/message", async (c) => {
+// メール本体 (件名・送信者・本文) を取得 - アプリ内プレビュー用 (団体単位)
+app.get("/make-server-04680042/organizations/:organizationId/gmail/message", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
     if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
     const supabase = createClient();
     const { data: { user } } = await supabase.auth.getUser(accessToken);
     if (!user) return c.json({ error: 'Unauthorized' }, 401);
-    const tokInfo = await getUserGmailAccessToken(supabase, user.id);
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
+
+    const tokInfo = await getOrgGmailAccessToken(supabase, organizationId);
     if ('error' in tokInfo) return c.json({ error: tokInfo.error }, 400);
 
     const messageId = c.req.query('id') || '';
@@ -5436,15 +5501,21 @@ app.get("/make-server-04680042/me/gmail/message", async (c) => {
   }
 });
 
-// 自分の下書き一覧
-app.get("/make-server-04680042/me/gmail/drafts", async (c) => {
+// 団体の下書き一覧
+app.get("/make-server-04680042/organizations/:organizationId/gmail/drafts-list", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
     if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
     const supabase = createClient();
     const { data: { user } } = await supabase.auth.getUser(accessToken);
     if (!user) return c.json({ error: 'Unauthorized' }, 401);
-    const tokInfo = await getUserGmailAccessToken(supabase, user.id);
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
+
+    const tokInfo = await getOrgGmailAccessToken(supabase, organizationId);
     if ('error' in tokInfo) return c.json({ error: tokInfo.error }, 400);
 
     const listRes = await gmailFetch(tokInfo.token, '/users/me/drafts?maxResults=50');

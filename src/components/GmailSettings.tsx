@@ -89,6 +89,7 @@ export function GmailSettings({
   const [statusLoading, setStatusLoading] = useState(true);
   const [connected, setConnected] = useState(false);
   const [connectedEmail, setConnectedEmail] = useState<string | null>(null);
+  const [connectedByName, setConnectedByName] = useState<string | null>(null);
   const [oauthClientId, setOauthClientId] = useState<string | null>(null);
   const [oauthConfigured, setOauthConfigured] = useState(false);
   const [connecting, setConnecting] = useState(false);
@@ -138,7 +139,7 @@ export function GmailSettings({
       const params = new URLSearchParams();
       if (m.id) params.set('id', m.id);
       else if (m.threadId) params.set('threadId', m.threadId);
-      const r = await fetch(`${apiBase}/me/gmail/message?${params.toString()}`, {
+      const r = await fetch(`${apiBase}/organizations/${organizationId}/gmail/message?${params.toString()}`, {
         headers: { Authorization: `Bearer ${session.access_token}` },
       });
       const j = await r.json();
@@ -151,7 +152,7 @@ export function GmailSettings({
 
   const [error, setError] = useState<string | null>(null);
 
-  // 初回: 連携状態 + OAuth 設定確認
+  // 初回: 連携状態 + OAuth 設定確認 (団体単位)
   const loadStatus = async () => {
     setStatusLoading(true);
     try {
@@ -159,7 +160,7 @@ export function GmailSettings({
       if (!session) return;
       const headers = { Authorization: `Bearer ${session.access_token}` };
       const [statusRes, configRes] = await Promise.all([
-        fetch(`${apiBase}/me/gmail/status`, { headers }),
+        fetch(`${apiBase}/organizations/${organizationId}/gmail/status`, { headers }),
         fetch(`${apiBase}/me/gmail/oauth-config`, { headers }),
       ]);
       const sj = await statusRes.json();
@@ -167,6 +168,7 @@ export function GmailSettings({
       if (statusRes.ok) {
         setConnected(!!sj.connected);
         setConnectedEmail(sj.email || null);
+        setConnectedByName(sj.connectedByName || null);
       }
       if (configRes.ok) {
         setOauthClientId(cj.clientId || null);
@@ -223,7 +225,7 @@ export function GmailSettings({
       try {
         const { data: { session } } = await supabase.auth.getSession();
         if (!session) throw new Error('未ログイン');
-        const res = await fetch(`${apiBase}/me/gmail/connect`, {
+        const res = await fetch(`${apiBase}/organizations/${organizationId}/gmail/connect`, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${session.access_token}`,
@@ -249,7 +251,7 @@ export function GmailSettings({
     if (!confirm('Gmail との連携を解除します。よろしいですか？')) return;
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) return;
-    await fetch(`${apiBase}/me/gmail/disconnect`, {
+    await fetch(`${apiBase}/organizations/${organizationId}/gmail/disconnect`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${session.access_token}` },
     });
@@ -264,7 +266,7 @@ export function GmailSettings({
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
-      const r = await fetch(`${apiBase}/me/gmail/inbox?limit=20`, { headers: { Authorization: `Bearer ${session.access_token}` } });
+      const r = await fetch(`${apiBase}/organizations/${organizationId}/gmail/inbox?limit=20`, { headers: { Authorization: `Bearer ${session.access_token}` } });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || '取得失敗');
       setInbox(j.messages || []);
@@ -279,7 +281,7 @@ export function GmailSettings({
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
-      const r = await fetch(`${apiBase}/me/gmail/unreplied?days=30`, { headers: { Authorization: `Bearer ${session.access_token}` } });
+      const r = await fetch(`${apiBase}/organizations/${organizationId}/gmail/unreplied?days=30`, { headers: { Authorization: `Bearer ${session.access_token}` } });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || '取得失敗');
       setUnreplied(j.threads || []);
@@ -294,7 +296,7 @@ export function GmailSettings({
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
-      const r = await fetch(`${apiBase}/me/gmail/drafts`, { headers: { Authorization: `Bearer ${session.access_token}` } });
+      const r = await fetch(`${apiBase}/organizations/${organizationId}/gmail/drafts-list`, { headers: { Authorization: `Bearer ${session.access_token}` } });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || '取得失敗');
       setDrafts(j.drafts || []);
@@ -518,11 +520,13 @@ export function GmailSettings({
             <div className="min-w-0">
               <h2 className="text-gray-900 font-bold text-lg">Gmail</h2>
               <p className="text-gray-500 text-xs truncate">
-                {connected ? connectedEmail || '連携中' : '未連携'}
+                {connected
+                  ? `${connectedEmail || '連携中'}${connectedByName ? ` (${connectedByName} が連携)` : ''}`
+                  : '未連携'}
               </p>
             </div>
           </div>
-          {connected && (
+          {connected && currentUserRole === 'admin' && (
             <button
               onClick={handleDisconnect}
               className="inline-flex items-center gap-1 px-3 py-2 text-sm text-red-600 hover:bg-red-50 rounded-lg"
@@ -570,20 +574,33 @@ export function GmailSettings({
         <div className="bg-white rounded-2xl shadow-lg p-6 text-center">
           <Mail className="w-10 h-10 text-red-400 mx-auto mb-3" />
           <h3 className="font-bold text-gray-900 mb-2">{organizationName} の Gmail 連携を始める</h3>
-          <p className="text-sm text-gray-600 mb-4">
-            あなたの Gmail と連携すると、受信箱・未返信・下書き・送信許可ワークフローを KENDAI から扱えます。
-          </p>
-          <button
-            onClick={handleConnect}
-            disabled={connecting}
-            className="inline-flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-red-500 to-red-600 hover:from-red-600 hover:to-red-700 text-white rounded-lg font-bold disabled:opacity-50"
-          >
-            {connecting ? <Loader2 className="w-4 h-4 animate-spin" /> : <LinkIcon className="w-4 h-4" />}
-            Google でログインして連携
-          </button>
-          <p className="text-xs text-gray-400 mt-3">
-            読み取り (gmail.readonly) と送信 (gmail.send) のスコープを使用します
-          </p>
+          {currentUserRole === 'admin' ? (
+            <>
+              <p className="text-sm text-gray-600 mb-4">
+                Gmail アドレスと連携すると、団体メンバー全員の Gmail 機能で受信箱・未返信・下書きを共有して利用できます。
+              </p>
+              <button
+                onClick={handleConnect}
+                disabled={connecting}
+                className="inline-flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-red-500 to-red-600 hover:from-red-600 hover:to-red-700 text-white rounded-lg font-bold disabled:opacity-50"
+              >
+                {connecting ? <Loader2 className="w-4 h-4 animate-spin" /> : <LinkIcon className="w-4 h-4" />}
+                Google でログインして連携
+              </button>
+              <p className="text-xs text-gray-400 mt-3">
+                読み取り (gmail.readonly) と送信 (gmail.send) のスコープを使用します。連携・解除は管理者のみが可能です。
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="text-sm text-gray-600 mb-2">
+                Gmail はまだ連携されていません。
+              </p>
+              <p className="text-xs text-gray-500">
+                連携は管理者権限のメンバーのみが行えます。団体管理者に連携を依頼してください。
+              </p>
+            </>
+          )}
         </div>
       ) : (
         <>
@@ -639,12 +656,19 @@ export function GmailSettings({
                       m={m}
                       onOpenPreview={() => openPreview(m)}
                       onDismiss={async () => {
+                        // 確認ダイアログを挟む (誤タップ防止 + 団体全員から消えるので慎重に)
+                        const ok = window.confirm(
+                          `このメールを未返信リストから非表示にします。\n` +
+                          `件名: ${m.subject || '(件名なし)'}\n\n` +
+                          `※ 確認済みは団体メンバー全員に反映されます。よろしいですか?`,
+                        );
+                        if (!ok) return;
                         // 楽観的にリストから除去
                         setUnreplied(prev => prev.filter(x => x.threadId !== m.threadId));
                         try {
                           const { data: { session } } = await supabase.auth.getSession();
                           if (!session) return;
-                          await fetch(`${apiBase}/me/gmail/unreplied/dismiss`, {
+                          await fetch(`${apiBase}/organizations/${organizationId}/gmail/unreplied/dismiss`, {
                             method: 'POST',
                             headers: {
                               Authorization: `Bearer ${session.access_token}`,

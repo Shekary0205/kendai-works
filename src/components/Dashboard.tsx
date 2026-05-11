@@ -605,21 +605,21 @@ export function Dashboard({
     fetchDrivePins();
   }, [fetchDrivePins]);
 
-  // 今日届いた Gmail 受信メール (Gmail 連携済みのときだけ表示)
+  // 今日届いた Gmail 受信メール (Gmail 連携済みのときだけ表示) - 団体単位
   const fetchTodayInbox = useCallback(async () => {
     try {
       const supabase = createClient();
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
       const headers = { Authorization: `Bearer ${session.access_token}` };
-      // 連携状態確認
-      const sRes = await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/me/gmail/status`, { headers });
+      // 団体の連携状態確認
+      const sRes = await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/gmail/status`, { headers });
       if (!sRes.ok) { setGmailConnected(false); return; }
       const sj = await sRes.json();
       if (!sj.connected) { setGmailConnected(false); setTodayInbox([]); return; }
       setGmailConnected(true);
       // 受信箱の上位を取得し、今日 (JST 00:00) 以降だけフィルタ
-      const r = await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/me/gmail/inbox?limit=20`, { headers });
+      const r = await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/gmail/inbox?limit=20`, { headers });
       if (!r.ok) return;
       const j = await r.json();
       const startOfTodayJst = (() => {
@@ -638,7 +638,7 @@ export function Dashboard({
     } catch (e) {
       // 失敗してもホーム表示の補助なので静かに無視
     }
-  }, []);
+  }, [organizationId]);
 
   useEffect(() => { fetchTodayInbox(); }, [fetchTodayInbox]);
 
