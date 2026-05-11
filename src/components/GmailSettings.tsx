@@ -81,6 +81,7 @@ export function GmailSettings({
   organizationName,
   currentUserId,
   currentUserName,
+  currentUserRole,
   onBack,
 }: GmailSettingsProps) {
   const supabase = createClient();
