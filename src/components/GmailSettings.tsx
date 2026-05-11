@@ -87,26 +87,55 @@ export function GmailSettings({
   const supabase = createClient();
   const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
 
-  const [statusLoading, setStatusLoading] = useState(true);
-  const [connected, setConnected] = useState(false);
-  const [connectedEmail, setConnectedEmail] = useState<string | null>(null);
-  const [connectedByName, setConnectedByName] = useState<string | null>(null);
+  // 連携状態キャッシュ (Gmail タブを開いた瞬間にタブやリストを描画開始するため)
+  const statusCacheKey = `kw-gmail-status:${organizationId}`;
+  const statusCache = (() => {
+    try {
+      const raw = localStorage.getItem(statusCacheKey);
+      if (!raw) return null;
+      return JSON.parse(raw) as { connected: boolean; email: string | null; connectedByName: string | null };
+    } catch { return null; }
+  })();
+  const writeStatusCache = (v: { connected: boolean; email: string | null; connectedByName: string | null }) => {
+    try { localStorage.setItem(statusCacheKey, JSON.stringify(v)); } catch { /* ignore */ }
+  };
+
+  // キャッシュがあれば「未連携で待つ画面」をスキップして即タブ表示
+  const [statusLoading, setStatusLoading] = useState(!statusCache);
+  const [connected, setConnected] = useState(!!statusCache?.connected);
+  const [connectedEmail, setConnectedEmail] = useState<string | null>(statusCache?.email || null);
+  const [connectedByName, setConnectedByName] = useState<string | null>(statusCache?.connectedByName || null);
   const [oauthClientId, setOauthClientId] = useState<string | null>(null);
-  const [oauthConfigured, setOauthConfigured] = useState(false);
+  const [oauthConfigured, setOauthConfigured] = useState(true);
   const [connecting, setConnecting] = useState(false);
 
   const [tab, setTab] = useState<GmailTab>('inbox');
 
-  // 受信箱
-  const [inbox, setInbox] = useState<GmailMessage[]>([]);
+  // localStorage キャッシュ (タブ切替・再訪時のロード待ち時間ゼロ化)
+  const inboxCacheKey = `kw-gmail-inbox:${organizationId}`;
+  const unrepliedCacheKey = `kw-gmail-unreplied:${organizationId}`;
+  const draftsCacheKey = `kw-gmail-drafts:${organizationId}`;
+  const readCache = <T,>(key: string): T | null => {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) return null;
+      return JSON.parse(raw) as T;
+    } catch { return null; }
+  };
+  const writeCache = (key: string, data: unknown) => {
+    try { localStorage.setItem(key, JSON.stringify(data)); } catch { /* ignore */ }
+  };
+
+  // 受信箱 (キャッシュからの初期復元あり)
+  const [inbox, setInbox] = useState<GmailMessage[]>(() => readCache<GmailMessage[]>(inboxCacheKey) || []);
   const [inboxLoading, setInboxLoading] = useState(false);
 
   // 未返信
-  const [unreplied, setUnreplied] = useState<GmailMessage[]>([]);
+  const [unreplied, setUnreplied] = useState<GmailMessage[]>(() => readCache<GmailMessage[]>(unrepliedCacheKey) || []);
   const [unrepliedLoading, setUnrepliedLoading] = useState(false);
 
   // 下書き
-  const [drafts, setDrafts] = useState<GmailDraft[]>([]);
+  const [drafts, setDrafts] = useState<GmailDraft[]>(() => readCache<GmailDraft[]>(draftsCacheKey) || []);
   const [draftsLoading, setDraftsLoading] = useState(false);
 
   // 承認 (組織共有された下書き) - 下書きタブで参照
@@ -154,8 +183,11 @@ export function GmailSettings({
   const [error, setError] = useState<string | null>(null);
 
   // 初回: 連携状態 + OAuth 設定確認 (団体単位)
+  // キャッシュがあれば statusLoading は false で開始しているのでスピナー出さず
+  // 裏で fresh 同期する。キャッシュなしのときだけ最初に立てる。
   const loadStatus = async () => {
-    setStatusLoading(true);
+    const hasStatusCache = !!statusCache;
+    if (!hasStatusCache) setStatusLoading(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
@@ -170,6 +202,11 @@ export function GmailSettings({
         setConnected(!!sj.connected);
         setConnectedEmail(sj.email || null);
         setConnectedByName(sj.connectedByName || null);
+        writeStatusCache({
+          connected: !!sj.connected,
+          email: sj.email || null,
+          connectedByName: sj.connectedByName || null,
+        });
       }
       if (configRes.ok) {
         setOauthClientId(cj.clientId || null);
@@ -178,7 +215,7 @@ export function GmailSettings({
     } catch (e) {
       console.error('[Gmail] status load error:', e);
     } finally {
-      setStatusLoading(false);
+      if (!hasStatusCache) setStatusLoading(false);
     }
   };
   useEffect(() => { loadStatus(); /* eslint-disable-next-line */ }, []);
@@ -258,53 +295,72 @@ export function GmailSettings({
     });
     setConnected(false);
     setConnectedEmail(null);
+    setConnectedByName(null);
     setInbox([]); setUnreplied([]); setDrafts([]); setApprovals([]);
+    // すべてのキャッシュを破棄 (古いメールが復活しないように)
+    try {
+      localStorage.removeItem(statusCacheKey);
+      localStorage.removeItem(inboxCacheKey);
+      localStorage.removeItem(unrepliedCacheKey);
+      localStorage.removeItem(draftsCacheKey);
+    } catch { /* ignore */ }
   };
 
-  // データ取得関数
+  // データ取得 (キャッシュ優先 + バックグラウンド更新)
+  // キャッシュがあれば即時表示し、ローダーは出さない。
+  // 新規 (キャッシュなし) のときだけスピナー表示。
   const loadInbox = async () => {
-    setInboxLoading(true);
+    const hasCache = inbox.length > 0;
+    if (!hasCache) setInboxLoading(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
       const r = await fetch(`${apiBase}/organizations/${organizationId}/gmail/inbox?limit=20`, { headers: { Authorization: `Bearer ${session.access_token}` } });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || '取得失敗');
-      setInbox(j.messages || []);
+      const list = (j.messages || []) as GmailMessage[];
+      setInbox(list);
+      writeCache(inboxCacheKey, list);
     } catch (e: any) {
-      setError(e?.message || 'エラー');
+      if (!hasCache) setError(e?.message || 'エラー');
     } finally {
-      setInboxLoading(false);
+      if (!hasCache) setInboxLoading(false);
     }
   };
   const loadUnreplied = async () => {
-    setUnrepliedLoading(true);
+    const hasCache = unreplied.length > 0;
+    if (!hasCache) setUnrepliedLoading(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
       const r = await fetch(`${apiBase}/organizations/${organizationId}/gmail/unreplied?days=30`, { headers: { Authorization: `Bearer ${session.access_token}` } });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || '取得失敗');
-      setUnreplied(j.threads || []);
+      const list = (j.threads || []) as GmailMessage[];
+      setUnreplied(list);
+      writeCache(unrepliedCacheKey, list);
     } catch (e: any) {
-      setError(e?.message || 'エラー');
+      if (!hasCache) setError(e?.message || 'エラー');
     } finally {
-      setUnrepliedLoading(false);
+      if (!hasCache) setUnrepliedLoading(false);
     }
   };
   const loadDrafts = async () => {
-    setDraftsLoading(true);
+    const hasCache = drafts.length > 0;
+    if (!hasCache) setDraftsLoading(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
       const r = await fetch(`${apiBase}/organizations/${organizationId}/gmail/drafts-list`, { headers: { Authorization: `Bearer ${session.access_token}` } });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || '取得失敗');
-      setDrafts(j.drafts || []);
+      const list = (j.drafts || []) as GmailDraft[];
+      setDrafts(list);
+      writeCache(draftsCacheKey, list);
     } catch (e: any) {
-      setError(e?.message || 'エラー');
+      if (!hasCache) setError(e?.message || 'エラー');
     } finally {
-      setDraftsLoading(false);
+      if (!hasCache) setDraftsLoading(false);
     }
   };
   // silent=true なら approvalsLoading を立てずに裏で更新する。
