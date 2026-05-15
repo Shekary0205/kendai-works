@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Plus, X, Search, FileText, Download, Trash2, Loader2, Users, Lock, Globe, Filter, Upload, Eye, ZoomIn, ZoomOut, RotateCcw, Tag } from 'lucide-react';
+import { Plus, X, Search, FileText, Download, Trash2, Loader2, Users, Lock, Globe, Filter, Upload, Eye, Tag } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -73,9 +73,6 @@ export function ManualManagement({
   const [showDeleteCategoryConfirm, setShowDeleteCategoryConfirm] = useState(false);
   const [deleteCategoryTarget, setDeleteCategoryTarget] = useState<ManualCategory | null>(null);
   const [downloading, setDownloading] = useState<string | null>(null);
-  const [pdfViewerUrl, setPdfViewerUrl] = useState<string | null>(null);
-  const [pdfViewerTitle, setPdfViewerTitle] = useState<string>('');
-  const [pdfZoom, setPdfZoom] = useState<number>(100);
   const supabaseRef = useRef<ReturnType<typeof createClient> | null>(null);
 
   // supabaseクライアントを遅延初期化
@@ -435,29 +432,9 @@ export function ManualManagement({
     }
   };
 
-  // PDFビューワーを閉じる
-  const closePdfViewer = () => {
-    setPdfViewerUrl(null);
-    setPdfViewerTitle('');
-    setPdfZoom(100);
-  };
-
-  // ズームイン
-  const handleZoomIn = () => {
-    setPdfZoom(prev => Math.min(prev + 25, 200));
-  };
-
-  // ズームアウト
-  const handleZoomOut = () => {
-    setPdfZoom(prev => Math.max(prev - 25, 50));
-  };
-
-  // ズームリセット
-  const handleZoomReset = () => {
-    setPdfZoom(100);
-  };
-
-  // PDFを表示（スマホ用）- アプリ内モーダルでPDFを表示（ページ遷移しない）
+  // マニュアルをデフォルトブラウザで開く (議事録機能と同じ挙動)
+  // - ネイティブアプリ: Capacitor Browser プラグイン (なければ window.open) で外部ブラウザを起動
+  // - Web ブラウザ: 新規タブで PDF URL を直接開く
   const handleViewPdf = async (manual: Manual, e?: React.MouseEvent) => {
     if (e) {
       e.stopPropagation();
@@ -480,13 +457,36 @@ export function ManualManagement({
       );
 
       const result = await response.json();
-      if (response.ok && result.success) {
-        // アプリ内モーダルでPDFを表示（ページ遷移しないためホワイトアウトを防ぐ）
-        setPdfViewerTitle(manual.title);
-        setPdfViewerUrl(result.downloadUrl);
-      } else {
+      if (!response.ok || !result.success) {
         alert(result.error || 'ファイルを開けませんでした');
+        return;
       }
+
+      const url: string = result.downloadUrl;
+      const w = window as any;
+      const isNative = !!(w.Capacitor && (
+        (typeof w.Capacitor.isNativePlatform === 'function' && w.Capacitor.isNativePlatform()) ||
+        w.Capacitor.platform === 'android' ||
+        w.Capacitor.platform === 'ios'
+      ));
+
+      if (isNative) {
+        try {
+          const browserMod = await import('@capacitor/browser').catch(() => null as any);
+          if (browserMod?.Browser?.open) {
+            await browserMod.Browser.open({ url });
+            return;
+          }
+        } catch (e) {
+          console.warn('[Manual] Browser plugin not available, falling back', e);
+        }
+        // フォールバック: window.open でデフォルトブラウザに渡す
+        window.open(url, '_blank');
+        return;
+      }
+
+      // Web ブラウザ: 新規タブで開く
+      window.open(url, '_blank', 'noopener,noreferrer');
     } catch (error) {
       console.error('Failed to view PDF:', error);
       alert('ファイルを開けませんでした');
@@ -839,78 +839,6 @@ export function ManualManagement({
         }}
       />
 
-      {/* PDFビューワーモーダル（スマホ用 - ページ遷移せずアプリ内で表示） */}
-      {pdfViewerUrl && (
-        <div className="fixed inset-0 z-50 flex flex-col bg-black">
-          {/* ヘッダー */}
-          <div className="flex items-center justify-between px-4 py-3 bg-gray-900 text-white flex-shrink-0">
-            <h3 className="font-medium truncate flex-1 mr-4">{pdfViewerTitle}</h3>
-            <button
-              onClick={closePdfViewer}
-              className="p-2 hover:bg-gray-700 rounded-lg transition-colors flex-shrink-0"
-              aria-label="閉じる"
-            >
-              <X className="w-6 h-6" />
-            </button>
-          </div>
-          {/* PDF表示エリア - Google Docs Viewerで全ページ表示 */}
-          <div className="flex-1 bg-gray-800 flex flex-col">
-            <iframe
-              src={`https://docs.google.com/viewer?url=${encodeURIComponent(pdfViewerUrl)}&embedded=true`}
-              className="flex-1 w-full border-0"
-              title={pdfViewerTitle}
-              style={{
-                transform: `scale(${pdfZoom / 100})`,
-                transformOrigin: 'top center',
-                width: `${10000 / pdfZoom}%`,
-                height: `${10000 / pdfZoom}%`,
-                marginLeft: `${(100 - 10000 / pdfZoom) / 2}%`,
-              }}
-            />
-          </div>
-          {/* ズームコントロール */}
-          <div className="flex items-center justify-center gap-4 px-4 py-2 bg-gray-800 border-t border-gray-700">
-            <button
-              onClick={handleZoomOut}
-              disabled={pdfZoom <= 50}
-              className="p-2 text-white hover:bg-gray-700 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              aria-label="ズームアウト"
-            >
-              <ZoomOut className="w-5 h-5" />
-            </button>
-            <button
-              onClick={handleZoomReset}
-              className="px-3 py-1 text-white hover:bg-gray-700 rounded-lg transition-colors text-sm font-medium min-w-[60px]"
-            >
-              {pdfZoom}%
-            </button>
-            <button
-              onClick={handleZoomIn}
-              disabled={pdfZoom >= 200}
-              className="p-2 text-white hover:bg-gray-700 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              aria-label="ズームイン"
-            >
-              <ZoomIn className="w-5 h-5" />
-            </button>
-            <button
-              onClick={handleZoomReset}
-              className="p-2 text-white hover:bg-gray-700 rounded-lg transition-colors ml-2"
-              aria-label="リセット"
-            >
-              <RotateCcw className="w-5 h-5" />
-            </button>
-          </div>
-          {/* フッター（戻るボタン） */}
-          <div className="px-4 py-3 bg-gray-900">
-            <button
-              onClick={closePdfViewer}
-              className="w-full py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors font-medium"
-            >
-              一覧に戻る
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
