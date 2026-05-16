@@ -433,17 +433,42 @@ export function ManualManagement({
   };
 
   // マニュアルをデフォルトブラウザで開く (議事録機能と同じ挙動)
-  // - ネイティブアプリ: Capacitor Browser プラグイン (なければ window.open) で外部ブラウザを起動
+  // - ネイティブアプリ: Capacitor Browser プラグイン (なければ Capacitor App プラグインで外部 URL を起動)
   // - Web ブラウザ: 新規タブで PDF URL を直接開く
+  //
+  // 議事録と異なりマニュアルは一覧取得時に署名 URL を含めていないため、
+  // タップ後に署名 URL を fetch してから開く必要がある。await を挟むと
+  // 「ユーザー操作直下」コンテキストが切れて window.open がポップアップ
+  // ブロッカーに弾かれるため、Web 環境では同期的に空タブを開いておき、
+  // URL 取得後にそのタブへリダイレクトする方式にする。
   const handleViewPdf = async (manual: Manual, e?: React.MouseEvent) => {
     if (e) {
       e.stopPropagation();
     }
+
+    const w = window as any;
+    const isNative = !!(w.Capacitor && (
+      (typeof w.Capacitor.isNativePlatform === 'function' && w.Capacitor.isNativePlatform()) ||
+      w.Capacitor.platform === 'android' ||
+      w.Capacitor.platform === 'ios'
+    ));
+
+    // Web のみ: ユーザー操作直下で同期的にプレースホルダータブを開く。
+    // Capacitor 内ではアプリ自身が置き換わるリスクがあるので呼ばない。
+    let placeholder: Window | null = null;
+    if (!isNative) {
+      try {
+        placeholder = window.open('', '_blank', 'noopener,noreferrer');
+      } catch {
+        placeholder = null;
+      }
+    }
+
     try {
       setDownloading(manual.id);
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) {
-        setDownloading(null);
+        placeholder?.close();
         return;
       }
 
@@ -458,36 +483,54 @@ export function ManualManagement({
 
       const result = await response.json();
       if (!response.ok || !result.success) {
+        placeholder?.close();
         alert(result.error || 'ファイルを開けませんでした');
         return;
       }
 
       const url: string = result.downloadUrl;
-      const w = window as any;
-      const isNative = !!(w.Capacitor && (
-        (typeof w.Capacitor.isNativePlatform === 'function' && w.Capacitor.isNativePlatform()) ||
-        w.Capacitor.platform === 'android' ||
-        w.Capacitor.platform === 'ios'
-      ));
 
       if (isNative) {
+        // Capacitor Browser プラグインで外部ブラウザを起動
         try {
           const browserMod = await import('@capacitor/browser').catch(() => null as any);
           if (browserMod?.Browser?.open) {
             await browserMod.Browser.open({ url });
             return;
           }
-        } catch (e) {
-          console.warn('[Manual] Browser plugin not available, falling back', e);
+        } catch (err) {
+          console.warn('[Manual] Browser plugin not available, trying App plugin', err);
         }
-        // フォールバック: window.open でデフォルトブラウザに渡す
-        window.open(url, '_blank');
+        // フォールバック: App プラグインで OS のデフォルトハンドラに渡す
+        try {
+          const appMod = await import('@capacitor/app').catch(() => null as any);
+          if (appMod?.App?.openUrl) {
+            await appMod.App.openUrl({ url });
+            return;
+          }
+        } catch (err) {
+          console.warn('[Manual] App plugin not available', err);
+        }
+        // 最終フォールバック: 同一 WebView 内で開く
+        window.location.href = url;
         return;
       }
 
-      // Web ブラウザ: 新規タブで開く
-      window.open(url, '_blank', 'noopener,noreferrer');
+      // Web: 先に開いたプレースホルダーへリダイレクト
+      if (placeholder && !placeholder.closed) {
+        try {
+          placeholder.location.href = url;
+        } catch {
+          placeholder.close();
+          // クロスオリジン失敗時は現ページで開く
+          window.open(url, '_blank', 'noopener,noreferrer') || (window.location.href = url);
+        }
+      } else {
+        // プレースホルダーがブロックされた場合は現ページで開く
+        window.open(url, '_blank', 'noopener,noreferrer') || (window.location.href = url);
+      }
     } catch (error) {
+      placeholder?.close();
       console.error('Failed to view PDF:', error);
       alert('ファイルを開けませんでした');
     } finally {
