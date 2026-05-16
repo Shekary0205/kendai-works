@@ -2,7 +2,10 @@
 // このファイルはブラウザのバックグラウンドで動作し、プッシュ通知の受信と
 // アセットキャッシュによる高速化を担います
 
-const CACHE_VERSION = 'v3';
+// バージョンを上げると、activate 時に古いキャッシュが全削除される。
+// HTML の Stale-While-Revalidate により最新版の反映が 1 ロード遅れる不具合
+// (Gmail / イベント周りの最新 UI が出ない) を解消したため v4 に更新。
+const CACHE_VERSION = 'v4';
 const STATIC_CACHE = `kendai-static-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `kendai-runtime-${CACHE_VERSION}`;
 
@@ -44,10 +47,16 @@ self.addEventListener('fetch', function(event) {
     return;
   }
 
-  // HTML ナビゲーション系は Stale-While-Revalidate（即座に表示しつつ更新）
-  // Network First だと、ネットワークが遅い場合に長時間白画面になる
+  // HTML ナビゲーション系は Network First (タイムアウト付き)。
+  //
+  // 以前は Stale-While-Revalidate (キャッシュ即返し + バックグラウンド更新)
+  // にしていたが、通知から開いたときに古い index.html が返り、それが古い
+  // ハッシュ付きアセットを参照することで「少し前のバージョン」が表示される
+  // 問題があった。常にネットワークから新しい HTML を取得することで、最新の
+  // アセット参照が確実に届くようにする。ネットワーク不調 (1.5 秒以内に
+  // 返らない) やオフライン時はキャッシュにフォールバックして白画面を避ける。
   if (request.mode === 'navigate' || request.destination === 'document') {
-    event.respondWith(staleWhileRevalidateWithFallback(request, RUNTIME_CACHE));
+    event.respondWith(networkFirstWithTimeout(request, RUNTIME_CACHE, 1500));
     return;
   }
 
@@ -55,21 +64,46 @@ self.addEventListener('fetch', function(event) {
   event.respondWith(staleWhileRevalidate(request, RUNTIME_CACHE));
 });
 
-// HTML 専用: Stale-While-Revalidate + index.html フォールバック
-async function staleWhileRevalidateWithFallback(request, cacheName) {
+// HTML 専用: Network First (timeout 付き) + キャッシュフォールバック
+//
+// timeoutMs 以内にネットワークが返らなければキャッシュを表示する。
+// ネットワークが返ったらキャッシュも更新する。
+// 完全オフラインでネットワークが reject した場合もキャッシュにフォールバック。
+async function networkFirstWithTimeout(request, cacheName, timeoutMs) {
   const cache = await caches.open(cacheName);
-  const cached = await cache.match(request);
-  const fetchPromise = fetch(request).then(response => {
-    if (response.ok) cache.put(request, response.clone());
+
+  const networkPromise = fetch(request).then(response => {
+    if (response && response.ok) {
+      // 取得成功 → 次回のオフライン時用にキャッシュ更新
+      cache.put(request, response.clone()).catch(() => {});
+    }
     return response;
-  }).catch(async () => {
-    if (cached) return cached;
-    const indexCached = await cache.match('/index.html') || await cache.match('/');
-    if (indexCached) return indexCached;
-    return new Response('オフラインです', { status: 504 });
   });
-  // キャッシュがあれば即返す。なければネットワークを待つ
-  return cached || fetchPromise;
+
+  // タイムアウト用 Promise (キャッシュにフォールバック)
+  const timeoutPromise = new Promise((resolve) => {
+    setTimeout(async () => {
+      const cached = await cache.match(request)
+        || await cache.match('/index.html')
+        || await cache.match('/');
+      resolve(cached || null);
+    }, timeoutMs);
+  });
+
+  try {
+    // 「ネットワーク」と「タイムアウト→キャッシュ」を競争させる
+    const winner = await Promise.race([networkPromise, timeoutPromise]);
+    if (winner) return winner;
+    // 両者 null の場合は素のネットワークレスポンスを待つ (もしくはエラー)
+    return await networkPromise;
+  } catch (err) {
+    // ネットワーク完全失敗 → キャッシュにフォールバック
+    const cached = await cache.match(request)
+      || await cache.match('/index.html')
+      || await cache.match('/');
+    if (cached) return cached;
+    return new Response('オフラインです', { status: 504 });
+  }
 }
 
 // Cache First: キャッシュがあれば即返す。なければネットワーク
