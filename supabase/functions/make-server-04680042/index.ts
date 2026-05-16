@@ -9218,10 +9218,21 @@ app.get("/make-server-04680042/manuals/:organizationId", async (c) => {
         });
       }
 
+      // タップ後のホワイトアウトを無くすため、ここで署名URL (1時間有効) を生成しておく
+      // 議事録機能と同じ事前配布パターン
+      let pdfUrl = '';
+      if (manual.file_path) {
+        const { data: signed } = await supabase.storage
+          .from('manuals')
+          .createSignedUrl(manual.file_path, 3600);
+        if (signed?.signedUrl) pdfUrl = signed.signedUrl;
+      }
+
       return {
         ...manual,
         createdByName,
         sharedMembers,
+        pdf_url: pdfUrl,
       };
     }));
 

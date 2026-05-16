@@ -32,6 +32,10 @@ interface Manual {
   createdByName: string;
   sharedMembers: Member[];
   created_at: string;
+  // 一覧取得時に事前生成される署名URL (1時間有効)。タップ後の追加 fetch を避け
+  // ホワイトアウト時間をなくすために使用。古いサーバーレスポンスにはまだ
+  // 含まれない可能性があるためオプショナル。
+  pdf_url?: string;
 }
 
 interface ManualManagementProps {
@@ -432,20 +436,10 @@ export function ManualManagement({
     }
   };
 
-  // マニュアルをデフォルトブラウザで開く (議事録機能と同じ挙動)
-  // - ネイティブアプリ: Capacitor Browser プラグイン (なければ Capacitor App プラグインで外部 URL を起動)
-  // - Web ブラウザ: 新規タブで PDF URL を直接開く
-  //
-  // 議事録と異なりマニュアルは一覧取得時に署名 URL を含めていないため、
-  // タップ後に署名 URL を fetch してから開く必要がある。await を挟むと
-  // 「ユーザー操作直下」コンテキストが切れて window.open がポップアップ
-  // ブロッカーに弾かれるため、Web 環境では同期的に空タブを開いておき、
-  // URL 取得後にそのタブへリダイレクトする方式にする。
-  const handleViewPdf = async (manual: Manual, e?: React.MouseEvent) => {
-    if (e) {
-      e.stopPropagation();
-    }
-
+  // 共通の「URL を外部ブラウザで開く」ロジック
+  // ネイティブ: Capacitor Browser → App.openUrl → location.href の順でフォールバック
+  // Web: window.open で新規タブ (失敗時は location.href)
+  const openUrlExternal = async (url: string, opts?: { placeholder?: Window | null }) => {
     const w = window as any;
     const isNative = !!(w.Capacitor && (
       (typeof w.Capacitor.isNativePlatform === 'function' && w.Capacitor.isNativePlatform()) ||
@@ -453,11 +447,77 @@ export function ManualManagement({
       w.Capacitor.platform === 'ios'
     ));
 
-    // Web のみ: ユーザー操作直下で同期的にプレースホルダータブを開く。
-    // Capacitor 内ではアプリ自身が置き換わるリスクがあるので呼ばない。
-    // 注意: noopener/noreferrer を付けると window.open は null を返す仕様のため、
-    // ここでは付けない。これらを付けると空タブが残ったまま (about:blank で白画面)
-    // リダイレクトできなくなる。後で URL を差し替えるために必ず参照が必要。
+    if (isNative) {
+      try {
+        const browserMod = await import('@capacitor/browser').catch(() => null as any);
+        if (browserMod?.Browser?.open) {
+          await browserMod.Browser.open({ url });
+          return;
+        }
+      } catch (err) {
+        console.warn('[Manual] Browser plugin not available, trying App plugin', err);
+      }
+      try {
+        const appMod = await import('@capacitor/app').catch(() => null as any);
+        if (appMod?.App?.openUrl) {
+          await appMod.App.openUrl({ url });
+          return;
+        }
+      } catch (err) {
+        console.warn('[Manual] App plugin not available', err);
+      }
+      window.location.href = url;
+      return;
+    }
+
+    // Web: 先に開いたプレースホルダーがあればそこへリダイレクト
+    const placeholder = opts?.placeholder;
+    if (placeholder && !placeholder.closed) {
+      try {
+        placeholder.location.href = url;
+        try { placeholder.opener = null; } catch {}
+        return;
+      } catch {
+        placeholder.close();
+      }
+    }
+    const opened = window.open(url, '_blank', 'noopener,noreferrer');
+    if (!opened) {
+      window.location.href = url;
+    }
+  };
+
+  // マニュアルをデフォルトブラウザで開く (議事録機能と同じ挙動)
+  //
+  // 一覧取得時に署名 URL (manual.pdf_url) を事前生成しているため、タップ後の
+  // 追加 fetch は不要。即座に window.open / Browser.open を呼べるのでホワイト
+  // アウト時間がなくなる。古いキャッシュやレガシーレスポンスで pdf_url が
+  // 含まれていない場合のみ、従来通り download エンドポイントへ fetch する。
+  const handleViewPdf = async (manual: Manual, e?: React.MouseEvent) => {
+    if (e) {
+      e.stopPropagation();
+    }
+
+    // 高速パス: 事前生成済みの署名URLを直接開く (await を挟まないので
+    // ポップアップブロッカーにも引っかからず、ホワイトアウトも発生しない)
+    if (manual.pdf_url) {
+      try {
+        await openUrlExternal(manual.pdf_url);
+      } catch (error) {
+        console.error('Failed to view PDF:', error);
+        alert('ファイルを開けませんでした');
+      }
+      return;
+    }
+
+    // フォールバックパス: 署名URLが無い場合のみ fetch する
+    // (await を挟むため Web ではプレースホルダー方式でポップアップブロックを回避)
+    const w = window as any;
+    const isNative = !!(w.Capacitor && (
+      (typeof w.Capacitor.isNativePlatform === 'function' && w.Capacitor.isNativePlatform()) ||
+      w.Capacitor.platform === 'android' ||
+      w.Capacitor.platform === 'ios'
+    ));
     let placeholder: Window | null = null;
     if (!isNative) {
       try {
@@ -491,52 +551,7 @@ export function ManualManagement({
         return;
       }
 
-      const url: string = result.downloadUrl;
-
-      if (isNative) {
-        // Capacitor Browser プラグインで外部ブラウザを起動
-        try {
-          const browserMod = await import('@capacitor/browser').catch(() => null as any);
-          if (browserMod?.Browser?.open) {
-            await browserMod.Browser.open({ url });
-            return;
-          }
-        } catch (err) {
-          console.warn('[Manual] Browser plugin not available, trying App plugin', err);
-        }
-        // フォールバック: App プラグインで OS のデフォルトハンドラに渡す
-        try {
-          const appMod = await import('@capacitor/app').catch(() => null as any);
-          if (appMod?.App?.openUrl) {
-            await appMod.App.openUrl({ url });
-            return;
-          }
-        } catch (err) {
-          console.warn('[Manual] App plugin not available', err);
-        }
-        // 最終フォールバック: 同一 WebView 内で開く
-        window.location.href = url;
-        return;
-      }
-
-      // Web: 先に開いたプレースホルダーへリダイレクト
-      if (placeholder && !placeholder.closed) {
-        try {
-          placeholder.location.href = url;
-          // 念のため opener を切り離して、開いた先 (Supabase) から
-          // 親ページを操作される可能性を断つ
-          try { placeholder.opener = null; } catch {}
-          return;
-        } catch {
-          placeholder.close();
-        }
-      }
-      // プレースホルダーが取得できなかった/失敗した場合は別タブで再試行、
-      // それも失敗なら現ページで開く
-      const opened = window.open(url, '_blank', 'noopener,noreferrer');
-      if (!opened) {
-        window.location.href = url;
-      }
+      await openUrlExternal(result.downloadUrl as string, { placeholder });
     } catch (error) {
       placeholder?.close();
       console.error('Failed to view PDF:', error);
