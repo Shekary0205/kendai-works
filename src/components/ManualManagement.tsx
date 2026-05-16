@@ -455,10 +455,13 @@ export function ManualManagement({
 
     // Web のみ: ユーザー操作直下で同期的にプレースホルダータブを開く。
     // Capacitor 内ではアプリ自身が置き換わるリスクがあるので呼ばない。
+    // 注意: noopener/noreferrer を付けると window.open は null を返す仕様のため、
+    // ここでは付けない。これらを付けると空タブが残ったまま (about:blank で白画面)
+    // リダイレクトできなくなる。後で URL を差し替えるために必ず参照が必要。
     let placeholder: Window | null = null;
     if (!isNative) {
       try {
-        placeholder = window.open('', '_blank', 'noopener,noreferrer');
+        placeholder = window.open('about:blank', '_blank');
       } catch {
         placeholder = null;
       }
@@ -520,14 +523,19 @@ export function ManualManagement({
       if (placeholder && !placeholder.closed) {
         try {
           placeholder.location.href = url;
+          // 念のため opener を切り離して、開いた先 (Supabase) から
+          // 親ページを操作される可能性を断つ
+          try { placeholder.opener = null; } catch {}
+          return;
         } catch {
           placeholder.close();
-          // クロスオリジン失敗時は現ページで開く
-          window.open(url, '_blank', 'noopener,noreferrer') || (window.location.href = url);
         }
-      } else {
-        // プレースホルダーがブロックされた場合は現ページで開く
-        window.open(url, '_blank', 'noopener,noreferrer') || (window.location.href = url);
+      }
+      // プレースホルダーが取得できなかった/失敗した場合は別タブで再試行、
+      // それも失敗なら現ページで開く
+      const opened = window.open(url, '_blank', 'noopener,noreferrer');
+      if (!opened) {
+        window.location.href = url;
       }
     } catch (error) {
       placeholder?.close();
