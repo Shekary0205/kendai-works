@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { ClipboardList, Plus, ArrowLeft, Loader2, X, ChevronRight, Check, BarChart3, Trash2, Edit3, Users, Share2, Building2, UserPlus, Calendar, Clock, ChevronLeft } from 'lucide-react';
+import { ClipboardList, Plus, ArrowLeft, Loader2, X, ChevronRight, Check, BarChart3, Trash2, Edit3, Users, Share2, Building2, UserPlus, Calendar, Clock, ChevronLeft, Lock } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 
@@ -67,6 +67,7 @@ interface Survey {
   created_by_name: string;
   created_at: string;
   is_active: boolean;
+  closed_at?: string;
   response_count: number;
   has_responded?: boolean;
   is_shared?: boolean;
@@ -581,6 +582,12 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
   const handleSubmitResponse = async () => {
     if (!selectedSurvey) return;
 
+    // 締め切り済みなら回答不可
+    if (selectedSurvey.is_active === false) {
+      alert('このアンケートは締め切られています');
+      return;
+    }
+
     // 必須質問のチェック
     for (const section of selectedSurvey.sections) {
       for (const question of section.questions) {
@@ -667,6 +674,47 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
       console.error('Failed to fetch responses:', error);
     } finally {
       setResponsesLoading(false);
+    }
+  };
+
+  // アンケートを締め切る (作成者のみ)
+  // is_active を false にし、以降の回答受付を停止する。
+  const handleCloseSurvey = async (surveyId: string) => {
+    if (!confirm('このアンケートを締め切りますか？\n締め切り後は新規回答を受け付けなくなります。\n（既に集まった回答や閲覧設定は維持されます）')) return;
+
+    // 楽観的更新
+    const previousSurveys = surveys;
+    setSurveys(prev => prev.map(s =>
+      s.id === surveyId ? { ...s, is_active: false, closed_at: new Date().toISOString() } : s
+    ));
+    if (selectedSurvey?.id === surveyId) {
+      setSelectedSurvey(prev => prev ? { ...prev, is_active: false, closed_at: new Date().toISOString() } : prev);
+    }
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/surveys/${organizationId}/${surveyId}/close`,
+        {
+          method: 'PATCH',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        }
+      );
+
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}));
+        // ロールバック
+        setSurveys(previousSurveys);
+        alert(result.error || 'アンケートの締め切りに失敗しました');
+      }
+    } catch (error) {
+      console.error('Failed to close survey:', error);
+      setSurveys(previousSurveys);
+      alert('アンケートの締め切りに失敗しました');
     }
   };
 
@@ -1025,6 +1073,12 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                             共有
                           </span>
                         )}
+                        {survey.is_active === false && (
+                          <span className="px-2 py-0.5 bg-gray-200 text-gray-700 rounded-full text-xs flex items-center gap-1 flex-shrink-0">
+                            <Lock className="w-3 h-3" />
+                            締め切り済み
+                          </span>
+                        )}
                       </div>
                       {survey.description && (
                         <p className="text-gray-500 text-sm mt-1 line-clamp-2">{survey.description}</p>
@@ -1049,6 +1103,11 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                         <span className="px-3 py-1 bg-green-100 text-green-700 rounded-lg text-sm flex items-center gap-1">
                           <Check className="w-4 h-4" />
                           回答済み
+                        </span>
+                      ) : survey.is_active === false ? (
+                        <span className="px-3 py-1 bg-gray-100 text-gray-500 rounded-lg text-sm flex items-center gap-1">
+                          <Lock className="w-4 h-4" />
+                          受付終了
                         </span>
                       ) : (
                         <button
@@ -1085,6 +1144,19 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                           title="回答一覧"
                         >
                           <BarChart3 className="w-5 h-5" />
+                        </button>
+                      )}
+                      {/* 締め切りボタン: 作成者かつまだ受付中の場合のみ表示 */}
+                      {survey.created_by === currentUserId && survey.is_active !== false && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleCloseSurvey(survey.id);
+                          }}
+                          className="p-2 text-gray-500 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors"
+                          title="締め切る"
+                        >
+                          <Lock className="w-5 h-5" />
                         </button>
                       )}
                       {survey.created_by === currentUserId && (

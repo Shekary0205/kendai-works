@@ -15467,6 +15467,57 @@ app.delete("/make-server-04680042/surveys/:organizationId/:surveyId", async (c) 
   }
 });
 
+// アンケートを締め切り (作成者のみ)
+// is_active を false にし、closed_at にタイムスタンプを記録する。
+// 締め切り後は新規回答を受け付けない。
+app.patch("/make-server-04680042/surveys/:organizationId/:surveyId/close", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const surveyId = c.req.param('surveyId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    const surveysKey = `surveys:${organizationId}`;
+    const surveys = await kv.get(surveysKey) || [];
+    const surveyIndex = surveys.findIndex((s: any) => s.id === surveyId);
+
+    if (surveyIndex === -1) {
+      return c.json({ error: 'アンケートが見つかりません' }, 404);
+    }
+
+    if (surveys[surveyIndex].created_by !== user.id) {
+      return c.json({ error: '作成者のみ締め切ることができます' }, 403);
+    }
+
+    surveys[surveyIndex].is_active = false;
+    surveys[surveyIndex].closed_at = new Date().toISOString();
+    await kv.set(surveysKey, surveys);
+
+    return c.json({
+      success: true,
+      message: 'アンケートを締め切りました',
+      closed_at: surveys[surveyIndex].closed_at,
+    });
+
+  } catch (error) {
+    console.error('Close survey error:', error);
+    return c.json({ error: `アンケート締め切り中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
 // アンケート回答
 app.post("/make-server-04680042/surveys/:organizationId/:surveyId/respond", async (c) => {
   try {
@@ -15497,6 +15548,11 @@ app.post("/make-server-04680042/surveys/:organizationId/:surveyId/respond", asyn
 
     if (!survey) {
       return c.json({ error: 'アンケートが見つかりません' }, 404);
+    }
+
+    // 締め切り済みなら回答を受け付けない
+    if (survey.is_active === false) {
+      return c.json({ error: 'このアンケートは締め切られています' }, 400);
     }
 
     // 既に回答済みかチェック
