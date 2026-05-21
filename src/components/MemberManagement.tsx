@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Users, Shield, Trash2, Activity, ArrowLeft, Loader2, User, Briefcase, Check, X, Building2, ChevronRight, Filter, Wallet } from 'lucide-react';
+import { Users, Shield, Trash2, Activity, ArrowLeft, Loader2, User, Briefcase, Check, X, Building2, ChevronRight, Filter, Wallet, Search } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -81,6 +81,8 @@ export function MemberManagement({
   // - filterRole: '' = すべて / 'admin' / 'accountant' / 'member' のいずれか
   const [filterDepartment, setFilterDepartment] = useState<string>('');
   const [filterRole, setFilterRole] = useState<string>('');
+  // 名前検索 (全団体共通)
+  const [filterName, setFilterName] = useState<string>('');
 
   const getBusynessLabel = (level: number) => {
     const labels = ['とても余裕', '余裕', '普通', '忙しい', 'とても忙しい'];
@@ -359,27 +361,35 @@ export function MemberManagement({
   }, [isFujiryusai, departmentMap]);
 
   // 絞り込み後のメンバー
+  // - 名前検索は全団体で有効 (部分一致・大小無視)
+  // - 部門 / 権限フィルタは藤龍祭実行委員会のみ
   const filteredMembers = useMemo(() => {
-    if (!isFujiryusai) return members;
+    const nameQuery = filterName.trim().toLowerCase();
     return members.filter(m => {
-      // 部門フィルタ
-      if (filterDepartment) {
-        const userDepts = departmentMap.get(m.id) || [];
-        if (filterDepartment === '__none__') {
-          if (userDepts.length > 0) return false;
-        } else {
-          if (!userDepts.includes(filterDepartment)) return false;
-        }
+      // 名前検索 (部分一致)
+      if (nameQuery) {
+        const name = (m.name || '').toLowerCase();
+        if (!name.includes(nameQuery)) return false;
       }
-      // 権限フィルタ
-      if (filterRole) {
-        if (m.role !== filterRole) return false;
+      // 藤龍祭限定の追加フィルタ
+      if (isFujiryusai) {
+        if (filterDepartment) {
+          const userDepts = departmentMap.get(m.id) || [];
+          if (filterDepartment === '__none__') {
+            if (userDepts.length > 0) return false;
+          } else {
+            if (!userDepts.includes(filterDepartment)) return false;
+          }
+        }
+        if (filterRole) {
+          if (m.role !== filterRole) return false;
+        }
       }
       return true;
     });
-  }, [isFujiryusai, members, departmentMap, filterDepartment, filterRole]);
+  }, [members, departmentMap, filterDepartment, filterRole, filterName, isFujiryusai]);
 
-  const isFiltering = isFujiryusai && (!!filterDepartment || !!filterRole);
+  const isFiltering = !!filterName || (isFujiryusai && (!!filterDepartment || !!filterRole));
 
   if (loading) {
     return (
@@ -526,7 +536,7 @@ export function MemberManagement({
 
       {/* メンバーリスト */}
       <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <div className="flex items-center justify-between gap-2 mb-4 flex-wrap">
+        <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
           <h3 className="text-gray-900">
             メンバー一覧
             {isFiltering && (
@@ -537,13 +547,35 @@ export function MemberManagement({
           </h3>
         </div>
 
+        {/* 名前検索 (全団体共通) */}
+        <div className="relative mb-3">
+          <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={filterName}
+            onChange={(e) => setFilterName(e.target.value)}
+            placeholder="名前で検索"
+            className="w-full pl-9 pr-9 py-2 text-sm border border-gray-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+          />
+          {filterName && (
+            <button
+              type="button"
+              onClick={() => setFilterName('')}
+              className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-gray-400 hover:text-gray-600 rounded"
+              aria-label="検索をクリア"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+
         {/* 絞り込みフィルタ (藤龍祭実行委員会のみ) */}
         {isFujiryusai && (
           <div className="mb-4 p-3 bg-purple-50 border border-purple-100 rounded-lg">
             <div className="flex items-center gap-2 mb-2">
               <Filter className="w-4 h-4 text-purple-600" />
               <span className="text-sm font-bold text-purple-900">絞り込み</span>
-              {isFiltering && (
+              {(filterDepartment || filterRole) && (
                 <button
                   type="button"
                   onClick={() => { setFilterDepartment(''); setFilterRole(''); }}
@@ -596,7 +628,7 @@ export function MemberManagement({
             <p className="text-gray-500 text-sm">条件に一致するメンバーが見つかりません</p>
             <button
               type="button"
-              onClick={() => { setFilterDepartment(''); setFilterRole(''); }}
+              onClick={() => { setFilterDepartment(''); setFilterRole(''); setFilterName(''); }}
               className="mt-2 text-sm text-purple-700 hover:text-purple-900 underline"
             >
               絞り込みをクリア
