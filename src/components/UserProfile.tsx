@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { User, ArrowLeft, Activity, Mail, GraduationCap, Building2, Target, Loader2, Calendar } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
+import { fetchSWR, getCached } from '../utils/dataCache';
 
 interface UserProfileProps {
   userId: string;
@@ -26,52 +27,83 @@ interface UserProfileData {
 }
 
 export function UserProfile({ userId, userName, onBack }: UserProfileProps) {
-  const [profile, setProfile] = useState<UserProfileData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
   const supabase = createClient();
+
+  // 同一ユーザーのプロフィール URL。dataCache のキーにもなる。
+  const profileUrl = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/users/${userId}/profile`;
+
+  // 初期 state はキャッシュから同期的に取り出す。
+  // → 一度開いたユーザーは次回以降ロード時間ゼロで表示される。
+  const initialCached = (() => {
+    const c = getCached<any>(profileUrl);
+    return c?.data?.success ? (c.data.profile as UserProfileData) : null;
+  })();
+
+  const [profile, setProfile] = useState<UserProfileData | null>(initialCached);
+  const [loading, setLoading] = useState<boolean>(!initialCached);
+  const [error, setError] = useState<string | null>(null);
 
   // 時間割表示用
   const days = ['月', '火', '水', '木', '金'];
   const periods = [1, 2, 3, 4, 5, 6];
 
   useEffect(() => {
-    const fetchUserProfile = async () => {
+    let cancelled = false;
+    (async () => {
       try {
         const { data: { session } } = await supabase.auth.getSession();
         if (!session) {
-          setError('ログインセッションが切れています');
+          if (!cancelled) {
+            setError('ログインセッションが切れています');
+            setLoading(false);
+          }
           return;
         }
 
-        const response = await fetch(
-          `https://${projectId}.supabase.co/functions/v1/make-server-04680042/users/${userId}/profile`,
+        await fetchSWR<any>(
+          profileUrl,
+          { headers: { Authorization: `Bearer ${session.access_token}` } },
           {
-            headers: {
-              'Authorization': `Bearer ${session.access_token}`,
+            onCached: (data) => {
+              if (cancelled) return;
+              if (data?.success && data.profile) {
+                setProfile(data.profile);
+                setLoading(false);
+              }
+            },
+            onFresh: (data) => {
+              if (cancelled) return;
+              if (data?.success && data.profile) {
+                setProfile(data.profile);
+                setError(null);
+              } else if (data && !data.success) {
+                // キャッシュが古いプロフィール (success:true) でも、最新が
+                // success:false ならエラーに切り替える
+                setError(data.error || 'プロフィールの取得に失敗しました');
+              }
+              setLoading(false);
             },
           }
-        );
-
-        const result = await response.json();
-        console.log('UserProfile API response:', result);
-        console.log('Organizations from API:', result.profile?.organizations);
-        if (response.ok && result.success) {
-          setProfile(result.profile);
-        } else {
-          setError(result.error || 'プロフィールの取得に失敗しました');
-        }
+        ).catch((err) => {
+          // ネットワーク全失敗 & キャッシュも無い場合
+          if (!cancelled && !initialCached) {
+            console.error('Fetch user profile error:', err);
+            setError('プロフィールの取得に失敗しました');
+            setLoading(false);
+          }
+        });
       } catch (err) {
-        console.error('Fetch user profile error:', err);
-        setError('プロフィールの取得に失敗しました');
-      } finally {
-        setLoading(false);
+        if (!cancelled && !initialCached) {
+          console.error('Fetch user profile error:', err);
+          setError('プロフィールの取得に失敗しました');
+          setLoading(false);
+        }
       }
+    })();
+    return () => {
+      cancelled = true;
     };
-
-    fetchUserProfile();
-  }, [userId]);
+  }, [userId, profileUrl]);
 
   const getBusynessLabel = (level: number) => {
     const labels = ['とても余裕', '余裕', '普通', '忙しい', 'とても忙しい'];
@@ -89,15 +121,10 @@ export function UserProfile({ userId, userName, onBack }: UserProfileProps) {
     return colors[level - 1] || colors[2];
   };
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center py-12">
-        <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
-      </div>
-    );
-  }
-
-  if (error) {
+  // エラーかつキャッシュも無い場合だけエラー画面を出す
+  // → 既にキャッシュからプロフィールが見えている状態で背景フェッチが失敗しても、
+  //   表示中の情報を保持する
+  if (error && !profile) {
     return (
       <div className="space-y-6">
         <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
@@ -116,19 +143,18 @@ export function UserProfile({ userId, userName, onBack }: UserProfileProps) {
     );
   }
 
-  if (!profile) {
-    return null;
-  }
+  // ヘッダーに表示する名前は profile が来る前でも props.userName を使う
+  const displayName = profile?.name || userName;
 
   // 所属団体を統合（アプリ内 + 外部）
   const allOrganizations: { name: string; position?: string }[] = [
-    ...(profile.organizations || []).map(org => ({ name: org.name, position: org.position })),
-    ...(profile.externalOrganizations || []).map(name => ({ name })),
+    ...((profile?.organizations || []).map(org => ({ name: org.name, position: org.position }))),
+    ...((profile?.externalOrganizations || []).map(name => ({ name }))),
   ];
 
   return (
     <div className="space-y-6">
-      {/* ヘッダー */}
+      {/* ヘッダー (キャッシュ無しでも即描画) */}
       <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
         <button
           onClick={onBack}
@@ -140,11 +166,19 @@ export function UserProfile({ userId, userName, onBack }: UserProfileProps) {
         <div>
           <h2 className="text-gray-900">プロフィール</h2>
           <p className="text-gray-600 mt-1 text-sm sm:text-base">
-            {profile.name}さんの詳細情報
+            {displayName}さんの詳細情報
           </p>
         </div>
       </div>
 
+      {/* プロフィール情報 (まだロード中ならスピナーだけ出す) */}
+      {!profile && loading && (
+        <div className="bg-white rounded-2xl shadow-lg p-12 flex items-center justify-center">
+          <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
+        </div>
+      )}
+
+      {profile && <>
       {/* プロフィール情報 */}
       <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
         {/* アイコンと基本情報 */}
@@ -307,6 +341,7 @@ export function UserProfile({ userId, userName, onBack }: UserProfileProps) {
           )}
         </div>
       </div>
+      </>}
     </div>
   );
 }
