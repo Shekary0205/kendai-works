@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Users, Shield, Trash2, Activity, ArrowLeft, Loader2, User, Briefcase, Check, X, Building2, ChevronRight, Filter } from 'lucide-react';
+import { Users, Shield, Trash2, Activity, ArrowLeft, Loader2, User, Briefcase, Check, X, Building2, ChevronRight, Filter, Wallet } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -343,6 +343,7 @@ export function MemberManagement({
 
   const adminCount = members.filter(m => m.role === 'admin').length;
   const memberCount = members.filter(m => m.role === 'member').length;
+  const accountantCount = members.filter(m => m.role === 'accountant').length;
 
   // 利用可能な部門一覧 (departmentMap から実際に使われている部門名を抽出)
   // 藤龍祭の固定 8 部門を順序基準にして、map に存在するもののみ並べる
@@ -472,41 +473,53 @@ export function MemberManagement({
         </div>
       </div>
 
-      {/* 統計情報 */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white rounded-2xl shadow-lg p-6">
-          <div className="flex items-center gap-3">
-            <div className="w-12 h-12 bg-blue-100 rounded-xl flex items-center justify-center">
-              <Users className="w-6 h-6 text-blue-600" />
-            </div>
-            <div>
-              <p className="text-gray-600 text-sm">総メンバー数</p>
-              <p className="text-2xl text-gray-900">{members.length}</p>
-            </div>
+      {/* 統計情報 (コンパクト横並びチップ)
+         旧 3 列カードはスペースを取りすぎていたため、1 行に圧縮。
+         会計権限のカウントも追加。 */}
+      <div className="bg-white rounded-xl shadow-md px-3 py-2.5 sm:px-4 sm:py-3 flex items-center justify-around gap-2 sm:gap-3 flex-wrap">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="w-7 h-7 sm:w-8 sm:h-8 bg-blue-100 rounded-lg flex items-center justify-center flex-shrink-0">
+            <Users className="w-4 h-4 text-blue-600" />
+          </div>
+          <div className="leading-tight">
+            <p className="text-[10px] sm:text-xs text-gray-500">総メンバー</p>
+            <p className="text-base sm:text-lg font-semibold text-gray-900">{members.length}</p>
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl shadow-lg p-6">
-          <div className="flex items-center gap-3">
-            <div className="w-12 h-12 bg-purple-100 rounded-xl flex items-center justify-center">
-              <Shield className="w-6 h-6 text-purple-600" />
-            </div>
-            <div>
-              <p className="text-gray-600 text-sm">管理者</p>
-              <p className="text-2xl text-gray-900">{adminCount}</p>
-            </div>
+        <div className="w-px h-8 bg-gray-200" aria-hidden />
+
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="w-7 h-7 sm:w-8 sm:h-8 bg-purple-100 rounded-lg flex items-center justify-center flex-shrink-0">
+            <Shield className="w-4 h-4 text-purple-600" />
+          </div>
+          <div className="leading-tight">
+            <p className="text-[10px] sm:text-xs text-gray-500">管理者</p>
+            <p className="text-base sm:text-lg font-semibold text-gray-900">{adminCount}</p>
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl shadow-lg p-6">
-          <div className="flex items-center gap-3">
-            <div className="w-12 h-12 bg-green-100 rounded-xl flex items-center justify-center">
-              <Users className="w-6 h-6 text-green-600" />
-            </div>
-            <div>
-              <p className="text-gray-600 text-sm">一般メンバー</p>
-              <p className="text-2xl text-gray-900">{memberCount}</p>
-            </div>
+        <div className="w-px h-8 bg-gray-200" aria-hidden />
+
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="w-7 h-7 sm:w-8 sm:h-8 bg-amber-100 rounded-lg flex items-center justify-center flex-shrink-0">
+            <Wallet className="w-4 h-4 text-amber-600" />
+          </div>
+          <div className="leading-tight">
+            <p className="text-[10px] sm:text-xs text-gray-500">会計</p>
+            <p className="text-base sm:text-lg font-semibold text-gray-900">{accountantCount}</p>
+          </div>
+        </div>
+
+        <div className="w-px h-8 bg-gray-200" aria-hidden />
+
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="w-7 h-7 sm:w-8 sm:h-8 bg-green-100 rounded-lg flex items-center justify-center flex-shrink-0">
+            <Users className="w-4 h-4 text-green-600" />
+          </div>
+          <div className="leading-tight">
+            <p className="text-[10px] sm:text-xs text-gray-500">一般</p>
+            <p className="text-base sm:text-lg font-semibold text-gray-900">{memberCount}</p>
           </div>
         </div>
       </div>
