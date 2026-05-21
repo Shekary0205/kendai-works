@@ -547,7 +547,10 @@ export function MemberManagement({
           </h3>
         </div>
 
-        {/* 名前検索 (全団体共通) */}
+        {/* 名前検索 (全団体共通)
+           注: プリコンパイル済み Tailwind に pl-9 / pr-9 / pr-10 が含まれていない
+           ため、左は pl-10 クラス、右パディングはインラインスタイルで指定する。
+           こうしないと placeholder と虫眼鏡アイコンが重なる。 */}
         <div className="relative mb-3">
           <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
@@ -555,7 +558,8 @@ export function MemberManagement({
             value={filterName}
             onChange={(e) => setFilterName(e.target.value)}
             placeholder="名前で検索"
-            className="w-full pl-9 pr-9 py-2 text-sm border border-gray-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            className="w-full pl-10 py-2 text-sm border border-gray-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            style={{ paddingRight: filterName ? '2.5rem' : '0.75rem' }}
           />
           {filterName && (
             <button
