@@ -877,6 +877,74 @@ export function AccountingManagement({
   const expenseTotal = expenseItems.reduce((sum, item) => sum + getItemAmount(item), 0);
 
   // Excel出力
+  // 1 ページの内訳行数 (テンプレートの A10〜A19) を超える場合は、Sheet2,
+  // Sheet3 ... と追加シートを作って溢れた行を入れる。
+  // その場合は支出事由の最後に（１）、（２）のようにページ番号を入れる。
+  const ITEMS_PER_EXCEL_PAGE = 10;
+
+  // 半角数字 → 全角数字 (1 → １, 2 → ２, 10 → １０)
+  const toFullWidthDigits = (n: number): string =>
+    String(n).replace(/[0-9]/g, (d) => String.fromCharCode(0xff10 + Number(d)));
+
+  // ExcelJS の worksheet を同じ workbook 内に複製する。
+  // ExcelJS には組み込みの clone API が無いので、列幅・行高・値・スタイル・
+  // 結合を手動でコピーする。テンプレートは小規模 (〜25 行) なのでコストは無視できる。
+  const cloneWorksheet = (workbook: any, source: any, name: string) => {
+    const target = workbook.addWorksheet(name);
+
+    // 列幅 / 列スタイル
+    if (Array.isArray(source.columns)) {
+      source.columns.forEach((srcCol: any, idx: number) => {
+        if (!srcCol) return;
+        const col = target.getColumn(idx + 1);
+        if (srcCol.width != null) col.width = srcCol.width;
+        if (srcCol.hidden != null) col.hidden = srcCol.hidden;
+        if (srcCol.style) col.style = JSON.parse(JSON.stringify(srcCol.style));
+      });
+    }
+
+    // 行とセル
+    source.eachRow({ includeEmpty: true }, (row: any, rowNumber: number) => {
+      const newRow = target.getRow(rowNumber);
+      if (row.height != null) newRow.height = row.height;
+      row.eachCell({ includeEmpty: true }, (cell: any, colNumber: number) => {
+        const newCell = newRow.getCell(colNumber);
+        newCell.value = cell.value;
+        if (cell.style) newCell.style = JSON.parse(JSON.stringify(cell.style));
+      });
+    });
+
+    // セル結合 (ExcelJS バージョンによってデータ形状が異なるので両対応)
+    const merges = source._merges || source.model?.merges;
+    if (merges) {
+      const ranges: string[] = [];
+      if (Array.isArray(merges)) {
+        for (const m of merges) {
+          if (typeof m === 'string') ranges.push(m);
+        }
+      } else if (typeof merges === 'object') {
+        for (const m of Object.values(merges)) {
+          if (!m) continue;
+          if (typeof m === 'string') {
+            ranges.push(m);
+          } else if ((m as any).range) {
+            ranges.push((m as any).range);
+          } else if ((m as any).tl && (m as any).br) {
+            ranges.push(`${(m as any).tl}:${(m as any).br}`);
+          }
+        }
+      }
+      for (const range of ranges) {
+        try { target.mergeCells(range); } catch { /* 既に結合済みなど */ }
+      }
+    }
+
+    // ページ設定 (印刷時の用紙設定など)
+    if (source.pageSetup) target.pageSetup = { ...source.pageSetup };
+
+    return target;
+  };
+
   const handleExportExcel = async (expense: ExpenseRequest) => {
     try {
       // 動的インポート: ExcelJSは初回ロード時には読み込まず、Excel出力時にのみ取得
@@ -891,48 +959,57 @@ export function AccountingManagement({
       await wb.xlsx.load(arrayBuffer);
       const ws = wb.worksheets[0];
 
-      // 団体名を入力 (A1: 団体名, A6: 団体名先頭3文字+支出伺票)
-      const cellA1 = ws.getCell('A1');
-      cellA1.value = organizationName;
-      const cellA6 = ws.getCell('A6');
-      cellA6.value = organizationName.slice(0, 3) + '支出伺票';
+      // 内訳データを解析
+      const parsedItems = parseExpenseItems(expense.items);
+      const totalPages = Math.max(1, Math.ceil(parsedItems.length / ITEMS_PER_EXCEL_PAGE));
 
-      // 日付を入力 (R7, A7:E7 merged)
+      // 2 ページ目以降のシートは、テンプレートシートの中身を変更する「前」に
+      // 複製しておく。複製後に各シートへ書き込む。
+      const sheets: any[] = [ws];
+      for (let p = 2; p <= totalPages; p++) {
+        sheets.push(cloneWorksheet(wb, ws, `Sheet${p}`));
+      }
+
+      // 日付情報 (全シート共通)
       const expenseDate = new Date(expense.created_at);
       const year = expenseDate.getFullYear() - 2018; // 令和年
       const month = expenseDate.getMonth() + 1;
       const day = expenseDate.getDate();
-      const cellA7 = ws.getCell('A7');
-      cellA7.value = `令和${year}年${month}月${day}日`;
 
-      // 請求者氏名を入力 (R8, J8:O8 merged)
-      const cellJ8 = ws.getCell('J8');
-      cellJ8.value = expense.created_by_name || '';
+      // 各シートを埋める
+      sheets.forEach((sheet, idx) => {
+        const pageNum = idx + 1;
+        const pageItems = parsedItems.slice(
+          (pageNum - 1) * ITEMS_PER_EXCEL_PAGE,
+          pageNum * ITEMS_PER_EXCEL_PAGE,
+        );
 
-      // 内訳データを解析
-      const parsedItems = parseExpenseItems(expense.items);
+        // 団体名 (A1: 団体名, A6: 団体名先頭3文字+支出伺票)
+        sheet.getCell('A1').value = organizationName;
+        sheet.getCell('A6').value = organizationName.slice(0, 3) + '支出伺票';
 
-      // 内訳を入力 (R10-R19)
-      // 内容: A列 (A10:F10 merged), 数量: G列 (G10:H10 merged), 金額: I列 (I10:L10 merged)
-      parsedItems.forEach((item, index) => {
-        if (index >= 10) return; // 最大10行
-        const rowNum = 10 + index;
-        // 内容（購入品目）
-        const cellA = ws.getCell(`A${rowNum}`);
-        cellA.value = item.name;
-        // 数量（個数）
-        if (item.quantity > 0) {
-          const cellG = ws.getCell(`G${rowNum}`);
-          cellG.value = item.quantity;
-        }
-        // 金額
-        const cellI = ws.getCell(`I${rowNum}`);
-        cellI.value = item.amount;
+        // 日付 (A7, A7:E7 merged)
+        sheet.getCell('A7').value = `令和${year}年${month}月${day}日`;
+
+        // 請求者氏名 (J8, J8:O8 merged)
+        sheet.getCell('J8').value = expense.created_by_name || '';
+
+        // 内訳行 (A10〜A19)
+        pageItems.forEach((item, index) => {
+          const rowNum = 10 + index;
+          sheet.getCell(`A${rowNum}`).value = item.name;
+          if (item.quantity > 0) {
+            sheet.getCell(`G${rowNum}`).value = item.quantity;
+          }
+          sheet.getCell(`I${rowNum}`).value = item.amount;
+        });
+
+        // 支出事由 (C21, C21:P21 merged) — 複数ページ時はページ番号を付加
+        const title = totalPages > 1
+          ? `${expense.title}（${toFullWidthDigits(pageNum)}）`
+          : expense.title;
+        sheet.getCell('C21').value = title;
       });
-
-      // 支出事由を入力 (R21, C21:P21 merged)
-      const cellC21 = ws.getCell('C21');
-      cellC21.value = expense.title;
 
       // Excelファイルをダウンロード
       const buffer = await wb.xlsx.writeBuffer();
