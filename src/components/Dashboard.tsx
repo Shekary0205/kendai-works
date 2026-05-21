@@ -1313,6 +1313,12 @@ export function Dashboard({
                   const surveyNotifications = notifications.filter(n => !n.read && n.type === 'survey' && n.relatedId === surveyId);
                   if (surveyNotifications.length > 0) markNotificationsByIdsAsRead(surveyNotifications.map(n => n.id));
                 }}
+                onSurveyClosed={(surveyId) => {
+                  // 締め切られたアンケートを「未回答アンケート」カードや
+                  // バッジから即座に消すため、関連通知を既読化する
+                  const surveyNotifications = notifications.filter(n => !n.read && n.type === 'survey' && n.relatedId === surveyId);
+                  if (surveyNotifications.length > 0) markNotificationsByIdsAsRead(surveyNotifications.map(n => n.id));
+                }}
                 initialSurveyId={initialSurveyId}
                 onInitialSurveyHandled={() => setInitialSurveyId(null)}
                 organizationMembers={members.map(m => ({ id: m.id, name: m.name }))}

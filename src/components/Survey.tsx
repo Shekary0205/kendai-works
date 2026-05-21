@@ -34,6 +34,10 @@ interface SurveyProps {
   currentUserName: string;
   onBack: () => void;
   onSurveyResponded?: (surveyId: string) => void;
+  // 締め切り時に、Dashboard 側で該当アンケートの未読通知を既読化するための
+  // コールバック (ホームの未回答アンケートカードと more タブの未読バッジを
+  // 即時に更新するのに使用)
+  onSurveyClosed?: (surveyId: string) => void;
   initialSurveyId?: string | null;
   onInitialSurveyHandled?: () => void;
   organizationMembers?: { id: string; name: string }[];
@@ -88,7 +92,7 @@ interface SurveyResponse {
   submitted_at: string;
 }
 
-export function Survey({ organizationName, organizationId, currentUserId, currentUserName, onBack, onSurveyResponded, initialSurveyId, onInitialSurveyHandled, organizationMembers = [], crossOrgMemberGroups = [] }: SurveyProps) {
+export function Survey({ organizationName, organizationId, currentUserId, currentUserName, onBack, onSurveyResponded, onSurveyClosed, initialSurveyId, onInitialSurveyHandled, organizationMembers = [], crossOrgMemberGroups = [] }: SurveyProps) {
   const [surveys, setSurveys] = useState<Survey[]>([]);
   const [loading, setLoading] = useState(true);
   const [viewState, setViewState] = useState<'list' | 'create' | 'respond' | 'results'>('list');
@@ -710,7 +714,10 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
         // ロールバック
         setSurveys(previousSurveys);
         alert(result.error || 'アンケートの締め切りに失敗しました');
+        return;
       }
+      // ホーム画面の未読カウントを即時反映するため、Dashboard 側へ通知
+      onSurveyClosed?.(surveyId);
     } catch (error) {
       console.error('Failed to close survey:', error);
       setSurveys(previousSurveys);

@@ -15216,6 +15216,27 @@ app.get("/make-server-04680042/surveys/:organizationId", async (c) => {
       new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
     );
 
+    // 遅延クリーンアップ:
+    // 既に締切済みのアンケート (本アップデート以前に締め切られた分も含む) に
+    // 紐づく未読通知をまとめて既読化する。これにより「未回答アンケート」
+    // カードや未読バッジから締切済みアンケートが消える。
+    // 副作用としては SQL 1 本走るだけで、未読通知が無ければ 0 行更新。
+    try {
+      const closedSurveyIds = surveysWithStats
+        .filter((s: any) => s.is_active === false)
+        .map((s: any) => s.id);
+      if (closedSurveyIds.length > 0) {
+        await supabase
+          .from('notifications')
+          .update({ is_read: true })
+          .eq('type', 'survey')
+          .in('related_id', closedSurveyIds)
+          .eq('is_read', false);
+      }
+    } catch (e) {
+      console.error('Failed to clean up notifications for closed surveys:', e);
+    }
+
     return c.json({
       success: true,
       surveys: surveysWithStats,
@@ -15505,6 +15526,21 @@ app.patch("/make-server-04680042/surveys/:organizationId/:surveyId/close", async
     surveys[surveyIndex].is_active = false;
     surveys[surveyIndex].closed_at = new Date().toISOString();
     await kv.set(surveysKey, surveys);
+
+    // 締め切ったアンケートに紐づく未読通知を全て既読化する。
+    // → ホーム画面の「未回答アンケート」カードや more タブの未読バッジから
+    //   締切済みアンケートが消える。
+    try {
+      await supabase
+        .from('notifications')
+        .update({ is_read: true })
+        .eq('type', 'survey')
+        .eq('related_id', surveyId)
+        .eq('is_read', false);
+    } catch (e) {
+      console.error('Failed to mark survey notifications as read on close:', e);
+      // 通知の更新失敗は致命的ではないので、アンケート締め切り自体は成功扱いにする
+    }
 
     return c.json({
       success: true,
