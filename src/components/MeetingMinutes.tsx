@@ -569,9 +569,8 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                         <div className="flex items-center gap-2 flex-wrap mb-1.5">
                           <h3 className="text-gray-900 font-bold text-sm sm:text-base truncate">{m.title}</h3>
                           {hasExternal && (
-                            <span className="px-1.5 py-0.5 text-[9px] bg-emerald-100 text-emerald-700 rounded-full flex items-center gap-0.5">
-                              <ExternalLink className="w-2 h-2" />
-                              外部
+                            <span className="p-1 bg-emerald-100 text-emerald-700 rounded-full flex items-center">
+                              <ExternalLink className="w-3 h-3" />
                             </span>
                           )}
                           {!hasPdf && !hasExternal && (
