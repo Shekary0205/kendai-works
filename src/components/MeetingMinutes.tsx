@@ -7,7 +7,7 @@
  * - PDFを開く / 削除
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { ArrowLeft, Plus, FileText, Loader2, Calendar, MapPin, Trash2, Settings, X, Pencil, ImagePlus } from 'lucide-react';
+import { ArrowLeft, Plus, FileText, Loader2, Calendar, MapPin, Trash2, Settings, X, Pencil, ImagePlus, ExternalLink, Link2 } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -36,6 +36,7 @@ interface Minute {
   pdf_path?: string;
   pdf_url?: string;
   image_paths?: string[];
+  external_url?: string;
   created_by: string;
   created_by_name?: string;
   created_at: string;
@@ -68,6 +69,14 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
   const [deleteTarget, setDeleteTarget] = useState<Minute | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [openingPdfId, setOpeningPdfId] = useState<string | null>(null);
+  // 外部ファイル登録モーダル
+  const [showExternalFileModal, setShowExternalFileModal] = useState(false);
+  const [extFileDept, setExtFileDept] = useState('');
+  const [extFileDate, setExtFileDate] = useState('');
+  const [extFileTitle, setExtFileTitle] = useState('');
+  const [extFileUrl, setExtFileUrl] = useState('');
+  const [extFileSubmitting, setExtFileSubmitting] = useState(false);
+
   // カテゴリ管理 (藤龍祭以外)
   const [showCategoryManager, setShowCategoryManager] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
@@ -101,8 +110,8 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
 
   // モーダル開閉時にタブバー非表示
   useEffect(() => {
-    onModalOpenChange?.(view !== 'list' || showCategoryManager);
-  }, [view, showCategoryManager, onModalOpenChange]);
+    onModalOpenChange?.(view !== 'list' || showCategoryManager || showExternalFileModal);
+  }, [view, showCategoryManager, showExternalFileModal, onModalOpenChange]);
   useEffect(() => {
     return () => onModalOpenChange?.(false);
   }, [onModalOpenChange]);
@@ -111,6 +120,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
   // (一覧→ホームの戻り処理は Dashboard 側の useBackButtonClose で処理)
   useBackButtonClose(view !== 'list', () => { setView('list'); setEditingMinute(null); });
   useBackButtonClose(showCategoryManager, () => setShowCategoryManager(false));
+  useBackButtonClose(showExternalFileModal, () => setShowExternalFileModal(false));
 
   const fetchMinutes = useCallback(async () => {
     try {
@@ -272,11 +282,12 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
     return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   };
 
-  // PDFをタップ → ビューワーですぐに開く
+  // ファイルまたは外部URLを開く
   // - ネイティブアプリ: Browser プラグイン (なければ window.open) で外部ブラウザを起動
-  // - Webブラウザ: 新規タブで PDF URL を直接開く
+  // - Webブラウザ: 新規タブで開く
   const handleOpenPdf = async (minute: Minute) => {
-    if (!minute.pdf_url || openingPdfId) return;
+    const url = minute.external_url || minute.pdf_url;
+    if (!url || openingPdfId) return;
     setOpeningPdfId(minute.id);
     try {
       const w = window as any;
@@ -287,28 +298,87 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
       ));
 
       if (isNative) {
-        // Capacitor Browser プラグインがあればそれで開く（外部ブラウザでPDF表示）
         try {
           const browserMod = await import('@capacitor/browser').catch(() => null as any);
           if (browserMod?.Browser?.open) {
-            await browserMod.Browser.open({ url: minute.pdf_url });
+            await browserMod.Browser.open({ url });
             return;
           }
         } catch (e) {
           console.warn('[Minutes] Browser plugin not available, falling back', e);
         }
-        // フォールバック: window.open でデフォルトブラウザに渡す
-        window.open(minute.pdf_url, '_blank');
+        window.open(url, '_blank');
         return;
       }
 
-      // Webブラウザ: 新規タブで開く（ブラウザ内蔵PDFビューワーで表示）
-      window.open(minute.pdf_url, '_blank', 'noopener,noreferrer');
+      window.open(url, '_blank', 'noopener,noreferrer');
     } catch (e: any) {
-      console.error('[Minutes] open pdf error:', e);
-      alert(`PDFを開けませんでした\n${e?.message || ''}`);
+      console.error('[Minutes] open file error:', e);
+      alert(`ファイルを開けませんでした\n${e?.message || ''}`);
     } finally {
       setOpeningPdfId(null);
+    }
+  };
+
+  // 外部ファイル登録モーダルを開く
+  const handleOpenExternalFileModal = () => {
+    if (!isFujiryusai && categories.length === 0) {
+      alert('議事録を登録するには、先にカテゴリを追加してください');
+      if (currentUserRole === 'admin') setShowCategoryManager(true);
+      return;
+    }
+    const now = new Date();
+    const localDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    setExtFileDate(localDate);
+    setExtFileDept(activeTab || (isFujiryusai ? '全体' : (categories[0]?.name || '')));
+    setExtFileTitle('');
+    setExtFileUrl('');
+    setShowExternalFileModal(true);
+  };
+
+  // 外部ファイル登録送信
+  const handleSubmitExternalFile = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (extFileSubmitting) return;
+    if (!extFileDept || !extFileDate || !extFileTitle.trim() || !extFileUrl.trim()) {
+      alert('すべての必須項目を入力してください');
+      return;
+    }
+    try { new URL(extFileUrl.trim()); } catch {
+      alert('有効なURLを入力してください（https://... の形式）');
+      return;
+    }
+    setExtFileSubmitting(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) throw new Error('未ログイン');
+      const res = await fetch(`${apiBase}/external`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${session.access_token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          department: extFileDept,
+          meetingDate: new Date(extFileDate).toISOString(),
+          title: extFileTitle.trim(),
+          externalUrl: extFileUrl.trim(),
+        }),
+      });
+      const r = await res.json();
+      if (res.ok && r.success) {
+        setShowExternalFileModal(false);
+        await fetchMinutes();
+        // 登録したカテゴリのタブに切り替え
+        setActiveTab(extFileDept);
+      } else {
+        alert(r.error || '登録に失敗しました');
+      }
+    } catch (err: any) {
+      console.error('[Minutes] external file register error:', err);
+      alert(`登録に失敗しました: ${err?.message || ''}`);
+    } finally {
+      setExtFileSubmitting(false);
     }
   };
 
@@ -389,6 +459,14 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                   下書きから開始
                 </button>
               )}
+              <button
+                onClick={handleOpenExternalFileModal}
+                className="flex items-center justify-center gap-2 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-2 border-emerald-200 rounded-lg transition-colors font-bold text-sm"
+                title="外部ファイルのURLを議事録として登録"
+              >
+                <Link2 className="w-4 h-4" />
+                外部ファイル登録
+              </button>
               <button
                 onClick={() => {
                   if (!isFujiryusai && categories.length === 0) {
@@ -476,21 +554,29 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
           ) : (
             <div className="divide-y divide-gray-100">
               {filteredMinutes.map(m => {
+                const hasExternal = !!m.external_url;
                 const hasPdf = !!m.pdf_url;
+                const isOpenable = hasExternal || hasPdf;
                 const isOpening = openingPdfId === m.id;
                 return (
                   <div
                     key={m.id}
                     onClick={() => {
-                      if (hasPdf && !isOpening) handleOpenPdf(m);
+                      if (isOpenable && !isOpening) handleOpenPdf(m);
                     }}
-                    className={`p-4 transition-colors ${hasPdf ? 'hover:bg-blue-50/50 active:bg-blue-100/50 cursor-pointer' : 'opacity-70'}`}
+                    className={`p-4 transition-colors ${isOpenable ? 'hover:bg-blue-50/50 active:bg-blue-100/50 cursor-pointer' : 'opacity-70'}`}
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap mb-1.5">
                           <h3 className="text-gray-900 font-bold text-sm sm:text-base truncate">{m.title}</h3>
-                          {!hasPdf && (
+                          {hasExternal && (
+                            <span className="px-2 py-0.5 text-[10px] bg-emerald-100 text-emerald-700 rounded-full flex items-center gap-1">
+                              <ExternalLink className="w-2.5 h-2.5" />
+                              外部ファイル
+                            </span>
+                          )}
+                          {!hasPdf && !hasExternal && (
                             <span className="px-2 py-0.5 text-[10px] bg-gray-100 text-gray-600 rounded-full">
                               PDF未生成
                             </span>
@@ -501,24 +587,28 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                             <Calendar className="w-3 h-3 text-blue-400" />
                             {formatDate(m.meeting_date)}
                           </span>
-                          <span className="flex items-center gap-1">
-                            <MapPin className="w-3 h-3 text-blue-400" />
-                            {m.location}
-                          </span>
+                          {m.location && (
+                            <span className="flex items-center gap-1">
+                              <MapPin className="w-3 h-3 text-blue-400" />
+                              {m.location}
+                            </span>
+                          )}
                         </div>
                         {m.created_by_name && (
                           <p className="text-xs text-gray-500 mt-1">作成者: {m.created_by_name}</p>
                         )}
                       </div>
                       <div className="flex items-center gap-1 flex-shrink-0">
-                        {hasPdf && (
-                          <div className="p-2 text-blue-500">
+                        {isOpenable && (
+                          <div className={`p-2 ${hasExternal ? 'text-emerald-500' : 'text-blue-500'}`}>
                             {isOpening
                               ? <Loader2 className="w-4 h-4 animate-spin" />
-                              : <FileText className="w-4 h-4" />}
+                              : hasExternal
+                                ? <ExternalLink className="w-4 h-4" />
+                                : <FileText className="w-4 h-4" />}
                           </div>
                         )}
-                        {(m.created_by === currentUserId || currentUserRole === 'admin') && (
+                        {!hasExternal && (m.created_by === currentUserId || currentUserRole === 'admin') && (
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
@@ -663,6 +753,135 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
           onConfirm={handleDeleteCategory}
           onCancel={() => setDeleteCategoryTarget(null)}
         />
+
+        {/* 外部ファイル登録モーダル */}
+        {showExternalFileModal && (
+          <div
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 animate-modal-fade-in"
+            onClick={() => { if (!extFileSubmitting) setShowExternalFileModal(false); }}
+          >
+            <div
+              className="bg-white w-full max-w-md sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden animate-modal-slide-up"
+              style={{ maxHeight: '90vh' }}
+              onClick={e => e.stopPropagation()}
+            >
+              {/* ヘッダー */}
+              <div className="flex items-center justify-between p-4 border-b border-gray-200">
+                <h3 className="text-gray-900 font-bold flex items-center gap-2">
+                  <Link2 className="w-4 h-4 text-emerald-500" />
+                  外部ファイル登録
+                </h3>
+                <button
+                  onClick={() => { if (!extFileSubmitting) setShowExternalFileModal(false); }}
+                  className="p-1.5 hover:bg-gray-100 rounded-lg"
+                >
+                  <X className="w-5 h-5 text-gray-600" />
+                </button>
+              </div>
+
+              {/* フォーム */}
+              <form
+                onSubmit={handleSubmitExternalFile}
+                className="flex-1 overflow-y-auto p-4 space-y-4"
+              >
+                {/* 日付 */}
+                <div>
+                  <label className="block text-gray-700 font-medium text-sm mb-1.5">
+                    日付<span className="ml-1 text-red-500">*</span>
+                  </label>
+                  <input
+                    type="date"
+                    value={extFileDate}
+                    onChange={e => setExtFileDate(e.target.value)}
+                    required
+                    className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 focus:outline-none text-gray-900 text-sm"
+                  />
+                </div>
+
+                {/* タイトル */}
+                <div>
+                  <label className="block text-gray-700 font-medium text-sm mb-1.5">
+                    タイトル<span className="ml-1 text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={extFileTitle}
+                    onChange={e => setExtFileTitle(e.target.value)}
+                    placeholder="例: 5月度全体会議 議事録"
+                    required
+                    maxLength={100}
+                    className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 focus:outline-none text-gray-900 text-sm"
+                  />
+                </div>
+
+                {/* カテゴリ / 部門 */}
+                <div>
+                  <label className="block text-gray-700 font-medium text-sm mb-1.5">
+                    {isFujiryusai ? '部門' : 'カテゴリ'}<span className="ml-1 text-red-500">*</span>
+                  </label>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {tabNames.map(d => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => setExtFileDept(d)}
+                        className={`px-2 py-2 text-sm font-medium rounded-lg border-2 transition-colors ${
+                          extFileDept === d
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                            : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-emerald-50 hover:border-emerald-200'
+                        }`}
+                      >
+                        {d}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* 外部URL */}
+                <div>
+                  <label className="block text-gray-700 font-medium text-sm mb-1.5">
+                    ファイルURL<span className="ml-1 text-red-500">*</span>
+                  </label>
+                  <input
+                    type="url"
+                    value={extFileUrl}
+                    onChange={e => setExtFileUrl(e.target.value)}
+                    placeholder="https://drive.google.com/..."
+                    required
+                    className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 focus:outline-none text-gray-900 text-sm"
+                    style={{ fontSize: '16px' }}
+                  />
+                  <p className="text-xs text-gray-500 mt-1">Google Drive、Dropbox、OneDriveなどの共有URLを貼り付けてください</p>
+                </div>
+              </form>
+
+              {/* フッター */}
+              <div className="p-4 border-t border-gray-200 flex gap-3">
+                <button
+                  type="button"
+                  onClick={() => { if (!extFileSubmitting) setShowExternalFileModal(false); }}
+                  disabled={extFileSubmitting}
+                  className="flex-1 py-2 border-2 border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors font-medium disabled:opacity-50 text-sm"
+                >
+                  キャンセル
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSubmitExternalFile()}
+                  disabled={extFileSubmitting || !extFileDept || !extFileDate || !extFileTitle.trim() || !extFileUrl.trim()}
+                  className={`flex-1 py-2 rounded-lg transition-all font-bold flex items-center justify-center gap-2 border-2 text-sm ${
+                    extFileSubmitting || !extFileDept || !extFileDate || !extFileTitle.trim() || !extFileUrl.trim()
+                      ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed'
+                      : 'bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100'
+                  }`}
+                >
+                  {extFileSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
+                  登録
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }

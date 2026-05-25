@@ -2492,6 +2492,67 @@ app.put("/make-server-04680042/meeting-minutes/:organizationId/:minuteId", async
   }
 });
 
+// 外部ファイル議事録登録
+app.post("/make-server-04680042/meeting-minutes/:organizationId/external", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const body = await c.req.json();
+    const { department, meetingDate, title, externalUrl } = body;
+
+    if (!department || !meetingDate || !title || !externalUrl) {
+      return c.json({ error: '必須項目が未入力です（部門/カテゴリ・日付・タイトル・URL）' }, 400);
+    }
+
+    // URL形式チェック
+    try { new URL(externalUrl); } catch {
+      return c.json({ error: '有効なURLを入力してください' }, 400);
+    }
+
+    const { data: senderData } = await supabase.auth.admin.getUserById(user.id);
+    const createdByName = senderData?.user?.user_metadata?.name || 'メンバー';
+
+    const { data: inserted, error: insertError } = await supabase
+      .from('meeting_minutes')
+      .insert({
+        organization_id: organizationId,
+        department,
+        meeting_date: meetingDate,
+        location: '',
+        title,
+        today_content: '',
+        external_url: externalUrl,
+        created_by: user.id,
+        created_by_name: createdByName,
+      })
+      .select()
+      .single();
+
+    if (insertError) {
+      console.error('[Minutes] external insert error:', insertError);
+      return c.json({ error: `登録に失敗しました: ${insertError.message}` }, 500);
+    }
+    return c.json({ success: true, minute: inserted });
+  } catch (error: any) {
+    console.error('External minute register error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
 // 議事録削除
 app.delete("/make-server-04680042/meeting-minutes/:organizationId/:minuteId", async (c) => {
   try {
