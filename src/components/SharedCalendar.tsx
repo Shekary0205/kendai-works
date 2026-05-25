@@ -1240,8 +1240,8 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
         </>
       )}
 
-      {/* イベント詳細モーダル */}
-      {showEventDetail && selectedEvent && (
+      {/* イベント詳細モーダル（createPortalでoverflow:hidden親のクリップを回避） */}
+      {showEventDetail && selectedEvent && createPortal(
         <EventDetailModal
           event={selectedEvent}
           organizationId={organizationId}
@@ -1261,11 +1261,12 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
             setSelectedEvent(null);
             setSelectedDate(null);
           }}
-        />
+        />,
+        document.body
       )}
 
-      {/* イベント作成・編集モーダル */}
-      {showEventModal && (
+      {/* イベント作成・編集モーダル（createPortalでoverflow:hidden親のクリップを回避） */}
+      {showEventModal && createPortal(
         <EventModal
           date={selectedDate}
           event={selectedEvent}
@@ -1294,7 +1295,8 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
             setSelectedEvent(null);
             setSelectedDate(null);
           }}
-        />
+        />,
+        document.body
       )}
 
       {/* 他団体タスク簡易モーダル */}
@@ -2017,13 +2019,17 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
   return (
     <div
       className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 ${animModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
-      style={{
-        paddingTop: 'env(safe-area-inset-top, 44px)',
-        paddingBottom: 'env(safe-area-inset-bottom, 0px)',
-      }}
+      style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
     >
-      <div className="absolute inset-0 bg-black opacity-50" onClick={handleAnimatedClose}></div>
-      <div className={`bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-2xl max-h-full sm:max-h-[90vh] overflow-y-auto relative z-10 ${animModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}>
+      <div
+        className="absolute inset-0 bg-black opacity-50"
+        onClick={handleAnimatedClose}
+        onTouchMove={e => e.preventDefault()}
+      ></div>
+      <div
+        className={`bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-2xl max-h-[90vh] sm:max-h-[90vh] overflow-y-auto overscroll-contain relative z-10 ${animModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
+        style={{ WebkitOverflowScrolling: 'touch' } as React.CSSProperties}
+      >
         {/* ヘッダー（イベントカラー） */}
         <div className={`${event.color} px-4 sm:px-6 py-4 sm:py-6 rounded-t-2xl`}>
           <div className="flex items-start justify-between">
@@ -2405,13 +2411,17 @@ function EventModal({ date, event, organizationId, organizationName, organizatio
   return (
     <div
       className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 ${animModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
-      style={{
-        paddingTop: 'env(safe-area-inset-top, 44px)',
-        paddingBottom: 'env(safe-area-inset-bottom, 0px)',
-      }}
+      style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
     >
-      <div className="absolute inset-0 bg-black opacity-50" onClick={handleAnimatedClose}></div>
-      <div className={`bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-2xl max-h-full sm:max-h-[90vh] overflow-y-auto relative z-10 ${animModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}>
+      <div
+        className="absolute inset-0 bg-black opacity-50"
+        onClick={handleAnimatedClose}
+        onTouchMove={e => e.preventDefault()}
+      ></div>
+      <div
+        className={`bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-2xl max-h-[90vh] sm:max-h-[90vh] overflow-y-auto overscroll-contain relative z-10 ${animModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
+        style={{ WebkitOverflowScrolling: 'touch' } as React.CSSProperties}
+      >
         <div className="sticky top-0 bg-white border-b border-gray-200 px-4 sm:px-6 py-3 sm:py-4 flex items-center justify-between rounded-t-2xl">
           <h3 className="text-gray-900 text-sm sm:text-base font-medium">
             {event ? 'イベント編集' : '新規イベント作成'}
@@ -2923,6 +2933,7 @@ function LinkedMinutesSection({ eventId, organizationId }: {
         <div
           className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center sm:p-4 bg-black/50 animate-modal-fade-in"
           onClick={() => setShowPicker(false)}
+          onTouchMove={e => e.preventDefault()}
         >
           <div
             className="bg-white w-full max-w-md sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden animate-modal-slide-up"
