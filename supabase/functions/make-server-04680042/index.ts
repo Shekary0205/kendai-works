@@ -2492,7 +2492,7 @@ app.put("/make-server-04680042/meeting-minutes/:organizationId/:minuteId", async
   }
 });
 
-// 外部ファイル議事録登録
+// 外部ファイル議事録登録 (multipart/form-data でファイルをアップロード)
 app.post("/make-server-04680042/meeting-minutes/:organizationId/external", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
@@ -2511,20 +2511,52 @@ app.post("/make-server-04680042/meeting-minutes/:organizationId/external", async
       .eq('organization_id', organizationId).maybeSingle();
     if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
 
-    const body = await c.req.json();
-    const { department, meetingDate, title, externalUrl } = body;
+    const formData = await c.req.formData();
+    const department = formData.get('department') as string;
+    const meetingDate = formData.get('meetingDate') as string;
+    const title = formData.get('title') as string;
+    const file = formData.get('file') as File | null;
 
-    if (!department || !meetingDate || !title || !externalUrl) {
-      return c.json({ error: '必須項目が未入力です（部門/カテゴリ・日付・タイトル・URL）' }, 400);
+    if (!department || !meetingDate || !title) {
+      return c.json({ error: '必須項目が未入力です（部門/カテゴリ・日付・タイトル）' }, 400);
     }
-
-    // URL形式チェック
-    try { new URL(externalUrl); } catch {
-      return c.json({ error: '有効なURLを入力してください' }, 400);
+    if (!file || !file.size) {
+      return c.json({ error: 'ファイルが未選択です' }, 400);
     }
 
     const { data: senderData } = await supabase.auth.admin.getUserById(user.id);
     const createdByName = senderData?.user?.user_metadata?.name || 'メンバー';
+
+    // ファイルを Storage にアップロード
+    const ext = (file.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '').substring(0, 10) || 'bin';
+    const ts = Date.now();
+    const rand = Math.random().toString(36).slice(2, 8);
+    const filePath = `${organizationId}/external/${ts}_${rand}.${ext}`;
+
+    let uploadedPath: string | null = null;
+    let uploadError: string | null = null;
+    try {
+      const arrayBuffer = await file.arrayBuffer();
+      const { error: upErr } = await supabase.storage
+        .from('meeting-minutes')
+        .upload(filePath, new Uint8Array(arrayBuffer), {
+          contentType: file.type || 'application/octet-stream',
+          upsert: false,
+        });
+      if (upErr) {
+        console.error('[Minutes] external file upload error:', upErr);
+        uploadError = upErr.message || 'アップロードに失敗しました';
+      } else {
+        uploadedPath = filePath;
+      }
+    } catch (e: any) {
+      console.error('[Minutes] external file upload exception:', e);
+      uploadError = e?.message || 'アップロード中にエラーが発生しました';
+    }
+
+    if (!uploadedPath) {
+      return c.json({ error: `ファイルのアップロードに失敗しました: ${uploadError}` }, 500);
+    }
 
     const { data: inserted, error: insertError } = await supabase
       .from('meeting_minutes')
@@ -2535,7 +2567,8 @@ app.post("/make-server-04680042/meeting-minutes/:organizationId/external", async
         location: '',
         title,
         today_content: '',
-        external_url: externalUrl,
+        pdf_path: uploadedPath,
+        is_external: true,
         created_by: user.id,
         created_by_name: createdByName,
       })
@@ -2543,6 +2576,8 @@ app.post("/make-server-04680042/meeting-minutes/:organizationId/external", async
       .single();
 
     if (insertError) {
+      // ロールバック: アップロードしたファイルを削除
+      await supabase.storage.from('meeting-minutes').remove([uploadedPath]);
       console.error('[Minutes] external insert error:', insertError);
       return c.json({ error: `登録に失敗しました: ${insertError.message}` }, 500);
     }

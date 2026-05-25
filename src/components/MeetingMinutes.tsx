@@ -37,6 +37,7 @@ interface Minute {
   pdf_url?: string;
   image_paths?: string[];
   external_url?: string;
+  is_external?: boolean;
   created_by: string;
   created_by_name?: string;
   created_at: string;
@@ -74,7 +75,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
   const [extFileDept, setExtFileDept] = useState('');
   const [extFileDate, setExtFileDate] = useState('');
   const [extFileTitle, setExtFileTitle] = useState('');
-  const [extFileUrl, setExtFileUrl] = useState('');
+  const [extFile, setExtFile] = useState<File | null>(null);
   const [extFileSubmitting, setExtFileSubmitting] = useState(false);
 
   // カテゴリ管理 (藤龍祭以外)
@@ -332,7 +333,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
     setExtFileDate(localDate);
     setExtFileDept(activeTab || (isFujiryusai ? '全体' : (categories[0]?.name || '')));
     setExtFileTitle('');
-    setExtFileUrl('');
+    setExtFile(null);
     setShowExternalFileModal(true);
   };
 
@@ -340,30 +341,27 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
   const handleSubmitExternalFile = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (extFileSubmitting) return;
-    if (!extFileDept || !extFileDate || !extFileTitle.trim() || !extFileUrl.trim()) {
+    if (!extFileDept || !extFileDate || !extFileTitle.trim()) {
       alert('すべての必須項目を入力してください');
       return;
     }
-    try { new URL(extFileUrl.trim()); } catch {
-      alert('有効なURLを入力してください（https://... の形式）');
+    if (!extFile) {
+      alert('ファイルを選択してください');
       return;
     }
     setExtFileSubmitting(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) throw new Error('未ログイン');
+      const fd = new FormData();
+      fd.append('department', extFileDept);
+      fd.append('meetingDate', new Date(extFileDate).toISOString());
+      fd.append('title', extFileTitle.trim());
+      fd.append('file', extFile, extFile.name);
       const res = await fetch(`${apiBase}/external`, {
         method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${session.access_token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          department: extFileDept,
-          meetingDate: new Date(extFileDate).toISOString(),
-          title: extFileTitle.trim(),
-          externalUrl: extFileUrl.trim(),
-        }),
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+        body: fd,
       });
       const r = await res.json();
       if (res.ok && r.success) {
@@ -554,9 +552,9 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
           ) : (
             <div className="divide-y divide-gray-100">
               {filteredMinutes.map(m => {
-                const hasExternal = !!m.external_url;
-                const hasPdf = !!m.pdf_url;
-                const isOpenable = hasExternal || hasPdf;
+                const hasExternal = !!m.is_external;
+                const hasPdf = !!m.pdf_url && !m.is_external;
+                const isOpenable = !!m.pdf_url || !!m.external_url;
                 const isOpening = openingPdfId === m.id;
                 return (
                   <div
@@ -837,21 +835,46 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                   </div>
                 </div>
 
-                {/* 外部URL */}
+                {/* ファイル選択 */}
                 <div>
                   <label className="block text-gray-700 font-medium text-sm mb-1.5">
-                    ファイルURL<span className="ml-1 text-red-500">*</span>
+                    ファイル<span className="ml-1 text-red-500">*</span>
                   </label>
-                  <input
-                    type="url"
-                    value={extFileUrl}
-                    onChange={e => setExtFileUrl(e.target.value)}
-                    placeholder="https://drive.google.com/..."
-                    required
-                    className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 focus:outline-none text-gray-900 text-sm"
-                    style={{ fontSize: '16px' }}
-                  />
-                  <p className="text-xs text-gray-500 mt-1">Google Drive、Dropbox、OneDriveなどの共有URLを貼り付けてください</p>
+                  {extFile ? (
+                    <div className="flex items-center gap-3 px-3 py-3 bg-emerald-50 border-2 border-emerald-300 rounded-lg">
+                      <FileText className="w-5 h-5 text-emerald-600 flex-shrink-0" />
+                      <span className="flex-1 text-sm text-gray-900 truncate min-w-0">{extFile.name}</span>
+                      <span className="text-xs text-gray-500 flex-shrink-0">
+                        {extFile.size < 1024 * 1024
+                          ? `${Math.round(extFile.size / 1024)} KB`
+                          : `${(extFile.size / (1024 * 1024)).toFixed(1)} MB`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setExtFile(null)}
+                        className="p-1 hover:bg-emerald-100 rounded text-emerald-600"
+                        title="選択解除"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ) : (
+                    <label className="flex flex-col items-center justify-center gap-2 px-4 py-6 border-2 border-dashed border-gray-300 hover:border-emerald-400 hover:bg-emerald-50 rounded-lg cursor-pointer transition-colors">
+                      <ExternalLink className="w-6 h-6 text-gray-400" />
+                      <span className="text-sm text-gray-600 font-medium">ファイルを選択</span>
+                      <span className="text-xs text-gray-400">PDF / Word / Excel / PowerPoint など</span>
+                      <input
+                        type="file"
+                        className="hidden"
+                        accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.png,.jpg,.jpeg"
+                        onChange={e => {
+                          const f = e.target.files?.[0] || null;
+                          setExtFile(f);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                  )}
                 </div>
               </form>
 
@@ -868,15 +891,15 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                 <button
                   type="button"
                   onClick={() => handleSubmitExternalFile()}
-                  disabled={extFileSubmitting || !extFileDept || !extFileDate || !extFileTitle.trim() || !extFileUrl.trim()}
+                  disabled={extFileSubmitting || !extFileDept || !extFileDate || !extFileTitle.trim() || !extFile}
                   className={`flex-1 py-2 rounded-lg transition-all font-bold flex items-center justify-center gap-2 border-2 text-sm ${
-                    extFileSubmitting || !extFileDept || !extFileDate || !extFileTitle.trim() || !extFileUrl.trim()
+                    extFileSubmitting || !extFileDept || !extFileDate || !extFileTitle.trim() || !extFile
                       ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed'
                       : 'bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100'
                   }`}
                 >
                   {extFileSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
-                  登録
+                  {extFileSubmitting ? 'アップロード中...' : '登録'}
                 </button>
               </div>
             </div>
