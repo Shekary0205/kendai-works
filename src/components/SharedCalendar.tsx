@@ -2698,6 +2698,7 @@ function LinkedMinutesSection({ eventId, organizationId }: {
   const [allMinutes, setAllMinutes] = useState<MinuteSummary[]>([]);
   const [loadingPicker, setLoadingPicker] = useState(false);
   const [pickerSearch, setPickerSearch] = useState('');
+  const [pickerDept, setPickerDept] = useState<string>('');
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [unlinkingId, setUnlinkingId] = useState<string | null>(null);
   const [linkingId, setLinkingId] = useState<string | null>(null);
@@ -2723,6 +2724,7 @@ function LinkedMinutesSection({ eventId, organizationId }: {
   const handleOpenPicker = async () => {
     setShowPicker(true);
     setPickerSearch('');
+    setPickerDept('');
     if (allMinutes.length > 0) return;
     setLoadingPicker(true);
     try {
@@ -2823,9 +2825,22 @@ function LinkedMinutesSection({ eventId, organizationId }: {
   };
 
   const linkedIds = new Set(linked.map(m => m.minuteId));
-  const filteredMinutes = allMinutes.filter(m =>
-    !pickerSearch || m.title.includes(pickerSearch) || m.department.includes(pickerSearch)
-  );
+
+  // カテゴリ一覧（重複排除・出現順）
+  const allDepts = useMemo(() => {
+    const seen = new Set<string>();
+    const result: string[] = [];
+    for (const m of allMinutes) {
+      if (m.department && !seen.has(m.department)) { seen.add(m.department); result.push(m.department); }
+    }
+    return result;
+  }, [allMinutes]);
+
+  const filteredMinutes = allMinutes.filter(m => {
+    if (pickerDept && m.department !== pickerDept) return false;
+    if (pickerSearch && !m.title.includes(pickerSearch) && !m.department.includes(pickerSearch)) return false;
+    return true;
+  });
 
   const formatDate = (iso: string) => {
     const d = new Date(iso);
@@ -2918,18 +2933,40 @@ function LinkedMinutesSection({ eventId, organizationId }: {
               </button>
             </div>
             {/* 検索 */}
-            <div className="px-4 py-2 border-b border-gray-100 flex-shrink-0">
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
+            <div className="px-4 pt-3 pb-2 border-b border-gray-100 flex-shrink-0 space-y-2">
+              <div className="flex items-center gap-2 px-3 py-2 border border-gray-300 rounded-lg focus-within:border-blue-400 focus-within:ring-1 focus-within:ring-blue-200">
+                <Search className="w-4 h-4 text-gray-400 flex-shrink-0" />
                 <input
                   type="text"
                   value={pickerSearch}
                   onChange={e => setPickerSearch(e.target.value)}
-                  placeholder="タイトル・カテゴリで検索"
-                  className="w-full pl-9 pr-3 py-2 border border-gray-300 rounded-lg text-sm focus:border-blue-400 focus:ring-1 focus:ring-blue-200 focus:outline-none"
+                  placeholder="タイトルで検索"
+                  className="flex-1 min-w-0 text-sm bg-transparent focus:outline-none text-gray-900 placeholder-gray-400"
                   style={{ fontSize: '16px' }}
                 />
               </div>
+              {/* カテゴリボタン */}
+              {allDepts.length > 0 && (
+                <div className="flex gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => setPickerDept('')}
+                    className={`px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${pickerDept === '' ? 'bg-blue-600 text-white border-blue-600' : 'bg-gray-50 text-gray-600 border-gray-200 hover:border-blue-300'}`}
+                  >
+                    すべて
+                  </button>
+                  {allDepts.map(d => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => setPickerDept(d === pickerDept ? '' : d)}
+                      className={`px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${pickerDept === d ? 'bg-blue-600 text-white border-blue-600' : 'bg-gray-50 text-gray-600 border-gray-200 hover:border-blue-300'}`}
+                    >
+                      {d}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
             {/* 一覧 */}
             <div className="flex-1 overflow-y-auto">
