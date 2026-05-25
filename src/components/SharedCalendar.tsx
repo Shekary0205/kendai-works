@@ -2017,10 +2017,13 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
   return (
     <div
       className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 ${animModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
-      style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+      style={{
+        paddingTop: 'env(safe-area-inset-top, 44px)',
+        paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+      }}
     >
       <div className="absolute inset-0 bg-black opacity-50" onClick={handleAnimatedClose}></div>
-      <div className={`bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-2xl max-h-[92vh] sm:max-h-[90vh] overflow-y-auto relative z-10 ${animModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}>
+      <div className={`bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-2xl max-h-full sm:max-h-[90vh] overflow-y-auto relative z-10 ${animModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}>
         {/* ヘッダー（イベントカラー） */}
         <div className={`${event.color} px-4 sm:px-6 py-4 sm:py-6 rounded-t-2xl`}>
           <div className="flex items-start justify-between">
@@ -2402,10 +2405,13 @@ function EventModal({ date, event, organizationId, organizationName, organizatio
   return (
     <div
       className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 ${animModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
-      style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+      style={{
+        paddingTop: 'env(safe-area-inset-top, 44px)',
+        paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+      }}
     >
       <div className="absolute inset-0 bg-black opacity-50" onClick={handleAnimatedClose}></div>
-      <div className={`bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-2xl max-h-[92vh] sm:max-h-[90vh] overflow-y-auto relative z-10 ${animModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}>
+      <div className={`bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-2xl max-h-full sm:max-h-[90vh] overflow-y-auto relative z-10 ${animModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}>
         <div className="sticky top-0 bg-white border-b border-gray-200 px-4 sm:px-6 py-3 sm:py-4 flex items-center justify-between rounded-t-2xl">
           <h3 className="text-gray-900 text-sm sm:text-base font-medium">
             {event ? 'イベント編集' : '新規イベント作成'}
