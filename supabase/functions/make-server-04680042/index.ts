@@ -4051,6 +4051,144 @@ app.delete("/make-server-04680042/events/:organizationId/:eventId/comments/:comm
 });
 
 // =====================================================
+// イベント ↔ 議事録 紐付けAPI
+// =====================================================
+
+// 紐付け済み議事録一覧取得（署名URL付き）
+app.get("/make-server-04680042/events/:organizationId/:eventId/linked-minutes", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const eventId = c.req.param('eventId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const { data: links, error: linkErr } = await supabase
+      .from('event_minute_links')
+      .select('id, minute_id, meeting_minutes(id, title, meeting_date, department, pdf_path, external_url, is_external)')
+      .eq('event_id', eventId)
+      .eq('organization_id', organizationId)
+      .order('created_at', { ascending: true });
+
+    if (linkErr) return c.json({ error: linkErr.message }, 500);
+
+    const rows = (links || []).map((row: any) => {
+      const m = row.meeting_minutes || {};
+      return {
+        linkId: row.id,
+        minuteId: m.id,
+        title: m.title,
+        meeting_date: m.meeting_date,
+        department: m.department,
+        pdf_path: m.pdf_path || null,
+        external_url: m.external_url || null,
+        is_external: m.is_external || false,
+        pdf_url: null as string | null,
+      };
+    });
+
+    // PDF署名URL一括生成
+    const paths = rows.filter(r => r.pdf_path).map(r => r.pdf_path!);
+    if (paths.length > 0) {
+      const { data: signed } = await supabase.storage.from('meeting-minutes').createSignedUrls(paths, 3600);
+      const urlMap = new Map((signed || []).map((s: any) => [s.path || '', s.signedUrl]));
+      rows.forEach(r => { if (r.pdf_path) r.pdf_url = urlMap.get(r.pdf_path) || null; });
+    }
+
+    return c.json({ success: true, linkedMinutes: rows });
+  } catch (error: any) {
+    return c.json({ error: error.message }, 500);
+  }
+});
+
+// 議事録を紐付け
+app.post("/make-server-04680042/events/:organizationId/:eventId/linked-minutes", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const eventId = c.req.param('eventId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const { minuteId } = await c.req.json();
+    if (!minuteId) return c.json({ error: 'minuteId が必要です' }, 400);
+
+    // 議事録が同じ団体のものか確認
+    const { data: minute } = await supabase
+      .from('meeting_minutes').select('id').eq('id', minuteId).eq('organization_id', organizationId).maybeSingle();
+    if (!minute) return c.json({ error: '議事録が見つかりません' }, 404);
+
+    const { error: insertErr } = await supabase
+      .from('event_minute_links')
+      .insert({ event_id: eventId, minute_id: minuteId, organization_id: organizationId });
+
+    if (insertErr) {
+      if (insertErr.code === '23505') return c.json({ error: 'すでに登録済みです' }, 409);
+      return c.json({ error: insertErr.message }, 500);
+    }
+    return c.json({ success: true });
+  } catch (error: any) {
+    return c.json({ error: error.message }, 500);
+  }
+});
+
+// 紐付け解除
+app.delete("/make-server-04680042/events/:organizationId/:eventId/linked-minutes/:minuteId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const eventId = c.req.param('eventId');
+    const minuteId = c.req.param('minuteId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    await supabase
+      .from('event_minute_links')
+      .delete()
+      .eq('event_id', eventId)
+      .eq('minute_id', minuteId)
+      .eq('organization_id', organizationId);
+
+    return c.json({ success: true });
+  } catch (error: any) {
+    return c.json({ error: error.message }, 500);
+  }
+});
+
+// =====================================================
 // プロジェクト（案件）API
 // =====================================================
 

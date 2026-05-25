@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useMemberFilter } from './MemberFilterBar';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
-import { ChevronLeft, ChevronRight, Plus, X, Users as UsersIcon, Building2, MessageCircle, Send, Pencil, Trash2, Loader2, User, Clock, Calendar as CalendarIcon, MapPin, FileText, CheckSquare, Square, Bell, BellOff, Download } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, X, Users as UsersIcon, Building2, MessageCircle, Send, Pencil, Trash2, Loader2, User, Clock, Calendar as CalendarIcon, MapPin, FileText, CheckSquare, Square, Bell, BellOff, Download, ExternalLink, Link2, Search } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { fetchSWR, prefetch, endpoints, getCached, writeCache } from '../utils/dataCache';
@@ -2185,6 +2185,14 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
             </div>
           )}
 
+          {/* 関連議事録セクション（他団体イベントは表示しない） */}
+          {!event.isShared && !event.fromOrganizationId && (
+            <LinkedMinutesSection
+              eventId={event.id}
+              organizationId={organizationId}
+            />
+          )}
+
           {/* コメントセクション */}
           <div className="border-t pt-4">
             <div className="flex items-center gap-2 mb-3">
@@ -2648,6 +2656,326 @@ function EventModal({ date, event, organizationId, organizationName, organizatio
           </div>
         </form>
       </div>
+    </div>
+  );
+}
+
+// =====================================================
+// イベント詳細 - 議事録紐付けセクション
+// =====================================================
+interface LinkedMinute {
+  linkId: string;
+  minuteId: string;
+  title: string;
+  meeting_date: string;
+  department: string;
+  pdf_path?: string | null;
+  external_url?: string | null;
+  is_external?: boolean;
+  pdf_url?: string | null;
+}
+
+interface MinuteSummary {
+  id: string;
+  title: string;
+  meeting_date: string;
+  department: string;
+  pdf_path?: string | null;
+  external_url?: string | null;
+  is_external?: boolean;
+}
+
+function LinkedMinutesSection({ eventId, organizationId }: {
+  eventId: string;
+  organizationId: string;
+}) {
+  const supabase = createClient();
+  const linkedApiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}/${eventId}/linked-minutes`;
+
+  const [linked, setLinked] = useState<LinkedMinute[]>([]);
+  const [loadingLinked, setLoadingLinked] = useState(true);
+  const [showPicker, setShowPicker] = useState(false);
+  const [allMinutes, setAllMinutes] = useState<MinuteSummary[]>([]);
+  const [loadingPicker, setLoadingPicker] = useState(false);
+  const [pickerSearch, setPickerSearch] = useState('');
+  const [openingId, setOpeningId] = useState<string | null>(null);
+  const [unlinkingId, setUnlinkingId] = useState<string | null>(null);
+  const [linkingId, setLinkingId] = useState<string | null>(null);
+
+  const fetchLinked = useCallback(async () => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const res = await fetch(linkedApiBase, {
+        headers: { Authorization: `Bearer ${session.access_token}` },
+      });
+      const r = await res.json();
+      if (r.success) setLinked(r.linkedMinutes || []);
+    } catch (e) {
+      console.error('[LinkedMinutes] fetch error:', e);
+    } finally {
+      setLoadingLinked(false);
+    }
+  }, [eventId, organizationId]);
+
+  useEffect(() => { fetchLinked(); }, [fetchLinked]);
+
+  const handleOpenPicker = async () => {
+    setShowPicker(true);
+    setPickerSearch('');
+    if (allMinutes.length > 0) return;
+    setLoadingPicker(true);
+    try {
+      const { data, error } = await supabase
+        .from('meeting_minutes')
+        .select('id, title, meeting_date, department, pdf_path, external_url, is_external')
+        .eq('organization_id', organizationId)
+        .order('meeting_date', { ascending: false });
+      if (!error) setAllMinutes((data || []) as MinuteSummary[]);
+    } catch (e) {
+      console.error('[LinkedMinutes] picker fetch error:', e);
+    } finally {
+      setLoadingPicker(false);
+    }
+  };
+
+  const handleLink = async (minuteId: string) => {
+    if (linkingId) return;
+    setLinkingId(minuteId);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const res = await fetch(linkedApiBase, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ minuteId }),
+      });
+      const r = await res.json();
+      if (res.ok && r.success) {
+        await fetchLinked();
+        setShowPicker(false);
+      } else {
+        alert(r.error || '登録に失敗しました');
+      }
+    } catch (e: any) {
+      alert(`エラー: ${e?.message || ''}`);
+    } finally {
+      setLinkingId(null);
+    }
+  };
+
+  const handleUnlink = async (minuteId: string) => {
+    if (unlinkingId) return;
+    setUnlinkingId(minuteId);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const res = await fetch(`${linkedApiBase}/${minuteId}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${session.access_token}` },
+      });
+      if (res.ok) {
+        setLinked(prev => prev.filter(m => m.minuteId !== minuteId));
+      } else {
+        const r = await res.json().catch(() => ({}));
+        alert(r.error || '削除に失敗しました');
+      }
+    } catch (e: any) {
+      alert(`エラー: ${e?.message || ''}`);
+    } finally {
+      setUnlinkingId(null);
+    }
+  };
+
+  const openUrl = (url: string) => {
+    const w = window as any;
+    const isNative = !!(w.Capacitor && (
+      (typeof w.Capacitor.isNativePlatform === 'function' && w.Capacitor.isNativePlatform()) ||
+      w.Capacitor.platform === 'android' || w.Capacitor.platform === 'ios'
+    ));
+    if (isNative) {
+      import('@capacitor/browser').then((m: any) => {
+        if (m?.Browser?.open) m.Browser.open({ url });
+        else window.open(url, '_blank');
+      }).catch(() => window.open(url, '_blank'));
+    } else {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  };
+
+  const handleOpen = async (minute: LinkedMinute) => {
+    if (openingId) return;
+    // external_url があれば直接開く
+    if (minute.external_url) { openUrl(minute.external_url); return; }
+    // pdf_url (署名済み) があれば直接開く
+    if (minute.pdf_url) { openUrl(minute.pdf_url); return; }
+    // pdf_path から署名URLを生成
+    if (!minute.pdf_path) return;
+    setOpeningId(minute.minuteId);
+    try {
+      const { data } = await supabase.storage.from('meeting-minutes').createSignedUrl(minute.pdf_path, 3600);
+      if (data?.signedUrl) openUrl(data.signedUrl);
+    } catch (e) {
+      console.error('[LinkedMinutes] open error:', e);
+    } finally {
+      setOpeningId(null);
+    }
+  };
+
+  const linkedIds = new Set(linked.map(m => m.minuteId));
+  const filteredMinutes = allMinutes.filter(m =>
+    !pickerSearch || m.title.includes(pickerSearch) || m.department.includes(pickerSearch)
+  );
+
+  const formatDate = (iso: string) => {
+    const d = new Date(iso);
+    return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
+  };
+
+  return (
+    <div className="border-t pt-4">
+      <div className="flex items-center justify-between gap-2 mb-3">
+        <div className="flex items-center gap-2">
+          <Link2 className="w-5 h-5 text-blue-600" />
+          <h4 className="text-gray-900 font-medium">関連議事録</h4>
+          {linked.length > 0 && (
+            <span className="px-1.5 py-0.5 text-xs bg-blue-100 text-blue-700 rounded-full">{linked.length}</span>
+          )}
+        </div>
+        <button
+          onClick={handleOpenPicker}
+          className="flex items-center gap-1 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg text-xs font-medium transition-colors"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          議事録を紐付ける
+        </button>
+      </div>
+
+      {/* 紐付け済みリスト */}
+      {loadingLinked ? (
+        <div className="flex justify-center py-3">
+          <Loader2 className="w-4 h-4 animate-spin text-gray-400" />
+        </div>
+      ) : linked.length === 0 ? (
+        <p className="text-sm text-gray-400 py-2 text-center">紐付けられた議事録はありません</p>
+      ) : (
+        <div className="space-y-1.5">
+          {linked.map(m => {
+            const isOpenable = !!(m.pdf_url || m.pdf_path || m.external_url);
+            const isOpening = openingId === m.minuteId;
+            const isUnlinking = unlinkingId === m.minuteId;
+            return (
+              <div
+                key={m.linkId}
+                className="flex items-center gap-2 px-3 py-2.5 bg-blue-50/60 border border-blue-100 rounded-xl"
+              >
+                <div
+                  className={`flex-1 min-w-0 flex items-center gap-2 ${isOpenable ? 'cursor-pointer' : ''}`}
+                  onClick={() => isOpenable && !isOpening && handleOpen(m)}
+                >
+                  {m.is_external
+                    ? <ExternalLink className="w-4 h-4 text-emerald-500 flex-shrink-0" />
+                    : <FileText className="w-4 h-4 text-blue-500 flex-shrink-0" />
+                  }
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-gray-900 truncate">{m.title}</p>
+                    <p className="text-xs text-gray-500">{formatDate(m.meeting_date)}　{m.department}</p>
+                  </div>
+                </div>
+                {isOpening && <Loader2 className="w-4 h-4 animate-spin text-blue-500 flex-shrink-0" />}
+                <button
+                  onClick={() => handleUnlink(m.minuteId)}
+                  disabled={isUnlinking}
+                  className="p-1.5 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors flex-shrink-0 disabled:opacity-50"
+                  title="紐付けを解除"
+                >
+                  {isUnlinking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <X className="w-3.5 h-3.5" />}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* 議事録選択ピッカー */}
+      {showPicker && (
+        <div
+          className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center sm:p-4 bg-black/50 animate-modal-fade-in"
+          onClick={() => setShowPicker(false)}
+        >
+          <div
+            className="bg-white w-full max-w-md sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden animate-modal-slide-up"
+            style={{ maxHeight: '80vh' }}
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between p-4 border-b border-gray-200 flex-shrink-0">
+              <h4 className="font-bold text-gray-900 flex items-center gap-2">
+                <FileText className="w-4 h-4 text-blue-500" />
+                議事録を選択
+              </h4>
+              <button onClick={() => setShowPicker(false)} className="p-1.5 hover:bg-gray-100 rounded-lg">
+                <X className="w-5 h-5 text-gray-600" />
+              </button>
+            </div>
+            {/* 検索 */}
+            <div className="px-4 py-2 border-b border-gray-100 flex-shrink-0">
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
+                <input
+                  type="text"
+                  value={pickerSearch}
+                  onChange={e => setPickerSearch(e.target.value)}
+                  placeholder="タイトル・カテゴリで検索"
+                  className="w-full pl-9 pr-3 py-2 border border-gray-300 rounded-lg text-sm focus:border-blue-400 focus:ring-1 focus:ring-blue-200 focus:outline-none"
+                  style={{ fontSize: '16px' }}
+                />
+              </div>
+            </div>
+            {/* 一覧 */}
+            <div className="flex-1 overflow-y-auto">
+              {loadingPicker ? (
+                <div className="flex justify-center py-8">
+                  <Loader2 className="w-5 h-5 animate-spin text-gray-400" />
+                </div>
+              ) : filteredMinutes.length === 0 ? (
+                <p className="text-sm text-gray-500 text-center py-8">
+                  {pickerSearch ? '一致する議事録がありません' : '議事録がまだありません'}
+                </p>
+              ) : (
+                <div className="divide-y divide-gray-100">
+                  {filteredMinutes.map(m => {
+                    const alreadyLinked = linkedIds.has(m.id);
+                    const isLinking = linkingId === m.id;
+                    return (
+                      <div
+                        key={m.id}
+                        className={`flex items-center gap-3 px-4 py-3 transition-colors ${alreadyLinked ? 'opacity-50' : 'hover:bg-blue-50/50 cursor-pointer active:bg-blue-100/50'}`}
+                        onClick={() => !alreadyLinked && !isLinking && handleLink(m.id)}
+                      >
+                        {m.is_external
+                          ? <ExternalLink className="w-4 h-4 text-emerald-500 flex-shrink-0" />
+                          : <FileText className="w-4 h-4 text-blue-400 flex-shrink-0" />
+                        }
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-medium text-gray-900 truncate">{m.title}</p>
+                          <p className="text-xs text-gray-500">{formatDate(m.meeting_date)}　{m.department}</p>
+                        </div>
+                        {alreadyLinked ? (
+                          <span className="text-xs text-gray-400 flex-shrink-0">登録済み</span>
+                        ) : isLinking ? (
+                          <Loader2 className="w-4 h-4 animate-spin text-blue-500 flex-shrink-0" />
+                        ) : (
+                          <Plus className="w-4 h-4 text-blue-400 flex-shrink-0" />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
