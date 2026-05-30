@@ -1243,22 +1243,32 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
         safeCutSet.add(toCanvasY(r.top));
         safeCutSet.add(toCanvasY(r.bottom));
       });
-      // テキスト本文は行単位で区切り可能にする(行の境界を候補に追加)
-      el.querySelectorAll('[data-pdf-text]').forEach((node) => {
+      // テンプレート内のすべてのテキスト要素について、1行ごとの境界を
+      // 区切り候補に追加する(行の途中=縦位置で切れないようにするため)。
+      const allEls = [el, ...Array.from(el.querySelectorAll<HTMLElement>('*'))];
+      allEls.forEach((node) => {
+        // 画像など分断不可ブロックは上下端のみ候補に(内部では切らない)
+        if (node.hasAttribute('data-pdf-atomic')) {
+          const r = node.getBoundingClientRect();
+          safeCutSet.add(toCanvasY(r.top));
+          safeCutSet.add(toCanvasY(r.bottom));
+          return;
+        }
+        // 直接テキストを持つ要素は、その描画行ごとの下端を候補にする
+        const hasDirectText = Array.from(node.childNodes).some(
+          (c) => c.nodeType === Node.TEXT_NODE && (c.textContent || '').trim().length > 0,
+        );
+        if (!hasDirectText) return;
         try {
           const range = document.createRange();
           range.selectNodeContents(node);
           const rects = range.getClientRects();
           for (let i = 0; i < rects.length; i++) {
+            // 行の上端・下端どちらも候補に(行間で確実に切れるように)
+            safeCutSet.add(toCanvasY(rects[i].top));
             safeCutSet.add(toCanvasY(rects[i].bottom));
           }
         } catch { /* noop */ }
-      });
-      // 画像など分断不可ブロックは上下端のみ候補に(内部は候補にしない=途中で切れない)
-      el.querySelectorAll('[data-pdf-atomic]').forEach((node) => {
-        const r = (node as HTMLElement).getBoundingClientRect();
-        safeCutSet.add(toCanvasY(r.top));
-        safeCutSet.add(toCanvasY(r.bottom));
       });
       const safeCuts = Array.from(safeCutSet)
         .filter((y) => y >= 0 && y <= canvas.height)
@@ -1269,16 +1279,15 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
       const pageHeightPx = (pdfH * canvas.width) / pdfW;
       const mmPerPx = pdfW / canvas.width;
       const guardPx = 2; // 端数許容
-      // 最下部に約1行分(下マージン)を確保するためページ実効高を少し下げる
-      const bottomMarginPx = Math.round(18 * SCALE); // ≒1行分の余白
-      const usablePageHeightPx = Math.max(pageHeightPx - bottomMarginPx, pageHeightPx * 0.5);
 
       let pageStart = 0;
       let isFirstPage = true;
       let safety = 0;
       while (pageStart < canvas.height - guardPx && safety < 200) {
         safety++;
-        const target = pageStart + usablePageHeightPx;
+        // 1ページに収まる最大量(余分な余白は作らない)。
+        // 行境界でのみ切るため、結果的に行が途中で切れることはない。
+        const target = pageStart + pageHeightPx;
         let cut: number;
         if (pageStart + pageHeightPx >= canvas.height) {
           // 残りが1ページに収まる
