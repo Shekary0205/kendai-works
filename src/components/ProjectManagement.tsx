@@ -897,6 +897,34 @@ export function ProjectManagement({
   // 自分が所属している部門（部門が未設定の団体では空）
   const myDepartments = currentUserId ? (deptMap.get(currentUserId) || []) : [];
 
+  // 初回のみ: 自分の所属部門をデフォルトの絞り込みタブとして選択
+  // 複数所属している場合の優先順位:
+  //   1) 自分が担当する案件数が多い部門
+  //   2) 登録案件数が多い部門
+  //   3) どちらも同数ならタブ順（左から早い方）の部門
+  const didInitDeptRef = useRef(false);
+  useEffect(() => {
+    if (didInitDeptRef.current) return;
+    if (!hasDepartments) return;
+    if (loading) return; // 案件データが揃ってから判定
+    // 自分の所属部門（タブ表示順を保持）
+    const candidates = orgDepartments.filter(d => myDepartments.includes(d));
+    if (candidates.length === 0) return;
+    didInitDeptRef.current = true;
+    const scored = candidates.map((d, idx) => ({
+      dept: d,
+      order: idx,
+      myCount: projects.filter(p => p.department === d && p.assignees.some(a => a.id === currentUserId)).length,
+      totalCount: projects.filter(p => p.department === d).length,
+    }));
+    scored.sort((a, b) =>
+      (b.myCount - a.myCount) ||
+      (b.totalCount - a.totalCount) ||
+      (a.order - b.order)
+    );
+    setSelectedDept(scored[0].dept);
+  }, [hasDepartments, loading, orgDepartments, myDepartments, projects, currentUserId]);
+
   // 表示優先度: 0=自分が担当者 / 1=自分の所属部門の案件 / 2=その他
   const projectSortRank = (p: Project) => {
     if (p.assignees.some(a => a.id === currentUserId)) return 0;
