@@ -44,12 +44,19 @@ interface MeetingMinutesProps {
   organizationId: string;
   organizationName: string;
   currentUserId: string;
-  currentUserRole: 'admin' | 'member' | 'accountant';
+  currentUserRole: 'admin' | 'member' | 'accountant' | 'secretary';
   onBack: () => void;
   onModalOpenChange?: (open: boolean) => void;
 }
 
 export function MeetingMinutes({ organizationId, organizationName, currentUserId, currentUserRole, onBack, onModalOpenChange }: MeetingMinutesProps) {
+  // 権限ヘルパー
+  // - 書記(secretary): 議事録の編集 + カテゴリの追加が可能（管理者は書記の機能を内包）
+  // - カテゴリの削除は管理者のみ
+  const canManageCategories = currentUserRole === 'admin' || currentUserRole === 'secretary';
+  const canEditAnyMinute = currentUserRole === 'admin' || currentUserRole === 'secretary';
+  const isAdmin = currentUserRole === 'admin';
+
   const [minutes, setMinutes] = useState<Minute[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
@@ -319,7 +326,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
   const handleOpenExternalFileModal = () => {
     if (categories.length === 0) {
       alert('議事録を登録するには、先にカテゴリを追加してください');
-      if (currentUserRole === 'admin') setShowCategoryManager(true);
+      if (canManageCategories) setShowCategoryManager(true);
       return;
     }
     const now = new Date();
@@ -422,8 +429,8 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
               </div>
             </div>
             <div className="flex items-center gap-2">
-              {/* カテゴリ管理 (管理者のみ) */}
-              {currentUserRole === 'admin' && (
+              {/* カテゴリ管理 (管理者・書記) */}
+              {canManageCategories && (
                 <button
                   onClick={() => setShowCategoryManager(true)}
                   className="flex items-center justify-center gap-2 px-3 py-2 bg-gray-50 hover:bg-gray-100 text-gray-700 border-2 border-gray-200 rounded-lg transition-colors font-bold text-sm"
@@ -438,7 +445,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                   onClick={() => {
                     if (categories.length === 0) {
                       alert('議事録を登録するには、先にカテゴリを追加してください');
-                      if (currentUserRole === 'admin') setShowCategoryManager(true);
+                      if (canManageCategories) setShowCategoryManager(true);
                       return;
                     }
                     setResumeFromDraft(true);
@@ -463,7 +470,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                 onClick={() => {
                   if (categories.length === 0) {
                     alert('議事録を登録するには、先にカテゴリを追加してください');
-                    if (currentUserRole === 'admin') setShowCategoryManager(true);
+                    if (canManageCategories) setShowCategoryManager(true);
                     return;
                   }
                   setResumeFromDraft(false);
@@ -513,7 +520,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
             </div>
             <p className="text-gray-700 font-medium text-sm mb-1">カテゴリがまだありません</p>
             <p className="text-gray-500 text-xs mb-3">議事録を分類するカテゴリを追加してください</p>
-            {currentUserRole === 'admin' ? (
+            {canManageCategories ? (
               <button
                 onClick={() => setShowCategoryManager(true)}
                 className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 border-2 border-blue-200 rounded-lg transition-colors font-bold text-sm"
@@ -522,7 +529,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                 カテゴリを追加
               </button>
             ) : (
-              <p className="text-gray-400 text-xs">管理者にカテゴリの追加を依頼してください</p>
+              <p className="text-gray-400 text-xs">管理者・書記にカテゴリの追加を依頼してください</p>
             )}
           </div>
         )}
@@ -599,7 +606,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                                 : <FileText className="w-4 h-4" />}
                           </div>
                         )}
-                        {!hasExternal && (m.created_by === currentUserId || currentUserRole === 'admin') && (
+                        {!hasExternal && (m.created_by === currentUserId || canEditAnyMinute) && (
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
@@ -718,13 +725,15 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                         className="flex items-center justify-between px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg"
                       >
                         <span className="text-sm text-gray-800 font-medium truncate">{cat.name}</span>
-                        <button
-                          onClick={() => setDeleteCategoryTarget(cat)}
-                          className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg transition-colors flex-shrink-0"
-                          title="削除"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        {isAdmin && (
+                          <button
+                            onClick={() => setDeleteCategoryTarget(cat)}
+                            className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg transition-colors flex-shrink-0"
+                            title="削除"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                       </li>
                     ))}
                   </ul>

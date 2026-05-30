@@ -18,7 +18,7 @@ import { createClient } from '../utils/supabase/client';
 export interface FilterableMember {
   id: string;
   name: string;
-  role?: 'admin' | 'member' | 'accountant' | string;
+  role?: 'admin' | 'member' | 'accountant' | 'secretary' | string;
   position?: string;
 }
 
@@ -180,6 +180,7 @@ export function useMemberFilter({ organizationId, organizationName, members }: U
   const roleLabel = (r: string) => {
     if (r === 'admin') return '管理者';
     if (r === 'accountant') return '会計';
+    if (r === 'secretary') return '書記';
     if (r === 'member') return 'メンバー';
     return r;
   };

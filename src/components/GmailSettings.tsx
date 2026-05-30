@@ -36,7 +36,7 @@ interface GmailSettingsProps {
   organizationName: string;
   currentUserId: string;
   currentUserName: string;
-  currentUserRole: 'admin' | 'member' | 'accountant';
+  currentUserRole: 'admin' | 'member' | 'accountant' | 'secretary';
   onBack: () => void;
 }
 

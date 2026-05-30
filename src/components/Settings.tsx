@@ -35,7 +35,7 @@ interface SettingsProps {
   organizationId: string;
   currentUser: string;
   currentUserId: string;
-  currentUserRole: 'admin' | 'member' | 'accountant';
+  currentUserRole: 'admin' | 'member' | 'accountant' | 'secretary';
   onBack: () => void;
   onOrganizationJoined?: (org: Organization) => void;
   onProfileUpdated?: (name: string, profileImageUrl?: string) => void;

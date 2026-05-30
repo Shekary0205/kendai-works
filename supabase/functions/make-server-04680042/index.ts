@@ -2196,6 +2196,9 @@ app.post("/make-server-04680042/meeting-minute-categories/:organizationId", asyn
       .from('organization_members').select('role').eq('user_id', user.id)
       .eq('organization_id', organizationId).maybeSingle();
     if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    if (membership.role !== 'admin' && membership.role !== 'secretary') {
+      return c.json({ error: 'カテゴリを追加する権限がありません' }, 403);
+    }
 
     const body = await c.req.json();
     const name = (body.name || '').trim();
@@ -2483,7 +2486,7 @@ app.put("/make-server-04680042/meeting-minutes/:organizationId/:minuteId", async
       .from('meeting_minutes').select('created_by, pdf_path, image_paths')
       .eq('id', minuteId).eq('organization_id', organizationId).maybeSingle();
     if (!existing) return c.json({ error: '議事録が見つかりません' }, 404);
-    if (existing.created_by !== user.id && membership.role !== 'admin') {
+    if (existing.created_by !== user.id && membership.role !== 'admin' && membership.role !== 'secretary') {
       return c.json({ error: '編集権限がありません' }, 403);
     }
 
@@ -2788,7 +2791,7 @@ app.put("/make-server-04680042/organizations/:organizationId/members/:userId", a
       return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
     }
 
-    if (!['admin', 'member', 'accountant'].includes(role)) {
+    if (!['admin', 'member', 'accountant', 'secretary'].includes(role)) {
       return c.json({ error: '無効な役割です' }, 400);
     }
 
@@ -2841,8 +2844,8 @@ app.put("/make-server-04680042/organizations/:organizationId/members/:userId", a
 
     // 権限変更された本人に通知を送信
     if (oldRole !== role) {
-      const roleLabel = role === 'admin' ? '管理者' : role === 'accountant' ? '会計' : 'メンバー';
-      const oldRoleLabel = oldRole === 'admin' ? '管理者' : oldRole === 'accountant' ? '会計' : 'メンバー';
+      const roleLabel = role === 'admin' ? '管理者' : role === 'accountant' ? '会計' : role === 'secretary' ? '書記' : 'メンバー';
+      const oldRoleLabel = oldRole === 'admin' ? '管理者' : oldRole === 'accountant' ? '会計' : oldRole === 'secretary' ? '書記' : 'メンバー';
 
       // 操作者の名前を取得
       const { data: requesterData } = await supabase.auth.admin.getUserById(user.id);

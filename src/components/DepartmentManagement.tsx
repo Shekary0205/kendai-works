@@ -33,7 +33,7 @@ interface DepartmentItem {
 interface DepartmentManagementProps {
   organizationId: string;
   organizationName: string;
-  currentUserRole: 'admin' | 'member' | 'accountant';
+  currentUserRole: 'admin' | 'member' | 'accountant' | 'secretary';
   onBack: () => void;
 }
 

@@ -33,7 +33,7 @@ import { useDashboardRealtime } from '../hooks/useDashboardRealtime';
 interface Organization {
   id: string;
   name: string;
-  role?: 'admin' | 'member' | 'accountant';
+  role?: 'admin' | 'member' | 'accountant' | 'secretary';
 }
 
 interface DashboardProps {
@@ -205,7 +205,7 @@ export function Dashboard({
     return null;
   });
 
-  const [currentUserRole, setCurrentUserRole] = useState<'admin' | 'member' | 'accountant'>('member');
+  const [currentUserRole, setCurrentUserRole] = useState<'admin' | 'member' | 'accountant' | 'secretary'>('member');
   const { isIOSPWA, viewportHeight, isMobile } = useIOSPWA();
 
   // タブ変更時にURL更新

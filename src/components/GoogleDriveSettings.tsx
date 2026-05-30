@@ -48,7 +48,7 @@ import { projectId } from '../utils/supabase/info';
 interface GoogleDriveSettingsProps {
   organizationId: string;
   organizationName: string;
-  currentUserRole: 'admin' | 'member' | 'accountant';
+  currentUserRole: 'admin' | 'member' | 'accountant' | 'secretary';
   onBack: () => void;
   // 外部 (例: ホーム画面のピン留め) から特定フォルダを開いた状態でこの画面に
   // 入る場合に指定する。指定されている場合、ロード後にパンくずを
