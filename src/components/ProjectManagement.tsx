@@ -142,7 +142,10 @@ export function ProjectManagement({
   })();
   const [projects, setProjects] = useState<Project[]>(initialProjects);
   const [loading, setLoading] = useState(initialProjects.length === 0);
-  const [expandedProjects, setExpandedProjects] = useState<Set<string>>(new Set());
+  // デフォルトで全案件のタスク一覧を開いた状態にする。
+  // 折りたたんだ案件のみを collapsedProjects で記録する（= 反転管理）。
+  const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(new Set());
+  const isProjectExpanded = (id: string) => !collapsedProjects.has(id);
   const [showAddProjectModal, setShowAddProjectModal] = useState(false);
   const [showEditProjectModal, setShowEditProjectModal] = useState(false);
   const [showAddTaskModal, setShowAddTaskModal] = useState(false);
@@ -373,8 +376,12 @@ export function ProjectManagement({
           setSelectedProject(project);
           setSelectedTask(task);
           setShowTaskDetailModal(true);
-          // プロジェクトを展開
-          setExpandedProjects(prev => new Set([...prev, project.id]));
+          // プロジェクトを展開（折りたたみ解除）
+          setCollapsedProjects(prev => {
+            const next = new Set(prev);
+            next.delete(project.id);
+            return next;
+          });
         }
       }
     }
@@ -841,13 +848,13 @@ export function ProjectManagement({
   };
 
   const toggleProjectExpand = (projectIdToToggle: string) => {
-    const newExpanded = new Set(expandedProjects);
-    if (newExpanded.has(projectIdToToggle)) {
-      newExpanded.delete(projectIdToToggle);
+    const newCollapsed = new Set(collapsedProjects);
+    if (newCollapsed.has(projectIdToToggle)) {
+      newCollapsed.delete(projectIdToToggle); // 折りたたみ解除 = 開く
     } else {
-      newExpanded.add(projectIdToToggle);
+      newCollapsed.add(projectIdToToggle); // 折りたたむ = 閉じる
     }
-    setExpandedProjects(newExpanded);
+    setCollapsedProjects(newCollapsed);
   };
 
   const handleDeleteConfirm = async () => {
@@ -1042,13 +1049,13 @@ export function ProjectManagement({
                   <button
                     onClick={() => toggleProjectExpand(project.id)}
                     className={`mt-1 p-1.5 rounded-lg transition-all flex-shrink-0 ${
-                      expandedProjects.has(project.id)
+                      isProjectExpanded(project.id)
                         ? 'bg-blue-100 text-blue-600'
                         : 'bg-gray-100 text-gray-500 hover:bg-gray-200'
                     }`}
-                    title={expandedProjects.has(project.id) ? 'タスクを非表示' : 'タスクを表示'}
+                    title={isProjectExpanded(project.id) ? 'タスクを非表示' : 'タスクを表示'}
                   >
-                    {expandedProjects.has(project.id) ? (
+                    {isProjectExpanded(project.id) ? (
                       <ChevronDown className="w-5 h-5" />
                     ) : (
                       <ChevronRight className="w-5 h-5" />
@@ -1122,14 +1129,14 @@ export function ProjectManagement({
                       <button
                         onClick={() => toggleProjectExpand(project.id)}
                         className={`flex items-center gap-2 px-2 py-1 rounded-lg transition-colors ${
-                          expandedProjects.has(project.id)
+                          isProjectExpanded(project.id)
                             ? 'bg-blue-100 text-blue-700'
                             : 'hover:bg-gray-100'
                         }`}
                       >
                         <List className="w-4 h-4" />
                         <span>{project.tasks.filter(t => t.completed).length} / {project.tasks.length} タスク</span>
-                        {!expandedProjects.has(project.id) && (
+                        {!isProjectExpanded(project.id) && (
                           <span className="text-xs text-blue-500">(クリックで表示)</span>
                         )}
                       </button>
@@ -1234,7 +1241,7 @@ export function ProjectManagement({
                 </div>
 
                 {/* タスクリスト */}
-                {expandedProjects.has(project.id) && (
+                {isProjectExpanded(project.id) && (
                   <div className="mt-6 pt-6 border-t border-gray-200">
                     <div className="flex items-center justify-between mb-4">
                       <h4 className="text-gray-900">タスク一覧</h4>
