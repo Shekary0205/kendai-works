@@ -1182,6 +1182,22 @@ export function ProjectManagement({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
+                          toggleProjectComplete(project);
+                        }}
+                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium transition-colors ${
+                          project.status === 'completed'
+                            ? 'bg-green-100 text-green-700 hover:bg-green-200'
+                            : 'bg-white text-gray-600 border border-gray-300 hover:bg-gray-50'
+                        }`}
+                        title={project.status === 'completed' ? '進行中に戻す' : '案件を完了にする'}
+                      >
+                        <CheckCircle className="w-3 h-3" />
+                        {project.status === 'completed' ? '完了済み' : '案件完了'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
                           togglePin(project.id);
                         }}
                         className={`p-2 rounded-lg transition-colors ${
@@ -1192,22 +1208,6 @@ export function ProjectManagement({
                         title={pinnedIds.has(project.id) ? 'ピン留めを解除' : 'ピン留め'}
                       >
                         <Pin className={`w-4 h-4 ${pinnedIds.has(project.id) ? 'fill-current' : ''}`} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleProjectComplete(project);
-                        }}
-                        className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
-                          project.status === 'completed'
-                            ? 'bg-green-100 text-green-700 hover:bg-green-200'
-                            : 'bg-white text-gray-600 border border-gray-300 hover:bg-gray-50'
-                        }`}
-                        title={project.status === 'completed' ? '進行中に戻す' : '案件を完了にする'}
-                      >
-                        <CheckCircle className="w-4 h-4" />
-                        {project.status === 'completed' ? '完了済み' : '案件完了'}
                       </button>
                       <button
                         type="button"
