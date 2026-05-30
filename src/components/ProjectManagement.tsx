@@ -1546,6 +1546,7 @@ export function ProjectManagement({
           task={selectedTask}
           project={selectedProject}
           organizationId={organizationId}
+          organizationName={organizationName}
           organizationMembers={organizationMembers}
           crossOrgMemberGroups={crossOrgMemberGroups}
           currentUserId={currentUserId}
@@ -2391,6 +2392,7 @@ interface TaskDetailViewProps {
   task: ProjectTask;
   project: Project;
   organizationId: string;
+  organizationName: string;
   organizationMembers: Member[];
   crossOrgMemberGroups?: CrossOrgMemberGroup[];
   currentUserId: string;
@@ -2404,6 +2406,7 @@ function TaskDetailView({
   task,
   project,
   organizationId,
+  organizationName,
   organizationMembers,
   crossOrgMemberGroups = [],
   currentUserId,
@@ -2412,6 +2415,7 @@ function TaskDetailView({
   onDelete,
   onToggleComplete
 }: TaskDetailViewProps) {
+  const { filterMember, FilterBar } = useMemberFilter({ organizationId, organizationName, members: organizationMembers });
   const [currentTask, setCurrentTask] = useState<ProjectTask>(task);
   const [comments, setComments] = useState<TaskComment[]>([]);
   const [loadingComments, setLoadingComments] = useState(true);
@@ -2829,10 +2833,6 @@ function TaskDetailView({
       alert('タスク名を入力してください');
       return;
     }
-    if (editAssignees.length === 0) {
-      alert('担当者を1人以上選択してください');
-      return;
-    }
 
     setSavingTask(true);
     try {
@@ -3017,10 +3017,32 @@ function TaskDetailView({
                 </div>
 
                 <div>
-                  <label className="block text-gray-700 mb-2 flex items-center gap-2">
-                    <Users className="w-4 h-4" />
-                    担当者 *（複数選択可）
-                  </label>
+                  <div className="flex items-center justify-between mb-2">
+                    <label className="text-gray-700 flex items-center gap-2">
+                      <Users className="w-4 h-4" />
+                      担当者（複数選択可）
+                    </label>
+                    {!showCrossOrgEdit && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const filteredIds = organizationMembers.filter(filterMember).map(m => m.id);
+                          const isAllSelected = filteredIds.length > 0 && filteredIds.every(id => editAssignees.includes(id));
+                          if (isAllSelected) {
+                            setEditAssignees(prev => prev.filter(id => !filteredIds.includes(id)));
+                          } else {
+                            setEditAssignees(prev => Array.from(new Set([...prev, ...filteredIds])));
+                          }
+                        }}
+                        className="px-3 py-1 text-xs bg-blue-50 text-blue-600 border border-blue-200 rounded hover:bg-blue-100 transition-colors"
+                      >
+                        {(() => {
+                          const filteredIds = organizationMembers.filter(filterMember).map(m => m.id);
+                          return filteredIds.length > 0 && filteredIds.every(id => editAssignees.includes(id)) ? '全解除' : '全員選択';
+                        })()}
+                      </button>
+                    )}
+                  </div>
                   {crossOrgMemberGroups.length > 0 && (
                     <div className="flex gap-2 mb-2">
                       <button type="button" onClick={() => setShowCrossOrgEdit(false)} className={`px-3 py-1 text-xs rounded-full transition-colors ${!showCrossOrgEdit ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}>自団体</button>
@@ -3029,9 +3051,10 @@ function TaskDetailView({
                       </button>
                     </div>
                   )}
+                  {!showCrossOrgEdit && <FilterBar />}
                   <div className="border border-gray-300 rounded-lg p-4 max-h-48 overflow-y-auto">
                     {!showCrossOrgEdit ? (
-                      organizationMembers.map((member) => (
+                      organizationMembers.filter(filterMember).map((member) => (
                         <label key={member.id} className="flex items-center py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
                           <input
                             type="checkbox"
@@ -3064,15 +3087,17 @@ function TaskDetailView({
                       ))
                     )}
                   </div>
-                  {editAssignees.length === 0 && (
-                    <p className="text-red-500 text-sm mt-1">担当者を1人以上選択してください</p>
+                  {editAssignees.length > 0 && (
+                    <div className="mt-2 text-gray-600 text-sm">
+                      選択中: {editAssignees.length}名
+                    </div>
                   )}
                 </div>
 
                 <div className="flex gap-3 pt-2">
                   <button
                     onClick={handleSaveTask}
-                    disabled={savingTask || !editTitle.trim() || editAssignees.length === 0}
+                    disabled={savingTask || !editTitle.trim()}
                     className="px-6 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                   >
                     {savingTask ? (
