@@ -880,28 +880,6 @@ export function ProjectManagement({
     return isCompleted(status) ? 'bg-green-100 text-green-700' : 'bg-orange-100 text-orange-700';
   };
 
-  const getPriorityColor = (priority: Project['priority']) => {
-    switch (priority) {
-      case 'low':
-        return 'bg-gray-100 text-gray-700';
-      case 'medium':
-        return 'bg-yellow-100 text-yellow-700';
-      case 'high':
-        return 'bg-red-100 text-red-700';
-    }
-  };
-
-  const getPriorityText = (priority: Project['priority']) => {
-    switch (priority) {
-      case 'low':
-        return '低';
-      case 'medium':
-        return '中';
-      case 'high':
-        return '高';
-    }
-  };
-
   // 自分が所属している部門（部門が未設定の団体では空）
   const myDepartments = currentUserId ? (deptMap.get(currentUserId) || []) : [];
 
@@ -1095,9 +1073,6 @@ export function ProjectManagement({
                         <span className={`px-3 py-1 rounded-full text-xs flex items-center gap-1 ${getStatusColor(project.status)}`}>
                           {getStatusIcon(project.status)}
                           {getStatusText(project.status)}
-                        </span>
-                        <span className={`px-3 py-1 rounded-full text-xs ${getPriorityColor(project.priority)}`}>
-                          優先度: {getPriorityText(project.priority)}
                         </span>
                         {getProjectDepartments(project).map((d) => (
                           <span key={d} className="px-3 py-1 rounded-full text-xs bg-purple-100 text-purple-700 flex items-center gap-1">
@@ -1768,7 +1743,8 @@ function ProjectModal({ mode, project, organizationId, organizationName, organiz
   const [title, setTitle] = useState(project?.title || '');
   const [description, setDescription] = useState(project?.description || '');
   const [status] = useState(project?.status === 'completed' ? 'completed' : 'in-progress');
-  const [priority, setPriority] = useState(project?.priority || 'medium');
+  // 優先度UIは廃止。後方互換のため既存値（無ければ medium）を保持して送信する
+  const [priority] = useState(project?.priority || 'medium');
   const [startDate, setStartDate] = useState(project?.start_date || '');
   const [dueDate, setDueDate] = useState(project?.due_date || '');
   const [selectedDepartments, setSelectedDepartments] = useState<string[]>(
@@ -1845,19 +1821,6 @@ function ProjectModal({ mode, project, organizationId, organizationName, organiz
             />
           </div>
 
-          <div>
-            <label className="block text-gray-700 mb-2">優先度</label>
-            <select
-              value={priority}
-              onChange={(e) => setPriority(e.target.value)}
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-            >
-              <option value="low">低</option>
-              <option value="medium">中</option>
-              <option value="high">高</option>
-            </select>
-          </div>
-
           {hasDepartments && (
             <div>
               <label className="block text-gray-700 mb-2 flex items-center gap-2">
@@ -1885,7 +1848,9 @@ function ProjectModal({ mode, project, organizationId, organizationName, organiz
 
           <div className="grid grid-cols-2 gap-4 w-[70%]">
             <div>
-              <label className="block text-gray-700 mb-2">開始日</label>
+              <label className="block text-gray-700 mb-2">
+                開始日 <span className="text-gray-400 text-xs">(任意)</span>
+              </label>
               <input
                 type="date"
                 value={startDate}
@@ -1895,7 +1860,9 @@ function ProjectModal({ mode, project, organizationId, organizationName, organiz
             </div>
 
             <div>
-              <label className="block text-gray-700 mb-2">期限</label>
+              <label className="block text-gray-700 mb-2">
+                期限 <span className="text-gray-400 text-xs">(任意)</span>
+              </label>
               <input
                 type="date"
                 value={dueDate}
