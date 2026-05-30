@@ -1177,7 +1177,7 @@ export function ProjectManagement({
                     </div>
 
                     {/* アクション（タイトル・ステータス・部門の下に表示） */}
-                    <div className="flex flex-wrap items-center justify-end gap-1.5 mb-3">
+                    <div className="flex flex-wrap items-center gap-1.5 mb-3">
                       <button
                         type="button"
                         onClick={(e) => {
