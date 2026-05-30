@@ -1177,7 +1177,7 @@ export function ProjectManagement({
                     </div>
 
                     {/* アクション（タイトル・ステータス・部門の下に表示） */}
-                    <div className="flex flex-wrap items-center gap-1.5 mb-3">
+                    <div className="flex flex-wrap items-center justify-end gap-1.5 mb-3">
                       <button
                         type="button"
                         onClick={(e) => {
@@ -1280,7 +1280,7 @@ export function ProjectManagement({
                                 <button
                                   type="button"
                                   onClick={(e) => { e.stopPropagation(); toggleAssigneeExpand(project.id); }}
-                                  className="text-blue-600 hover:text-blue-700 underline"
+                                  className="text-blue-600 hover:text-blue-700 text-xs underline"
                                 >
                                   担当者を表示（{project.assignees.length}人）
                                 </button>
