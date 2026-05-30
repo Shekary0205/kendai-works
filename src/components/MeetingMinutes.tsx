@@ -1203,8 +1203,9 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
         return null;
       }
 
+      const SCALE = 2;
       const canvas = await html2canvas(el, {
-        scale: 2,
+        scale: SCALE,
         backgroundColor: '#ffffff',
         useCORS: true,
         logging: false,
@@ -1227,26 +1228,90 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
       const pdfW = pdf.internal.pageSize.getWidth();
       const pdfH = pdf.internal.pageSize.getHeight();
       const imgW = pdfW;
-      const imgH = (canvas.height * imgW) / canvas.width;
 
-      const imgData = canvas.toDataURL('image/jpeg', 0.92);
-      console.log('[Minutes] imgData長さ:', imgData.length);
-      if (!imgData || imgData.length < 100) {
-        console.error('[Minutes] imgData が空');
-        return null;
-      }
+      // === 安全なページ区切り位置を収集 ===
+      // テキスト行・画像などの要素を途中で分断しないよう、
+      // 「ここで切ってよい」Y座標 (canvas px) の集合を作る。
+      const containerTop = el.getBoundingClientRect().top;
+      const toCanvasY = (clientY: number) => Math.round((clientY - containerTop) * SCALE);
+      const safeCutSet = new Set<number>();
+      safeCutSet.add(0);
+      safeCutSet.add(canvas.height);
+      // トップレベルブロック(タイトル・表・各セクション・画像群)の上下端
+      Array.from(el.children).forEach((child) => {
+        const r = (child as HTMLElement).getBoundingClientRect();
+        safeCutSet.add(toCanvasY(r.top));
+        safeCutSet.add(toCanvasY(r.bottom));
+      });
+      // テキスト本文は行単位で区切り可能にする(行の境界を候補に追加)
+      el.querySelectorAll('[data-pdf-text]').forEach((node) => {
+        try {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const rects = range.getClientRects();
+          for (let i = 0; i < rects.length; i++) {
+            safeCutSet.add(toCanvasY(rects[i].bottom));
+          }
+        } catch { /* noop */ }
+      });
+      // 画像など分断不可ブロックは上下端のみ候補に(内部は候補にしない=途中で切れない)
+      el.querySelectorAll('[data-pdf-atomic]').forEach((node) => {
+        const r = (node as HTMLElement).getBoundingClientRect();
+        safeCutSet.add(toCanvasY(r.top));
+        safeCutSet.add(toCanvasY(r.bottom));
+      });
+      const safeCuts = Array.from(safeCutSet)
+        .filter((y) => y >= 0 && y <= canvas.height)
+        .sort((a, b) => a - b);
 
-      let position = 0;
-      let remaining = imgH;
-      pdf.addImage(imgData, 'JPEG', 0, position, imgW, imgH);
-      remaining -= pdfH;
+      // === ページ分割 ===
+      // 1ページ分の高さ(canvas px) と px→mm 換算
+      const pageHeightPx = (pdfH * canvas.width) / pdfW;
+      const mmPerPx = pdfW / canvas.width;
+      const guardPx = 2; // 端数許容
+      // 最下部に約1行分(下マージン)を確保するためページ実効高を少し下げる
+      const bottomMarginPx = Math.round(18 * SCALE); // ≒1行分の余白
+      const usablePageHeightPx = Math.max(pageHeightPx - bottomMarginPx, pageHeightPx * 0.5);
 
-      // 複数ページ対応
-      while (remaining > 0) {
-        position -= pdfH;
-        pdf.addPage();
-        pdf.addImage(imgData, 'JPEG', 0, position, imgW, imgH);
-        remaining -= pdfH;
+      let pageStart = 0;
+      let isFirstPage = true;
+      let safety = 0;
+      while (pageStart < canvas.height - guardPx && safety < 200) {
+        safety++;
+        const target = pageStart + usablePageHeightPx;
+        let cut: number;
+        if (pageStart + pageHeightPx >= canvas.height) {
+          // 残りが1ページに収まる
+          cut = canvas.height;
+        } else {
+          // pageStart より大きく target 以下で最大の安全な区切りを選ぶ
+          const candidates = safeCuts.filter((y) => y > pageStart + guardPx && y <= target + guardPx);
+          if (candidates.length > 0) {
+            cut = candidates[candidates.length - 1];
+          } else {
+            // 1要素がページ高さを超える場合のみ、やむを得ず機械的に切る
+            cut = Math.min(pageStart + pageHeightPx, canvas.height);
+          }
+        }
+        const sliceH = Math.round(cut - pageStart);
+        if (sliceH <= 0) break;
+
+        // このページ分だけを切り出した一時キャンバスを作成
+        const pageCanvas = document.createElement('canvas');
+        pageCanvas.width = canvas.width;
+        pageCanvas.height = sliceH;
+        const ctx = pageCanvas.getContext('2d');
+        if (!ctx) break;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
+        ctx.drawImage(canvas, 0, pageStart, canvas.width, sliceH, 0, 0, canvas.width, sliceH);
+
+        const pageImg = pageCanvas.toDataURL('image/jpeg', 0.92);
+        const sliceHmm = sliceH * mmPerPx;
+        if (!isFirstPage) pdf.addPage();
+        pdf.addImage(pageImg, 'JPEG', 0, 0, imgW, sliceHmm);
+        isFirstPage = false;
+        pageStart = cut;
       }
 
       const pdfBlob = pdf.output('blob');
@@ -1866,7 +1931,7 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
                 const w = Math.round(natW * ratio);
                 const h = Math.round(natH * ratio);
                 return (
-                  <div key={im.id} style={{
+                  <div key={im.id} data-pdf-atomic="1" style={{
                     border: '1px solid #bfdbfe',
                     borderRadius: '4px',
                     overflow: 'hidden',
@@ -1924,7 +1989,9 @@ function PdfSection({ title, content }: { title: string; content: string }) {
       }}>
         {title}
       </div>
-      <div style={{
+      <div
+        data-pdf-text="1"
+        style={{
         whiteSpace: 'pre-wrap',
         padding: '8px 12px',
         background: '#eff6ff',
