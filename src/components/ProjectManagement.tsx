@@ -1913,7 +1913,7 @@ function ProjectModal({ mode, project, organizationId, organizationName, organiz
 
   return (
     <div className="fixed inset-0 z-50 bg-white flex flex-col" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
-      <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-gray-200 flex-shrink-0">
+      <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-gray-200 flex-shrink-0" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 0.75rem)' }}>
         <h3 className="text-gray-900 font-bold">{mode === 'create' ? '新規案件追加' : '案件編集'}</h3>
         <button
           onClick={onClose}
@@ -2184,7 +2184,7 @@ function TaskModal({ mode, task, organizationId, organizationName, organizationM
 
   return (
     <div className="fixed inset-0 z-50 bg-white flex flex-col" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
-      <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-gray-200 flex-shrink-0">
+      <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-gray-200 flex-shrink-0" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 0.75rem)' }}>
         <h3 className="text-gray-900 font-bold">{mode === 'create' ? 'タスク追加' : 'タスク編集'}</h3>
         <button
           onClick={onClose}
@@ -2872,9 +2872,9 @@ function TaskDetailView({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-gray-50 flex flex-col">
+    <div className="fixed inset-0 z-50 bg-gray-50 flex flex-col" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
       {/* ヘッダー - 固定 */}
-      <div className="flex-shrink-0 bg-white border-b border-gray-200 px-4 py-4 sm:px-6">
+      <div className="flex-shrink-0 bg-white border-b border-gray-200 px-4 py-4 sm:px-6" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 1rem)' }}>
         <div className="max-w-4xl mx-auto flex items-center gap-4">
           <button
             onClick={onClose}
