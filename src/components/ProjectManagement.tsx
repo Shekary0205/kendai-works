@@ -152,7 +152,7 @@ export function ProjectManagement({
   const [showTaskDetailModal, setShowTaskDetailModal] = useState(false);
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
   const [selectedTask, setSelectedTask] = useState<ProjectTask | null>(null);
-  const [filterStatus, setFilterStatus] = useState<'all' | 'my-projects' | Project['status']>('all');
+  const [filterStatus, setFilterStatus] = useState<'all' | 'my-projects' | Project['status']>('in-progress');
 
   // ピン留め（ユーザー・団体ごとに localStorage で保持）
   const pinStorageKey = `kw-pinned-projects:${organizationId}:${currentUserId || 'anon'}`;
