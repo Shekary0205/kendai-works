@@ -1,7 +1,6 @@
 /**
  * 議事録機能（全団体共通）
- * - 藤龍祭実行委員会: 固定部門で分類
- * - その他団体: 各団体が自分で登録するカテゴリで分類
+ * - すべての団体が自分で登録するカテゴリで分類
  * - 議事録一覧 (タブ切替)
  * - 議事録登録 (PDF自動生成 + アップロード)
  * - PDFを開く / 削除
@@ -12,8 +11,6 @@ import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
-
-const DEPARTMENTS = ['全体', '幹部', '内部', '外部', '広報', '企画', '門', '花火', '会計', '書記'] as const;
 
 interface Category {
   id: string;
@@ -53,8 +50,6 @@ interface MeetingMinutesProps {
 }
 
 export function MeetingMinutes({ organizationId, organizationName, currentUserId, currentUserRole, onBack, onModalOpenChange }: MeetingMinutesProps) {
-  const isFujiryusai = organizationName === '藤龍祭実行委員会';
-
   const [minutes, setMinutes] = useState<Minute[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
@@ -65,8 +60,8 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
   const [resumeFromDraft, setResumeFromDraft] = useState(false);
   // 下書きの存在状態 (一覧画面の「下書きから開始」ボタン表示判定用)
   const [hasDraft, setHasDraft] = useState(false);
-  // 藤龍祭は部門名(string)、それ以外はカテゴリ名(string)で識別
-  const [activeTab, setActiveTab] = useState<string>(isFujiryusai ? '全体' : '');
+  // カテゴリ名(string)でタブを識別
+  const [activeTab, setActiveTab] = useState<string>('');
   const [deleteTarget, setDeleteTarget] = useState<Minute | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [openingPdfId, setOpeningPdfId] = useState<string | null>(null);
@@ -170,9 +165,8 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
     return () => window.removeEventListener('appRefresh', onRefresh);
   }, [fetchMinutes]);
 
-  // カテゴリ取得 (藤龍祭以外のみ)
+  // カテゴリ取得 (全団体)
   const fetchCategories = useCallback(async () => {
-    if (isFujiryusai) return;
     try {
       // Direct Supabase access: meeting_minute_categories テーブル
       const { data, error } = await supabase
@@ -192,7 +186,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
     } catch (e) {
       console.error('[Minutes] fetch categories error:', e);
     }
-  }, [organizationId, isFujiryusai]);
+  }, [organizationId]);
   useEffect(() => { fetchCategories(); }, [fetchCategories]);
 
   // ヘッダー更新ボタンの appRefresh イベントでカテゴリ再取得
@@ -202,10 +196,10 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
     return () => window.removeEventListener('appRefresh', onRefresh);
   }, [fetchCategories]);
 
-  // タブリスト (藤龍祭は固定部門、それ以外は登録カテゴリ)
+  // タブリスト (登録カテゴリ)
   const tabNames = useMemo<string[]>(() => {
-    return isFujiryusai ? [...DEPARTMENTS] : categories.map(c => c.name);
-  }, [isFujiryusai, categories]);
+    return categories.map(c => c.name);
+  }, [categories]);
 
   // フィルタ済み議事録 (タブでフィルタ)
   const filteredMinutes = useMemo(() =>
@@ -323,7 +317,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
 
   // 外部ファイル登録モーダルを開く
   const handleOpenExternalFileModal = () => {
-    if (!isFujiryusai && categories.length === 0) {
+    if (categories.length === 0) {
       alert('議事録を登録するには、先にカテゴリを追加してください');
       if (currentUserRole === 'admin') setShowCategoryManager(true);
       return;
@@ -331,7 +325,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
     const now = new Date();
     const localDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     setExtFileDate(localDate);
-    setExtFileDept(activeTab || (isFujiryusai ? '全体' : (categories[0]?.name || '')));
+    setExtFileDept(activeTab || (categories[0]?.name || ''));
     setExtFileTitle('');
     setExtFile(null);
     setShowExternalFileModal(true);
@@ -428,8 +422,8 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
               </div>
             </div>
             <div className="flex items-center gap-2">
-              {/* カテゴリ管理 (藤龍祭以外、管理者のみ) */}
-              {!isFujiryusai && currentUserRole === 'admin' && (
+              {/* カテゴリ管理 (管理者のみ) */}
+              {currentUserRole === 'admin' && (
                 <button
                   onClick={() => setShowCategoryManager(true)}
                   className="flex items-center justify-center gap-2 px-3 py-2 bg-gray-50 hover:bg-gray-100 text-gray-700 border-2 border-gray-200 rounded-lg transition-colors font-bold text-sm"
@@ -442,7 +436,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
               {hasDraft && (
                 <button
                   onClick={() => {
-                    if (!isFujiryusai && categories.length === 0) {
+                    if (categories.length === 0) {
                       alert('議事録を登録するには、先にカテゴリを追加してください');
                       if (currentUserRole === 'admin') setShowCategoryManager(true);
                       return;
@@ -467,7 +461,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
               </button>
               <button
                 onClick={() => {
-                  if (!isFujiryusai && categories.length === 0) {
+                  if (categories.length === 0) {
                     alert('議事録を登録するには、先にカテゴリを追加してください');
                     if (currentUserRole === 'admin') setShowCategoryManager(true);
                     return;
@@ -484,7 +478,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
           </div>
         </div>
 
-        {/* タブ (藤龍祭: 部門 / その他: カテゴリ) */}
+        {/* タブ (カテゴリ) */}
         {tabNames.length > 0 ? (
           <div className="bg-white rounded-2xl shadow-lg p-2 sm:p-3 overflow-x-auto">
             <div className="flex gap-1 min-w-max">
@@ -512,7 +506,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
               })}
             </div>
           </div>
-        ) : !isFujiryusai && (
+        ) : (
           <div className="bg-white rounded-2xl shadow-lg p-6 text-center">
             <div className="w-12 h-12 bg-blue-50 rounded-full flex items-center justify-center mx-auto mb-3 border border-blue-100">
               <Settings className="w-6 h-6 text-blue-400" />
@@ -811,10 +805,10 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                   />
                 </div>
 
-                {/* カテゴリ / 部門 */}
+                {/* カテゴリ */}
                 <div>
                   <label className="block text-gray-700 font-medium text-sm mb-1.5">
-                    {isFujiryusai ? '部門' : 'カテゴリ'}<span className="ml-1 text-red-500">*</span>
+                    カテゴリ<span className="ml-1 text-red-500">*</span>
                   </label>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                     {tabNames.map(d => (
@@ -914,7 +908,6 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
       organizationName={organizationName}
       organizationId={organizationId}
       apiBase={apiBase}
-      isFujiryusai={isFujiryusai}
       categories={categories}
       defaultTab={activeTab}
       currentUserId={currentUserId}
@@ -943,11 +936,10 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
 // - 既存値を初期値としてプリフィル
 // - PUT /:minuteId でサーバーへ送信し、PDF も再生成して差し替え
 // =====================
-function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryusai, categories, defaultTab, currentUserId, editingMinute, resumeFromDraft, onBack, onCreated }: {
+function CreateMinuteForm({ organizationName, organizationId, apiBase, categories, defaultTab, currentUserId, editingMinute, resumeFromDraft, onBack, onCreated }: {
   organizationName: string;
   organizationId: string;
   apiBase: string;
-  isFujiryusai: boolean;
   categories: Category[];
   defaultTab: string;
   currentUserId: string;
@@ -960,9 +952,9 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, isFujiryu
   const isEditing = !!editingMinute;
   // 下書きキー: 新規作成専用 (編集モードはサーバーが正本のためキャッシュしない)
   const draftKey = `kw-minute-draft:${organizationId}:${currentUserId}`;
-  // 藤龍祭以外でカテゴリラベルを使う
-  const tabLabel = isFujiryusai ? '部門' : 'カテゴリ';
-  const tabOptions = isFujiryusai ? [...DEPARTMENTS] : categories.map(c => c.name);
+  // カテゴリラベル
+  const tabLabel = 'カテゴリ';
+  const tabOptions = categories.map(c => c.name);
   const now = new Date();
   const isoLocal = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}T${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 

@@ -2140,11 +2140,10 @@ app.get("/make-server-04680042/organizations/:organizationId/departments/:depart
 
 // =====================================================
 // 議事録 API
-// - 藤龍祭実行委員会: 部門 (固定リスト)
-// - その他団体: カテゴリ (各団体が自分で登録)
+// - 全団体: カテゴリ (各団体が自分で登録)
 // =====================================================
 
-// 議事録カテゴリ一覧取得 (藤龍祭以外)
+// 議事録カテゴリ一覧取得 (全団体)
 app.get("/make-server-04680042/meeting-minute-categories/:organizationId", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];

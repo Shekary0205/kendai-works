@@ -1001,7 +1001,7 @@ export function Dashboard({
                 <div className="flex-1 min-w-0">
                   <p className="text-gray-900 font-bold text-sm">議事録</p>
                   <p className="text-xs text-gray-500 mt-0.5">
-                    {organizationName === '藤龍祭実行委員会' ? '部門ごとの議事録を登録・閲覧' : 'カテゴリごとの議事録を登録・閲覧'}
+                    カテゴリごとの議事録を登録・閲覧
                   </p>
                 </div>
                 <span className="text-blue-500 text-xs font-medium">›</span>
