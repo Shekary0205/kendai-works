@@ -51,6 +51,8 @@ export interface Project {
   source_organization_id?: string;
   source_organization_name?: string;
   involved_orgs?: { id: string; name: string }[];
+  // 担当部門 (任意)
+  department?: string | null;
   // Google Drive 連携 (任意)
   drive_folder_id?: string | null;
   drive_folder_url?: string | null;
@@ -190,6 +192,12 @@ export function ProjectManagement({
   const [shareTargetGroups, setShareTargetGroups] = useState<ShareGroupEntry[]>([]);
   const [shareLoading, setShareLoading] = useState(false);
   const [shareSending, setShareSending] = useState(false);
+
+  // 部門フィルタ（部門が登録されている団体のみ表示）
+  const { departments: orgDepartments, hasDepartments } = useMemberFilter({
+    organizationId, organizationName, members: organizationMembers,
+  });
+  const [selectedDept, setSelectedDept] = useState<string | null>(null);
 
   const supabase = createClient();
 
@@ -355,6 +363,7 @@ export function ProjectManagement({
     startDate: string;
     dueDate: string;
     assigneeIds: string[];
+    department: string;
   }) => {
     try {
       const { data: { session } } = await supabase.auth.getSession();
@@ -396,6 +405,7 @@ export function ProjectManagement({
     startDate: string;
     dueDate: string;
     assigneeIds: string[];
+    department: string;
   }) => {
     try {
       const { data: { session } } = await supabase.auth.getSession();
@@ -839,11 +849,17 @@ export function ProjectManagement({
     }
   };
 
-  const filteredProjects = filterStatus === 'all'
-    ? projects
-    : filterStatus === 'my-projects'
-    ? projects.filter(p => p.assignees.some(a => a.id === currentUserId))
-    : projects.filter(p => p.status === filterStatus);
+  const filteredProjects = projects.filter(p => {
+    // ステータス絞り込み
+    if (filterStatus === 'my-projects') {
+      if (!p.assignees.some(a => a.id === currentUserId)) return false;
+    } else if (filterStatus !== 'all') {
+      if (p.status !== filterStatus) return false;
+    }
+    // 部門絞り込み
+    if (selectedDept && p.department !== selectedDept) return false;
+    return true;
+  });
 
   const statusCounts = {
     all: projects.length,
@@ -899,6 +915,39 @@ export function ProjectManagement({
         ))}
       </div>
 
+      {/* 部門で絞り込み（部門が登録されている団体のみ） */}
+      {hasDepartments && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1 text-xs font-bold text-gray-500">
+            <Building2 className="w-3.5 h-3.5" />
+            部門
+          </span>
+          <button
+            onClick={() => setSelectedDept(null)}
+            className={`px-3 py-1 rounded-full text-xs transition-colors border ${
+              selectedDept === null
+                ? 'bg-purple-100 text-purple-800 border-purple-400 font-bold'
+                : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50'
+            }`}
+          >
+            すべて
+          </button>
+          {orgDepartments.map((d) => (
+            <button
+              key={d}
+              onClick={() => setSelectedDept(selectedDept === d ? null : d)}
+              className={`px-3 py-1 rounded-full text-xs transition-colors border ${
+                selectedDept === d
+                  ? 'bg-purple-100 text-purple-800 border-purple-400 font-bold'
+                  : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-100'
+              }`}
+            >
+              {d}
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* 案件リスト */}
       <div className="space-y-4">
         {filteredProjects.length === 0 ? (
@@ -952,6 +1001,12 @@ export function ProjectManagement({
                         <span className={`px-3 py-1 rounded-full text-xs ${getPriorityColor(project.priority)}`}>
                           優先度: {getPriorityText(project.priority)}
                         </span>
+                        {project.department && (
+                          <span className="px-3 py-1 rounded-full text-xs bg-purple-100 text-purple-700 flex items-center gap-1">
+                            <Building2 className="w-3 h-3" />
+                            {project.department}
+                          </span>
+                        )}
                         {/* 関係する他団体（現在閲覧中の団体は除外） */}
                         {(project.involved_orgs || [])
                           .filter(o => o.id !== organizationId)
@@ -1573,17 +1628,19 @@ interface ProjectModalProps {
     startDate: string;
     dueDate: string;
     assigneeIds: string[];
+    department: string;
   }) => Promise<void>;
 }
 
 function ProjectModal({ mode, project, organizationId, organizationName, organizationMembers, crossOrgMemberGroups = [], onClose, onSave }: ProjectModalProps & { organizationId: string; organizationName: string }) {
-  const { filterMember, FilterBar } = useMemberFilter({ organizationId, organizationName, members: organizationMembers });
+  const { filterMember, FilterBar, departments, hasDepartments } = useMemberFilter({ organizationId, organizationName, members: organizationMembers });
   const [title, setTitle] = useState(project?.title || '');
   const [description, setDescription] = useState(project?.description || '');
   const [status, setStatus] = useState(project?.status || 'planning');
   const [priority, setPriority] = useState(project?.priority || 'medium');
   const [startDate, setStartDate] = useState(project?.start_date || '');
   const [dueDate, setDueDate] = useState(project?.due_date || '');
+  const [department, setDepartment] = useState(project?.department || '');
   const [selectedAssignees, setSelectedAssignees] = useState<string[]>(
     project?.assignees.map(a => a.id) || []
   );
@@ -1611,6 +1668,7 @@ function ProjectModal({ mode, project, organizationId, organizationName, organiz
       startDate,
       dueDate,
       assigneeIds: selectedAssignees,
+      department,
     });
     setSaving(false);
   };
@@ -1679,6 +1737,25 @@ function ProjectModal({ mode, project, organizationId, organizationName, organiz
               </select>
             </div>
           </div>
+
+          {hasDepartments && (
+            <div>
+              <label className="block text-gray-700 mb-2 flex items-center gap-2">
+                <Building2 className="w-4 h-4" />
+                担当部門
+              </label>
+              <select
+                value={department}
+                onChange={(e) => setDepartment(e.target.value)}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="">未設定</option>
+                {departments.map((d) => (
+                  <option key={d} value={d}>{d}</option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-4 w-[70%]">
             <div>

@@ -4772,7 +4772,7 @@ app.post("/make-server-04680042/projects/:organizationId", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
     const organizationId = c.req.param('organizationId');
-    const { title, description, status, priority, startDate, dueDate, assigneeIds } = await c.req.json();
+    const { title, description, status, priority, startDate, dueDate, assigneeIds, department } = await c.req.json();
 
     if (!accessToken) {
       return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
@@ -4816,6 +4816,7 @@ app.post("/make-server-04680042/projects/:organizationId", async (c) => {
         priority: priority || 'medium',
         start_date: startDate || null,
         due_date: dueDate || null,
+        department: department || null,
         created_by: user.id,
       })
       .select()
@@ -6177,7 +6178,7 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId", async (c) =
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
     const organizationId = c.req.param('organizationId');
     const projectId = c.req.param('projectId');
-    const { title, description, status, priority, startDate, dueDate, assigneeIds } = await c.req.json();
+    const { title, description, status, priority, startDate, dueDate, assigneeIds, department } = await c.req.json();
 
     if (!accessToken) {
       return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
@@ -6204,6 +6205,7 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId", async (c) =
         priority: priority || 'medium',
         start_date: startDate || null,
         due_date: dueDate || null,
+        department: department || null,
       })
       .eq('id', projectId);
 
