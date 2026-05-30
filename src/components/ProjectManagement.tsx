@@ -3,7 +3,7 @@ import { Plus, X, ChevronDown, ChevronRight, Edit2, Trash2, CheckCircle, Clock, 
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
-import { fetchSWR, getCached, endpoints } from '../utils/dataCache';
+import { fetchSWR, getCached, endpoints, updateCachedData } from '../utils/dataCache';
 import { useMemberFilter } from './MemberFilterBar';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
 
@@ -457,23 +457,51 @@ export function ProjectManagement({
   };
 
   // 案件完了トグル（完了 ⇔ 進行中）- 楽観的UI
+  // 注意: updateProject は fetchProjects() を呼び、キャッシュ（古い状態）を一瞬再適用して
+  // 画面がちらつくため、ここでは PUT を直接実行し再フェッチしない。
   const toggleProjectComplete = async (project: Project) => {
     const newStatus: Project['status'] = project.status === 'completed' ? 'in-progress' : 'completed';
-    // 楽観的更新
+    // 楽観的更新（即時反映）
     setProjects(prev => prev.map(p => p.id === project.id ? { ...p, status: newStatus } : p));
-    const ok = await updateProject(project.id, {
-      title: project.title,
-      description: project.description,
-      status: newStatus,
-      priority: project.priority,
-      startDate: project.start_date || '',
-      dueDate: project.due_date || '',
-      assigneeIds: project.assignees.map(a => a.id),
-      department: project.department || '',
+    // キャッシュも更新して、再フェッチ時のちらつきを防止
+    updateCachedData<any>(endpoints.projects(organizationId), (cur) => {
+      if (!cur?.projects) return cur;
+      return { ...cur, projects: cur.projects.map((p: Project) => p.id === project.id ? { ...p, status: newStatus } : p) };
     });
-    if (!ok) {
-      // 失敗時はロールバック
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) throw new Error('no session');
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${project.id}`,
+        {
+          method: 'PUT',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            title: project.title,
+            description: project.description,
+            status: newStatus,
+            priority: project.priority,
+            startDate: project.start_date || '',
+            dueDate: project.due_date || '',
+            assigneeIds: project.assignees.map(a => a.id),
+            department: project.department || '',
+          }),
+        }
+      );
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.success) throw new Error(result.error || 'update failed');
+    } catch (error) {
+      console.error('Failed to toggle project complete:', error);
+      // 失敗時はロールバック（state とキャッシュ）
       setProjects(prev => prev.map(p => p.id === project.id ? { ...p, status: project.status } : p));
+      updateCachedData<any>(endpoints.projects(organizationId), (cur) => {
+        if (!cur?.projects) return cur;
+        return { ...cur, projects: cur.projects.map((p: Project) => p.id === project.id ? { ...p, status: project.status } : p) };
+      });
+      alert('案件の状態更新に失敗しました');
     }
   };
 
