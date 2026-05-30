@@ -1899,10 +1899,32 @@ function ProjectModal({ mode, project, organizationId, organizationName, organiz
           </div>
 
           <div>
-            <label className="block text-gray-700 mb-2 flex items-center gap-2">
-              <Users className="w-4 h-4" />
-              担当者（複数選択可）
-            </label>
+            <div className="flex items-center justify-between mb-2">
+              <label className="text-gray-700 flex items-center gap-2">
+                <Users className="w-4 h-4" />
+                担当者（複数選択可）
+              </label>
+              {!showCrossOrg && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const filteredIds = organizationMembers.filter(filterMember).map(m => m.id);
+                    const isAllSelected = filteredIds.length > 0 && filteredIds.every(id => selectedAssignees.includes(id));
+                    if (isAllSelected) {
+                      setSelectedAssignees(prev => prev.filter(id => !filteredIds.includes(id)));
+                    } else {
+                      setSelectedAssignees(prev => Array.from(new Set([...prev, ...filteredIds])));
+                    }
+                  }}
+                  className="px-3 py-1 text-xs bg-blue-50 text-blue-600 border border-blue-200 rounded hover:bg-blue-100 transition-colors"
+                >
+                  {(() => {
+                    const filteredIds = organizationMembers.filter(filterMember).map(m => m.id);
+                    return filteredIds.length > 0 && filteredIds.every(id => selectedAssignees.includes(id)) ? '全解除' : '全員選択';
+                  })()}
+                </button>
+              )}
+            </div>
             {crossOrgMemberGroups.length > 0 && (
               <div className="flex gap-2 mb-2">
                 <button type="button" onClick={() => setShowCrossOrg(false)} className={`px-3 py-1 text-xs rounded-full transition-colors ${!showCrossOrg ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}>自団体</button>
@@ -2120,10 +2142,32 @@ function TaskModal({ mode, task, organizationId, organizationName, organizationM
           </div>
 
           <div>
-            <label className="block text-gray-700 mb-2 flex items-center gap-2">
-              <Users className="w-4 h-4" />
-              担当者（複数選択可）
-            </label>
+            <div className="flex items-center justify-between mb-2">
+              <label className="text-gray-700 flex items-center gap-2">
+                <Users className="w-4 h-4" />
+                担当者（複数選択可）
+              </label>
+              {!showCrossOrg && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const filteredIds = organizationMembers.filter(filterMember).map(m => m.id);
+                    const isAllSelected = filteredIds.length > 0 && filteredIds.every(id => selectedAssignees.includes(id));
+                    if (isAllSelected) {
+                      setSelectedAssignees(prev => prev.filter(id => !filteredIds.includes(id)));
+                    } else {
+                      setSelectedAssignees(prev => Array.from(new Set([...prev, ...filteredIds])));
+                    }
+                  }}
+                  className="px-3 py-1 text-xs bg-blue-50 text-blue-600 border border-blue-200 rounded hover:bg-blue-100 transition-colors"
+                >
+                  {(() => {
+                    const filteredIds = organizationMembers.filter(filterMember).map(m => m.id);
+                    return filteredIds.length > 0 && filteredIds.every(id => selectedAssignees.includes(id)) ? '全解除' : '全員選択';
+                  })()}
+                </button>
+              )}
+            </div>
             {crossOrgMemberGroups.length > 0 && (
               <div className="flex gap-2 mb-2">
                 <button type="button" onClick={() => setShowCrossOrg(false)} className={`px-3 py-1 text-xs rounded-full transition-colors ${!showCrossOrg ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}>自団体</button>
