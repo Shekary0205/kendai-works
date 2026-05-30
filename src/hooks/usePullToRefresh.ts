@@ -19,8 +19,6 @@ export function usePullToRefresh(
   const [pull, setPull] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [dragging, setDragging] = useState(false);
-  // settle(0へ戻る)アニメーション中フラグ。transform を一時的に維持するために使う。
-  const [settling, setSettling] = useState(false);
 
   // ネイティブハンドラ内から最新値を読むための ref
   const pullRef = useRef(0);
@@ -31,13 +29,6 @@ export function usePullToRefresh(
   const setPullValue = (v: number) => {
     pullRef.current = v;
     setPull(v);
-  };
-
-  // 0 へ戻る settle アニメーションを開始する。
-  // transform を一時的に維持し、260ms 後に解除する。
-  const startSettle = () => {
-    setSettling(true);
-    setTimeout(() => setSettling(false), 260);
   };
 
   useEffect(() => {
@@ -101,7 +92,6 @@ export function usePullToRefresh(
         state.pulling = true;
         const damped = Math.min(MAX, dy * DAMP);
         setPullValue(damped);
-        if (e.cancelable) e.preventDefault();
       } else if (dy <= 0) {
         if (state.pulling) {
           state.pulling = false;
@@ -134,16 +124,14 @@ export function usePullToRefresh(
           refreshingRef.current = false;
           setRefreshing(false);
           setPullValue(0);
-          startSettle();
         }, 600);
       } else {
         setPullValue(0);
-        startSettle();
       }
     };
 
     el.addEventListener('touchstart', onStart, { passive: true });
-    el.addEventListener('touchmove', onMove, { passive: false });
+    el.addEventListener('touchmove', onMove, { passive: true });
     el.addEventListener('touchend', finish, { passive: true });
     el.addEventListener('touchcancel', finish, { passive: true });
 
@@ -155,10 +143,5 @@ export function usePullToRefresh(
     };
   }, [enabled]);
 
-  // ジェスチャー中・更新中・settle 中のいずれかであれば transform を適用すべき。
-  // それ以外では transform を外し、position:fixed の子孫モーダルを
-  // containing-block トラップから守る。
-  const engaged = dragging || refreshing || settling || pull > 0;
-
-  return { containerRef, pull, refreshing, dragging, engaged };
+  return { containerRef, pull, refreshing, dragging };
 }

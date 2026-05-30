@@ -189,7 +189,7 @@ export function Dashboard({
   }, [isRefreshing]);
 
   // 下方向スワイプで更新（Pull-to-Refresh）
-  const { containerRef: ptrRef, pull: ptrPull, refreshing: ptrRefreshing, dragging: ptrDragging, engaged: ptrEngaged } = usePullToRefresh(handleRefresh);
+  const { containerRef: ptrRef, pull: ptrPull, refreshing: ptrRefreshing, dragging: ptrDragging } = usePullToRefresh(handleRefresh);
 
   // タブナビゲーション
   const [activeTab, setActiveTabState] = useState<TabType>(() => {
@@ -973,16 +973,7 @@ export function Dashboard({
             />
           </div>
         </div>
-        <div
-          className="h-full"
-          style={{
-            // ptrEngaged のときだけ transform を適用する。常時 translateY(0px) を
-            // 当てると containing block が生成され、子孫の position:fixed モーダル
-            // (createPortal していない他機能の画面) がトラップされてしまうため。
-            transform: ptrEngaged ? `translateY(${ptrPull}px)` : undefined,
-            transition: ptrDragging ? 'none' : 'transform 0.25s ease',
-          }}
-        >
+        <div className="h-full">
         {/* ホーム */}
         <div style={{ display: activeTab === 'home' ? 'flex' : 'none' }} className="h-full flex-col animate-view-fade">
           <div className="flex-1 overflow-y-auto">
