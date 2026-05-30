@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Plus, X, ChevronDown, ChevronRight, Edit2, Trash2, CheckCircle, Clock, AlertCircle, Folder, Calendar, User, List, MapPin, Loader2, Users, ArrowLeft, Send, StickyNote, Pencil, History, FileText, MessageCircle, ListTodo, CheckSquare, Square, Building2, Share2, ClipboardList, Pin, Bell } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -893,6 +893,61 @@ export function ProjectManagement({
   // 自分が所属している部門（部門が未設定の団体では空）
   const myDepartments = currentUserId ? (deptMap.get(currentUserId) || []) : [];
 
+  // 部門ごとの所属メンバーID一覧（deptMap の逆引き）
+  const deptMembers = useMemo(() => {
+    const m = new Map<string, string[]>();
+    for (const [userId, depts] of deptMap.entries()) {
+      for (const d of depts) {
+        const arr = m.get(d) || [];
+        arr.push(userId);
+        m.set(d, arr);
+      }
+    }
+    return m;
+  }, [deptMap]);
+
+  // 担当者一覧を展開表示している案件ID
+  const [expandedAssigneeProjects, setExpandedAssigneeProjects] = useState<Set<string>>(new Set());
+  const toggleAssigneeExpand = (id: string) => {
+    setExpandedAssigneeProjects(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  };
+
+  // 担当者の表示ラベルを算出
+  // - 団体メンバー全員が担当 → ['全員']
+  // - ある部門のメンバー全員が担当 → 「○○全員」にまとめる
+  // - それ以外は個人名
+  const getAssigneeLabels = (project: Project): { labels: string[]; isEveryone: boolean } => {
+    const assignees = project.assignees || [];
+    if (assignees.length === 0) return { labels: [], isEveryone: false };
+    const assigneeIdSet = new Set(assignees.map(a => a.id));
+
+    // 団体メンバー全員が担当者か
+    const orgMemberIds = organizationMembers.map(m => m.id);
+    if (orgMemberIds.length > 0 && orgMemberIds.every(id => assigneeIdSet.has(id))) {
+      return { labels: ['全員'], isEveryone: true };
+    }
+
+    const labels: string[] = [];
+    const coveredIds = new Set<string>();
+    // 部門全員のまとめ
+    for (const d of orgDepartments) {
+      const memberIds = deptMembers.get(d) || [];
+      if (memberIds.length > 0 && memberIds.every(id => assigneeIdSet.has(id))) {
+        labels.push(`${d}全員`);
+        memberIds.forEach(id => coveredIds.add(id));
+      }
+    }
+    // 部門全員に含まれない個人
+    for (const a of assignees) {
+      if (!coveredIds.has(a.id)) labels.push(a.name);
+    }
+    return { labels, isEveryone: false };
+  };
+
   // 初回のみ: 自分の所属部門をデフォルトの絞り込みタブとして選択
   // 複数所属している場合の優先順位:
   //   1) 自分が担当する「進行中」案件数が多い部門
@@ -1060,75 +1115,6 @@ export function ProjectManagement({
             <div key={project.id} className="bg-white rounded-xl shadow-sm overflow-hidden">
               {/* 案件ヘッダー */}
               <div className="p-4 sm:p-6">
-                {/* アクション（上部・右寄せ・折り返し可） */}
-                <div className="flex flex-wrap items-center justify-end gap-1.5 mb-2">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      togglePin(project.id);
-                    }}
-                    className={`p-2 rounded-lg transition-colors ${
-                      pinnedIds.has(project.id)
-                        ? 'text-amber-600 bg-amber-50 hover:bg-amber-100'
-                        : 'text-gray-400 hover:text-amber-600 hover:bg-amber-50'
-                    }`}
-                    title={pinnedIds.has(project.id) ? 'ピン留めを解除' : 'ピン留め'}
-                  >
-                    <Pin className={`w-4 h-4 ${pinnedIds.has(project.id) ? 'fill-current' : ''}`} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      toggleProjectComplete(project);
-                    }}
-                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
-                      project.status === 'completed'
-                        ? 'bg-green-100 text-green-700 hover:bg-green-200'
-                        : 'bg-white text-gray-600 border border-gray-300 hover:bg-gray-50'
-                    }`}
-                    title={project.status === 'completed' ? '進行中に戻す' : '案件を完了にする'}
-                  >
-                    <CheckCircle className="w-4 h-4" />
-                    {project.status === 'completed' ? '完了済み' : '案件完了'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      openProjectNotesModal(project);
-                    }}
-                    className="p-2 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                    title="ノート"
-                  >
-                    <StickyNote className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setSelectedProject(project);
-                      setShowEditProjectModal(true);
-                    }}
-                    className="p-2 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                    title="編集"
-                  >
-                    <Edit2 className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setDeleteTarget({ type: 'project', id: project.id, name: project.title });
-                      setShowDeleteConfirm(true);
-                    }}
-                    className="p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                    title="削除"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
                 <div className="flex items-start gap-3 sm:gap-4">
                   <button
                     onClick={() => toggleProjectExpand(project.id)}
@@ -1190,17 +1176,118 @@ export function ProjectManagement({
                       </div>
                     </div>
 
+                    {/* アクション（タイトル・ステータス・部門の下に表示） */}
+                    <div className="flex flex-wrap items-center gap-1.5 mb-3">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          togglePin(project.id);
+                        }}
+                        className={`p-2 rounded-lg transition-colors ${
+                          pinnedIds.has(project.id)
+                            ? 'text-amber-600 bg-amber-50 hover:bg-amber-100'
+                            : 'text-gray-400 hover:text-amber-600 hover:bg-amber-50'
+                        }`}
+                        title={pinnedIds.has(project.id) ? 'ピン留めを解除' : 'ピン留め'}
+                      >
+                        <Pin className={`w-4 h-4 ${pinnedIds.has(project.id) ? 'fill-current' : ''}`} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleProjectComplete(project);
+                        }}
+                        className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
+                          project.status === 'completed'
+                            ? 'bg-green-100 text-green-700 hover:bg-green-200'
+                            : 'bg-white text-gray-600 border border-gray-300 hover:bg-gray-50'
+                        }`}
+                        title={project.status === 'completed' ? '進行中に戻す' : '案件を完了にする'}
+                      >
+                        <CheckCircle className="w-4 h-4" />
+                        {project.status === 'completed' ? '完了済み' : '案件完了'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openProjectNotesModal(project);
+                        }}
+                        className="p-2 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                        title="ノート"
+                      >
+                        <StickyNote className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedProject(project);
+                          setShowEditProjectModal(true);
+                        }}
+                        className="p-2 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                        title="編集"
+                      >
+                        <Edit2 className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDeleteTarget({ type: 'project', id: project.id, name: project.title });
+                          setShowDeleteConfirm(true);
+                        }}
+                        className="p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                        title="削除"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+
                     <p className="text-gray-600 text-sm mb-4">{project.description}</p>
 
                     {/* メタ情報 */}
                     <div className="flex flex-wrap gap-4 text-sm text-gray-600 mb-4">
                       <div className="flex items-center gap-2">
-                        <Users className="w-4 h-4" />
-                        <span>
-                          {project.assignees.length > 0
-                            ? project.assignees.map(a => a.name).join(', ')
-                            : '担当者未設定'}
-                        </span>
+                        <Users className="w-4 h-4 flex-shrink-0" />
+                        {(() => {
+                          if (project.assignees.length === 0) {
+                            return <span>担当者未設定</span>;
+                          }
+                          const { labels, isEveryone } = getAssigneeLabels(project);
+                          // 全員 or 担当者5人未満はそのまま表示
+                          if (isEveryone || project.assignees.length < 5) {
+                            return <span>{labels.join(', ')}</span>;
+                          }
+                          // 5人以上は折りたたみ
+                          const expanded = expandedAssigneeProjects.has(project.id);
+                          return (
+                            <span className="inline-flex flex-wrap items-center gap-1">
+                              {expanded ? (
+                                <>
+                                  <span>{labels.join(', ')}</span>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => { e.stopPropagation(); toggleAssigneeExpand(project.id); }}
+                                    className="text-blue-600 hover:text-blue-700 text-xs underline"
+                                  >
+                                    閉じる
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={(e) => { e.stopPropagation(); toggleAssigneeExpand(project.id); }}
+                                  className="text-blue-600 hover:text-blue-700 underline"
+                                >
+                                  担当者を表示（{project.assignees.length}人）
+                                </button>
+                              )}
+                            </span>
+                          );
+                        })()}
                       </div>
                       {(project.start_date || project.due_date) && (
                         <div className="flex items-center gap-2">
