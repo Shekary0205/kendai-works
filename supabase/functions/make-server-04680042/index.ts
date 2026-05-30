@@ -12995,6 +12995,8 @@ async function createNotification(
       'expense_submitted',
       'expense_approved',
       'expense_settled',
+      'expense_settlement_review',
+      'expense_settlement_rejected',
       'event_participant',
     ];
     if (pushNotificationTypes.includes(type)) {
@@ -16735,11 +16737,11 @@ app.get('/make-server-04680042/accounting/:organizationId/budget-items', async (
         .from('expense_requests')
         .select('amount, status, settled_amount, change_amount')
         .eq('budget_item_id', item.id)
-        .in('status', ['pending', 'settlement_pending', 'settled', 'delete_requested']);
+        .in('status', ['pending', 'settlement_pending', 'settlement_review', 'settled', 'delete_requested']);
 
       const allExpenses = expenses || [];
       const spentAmount = allExpenses
-        .filter((e: any) => ['settlement_pending', 'settled', 'delete_requested'].includes(e.status))
+        .filter((e: any) => ['settlement_pending', 'settlement_review', 'settled', 'delete_requested'].includes(e.status))
         .reduce((sum: number, e: any) => {
           if (e.status === 'settled') {
             return sum + Number(e.settled_amount || e.amount);
@@ -16748,6 +16750,7 @@ app.get('/make-server-04680042/accounting/:organizationId/budget-items', async (
         }, 0);
       const pendingCount = allExpenses.filter((e: any) => e.status === 'pending').length;
       const settlementPendingCount = allExpenses.filter((e: any) => e.status === 'settlement_pending').length;
+      const settlementReviewCount = allExpenses.filter((e: any) => e.status === 'settlement_review').length;
       return {
         ...item,
         budget_amount: Number(item.budget_amount),
@@ -16755,6 +16758,7 @@ app.get('/make-server-04680042/accounting/:organizationId/budget-items', async (
         remaining: Number(item.budget_amount) - spentAmount,
         pending_count: pendingCount,
         settlement_pending_count: settlementPendingCount,
+        settlement_review_count: settlementReviewCount,
       };
     }));
 
@@ -18093,41 +18097,38 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/s
       }
     }
 
-    // 支出伺いを決算済みに更新
+    // 支出伺いを「決算承認待ち」に更新（決算報告を提出。承認はまだ）
+    // 別の管理者・会計が承認して初めて settled に反映される
     const { error: updateError } = await supabase
       .from('expense_requests')
       .update({
-        status: 'settled',
+        status: 'settlement_review',
         change_amount: changeAmount,
         settled_amount: settledAmount,
         settled_by: user.id,
         settled_by_name: settlerName,
         settled_at: new Date().toISOString(),
+        // 前回の承認情報をクリア（差し戻し後の再決算に備える）
+        settlement_approved_by: null,
+        settlement_approved_by_name: null,
+        settlement_approved_at: null,
         updated_at: new Date().toISOString(),
       })
       .eq('id', expenseId);
 
     if (updateError) throw updateError;
 
-    // 作成者に通知
-    await createNotification(
-      supabase, expense.created_by, organizationId, 'expense_settled',
-      '支出伺いの決算が完了しました',
-      `支出伺い「${expense.title}」の決算が${settlerName}によって完了しました。決算額: ¥${settledAmount.toLocaleString()}`,
-      user.id, settlerName, expense.id, 'accounting',
-    );
-
-    // 会計・管理者に通知
+    // 会計・管理者（決算者本人以外）に承認依頼通知
     await notifyAccountants(
-      supabase, organizationId, 'expense_settled',
-      '支出伺いの決算完了',
-      `支出伺い「${expense.title}」の決算が${settlerName}によって完了しました。決算額: ¥${settledAmount.toLocaleString()}`,
+      supabase, organizationId, 'expense_settlement_review',
+      '決算の承認をお願いします',
+      `支出伺い「${expense.title}」の決算報告が${settlerName}によって提出されました。承認をお願いします。決算額: ¥${settledAmount.toLocaleString()}`,
       user.id, settlerName, expense.id, 'accounting',
     );
     await notifyAdmins(
-      supabase, organizationId, 'expense_settled',
-      '支出伺いの決算完了',
-      `支出伺い「${expense.title}」の決算が${settlerName}によって完了しました。決算額: ¥${settledAmount.toLocaleString()}`,
+      supabase, organizationId, 'expense_settlement_review',
+      '決算の承認をお願いします',
+      `支出伺い「${expense.title}」の決算報告が${settlerName}によって提出されました。承認をお願いします。決算額: ¥${settledAmount.toLocaleString()}`,
       user.id, settlerName, expense.id, 'accounting',
     );
 
@@ -18135,6 +18136,182 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/s
   } catch (error) {
     console.error('Expense settle error:', error);
     return c.json({ error: '決算処理に失敗しました' }, 500);
+  }
+});
+
+// 決算承認 — 決算報告を承認して「決算済み」に反映（決算者本人は承認不可）
+app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/settlement-approve', async (c) => {
+  const organizationId = c.req.param('organizationId');
+  const expenseId = c.req.param('expenseId');
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+
+  if (!accessToken) {
+    return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+  }
+
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+
+  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  if (authError || !user) {
+    return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+  }
+
+  const { data: membership } = await supabase
+    .from('organization_members')
+    .select('role')
+    .eq('user_id', user.id)
+    .eq('organization_id', organizationId)
+    .single();
+
+  if (!membership || (membership.role !== 'accountant' && membership.role !== 'admin')) {
+    return c.json({ error: '決算の承認は会計担当または管理者のみが行えます' }, 403);
+  }
+
+  try {
+    const { data: expense } = await supabase
+      .from('expense_requests')
+      .select('*')
+      .eq('id', expenseId)
+      .eq('organization_id', organizationId)
+      .eq('status', 'settlement_review')
+      .single();
+
+    if (!expense) {
+      return c.json({ error: '決算承認待ちの支出伺いが見つかりません' }, 400);
+    }
+
+    // 決算報告をした本人は承認できない
+    if (expense.settled_by === user.id) {
+      return c.json({ error: '自分が行った決算は承認できません。別の管理者・会計担当が承認する必要があります。' }, 403);
+    }
+
+    const approverName = user.user_metadata?.name || 'ユーザー';
+    const settledAmount = Number(expense.settled_amount ?? expense.amount);
+
+    const { error: updateError } = await supabase
+      .from('expense_requests')
+      .update({
+        status: 'settled',
+        settlement_approved_by: user.id,
+        settlement_approved_by_name: approverName,
+        settlement_approved_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', expenseId);
+
+    if (updateError) throw updateError;
+
+    // 作成者・決算者に決算完了通知
+    await createNotification(
+      supabase, expense.created_by, organizationId, 'expense_settled',
+      '支出伺いの決算が承認されました',
+      `支出伺い「${expense.title}」の決算が${approverName}によって承認され、決算済みになりました。決算額: ¥${settledAmount.toLocaleString()}`,
+      user.id, approverName, expense.id, 'accounting',
+    );
+    if (expense.settled_by && expense.settled_by !== expense.created_by) {
+      await createNotification(
+        supabase, expense.settled_by, organizationId, 'expense_settled',
+        '決算が承認されました',
+        `あなたが行った支出伺い「${expense.title}」の決算が${approverName}によって承認されました。決算額: ¥${settledAmount.toLocaleString()}`,
+        user.id, approverName, expense.id, 'accounting',
+      );
+    }
+
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('Settlement approve error:', error);
+    return c.json({ error: '決算承認処理に失敗しました' }, 500);
+  }
+});
+
+// 決算却下 — 決算報告を取り消して「決算待ち」に戻す（再度決算が必要・決算者本人は却下不可）
+app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/settlement-reject', async (c) => {
+  const organizationId = c.req.param('organizationId');
+  const expenseId = c.req.param('expenseId');
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+
+  if (!accessToken) {
+    return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+  }
+
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+
+  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  if (authError || !user) {
+    return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+  }
+
+  const { data: membership } = await supabase
+    .from('organization_members')
+    .select('role')
+    .eq('user_id', user.id)
+    .eq('organization_id', organizationId)
+    .single();
+
+  if (!membership || (membership.role !== 'accountant' && membership.role !== 'admin')) {
+    return c.json({ error: '決算の却下は会計担当または管理者のみが行えます' }, 403);
+  }
+
+  try {
+    const { data: expense } = await supabase
+      .from('expense_requests')
+      .select('*')
+      .eq('id', expenseId)
+      .eq('organization_id', organizationId)
+      .eq('status', 'settlement_review')
+      .single();
+
+    if (!expense) {
+      return c.json({ error: '決算承認待ちの支出伺いが見つかりません' }, 400);
+    }
+
+    // 決算報告をした本人は却下できない
+    if (expense.settled_by === user.id) {
+      return c.json({ error: '自分が行った決算は却下できません。別の管理者・会計担当が確認する必要があります。' }, 403);
+    }
+
+    const approverName = user.user_metadata?.name || 'ユーザー';
+    const settlerId = expense.settled_by;
+
+    // 決算情報を取り消して「決算待ち」に戻す
+    const { error: updateError } = await supabase
+      .from('expense_requests')
+      .update({
+        status: 'settlement_pending',
+        change_amount: 0,
+        settled_amount: null,
+        settled_by: null,
+        settled_by_name: null,
+        settled_at: null,
+        settlement_approved_by: null,
+        settlement_approved_by_name: null,
+        settlement_approved_at: null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', expenseId);
+
+    if (updateError) throw updateError;
+
+    // 決算者に差し戻し通知
+    if (settlerId) {
+      await createNotification(
+        supabase, settlerId, organizationId, 'expense_settlement_rejected',
+        '決算が差し戻されました',
+        `支出伺い「${expense.title}」の決算が${approverName}によって取り消されました。もう一度決算を行ってください。`,
+        user.id, approverName, expense.id, 'accounting',
+      );
+    }
+
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('Settlement reject error:', error);
+    return c.json({ error: '決算却下処理に失敗しました' }, 500);
   }
 });
 

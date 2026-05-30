@@ -22,6 +22,7 @@ interface BudgetItem {
   created_at: string;
   pending_count?: number;
   settlement_pending_count?: number;
+  settlement_review_count?: number;
 }
 
 interface ReceiptFile {
@@ -40,15 +41,18 @@ interface ExpenseRequest {
   title: string;
   items: string;
   amount: number;
-  status: 'pending' | 'approved' | 'rejected' | 'delete_requested' | 'settlement_pending' | 'settled';
+  status: 'pending' | 'approved' | 'rejected' | 'delete_requested' | 'settlement_pending' | 'settlement_review' | 'settled';
   created_by: string;
   created_by_name: string | null;
   approved_by_name: string | null;
   approved_at: string | null;
   change_amount?: number;
   settled_amount?: number | null;
+  settled_by?: string | null;
   settled_by_name?: string | null;
   settled_at?: string | null;
+  settlement_approved_by_name?: string | null;
+  settlement_approved_at?: string | null;
   receipts?: ReceiptFile[];
   payment_method?: 'cash' | 'transfer' | 'remittance' | null;
   created_at: string;
@@ -575,7 +579,7 @@ export function AccountingManagement({
         return;
       }
 
-      alert('決算処理が完了しました');
+      alert('決算報告を提出しました。別の管理者または会計担当の承認をお待ちください。');
       setShowSettlementForm(false);
       setChangeAmount('');
       setReceiptFiles([]);
@@ -596,6 +600,50 @@ export function AccountingManagement({
     } catch (error) {
       console.error('Settle error:', error);
       alert('決算処理に失敗しました');
+    } finally {
+      setSettling(false);
+    }
+  };
+
+  // 決算承認 / 却下（決算報告をした本人以外の管理者・会計）
+  const handleSettlementReview = async (expenseId: string, action: 'approve' | 'reject') => {
+    if (action === 'reject' && !window.confirm('この決算を取り消しますか？取り消すと「決算待ち」に戻り、もう一度決算を行う必要があります。')) {
+      return;
+    }
+    setSettling(true);
+    try {
+      const session = await getSession();
+      if (!session) return;
+
+      const response = await fetch(`${apiBase}/expenses/${expenseId}/settlement-${action}`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+
+      const result = await response.json();
+      if (!response.ok) {
+        alert(result.error || '処理に失敗しました');
+        return;
+      }
+
+      alert(action === 'approve' ? '決算を承認しました。決算済みになりました。' : '決算を取り消しました。もう一度決算を行ってください。');
+
+      // 詳細画面をリロード
+      const detailResponse = await fetch(`${apiBase}/expenses/${expenseId}`, {
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+      if (detailResponse.ok) {
+        const detailResult = await detailResponse.json();
+        setSelectedExpense(detailResult.expense);
+      }
+
+      if (selectedBudget) {
+        fetchBudgetDetail(selectedBudget.id);
+      }
+      fetchBudgetItems();
+    } catch (error) {
+      console.error('Settlement review error:', error);
+      alert('処理に失敗しました');
     } finally {
       setSettling(false);
     }
@@ -801,6 +849,8 @@ export function AccountingManagement({
     switch (status) {
       case 'settlement_pending':
         return <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-blue-100 text-blue-700"><Clock className="w-3 h-3" />決算待ち</span>;
+      case 'settlement_review':
+        return <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-amber-100 text-amber-700"><Clock className="w-3 h-3" />決算承認待ち</span>;
       case 'settled':
         return <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-purple-100 text-purple-700"><CheckCircle2 className="w-3 h-3" />決算済み</span>;
       case 'approved':
@@ -819,9 +869,10 @@ export function AccountingManagement({
     if (item.status !== 'approved') return statusBadge(item.status);
     const pending = item.pending_count || 0;
     const settlementPending = item.settlement_pending_count || 0;
-    if (pending === 0 && settlementPending === 0) return null;
+    const settlementReview = item.settlement_review_count || 0;
+    if (pending === 0 && settlementPending === 0 && settlementReview === 0) return null;
     return (
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-1 flex-wrap">
         {pending > 0 && (
           <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-yellow-100 text-yellow-700">
             <Clock className="w-3 h-3" />承認待ち {pending}
@@ -830,6 +881,11 @@ export function AccountingManagement({
         {settlementPending > 0 && (
           <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-blue-100 text-blue-700">
             <Clock className="w-3 h-3" />決算待ち {settlementPending}
+          </span>
+        )}
+        {settlementReview > 0 && (
+          <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-amber-100 text-amber-700">
+            <Clock className="w-3 h-3" />決算承認待ち {settlementReview}
           </span>
         )}
       </div>
@@ -1687,12 +1743,14 @@ export function AccountingManagement({
                 </div>
               )}
 
-              {/* 決算情報表示（決算済みの場合） */}
-              {selectedExpense.status === 'settled' && (
+              {/* 決算情報表示（決算済み・決算承認待ちの場合） */}
+              {(selectedExpense.status === 'settled' || selectedExpense.status === 'settlement_review') && (
                 <div className="border-t border-gray-200 pt-3 mt-1">
                   <div className="flex items-center justify-between mb-2">
-                    <p className="text-gray-500 text-sm font-medium">決算情報</p>
-                    {(isAccountant || isAdmin || selectedExpense.created_by === currentUserId) && !showChangeAmountEdit && (
+                    <p className="text-gray-500 text-sm font-medium">
+                      {selectedExpense.status === 'settlement_review' ? '決算報告内容（承認待ち）' : '決算情報'}
+                    </p>
+                    {selectedExpense.status === 'settled' && (isAccountant || isAdmin || selectedExpense.created_by === currentUserId) && !showChangeAmountEdit && (
                       <button
                         onClick={() => {
                           setEditChangeAmount(String(selectedExpense.change_amount || 0));
@@ -1761,11 +1819,25 @@ export function AccountingManagement({
                         )}
                         {selectedExpense.settled_at && (
                           <div>
-                            <p className="text-gray-500 text-sm">決算日</p>
+                            <p className="text-gray-500 text-sm">{selectedExpense.status === 'settlement_review' ? '決算報告日' : '決算日'}</p>
                             <p className="text-gray-900">{formatDate(selectedExpense.settled_at)}</p>
                           </div>
                         )}
                       </div>
+                      {selectedExpense.status === 'settled' && selectedExpense.settlement_approved_by_name && (
+                        <div className="grid grid-cols-2 gap-3 mt-2">
+                          <div>
+                            <p className="text-gray-500 text-sm">承認者</p>
+                            <p className="text-gray-900">{selectedExpense.settlement_approved_by_name}</p>
+                          </div>
+                          {selectedExpense.settlement_approved_at && (
+                            <div>
+                              <p className="text-gray-500 text-sm">承認日</p>
+                              <p className="text-gray-900">{formatDate(selectedExpense.settlement_approved_at)}</p>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </>
                   )}
                 </div>
@@ -1999,9 +2071,42 @@ export function AccountingManagement({
                   className="w-full py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors font-medium disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   {settling ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
-                  {settling ? '処理中...' : '決算を完了する'}
+                  {settling ? '処理中...' : '決算報告を提出する'}
                 </button>
               </div>
+            )}
+
+            {/* 決算承認待ち → 承認/却下（決算報告をした本人以外の管理者・会計） */}
+            {(isAccountant || isAdmin) && selectedExpense.status === 'settlement_review' && (
+              selectedExpense.settled_by === currentUserId ? (
+                <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-amber-800 text-sm flex items-center gap-2">
+                  <Clock className="w-4 h-4 flex-shrink-0" />
+                  決算報告を提出しました。あなた以外の管理者または会計担当の承認をお待ちください。
+                </div>
+              ) : (
+                <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 space-y-3">
+                  <p className="text-amber-900 font-bold text-sm">この決算報告を承認しますか？</p>
+                  <p className="text-amber-700 text-xs">承認すると決算済みとして反映されます。取り消すと「決算待ち」に戻り、もう一度決算を行う必要があります。</p>
+                  <div className="flex gap-3">
+                    <button
+                      onClick={() => handleSettlementReview(selectedExpense.id, 'approve')}
+                      disabled={settling}
+                      className="flex-1 py-3 bg-green-500 text-white rounded-lg hover:bg-green-600 transition-colors font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+                    >
+                      {settling ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                      承認する
+                    </button>
+                    <button
+                      onClick={() => handleSettlementReview(selectedExpense.id, 'reject')}
+                      disabled={settling}
+                      className="flex-1 py-3 bg-red-500 text-white rounded-lg hover:bg-red-600 transition-colors font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+                    >
+                      <XCircle className="w-4 h-4" />
+                      取り消す
+                    </button>
+                  </div>
+                </div>
+              )
             )}
 
             {/* 削除申請ボタン（会計・管理者） */}
