@@ -4812,7 +4812,7 @@ app.post("/make-server-04680042/projects/:organizationId", async (c) => {
         organization_id: organizationId,
         title,
         description: description || '',
-        status: status || 'planning',
+        status: status || 'in-progress',
         priority: priority || 'medium',
         start_date: startDate || null,
         due_date: dueDate || null,
@@ -6201,7 +6201,7 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId", async (c) =
       .update({
         title,
         description: description || '',
-        status: status || 'planning',
+        status: status || 'in-progress',
         priority: priority || 'medium',
         start_date: startDate || null,
         due_date: dueDate || null,

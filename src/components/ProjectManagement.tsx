@@ -39,7 +39,7 @@ export interface Project {
   id: string;
   title: string;
   description: string;
-  status: 'planning' | 'in-progress' | 'on-hold' | 'completed';
+  status: 'in-progress' | 'completed';
   priority: 'low' | 'medium' | 'high';
   start_date: string | null;
   due_date: string | null;
@@ -438,6 +438,27 @@ export function ProjectManagement({
     }
   };
 
+  // 案件完了トグル（完了 ⇔ 進行中）- 楽観的UI
+  const toggleProjectComplete = async (project: Project) => {
+    const newStatus: Project['status'] = project.status === 'completed' ? 'in-progress' : 'completed';
+    // 楽観的更新
+    setProjects(prev => prev.map(p => p.id === project.id ? { ...p, status: newStatus } : p));
+    const ok = await updateProject(project.id, {
+      title: project.title,
+      description: project.description,
+      status: newStatus,
+      priority: project.priority,
+      startDate: project.start_date || '',
+      dueDate: project.due_date || '',
+      assigneeIds: project.assignees.map(a => a.id),
+      department: project.department || '',
+    });
+    if (!ok) {
+      // 失敗時はロールバック
+      setProjects(prev => prev.map(p => p.id === project.id ? { ...p, status: project.status } : p));
+    }
+  };
+
   // プロジェクト削除
   const deleteProject = async (projectIdToDelete: string) => {
     try {
@@ -788,43 +809,21 @@ export function ProjectManagement({
     setDeleteTarget(null);
   };
 
-  const getStatusIcon = (status: Project['status']) => {
-    switch (status) {
-      case 'planning':
-        return <Clock className="w-4 h-4 text-blue-600" />;
-      case 'in-progress':
-        return <AlertCircle className="w-4 h-4 text-orange-600" />;
-      case 'on-hold':
-        return <AlertCircle className="w-4 h-4 text-gray-600" />;
-      case 'completed':
-        return <CheckCircle className="w-4 h-4 text-green-600" />;
-    }
+  // 旧データ（planning/on-hold 等）は完了以外をすべて「進行中」として扱う
+  const isCompleted = (status: string) => status === 'completed';
+
+  const getStatusIcon = (status: string) => {
+    return isCompleted(status)
+      ? <CheckCircle className="w-4 h-4 text-green-600" />
+      : <AlertCircle className="w-4 h-4 text-orange-600" />;
   };
 
-  const getStatusText = (status: Project['status']) => {
-    switch (status) {
-      case 'planning':
-        return '企画中';
-      case 'in-progress':
-        return '進行中';
-      case 'on-hold':
-        return '保留';
-      case 'completed':
-        return '完了';
-    }
+  const getStatusText = (status: string) => {
+    return isCompleted(status) ? '完了' : '進行中';
   };
 
-  const getStatusColor = (status: Project['status']) => {
-    switch (status) {
-      case 'planning':
-        return 'bg-blue-100 text-blue-700';
-      case 'in-progress':
-        return 'bg-orange-100 text-orange-700';
-      case 'on-hold':
-        return 'bg-gray-100 text-gray-700';
-      case 'completed':
-        return 'bg-green-100 text-green-700';
-    }
+  const getStatusColor = (status: string) => {
+    return isCompleted(status) ? 'bg-green-100 text-green-700' : 'bg-orange-100 text-orange-700';
   };
 
   const getPriorityColor = (priority: Project['priority']) => {
@@ -850,11 +849,13 @@ export function ProjectManagement({
   };
 
   const filteredProjects = projects.filter(p => {
-    // ステータス絞り込み
+    // ステータス絞り込み（完了 / 進行中 の2種類）
     if (filterStatus === 'my-projects') {
       if (!p.assignees.some(a => a.id === currentUserId)) return false;
-    } else if (filterStatus !== 'all') {
-      if (p.status !== filterStatus) return false;
+    } else if (filterStatus === 'completed') {
+      if (!isCompleted(p.status)) return false;
+    } else if (filterStatus === 'in-progress') {
+      if (isCompleted(p.status)) return false;
     }
     // 部門絞り込み
     if (selectedDept && p.department !== selectedDept) return false;
@@ -864,10 +865,8 @@ export function ProjectManagement({
   const statusCounts = {
     all: projects.length,
     'my-projects': projects.filter(p => p.assignees.some(a => a.id === currentUserId)).length,
-    planning: projects.filter(p => p.status === 'planning').length,
-    'in-progress': projects.filter(p => p.status === 'in-progress').length,
-    'on-hold': projects.filter(p => p.status === 'on-hold').length,
-    completed: projects.filter(p => p.status === 'completed').length,
+    'in-progress': projects.filter(p => !isCompleted(p.status)).length,
+    completed: projects.filter(p => isCompleted(p.status)).length,
   };
 
   if (loading) {
@@ -900,7 +899,7 @@ export function ProjectManagement({
 
       {/* フィルター */}
       <div className="flex flex-wrap gap-2">
-        {(['all', 'my-projects', 'planning', 'in-progress', 'on-hold', 'completed'] as const).map((status) => (
+        {(['all', 'my-projects', 'in-progress', 'completed'] as const).map((status) => (
           <button
             key={status}
             onClick={() => setFilterStatus(status)}
@@ -1088,7 +1087,23 @@ export function ProjectManagement({
                   </div>
 
                   {/* アクション */}
-                  <div className="flex gap-2 flex-shrink-0">
+                  <div className="flex gap-2 flex-shrink-0 items-start">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleProjectComplete(project);
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
+                        project.status === 'completed'
+                          ? 'bg-green-100 text-green-700 hover:bg-green-200'
+                          : 'bg-white text-gray-600 border border-gray-300 hover:bg-gray-50'
+                      }`}
+                      title={project.status === 'completed' ? '進行中に戻す' : '案件を完了にする'}
+                    >
+                      <CheckCircle className="w-4 h-4" />
+                      {project.status === 'completed' ? '完了済み' : '案件完了'}
+                    </button>
                     <button
                       type="button"
                       onClick={(e) => {
@@ -1636,7 +1651,7 @@ function ProjectModal({ mode, project, organizationId, organizationName, organiz
   const { filterMember, FilterBar, departments, hasDepartments } = useMemberFilter({ organizationId, organizationName, members: organizationMembers });
   const [title, setTitle] = useState(project?.title || '');
   const [description, setDescription] = useState(project?.description || '');
-  const [status, setStatus] = useState(project?.status || 'planning');
+  const [status] = useState(project?.status === 'completed' ? 'completed' : 'in-progress');
   const [priority, setPriority] = useState(project?.priority || 'medium');
   const [startDate, setStartDate] = useState(project?.start_date || '');
   const [dueDate, setDueDate] = useState(project?.due_date || '');
@@ -1709,33 +1724,17 @@ function ProjectModal({ mode, project, organizationId, organizationName, organiz
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-gray-700 mb-2">ステータス</label>
-              <select
-                value={status}
-                onChange={(e) => setStatus(e.target.value)}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-              >
-                <option value="planning">企画中</option>
-                <option value="in-progress">進行中</option>
-                <option value="on-hold">保留</option>
-                <option value="completed">完了</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-gray-700 mb-2">優先度</label>
-              <select
-                value={priority}
-                onChange={(e) => setPriority(e.target.value)}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-              >
-                <option value="low">低</option>
-                <option value="medium">中</option>
-                <option value="high">高</option>
-              </select>
-            </div>
+          <div>
+            <label className="block text-gray-700 mb-2">優先度</label>
+            <select
+              value={priority}
+              onChange={(e) => setPriority(e.target.value)}
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              <option value="low">低</option>
+              <option value="medium">中</option>
+              <option value="high">高</option>
+            </select>
           </div>
 
           {hasDepartments && (
