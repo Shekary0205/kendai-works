@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Plus, X, ChevronDown, ChevronRight, Edit2, Trash2, CheckCircle, Clock, AlertCircle, Folder, Calendar, User, List, MapPin, Loader2, Users, ArrowLeft, Send, StickyNote, Pencil, History, FileText, MessageCircle, ListTodo, CheckSquare, Square, Building2, Share2, ClipboardList } from 'lucide-react';
+import { Plus, X, ChevronDown, ChevronRight, Edit2, Trash2, CheckCircle, Clock, AlertCircle, Folder, Calendar, User, List, MapPin, Loader2, Users, ArrowLeft, Send, StickyNote, Pencil, History, FileText, MessageCircle, ListTodo, CheckSquare, Square, Building2, Share2, ClipboardList, Pin } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -142,6 +142,24 @@ export function ProjectManagement({
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
   const [selectedTask, setSelectedTask] = useState<ProjectTask | null>(null);
   const [filterStatus, setFilterStatus] = useState<'all' | 'my-projects' | Project['status']>('all');
+
+  // ピン留め（ユーザー・団体ごとに localStorage で保持）
+  const pinStorageKey = `kw-pinned-projects:${organizationId}:${currentUserId || 'anon'}`;
+  const [pinnedIds, setPinnedIds] = useState<Set<string>>(() => {
+    try {
+      const raw = localStorage.getItem(pinStorageKey);
+      return raw ? new Set(JSON.parse(raw) as string[]) : new Set();
+    } catch { return new Set(); }
+  });
+  const togglePin = (projectIdToPin: string) => {
+    setPinnedIds(prev => {
+      const next = new Set(prev);
+      if (next.has(projectIdToPin)) next.delete(projectIdToPin);
+      else next.add(projectIdToPin);
+      try { localStorage.setItem(pinStorageKey, JSON.stringify(Array.from(next))); } catch {}
+      return next;
+    });
+  };
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<{ type: 'project' | 'task'; id: string; projectId?: string; name: string } | null>(null);
 
@@ -870,7 +888,14 @@ export function ProjectManagement({
     // 部門絞り込み
     if (selectedDept && p.department !== selectedDept) return false;
     return true;
-  }).sort((a, b) => projectSortRank(a) - projectSortRank(b));
+  }).sort((a, b) => {
+    // ピン留めした案件を最上部に
+    const ap = pinnedIds.has(a.id) ? 0 : 1;
+    const bp = pinnedIds.has(b.id) ? 0 : 1;
+    if (ap !== bp) return ap - bp;
+    // 次に担当者・所属部門の優先度
+    return projectSortRank(a) - projectSortRank(b);
+  });
 
   const statusCounts = {
     all: projects.length,
@@ -1098,6 +1123,21 @@ export function ProjectManagement({
 
                   {/* アクション */}
                   <div className="flex gap-2 flex-shrink-0 items-start">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        togglePin(project.id);
+                      }}
+                      className={`p-2 rounded-lg transition-colors ${
+                        pinnedIds.has(project.id)
+                          ? 'text-amber-600 bg-amber-50 hover:bg-amber-100'
+                          : 'text-gray-400 hover:text-amber-600 hover:bg-amber-50'
+                      }`}
+                      title={pinnedIds.has(project.id) ? 'ピン留めを解除' : 'ピン留め'}
+                    >
+                      <Pin className={`w-4 h-4 ${pinnedIds.has(project.id) ? 'fill-current' : ''}`} />
+                    </button>
                     <button
                       type="button"
                       onClick={(e) => {
