@@ -2903,3 +2903,33 @@ html {
 .animate-pin-pulse {
   animation: pinPulse 0.32s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
+
+/* ===========================================================
+   案件のタスク一覧 開閉アニメーション
+   - grid-template-rows を 0fr → 1fr に補間して高さを測らずに
+     滑らかに開閉する。中身は overflow:hidden で切り取る。
+   =========================================================== */
+.collapsible {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.32s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.collapsible.is-open {
+  grid-template-rows: 1fr;
+}
+.collapsible > .collapsible-inner {
+  overflow: hidden;
+  min-height: 0;
+  opacity: 0;
+  transform: translateY(-4px);
+  transition: opacity 0.28s ease, transform 0.28s ease;
+}
+.collapsible.is-open > .collapsible-inner {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* 完了トグル時の一瞬の膨らみフィードバック（pinPulse を流用） */
+.animate-complete-pulse {
+  animation: pinPulse 0.32s cubic-bezier(0.34, 1.56, 0.64, 1);
+}

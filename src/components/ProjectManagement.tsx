@@ -171,6 +171,14 @@ export function ProjectManagement({
       return next;
     });
   };
+  // 完了トグル時の一瞬の膨らみフィードバック
+  const [pulsingComplete, setPulsingComplete] = useState<Set<string>>(new Set());
+  const triggerCompletePulse = (id: string) => {
+    setPulsingComplete(prev => { const next = new Set(prev); next.add(id); return next; });
+    setTimeout(() => {
+      setPulsingComplete(prev => { const next = new Set(prev); next.delete(id); return next; });
+    }, 350);
+  };
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<{ type: 'project' | 'task'; id: string; projectId?: string; name: string } | null>(null);
 
@@ -1147,7 +1155,7 @@ export function ProjectManagement({
                         })()}
                       </div>
                       <div className="flex flex-wrap gap-2">
-                        <span className={`px-3 py-1 rounded-full text-xs flex items-center gap-1 ${getStatusColor(project.status)}`}>
+                        <span className={`px-3 py-1 rounded-full text-xs flex items-center gap-1 transition-colors duration-300 ${getStatusColor(project.status)}`}>
                           {getStatusIcon(project.status)}
                           {getStatusText(project.status)}
                         </span>
@@ -1182,9 +1190,12 @@ export function ProjectManagement({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
+                          triggerCompletePulse(project.id);
                           toggleProjectComplete(project);
                         }}
                         className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium transition-colors ${
+                          pulsingComplete.has(project.id) ? 'animate-complete-pulse' : ''
+                        } ${
                           project.status === 'completed'
                             ? 'bg-green-100 text-green-700 hover:bg-green-200'
                             : 'bg-white text-gray-600 border border-gray-300 hover:bg-gray-50'
@@ -1343,7 +1354,8 @@ export function ProjectManagement({
                 </div>
 
                 {/* タスクリスト */}
-                {isProjectExpanded(project.id) && (
+                <div className={`collapsible ${isProjectExpanded(project.id) ? 'is-open' : ''}`}>
+                  <div className="collapsible-inner">
                   <div className="mt-6 pt-6 border-t border-gray-200">
                     <div className="flex items-center justify-between mb-4">
                       <h4 className="text-gray-900">タスク一覧</h4>
@@ -1453,7 +1465,8 @@ export function ProjectManagement({
                       </div>
                     </div>
                   </div>
-                )}
+                  </div>
+                </div>
               </div>
             </div>
           ))
