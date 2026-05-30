@@ -1072,12 +1072,14 @@ export function ProjectManagement({
                             : '担当者未設定'}
                         </span>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <Calendar className="w-4 h-4" />
-                        <span>
-                          {project.start_date || '未設定'} 〜 {project.due_date || '未設定'}
-                        </span>
-                      </div>
+                      {(project.start_date || project.due_date) && (
+                        <div className="flex items-center gap-2">
+                          <Calendar className="w-4 h-4" />
+                          <span>
+                            {project.start_date || '未設定'} 〜 {project.due_date || '未設定'}
+                          </span>
+                        </div>
+                      )}
                       <button
                         onClick={() => toggleProjectExpand(project.id)}
                         className={`flex items-center gap-2 px-2 py-1 rounded-lg transition-colors ${
