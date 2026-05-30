@@ -1963,10 +1963,14 @@ function ProjectModal({ mode, project, organizationId, organizationName, organiz
               <button
                 type="button"
                 onClick={() => setSendNotification(!sendNotification)}
-                className={`relative inline-flex h-6 w-14 items-center rounded-full transition-colors ${sendNotification ? 'bg-blue-600' : 'bg-gray-300'}`}
+                className={`relative inline-flex items-center rounded-full transition-colors ${sendNotification ? 'bg-blue-600' : 'bg-gray-300'}`}
+                style={{ width: '52px', height: '28px' }}
                 aria-pressed={sendNotification}
               >
-                <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${sendNotification ? 'translate-x-9' : 'translate-x-1'}`} />
+                <span
+                  className="inline-block rounded-full bg-white transition-transform"
+                  style={{ width: '22px', height: '22px', transform: sendNotification ? 'translateX(27px)' : 'translateX(3px)' }}
+                />
               </button>
             </div>
           )}
@@ -2180,10 +2184,14 @@ function TaskModal({ mode, task, organizationId, organizationName, organizationM
               <button
                 type="button"
                 onClick={() => setSendNotification(!sendNotification)}
-                className={`relative inline-flex h-6 w-14 items-center rounded-full transition-colors ${sendNotification ? 'bg-blue-600' : 'bg-gray-300'}`}
+                className={`relative inline-flex items-center rounded-full transition-colors ${sendNotification ? 'bg-blue-600' : 'bg-gray-300'}`}
+                style={{ width: '52px', height: '28px' }}
                 aria-pressed={sendNotification}
               >
-                <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${sendNotification ? 'translate-x-9' : 'translate-x-1'}`} />
+                <span
+                  className="inline-block rounded-full bg-white transition-transform"
+                  style={{ width: '22px', height: '22px', transform: sendNotification ? 'translateX(27px)' : 'translateX(3px)' }}
+                />
               </button>
             </div>
           )}
