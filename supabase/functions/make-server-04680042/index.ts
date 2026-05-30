@@ -4772,7 +4772,11 @@ app.post("/make-server-04680042/projects/:organizationId", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
     const organizationId = c.req.param('organizationId');
-    const { title, description, status, priority, startDate, dueDate, assigneeIds, department } = await c.req.json();
+    const { title, description, status, priority, startDate, dueDate, assigneeIds, department, departments } = await c.req.json();
+    // 担当部門（複数）。後方互換で単一 department も受け付ける
+    const deptArray: string[] = Array.isArray(departments)
+      ? departments.filter((d: any) => typeof d === 'string' && d)
+      : (department ? [department] : []);
 
     if (!accessToken) {
       return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
@@ -4816,7 +4820,8 @@ app.post("/make-server-04680042/projects/:organizationId", async (c) => {
         priority: priority || 'medium',
         start_date: startDate || null,
         due_date: dueDate || null,
-        department: department || null,
+        departments: deptArray,
+        department: deptArray[0] || null,
         created_by: user.id,
       })
       .select()
@@ -6178,7 +6183,11 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId", async (c) =
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
     const organizationId = c.req.param('organizationId');
     const projectId = c.req.param('projectId');
-    const { title, description, status, priority, startDate, dueDate, assigneeIds, department } = await c.req.json();
+    const { title, description, status, priority, startDate, dueDate, assigneeIds, department, departments } = await c.req.json();
+    // 担当部門（複数）。後方互換で単一 department も受け付ける
+    const deptArray: string[] = Array.isArray(departments)
+      ? departments.filter((d: any) => typeof d === 'string' && d)
+      : (department ? [department] : []);
 
     if (!accessToken) {
       return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
@@ -6205,7 +6214,8 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId", async (c) =
         priority: priority || 'medium',
         start_date: startDate || null,
         due_date: dueDate || null,
-        department: department || null,
+        departments: deptArray,
+        department: deptArray[0] || null,
       })
       .eq('id', projectId);
 

@@ -51,12 +51,20 @@ export interface Project {
   source_organization_id?: string;
   source_organization_name?: string;
   involved_orgs?: { id: string; name: string }[];
-  // 担当部門 (任意)
-  department?: string | null;
+  // 担当部門 (任意・複数可)
+  department?: string | null; // 後方互換: 旧単一カラム
+  departments?: string[] | null; // 複数部門
   // Google Drive 連携 (任意)
   drive_folder_id?: string | null;
   drive_folder_url?: string | null;
   drive_folder_name?: string | null;
+}
+
+// 案件の担当部門を配列で取得（後方互換: 旧単一カラム department も考慮）
+function getProjectDepartments(p: { departments?: string[] | null; department?: string | null }): string[] {
+  if (p.departments && p.departments.length) return p.departments;
+  if (p.department) return [p.department];
+  return [];
 }
 
 interface Member {
@@ -381,7 +389,7 @@ export function ProjectManagement({
     startDate: string;
     dueDate: string;
     assigneeIds: string[];
-    department: string;
+    departments: string[];
   }) => {
     try {
       const { data: { session } } = await supabase.auth.getSession();
@@ -423,7 +431,7 @@ export function ProjectManagement({
     startDate: string;
     dueDate: string;
     assigneeIds: string[];
-    department: string;
+    departments: string[];
   }) => {
     try {
       const { data: { session } } = await supabase.auth.getSession();
@@ -487,7 +495,7 @@ export function ProjectManagement({
             startDate: project.start_date || '',
             dueDate: project.due_date || '',
             assigneeIds: project.assignees.map(a => a.id),
-            department: project.department || '',
+            departments: getProjectDepartments(project),
           }),
         }
       );
@@ -914,8 +922,8 @@ export function ProjectManagement({
     const scored = candidates.map((d, idx) => ({
       dept: d,
       order: idx,
-      myCount: projects.filter(p => p.department === d && p.assignees.some(a => a.id === currentUserId)).length,
-      totalCount: projects.filter(p => p.department === d).length,
+      myCount: projects.filter(p => getProjectDepartments(p).includes(d) && p.assignees.some(a => a.id === currentUserId)).length,
+      totalCount: projects.filter(p => getProjectDepartments(p).includes(d)).length,
     }));
     scored.sort((a, b) =>
       (b.myCount - a.myCount) ||
@@ -928,7 +936,7 @@ export function ProjectManagement({
   // 表示優先度: 0=自分が担当者 / 1=自分の所属部門の案件 / 2=その他
   const projectSortRank = (p: Project) => {
     if (p.assignees.some(a => a.id === currentUserId)) return 0;
-    if (p.department && myDepartments.includes(p.department)) return 1;
+    if (getProjectDepartments(p).some(d => myDepartments.includes(d))) return 1;
     return 2;
   };
 
@@ -942,7 +950,7 @@ export function ProjectManagement({
       if (isCompleted(p.status)) return false;
     }
     // 部門絞り込み
-    if (selectedDept && p.department !== selectedDept) return false;
+    if (selectedDept && !getProjectDepartments(p).includes(selectedDept)) return false;
     return true;
   }).sort((a, b) => {
     // ピン留めした案件を最上部に
@@ -1091,12 +1099,12 @@ export function ProjectManagement({
                         <span className={`px-3 py-1 rounded-full text-xs ${getPriorityColor(project.priority)}`}>
                           優先度: {getPriorityText(project.priority)}
                         </span>
-                        {project.department && (
-                          <span className="px-3 py-1 rounded-full text-xs bg-purple-100 text-purple-700 flex items-center gap-1">
+                        {getProjectDepartments(project).map((d) => (
+                          <span key={d} className="px-3 py-1 rounded-full text-xs bg-purple-100 text-purple-700 flex items-center gap-1">
                             <Building2 className="w-3 h-3" />
-                            {project.department}
+                            {d}
                           </span>
-                        )}
+                        ))}
                         {/* 関係する他団体（現在閲覧中の団体は除外） */}
                         {(project.involved_orgs || [])
                           .filter(o => o.id !== organizationId)
@@ -1751,7 +1759,7 @@ interface ProjectModalProps {
     startDate: string;
     dueDate: string;
     assigneeIds: string[];
-    department: string;
+    departments: string[];
   }) => Promise<void>;
 }
 
@@ -1763,7 +1771,12 @@ function ProjectModal({ mode, project, organizationId, organizationName, organiz
   const [priority, setPriority] = useState(project?.priority || 'medium');
   const [startDate, setStartDate] = useState(project?.start_date || '');
   const [dueDate, setDueDate] = useState(project?.due_date || '');
-  const [department, setDepartment] = useState(project?.department || '');
+  const [selectedDepartments, setSelectedDepartments] = useState<string[]>(
+    getProjectDepartments(project || {})
+  );
+  const toggleDepartment = (d: string) => {
+    setSelectedDepartments(prev => prev.includes(d) ? prev.filter(x => x !== d) : [...prev, d]);
+  };
   const [selectedAssignees, setSelectedAssignees] = useState<string[]>(
     project?.assignees.map(a => a.id) || []
   );
@@ -1791,7 +1804,7 @@ function ProjectModal({ mode, project, organizationId, organizationName, organiz
       startDate,
       dueDate,
       assigneeIds: selectedAssignees,
-      department,
+      departments: selectedDepartments,
     });
     setSaving(false);
   };
@@ -1849,18 +1862,24 @@ function ProjectModal({ mode, project, organizationId, organizationName, organiz
             <div>
               <label className="block text-gray-700 mb-2 flex items-center gap-2">
                 <Building2 className="w-4 h-4" />
-                担当部門
+                担当部門（複数選択可）
               </label>
-              <select
-                value={department}
-                onChange={(e) => setDepartment(e.target.value)}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-              >
-                <option value="">未設定</option>
+              <div className="flex flex-wrap gap-2">
                 {departments.map((d) => (
-                  <option key={d} value={d}>{d}</option>
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => toggleDepartment(d)}
+                    className={`px-3 py-1.5 text-sm rounded-full border transition-colors ${
+                      selectedDepartments.includes(d)
+                        ? 'bg-purple-100 text-purple-800 border-purple-400 font-bold'
+                        : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-100'
+                    }`}
+                  >
+                    {d}
+                  </button>
                 ))}
-              </select>
+              </div>
             </div>
           )}
 
