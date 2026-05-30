@@ -21,6 +21,7 @@ import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { useIOSPWA } from '../hooks/useIOSPWA';
+import { usePullToRefresh } from '../hooks/usePullToRefresh';
 import {
   prefetchDashboardData,
   prefetchCrossOrgMembers,
@@ -186,6 +187,9 @@ export function Dashboard({
     // 視覚的フィードバック (アイコン回転) は 1 秒で停止
     setTimeout(() => setIsRefreshing(false), 1000);
   }, [isRefreshing]);
+
+  // 下方向スワイプで更新（Pull-to-Refresh）
+  const { containerRef: ptrRef, pull: ptrPull, refreshing: ptrRefreshing, dragging: ptrDragging, engaged: ptrEngaged } = usePullToRefresh(handleRefresh);
 
   // タブナビゲーション
   const [activeTab, setActiveTabState] = useState<TabType>(() => {
@@ -951,7 +955,34 @@ export function Dashboard({
       )}
 
       {/* メインコンテンツエリア */}
-      <div className="flex-1 overflow-hidden relative">
+      <div ref={ptrRef} className="flex-1 overflow-hidden relative">
+        {/* Pull-to-Refresh インジケータ */}
+        <div
+          className="absolute left-0 right-0 flex justify-center pointer-events-none z-20"
+          style={{
+            top: 0,
+            transform: `translateY(${ptrPull - 44}px)`,
+            opacity: Math.min(1, ptrPull / 60),
+            transition: ptrDragging ? 'none' : 'transform 0.25s ease, opacity 0.25s ease',
+          }}
+        >
+          <div className="mt-2 bg-white shadow-md rounded-full p-2">
+            <RefreshCw
+              className={`w-5 h-5 text-indigo-600 ${ptrRefreshing ? 'animate-spin' : ''}`}
+              style={ptrRefreshing ? undefined : { transform: `rotate(${ptrPull * 3}deg)` }}
+            />
+          </div>
+        </div>
+        <div
+          className="h-full"
+          style={{
+            // ptrEngaged のときだけ transform を適用する。常時 translateY(0px) を
+            // 当てると containing block が生成され、子孫の position:fixed モーダル
+            // (createPortal していない他機能の画面) がトラップされてしまうため。
+            transform: ptrEngaged ? `translateY(${ptrPull}px)` : undefined,
+            transition: ptrDragging ? 'none' : 'transform 0.25s ease',
+          }}
+        >
         {/* ホーム */}
         <div style={{ display: activeTab === 'home' ? 'flex' : 'none' }} className="h-full flex-col animate-view-fade">
           <div className="flex-1 overflow-y-auto">
@@ -1469,6 +1500,7 @@ export function Dashboard({
               />
             </div>
           )}
+        </div>
         </div>
       </div>
 
