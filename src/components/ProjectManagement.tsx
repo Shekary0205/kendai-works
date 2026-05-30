@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { Plus, X, ChevronDown, ChevronRight, Edit2, Trash2, CheckCircle, Clock, AlertCircle, Folder, Calendar, User, List, MapPin, Loader2, Users, ArrowLeft, Send, StickyNote, Pencil, History, FileText, MessageCircle, ListTodo, CheckSquare, Square, Building2, Share2, ClipboardList, Pin, Bell } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -1474,7 +1475,7 @@ export function ProjectManagement({
       </div>
 
       {/* 新規案件追加モーダル */}
-      {showAddProjectModal && (
+      {showAddProjectModal && createPortal(
         <ProjectModal
           mode="create"
           organizationId={organizationId}
@@ -1488,11 +1489,12 @@ export function ProjectManagement({
               setShowAddProjectModal(false);
             }
           }}
-        />
+        />,
+        document.body
       )}
 
       {/* 案件編集モーダル */}
-      {showEditProjectModal && selectedProject && (
+      {showEditProjectModal && selectedProject && createPortal(
         <ProjectModal
           mode="edit"
           project={selectedProject}
@@ -1511,11 +1513,12 @@ export function ProjectManagement({
               setSelectedProject(null);
             }
           }}
-        />
+        />,
+        document.body
       )}
 
       {/* タスク追加モーダル */}
-      {showAddTaskModal && selectedProject && (
+      {showAddTaskModal && selectedProject && createPortal(
         <TaskModal
           mode="create"
           organizationId={organizationId}
@@ -1533,11 +1536,12 @@ export function ProjectManagement({
               setSelectedProject(null);
             }
           }}
-        />
+        />,
+        document.body
       )}
 
       {/* タスク詳細全画面表示 */}
-      {showTaskDetailModal && selectedTask && selectedProject && (
+      {showTaskDetailModal && selectedTask && selectedProject && createPortal(
         <TaskDetailView
           task={selectedTask}
           project={selectedProject}
@@ -1555,7 +1559,8 @@ export function ProjectManagement({
           }}
           onDelete={(taskId) => deleteTask(selectedProject.id, taskId)}
           onToggleComplete={(taskId, completed) => toggleTaskComplete(selectedProject.id, taskId, completed)}
-        />
+        />,
+        document.body
       )}
 
       {/* 削除確認ダイアログ */}
