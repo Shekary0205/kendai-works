@@ -84,7 +84,12 @@ export function Dashboard({
   const [inMeetingMinutesModal, setInMeetingMinutesModal] = useState(false); // 議事録系モーダル表示中
   const [showDeptMembers, setShowDeptMembers] = useState(false); // 部門別メンバー一覧
   const [inDeptMembersSubView, setInDeptMembersSubView] = useState(false); // 部門メンバー機能のサブビュー表示中
-  const [hasDepartments, setHasDepartments] = useState(false); // 部門が1つ以上登録されているか
+  // 部門が1つ以上登録されているか (ホーム画面の部門メンバー一覧カード表示判定)
+  // localStorage に前回の結果をキャッシュし、初回ペイントから即座にカードを表示する
+  // (stale-while-revalidate: マウント後に実データで再検証)
+  const [hasDepartments, setHasDepartments] = useState<boolean>(() => {
+    try { return localStorage.getItem(`kw-hasdept:${organizationId}`) === '1'; } catch { return false; }
+  });
 
   // ホーム画面に表示する Drive ピン留め
   type DrivePinHome = {
@@ -516,7 +521,9 @@ export function Dashboard({
           .select('id', { count: 'exact', head: true })
           .eq('organization_id', organizationId);
         if (error) throw error;
-        if (!cancelled) setHasDepartments((count || 0) > 0);
+        const has = (count || 0) > 0;
+        if (!cancelled) setHasDepartments(has);
+        try { localStorage.setItem(`kw-hasdept:${organizationId}`, has ? '1' : '0'); } catch {}
       } catch (error) {
         console.error('Failed to fetch department count:', error);
       }
