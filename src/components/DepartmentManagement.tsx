@@ -1,18 +1,16 @@
 /**
- * 部門管理画面（藤龍祭実行委員会専用、管理者のみ）
+ * 部門管理画面（全団体共通、管理者のみ）
  *
- * - 8つの部門から1つ選択 → メンバー一覧表示 → チェックで所属/解除
+ * - 部門を作成 / 削除（管理者のみ）
+ * - 部門を1つ選択 → メンバー一覧表示 → チェックで所属/解除
  * - 名前検索可能
  * - 兼任可能（1人が複数部門に所属可）
  */
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { ArrowLeft, Search, Users, Loader2, Check, Building2 } from 'lucide-react';
+import { ArrowLeft, Search, Users, Loader2, Check, Building2, Plus, Trash2, X } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
-
-const DEPARTMENTS = ['内部', '外部', '広報', '企画', '門', '花火', '会計', '書記'] as const;
-type Department = typeof DEPARTMENTS[number];
 
 interface Member {
   id: string;
@@ -26,23 +24,38 @@ interface DepartmentAssignment {
   department: string;
 }
 
+interface DepartmentItem {
+  id: string;
+  name: string;
+  created_at?: string;
+}
+
 interface DepartmentManagementProps {
   organizationId: string;
   organizationName: string;
+  currentUserRole: 'admin' | 'member' | 'accountant';
   onBack: () => void;
 }
 
-export function DepartmentManagement({ organizationId, organizationName, onBack }: DepartmentManagementProps) {
+export function DepartmentManagement({ organizationId, organizationName, currentUserRole, onBack }: DepartmentManagementProps) {
   const [members, setMembers] = useState<Member[]>([]);
   const [assignments, setAssignments] = useState<DepartmentAssignment[]>([]);
-  const [selectedDept, setSelectedDept] = useState<Department | null>(null);
+  const [departments, setDepartments] = useState<DepartmentItem[]>([]);
+  const [selectedDept, setSelectedDept] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [updatingUserIds, setUpdatingUserIds] = useState<Set<string>>(new Set());
+  // 部門作成
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [newDeptName, setNewDeptName] = useState('');
+  const [creating, setCreating] = useState(false);
+  // 部門削除
+  const [deletingDeptId, setDeletingDeptId] = useState<string | null>(null);
   const supabase = createClient();
   const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
+  const isAdmin = currentUserRole === 'admin';
 
-  // メンバー＋部門所属の取得
+  // メンバー＋部門リスト＋部門所属の取得
   const fetchData = useCallback(async () => {
     try {
       setLoading(true);
@@ -50,8 +63,12 @@ export function DepartmentManagement({ organizationId, organizationName, onBack 
       if (!session) return;
       const headers = { 'Authorization': `Bearer ${session.access_token}` };
 
-      // メンバー取得
-      const memRes = await fetch(`${apiBase}/organizations/${organizationId}/members`, { headers });
+      const [memRes, listRes, deptRes] = await Promise.all([
+        fetch(`${apiBase}/organizations/${organizationId}/members`, { headers }),
+        fetch(`${apiBase}/organizations/${organizationId}/department-list`, { headers }),
+        fetch(`${apiBase}/organizations/${organizationId}/departments`, { headers }),
+      ]);
+
       const memResult = await memRes.json();
       if (memRes.ok && memResult.members) {
         setMembers(memResult.members.map((m: any) => ({
@@ -62,8 +79,11 @@ export function DepartmentManagement({ organizationId, organizationName, onBack 
         })));
       }
 
-      // 部門所属取得
-      const deptRes = await fetch(`${apiBase}/organizations/${organizationId}/departments`, { headers });
+      const listResult = await listRes.json();
+      if (listRes.ok && listResult.success) {
+        setDepartments(listResult.departments || []);
+      }
+
       const deptResult = await deptRes.json();
       if (deptRes.ok && deptResult.success) {
         setAssignments(deptResult.assignments || []);
@@ -106,8 +126,80 @@ export function DepartmentManagement({ organizationId, organizationName, onBack 
     return members.filter(m => m.name.toLowerCase().includes(q));
   }, [members, searchQuery]);
 
+  // 部門作成
+  const handleCreateDepartment = async () => {
+    const name = newDeptName.trim();
+    if (!name) return;
+    if (name.length > 30) {
+      alert('部門名は30文字以内で入力してください');
+      return;
+    }
+    if (departments.some(d => d.name === name)) {
+      alert('同じ名前の部門が既に存在します');
+      return;
+    }
+    try {
+      setCreating(true);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const res = await fetch(`${apiBase}/organizations/${organizationId}/department-list`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${session.access_token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ name }),
+      });
+      const result = await res.json();
+      if (!res.ok) {
+        alert(result.error || '部門の作成に失敗しました');
+        return;
+      }
+      setNewDeptName('');
+      setShowCreateModal(false);
+      await fetchData();
+      try { window.dispatchEvent(new CustomEvent('memberDepartmentsUpdated')); } catch {}
+    } catch (e) {
+      console.error('[Department] create error:', e);
+      alert('部門作成中にエラーが発生しました');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  // 部門削除
+  const handleDeleteDepartment = async (dept: DepartmentItem) => {
+    const count = deptCountMap.get(dept.name) || 0;
+    const msg = count > 0
+      ? `「${dept.name}」を削除しますか？\nこの部門に所属している${count}名の割り当ても解除されます。`
+      : `「${dept.name}」を削除しますか？`;
+    if (!confirm(msg)) return;
+    try {
+      setDeletingDeptId(dept.id);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const res = await fetch(`${apiBase}/organizations/${organizationId}/department-list/${dept.id}`, {
+        method: 'DELETE',
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+      const result = await res.json();
+      if (!res.ok) {
+        alert(result.error || '部門の削除に失敗しました');
+        return;
+      }
+      if (selectedDept === dept.name) setSelectedDept(null);
+      await fetchData();
+      try { window.dispatchEvent(new CustomEvent('memberDepartmentsUpdated')); } catch {}
+    } catch (e) {
+      console.error('[Department] delete error:', e);
+      alert('部門削除中にエラーが発生しました');
+    } finally {
+      setDeletingDeptId(null);
+    }
+  };
+
   // メンバーの部門所属をトグル（兼任可）
-  const toggleMemberDepartment = async (userId: string, dept: Department) => {
+  const toggleMemberDepartment = async (userId: string, dept: string) => {
     if (updatingUserIds.has(userId)) return;
     const currentDepts = userDeptMap.get(userId) || [];
     const isCurrent = currentDepts.includes(dept);
@@ -185,29 +277,69 @@ export function DepartmentManagement({ organizationId, organizationName, onBack 
 
       {/* 部門選択 */}
       <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <h3 className="text-gray-900 font-medium mb-3">部門を選択</h3>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          {DEPARTMENTS.map(dept => {
-            const count = deptCountMap.get(dept) || 0;
-            const isSelected = selectedDept === dept;
-            return (
-              <button
-                key={dept}
-                onClick={() => setSelectedDept(dept)}
-                className={`px-3 py-3 rounded-lg border-2 transition-all text-sm font-medium ${
-                  isSelected
-                    ? 'bg-purple-100 text-purple-900 border-purple-600 shadow-md'
-                    : 'bg-white text-gray-700 border-gray-200 hover:border-purple-300 hover:bg-purple-50'
-                }`}
-              >
-                <div>{dept}</div>
-                <div className={`text-xs mt-0.5 ${isSelected ? 'text-purple-700' : 'text-gray-500'}`}>
-                  {count}名
-                </div>
-              </button>
-            );
-          })}
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-gray-900 font-medium">部門を選択</h3>
+          {isAdmin && (
+            <button
+              onClick={() => { setNewDeptName(''); setShowCreateModal(true); }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition-colors"
+            >
+              <Plus className="w-4 h-4" />
+              部門を作成
+            </button>
+          )}
         </div>
+
+        {loading && departments.length === 0 ? (
+          <div className="flex items-center justify-center py-8">
+            <Loader2 className="w-6 h-6 animate-spin text-purple-500" />
+          </div>
+        ) : departments.length === 0 ? (
+          <div className="text-center py-8">
+            <Building2 className="w-10 h-10 text-gray-300 mx-auto mb-2" />
+            <p className="text-gray-500 text-sm">
+              部門が登録されていません{isAdmin ? '。「部門を作成」から追加してください' : ''}
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {departments.map(dept => {
+              const count = deptCountMap.get(dept.name) || 0;
+              const isSelected = selectedDept === dept.name;
+              const isDeleting = deletingDeptId === dept.id;
+              return (
+                <div
+                  key={dept.id}
+                  className={`relative px-3 py-3 rounded-lg border-2 transition-all text-sm font-medium ${
+                    isSelected
+                      ? 'bg-purple-100 text-purple-900 border-purple-600 shadow-md'
+                      : 'bg-white text-gray-700 border-gray-200 hover:border-purple-300 hover:bg-purple-50'
+                  }`}
+                >
+                  <button
+                    onClick={() => setSelectedDept(dept.name)}
+                    className="w-full text-center"
+                  >
+                    <div className="truncate pr-4">{dept.name}</div>
+                    <div className={`text-xs mt-0.5 ${isSelected ? 'text-purple-700' : 'text-gray-500'}`}>
+                      {count}名
+                    </div>
+                  </button>
+                  {isAdmin && (
+                    <button
+                      onClick={(e) => { e.stopPropagation(); handleDeleteDepartment(dept); }}
+                      disabled={isDeleting}
+                      className="absolute top-1 right-1 w-6 h-6 flex items-center justify-center rounded-md text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors disabled:opacity-50"
+                      aria-label={`${dept.name}を削除`}
+                    >
+                      {isDeleting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* メンバー一覧 */}
@@ -308,10 +440,62 @@ export function DepartmentManagement({ organizationId, organizationName, onBack 
         </div>
       )}
 
-      {!selectedDept && (
+      {!selectedDept && departments.length > 0 && (
         <div className="bg-white rounded-2xl shadow-lg p-8 text-center">
           <Building2 className="w-12 h-12 text-gray-300 mx-auto mb-3" />
           <p className="text-gray-500 text-sm">部門を選択してメンバーを管理してください</p>
+        </div>
+      )}
+
+      {/* 部門作成モーダル */}
+      {showCreateModal && (
+        <div
+          className="fixed inset-0 bg-black/50 flex items-center justify-center p-4"
+          style={{ zIndex: 200 }}
+          onClick={() => !creating && setShowCreateModal(false)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-xl w-full max-w-sm p-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-gray-900 font-bold">部門を作成</h3>
+              <button
+                onClick={() => !creating && setShowCreateModal(false)}
+                className="text-gray-400 hover:text-gray-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <label className="block text-sm text-gray-600 mb-1.5">部門名</label>
+            <input
+              type="text"
+              value={newDeptName}
+              onChange={(e) => setNewDeptName(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') handleCreateDepartment(); }}
+              maxLength={30}
+              autoFocus
+              placeholder="例: 広報、企画 など"
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent text-sm text-gray-900 placeholder:text-gray-400"
+            />
+            <p className="text-[11px] text-gray-400 mt-1">30文字以内</p>
+            <div className="flex gap-2 mt-4">
+              <button
+                onClick={() => !creating && setShowCreateModal(false)}
+                className="flex-1 px-4 py-2 text-sm font-medium text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors"
+              >
+                キャンセル
+              </button>
+              <button
+                onClick={handleCreateDepartment}
+                disabled={creating || !newDeptName.trim()}
+                className="flex-1 px-4 py-2 text-sm font-medium text-white bg-purple-600 rounded-lg hover:bg-purple-700 transition-colors disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
+              >
+                {creating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+                作成
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

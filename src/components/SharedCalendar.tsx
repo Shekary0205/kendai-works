@@ -1482,7 +1482,7 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
     });
   }, [participants, organizationMembers]);
 
-  const { filterMember, FilterBar, deptMap, isFujiryusai } = useMemberFilter({
+  const { filterMember, FilterBar, deptMap, departments } = useMemberFilter({
     organizationId,
     organizationName: organizationName || '',
     members: filterableParticipants,
@@ -1571,17 +1571,26 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
 
       fillRows(ws, sorted, 7);
 
-      // 6.5) 藤龍祭実行委員会の場合は部門ごとのシートも追加
-      if (isFujiryusai && deptMap.size > 0) {
-        const FUJIRYUSAI_DEPARTMENTS = ['内部', '外部', '広報', '企画', '門', '花火', '会計', '書記'];
+      // 6.5) 部門が登録されている団体は部門ごとのシートも追加
+      if (departments.length > 0 && deptMap.size > 0) {
         // 元シート名を「全体」へリネーム
         ws.name = '全体';
 
-        for (const dept of FUJIRYUSAI_DEPARTMENTS) {
+        const usedSheetNames = new Set<string>(['全体']);
+        for (const dept of departments) {
           const deptList = sorted.filter(m => (deptMap.get(m.id) || []).includes(dept));
           if (deptList.length === 0) continue;
 
-          const deptWs = wb.addWorksheet(dept);
+          // Excel シート名の制約 (31文字以内・記号禁止・重複不可) に合わせて整形
+          let sheetName = dept.replace(/[:\\/?*\[\]]/g, '_').substring(0, 31) || '部門';
+          let suffix = 1;
+          while (usedSheetNames.has(sheetName)) {
+            const base = sheetName.substring(0, 28);
+            sheetName = `${base}_${suffix++}`;
+          }
+          usedSheetNames.add(sheetName);
+
+          const deptWs = wb.addWorksheet(sheetName);
           deptWs.columns = [
             { width: 6 },
             { width: 24 },

@@ -14,7 +14,6 @@ import { projectId } from '../utils/supabase/info';
 import { UserProfile } from './UserProfile';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
 
-const DEPARTMENTS = ['内部', '外部', '企画', '広報', '門', '花火', '会計', '書記'] as const;
 
 interface Member {
   id: string;
@@ -51,6 +50,9 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
   const [selectedDept, setSelectedDept] = useState<string>('');
   const [selectedMember, setSelectedMember] = useState<{ id: string; name: string } | null>(null);
 
+  // 団体に登録された部門名リスト（順序保持）
+  const [departments, setDepartments] = useState<string[]>([]);
+
   const [members, setMembers] = useState<Member[]>([]);
   const [loadingMembers, setLoadingMembers] = useState(false);
 
@@ -85,6 +87,24 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
     view === 'profile' || view === 'attendance',
     () => setView('list')
   );
+
+  // 団体の部門リストを取得
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data } = await supabase
+          .from('organization_departments')
+          .select('name, created_at')
+          .eq('organization_id', organizationId)
+          .order('created_at', { ascending: true });
+        if (!cancelled) setDepartments((data || []).map((r: any) => r.name as string));
+      } catch (e) {
+        console.error('[DepartmentMembers] fetch dept list error:', e);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [organizationId]);
 
   // 部門メンバー取得
   const fetchMembers = useCallback(async (dept: string) => {
@@ -164,18 +184,22 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
         </div>
 
         <div className="bg-white rounded-2xl shadow-lg p-4">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            {DEPARTMENTS.map(d => (
-              <button
-                key={d}
-                onClick={() => handleSelectDept(d)}
-                className="flex items-center justify-between gap-2 px-4 py-3 bg-gradient-to-br from-blue-50 to-indigo-50 hover:from-blue-100 hover:to-indigo-100 border-2 border-blue-200 hover:border-blue-300 text-blue-800 rounded-xl transition-all font-bold text-sm shadow-sm hover:shadow-md"
-              >
-                <span>{d}</span>
-                <ChevronRight className="w-4 h-4 text-blue-500" />
-              </button>
-            ))}
-          </div>
+          {departments.length === 0 ? (
+            <p className="text-center text-gray-400 text-sm py-8">部門が登録されていません</p>
+          ) : (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {departments.map(d => (
+                <button
+                  key={d}
+                  onClick={() => handleSelectDept(d)}
+                  className="flex items-center justify-between gap-2 px-4 py-3 bg-gradient-to-br from-blue-50 to-indigo-50 hover:from-blue-100 hover:to-indigo-100 border-2 border-blue-200 hover:border-blue-300 text-blue-800 rounded-xl transition-all font-bold text-sm shadow-sm hover:shadow-md"
+                >
+                  <span>{d}</span>
+                  <ChevronRight className="w-4 h-4 text-blue-500" />
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     );

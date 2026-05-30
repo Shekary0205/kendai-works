@@ -1,6 +1,6 @@
 /**
  * メンバー絞り込みフィルタ
- * - 部門（藤龍祭実行委員会のみ）
+ * - 部門（部門が1つ以上登録されている全団体）
  * - 役職（管理者 / 会計 / メンバー / 役職入力値）
  *
  * 使い方:
@@ -14,8 +14,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Filter, X } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
-
-const FUJIRYUSAI_DEPARTMENTS = ['内部', '外部', '広報', '企画', '門', '花火', '会計', '書記'] as const;
 
 export interface FilterableMember {
   id: string;
@@ -52,14 +50,37 @@ function saveDeptCache(orgId: string, map: Map<string, string[]>) {
   } catch {}
 }
 
+// 部門リスト（部門名の配列）のキャッシュ
+const DEPT_LIST_CACHE_PREFIX = 'kw-deptlist:';
+function loadDeptListCache(orgId: string): string[] | null {
+  try {
+    const raw = localStorage.getItem(DEPT_LIST_CACHE_PREFIX + orgId);
+    if (!raw) return null;
+    const { data, timestamp } = JSON.parse(raw);
+    if (Date.now() - timestamp > DEPT_CACHE_TTL_MS) return null;
+    return Array.isArray(data) ? data : null;
+  } catch { return null; }
+}
+function saveDeptListCache(orgId: string, list: string[]) {
+  try {
+    localStorage.setItem(
+      DEPT_LIST_CACHE_PREFIX + orgId,
+      JSON.stringify({ data: list, timestamp: Date.now() }),
+    );
+  } catch {}
+}
+
 // API スロットル間隔。直近フェッチから 30 秒以内なら再フェッチをスキップ
 const FETCH_THROTTLE_MS = 30 * 1000;
 
 export function useMemberFilter({ organizationId, organizationName, members }: UseMemberFilterParams) {
-  const isFujiryusai = organizationName === '藤龍祭実行委員会';
   // localStorage キャッシュから初期化 (初回表示が即時)
   const [deptMap, setDeptMap] = useState<Map<string, string[]>>(() =>
-    isFujiryusai ? (loadDeptCache(organizationId) || new Map()) : new Map()
+    loadDeptCache(organizationId) || new Map()
+  );
+  // この団体に登録されている部門名リスト（順序保持）
+  const [departments, setDepartments] = useState<string[]>(() =>
+    loadDeptListCache(organizationId) || []
   );
   const [selectedDept, setSelectedDept] = useState<string | null>(null);
   const [selectedRole, setSelectedRole] = useState<string | null>(null);
@@ -67,23 +88,41 @@ export function useMemberFilter({ organizationId, organizationName, members }: U
   const lastFetchRef = useRef<number>(0);
   const supabase = createClient();
 
-  // 部門データ取得 (藤龍祭実行委員会のみ)
+  // 部門が1つ以上登録されている団体で部門フィルタを有効化（全団体共通）
+  const hasDepartments = departments.length > 0;
+  // 後方互換: 旧コードが参照する isFujiryusai
+  const isFujiryusai = organizationName === '藤龍祭実行委員会';
+
+  // 部門データ取得 (全団体共通)
   // - force=true で強制取得 (memberDepartmentsUpdated 等)
   // - それ以外は 30 秒スロットル (短時間の重複呼び出しをスキップ)
-  // - Direct Supabase access: organization_member_departments テーブル
+  // - Direct Supabase access: organization_departments / organization_member_departments
   const fetchDepartments = useCallback(async (force: boolean = false) => {
-    if (!isFujiryusai) return;
     const now = Date.now();
     if (!force && now - lastFetchRef.current < FETCH_THROTTLE_MS) return;
     lastFetchRef.current = now;
     try {
-      const { data, error } = await supabase
-        .from('organization_member_departments')
-        .select('user_id, department')
-        .eq('organization_id', organizationId);
-      if (error) throw error;
+      // 部門リスト（部門の定義）と所属割り当てを並行取得
+      const [listRes, assignRes] = await Promise.all([
+        supabase
+          .from('organization_departments')
+          .select('name, created_at')
+          .eq('organization_id', organizationId)
+          .order('created_at', { ascending: true }),
+        supabase
+          .from('organization_member_departments')
+          .select('user_id, department')
+          .eq('organization_id', organizationId),
+      ]);
+      if (listRes.error) throw listRes.error;
+      if (assignRes.error) throw assignRes.error;
+
+      const list = (listRes.data || []).map((r: any) => r.name as string);
+      setDepartments(list);
+      saveDeptListCache(organizationId, list);
+
       const m = new Map<string, string[]>();
-      for (const a of (data || []) as { user_id: string; department: string }[]) {
+      for (const a of (assignRes.data || []) as { user_id: string; department: string }[]) {
         const arr = m.get(a.user_id) || [];
         arr.push(a.department);
         m.set(a.user_id, arr);
@@ -93,7 +132,7 @@ export function useMemberFilter({ organizationId, organizationName, members }: U
     } catch (e) {
       console.error('[MemberFilter] fetch dept error:', e);
     }
-  }, [organizationId, isFujiryusai]);
+  }, [organizationId]);
 
   // 初回マウント (キャッシュがあればバックグラウンド更新のみ)
   useEffect(() => {
@@ -147,8 +186,8 @@ export function useMemberFilter({ organizationId, organizationName, members }: U
 
   // フィルタUI
   const FilterBar = () => {
-    // 藤龍祭実行委員会以外で役職が1種類しかない場合はフィルタ自体を出さない
-    if (!isFujiryusai && availableRoles.length <= 1) return null;
+    // 部門が無く、役職も1種類しかない場合はフィルタ自体を出さない
+    if (!hasDepartments && availableRoles.length <= 1) return null;
 
     return (
       <div className="mb-2">
@@ -172,8 +211,8 @@ export function useMemberFilter({ organizationId, organizationName, members }: U
 
         {showFilter && (
           <div className="mt-2 p-3 bg-gray-50 rounded-lg border border-gray-200 space-y-3">
-            {/* 部門 (藤龍祭のみ) */}
-            {isFujiryusai && (
+            {/* 部門 (部門が登録されている団体のみ) */}
+            {hasDepartments && (
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <span className="text-xs font-bold text-gray-700">部門</span>
@@ -189,7 +228,7 @@ export function useMemberFilter({ organizationId, organizationName, members }: U
                   )}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {FUJIRYUSAI_DEPARTMENTS.map(d => (
+                  {departments.map(d => (
                     <button
                       key={d}
                       type="button"
@@ -251,6 +290,8 @@ export function useMemberFilter({ organizationId, organizationName, members }: U
     filterMember,
     FilterBar,
     deptMap,
+    departments,
+    hasDepartments,
     isFujiryusai,
     selectedDept,
     selectedRole,

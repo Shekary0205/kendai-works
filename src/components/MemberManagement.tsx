@@ -72,11 +72,13 @@ export function MemberManagement({
 
   // 部門所属マップ（user_id -> department[]）
   const [departmentMap, setDepartmentMap] = useState<Map<string, string[]>>(new Map());
+  // この団体に登録されている部門名リスト（順序保持）
+  const [departments, setDepartments] = useState<string[]>([]);
 
-  // 藤龍祭実行委員会判定
-  const isFujiryusai = organizationName === '藤龍祭実行委員会';
+  // 部門が登録されている団体か（全団体共通）
+  const hasDepartments = departments.length > 0;
 
-  // 絞り込みフィルタ (藤龍祭のみ)
+  // 絞り込みフィルタ (部門が登録されている団体のみ)
   // - filterDepartment: '' = すべて / '__none__' = 未所属 / 部門名 = 該当部門のみ
   // - filterRole: '' = すべて / 'admin' / 'accountant' / 'member' のいずれか
   const [filterDepartment, setFilterDepartment] = useState<string>('');
@@ -139,23 +141,29 @@ export function MemberManagement({
         });
         setMembers(enrichedMembers);
 
-        // 3. 藤龍祭実行委員会の場合は部門情報も取得
-        if (isFujiryusai) {
-          try {
-            const { data: deptData } = await supabase
+        // 3. 部門リスト（定義）と所属情報を取得（全団体共通）
+        try {
+          const [listRes, assignRes] = await Promise.all([
+            supabase
+              .from('organization_departments')
+              .select('name, created_at')
+              .eq('organization_id', organizationId)
+              .order('created_at', { ascending: true }),
+            supabase
               .from('organization_member_departments')
               .select('user_id, department')
-              .eq('organization_id', organizationId);
-            const map = new Map<string, string[]>();
-            for (const a of (deptData || []) as { user_id: string; department: string }[]) {
-              const arr = map.get(a.user_id) || [];
-              arr.push(a.department);
-              map.set(a.user_id, arr);
-            }
-            setDepartmentMap(map);
-          } catch (e) {
-            console.error('[MemberMgmt] fetch departments error:', e);
+              .eq('organization_id', organizationId),
+          ]);
+          setDepartments((listRes.data || []).map((r: any) => r.name as string));
+          const map = new Map<string, string[]>();
+          for (const a of (assignRes.data || []) as { user_id: string; department: string }[]) {
+            const arr = map.get(a.user_id) || [];
+            arr.push(a.department);
+            map.set(a.user_id, arr);
           }
+          setDepartmentMap(map);
+        } catch (e) {
+          console.error('[MemberMgmt] fetch departments error:', e);
         }
       } catch (err) {
         console.error('Fetch members error:', err);
@@ -166,7 +174,7 @@ export function MemberManagement({
     };
 
     fetchMembers();
-  }, [organizationId, isFujiryusai, showDepartmentManagement]);
+  }, [organizationId, showDepartmentManagement]);
 
   // 権限変更の確認ダイアログを表示
   const handleChangeRole = (memberId: string, newRole: 'admin' | 'member' | 'accountant') => {
@@ -347,22 +355,14 @@ export function MemberManagement({
   const memberCount = members.filter(m => m.role === 'member').length;
   const accountantCount = members.filter(m => m.role === 'accountant').length;
 
-  // 利用可能な部門一覧 (departmentMap から実際に使われている部門名を抽出)
-  // 藤龍祭の固定 8 部門を順序基準にして、map に存在するもののみ並べる
-  const FUJIRYUSAI_DEPT_ORDER = ['幹部', '内部', '外部', '広報', '企画', '門', '花火', '会計', '書記'];
+  // 利用可能な部門一覧 (団体に登録された部門リストの順序を使用)
   const availableDepartments = useMemo(() => {
-    if (!isFujiryusai) return [] as string[];
-    const used = new Set<string>();
-    departmentMap.forEach(arr => arr.forEach(d => used.add(d)));
-    const ordered = FUJIRYUSAI_DEPT_ORDER.filter(d => used.has(d));
-    // 想定外の部門名があれば末尾に追加
-    used.forEach(d => { if (!ordered.includes(d)) ordered.push(d); });
-    return ordered;
-  }, [isFujiryusai, departmentMap]);
+    return departments;
+  }, [departments]);
 
   // 絞り込み後のメンバー
   // - 名前検索は全団体で有効 (部分一致・大小無視)
-  // - 部門 / 権限フィルタは藤龍祭実行委員会のみ
+  // - 部門 / 権限フィルタは部門が登録されている団体のみ
   const filteredMembers = useMemo(() => {
     const nameQuery = filterName.trim().toLowerCase();
     return members.filter(m => {
@@ -371,8 +371,8 @@ export function MemberManagement({
         const name = (m.name || '').toLowerCase();
         if (!name.includes(nameQuery)) return false;
       }
-      // 藤龍祭限定の追加フィルタ
-      if (isFujiryusai) {
+      // 部門が登録されている団体の追加フィルタ
+      if (hasDepartments) {
         if (filterDepartment) {
           const userDepts = departmentMap.get(m.id) || [];
           if (filterDepartment === '__none__') {
@@ -387,9 +387,9 @@ export function MemberManagement({
       }
       return true;
     });
-  }, [members, departmentMap, filterDepartment, filterRole, filterName, isFujiryusai]);
+  }, [members, departmentMap, filterDepartment, filterRole, filterName, hasDepartments]);
 
-  const isFiltering = !!filterName || (isFujiryusai && (!!filterDepartment || !!filterRole));
+  const isFiltering = !!filterName || (hasDepartments && (!!filterDepartment || !!filterRole));
 
   if (loading) {
     return (
@@ -436,6 +436,7 @@ export function MemberManagement({
       <DepartmentManagement
         organizationId={organizationId}
         organizationName={organizationName}
+        currentUserRole={currentUserRole}
         onBack={() => setShowDepartmentManagement(false)}
       />
     );
@@ -460,8 +461,8 @@ export function MemberManagement({
             </p>
           </div>
 
-          {/* 藤龍祭実行委員会の管理者のみ部門管理ボタンを表示 */}
-          {isFujiryusai && currentUserRole === 'admin' && (
+          {/* 管理者のみ部門管理ボタンを表示（全団体共通） */}
+          {currentUserRole === 'admin' && (
             <button
               onClick={() => setShowDepartmentManagement(true)}
               className="group flex items-center gap-3 w-full sm:w-auto px-4 py-3 bg-purple-50 hover:bg-purple-100 border-2 border-purple-200 hover:border-purple-400 rounded-xl transition-all text-left"
@@ -471,7 +472,7 @@ export function MemberManagement({
               </div>
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-bold text-purple-900">部門管理</p>
-                <p className="text-xs text-purple-700 mt-0.5">8つの部門への所属を管理</p>
+                <p className="text-xs text-purple-700 mt-0.5">部門の作成・所属の管理</p>
               </div>
               <ChevronRight className="w-5 h-5 text-purple-600 group-hover:translate-x-0.5 transition-transform flex-shrink-0" />
             </button>
@@ -579,8 +580,8 @@ export function MemberManagement({
           )}
         </div>
 
-        {/* 絞り込みフィルタ (藤龍祭実行委員会のみ) */}
-        {isFujiryusai && (
+        {/* 絞り込みフィルタ (部門が登録されている団体のみ) */}
+        {hasDepartments && (
           <div className="mb-4 p-3 bg-purple-50 border border-purple-100 rounded-lg">
             <div className="flex items-center gap-2 mb-2">
               <Filter className="w-4 h-4 text-purple-600" />
@@ -746,8 +747,8 @@ export function MemberManagement({
                       参加日: {new Date(member.joinedDate).toLocaleDateString('ja-JP')}
                     </p>
 
-                    {/* 藤龍祭実行委員会: 所属部門バッジ */}
-                    {isFujiryusai && (departmentMap.get(member.id) || []).length > 0 && (
+                    {/* 所属部門バッジ */}
+                    {hasDepartments && (departmentMap.get(member.id) || []).length > 0 && (
                       <div className="flex flex-wrap gap-1 mt-1.5">
                         {(departmentMap.get(member.id) || []).map(dept => (
                           <span

@@ -82,8 +82,9 @@ export function Dashboard({
   const [inSettingsModal, setInSettingsModal] = useState(false); // 設定画面内のモーダル (時間割など) 表示中
   const [showMeetingMinutes, setShowMeetingMinutes] = useState(false); // 議事録機能表示中
   const [inMeetingMinutesModal, setInMeetingMinutesModal] = useState(false); // 議事録系モーダル表示中
-  const [showDeptMembers, setShowDeptMembers] = useState(false); // 部門別メンバー一覧 (藤龍祭のみ)
+  const [showDeptMembers, setShowDeptMembers] = useState(false); // 部門別メンバー一覧
   const [inDeptMembersSubView, setInDeptMembersSubView] = useState(false); // 部門メンバー機能のサブビュー表示中
+  const [hasDepartments, setHasDepartments] = useState(false); // 部門が1つ以上登録されているか
 
   // ホーム画面に表示する Drive ピン留め
   type DrivePinHome = {
@@ -502,6 +503,31 @@ export function Dashboard({
     fetchNotifications();
     const interval = setInterval(fetchNotifications, 30000);
     return () => clearInterval(interval);
+  }, [organizationId]);
+
+  // 部門が1つ以上登録されているか (ホーム画面の部門メンバー一覧カード表示判定)
+  useEffect(() => {
+    let cancelled = false;
+    const fetchHasDepartments = async () => {
+      try {
+        const supabase = createClient();
+        const { count, error } = await supabase
+          .from('organization_departments')
+          .select('id', { count: 'exact', head: true })
+          .eq('organization_id', organizationId);
+        if (error) throw error;
+        if (!cancelled) setHasDepartments((count || 0) > 0);
+      } catch (error) {
+        console.error('Failed to fetch department count:', error);
+      }
+    };
+    fetchHasDepartments();
+    const onUpdated = () => fetchHasDepartments();
+    window.addEventListener('memberDepartmentsUpdated', onUpdated);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('memberDepartmentsUpdated', onUpdated);
+    };
   }, [organizationId]);
 
   // 全体通知（お知らせ）
@@ -981,8 +1007,8 @@ export function Dashboard({
                 <span className="text-blue-500 text-xs font-medium">›</span>
               </button>
 
-              {/* 部門別メンバー一覧（藤龍祭実行委員会のみ） */}
-              {organizationName === '藤龍祭実行委員会' && (
+              {/* 部門別メンバー一覧（部門が1つ以上登録されている団体） */}
+              {hasDepartments && (
                 <button
                   onClick={() => setShowDeptMembers(true)}
                   className="w-full flex items-center gap-3 bg-white rounded-xl shadow-sm p-4 hover:bg-blue-50 active:bg-blue-100 transition-colors text-left border-2 border-transparent hover:border-blue-200"
@@ -1599,8 +1625,8 @@ export function Dashboard({
         </div>
       )}
 
-      {/* 部門別メンバー一覧（藤龍祭実行委員会のみ、フルスクリーンオーバーレイ） */}
-      {showDeptMembers && organizationName === '藤龍祭実行委員会' && (
+      {/* 部門別メンバー一覧（部門が1つ以上登録されている団体、フルスクリーンオーバーレイ） */}
+      {showDeptMembers && (
         <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
           <div className="px-4 py-4">
             <DepartmentMembers

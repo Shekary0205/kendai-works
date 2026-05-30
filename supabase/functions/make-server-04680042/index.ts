@@ -1740,6 +1740,144 @@ app.get("/make-server-04680042/organizations/:organizationId/departments", async
   }
 });
 
+// ===== 部門リスト（部門の定義）API（全団体共通） =====
+
+// 団体の部門リストを取得（メンバーなら誰でも閲覧可）
+app.get("/make-server-04680042/organizations/:organizationId/department-list", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const { data: depts, error: fetchError } = await supabase
+      .from('organization_departments')
+      .select('id, name, created_at')
+      .eq('organization_id', organizationId)
+      .order('created_at', { ascending: true });
+    if (fetchError) {
+      console.error('Get department-list error:', fetchError);
+      return c.json({ error: '部門リストの取得に失敗しました' }, 500);
+    }
+
+    return c.json({ success: true, departments: depts || [] });
+  } catch (error) {
+    console.error('Get department-list error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// 部門を作成（管理者のみ）。body: { name: string }
+app.post("/make-server-04680042/organizations/:organizationId/department-list", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const body = await c.req.json();
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    if (!name) return c.json({ error: '部門名を入力してください' }, 400);
+    if (name.length > 30) return c.json({ error: '部門名は30文字以内で入力してください' }, 400);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    if (membership.role !== 'admin') return c.json({ error: '管理者のみ操作可能です' }, 403);
+
+    // 重複チェック
+    const { data: existing } = await supabase
+      .from('organization_departments').select('id')
+      .eq('organization_id', organizationId).eq('name', name).maybeSingle();
+    if (existing) return c.json({ error: '同名の部門が既に存在します' }, 409);
+
+    const { data: created, error: insertError } = await supabase
+      .from('organization_departments')
+      .insert({ organization_id: organizationId, name })
+      .select('id, name, created_at')
+      .single();
+    if (insertError) {
+      console.error('Create department error:', insertError);
+      return c.json({ error: '部門の作成に失敗しました' }, 500);
+    }
+
+    return c.json({ success: true, department: created });
+  } catch (error) {
+    console.error('Create department error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// 部門を削除（管理者のみ）。所属割り当ても合わせて削除する
+app.delete("/make-server-04680042/organizations/:organizationId/department-list/:deptId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const deptId = c.req.param('deptId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    if (membership.role !== 'admin') return c.json({ error: '管理者のみ操作可能です' }, 403);
+
+    // 対象部門を取得（団体スコープ確認）
+    const { data: dept } = await supabase
+      .from('organization_departments').select('id, name')
+      .eq('id', deptId).eq('organization_id', organizationId).maybeSingle();
+    if (!dept) return c.json({ error: '部門が見つかりません' }, 404);
+
+    // 所属割り当てを先に削除
+    const { error: assignDelError } = await supabase
+      .from('organization_member_departments').delete()
+      .eq('organization_id', organizationId).eq('department', dept.name);
+    if (assignDelError) {
+      console.error('Delete dept assignments error:', assignDelError);
+      return c.json({ error: '部門所属の削除に失敗しました' }, 500);
+    }
+
+    // 部門本体を削除
+    const { error: delError } = await supabase
+      .from('organization_departments').delete()
+      .eq('id', deptId).eq('organization_id', organizationId);
+    if (delError) {
+      console.error('Delete department error:', delError);
+      return c.json({ error: '部門の削除に失敗しました' }, 500);
+    }
+
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('Delete department error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
 // ユーザーの部門所属を更新（管理者のみ）
 // body: { departments: string[] }
 app.put("/make-server-04680042/organizations/:organizationId/users/:userId/departments", async (c) => {
@@ -1751,8 +1889,6 @@ app.put("/make-server-04680042/organizations/:organizationId/users/:userId/depar
 
     const body = await c.req.json();
     const departments: string[] = Array.isArray(body.departments) ? body.departments : [];
-    const allowedDepts = ['内部', '外部', '広報', '企画', '門', '花火', '会計', '書記'];
-    const filtered = departments.filter(d => allowedDepts.includes(d));
 
     const supabase = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
@@ -1767,6 +1903,13 @@ app.put("/make-server-04680042/organizations/:organizationId/users/:userId/depar
       .eq('organization_id', organizationId).maybeSingle();
     if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
     if (membership.role !== 'admin') return c.json({ error: '管理者のみ操作可能です' }, 403);
+
+    // 許可部門はこの団体に登録された部門リストから動的に取得
+    const { data: deptRows } = await supabase
+      .from('organization_departments').select('name')
+      .eq('organization_id', organizationId);
+    const allowedDepts = (deptRows || []).map((r: any) => r.name);
+    const filtered = departments.filter(d => allowedDepts.includes(d));
 
     // 対象ユーザーが団体メンバーか確認
     const { data: targetMembership } = await supabase
