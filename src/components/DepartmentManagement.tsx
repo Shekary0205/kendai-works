@@ -50,6 +50,7 @@ export function DepartmentManagement({ organizationId, organizationName, current
   const [newDeptName, setNewDeptName] = useState('');
   const [creating, setCreating] = useState(false);
   // 部門削除
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deletingDeptId, setDeletingDeptId] = useState<string | null>(null);
   const supabase = createClient();
   const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
@@ -277,16 +278,26 @@ export function DepartmentManagement({ organizationId, organizationName, current
 
       {/* 部門選択 */}
       <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <div className="flex items-center justify-between gap-3 mb-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
           <h3 className="text-gray-900 font-bold">部門を選択</h3>
           {isAdmin && (
-            <button
-              onClick={() => { setNewDeptName(''); setShowCreateModal(true); }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-bold bg-blue-600 text-white rounded-lg shadow-sm hover:bg-blue-700 active:bg-blue-800 transition-colors flex-shrink-0"
-            >
-              <Plus className="w-4 h-4" />
-              部門を作成
-            </button>
+            <div className="flex items-center gap-2 flex-shrink-0">
+              <button
+                onClick={() => { setNewDeptName(''); setShowCreateModal(true); }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-bold bg-blue-600 text-white rounded-lg shadow-sm hover:bg-blue-700 active:bg-blue-800 transition-colors"
+              >
+                <Plus className="w-4 h-4" />
+                部門を作成
+              </button>
+              <button
+                onClick={() => setShowDeleteModal(true)}
+                disabled={departments.length === 0}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-bold bg-white text-red-600 border-2 border-red-200 rounded-lg hover:bg-red-50 active:bg-red-100 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <Trash2 className="w-4 h-4" />
+                部門を削除
+              </button>
+            </div>
           )}
         </div>
 
@@ -306,38 +317,23 @@ export function DepartmentManagement({ organizationId, organizationName, current
             {departments.map(dept => {
               const count = deptCountMap.get(dept.name) || 0;
               const isSelected = selectedDept === dept.name;
-              const isDeleting = deletingDeptId === dept.id;
               return (
-                <div
+                <button
                   key={dept.id}
-                  className={`relative rounded-xl border-2 transition-all ${
+                  onClick={() => setSelectedDept(dept.name)}
+                  className={`flex flex-col items-center justify-center gap-1 px-3 py-4 rounded-xl border-2 transition-all ${
                     isSelected
                       ? 'bg-purple-50 border-purple-500 shadow-md'
                       : 'bg-white border-gray-200 hover:border-purple-300 hover:bg-purple-50/50'
                   }`}
                 >
-                  <button
-                    onClick={() => setSelectedDept(dept.name)}
-                    className="w-full flex flex-col items-center justify-center gap-1 px-3 py-4"
-                  >
-                    <span className={`text-sm font-bold text-center break-words leading-tight ${isAdmin ? 'px-5' : ''} ${isSelected ? 'text-purple-900' : 'text-gray-800'}`}>
-                      {dept.name}
-                    </span>
-                    <span className={`text-xs ${isSelected ? 'text-purple-600' : 'text-gray-400'}`}>
-                      {count}名
-                    </span>
-                  </button>
-                  {isAdmin && (
-                    <button
-                      onClick={(e) => { e.stopPropagation(); handleDeleteDepartment(dept); }}
-                      disabled={isDeleting}
-                      className="absolute top-1.5 right-1.5 w-7 h-7 flex items-center justify-center rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors disabled:opacity-50"
-                      aria-label={`${dept.name}を削除`}
-                    >
-                      {isDeleting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-                    </button>
-                  )}
-                </div>
+                  <span className={`text-sm font-bold text-center break-words leading-tight ${isSelected ? 'text-purple-900' : 'text-gray-800'}`}>
+                    {dept.name}
+                  </span>
+                  <span className={`text-xs ${isSelected ? 'text-purple-600' : 'text-gray-400'}`}>
+                    {count}名
+                  </span>
+                </button>
               );
             })}
           </div>
@@ -486,22 +482,97 @@ export function DepartmentManagement({ organizationId, organizationName, current
               className="w-full px-3.5 py-2.5 border-2 border-gray-200 rounded-lg focus:ring-2 focus:ring-blue-200 focus:border-blue-500 focus:outline-none text-sm text-gray-900 placeholder:text-gray-400"
             />
             <p className="text-[11px] text-gray-400 mt-1.5">30文字以内</p>
-            <div className="flex gap-2.5 mt-6">
+            <div className="flex gap-3 mt-6">
               <button
                 onClick={() => !creating && setShowCreateModal(false)}
-                className="flex-1 px-4 py-2.5 text-sm font-bold text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors"
+                className="flex-1 px-5 py-3 text-sm font-bold text-gray-700 bg-gray-100 rounded-xl hover:bg-gray-200 transition-colors"
               >
                 キャンセル
               </button>
               <button
                 onClick={handleCreateDepartment}
                 disabled={creating || !newDeptName.trim()}
-                className="flex-1 px-4 py-2.5 text-sm font-bold text-white bg-blue-600 rounded-lg hover:bg-blue-700 active:bg-blue-800 transition-colors disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
+                className="flex-1 px-5 py-3 text-sm font-bold text-white bg-blue-600 rounded-xl shadow-sm hover:bg-blue-700 active:bg-blue-800 transition-colors disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
               >
                 {creating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
                 作成
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* 部門削除モーダル (現在の部門一覧から選んで削除) */}
+      {showDeleteModal && (
+        <div
+          className="fixed inset-0 bg-black/50 flex items-center justify-center p-4"
+          style={{ zIndex: 200 }}
+          onClick={() => !deletingDeptId && setShowDeleteModal(false)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-xl w-full max-w-sm p-6 flex flex-col"
+            style={{ maxHeight: '80vh' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between mb-5">
+              <h3 className="text-gray-900 font-bold flex items-center gap-2">
+                <span className="w-8 h-8 bg-red-100 rounded-lg flex items-center justify-center">
+                  <Trash2 className="w-4 h-4 text-red-600" />
+                </span>
+                部門を削除
+              </h3>
+              <button
+                onClick={() => !deletingDeptId && setShowDeleteModal(false)}
+                className="p-1.5 -mr-1.5 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {departments.length === 0 ? (
+              <div className="text-center py-8">
+                <Building2 className="w-10 h-10 text-gray-300 mx-auto mb-2" />
+                <p className="text-gray-500 text-sm">削除できる部門がありません</p>
+              </div>
+            ) : (
+              <>
+                <p className="text-xs text-gray-500 mb-3">
+                  削除する部門の「削除」を押してください。所属している割り当ても解除されます。
+                </p>
+                <div className="flex-1 overflow-y-auto -mx-1 px-1 space-y-2">
+                  {departments.map(dept => {
+                    const count = deptCountMap.get(dept.name) || 0;
+                    const isDeleting = deletingDeptId === dept.id;
+                    return (
+                      <div
+                        key={dept.id}
+                        className="flex items-center justify-between gap-3 px-3.5 py-3 bg-gray-50 border border-gray-200 rounded-xl"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-gray-800 truncate">{dept.name}</p>
+                          <p className="text-xs text-gray-400 mt-0.5">{count}名所属</p>
+                        </div>
+                        <button
+                          onClick={() => handleDeleteDepartment(dept)}
+                          disabled={!!deletingDeptId}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-bold text-red-600 bg-white border-2 border-red-200 rounded-lg hover:bg-red-50 active:bg-red-100 transition-colors disabled:opacity-40 flex-shrink-0"
+                        >
+                          {isDeleting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+                          削除
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+
+            <button
+              onClick={() => !deletingDeptId && setShowDeleteModal(false)}
+              className="mt-5 w-full px-5 py-3 text-sm font-bold text-gray-700 bg-gray-100 rounded-xl hover:bg-gray-200 transition-colors"
+            >
+              閉じる
+            </button>
           </div>
         </div>
       )}
