@@ -1468,7 +1468,6 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [diagClicks, setDiagClicks] = useState(0); // 一時診断用
   const supabase = createClient();
 
   // モーダル開閉アニメーション
@@ -1766,7 +1765,7 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
           <p className="text-gray-500 text-sm mb-2">出席状況</p>
           <button
             type="button"
-            onClick={() => { setDiagClicks(c => c + 1); setShowModal(true); }}
+            onClick={() => setShowModal(true)}
             className="w-full flex items-center justify-between px-3 py-2.5 bg-white border border-rose-200 hover:bg-rose-50 rounded-lg transition-colors"
           >
             <div className="flex items-center gap-3 text-sm">
@@ -1779,7 +1778,7 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
                 欠席 {absentees.length}名
               </span>
             </div>
-            <span className="text-rose-600 text-xs font-medium">一覧を見る ({diagClicks}) ›</span>
+            <span className="text-rose-600 text-xs font-medium">一覧を見る ›</span>
           </button>
         </div>
       </div>
@@ -1787,8 +1786,8 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
       {/* 出席者・欠席者一覧モーダル（Portalで body にレンダー、親のスタッキングコンテキストを回避） */}
       {attendanceModal.render && createPortal(
         <div
-          className={`fixed inset-0 z-[9999] flex items-end sm:items-center justify-center sm:p-4 bg-black/50 ring-4 ring-red-600 ${attendanceModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
-          style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+          className={`fixed inset-0 z-[200] flex items-end sm:items-center justify-center sm:p-4 bg-black/50 ${attendanceModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
+          style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)', zIndex: 200 }}
           onClick={attendanceModal.requestClose}
           onTouchMove={(e) => e.preventDefault()}
         >
