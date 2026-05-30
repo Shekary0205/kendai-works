@@ -7,6 +7,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { fetchSWR, getCached, endpoints, updateCachedData } from '../utils/dataCache';
 import { useMemberFilter } from './MemberFilterBar';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
+import { useIOSPWA } from '../hooks/useIOSPWA';
 
 interface Assignee {
   id: string;
@@ -1869,6 +1870,7 @@ interface ProjectModalProps {
 
 function ProjectModal({ mode, project, organizationId, organizationName, organizationMembers, crossOrgMemberGroups = [], onClose, onSave }: ProjectModalProps & { organizationId: string; organizationName: string }) {
   const { filterMember, FilterBar, departments, hasDepartments } = useMemberFilter({ organizationId, organizationName, members: organizationMembers });
+  const { viewportHeight, isMobile } = useIOSPWA();
   const [title, setTitle] = useState(project?.title || '');
   const [description, setDescription] = useState(project?.description || '');
   const [status] = useState(project?.status === 'completed' ? 'completed' : 'in-progress');
@@ -1918,7 +1920,7 @@ function ProjectModal({ mode, project, organizationId, organizationName, organiz
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-white flex flex-col" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+    <div className="fixed inset-0 z-50 bg-white flex flex-col" style={{ height: isMobile ? `${viewportHeight}px` : undefined, paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
       <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-gray-200 flex-shrink-0" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 0.75rem)' }}>
         <h3 className="text-gray-900 font-bold">{mode === 'create' ? '新規案件追加' : '案件編集'}</h3>
         <button
@@ -2153,6 +2155,7 @@ interface TaskModalProps {
 
 function TaskModal({ mode, task, organizationId, organizationName, organizationMembers, crossOrgMemberGroups = [], onClose, onSave }: TaskModalProps) {
   const { filterMember, FilterBar } = useMemberFilter({ organizationId, organizationName, members: organizationMembers });
+  const { viewportHeight, isMobile } = useIOSPWA();
   const [title, setTitle] = useState(task?.title || '');
   const [description, setDescription] = useState(task?.description || '');
   const [dueDate, setDueDate] = useState(task?.due_date || '');
@@ -2189,7 +2192,7 @@ function TaskModal({ mode, task, organizationId, organizationName, organizationM
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-white flex flex-col" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+    <div className="fixed inset-0 z-50 bg-white flex flex-col" style={{ height: isMobile ? `${viewportHeight}px` : undefined, paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
       <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-gray-200 flex-shrink-0" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 0.75rem)' }}>
         <h3 className="text-gray-900 font-bold">{mode === 'create' ? 'タスク追加' : 'タスク編集'}</h3>
         <button
@@ -2416,6 +2419,7 @@ function TaskDetailView({
   onToggleComplete
 }: TaskDetailViewProps) {
   const { filterMember, FilterBar } = useMemberFilter({ organizationId, organizationName, members: organizationMembers });
+  const { viewportHeight, isMobile } = useIOSPWA();
   const [currentTask, setCurrentTask] = useState<ProjectTask>(task);
   const [comments, setComments] = useState<TaskComment[]>([]);
   const [loadingComments, setLoadingComments] = useState(true);
@@ -2885,7 +2889,7 @@ function TaskDetailView({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-gray-50 flex flex-col" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+    <div className="fixed inset-0 z-50 bg-gray-50 flex flex-col" style={{ height: isMobile ? `${viewportHeight}px` : undefined, paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
       {/* ヘッダー - 固定 */}
       <div className="flex-shrink-0 bg-white border-b border-gray-200 px-4 py-4 sm:px-6" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 1rem)' }}>
         <div className="max-w-4xl mx-auto flex items-center gap-4">
