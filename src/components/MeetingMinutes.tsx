@@ -1229,50 +1229,53 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
       const pdfH = pdf.internal.pageSize.getHeight();
       const imgW = pdfW;
 
-      // === 安全なページ区切り位置を収集 ===
-      // テキスト行・画像などの要素を途中で分断しないよう、
-      // 「ここで切ってよい」Y座標 (canvas px) の集合を作る。
-      const containerTop = el.getBoundingClientRect().top;
-      const toCanvasY = (clientY: number) => Math.round((clientY - containerTop) * SCALE);
-      const safeCutSet = new Set<number>();
-      safeCutSet.add(0);
-      safeCutSet.add(canvas.height);
-      // トップレベルブロック(タイトル・表・各セクション・画像群)の上下端
-      Array.from(el.children).forEach((child) => {
-        const r = (child as HTMLElement).getBoundingClientRect();
-        safeCutSet.add(toCanvasY(r.top));
-        safeCutSet.add(toCanvasY(r.bottom));
-      });
-      // テンプレート内のすべてのテキスト要素について、1行ごとの境界を
-      // 区切り候補に追加する(行の途中=縦位置で切れないようにするため)。
-      const allEls = [el, ...Array.from(el.querySelectorAll<HTMLElement>('*'))];
-      allEls.forEach((node) => {
-        // 画像など分断不可ブロックは上下端のみ候補に(内部では切らない)
-        if (node.hasAttribute('data-pdf-atomic')) {
-          const r = node.getBoundingClientRect();
-          safeCutSet.add(toCanvasY(r.top));
-          safeCutSet.add(toCanvasY(r.bottom));
-          return;
-        }
-        // 直接テキストを持つ要素は、その描画行ごとの下端を候補にする
-        const hasDirectText = Array.from(node.childNodes).some(
-          (c) => c.nodeType === Node.TEXT_NODE && (c.textContent || '').trim().length > 0,
-        );
-        if (!hasDirectText) return;
-        try {
-          const range = document.createRange();
-          range.selectNodeContents(node);
-          const rects = range.getClientRects();
-          for (let i = 0; i < rects.length; i++) {
-            // 行の上端・下端どちらも候補に(行間で確実に切れるように)
-            safeCutSet.add(toCanvasY(rects[i].top));
-            safeCutSet.add(toCanvasY(rects[i].bottom));
+      // === ピクセル解析で「文字が無い余白の行」を検出 ===
+      // DOM の getClientRects は WebView 差異で行を取れないことがあるため、
+      // 生成済みキャンバスのピクセルを直接走査し、インク(文字/画像)が
+      // 無い行だけを改ページ可能位置とする。これにより行の途中(縦位置)で
+      // 文字が分断されることが無くなる。
+      const W = canvas.width;
+      const H = canvas.height;
+      const srcCtx = canvas.getContext('2d');
+      // インクのある行(=文字や画像がある行)を 1 とするフラグ配列
+      const inkRow = new Uint8Array(H);
+      let pixels: Uint8ClampedArray | null = null;
+      try {
+        if (srcCtx) pixels = srcCtx.getImageData(0, 0, W, H).data;
+      } catch (e) {
+        console.warn('[Minutes] getImageData 失敗(余白検出をスキップ):', e);
+      }
+      if (pixels) {
+        const imgData = pixels;
+        const sampleStep = 2;          // x 方向のサンプリング間隔(高速化)
+        const inkLuminance = 175;       // これより暗ければ「インク」とみなす
+        const inkCountThreshold = 1;    // 行内のインク画素がこの数を超えたら inkRow=1
+        for (let y = 0; y < H; y++) {
+          const base = y * W * 4;
+          let ink = 0;
+          for (let x = 0; x < W; x += sampleStep) {
+            const i = base + x * 4;
+            const a = imgData[i + 3];
+            if (a < 16) continue;
+            const r = imgData[i], g = imgData[i + 1], b = imgData[i + 2];
+            const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+            if (lum < inkLuminance) {
+              ink++;
+              if (ink > inkCountThreshold) break;
+            }
           }
-        } catch { /* noop */ }
-      });
-      const safeCuts = Array.from(safeCutSet)
-        .filter((y) => y >= 0 && y <= canvas.height)
-        .sort((a, b) => a - b);
+          inkRow[y] = ink > inkCountThreshold ? 1 : 0;
+        }
+      }
+      // 連続する余白行の長さ(上方向/下方向)を求め、十分に厚い余白帯の
+      // 中央付近でのみ切れるようにする(文字のすぐ脇で切らない)。
+      const upClean = new Int32Array(H);
+      const downClean = new Int32Array(H);
+      for (let y = 0; y < H; y++) upClean[y] = inkRow[y] ? 0 : (y > 0 ? upClean[y - 1] + 1 : 1);
+      for (let y = H - 1; y >= 0; y--) downClean[y] = inkRow[y] ? 0 : (y < H - 1 ? downClean[y + 1] + 1 : 1);
+      const bandHalf = Math.max(3, Math.round(3 * SCALE)); // 余白帯の上下に必要な厚み
+      const isCuttable = (y: number) =>
+        !inkRow[y] && upClean[y] >= bandHalf && downClean[y] >= bandHalf;
 
       // === ページ分割 ===
       // 1ページ分の高さ(canvas px) と px→mm 換算
@@ -1283,24 +1286,23 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
       let pageStart = 0;
       let isFirstPage = true;
       let safety = 0;
-      while (pageStart < canvas.height - guardPx && safety < 200) {
+      while (pageStart < H - guardPx && safety < 300) {
         safety++;
-        // 1ページに収まる最大量(余分な余白は作らない)。
-        // 行境界でのみ切るため、結果的に行が途中で切れることはない。
-        const target = pageStart + pageHeightPx;
         let cut: number;
-        if (pageStart + pageHeightPx >= canvas.height) {
+        if (pageStart + pageHeightPx >= H) {
           // 残りが1ページに収まる
-          cut = canvas.height;
+          cut = H;
         } else {
-          // pageStart より大きく target 以下で最大の安全な区切りを選ぶ
-          const candidates = safeCuts.filter((y) => y > pageStart + guardPx && y <= target + guardPx);
-          if (candidates.length > 0) {
-            cut = candidates[candidates.length - 1];
-          } else {
-            // 1要素がページ高さを超える場合のみ、やむを得ず機械的に切る
-            cut = Math.min(pageStart + pageHeightPx, canvas.height);
+          // target(1ページ最大)から上に走査し、最初に見つかる余白行で切る。
+          // ページが極端に小さくならないよう最低でも 40% は進める。
+          const target = Math.min(Math.floor(pageStart + pageHeightPx), H - 1);
+          const minProgress = pageStart + Math.floor(pageHeightPx * 0.4);
+          let found = -1;
+          for (let y = target; y > minProgress; y--) {
+            if (isCuttable(y)) { found = y; break; }
           }
+          // 余白行が無い場合(1要素がページより大きい等)はやむを得ず機械的に切る
+          cut = found > 0 ? found : Math.min(Math.floor(pageStart + pageHeightPx), H);
         }
         const sliceH = Math.round(cut - pageStart);
         if (sliceH <= 0) break;
