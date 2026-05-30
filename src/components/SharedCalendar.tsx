@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useMemberFilter } from './MemberFilterBar';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
+import { useIOSPWA } from '../hooks/useIOSPWA';
 import { ChevronLeft, ChevronRight, Plus, X, Users as UsersIcon, Building2, MessageCircle, Send, Pencil, Trash2, Loader2, User, Clock, Calendar as CalendarIcon, MapPin, FileText, CheckSquare, Square, Bell, BellOff, Download, ExternalLink, Link2, Search } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -1906,6 +1907,8 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
   // モーダル開閉アニメ（mountと同時に表示、requestCloseでアニメ後に親へonClose通知）
   const animModal = useAnimatedModal(true, onClose);
   const handleAnimatedClose = animModal.requestClose;
+  // キーボード表示時にカード高さをビューポートに追従させ、入力欄をキーボード上に残す
+  const { viewportHeight, isMobile } = useIOSPWA();
 
   // コメントの初期stateをキャッシュから同期取得（ロード時間ゼロ化）
   const commentsUrl = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}/${event.id}/comments`;
@@ -2033,11 +2036,12 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
       onClick={handleAnimatedClose}
     >
       <div
-        className={`bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-2xl max-h-[90vh] sm:max-h-[90vh] overflow-y-auto overscroll-contain relative z-10 ${animModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
+        className={`bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-2xl max-h-[90vh] sm:max-h-[90vh] flex flex-col overflow-hidden overscroll-contain relative z-10 ${animModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
+        style={isMobile ? { height: `${viewportHeight * 0.9}px` } : undefined}
         onClick={(e) => e.stopPropagation()}
       >
         {/* ヘッダー（イベントカラー） */}
-        <div className={`${event.color} px-4 sm:px-6 py-4 sm:py-6 rounded-t-2xl`}>
+        <div className={`${event.color} px-4 sm:px-6 py-4 sm:py-6 rounded-t-2xl flex-shrink-0`}>
           <div className="flex items-start justify-between">
             <div className="flex-1 min-w-0">
               <h3 className="text-white text-lg sm:text-xl font-bold truncate">{event.title}</h3>
@@ -2066,8 +2070,7 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
         </div>
 
         <div
-          className="p-4 sm:p-6 space-y-4 sm:space-y-5"
-          style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))' }}
+          className="p-4 sm:p-6 space-y-4 sm:space-y-5 flex-1 overflow-y-auto min-h-0"
         >
           {/* 日時 */}
           <div className="flex items-start gap-3">
@@ -2251,33 +2254,6 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
               )}
             </div>
 
-            {/* コメント入力 */}
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={newComment}
-                onChange={(e) => setNewComment(e.target.value)}
-                placeholder="コメントを入力..."
-                className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    addComment();
-                  }
-                }}
-              />
-              <button
-                onClick={addComment}
-                disabled={!newComment.trim() || sendingComment}
-                className="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-              >
-                {sendingComment ? (
-                  <Loader2 className="w-5 h-5 animate-spin" />
-                ) : (
-                  <Send className="w-5 h-5" />
-                )}
-              </button>
-            </div>
           </div>
 
           {/* アクションボタン */}
@@ -2309,6 +2285,39 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
                 閉じる
               </button>
             )}
+          </div>
+        </div>
+
+        {/* コメント入力（flex-shrink-0 でカード下部に固定。キーボード表示時も上に残る） */}
+        <div
+          className="flex-shrink-0 border-t border-gray-200 bg-white px-4 sm:px-6 py-3"
+          style={{ paddingBottom: 'calc(0.75rem + env(safe-area-inset-bottom, 0px))' }}
+        >
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={newComment}
+              onChange={(e) => setNewComment(e.target.value)}
+              placeholder="コメントを入力..."
+              className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  addComment();
+                }
+              }}
+            />
+            <button
+              onClick={addComment}
+              disabled={!newComment.trim() || sendingComment}
+              className="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            >
+              {sendingComment ? (
+                <Loader2 className="w-5 h-5 animate-spin" />
+              ) : (
+                <Send className="w-5 h-5" />
+              )}
+            </button>
           </div>
         </div>
       </div>

@@ -144,6 +144,8 @@ export function ProjectManagement({
   })();
   const [projects, setProjects] = useState<Project[]>(initialProjects);
   const [loading, setLoading] = useState(initialProjects.length === 0);
+  // キーボード表示時にビューポート高さへ追従させる（入力欄がキーボード上に残る）
+  const { viewportHeight, isMobile } = useIOSPWA();
   // デフォルトで全案件のタスク一覧を開いた状態にする。
   // 折りたたんだ案件のみを collapsedProjects で記録する（= 反転管理）。
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(new Set());
@@ -1694,7 +1696,7 @@ export function ProjectManagement({
 
       {/* 案件ノートモーダル - 全画面表示 */}
       {showProjectNotesModal && notesProject && (
-        <div className="fixed inset-0 z-50 bg-white flex flex-col">
+        <div className="fixed inset-0 z-50 bg-white flex flex-col" style={{ height: isMobile ? `${viewportHeight}px` : undefined, paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
           {/* ヘッダー */}
           <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 bg-white flex-shrink-0">
             <div className="flex items-center gap-3">
