@@ -294,7 +294,7 @@ export async function prefetchDashboardData(orgId: string, accessToken: string):
   // ↓は除外 (画面遷移時に lazy fetch する)
   // - crossOrgConversations: チャットタブを開いた時で十分
   // - organizationConnections: 同上
-  // - expenseCounts / projects / budgetItems / todosAll: 各機能タップ時
+  // - expenseCounts / budgetItems: 各機能タップ時
   const now = new Date();
   const mainUrls = [
     endpoints.notifications(orgId),
@@ -306,6 +306,16 @@ export async function prefetchDashboardData(orgId: string, accessToken: string):
   ];
 
   await Promise.allSettled(mainUrls.map(url => prefetch(url, init)));
+
+  // 第2段: ホーム画面には不要だが、ユーザがすぐ開きやすい案件管理データを
+  // 第1段が落ち着いた後に先読みしておく。
+  // - 第1段(6件)と並列に投げると Edge Function が混雑して 504 になりやすいため
+  //   あえて第1段の settle 後に直列で実行する。
+  // - これにより案件管理を初めて開いたときの「約1秒のロード」を解消できる
+  //   (ProjectManagement は getCached でキャッシュを同期初期化するため)。
+  await Promise.allSettled([
+    prefetch(endpoints.projects(orgId), init),
+  ]);
 
   // 第2段のメッセージ大量先読みは廃止。
   // 各会話を開いた時に Realtime + 個別 fetch で取得する設計に移行済み。
