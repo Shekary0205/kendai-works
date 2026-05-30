@@ -795,45 +795,8 @@ export function ProjectManagement({
     return { labels, isEveryone: false };
   };
 
-  // 初回のみ: 自分の所属部門をデフォルトの絞り込みタブとして選択
-  // 複数所属している場合の優先順位:
-  //   1) 自分が担当する「進行中」案件数が多い部門
-  //   2) 登録されている「進行中」案件数が多い部門
-  //   3) 自分が担当する「完了済み」案件数が多い部門
-  //   4) 登録されている「完了済み」案件数が多い部門
-  //   5) いずれも同数ならタブ順（左から早い方）の部門
-  const didInitDeptRef = useRef(false);
-  useEffect(() => {
-    if (didInitDeptRef.current) return;
-    if (!hasDepartments) return;
-    if (loading) return; // 案件データが揃ってから判定
-    // 自分の所属部門（タブ表示順を保持）
-    const candidates = orgDepartments.filter(d => myDepartments.includes(d));
-    if (candidates.length === 0) return;
-    didInitDeptRef.current = true;
-    const isMine = (p: Project) => p.assignees.some(a => a.id === currentUserId);
-    const scored = candidates.map((d, idx) => {
-      const inDept = projects.filter(p => getProjectDepartments(p).includes(d));
-      const active = inDept.filter(p => !isCompleted(p.status));
-      const done = inDept.filter(p => isCompleted(p.status));
-      return {
-        dept: d,
-        order: idx,
-        myActiveCount: active.filter(isMine).length,
-        totalActiveCount: active.length,
-        myDoneCount: done.filter(isMine).length,
-        totalDoneCount: done.length,
-      };
-    });
-    scored.sort((a, b) =>
-      (b.myActiveCount - a.myActiveCount) ||
-      (b.totalActiveCount - a.totalActiveCount) ||
-      (b.myDoneCount - a.myDoneCount) ||
-      (b.totalDoneCount - a.totalDoneCount) ||
-      (a.order - b.order)
-    );
-    setSelectedDept(scored[0].dept);
-  }, [hasDepartments, loading, orgDepartments, myDepartments, projects, currentUserId]);
+  // 部門タブはデフォルトで「すべて」(selectedDept === null) を選択した状態にする。
+  // （以前は自分の所属部門を優先順位づけで自動選択していたが廃止）
 
   // 表示優先度: 0=自分が担当者 / 1=自分の所属部門の案件 / 2=その他
   const projectSortRank = (p: Project) => {
