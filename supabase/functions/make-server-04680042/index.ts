@@ -4772,7 +4772,8 @@ app.post("/make-server-04680042/projects/:organizationId", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
     const organizationId = c.req.param('organizationId');
-    const { title, description, status, priority, startDate, dueDate, assigneeIds, department, departments } = await c.req.json();
+    const { title, description, status, priority, startDate, dueDate, assigneeIds, department, departments, sendNotification } = await c.req.json();
+    const shouldNotify = sendNotification !== false;
     // 担当部門（複数）。後方互換で単一 department も受け付ける
     const deptArray: string[] = Array.isArray(departments)
       ? departments.filter((d: any) => typeof d === 'string' && d)
@@ -4845,6 +4846,27 @@ app.post("/make-server-04680042/projects/:organizationId", async (c) => {
 
       if (assigneeError) {
         console.error('Assignee insert error:', assigneeError);
+      }
+
+      // 担当者（自分以外）に通知を送信
+      if (shouldNotify) {
+        const creatorName = user.user_metadata?.name || user.email;
+        for (const assigneeId of assigneeIds) {
+          if (assigneeId !== user.id) {
+            await createNotification(
+              supabase,
+              assigneeId,
+              organizationId,
+              'project_assigned',
+              '案件の担当者に追加されました',
+              `${creatorName}さんから案件「${title}」の担当者に追加されました`,
+              user.id,
+              creatorName,
+              project.id,
+              'projects'
+            );
+          }
+        }
       }
     }
 
@@ -6565,7 +6587,8 @@ app.post("/make-server-04680042/projects/:organizationId/:projectId/tasks", asyn
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
     const organizationId = c.req.param('organizationId');
     const projectId = c.req.param('projectId');
-    const { title, description, dueDate, location, assigneeIds } = await c.req.json();
+    const { title, description, dueDate, location, assigneeIds, sendNotification } = await c.req.json();
+    const shouldNotify = sendNotification !== false;
 
     if (!accessToken) {
       return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
@@ -6648,20 +6671,22 @@ app.post("/make-server-04680042/projects/:organizationId/:projectId/tasks", asyn
       await supabase.from('todo_assignees').insert(todoAssigneeInserts);
 
       // 担当者（自分以外）に通知を送信
-      for (const assigneeId of assigneeIds) {
-        if (assigneeId !== user.id) {
-          await createNotification(
-            supabase,
-            assigneeId,
-            organizationId,
-            'task_assigned',
-            'タスクが割り当てられました',
-            `${creatorName}さんから「${title}」が割り当てられました`,
-            user.id,
-            creatorName,
-            task.id,
-            'todo'
-          );
+      if (shouldNotify) {
+        for (const assigneeId of assigneeIds) {
+          if (assigneeId !== user.id) {
+            await createNotification(
+              supabase,
+              assigneeId,
+              organizationId,
+              'task_assigned',
+              'タスクが割り当てられました',
+              `${creatorName}さんから「${title}」が割り当てられました`,
+              user.id,
+              creatorName,
+              task.id,
+              'todo'
+            );
+          }
         }
       }
     }
@@ -12962,6 +12987,7 @@ async function createNotification(
       'mention',
       'task_assigned',
       'task_comment',
+      'project_assigned',
       'role_changed',
       'new_member',
       'manual_added',

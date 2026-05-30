@@ -285,6 +285,8 @@ export function Dashboard({
       setInitialSurveyId(surveyId);
       setActiveTabState('more');
       setMoreSubView('survey');
+    } else if (link === 'projects') {
+      setActiveTab('projects');
     }
   }, [setActiveTab, setMoreSubView]);
 

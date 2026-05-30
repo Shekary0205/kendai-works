@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Plus, X, ChevronDown, ChevronRight, Edit2, Trash2, CheckCircle, Clock, AlertCircle, Folder, Calendar, User, List, MapPin, Loader2, Users, ArrowLeft, Send, StickyNote, Pencil, History, FileText, MessageCircle, ListTodo, CheckSquare, Square, Building2, Share2, ClipboardList, Pin } from 'lucide-react';
+import { Plus, X, ChevronDown, ChevronRight, Edit2, Trash2, CheckCircle, Clock, AlertCircle, Folder, Calendar, User, List, MapPin, Loader2, Users, ArrowLeft, Send, StickyNote, Pencil, History, FileText, MessageCircle, ListTodo, CheckSquare, Square, Building2, Share2, ClipboardList, Pin, Bell } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -397,6 +397,7 @@ export function ProjectManagement({
     dueDate: string;
     assigneeIds: string[];
     departments: string[];
+    sendNotification: boolean;
   }) => {
     try {
       const { data: { session } } = await supabase.auth.getSession();
@@ -439,6 +440,7 @@ export function ProjectManagement({
     dueDate: string;
     assigneeIds: string[];
     departments: string[];
+    sendNotification: boolean;
   }) => {
     try {
       const { data: { session } } = await supabase.auth.getSession();
@@ -558,6 +560,7 @@ export function ProjectManagement({
     dueDate: string;
     location: string;
     assigneeIds: string[];
+    sendNotification: boolean;
   }) => {
     try {
       const { data: { session } } = await supabase.auth.getSession();
@@ -1754,6 +1757,7 @@ interface ProjectModalProps {
     dueDate: string;
     assigneeIds: string[];
     departments: string[];
+    sendNotification: boolean;
   }) => Promise<void>;
 }
 
@@ -1772,6 +1776,8 @@ function ProjectModal({ mode, project, organizationId, organizationName, organiz
   const toggleDepartment = (d: string) => {
     setSelectedDepartments(prev => prev.includes(d) ? prev.filter(x => x !== d) : [...prev, d]);
   };
+  // 担当者への通知送信ON/OFF（デフォルトON）
+  const [sendNotification, setSendNotification] = useState(true);
   const [selectedAssignees, setSelectedAssignees] = useState<string[]>(
     project?.assignees.map(a => a.id) || []
   );
@@ -1800,6 +1806,7 @@ function ProjectModal({ mode, project, organizationId, organizationName, organiz
       dueDate,
       assigneeIds: selectedAssignees,
       departments: selectedDepartments,
+      sendNotification,
     });
     setSaving(false);
   };
@@ -1947,6 +1954,23 @@ function ProjectModal({ mode, project, organizationId, organizationName, organiz
             )}
           </div>
 
+          {mode === 'create' && (
+            <div className="flex items-center justify-between py-2 border-t border-gray-100 pt-4">
+              <label className="flex items-center gap-2 text-gray-700">
+                <Bell className="w-4 h-4" />
+                担当者に通知を送信
+              </label>
+              <button
+                type="button"
+                onClick={() => setSendNotification(!sendNotification)}
+                className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${sendNotification ? 'bg-blue-600' : 'bg-gray-300'}`}
+                aria-pressed={sendNotification}
+              >
+                <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${sendNotification ? 'translate-x-6' : 'translate-x-1'}`} />
+              </button>
+            </div>
+          )}
+
           <div className="flex gap-3 pt-4">
             <button
               type="button"
@@ -1991,6 +2015,7 @@ interface TaskModalProps {
     dueDate: string;
     location: string;
     assigneeIds: string[];
+    sendNotification: boolean;
   }) => Promise<void>;
 }
 
@@ -2005,6 +2030,7 @@ function TaskModal({ mode, task, organizationId, organizationName, organizationM
   );
   const [saving, setSaving] = useState(false);
   const [showCrossOrg, setShowCrossOrg] = useState(false);
+  const [sendNotification, setSendNotification] = useState(true);
 
   const toggleAssignee = (memberId: string) => {
     if (selectedAssignees.includes(memberId)) {
@@ -2025,6 +2051,7 @@ function TaskModal({ mode, task, organizationId, organizationName, organizationM
       dueDate,
       location,
       assigneeIds: selectedAssignees,
+      sendNotification,
     });
     setSaving(false);
   };
@@ -2143,6 +2170,23 @@ function TaskModal({ mode, task, organizationId, organizationName, organizationM
               </div>
             )}
           </div>
+
+          {mode === 'create' && (
+            <div className="flex items-center justify-between py-2 border-t border-gray-100 pt-4">
+              <label className="flex items-center gap-2 text-gray-700">
+                <Bell className="w-4 h-4" />
+                担当者に通知を送信
+              </label>
+              <button
+                type="button"
+                onClick={() => setSendNotification(!sendNotification)}
+                className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${sendNotification ? 'bg-blue-600' : 'bg-gray-300'}`}
+                aria-pressed={sendNotification}
+              >
+                <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${sendNotification ? 'translate-x-6' : 'translate-x-1'}`} />
+              </button>
+            </div>
+          )}
 
           <div className="flex gap-3 pt-4">
             <button
