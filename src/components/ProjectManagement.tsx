@@ -194,7 +194,7 @@ export function ProjectManagement({
   const [shareSending, setShareSending] = useState(false);
 
   // 部門フィルタ（部門が登録されている団体のみ表示）
-  const { departments: orgDepartments, hasDepartments } = useMemberFilter({
+  const { departments: orgDepartments, hasDepartments, deptMap } = useMemberFilter({
     organizationId, organizationName, members: organizationMembers,
   });
   const [selectedDept, setSelectedDept] = useState<string | null>(null);
@@ -848,6 +848,16 @@ export function ProjectManagement({
     }
   };
 
+  // 自分が所属している部門（部門が未設定の団体では空）
+  const myDepartments = currentUserId ? (deptMap.get(currentUserId) || []) : [];
+
+  // 表示優先度: 0=自分が担当者 / 1=自分の所属部門の案件 / 2=その他
+  const projectSortRank = (p: Project) => {
+    if (p.assignees.some(a => a.id === currentUserId)) return 0;
+    if (p.department && myDepartments.includes(p.department)) return 1;
+    return 2;
+  };
+
   const filteredProjects = projects.filter(p => {
     // ステータス絞り込み（完了 / 進行中 の2種類）
     if (filterStatus === 'my-projects') {
@@ -860,7 +870,7 @@ export function ProjectManagement({
     // 部門絞り込み
     if (selectedDept && p.department !== selectedDept) return false;
     return true;
-  });
+  }).sort((a, b) => projectSortRank(a) - projectSortRank(b));
 
   const statusCounts = {
     all: projects.length,
