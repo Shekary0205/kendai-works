@@ -2933,3 +2933,12 @@ html {
 .animate-complete-pulse {
   animation: pinPulse 0.32s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
+
+/* サブタスクの追加/削除アニメーション */
+@keyframes subtaskExit {
+  from { opacity: 1; transform: translateX(0) scale(1); }
+  to   { opacity: 0; transform: translateX(16px) scale(0.96); }
+}
+.animate-subtask-exit {
+  animation: subtaskExit 0.22s ease forwards;
+}

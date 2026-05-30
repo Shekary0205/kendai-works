@@ -2444,6 +2444,8 @@ function TaskDetailView({
   const [savingSubtask, setSavingSubtask] = useState(false);
   const [showDeleteSubtaskConfirm, setShowDeleteSubtaskConfirm] = useState(false);
   const [deleteSubtaskTarget, setDeleteSubtaskTarget] = useState<Subtask | null>(null);
+  // 削除アニメーション中のサブタスクID（退場アニメーションのため一時的に残す）
+  const [removingSubtaskIds, setRemovingSubtaskIds] = useState<Set<string>>(new Set());
   const commentsEndRef = useRef<HTMLDivElement>(null);
   const supabase = createClient();
 
@@ -2616,13 +2618,14 @@ function TaskDetailView({
   // サブタスク削除
   const handleDeleteSubtask = async () => {
     if (!deleteSubtaskTarget || !task.todo_id) return;
+    const removedId = deleteSubtaskTarget.id;
 
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
 
       const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/todos/${organizationId}/${task.todo_id}/subtasks/${deleteSubtaskTarget.id}`,
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/todos/${organizationId}/${task.todo_id}/subtasks/${removedId}`,
         {
           method: 'DELETE',
           headers: {
@@ -2633,7 +2636,12 @@ function TaskDetailView({
 
       const result = await response.json();
       if (response.ok && result.success) {
-        setSubtasks(subtasks.filter(s => s.id !== deleteSubtaskTarget.id));
+        // 退場アニメーションを表示してから実際にリストから削除
+        setRemovingSubtaskIds(prev => { const next = new Set(prev); next.add(removedId); return next; });
+        setTimeout(() => {
+          setSubtasks(prev => prev.filter(s => s.id !== removedId));
+          setRemovingSubtaskIds(prev => { const next = new Set(prev); next.delete(removedId); return next; });
+        }, 220);
       } else {
         alert(result.error || 'Failed to delete subtask');
       }
@@ -2888,11 +2896,10 @@ function TaskDetailView({
             <ArrowLeft className="w-5 h-5 text-gray-600" />
           </button>
           <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2 text-sm text-gray-500 mb-1">
-              <Folder className="w-4 h-4" />
-              <span>{project.title}</span>
+            <div className="flex items-center gap-2 text-sm text-gray-500">
+              <Folder className="w-4 h-4 flex-shrink-0" />
+              <span className="truncate">{project.title}</span>
             </div>
-            <h1 className="text-xl font-bold text-gray-900 truncate">{currentTask.title}</h1>
           </div>
           <button
             onClick={async () => {
@@ -3089,6 +3096,10 @@ function TaskDetailView({
             ) : (
               /* 表示モード */
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="sm:col-span-2 lg:col-span-4">
+                  <h1 className="text-xl font-bold text-gray-900">{currentTask.title}</h1>
+                </div>
+
                 {currentTask.description && (
                   <div className="sm:col-span-2 lg:col-span-4">
                     <label className="block text-gray-500 text-sm mb-1">説明</label>
@@ -3168,7 +3179,7 @@ function TaskDetailView({
             <div className="px-4 sm:px-6 py-4">
               {/* サブタスク追加フォーム */}
               {showAddSubtaskForm && (
-                <div className="mb-4 p-4 bg-gray-50 rounded-lg border border-gray-200">
+                <div className="mb-4 p-4 bg-gray-50 rounded-lg border border-gray-200 animate-pin-appear">
                   <div className="space-y-3">
                     <div>
                       <label className="block text-gray-700 text-sm mb-1">タイトル *</label>
@@ -3236,7 +3247,9 @@ function TaskDetailView({
                   {subtasks.map((subtask) => (
                     <div
                       key={subtask.id}
-                      className={`flex items-start gap-3 p-3 rounded-lg border ${
+                      className={`flex items-start gap-3 p-3 rounded-lg border transition-colors ${
+                        removingSubtaskIds.has(subtask.id) ? 'animate-subtask-exit pointer-events-none' : 'animate-pin-appear'
+                      } ${
                         subtask.completed ? 'bg-gray-50 border-gray-200' : 'bg-white border-gray-200'
                       }`}
                     >
