@@ -26,6 +26,12 @@ export function useAnimatedModal(isOpen: boolean, onClose: () => void, duration 
   const closingRef = useRef(false);
   const historyPushedRef = useRef(false);
   const popstateClosingRef = useRef(false);
+  // このモーダルが pushState で積んだ履歴マーカーの一意 ID。
+  // モーダルを入れ子で開いたとき、内側を閉じた popstate が外側のハンドラも
+  // 発火させて外側まで閉じてしまう不具合を防ぐために使う。
+  // popstate 後の現在の history.state がまだ自分の ID なら、それは「自分より
+  // 上に積まれたモーダルが閉じられただけ」なので自分は閉じない。
+  const modalIdRef = useRef(0);
   // onClose は毎レンダーで新しい arrow function が来るので ref で最新値を保持
   // effect の依存に入れずに済むようにする (effect の再実行で history.back() が
   // 余計に走るのを避ける)
@@ -83,8 +89,10 @@ export function useAnimatedModal(isOpen: boolean, onClose: () => void, duration 
     if (!render) return;
     if (!historyPushedRef.current) {
       try {
+        const id = Date.now() + Math.random();
+        modalIdRef.current = id;
         window.history.pushState(
-          { ...(window.history.state || {}), __modalOpen: Date.now() },
+          { ...(window.history.state || {}), __modalOpen: id, __modalId: id },
           '',
           window.location.href,
         );
@@ -93,6 +101,10 @@ export function useAnimatedModal(isOpen: boolean, onClose: () => void, duration 
     }
     const handler = (_e: PopStateEvent) => {
       if (closingRef.current) return;
+      // popstate 後、現在の履歴状態がまだ「自分のマーカー」なら、閉じられたのは
+      // 自分より上に積まれた入れ子モーダルなので、自分は閉じない。
+      const st: any = window.history.state;
+      if (st && st.__modalId === modalIdRef.current) return;
       popstateClosingRef.current = true;
       closingRef.current = true;
       setClosing(true);
