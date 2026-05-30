@@ -1223,10 +1223,10 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
         return null;
       }
 
-      // A4 サイズ (210mm x 297mm) で PDF 生成
-      const pdf = new jsPDF({ unit: 'mm', format: 'a4' });
-      const pdfW = pdf.internal.pageSize.getWidth();
-      const pdfH = pdf.internal.pageSize.getHeight();
+      // A4 幅(210mm)を基準にする。各ページの高さは中身に合わせて可変にし、
+      // ページ下部に余分な余白が出ないようにする(PDF は後で生成)。
+      const pdfW = 210; // A4 幅(mm)
+      const pdfH = 297; // 1ページの最大高さ(mm)
       const imgW = pdfW;
 
       // === ピクセル解析で「文字が無い余白の行」を検出 ===
@@ -1283,46 +1283,70 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
       const mmPerPx = pdfW / canvas.width;
       const guardPx = 2; // 端数許容
 
-      let pageStart = 0;
-      let isFirstPage = true;
-      let safety = 0;
-      while (pageStart < H - guardPx && safety < 300) {
-        safety++;
-        let cut: number;
-        if (pageStart + pageHeightPx >= H) {
-          // 残りが1ページに収まる
-          cut = H;
-        } else {
-          // target(1ページ最大)から上に走査し、最初に見つかる余白行で切る。
-          // ページが極端に小さくならないよう最低でも 40% は進める。
-          const target = Math.min(Math.floor(pageStart + pageHeightPx), H - 1);
-          const minProgress = pageStart + Math.floor(pageHeightPx * 0.4);
-          let found = -1;
-          for (let y = target; y > minProgress; y--) {
-            if (isCuttable(y)) { found = y; break; }
+      // まず各ページの切り出し範囲(canvas px)を確定する
+      const sliceRanges: Array<{ start: number; height: number }> = [];
+      {
+        let pageStart = 0;
+        let safety = 0;
+        while (pageStart < H - guardPx && safety < 300) {
+          safety++;
+          let cut: number;
+          if (pageStart + pageHeightPx >= H) {
+            // 残りが1ページに収まる
+            cut = H;
+          } else {
+            // target(1ページ最大)から上に走査し、最初に見つかる余白行で切る。
+            // ページが極端に小さくならないよう最低でも 40% は進める。
+            const target = Math.min(Math.floor(pageStart + pageHeightPx), H - 1);
+            const minProgress = pageStart + Math.floor(pageHeightPx * 0.4);
+            let found = -1;
+            for (let y = target; y > minProgress; y--) {
+              if (isCuttable(y)) { found = y; break; }
+            }
+            // 余白行が無い場合(1要素がページより大きい等)はやむを得ず機械的に切る
+            cut = found > 0 ? found : Math.min(Math.floor(pageStart + pageHeightPx), H);
           }
-          // 余白行が無い場合(1要素がページより大きい等)はやむを得ず機械的に切る
-          cut = found > 0 ? found : Math.min(Math.floor(pageStart + pageHeightPx), H);
+          const sliceH = Math.round(cut - pageStart);
+          if (sliceH <= 0) break;
+          sliceRanges.push({ start: pageStart, height: sliceH });
+          pageStart = cut;
         }
-        const sliceH = Math.round(cut - pageStart);
-        if (sliceH <= 0) break;
+      }
+      if (sliceRanges.length === 0) {
+        sliceRanges.push({ start: 0, height: H });
+      }
 
-        // このページ分だけを切り出した一時キャンバスを作成
+      // 各ページを「ページ高さ = 中身の高さ」で生成し、下部余白を無くす。
+      // 幅は常に A4 幅(210mm)。高さがそれ以上なら portrait、未満なら landscape
+      // としてページサイズを指定する(jsPDF が幅/高さを入れ替えないようにするため)。
+      let pdf: any = null;
+      sliceRanges.forEach((s, idx) => {
+        const sliceHmm = s.height * mmPerPx;
+        const orientation = sliceHmm >= pdfW ? 'p' : 'l';
+        const format = [pdfW, sliceHmm];
+
+        // ページ分のキャンバスを切り出し
         const pageCanvas = document.createElement('canvas');
-        pageCanvas.width = canvas.width;
-        pageCanvas.height = sliceH;
+        pageCanvas.width = W;
+        pageCanvas.height = s.height;
         const ctx = pageCanvas.getContext('2d');
-        if (!ctx) break;
+        if (!ctx) return;
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
-        ctx.drawImage(canvas, 0, pageStart, canvas.width, sliceH, 0, 0, canvas.width, sliceH);
-
+        ctx.drawImage(canvas, 0, s.start, W, s.height, 0, 0, W, s.height);
         const pageImg = pageCanvas.toDataURL('image/jpeg', 0.92);
-        const sliceHmm = sliceH * mmPerPx;
-        if (!isFirstPage) pdf.addPage();
+
+        if (idx === 0) {
+          pdf = new jsPDF({ unit: 'mm', format, orientation });
+        } else {
+          pdf.addPage(format, orientation);
+        }
+        // ページ全面に配置(中身の高さ=ページ高さなので余白なし)
         pdf.addImage(pageImg, 'JPEG', 0, 0, imgW, sliceHmm);
-        isFirstPage = false;
-        pageStart = cut;
+      });
+      if (!pdf) {
+        console.error('[Minutes] PDF生成失敗: ページが作成されませんでした');
+        return null;
       }
 
       const pdfBlob = pdf.output('blob');
