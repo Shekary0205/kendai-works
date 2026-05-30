@@ -1060,7 +1060,76 @@ export function ProjectManagement({
             <div key={project.id} className="bg-white rounded-xl shadow-sm overflow-hidden">
               {/* 案件ヘッダー */}
               <div className="p-4 sm:p-6">
-                <div className="flex items-start gap-4">
+                {/* アクション（上部・右寄せ・折り返し可） */}
+                <div className="flex flex-wrap items-center justify-end gap-1.5 mb-2">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      togglePin(project.id);
+                    }}
+                    className={`p-2 rounded-lg transition-colors ${
+                      pinnedIds.has(project.id)
+                        ? 'text-amber-600 bg-amber-50 hover:bg-amber-100'
+                        : 'text-gray-400 hover:text-amber-600 hover:bg-amber-50'
+                    }`}
+                    title={pinnedIds.has(project.id) ? 'ピン留めを解除' : 'ピン留め'}
+                  >
+                    <Pin className={`w-4 h-4 ${pinnedIds.has(project.id) ? 'fill-current' : ''}`} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleProjectComplete(project);
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
+                      project.status === 'completed'
+                        ? 'bg-green-100 text-green-700 hover:bg-green-200'
+                        : 'bg-white text-gray-600 border border-gray-300 hover:bg-gray-50'
+                    }`}
+                    title={project.status === 'completed' ? '進行中に戻す' : '案件を完了にする'}
+                  >
+                    <CheckCircle className="w-4 h-4" />
+                    {project.status === 'completed' ? '完了済み' : '案件完了'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openProjectNotesModal(project);
+                    }}
+                    className="p-2 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                    title="ノート"
+                  >
+                    <StickyNote className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedProject(project);
+                      setShowEditProjectModal(true);
+                    }}
+                    className="p-2 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                    title="編集"
+                  >
+                    <Edit2 className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setDeleteTarget({ type: 'project', id: project.id, name: project.title });
+                      setShowDeleteConfirm(true);
+                    }}
+                    className="p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                    title="削除"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="flex items-start gap-3 sm:gap-4">
                   <button
                     onClick={() => toggleProjectExpand(project.id)}
                     className={`mt-1 p-1.5 rounded-lg transition-all flex-shrink-0 ${
@@ -1184,75 +1253,6 @@ export function ProjectManagement({
                     </div>
                   </div>
 
-                  {/* アクション */}
-                  <div className="flex gap-2 flex-shrink-0 items-start">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        togglePin(project.id);
-                      }}
-                      className={`p-2 rounded-lg transition-colors ${
-                        pinnedIds.has(project.id)
-                          ? 'text-amber-600 bg-amber-50 hover:bg-amber-100'
-                          : 'text-gray-400 hover:text-amber-600 hover:bg-amber-50'
-                      }`}
-                      title={pinnedIds.has(project.id) ? 'ピン留めを解除' : 'ピン留め'}
-                    >
-                      <Pin className={`w-4 h-4 ${pinnedIds.has(project.id) ? 'fill-current' : ''}`} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleProjectComplete(project);
-                      }}
-                      className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
-                        project.status === 'completed'
-                          ? 'bg-green-100 text-green-700 hover:bg-green-200'
-                          : 'bg-white text-gray-600 border border-gray-300 hover:bg-gray-50'
-                      }`}
-                      title={project.status === 'completed' ? '進行中に戻す' : '案件を完了にする'}
-                    >
-                      <CheckCircle className="w-4 h-4" />
-                      {project.status === 'completed' ? '完了済み' : '案件完了'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        openProjectNotesModal(project);
-                      }}
-                      className="p-2 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                      title="ノート"
-                    >
-                      <StickyNote className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedProject(project);
-                        setShowEditProjectModal(true);
-                      }}
-                      className="p-2 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                      title="編集"
-                    >
-                      <Edit2 className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setDeleteTarget({ type: 'project', id: project.id, name: project.title });
-                        setShowDeleteConfirm(true);
-                      }}
-                      className="p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                      title="削除"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
                 </div>
 
                 {/* タスクリスト */}
