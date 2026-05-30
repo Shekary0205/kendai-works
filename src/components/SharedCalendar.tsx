@@ -2,11 +2,10 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useMemberFilter } from './MemberFilterBar';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
-import { useIOSPWA } from '../hooks/useIOSPWA';
-import { ChevronLeft, ChevronRight, Plus, X, Users as UsersIcon, Building2, MessageCircle, Send, Pencil, Trash2, Loader2, User, Clock, Calendar as CalendarIcon, MapPin, FileText, CheckSquare, Square, Bell, BellOff, Download, ExternalLink, Link2, Search } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, X, Users as UsersIcon, Building2, Send, Pencil, Trash2, Loader2, User, Clock, Calendar as CalendarIcon, MapPin, FileText, CheckSquare, Square, Bell, BellOff, Download, ExternalLink, Link2, Search } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
-import { fetchSWR, prefetch, endpoints, getCached, writeCache } from '../utils/dataCache';
+import { prefetch, endpoints, getCached, writeCache } from '../utils/dataCache';
 
 // 日付文字列（YYYY-MM-DD または ISO形式）をローカルタイムゾーンのDateオブジェクトに変換
 const parseDateString = (dateString: string): Date => {
@@ -68,16 +67,6 @@ interface Task {
   // 他団体タスク用
   fromOrganizationId?: string;
   fromOrganizationName?: string;
-}
-
-interface Comment {
-  id: string;
-  event_id: string;
-  user_id: string;
-  content: string;
-  created_at: string;
-  userName: string;
-  isOwn: boolean;
 }
 
 interface Member {
@@ -1907,22 +1896,9 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
   // モーダル開閉アニメ（mountと同時に表示、requestCloseでアニメ後に親へonClose通知）
   const animModal = useAnimatedModal(true, onClose);
   const handleAnimatedClose = animModal.requestClose;
-  // キーボード表示時にカード高さをビューポートに追従させ、入力欄をキーボード上に残す
-  const { viewportHeight, isMobile } = useIOSPWA();
 
-  // コメントの初期stateをキャッシュから同期取得（ロード時間ゼロ化）
-  const commentsUrl = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}/${event.id}/comments`;
-  const cachedComments = (() => {
-    const c = getCached<any>(commentsUrl);
-    return c?.data?.success && c.data.comments ? c.data.comments : [];
-  })();
-  const [comments, setComments] = useState<Comment[]>(cachedComments);
-  const [newComment, setNewComment] = useState('');
   // 参加者一覧の表示トグル: 「参加者を見る」ボタンで開閉
   const [showParticipants, setShowParticipants] = useState(false);
-  // キャッシュがあればロード表示しない
-  const [loadingComments, setLoadingComments] = useState(cachedComments.length === 0 && !getCached<any>(commentsUrl));
-  const [sendingComment, setSendingComment] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const supabase = createClient();
 
@@ -1933,91 +1909,6 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
   const formatEventDate = (date: Date) => {
     const weekDays = ['日', '月', '火', '水', '木', '金', '土'];
     return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日（${weekDays[date.getDay()]}）`;
-  };
-
-  // コメント取得（キャッシュファースト）
-  const fetchComments = async () => {
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-
-      const init = { headers: { 'Authorization': `Bearer ${session.access_token}` } };
-      const apply = (result: any) => {
-        if (result?.success) {
-          setComments(result.comments || []);
-          setLoadingComments(false);
-        }
-      };
-      await fetchSWR<any>(
-        commentsUrl,
-        init,
-        { onCached: apply, onFresh: apply }
-      ).then(apply).catch(() => { setLoadingComments(false); });
-    } catch (error) {
-      console.error('Failed to fetch comments:', error);
-      setLoadingComments(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchComments();
-  }, [event.id]);
-
-  // コメント追加
-  const addComment = async () => {
-    if (!newComment.trim()) return;
-    try {
-      setSendingComment(true);
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}/${event.id}/comments`,
-        {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ content: newComment.trim() }),
-        }
-      );
-
-      const result = await response.json();
-      if (response.ok && result.success) {
-        setComments([...comments, result.comment]);
-        setNewComment('');
-      }
-    } catch (error) {
-      console.error('Failed to add comment:', error);
-    } finally {
-      setSendingComment(false);
-    }
-  };
-
-  // コメント削除
-  const deleteComment = async (commentId: string) => {
-    if (!window.confirm('このコメントを削除しますか？')) return;
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}/${event.id}/comments/${commentId}`,
-        {
-          method: 'DELETE',
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-          },
-        }
-      );
-
-      if (response.ok) {
-        setComments(comments.filter(c => c.id !== commentId));
-      }
-    } catch (error) {
-      console.error('Failed to delete comment:', error);
-    }
   };
 
   const handleDelete = async () => {
@@ -2036,12 +1927,11 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
       onClick={handleAnimatedClose}
     >
       <div
-        className={`bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-2xl max-h-[90vh] sm:max-h-[90vh] flex flex-col overflow-hidden overscroll-contain relative z-10 ${animModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
-        style={isMobile ? { height: `${viewportHeight * 0.9}px` } : undefined}
+        className={`bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-2xl max-h-[90vh] sm:max-h-[90vh] overflow-y-auto overscroll-contain relative z-10 ${animModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* ヘッダー（イベントカラー） */}
-        <div className={`${event.color} px-4 sm:px-6 py-4 sm:py-6 rounded-t-2xl flex-shrink-0`}>
+        <div className={`${event.color} px-4 sm:px-6 py-4 sm:py-6 rounded-t-2xl`}>
           <div className="flex items-start justify-between">
             <div className="flex-1 min-w-0">
               <h3 className="text-white text-lg sm:text-xl font-bold truncate">{event.title}</h3>
@@ -2070,7 +1960,8 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
         </div>
 
         <div
-          className="p-4 sm:p-6 space-y-4 sm:space-y-5 flex-1 overflow-y-auto min-h-0"
+          className="p-4 sm:p-6 space-y-4 sm:space-y-5"
+          style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))' }}
         >
           {/* 日時 */}
           <div className="flex items-start gap-3">
@@ -2211,51 +2102,6 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
             />
           )}
 
-          {/* コメントセクション */}
-          <div className="border-t pt-4">
-            <div className="flex items-center gap-2 mb-3">
-              <MessageCircle className="w-5 h-5 text-gray-600" />
-              <h4 className="text-gray-900 font-medium">コメント ({comments.length})</h4>
-            </div>
-
-            {/* コメント一覧 */}
-            <div className="border border-gray-200 rounded-lg p-3 max-h-48 overflow-y-auto mb-3 space-y-3">
-              {loadingComments ? (
-                <div className="flex justify-center py-4">
-                  <Loader2 className="w-5 h-5 animate-spin text-gray-400" />
-                </div>
-              ) : comments.length === 0 ? (
-                <p className="text-gray-500 text-center py-4 text-sm">コメントはありません</p>
-              ) : (
-                comments.map((comment) => (
-                  <div key={comment.id} className="flex gap-3">
-                    <div className="w-8 h-8 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center text-white text-sm font-medium flex-shrink-0">
-                      {comment.userName.charAt(0).toUpperCase()}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-medium text-gray-900 text-sm">{comment.userName}</span>
-                        <span className="text-xs text-gray-500">
-                          {new Date(comment.created_at).toLocaleString('ja-JP')}
-                        </span>
-                      </div>
-                      <p className="text-gray-700 mt-1 text-sm break-words">{comment.content}</p>
-                    </div>
-                    {comment.isOwn && (
-                      <button
-                        onClick={() => deleteComment(comment.id)}
-                        className="text-gray-400 hover:text-red-500 transition-colors flex-shrink-0"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
-
-          </div>
-
           {/* アクションボタン */}
           <div className="flex gap-3 pt-2">
             {canEdit && (
@@ -2285,39 +2131,6 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
                 閉じる
               </button>
             )}
-          </div>
-        </div>
-
-        {/* コメント入力（flex-shrink-0 でカード下部に固定。キーボード表示時も上に残る） */}
-        <div
-          className="flex-shrink-0 border-t border-gray-200 bg-white px-4 sm:px-6 py-3"
-          style={{ paddingBottom: 'calc(0.75rem + env(safe-area-inset-bottom, 0px))' }}
-        >
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={newComment}
-              onChange={(e) => setNewComment(e.target.value)}
-              placeholder="コメントを入力..."
-              className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  addComment();
-                }
-              }}
-            />
-            <button
-              onClick={addComment}
-              disabled={!newComment.trim() || sendingComment}
-              className="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-            >
-              {sendingComment ? (
-                <Loader2 className="w-5 h-5 animate-spin" />
-              ) : (
-                <Send className="w-5 h-5" />
-              )}
-            </button>
           </div>
         </div>
       </div>
