@@ -277,12 +277,12 @@ export function DepartmentManagement({ organizationId, organizationName, current
 
       {/* 部門選択 */}
       <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <div className="flex items-center justify-between mb-3">
-          <h3 className="text-gray-900 font-medium">部門を選択</h3>
+        <div className="flex items-center justify-between gap-3 mb-4">
+          <h3 className="text-gray-900 font-bold">部門を選択</h3>
           {isAdmin && (
             <button
               onClick={() => { setNewDeptName(''); setShowCreateModal(true); }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition-colors"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-bold bg-blue-600 text-white rounded-lg shadow-sm hover:bg-blue-700 active:bg-blue-800 transition-colors flex-shrink-0"
             >
               <Plus className="w-4 h-4" />
               部門を作成
@@ -292,17 +292,17 @@ export function DepartmentManagement({ organizationId, organizationName, current
 
         {loading && departments.length === 0 ? (
           <div className="flex items-center justify-center py-8">
-            <Loader2 className="w-6 h-6 animate-spin text-purple-500" />
+            <Loader2 className="w-6 h-6 animate-spin text-blue-500" />
           </div>
         ) : departments.length === 0 ? (
-          <div className="text-center py-8">
-            <Building2 className="w-10 h-10 text-gray-300 mx-auto mb-2" />
+          <div className="text-center py-10 px-4">
+            <Building2 className="w-12 h-12 text-gray-300 mx-auto mb-3" />
             <p className="text-gray-500 text-sm">
               部門が登録されていません{isAdmin ? '。「部門を作成」から追加してください' : ''}
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             {departments.map(dept => {
               const count = deptCountMap.get(dept.name) || 0;
               const isSelected = selectedDept === dept.name;
@@ -310,29 +310,31 @@ export function DepartmentManagement({ organizationId, organizationName, current
               return (
                 <div
                   key={dept.id}
-                  className={`relative px-3 py-3 rounded-lg border-2 transition-all text-sm font-medium ${
+                  className={`relative rounded-xl border-2 transition-all ${
                     isSelected
-                      ? 'bg-purple-100 text-purple-900 border-purple-600 shadow-md'
-                      : 'bg-white text-gray-700 border-gray-200 hover:border-purple-300 hover:bg-purple-50'
+                      ? 'bg-purple-50 border-purple-500 shadow-md'
+                      : 'bg-white border-gray-200 hover:border-purple-300 hover:bg-purple-50/50'
                   }`}
                 >
                   <button
                     onClick={() => setSelectedDept(dept.name)}
-                    className="w-full text-center"
+                    className="w-full flex flex-col items-center justify-center gap-1 px-3 py-4"
                   >
-                    <div className="truncate pr-4">{dept.name}</div>
-                    <div className={`text-xs mt-0.5 ${isSelected ? 'text-purple-700' : 'text-gray-500'}`}>
+                    <span className={`text-sm font-bold text-center break-words leading-tight ${isAdmin ? 'px-5' : ''} ${isSelected ? 'text-purple-900' : 'text-gray-800'}`}>
+                      {dept.name}
+                    </span>
+                    <span className={`text-xs ${isSelected ? 'text-purple-600' : 'text-gray-400'}`}>
                       {count}名
-                    </div>
+                    </span>
                   </button>
                   {isAdmin && (
                     <button
                       onClick={(e) => { e.stopPropagation(); handleDeleteDepartment(dept); }}
                       disabled={isDeleting}
-                      className="absolute top-1 right-1 w-6 h-6 flex items-center justify-center rounded-md text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors disabled:opacity-50"
+                      className="absolute top-1.5 right-1.5 w-7 h-7 flex items-center justify-center rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors disabled:opacity-50"
                       aria-label={`${dept.name}を削除`}
                     >
-                      {isDeleting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                      {isDeleting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
                     </button>
                   )}
                 </div>
@@ -455,19 +457,24 @@ export function DepartmentManagement({ organizationId, organizationName, current
           onClick={() => !creating && setShowCreateModal(false)}
         >
           <div
-            className="bg-white rounded-2xl shadow-xl w-full max-w-sm p-5"
+            className="bg-white rounded-2xl shadow-xl w-full max-w-sm p-6"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-gray-900 font-bold">部門を作成</h3>
+            <div className="flex items-center justify-between mb-5">
+              <h3 className="text-gray-900 font-bold flex items-center gap-2">
+                <span className="w-8 h-8 bg-blue-100 rounded-lg flex items-center justify-center">
+                  <Plus className="w-4 h-4 text-blue-600" />
+                </span>
+                部門を作成
+              </h3>
               <button
                 onClick={() => !creating && setShowCreateModal(false)}
-                className="text-gray-400 hover:text-gray-600"
+                className="p-1.5 -mr-1.5 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <label className="block text-sm text-gray-600 mb-1.5">部門名</label>
+            <label className="block text-sm font-medium text-gray-700 mb-1.5">部門名</label>
             <input
               type="text"
               value={newDeptName}
@@ -476,20 +483,20 @@ export function DepartmentManagement({ organizationId, organizationName, current
               maxLength={30}
               autoFocus
               placeholder="例: 広報、企画 など"
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent text-sm text-gray-900 placeholder:text-gray-400"
+              className="w-full px-3.5 py-2.5 border-2 border-gray-200 rounded-lg focus:ring-2 focus:ring-blue-200 focus:border-blue-500 focus:outline-none text-sm text-gray-900 placeholder:text-gray-400"
             />
-            <p className="text-[11px] text-gray-400 mt-1">30文字以内</p>
-            <div className="flex gap-2 mt-4">
+            <p className="text-[11px] text-gray-400 mt-1.5">30文字以内</p>
+            <div className="flex gap-2.5 mt-6">
               <button
                 onClick={() => !creating && setShowCreateModal(false)}
-                className="flex-1 px-4 py-2 text-sm font-medium text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors"
+                className="flex-1 px-4 py-2.5 text-sm font-bold text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors"
               >
                 キャンセル
               </button>
               <button
                 onClick={handleCreateDepartment}
                 disabled={creating || !newDeptName.trim()}
-                className="flex-1 px-4 py-2 text-sm font-medium text-white bg-purple-600 rounded-lg hover:bg-purple-700 transition-colors disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
+                className="flex-1 px-4 py-2.5 text-sm font-bold text-white bg-blue-600 rounded-lg hover:bg-blue-700 active:bg-blue-800 transition-colors disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
               >
                 {creating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
                 作成
