@@ -962,7 +962,7 @@ export function ProjectManagement({
 
       {/* フィルター */}
       <div className="flex flex-wrap gap-2">
-        {(['all', 'my-projects', 'in-progress', 'completed'] as const).map((status) => (
+        {(['in-progress', 'completed', 'all', 'my-projects'] as const).map((status) => (
           <button
             key={status}
             onClick={() => setFilterStatus(status)}
