@@ -2733,6 +2733,112 @@ app.post("/make-server-04680042/meeting-minutes/:organizationId/external", async
   }
 });
 
+// 外部ファイル議事録の編集 (日付・時刻・タイトル・カテゴリ、任意でファイル差し替え)
+// 通常の PUT は location/today_content 必須のため外部ファイルには使えない。専用ルート。
+app.put("/make-server-04680042/meeting-minutes/:organizationId/:minuteId/external", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const minuteId = c.req.param('minuteId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const { data: existing } = await supabase
+      .from('meeting_minutes').select('created_by, pdf_path, is_external')
+      .eq('id', minuteId).eq('organization_id', organizationId).maybeSingle();
+    if (!existing) return c.json({ error: '議事録が見つかりません' }, 404);
+    if (!existing.is_external) return c.json({ error: '外部ファイル議事録ではありません' }, 400);
+    if (existing.created_by !== user.id && membership.role !== 'admin' && membership.role !== 'secretary') {
+      return c.json({ error: '編集権限がありません' }, 403);
+    }
+
+    const formData = await c.req.formData();
+    const department = formData.get('department') as string;
+    const meetingDate = formData.get('meetingDate') as string;
+    const title = formData.get('title') as string;
+    const file = formData.get('file') as File | null;
+
+    if (!department || !meetingDate || !title) {
+      return c.json({ error: '必須項目が未入力です（カテゴリ・日付・タイトル）' }, 400);
+    }
+
+    // ファイルが同梱されている場合のみ新パスにアップロードして差し替え
+    let newFilePath: string | null = null;
+    let uploadError: string | null = null;
+    if (file && file.size > 0) {
+      const ext = (file.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '').substring(0, 10) || 'bin';
+      const ts = Date.now();
+      const rand = Math.random().toString(36).slice(2, 8);
+      const filePath = `${organizationId}/external/${ts}_${rand}.${ext}`;
+      try {
+        const arrayBuffer = await file.arrayBuffer();
+        const { error: upErr } = await supabase.storage
+          .from('meeting-minutes')
+          .upload(filePath, new Uint8Array(arrayBuffer), {
+            contentType: file.type || 'application/octet-stream',
+            upsert: false,
+          });
+        if (upErr) {
+          console.error('[Minutes] external edit upload error:', upErr);
+          uploadError = upErr.message || 'アップロードに失敗しました';
+        } else {
+          newFilePath = filePath;
+        }
+      } catch (e: any) {
+        console.error('[Minutes] external edit upload exception:', e);
+        uploadError = e?.message || 'アップロード中にエラーが発生しました';
+      }
+      if (!newFilePath) {
+        return c.json({ error: `ファイルのアップロードに失敗しました: ${uploadError}` }, 500);
+      }
+    }
+
+    const updateRow: Record<string, any> = {
+      department,
+      meeting_date: meetingDate,
+      title,
+    };
+    if (newFilePath) updateRow.pdf_path = newFilePath;
+
+    const { data: updated, error: updateError } = await supabase
+      .from('meeting_minutes')
+      .update(updateRow)
+      .eq('id', minuteId)
+      .eq('organization_id', organizationId)
+      .select()
+      .single();
+
+    if (updateError) {
+      console.error('Update external minute error:', updateError);
+      if (newFilePath) {
+        try { await supabase.storage.from('meeting-minutes').remove([newFilePath]); } catch { /* ignore */ }
+      }
+      return c.json({ error: '議事録の更新に失敗しました' }, 500);
+    }
+
+    // 新ファイルに差し替えできた場合は旧ファイルを削除（ベストエフォート）
+    if (newFilePath && existing.pdf_path && existing.pdf_path !== newFilePath) {
+      try { await supabase.storage.from('meeting-minutes').remove([existing.pdf_path]); } catch { /* ignore */ }
+    }
+
+    return c.json({ success: true, minute: updated });
+  } catch (error: any) {
+    console.error('Update external minute error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
 // 議事録削除
 app.delete("/make-server-04680042/meeting-minutes/:organizationId/:minuteId", async (c) => {
   try {

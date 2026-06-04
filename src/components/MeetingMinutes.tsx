@@ -79,6 +79,13 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
   const [extFileTitle, setExtFileTitle] = useState('');
   const [extFile, setExtFile] = useState<File | null>(null);
   const [extFileSubmitting, setExtFileSubmitting] = useState(false);
+  // 外部ファイル編集モーダル（日付・時刻・タイトル・カテゴリ・任意でファイル差し替え）
+  const [editExtTarget, setEditExtTarget] = useState<Minute | null>(null);
+  const [editExtDate, setEditExtDate] = useState('');
+  const [editExtTitle, setEditExtTitle] = useState('');
+  const [editExtDept, setEditExtDept] = useState('');
+  const [editExtFile, setEditExtFile] = useState<File | null>(null);
+  const [editExtSubmitting, setEditExtSubmitting] = useState(false);
 
   // カテゴリ管理 (藤龍祭以外)
   const [showCategoryManager, setShowCategoryManager] = useState(false);
@@ -113,8 +120,8 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
 
   // モーダル開閉時にタブバー非表示
   useEffect(() => {
-    onModalOpenChange?.(view !== 'list' || showCategoryManager || showExternalFileModal);
-  }, [view, showCategoryManager, showExternalFileModal, onModalOpenChange]);
+    onModalOpenChange?.(view !== 'list' || showCategoryManager || showExternalFileModal || !!editExtTarget);
+  }, [view, showCategoryManager, showExternalFileModal, editExtTarget, onModalOpenChange]);
   useEffect(() => {
     return () => onModalOpenChange?.(false);
   }, [onModalOpenChange]);
@@ -124,6 +131,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
   useBackButtonClose(view !== 'list', () => { setView('list'); setEditingMinute(null); });
   useBackButtonClose(showCategoryManager, () => setShowCategoryManager(false));
   useBackButtonClose(showExternalFileModal, () => setShowExternalFileModal(false));
+  useBackButtonClose(!!editExtTarget, () => setEditExtTarget(null));
 
   const fetchMinutes = useCallback(async () => {
     try {
@@ -381,6 +389,59 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
     }
   };
 
+  // ISO 文字列を datetime-local 入力用のローカル時刻文字列 (YYYY-MM-DDTHH:mm) に変換
+  const toDatetimeLocal = (iso: string) => {
+    const d = new Date(iso);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
+
+  // 外部ファイル編集モーダルを開く（既存値をプリフィル）
+  const openEditExternal = (m: Minute) => {
+    setEditExtTarget(m);
+    setEditExtDate(toDatetimeLocal(m.meeting_date));
+    setEditExtTitle(m.title);
+    setEditExtDept(m.department);
+    setEditExtFile(null);
+  };
+
+  // 外部ファイル編集送信（日付・時刻・タイトル・カテゴリ、任意でファイル差し替え）
+  const handleSubmitEditExternal = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (editExtSubmitting || !editExtTarget) return;
+    if (!editExtDept || !editExtDate || !editExtTitle.trim()) {
+      alert('すべての必須項目を入力してください');
+      return;
+    }
+    setEditExtSubmitting(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) throw new Error('未ログイン');
+      const fd = new FormData();
+      fd.append('department', editExtDept);
+      fd.append('meetingDate', new Date(editExtDate).toISOString());
+      fd.append('title', editExtTitle.trim());
+      if (editExtFile) fd.append('file', editExtFile, editExtFile.name);
+      const res = await fetch(`${apiBase}/${editExtTarget.id}/external`, {
+        method: 'PUT',
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+        body: fd,
+      });
+      const r = await res.json();
+      if (res.ok && r.success) {
+        setEditExtTarget(null);
+        await fetchMinutes();
+      } else {
+        alert(r.error || '更新に失敗しました');
+      }
+    } catch (err: any) {
+      console.error('[Minutes] external file edit error:', err);
+      alert(`更新に失敗しました: ${err?.message || ''}`);
+    } finally {
+      setEditExtSubmitting(false);
+    }
+  };
+
   const handleDelete = async () => {
     if (!deleteTarget) return;
     setDeleting(true);
@@ -606,14 +667,18 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                                 : <FileText className="w-4 h-4" />}
                           </div>
                         )}
-                        {!hasExternal && (m.created_by === currentUserId || canEditAnyMinute) && (
+                        {(m.created_by === currentUserId || canEditAnyMinute) && (
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
-                              setEditingMinute(m);
-                              setView('edit');
+                              if (hasExternal) {
+                                openEditExternal(m);
+                              } else {
+                                setEditingMinute(m);
+                                setView('edit');
+                              }
                             }}
-                            className="p-2 text-blue-500 hover:bg-blue-50 rounded-lg transition-colors"
+                            className={`p-2 rounded-lg transition-colors ${hasExternal ? 'text-emerald-500 hover:bg-emerald-50' : 'text-blue-500 hover:bg-blue-50'}`}
                             title="編集"
                           >
                             <Pencil className="w-4 h-4" />
@@ -784,13 +849,13 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                 onSubmit={handleSubmitExternalFile}
                 className="flex-1 overflow-y-auto p-4 space-y-4"
               >
-                {/* 日付 */}
+                {/* 日付・時刻 */}
                 <div>
                   <label className="block text-gray-700 font-medium text-sm mb-1.5">
-                    日付<span className="ml-1 text-red-500">*</span>
+                    日付・時刻<span className="ml-1 text-red-500">*</span>
                   </label>
                   <input
-                    type="date"
+                    type="datetime-local"
                     value={extFileDate}
                     onChange={e => setExtFileDate(e.target.value)}
                     required
@@ -902,6 +967,160 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                 >
                   {extFileSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
                   {extFileSubmitting ? 'アップロード中...' : '登録'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 外部ファイル編集モーダル */}
+        {editExtTarget && (
+          <div
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 animate-modal-fade-in"
+            onClick={() => { if (!editExtSubmitting) setEditExtTarget(null); }}
+          >
+            <div
+              className="bg-white w-full max-w-md sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden animate-modal-slide-up"
+              style={{ maxHeight: '90vh' }}
+              onClick={e => e.stopPropagation()}
+            >
+              {/* ヘッダー */}
+              <div className="flex items-center justify-between p-4 border-b border-gray-200">
+                <h3 className="text-gray-900 font-bold flex items-center gap-2">
+                  <Pencil className="w-4 h-4 text-emerald-500" />
+                  外部ファイルを編集
+                </h3>
+                <button
+                  onClick={() => { if (!editExtSubmitting) setEditExtTarget(null); }}
+                  className="p-1.5 hover:bg-gray-100 rounded-lg"
+                >
+                  <X className="w-5 h-5 text-gray-600" />
+                </button>
+              </div>
+
+              {/* フォーム */}
+              <form
+                onSubmit={handleSubmitEditExternal}
+                className="flex-1 overflow-y-auto p-4 space-y-4"
+              >
+                {/* 日付・時刻 */}
+                <div>
+                  <label className="block text-gray-700 font-medium text-sm mb-1.5">
+                    日付・時刻<span className="ml-1 text-red-500">*</span>
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={editExtDate}
+                    onChange={e => setEditExtDate(e.target.value)}
+                    required
+                    className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 focus:outline-none text-gray-900 text-sm"
+                  />
+                </div>
+
+                {/* タイトル */}
+                <div>
+                  <label className="block text-gray-700 font-medium text-sm mb-1.5">
+                    タイトル<span className="ml-1 text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={editExtTitle}
+                    onChange={e => setEditExtTitle(e.target.value)}
+                    placeholder="例: 5月度全体会議 議事録"
+                    required
+                    maxLength={100}
+                    className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 focus:outline-none text-gray-900 text-sm"
+                  />
+                </div>
+
+                {/* カテゴリ */}
+                <div>
+                  <label className="block text-gray-700 font-medium text-sm mb-1.5">
+                    カテゴリ<span className="ml-1 text-red-500">*</span>
+                  </label>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {tabNames.map(d => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => setEditExtDept(d)}
+                        className={`px-2 py-2 text-sm font-medium rounded-lg border-2 transition-colors ${
+                          editExtDept === d
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                            : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-emerald-50 hover:border-emerald-200'
+                        }`}
+                      >
+                        {d}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* ファイル差し替え（任意） */}
+                <div>
+                  <label className="block text-gray-700 font-medium text-sm mb-1.5">
+                    ファイルを差し替える<span className="ml-1 text-gray-400 text-xs">(任意)</span>
+                  </label>
+                  {editExtFile ? (
+                    <div className="flex items-center gap-3 px-3 py-3 bg-emerald-50 border-2 border-emerald-300 rounded-lg">
+                      <FileText className="w-5 h-5 text-emerald-600 flex-shrink-0" />
+                      <span className="flex-1 text-sm text-gray-900 truncate min-w-0">{editExtFile.name}</span>
+                      <span className="text-xs text-gray-500 flex-shrink-0">
+                        {editExtFile.size < 1024 * 1024
+                          ? `${Math.round(editExtFile.size / 1024)} KB`
+                          : `${(editExtFile.size / (1024 * 1024)).toFixed(1)} MB`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setEditExtFile(null)}
+                        className="p-1 hover:bg-emerald-100 rounded text-emerald-600"
+                        title="選択解除"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ) : (
+                    <label className="flex flex-col items-center justify-center gap-2 px-4 py-5 border-2 border-dashed border-gray-300 hover:border-emerald-400 hover:bg-emerald-50 rounded-lg cursor-pointer transition-colors">
+                      <ExternalLink className="w-6 h-6 text-gray-400" />
+                      <span className="text-sm text-gray-600 font-medium">ファイルを選択</span>
+                      <span className="text-xs text-gray-400">選択しない場合は現在のファイルを保持します</span>
+                      <input
+                        type="file"
+                        className="hidden"
+                        accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.png,.jpg,.jpeg"
+                        onChange={e => {
+                          const f = e.target.files?.[0] || null;
+                          setEditExtFile(f);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                  )}
+                </div>
+              </form>
+
+              {/* フッター */}
+              <div className="p-4 border-t border-gray-200 flex gap-3">
+                <button
+                  type="button"
+                  onClick={() => { if (!editExtSubmitting) setEditExtTarget(null); }}
+                  disabled={editExtSubmitting}
+                  className="flex-1 py-2 border-2 border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors font-medium disabled:opacity-50 text-sm"
+                >
+                  キャンセル
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSubmitEditExternal()}
+                  disabled={editExtSubmitting || !editExtDept || !editExtDate || !editExtTitle.trim()}
+                  className={`flex-1 py-2 rounded-lg transition-all font-bold flex items-center justify-center gap-2 border-2 text-sm ${
+                    editExtSubmitting || !editExtDept || !editExtDate || !editExtTitle.trim()
+                      ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed'
+                      : 'bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100'
+                  }`}
+                >
+                  {editExtSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
+                  {editExtSubmitting ? '更新中...' : '更新'}
                 </button>
               </div>
             </div>
