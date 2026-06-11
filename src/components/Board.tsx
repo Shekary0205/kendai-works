@@ -5,6 +5,7 @@
  * - 一覧・コメントの読み取りは負荷軽減のため直接Supabase/最小限のEdge呼び出し
  */
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Plus, Loader2, X, Search, MessageSquare, Trash2, Pencil, ImagePlus,
   Send, Globe, Users, ArrowLeft, Calendar, AlertCircle,
@@ -400,9 +401,12 @@ export function Board({
   // ============ 詳細（コメント）画面 ============
   if (detailPost) {
     const p = detailPost;
-    return (
+    // 祖先の overflow/スタッキングの影響を受けず確実に全画面オーバーレイに
+    // するため body 直下にポータル描画する（戻るボタンが共通ヘッダーに
+    // 隠れる問題への対処）
+    return createPortal((
       <div
-        className="fixed inset-0 z-40 bg-gray-50 flex flex-col animate-view-fade"
+        className="fixed inset-0 z-50 bg-gray-50 flex flex-col animate-view-fade"
         style={{
           height: isMobile ? `${viewportHeight}px` : undefined,
           paddingTop: 'env(safe-area-inset-top, 0px)',
@@ -560,7 +564,7 @@ export function Board({
         {/* 作成/編集フォーム（詳細からも開ける） */}
         {showForm && renderForm()}
       </div>
-    );
+    ), document.body);
   }
 
   // ============ 一覧画面 ============
