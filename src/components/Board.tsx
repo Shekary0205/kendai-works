@@ -694,16 +694,16 @@ export function Board({
       </div>
 
       {/* 一覧 */}
-      <div className="flex-1 overflow-y-auto">
+      <div className="flex-1 overflow-y-auto flex flex-col">
         {loading ? (
-          <div className="flex justify-center py-12"><Loader2 className="w-6 h-6 animate-spin text-blue-500" /></div>
+          <div className="flex-1 flex items-center justify-center"><Loader2 className="w-6 h-6 animate-spin text-blue-500" /></div>
         ) : filteredPosts.length === 0 ? (
-          <div className="text-center py-16 px-4">
-            <div className="w-16 h-16 bg-blue-50 rounded-2xl flex items-center justify-center mx-auto mb-3">
+          <div className="flex-1 flex flex-col items-center justify-center text-center px-4">
+            <div className="w-16 h-16 bg-blue-50 rounded-2xl flex items-center justify-center mb-3">
               <MessageSquare className="w-8 h-8 text-blue-500" />
             </div>
             <p className="text-gray-700 font-medium text-sm">{search ? '該当する投稿がありません' : 'まだ投稿はありません'}</p>
-            {!search && <p className="text-gray-500 text-xs mt-1">右上の「投稿」から最初の投稿を作成できます</p>}
+            {!search && <p className="text-gray-500 text-xs mt-1">「投稿」から最初の投稿を作成できます</p>}
           </div>
         ) : (
           <div className="p-3 space-y-2.5">
