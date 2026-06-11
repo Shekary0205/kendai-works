@@ -73,6 +73,8 @@ export function Board({
   const [search, setSearch] = useState('');
   const [myDepartments, setMyDepartments] = useState<string[]>([]);
   const [departments, setDepartments] = useState<string[]>([]);
+  // 絞り込み: 'all'(すべて) / 'organization'(全体公開) / 部門名
+  const [deptFilter, setDeptFilter] = useState<string>('all');
 
   // 詳細表示
   const [detailPost, setDetailPost] = useState<BoardPost | null>(null);
@@ -184,14 +186,24 @@ export function Board({
   }, [posts, isAdmin, currentUserId, myDepartments]);
 
   const filteredPosts = useMemo(() => {
+    let list = visiblePosts;
+    // 絞り込みタブ
+    if (deptFilter === 'organization') {
+      list = list.filter(p => p.visibility === 'organization');
+    } else if (deptFilter !== 'all') {
+      list = list.filter(p => p.visibility === 'department' && p.department === deptFilter);
+    }
+    // 検索
     const q = search.trim().toLowerCase();
-    if (!q) return visiblePosts;
-    return visiblePosts.filter(p =>
-      p.title.toLowerCase().includes(q)
-      || (p.content || '').toLowerCase().includes(q)
-      || (p.created_by_name || '').toLowerCase().includes(q),
-    );
-  }, [visiblePosts, search]);
+    if (q) {
+      list = list.filter(p =>
+        p.title.toLowerCase().includes(q)
+        || (p.content || '').toLowerCase().includes(q)
+        || (p.created_by_name || '').toLowerCase().includes(q),
+      );
+    }
+    return list;
+  }, [visiblePosts, search, deptFilter]);
 
   // 初回: 通知からの遷移で特定投稿を開く
   useEffect(() => {
@@ -726,6 +738,31 @@ export function Board({
             <Plus className="w-4 h-4" />投稿
           </button>
         </div>
+
+        {/* 絞り込みタブ（部門が設定されている団体のみ表示） */}
+        {departments.length > 0 && (
+          <div className="flex gap-2 mt-3 overflow-x-auto pb-1" style={{ WebkitOverflowScrolling: 'touch' }}>
+            {[{ key: 'all', label: 'すべて' }, { key: 'organization', label: '全体' }, ...departments.map(d => ({ key: d, label: d }))].map(opt => {
+              const active = deptFilter === opt.key;
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setDeptFilter(opt.key)}
+                  className="flex-shrink-0 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap"
+                  style={{
+                    border: active ? '1px solid #2563eb' : '1px solid #e5e7eb',
+                    backgroundColor: active ? '#2563eb' : '#f3f4f6',
+                    color: active ? '#ffffff' : '#374151',
+                    transition: 'background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease',
+                  }}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* 一覧 */}
@@ -737,11 +774,11 @@ export function Board({
             <div className="w-16 h-16 bg-blue-50 rounded-2xl flex items-center justify-center mb-3">
               <MessageSquare className="w-8 h-8 text-blue-500" />
             </div>
-            <p className="text-gray-700 font-medium text-sm">{search ? '該当する投稿がありません' : 'まだ投稿はありません'}</p>
-            {!search && <p className="text-gray-500 text-xs mt-1">「投稿」から最初の投稿を作成できます</p>}
+            <p className="text-gray-700 font-medium text-sm">{(search || deptFilter !== 'all') ? '該当する投稿がありません' : 'まだ投稿はありません'}</p>
+            {!search && deptFilter === 'all' && <p className="text-gray-500 text-xs mt-1">「投稿」から最初の投稿を作成できます</p>}
           </div>
         ) : (
-          <div className="p-3 space-y-2.5">
+          <div className="p-3 space-y-3">
             {filteredPosts.map(p => (
               <div
                 key={p.id}
