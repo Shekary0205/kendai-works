@@ -67,7 +67,7 @@ export function Board({
   const isAdmin = currentUserRole === 'admin';
   const supabase = useMemo(() => createClient(), []);
   const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/board/${organizationId}`;
-  const { viewportHeight, isMobile } = useIOSPWA();
+  const { viewportHeight } = useIOSPWA();
 
   const [posts, setPosts] = useState<BoardPost[]>([]);
   const [loading, setLoading] = useState(true);
@@ -408,7 +408,10 @@ export function Board({
       <div
         className="fixed inset-0 z-50 bg-gray-50 flex flex-col animate-view-fade"
         style={{
-          height: isMobile ? `${viewportHeight}px` : undefined,
+          // iPad は isMobile が false(デスクトップUA)になるため条件を付けず、
+          // 常に visualViewport の高さに連動させてキーボード表示時に入力欄が
+          // 隠れない/ズームしないようにする
+          height: `${viewportHeight}px`,
           paddingTop: 'env(safe-area-inset-top, 0px)',
           paddingBottom: 'env(safe-area-inset-bottom, 0px)',
         }}
@@ -572,15 +575,19 @@ export function Board({
 
   // ============ 一覧画面 ============
   function renderForm() {
-    return (
+    // body 直下にポータル描画（詳細画面のスタッキング/オーバーフローの影響を
+    // 受けず確実に最前面に出すため）。height は iPad でも isMobile が false に
+    // なる(iPadOSはデスクトップUA)ため、isMobile に依らず常に visualViewport の
+    // viewportHeight に連動させ、キーボード表示時の白抜けを防ぐ。
+    return createPortal((
       <div
-        className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 animate-modal-fade-in"
+        className="fixed inset-0 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 animate-modal-fade-in"
         onClick={() => closeForm()}
-        style={{ height: isMobile ? `${viewportHeight}px` : undefined }}
+        style={{ height: `${viewportHeight}px`, zIndex: 60 }}
       >
         <div
           className="bg-white w-full max-w-lg sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden animate-modal-slide-up"
-          style={{ maxHeight: isMobile ? `${viewportHeight}px` : '92vh' }}
+          style={{ maxHeight: `${Math.round(viewportHeight * 0.92)}px` }}
           onClick={e => e.stopPropagation()}
         >
           <div className="flex items-center justify-between p-4 border-b border-gray-200">
@@ -719,7 +726,7 @@ export function Board({
           </div>
         </div>
       </div>
-    );
+    ), document.body);
   }
 
   return (
