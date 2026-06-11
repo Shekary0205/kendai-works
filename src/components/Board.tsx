@@ -595,7 +595,8 @@ export function Board({
                 onChange={e => setFormTitle(e.target.value)}
                 placeholder="例: お昼ご飯食べてます。"
                 maxLength={100}
-                className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none text-gray-900 text-sm"
+                className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none text-gray-900"
+                style={{ fontSize: '16px' }}
               />
             </div>
             {/* 本文 */}
@@ -606,7 +607,8 @@ export function Board({
                 onChange={e => setFormContent(e.target.value)}
                 placeholder="内容を入力..."
                 rows={5}
-                className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none text-gray-900 text-sm resize-y"
+                className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none text-gray-900 resize-y"
+                style={{ fontSize: '16px' }}
               />
             </div>
             {/* 公開範囲 */}
