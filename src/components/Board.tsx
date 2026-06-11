@@ -576,10 +576,11 @@ export function Board({
       <div
         className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 animate-modal-fade-in"
         onClick={() => closeForm()}
+        style={{ height: isMobile ? `${viewportHeight}px` : undefined }}
       >
         <div
           className="bg-white w-full max-w-lg sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden animate-modal-slide-up"
-          style={{ maxHeight: '92vh' }}
+          style={{ maxHeight: isMobile ? `${viewportHeight}px` : '92vh' }}
           onClick={e => e.stopPropagation()}
         >
           <div className="flex items-center justify-between p-4 border-b border-gray-200">
