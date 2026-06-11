@@ -413,22 +413,25 @@ export function Board({
           paddingBottom: 'env(safe-area-inset-bottom, 0px)',
         }}
       >
-        {/* ヘッダー */}
-        <div className="flex-shrink-0 bg-white border-b border-gray-200 px-3 py-3 flex items-center gap-2">
-          <button onClick={() => setDetailPost(null)} className="p-2 hover:bg-gray-100 rounded-lg">
-            <ArrowLeft className="w-5 h-5 text-gray-700" />
-          </button>
-          <h2 className="flex-1 text-gray-900 font-bold truncate">投稿</h2>
-          {canEdit(p) && (
-            <>
-              <button onClick={() => openEdit(p)} className="p-2 text-blue-500 hover:bg-blue-50 rounded-lg" title="編集">
-                <Pencil className="w-4 h-4" />
-              </button>
-              <button onClick={() => setDeleteTarget(p)} className="p-2 text-red-500 hover:bg-red-50 rounded-lg" title="削除">
-                <Trash2 className="w-4 h-4" />
-              </button>
-            </>
-          )}
+        {/* ヘッダー（本文・入力欄と同じ max-w-2xl で中央寄せし、PCで
+            戻る/編集/削除ボタンが画面端に張り付かないようにする） */}
+        <div className="flex-shrink-0 bg-white border-b border-gray-200 px-3 py-3">
+          <div className="max-w-2xl mx-auto w-full flex items-center gap-2">
+            <button onClick={() => setDetailPost(null)} className="p-2 hover:bg-gray-100 rounded-lg">
+              <ArrowLeft className="w-5 h-5 text-gray-700" />
+            </button>
+            <h2 className="flex-1 text-gray-900 font-bold truncate">投稿</h2>
+            {canEdit(p) && (
+              <>
+                <button onClick={() => openEdit(p)} className="p-2 text-blue-500 hover:bg-blue-50 rounded-lg" title="編集">
+                  <Pencil className="w-4 h-4" />
+                </button>
+                <button onClick={() => setDeleteTarget(p)} className="p-2 text-red-500 hover:bg-red-50 rounded-lg" title="削除">
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </>
+            )}
+          </div>
         </div>
 
         {/* 本文＋コメント（スクロール領域） */}
@@ -751,7 +754,7 @@ export function Board({
 
         {/* 絞り込みタブ（部門が設定されている団体のみ表示） */}
         {departments.length > 0 && (
-          <div className="flex gap-2 mt-3 overflow-x-auto pb-1" style={{ WebkitOverflowScrolling: 'touch' }}>
+          <div className="flex gap-2 overflow-x-auto" style={{ WebkitOverflowScrolling: 'touch', marginTop: '0.75rem', paddingBottom: '0.25rem' }}>
             {[{ key: 'all', label: 'すべて' }, { key: 'organization', label: '全体' }, ...departments.map(d => ({ key: d, label: d }))].map(opt => {
               const active = deptFilter === opt.key;
               return (
