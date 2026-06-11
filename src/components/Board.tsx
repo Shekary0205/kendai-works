@@ -401,7 +401,7 @@ export function Board({
           <h2 className="flex-1 text-gray-900 font-bold truncate">投稿</h2>
           {canEdit(p) && (
             <>
-              <button onClick={() => openEdit(p)} className="p-2 text-indigo-500 hover:bg-indigo-50 rounded-lg" title="編集">
+              <button onClick={() => openEdit(p)} className="p-2 text-blue-500 hover:bg-blue-50 rounded-lg" title="編集">
                 <Pencil className="w-4 h-4" />
               </button>
               <button onClick={() => setDeleteTarget(p)} className="p-2 text-red-500 hover:bg-red-50 rounded-lg" title="削除">
@@ -419,7 +419,7 @@ export function Board({
               <div className="flex items-center gap-2 mb-2">
                 {p.visibility === 'department'
                   ? <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] bg-amber-100 text-amber-700 rounded-full"><Users className="w-3 h-3" />{p.department}</span>
-                  : <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] bg-indigo-100 text-indigo-700 rounded-full"><Globe className="w-3 h-3" />全体</span>}
+                  : <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] bg-blue-100 text-blue-700 rounded-full"><Globe className="w-3 h-3" />全体</span>}
               </div>
               <h1 className="text-lg font-bold text-gray-900 mb-1 break-words">{p.title}</h1>
               <div className="flex items-center gap-3 text-xs text-gray-500 mb-3">
@@ -444,7 +444,7 @@ export function Board({
             <div className="px-4 py-4 space-y-3">
               <p className="text-xs font-medium text-gray-500">コメント</p>
               {loadingComments ? (
-                <div className="flex justify-center py-6"><Loader2 className="w-5 h-5 animate-spin text-indigo-500" /></div>
+                <div className="flex justify-center py-6"><Loader2 className="w-5 h-5 animate-spin text-blue-500" /></div>
               ) : comments.length === 0 ? (
                 <p className="text-center text-sm text-gray-400 py-6">まだコメントはありません</p>
               ) : (
@@ -452,7 +452,7 @@ export function Board({
                   <div key={c.id} className={`flex ${c.isOwn ? 'justify-end' : 'justify-start'}`}>
                     <div className={`max-w-[80%] ${c.isOwn ? 'items-end' : 'items-start'} flex flex-col`}>
                       <span className="text-[11px] text-gray-400 mb-0.5 px-1">{c.userName}</span>
-                      <div className={`group relative px-3 py-2 rounded-2xl text-sm break-words whitespace-pre-wrap ${c.isOwn ? 'bg-indigo-500 text-white' : 'bg-white text-gray-900 border border-gray-200'}`}>
+                      <div className={`group relative px-3 py-2 rounded-2xl text-sm break-words whitespace-pre-wrap ${c.isOwn ? 'bg-blue-500 text-white' : 'bg-white text-gray-900 border border-gray-200'}`}>
                         {c.content}
                         {(c.isOwn || isAdmin) && (
                           <button
@@ -488,12 +488,12 @@ export function Board({
               }}
               placeholder="コメントを入力..."
               rows={1}
-              className="flex-1 px-3 py-2 border-2 border-gray-300 rounded-2xl focus:border-indigo-500 focus:outline-none text-gray-900 text-sm resize-none max-h-32"
+              className="flex-1 px-3 py-2 border-2 border-gray-300 rounded-2xl focus:border-blue-500 focus:outline-none text-gray-900 text-sm resize-none max-h-32"
             />
             <button
               onClick={handleSendComment}
               disabled={!newComment.trim() || sendingComment}
-              className="p-2.5 bg-indigo-500 text-white rounded-full disabled:opacity-40 flex-shrink-0"
+              className="p-2.5 bg-blue-500 text-white rounded-full disabled:opacity-40 flex-shrink-0"
             >
               {sendingComment ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-5 h-5" />}
             </button>
@@ -540,7 +540,7 @@ export function Board({
         >
           <div className="flex items-center justify-between p-4 border-b border-gray-200">
             <h3 className="text-gray-900 font-bold flex items-center gap-2">
-              {editingPost ? <Pencil className="w-4 h-4 text-indigo-500" /> : <Plus className="w-4 h-4 text-indigo-500" />}
+              {editingPost ? <Pencil className="w-4 h-4 text-blue-500" /> : <Plus className="w-4 h-4 text-blue-500" />}
               {editingPost ? '投稿を編集' : '新しい投稿'}
             </h3>
             <button onClick={() => closeForm()} className="p-1.5 hover:bg-gray-100 rounded-lg">
@@ -558,7 +558,7 @@ export function Board({
                 onChange={e => setFormTitle(e.target.value)}
                 placeholder="例: 来週の作業日程について"
                 maxLength={100}
-                className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-indigo-500 focus:outline-none text-gray-900 text-sm"
+                className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none text-gray-900 text-sm"
               />
             </div>
             {/* 本文 */}
@@ -569,7 +569,7 @@ export function Board({
                 onChange={e => setFormContent(e.target.value)}
                 placeholder="内容を入力..."
                 rows={5}
-                className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-indigo-500 focus:outline-none text-gray-900 text-sm resize-y"
+                className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none text-gray-900 text-sm resize-y"
               />
             </div>
             {/* 公開範囲 */}
@@ -579,7 +579,7 @@ export function Board({
                 <button
                   type="button"
                   onClick={() => setFormVisibility('organization')}
-                  className={`flex items-center justify-center gap-1.5 px-2 py-2 text-sm font-medium rounded-lg border-2 transition-colors ${formVisibility === 'organization' ? 'bg-indigo-50 text-indigo-700 border-indigo-300' : 'bg-gray-50 text-gray-700 border-gray-200'}`}
+                  className={`flex items-center justify-center gap-1.5 px-2 py-2 text-sm font-medium rounded-lg border-2 transition-colors ${formVisibility === 'organization' ? 'bg-blue-50 text-blue-700 border-blue-500' : 'bg-gray-50 text-gray-700 border-gray-200'}`}
                 >
                   <Globe className="w-4 h-4" />団体全体
                 </button>
@@ -632,7 +632,7 @@ export function Board({
                   </div>
                 ))}
                 {(formKeepPaths.length + formNewImages.length) < 10 && (
-                  <label className="w-full h-20 flex flex-col items-center justify-center gap-1 border-2 border-dashed border-gray-300 rounded-lg cursor-pointer hover:border-indigo-400 hover:bg-indigo-50 text-gray-400">
+                  <label className="w-full h-20 flex flex-col items-center justify-center gap-1 border-2 border-dashed border-gray-300 rounded-lg cursor-pointer hover:border-blue-500 hover:bg-blue-50 text-gray-400">
                     <ImagePlus className="w-5 h-5" />
                     <span className="text-[10px]">追加</span>
                     <input type="file" accept="image/*" multiple className="hidden" onChange={e => { onPickImages(e.target.files); e.target.value = ''; }} />
@@ -650,7 +650,7 @@ export function Board({
               type="button"
               onClick={handleSubmitForm}
               disabled={submitting || !formTitle.trim() || (formVisibility === 'department' && !formDept)}
-              className={`flex-1 py-2 rounded-lg font-bold flex items-center justify-center gap-2 border-2 text-sm ${submitting || !formTitle.trim() || (formVisibility === 'department' && !formDept) ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed' : 'bg-indigo-50 text-indigo-700 border-indigo-300 hover:bg-indigo-100'}`}
+              className={`flex-1 py-2 rounded-lg font-bold flex items-center justify-center gap-2 border-2 text-sm ${submitting || !formTitle.trim() || (formVisibility === 'department' && !formDept) ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed' : 'bg-blue-50 text-blue-700 border-blue-500 hover:bg-blue-100'}`}
             >
               {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
               {submitting ? (editingPost ? '更新中...' : '投稿中...') : (editingPost ? '更新' : '投稿')}
@@ -679,13 +679,14 @@ export function Board({
               value={search}
               onChange={e => setSearch(e.target.value)}
               placeholder="投稿を検索..."
-              className="w-full pl-10 bg-gray-100 rounded-lg text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-200"
+              className="w-full pl-10 bg-gray-100 rounded-lg text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-200"
               style={{ paddingTop: '0.5rem', paddingBottom: '0.5rem', paddingRight: '0.75rem', fontSize: '16px' }}
             />
           </div>
           <button
             onClick={openCreate}
-            className="flex items-center gap-1.5 px-3 py-2 bg-indigo-500 text-white rounded-lg text-sm font-bold hover:bg-indigo-600 flex-shrink-0"
+            className="flex items-center gap-1.5 px-3 py-2 bg-blue-600 text-white rounded-lg text-sm font-bold hover:bg-blue-700 flex-shrink-0"
+            style={{ backgroundColor: '#2563eb' }}
           >
             <Plus className="w-4 h-4" />投稿
           </button>
@@ -695,11 +696,11 @@ export function Board({
       {/* 一覧 */}
       <div className="flex-1 overflow-y-auto">
         {loading ? (
-          <div className="flex justify-center py-12"><Loader2 className="w-6 h-6 animate-spin text-indigo-500" /></div>
+          <div className="flex justify-center py-12"><Loader2 className="w-6 h-6 animate-spin text-blue-500" /></div>
         ) : filteredPosts.length === 0 ? (
           <div className="text-center py-16 px-4">
-            <div className="w-16 h-16 bg-indigo-50 rounded-2xl flex items-center justify-center mx-auto mb-3">
-              <MessageSquare className="w-8 h-8 text-indigo-300" />
+            <div className="w-16 h-16 bg-blue-50 rounded-2xl flex items-center justify-center mx-auto mb-3">
+              <MessageSquare className="w-8 h-8 text-blue-500" />
             </div>
             <p className="text-gray-700 font-medium text-sm">{search ? '該当する投稿がありません' : 'まだ投稿はありません'}</p>
             {!search && <p className="text-gray-500 text-xs mt-1">右上の「投稿」から最初の投稿を作成できます</p>}
@@ -715,7 +716,7 @@ export function Board({
                 <div className="flex items-center gap-2 mb-1.5">
                   {p.visibility === 'department'
                     ? <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] bg-amber-100 text-amber-700 rounded-full"><Users className="w-2.5 h-2.5" />{p.department}</span>
-                    : <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] bg-indigo-100 text-indigo-700 rounded-full"><Globe className="w-2.5 h-2.5" />全体</span>}
+                    : <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] bg-blue-100 text-blue-700 rounded-full"><Globe className="w-2.5 h-2.5" />全体</span>}
                 </div>
                 <h3 className="text-gray-900 font-bold text-sm mb-1 break-words line-clamp-1">{p.title}</h3>
                 {p.content && <p className="text-xs text-gray-600 mb-2 break-words line-clamp-2 whitespace-pre-wrap">{p.content}</p>}
