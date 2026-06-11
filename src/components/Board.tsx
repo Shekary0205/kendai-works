@@ -1,0 +1,749 @@
+/**
+ * ボード機能（投稿型情報共有）
+ * - チャットを廃止し、その枠に新設した機能
+ * - 投稿(テキスト＋画像)、コメント、公開範囲(団体全体/部門)、一覧・検索
+ * - 一覧・コメントの読み取りは負荷軽減のため直接Supabase/最小限のEdge呼び出し
+ */
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import {
+  Plus, Loader2, X, Search, MessageSquare, Trash2, Pencil, ImagePlus,
+  Send, Globe, Users, ArrowLeft, Calendar, AlertCircle,
+} from 'lucide-react';
+import { createClient } from '../utils/supabase/client';
+import { projectId } from '../utils/supabase/info';
+import { ConfirmDialog } from './ConfirmDialog';
+import { useBackButtonClose } from '../hooks/useBackButtonClose';
+import { useIOSPWA } from '../hooks/useIOSPWA';
+
+interface BoardProps {
+  organizationId: string;
+  organizationName: string;
+  currentUserId: string;
+  currentUserName: string;
+  currentUserRole: 'admin' | 'member' | 'accountant' | 'secretary';
+  initialPostId?: string;
+  onClearInitialPost?: () => void;
+  onMessagesRead?: () => void;
+  onDetailChange?: (open: boolean) => void;
+}
+
+interface BoardPost {
+  id: string;
+  organization_id: string;
+  title: string;
+  content: string;
+  visibility: 'organization' | 'department';
+  department: string | null;
+  image_paths: string[];
+  created_by: string;
+  created_by_name?: string;
+  created_at: string;
+  updated_at: string;
+  image_urls?: string[];
+}
+
+interface BoardComment {
+  id: string;
+  board_post_id: string;
+  user_id: string;
+  content: string;
+  created_at: string;
+  userName: string;
+  isOwn: boolean;
+}
+
+export function Board({
+  organizationId,
+  organizationName,
+  currentUserId,
+  currentUserName,
+  currentUserRole,
+  initialPostId,
+  onClearInitialPost,
+  onMessagesRead,
+  onDetailChange,
+}: BoardProps) {
+  const isAdmin = currentUserRole === 'admin';
+  const supabase = useMemo(() => createClient(), []);
+  const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/board/${organizationId}`;
+  const { viewportHeight, isMobile } = useIOSPWA();
+
+  const [posts, setPosts] = useState<BoardPost[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+  const [myDepartments, setMyDepartments] = useState<string[]>([]);
+  const [departments, setDepartments] = useState<string[]>([]);
+
+  // 詳細表示
+  const [detailPost, setDetailPost] = useState<BoardPost | null>(null);
+  const [comments, setComments] = useState<BoardComment[]>([]);
+  const [loadingComments, setLoadingComments] = useState(false);
+  const [newComment, setNewComment] = useState('');
+  const [sendingComment, setSendingComment] = useState(false);
+  const commentsEndRef = useRef<HTMLDivElement>(null);
+
+  // 作成 / 編集
+  const [showForm, setShowForm] = useState(false);
+  const [editingPost, setEditingPost] = useState<BoardPost | null>(null);
+  const [formTitle, setFormTitle] = useState('');
+  const [formContent, setFormContent] = useState('');
+  const [formVisibility, setFormVisibility] = useState<'organization' | 'department'>('organization');
+  const [formDept, setFormDept] = useState('');
+  const [formNewImages, setFormNewImages] = useState<File[]>([]);
+  const [formKeepPaths, setFormKeepPaths] = useState<string[]>([]); // 編集時に保持する既存パス
+  const [submitting, setSubmitting] = useState(false);
+
+  const [deleteTarget, setDeleteTarget] = useState<BoardPost | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteCommentTarget, setDeleteCommentTarget] = useState<BoardComment | null>(null);
+
+  // モーダル/詳細が開いているか親に通知（タブバー非表示用）
+  useEffect(() => {
+    onDetailChange?.(!!detailPost || showForm);
+  }, [detailPost, showForm, onDetailChange]);
+  useEffect(() => () => onDetailChange?.(false), [onDetailChange]);
+
+  // 戻るボタン
+  useBackButtonClose(showForm, () => closeForm());
+  useBackButtonClose(!!detailPost && !showForm, () => setDetailPost(null));
+
+  // ボードを開いたら通知を既読化
+  useEffect(() => { onMessagesRead?.(); }, [onMessagesRead]);
+
+  // 自分の所属部門 + 団体の部門一覧
+  const fetchDepartments = useCallback(async () => {
+    try {
+      const [listRes, mineRes] = await Promise.all([
+        supabase
+          .from('organization_departments')
+          .select('name, created_at')
+          .eq('organization_id', organizationId)
+          .order('created_at', { ascending: true }),
+        supabase
+          .from('organization_member_departments')
+          .select('department')
+          .eq('organization_id', organizationId)
+          .eq('user_id', currentUserId),
+      ]);
+      setDepartments((listRes.data || []).map((r: any) => r.name as string));
+      setMyDepartments((mineRes.data || []).map((r: any) => r.department as string));
+    } catch (e) {
+      console.error('[Board] fetch departments error:', e);
+    }
+  }, [organizationId, currentUserId, supabase]);
+
+  // 投稿一覧取得（直接Supabase）＋画像署名URL
+  const fetchPosts = useCallback(async () => {
+    try {
+      setLoading(true);
+      const { data, error } = await supabase
+        .from('board_posts')
+        .select('*')
+        .eq('organization_id', organizationId)
+        .order('created_at', { ascending: false });
+      if (error) throw error;
+
+      const rows = (data || []) as BoardPost[];
+      const allPaths = rows.flatMap(p => p.image_paths || []).filter(Boolean);
+      const urlMap = new Map<string, string>();
+      if (allPaths.length > 0) {
+        const { data: signed } = await supabase.storage
+          .from('meeting-minutes')
+          .createSignedUrls(allPaths, 3600);
+        (signed || []).forEach(s => { if (s.path && s.signedUrl) urlMap.set(s.path, s.signedUrl); });
+      }
+      const enriched = rows.map(p => ({
+        ...p,
+        image_urls: (p.image_paths || []).map(pp => urlMap.get(pp)).filter((u): u is string => !!u),
+      }));
+      setPosts(enriched);
+    } catch (e) {
+      console.error('[Board] fetch posts error:', e);
+    } finally {
+      setLoading(false);
+    }
+  }, [organizationId, supabase]);
+
+  useEffect(() => { fetchDepartments(); fetchPosts(); }, [fetchDepartments, fetchPosts]);
+
+  // ヘッダー更新ボタン
+  useEffect(() => {
+    const onRefresh = () => { fetchPosts(); };
+    window.addEventListener('appRefresh', onRefresh);
+    return () => window.removeEventListener('appRefresh', onRefresh);
+  }, [fetchPosts]);
+
+  // 閲覧可能な投稿のみ（部門公開は所属部門/管理者/作成者のみ）
+  const visiblePosts = useMemo(() => {
+    return posts.filter(p => {
+      if (p.visibility === 'organization') return true;
+      if (isAdmin) return true;
+      if (p.created_by === currentUserId) return true;
+      return !!p.department && myDepartments.includes(p.department);
+    });
+  }, [posts, isAdmin, currentUserId, myDepartments]);
+
+  const filteredPosts = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return visiblePosts;
+    return visiblePosts.filter(p =>
+      p.title.toLowerCase().includes(q)
+      || (p.content || '').toLowerCase().includes(q)
+      || (p.created_by_name || '').toLowerCase().includes(q),
+    );
+  }, [visiblePosts, search]);
+
+  // 初回: 通知からの遷移で特定投稿を開く
+  useEffect(() => {
+    if (!initialPostId || loading) return;
+    const target = posts.find(p => p.id === initialPostId);
+    if (target) {
+      openDetail(target);
+      onClearInitialPost?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialPostId, loading, posts]);
+
+  const formatDate = (iso: string) => {
+    const d = new Date(iso);
+    return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  };
+
+  const authHeader = async () => {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) throw new Error('未ログイン');
+    return `Bearer ${session.access_token}`;
+  };
+
+  // ---- コメント ----
+  const fetchComments = useCallback(async (postId: string) => {
+    try {
+      setLoadingComments(true);
+      const res = await fetch(`${apiBase}/${postId}/comments`, {
+        headers: { 'Authorization': await authHeader() },
+      });
+      const r = await res.json();
+      if (res.ok && r.success) setComments(r.comments || []);
+    } catch (e) {
+      console.error('[Board] fetch comments error:', e);
+    } finally {
+      setLoadingComments(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [apiBase]);
+
+  const openDetail = (post: BoardPost) => {
+    setDetailPost(post);
+    setComments([]);
+    fetchComments(post.id);
+  };
+
+  useEffect(() => {
+    if (comments.length > 0) {
+      commentsEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [comments.length]);
+
+  const handleSendComment = async () => {
+    if (!detailPost || !newComment.trim() || sendingComment) return;
+    setSendingComment(true);
+    try {
+      const res = await fetch(`${apiBase}/${detailPost.id}/comments`, {
+        method: 'POST',
+        headers: { 'Authorization': await authHeader(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: newComment.trim() }),
+      });
+      const r = await res.json();
+      if (res.ok && r.success) {
+        setComments(prev => [...prev, r.comment]);
+        setNewComment('');
+      } else {
+        alert(r.error || 'コメントの送信に失敗しました');
+      }
+    } catch (e: any) {
+      alert(`送信に失敗しました: ${e?.message || ''}`);
+    } finally {
+      setSendingComment(false);
+    }
+  };
+
+  const handleDeleteComment = async () => {
+    if (!deleteCommentTarget || !detailPost) return;
+    const target = deleteCommentTarget;
+    setDeleteCommentTarget(null);
+    try {
+      const res = await fetch(`${apiBase}/${detailPost.id}/comments/${target.id}`, {
+        method: 'DELETE',
+        headers: { 'Authorization': await authHeader() },
+      });
+      if (res.ok) setComments(prev => prev.filter(c => c.id !== target.id));
+      else { const r = await res.json(); alert(r.error || '削除に失敗しました'); }
+    } catch (e: any) {
+      alert(`削除に失敗しました: ${e?.message || ''}`);
+    }
+  };
+
+  // ---- 投稿作成/編集 ----
+  const openCreate = () => {
+    setEditingPost(null);
+    setFormTitle('');
+    setFormContent('');
+    setFormVisibility('organization');
+    setFormDept('');
+    setFormNewImages([]);
+    setFormKeepPaths([]);
+    setShowForm(true);
+  };
+
+  const openEdit = (post: BoardPost) => {
+    setEditingPost(post);
+    setFormTitle(post.title);
+    setFormContent(post.content || '');
+    setFormVisibility(post.visibility);
+    setFormDept(post.department || '');
+    setFormNewImages([]);
+    setFormKeepPaths(post.image_paths || []);
+    setShowForm(true);
+  };
+
+  const closeForm = () => {
+    if (submitting) return;
+    setShowForm(false);
+    setEditingPost(null);
+  };
+
+  const canEdit = (post: BoardPost) => post.created_by === currentUserId || isAdmin;
+
+  const handleSubmitForm = async () => {
+    if (submitting) return;
+    if (!formTitle.trim()) { alert('タイトルを入力してください'); return; }
+    if (formVisibility === 'department' && !formDept) { alert('公開する部門を選択してください'); return; }
+    setSubmitting(true);
+    try {
+      const fd = new FormData();
+      fd.append('title', formTitle.trim());
+      fd.append('content', formContent.trim());
+      fd.append('visibility', formVisibility);
+      if (formVisibility === 'department') fd.append('department', formDept);
+      formNewImages.forEach((f, i) => fd.append(`image${i}`, f, f.name));
+      if (editingPost) fd.append('keepImagePaths', JSON.stringify(formKeepPaths));
+
+      const url = editingPost ? `${apiBase}/${editingPost.id}` : apiBase;
+      const method = editingPost ? 'PUT' : 'POST';
+      const res = await fetch(url, {
+        method,
+        headers: { 'Authorization': await authHeader() },
+        body: fd,
+      });
+      const r = await res.json();
+      if (res.ok && r.success) {
+        setShowForm(false);
+        setEditingPost(null);
+        await fetchPosts();
+        // 詳細を開いていた投稿を更新
+        if (detailPost && r.post && detailPost.id === r.post.id) {
+          setDetailPost(prev => prev ? { ...prev, ...r.post } : prev);
+        }
+      } else {
+        alert(r.error || '投稿に失敗しました');
+      }
+    } catch (e: any) {
+      alert(`投稿に失敗しました: ${e?.message || ''}`);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDeletePost = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      const res = await fetch(`${apiBase}/${deleteTarget.id}`, {
+        method: 'DELETE',
+        headers: { 'Authorization': await authHeader() },
+      });
+      if (res.ok) {
+        setPosts(prev => prev.filter(p => p.id !== deleteTarget.id));
+        if (detailPost?.id === deleteTarget.id) setDetailPost(null);
+      } else {
+        const r = await res.json();
+        alert(r.error || '削除に失敗しました');
+      }
+    } catch (e: any) {
+      alert(`削除に失敗しました: ${e?.message || ''}`);
+    } finally {
+      setDeleting(false);
+      setDeleteTarget(null);
+    }
+  };
+
+  const onPickImages = (files: FileList | null) => {
+    if (!files) return;
+    const arr = Array.from(files).filter(f => f.type.startsWith('image/'));
+    const total = formKeepPaths.length + formNewImages.length + arr.length;
+    if (total > 10) { alert('画像は最大10枚までです'); return; }
+    setFormNewImages(prev => [...prev, ...arr]);
+  };
+
+  // ============ 詳細（コメント）画面 ============
+  if (detailPost) {
+    const p = detailPost;
+    return (
+      <div
+        className="fixed inset-0 z-40 bg-gray-50 flex flex-col"
+        style={{ height: isMobile ? `${viewportHeight}px` : undefined }}
+      >
+        {/* ヘッダー */}
+        <div className="flex-shrink-0 bg-white border-b border-gray-200 px-3 py-3 flex items-center gap-2">
+          <button onClick={() => setDetailPost(null)} className="p-2 hover:bg-gray-100 rounded-lg">
+            <ArrowLeft className="w-5 h-5 text-gray-700" />
+          </button>
+          <h2 className="flex-1 text-gray-900 font-bold truncate">投稿</h2>
+          {canEdit(p) && (
+            <>
+              <button onClick={() => openEdit(p)} className="p-2 text-indigo-500 hover:bg-indigo-50 rounded-lg" title="編集">
+                <Pencil className="w-4 h-4" />
+              </button>
+              <button onClick={() => setDeleteTarget(p)} className="p-2 text-red-500 hover:bg-red-50 rounded-lg" title="削除">
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </>
+          )}
+        </div>
+
+        {/* 本文＋コメント（スクロール領域） */}
+        <div className="flex-1 overflow-y-auto">
+          <div className="max-w-2xl mx-auto">
+            {/* 投稿本文 */}
+            <div className="bg-white px-4 py-4 border-b border-gray-200">
+              <div className="flex items-center gap-2 mb-2">
+                {p.visibility === 'department'
+                  ? <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] bg-amber-100 text-amber-700 rounded-full"><Users className="w-3 h-3" />{p.department}</span>
+                  : <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] bg-indigo-100 text-indigo-700 rounded-full"><Globe className="w-3 h-3" />全体</span>}
+              </div>
+              <h1 className="text-lg font-bold text-gray-900 mb-1 break-words">{p.title}</h1>
+              <div className="flex items-center gap-3 text-xs text-gray-500 mb-3">
+                <span>{p.created_by_name || 'メンバー'}</span>
+                <span className="flex items-center gap-1"><Calendar className="w-3 h-3" />{formatDate(p.created_at)}</span>
+              </div>
+              {p.content && (
+                <p className="text-sm text-gray-800 whitespace-pre-wrap break-words">{p.content}</p>
+              )}
+              {p.image_urls && p.image_urls.length > 0 && (
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  {p.image_urls.map((u, i) => (
+                    <a key={i} href={u} target="_blank" rel="noopener noreferrer" className="block">
+                      <img src={u} alt="" className="w-full h-32 object-cover rounded-lg border border-gray-200" />
+                    </a>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* コメント */}
+            <div className="px-4 py-4 space-y-3">
+              <p className="text-xs font-medium text-gray-500">コメント</p>
+              {loadingComments ? (
+                <div className="flex justify-center py-6"><Loader2 className="w-5 h-5 animate-spin text-indigo-500" /></div>
+              ) : comments.length === 0 ? (
+                <p className="text-center text-sm text-gray-400 py-6">まだコメントはありません</p>
+              ) : (
+                comments.map(c => (
+                  <div key={c.id} className={`flex ${c.isOwn ? 'justify-end' : 'justify-start'}`}>
+                    <div className={`max-w-[80%] ${c.isOwn ? 'items-end' : 'items-start'} flex flex-col`}>
+                      <span className="text-[11px] text-gray-400 mb-0.5 px-1">{c.userName}</span>
+                      <div className={`group relative px-3 py-2 rounded-2xl text-sm break-words whitespace-pre-wrap ${c.isOwn ? 'bg-indigo-500 text-white' : 'bg-white text-gray-900 border border-gray-200'}`}>
+                        {c.content}
+                        {(c.isOwn || isAdmin) && (
+                          <button
+                            onClick={() => setDeleteCommentTarget(c)}
+                            className={`absolute -top-2 ${c.isOwn ? '-left-2' : '-right-2'} p-1 bg-white border border-gray-200 rounded-full text-red-400 opacity-0 group-hover:opacity-100 transition-opacity shadow-sm`}
+                            title="削除"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                      <span className="text-[10px] text-gray-300 mt-0.5 px-1">{formatDate(c.created_at)}</span>
+                    </div>
+                  </div>
+                ))
+              )}
+              <div ref={commentsEndRef} />
+            </div>
+          </div>
+        </div>
+
+        {/* 入力欄（キーボード上に固定） */}
+        <div className="flex-shrink-0 bg-white border-t border-gray-200 px-3 py-3">
+          <div className="max-w-2xl mx-auto flex gap-2 items-end">
+            <textarea
+              value={newComment}
+              onChange={(e) => setNewComment(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !(e.nativeEvent as any).isComposing) {
+                  e.preventDefault();
+                  handleSendComment();
+                }
+              }}
+              placeholder="コメントを入力..."
+              rows={1}
+              className="flex-1 px-3 py-2 border-2 border-gray-300 rounded-2xl focus:border-indigo-500 focus:outline-none text-gray-900 text-sm resize-none max-h-32"
+            />
+            <button
+              onClick={handleSendComment}
+              disabled={!newComment.trim() || sendingComment}
+              className="p-2.5 bg-indigo-500 text-white rounded-full disabled:opacity-40 flex-shrink-0"
+            >
+              {sendingComment ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-5 h-5" />}
+            </button>
+          </div>
+        </div>
+
+        {/* 投稿削除確認 */}
+        <ConfirmDialog
+          isOpen={!!deleteTarget}
+          title="投稿を削除"
+          message={`「${deleteTarget?.title}」を削除します。よろしいですか？`}
+          confirmText={deleting ? '削除中...' : '削除'}
+          cancelText="キャンセル"
+          onConfirm={handleDeletePost}
+          onCancel={() => setDeleteTarget(null)}
+        />
+        <ConfirmDialog
+          isOpen={!!deleteCommentTarget}
+          title="コメントを削除"
+          message="このコメントを削除します。よろしいですか？"
+          confirmText="削除"
+          cancelText="キャンセル"
+          onConfirm={handleDeleteComment}
+          onCancel={() => setDeleteCommentTarget(null)}
+        />
+
+        {/* 作成/編集フォーム（詳細からも開ける） */}
+        {showForm && renderForm()}
+      </div>
+    );
+  }
+
+  // ============ 一覧画面 ============
+  function renderForm() {
+    return (
+      <div
+        className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 animate-modal-fade-in"
+        onClick={() => closeForm()}
+      >
+        <div
+          className="bg-white w-full max-w-lg sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden animate-modal-slide-up"
+          style={{ maxHeight: '92vh' }}
+          onClick={e => e.stopPropagation()}
+        >
+          <div className="flex items-center justify-between p-4 border-b border-gray-200">
+            <h3 className="text-gray-900 font-bold flex items-center gap-2">
+              {editingPost ? <Pencil className="w-4 h-4 text-indigo-500" /> : <Plus className="w-4 h-4 text-indigo-500" />}
+              {editingPost ? '投稿を編集' : '新しい投稿'}
+            </h3>
+            <button onClick={() => closeForm()} className="p-1.5 hover:bg-gray-100 rounded-lg">
+              <X className="w-5 h-5 text-gray-600" />
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            {/* タイトル */}
+            <div>
+              <label className="block text-gray-700 font-medium text-sm mb-1.5">タイトル<span className="ml-1 text-red-500">*</span></label>
+              <input
+                type="text"
+                value={formTitle}
+                onChange={e => setFormTitle(e.target.value)}
+                placeholder="例: 来週の作業日程について"
+                maxLength={100}
+                className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-indigo-500 focus:outline-none text-gray-900 text-sm"
+              />
+            </div>
+            {/* 本文 */}
+            <div>
+              <label className="block text-gray-700 font-medium text-sm mb-1.5">本文</label>
+              <textarea
+                value={formContent}
+                onChange={e => setFormContent(e.target.value)}
+                placeholder="内容を入力..."
+                rows={5}
+                className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-indigo-500 focus:outline-none text-gray-900 text-sm resize-y"
+              />
+            </div>
+            {/* 公開範囲 */}
+            <div>
+              <label className="block text-gray-700 font-medium text-sm mb-1.5">公開範囲</label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setFormVisibility('organization')}
+                  className={`flex items-center justify-center gap-1.5 px-2 py-2 text-sm font-medium rounded-lg border-2 transition-colors ${formVisibility === 'organization' ? 'bg-indigo-50 text-indigo-700 border-indigo-300' : 'bg-gray-50 text-gray-700 border-gray-200'}`}
+                >
+                  <Globe className="w-4 h-4" />団体全体
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFormVisibility('department')}
+                  disabled={departments.length === 0}
+                  className={`flex items-center justify-center gap-1.5 px-2 py-2 text-sm font-medium rounded-lg border-2 transition-colors disabled:opacity-40 ${formVisibility === 'department' ? 'bg-amber-50 text-amber-700 border-amber-300' : 'bg-gray-50 text-gray-700 border-gray-200'}`}
+                >
+                  <Users className="w-4 h-4" />部門のみ
+                </button>
+              </div>
+              {formVisibility === 'department' && (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mt-2">
+                  {departments.map(d => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => setFormDept(d)}
+                      className={`px-2 py-2 text-sm font-medium rounded-lg border-2 transition-colors ${formDept === d ? 'bg-amber-50 text-amber-700 border-amber-300' : 'bg-gray-50 text-gray-700 border-gray-200'}`}
+                    >
+                      {d}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            {/* 画像 */}
+            <div>
+              <label className="block text-gray-700 font-medium text-sm mb-1.5">画像<span className="ml-1 text-gray-400 text-xs">(任意・最大10枚)</span></label>
+              <div className="grid grid-cols-3 gap-2">
+                {editingPost && formKeepPaths.map((path, i) => (
+                  <div key={`keep-${i}`} className="relative">
+                    <div className="w-full h-20 bg-gray-100 rounded-lg flex items-center justify-center text-[10px] text-gray-400 border border-gray-200 overflow-hidden">
+                      {(editingPost.image_urls && editingPost.image_paths.indexOf(path) >= 0 && editingPost.image_urls[editingPost.image_paths.indexOf(path)])
+                        ? <img src={editingPost.image_urls[editingPost.image_paths.indexOf(path)]} alt="" className="w-full h-full object-cover" />
+                        : '既存画像'}
+                    </div>
+                    <button type="button" onClick={() => setFormKeepPaths(prev => prev.filter(pp => pp !== path))} className="absolute -top-1.5 -right-1.5 p-0.5 bg-white border border-gray-300 rounded-full text-red-500 shadow">
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+                {formNewImages.map((f, i) => (
+                  <div key={`new-${i}`} className="relative">
+                    <img src={URL.createObjectURL(f)} alt="" className="w-full h-20 object-cover rounded-lg border border-gray-200" />
+                    <button type="button" onClick={() => setFormNewImages(prev => prev.filter((_, idx) => idx !== i))} className="absolute -top-1.5 -right-1.5 p-0.5 bg-white border border-gray-300 rounded-full text-red-500 shadow">
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+                {(formKeepPaths.length + formNewImages.length) < 10 && (
+                  <label className="w-full h-20 flex flex-col items-center justify-center gap-1 border-2 border-dashed border-gray-300 rounded-lg cursor-pointer hover:border-indigo-400 hover:bg-indigo-50 text-gray-400">
+                    <ImagePlus className="w-5 h-5" />
+                    <span className="text-[10px]">追加</span>
+                    <input type="file" accept="image/*" multiple className="hidden" onChange={e => { onPickImages(e.target.files); e.target.value = ''; }} />
+                  </label>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="p-4 border-t border-gray-200 flex gap-3">
+            <button type="button" onClick={() => closeForm()} disabled={submitting} className="flex-1 py-2 border-2 border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 font-medium disabled:opacity-50 text-sm">
+              キャンセル
+            </button>
+            <button
+              type="button"
+              onClick={handleSubmitForm}
+              disabled={submitting || !formTitle.trim() || (formVisibility === 'department' && !formDept)}
+              className={`flex-1 py-2 rounded-lg font-bold flex items-center justify-center gap-2 border-2 text-sm ${submitting || !formTitle.trim() || (formVisibility === 'department' && !formDept) ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed' : 'bg-indigo-50 text-indigo-700 border-indigo-300 hover:bg-indigo-100'}`}
+            >
+              {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+              {submitting ? (editingPost ? '更新中...' : '投稿中...') : (editingPost ? '更新' : '投稿')}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="h-full flex flex-col bg-gray-50">
+      {/* ヘッダー */}
+      <div className="flex-shrink-0 bg-white border-b border-gray-200 px-4 py-3">
+        <div className="flex items-center justify-between mb-3">
+          <h2 className="text-lg font-bold text-gray-900">ボード</h2>
+          <button
+            onClick={openCreate}
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-500 text-white rounded-lg text-sm font-bold hover:bg-indigo-600"
+          >
+            <Plus className="w-4 h-4" />投稿
+          </button>
+        </div>
+        <div className="relative">
+          <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            placeholder="投稿を検索..."
+            className="w-full pl-9 pr-3 py-2 bg-gray-100 rounded-lg text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-200"
+          />
+        </div>
+      </div>
+
+      {/* 一覧 */}
+      <div className="flex-1 overflow-y-auto">
+        {loading ? (
+          <div className="flex justify-center py-12"><Loader2 className="w-6 h-6 animate-spin text-indigo-500" /></div>
+        ) : filteredPosts.length === 0 ? (
+          <div className="text-center py-16 px-4">
+            <div className="w-16 h-16 bg-indigo-50 rounded-2xl flex items-center justify-center mx-auto mb-3">
+              <MessageSquare className="w-8 h-8 text-indigo-300" />
+            </div>
+            <p className="text-gray-700 font-medium text-sm">{search ? '該当する投稿がありません' : 'まだ投稿はありません'}</p>
+            {!search && <p className="text-gray-500 text-xs mt-1">右上の「投稿」から最初の投稿を作成できます</p>}
+          </div>
+        ) : (
+          <div className="p-3 space-y-2.5">
+            {filteredPosts.map(p => (
+              <div
+                key={p.id}
+                onClick={() => openDetail(p)}
+                className="bg-white rounded-xl p-4 shadow-sm cursor-pointer active:bg-gray-50 transition-colors"
+              >
+                <div className="flex items-center gap-2 mb-1.5">
+                  {p.visibility === 'department'
+                    ? <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] bg-amber-100 text-amber-700 rounded-full"><Users className="w-2.5 h-2.5" />{p.department}</span>
+                    : <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] bg-indigo-100 text-indigo-700 rounded-full"><Globe className="w-2.5 h-2.5" />全体</span>}
+                </div>
+                <h3 className="text-gray-900 font-bold text-sm mb-1 break-words line-clamp-1">{p.title}</h3>
+                {p.content && <p className="text-xs text-gray-600 mb-2 break-words line-clamp-2 whitespace-pre-wrap">{p.content}</p>}
+                {p.image_urls && p.image_urls.length > 0 && (
+                  <div className="flex gap-1.5 mb-2">
+                    {p.image_urls.slice(0, 3).map((u, i) => (
+                      <img key={i} src={u} alt="" className="w-14 h-14 object-cover rounded-md border border-gray-100" />
+                    ))}
+                    {p.image_urls.length > 3 && (
+                      <div className="w-14 h-14 rounded-md bg-gray-100 flex items-center justify-center text-xs text-gray-500">+{p.image_urls.length - 3}</div>
+                    )}
+                  </div>
+                )}
+                <div className="flex items-center gap-3 text-[11px] text-gray-400">
+                  <span>{p.created_by_name || 'メンバー'}</span>
+                  <span className="flex items-center gap-1"><Calendar className="w-3 h-3" />{formatDate(p.created_at)}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {showForm && renderForm()}
+
+      <ConfirmDialog
+        isOpen={!!deleteTarget && !detailPost}
+        title="投稿を削除"
+        message={`「${deleteTarget?.title}」を削除します。よろしいですか？`}
+        confirmText={deleting ? '削除中...' : '削除'}
+        cancelText="キャンセル"
+        onConfirm={handleDeletePost}
+        onCancel={() => setDeleteTarget(null)}
+      />
+    </div>
+  );
+}

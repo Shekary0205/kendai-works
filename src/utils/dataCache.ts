@@ -256,9 +256,6 @@ const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680
 
 export const endpoints = {
   notifications: (orgId: string) => `${apiBase}/notifications/${orgId}`,
-  chatConversations: (orgId: string) => `${apiBase}/chats/${orgId}/conversations`,
-  chatGroups: (orgId: string) => `${apiBase}/chats/${orgId}/groups`,
-  crossOrgConversations: (orgId: string) => `${apiBase}/cross-org-chats/${orgId}/conversations`,
   organizationMembers: (orgId: string) => `${apiBase}/organizations/${orgId}/members`,
   organizationConnections: (orgId: string) => `${apiBase}/organizations/${orgId}/connections`,
   connectionMembers: (orgId: string, targetOrgId: string) => `${apiBase}/organizations/${orgId}/connections/${targetOrgId}/members`,
@@ -284,22 +281,19 @@ export async function prefetchDashboardData(orgId: string, accessToken: string):
   const headers = { 'Authorization': `Bearer ${accessToken}` };
   const init: RequestInit = { headers };
 
-  // ホーム画面に直接表示される最小セットのみ (6 件)
+  // ホーム画面に直接表示される最小セットのみ
   // - notifications: 通知バッジ
-  // - chatConversations / chatGroups: チャット相手選択リスト
   // - organizationMembers: メンバー (各機能のフィルタで使用)
   // - events: 出席セクション
   // - announcements: 全体通知
   //
   // ↓は除外 (画面遷移時に lazy fetch する)
-  // - crossOrgConversations: チャットタブを開いた時で十分
-  // - organizationConnections: 同上
+  // - organizationConnections: 各機能タップ時
   // - expenseCounts / budgetItems: 各機能タップ時
+  // - board (投稿): ボードタブを開いた時に直接 Supabase から取得
   const now = new Date();
   const mainUrls = [
     endpoints.notifications(orgId),
-    endpoints.chatConversations(orgId),
-    endpoints.chatGroups(orgId),
     endpoints.organizationMembers(orgId),
     endpoints.events(orgId, now.getFullYear(), now.getMonth() + 1),
     endpoints.announcements(orgId),
@@ -316,9 +310,6 @@ export async function prefetchDashboardData(orgId: string, accessToken: string):
   await Promise.allSettled([
     prefetch(endpoints.projects(orgId), init),
   ]);
-
-  // 第2段のメッセージ大量先読みは廃止。
-  // 各会話を開いた時に Realtime + 個別 fetch で取得する設計に移行済み。
 }
 
 /**
@@ -332,35 +323,6 @@ export async function prefetchCrossOrgMembers(
   const init: RequestInit = { headers: { 'Authorization': `Bearer ${accessToken}` } };
   await Promise.allSettled(
     connectedOrgIds.map(targetId => prefetch(endpoints.connectionMembers(orgId, targetId), init))
-  );
-}
-
-/**
- * チャット会話のメッセージを並列プリフェッチ
- * （上位N件まで、ロード時の体感を実質0秒にする）
- * 重要: markRead=false を付けて、プリフェッチでメッセージが既読化されないようにする
- */
-export async function prefetchChatMessages(
-  orgId: string,
-  accessToken: string,
-  targets: { type: 'member' | 'group' | 'crossOrgMember'; id: string }[],
-  limit: number = 10
-): Promise<void> {
-  const init: RequestInit = { headers: { 'Authorization': `Bearer ${accessToken}` } };
-  const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
-  const top = targets.slice(0, limit);
-  await Promise.allSettled(
-    top.map(t => {
-      let url = '';
-      if (t.type === 'member') {
-        url = `${apiBase}/chats/${orgId}/${t.id}/messages?markRead=false`;
-      } else if (t.type === 'group') {
-        url = `${apiBase}/chats/${orgId}/groups/${t.id}/messages?markRead=false`;
-      } else {
-        url = `${apiBase}/cross-org-chats/${orgId}/${t.id}/messages?markRead=false`;
-      }
-      return prefetch(url, init);
-    })
   );
 }
 

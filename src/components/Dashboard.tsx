@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Calendar, MessageCircle, Users, Settings, LogOut, ArrowLeft, ListTodo, Plus, Folder, BookOpen, Megaphone, X, Check, Trash2, Clock, Loader2, Package, ClipboardList, Building2, Wallet, Home, Menu, FileText, RefreshCw, HardDrive, Mail } from 'lucide-react';
+import { Calendar, Newspaper, Users, Settings, LogOut, ArrowLeft, ListTodo, Plus, Folder, BookOpen, Megaphone, X, Check, Trash2, Clock, Loader2, Package, ClipboardList, Building2, Wallet, Home, Menu, FileText, RefreshCw, HardDrive, Mail } from 'lucide-react';
 import { ConfirmDialog } from './ConfirmDialog';
 import { SharedCalendar } from './SharedCalendar';
 import { TodoList } from './TodoList';
 import { Settings as SettingsComponent } from './Settings';
 import { MemberManagement } from './MemberManagement';
-import { Chat } from './Chat';
+import { Board } from './Board';
 import { Notifications, NotificationBadge, type Notification } from './Notifications';
 import { ProjectManagement } from './ProjectManagement';
 import { ManualManagement } from './ManualManagement';
@@ -50,7 +50,7 @@ interface DashboardProps {
   onClearPendingNotificationLink?: () => void;
 }
 
-type TabType = 'home' | 'chat' | 'calendar' | 'projects' | 'more';
+type TabType = 'home' | 'board' | 'calendar' | 'projects' | 'more';
 type MoreSubView = null | 'accounting' | 'survey' | 'equipment' | 'manual' | 'members' | 'todo' | 'settings' | 'drive' | 'gmail';
 
 export function Dashboard({
@@ -72,9 +72,9 @@ export function Dashboard({
   const [navigatedFromCalendar, setNavigatedFromCalendar] = useState(false);
   const [showTasksOnCalendar, setShowTasksOnCalendar] = useState(false);
   // プッシュ通知からのチャットナビゲーション用
-  const [chatTargetId, setChatTargetId] = useState<string | null>(null);
+  const [boardInitialPostId, setBoardInitialPostId] = useState<string | null>(null);
   // チャット会話中（相手選択済み）かどうか
-  const [inChatConversation, setInChatConversation] = useState(false);
+  const [inBoardDetail, setInBoardDetail] = useState(false);
   const [inCalendarModal, setInCalendarModal] = useState(false); // スケジュール系モーダル表示中
   const [inProjectModal, setInProjectModal] = useState(false); // プロジェクト系モーダル表示中
   const [inEquipmentModal, setInEquipmentModal] = useState(false); // 備品管理系モーダル表示中
@@ -195,7 +195,7 @@ export function Dashboard({
   const [activeTab, setActiveTabState] = useState<TabType>(() => {
     const params = new URLSearchParams(window.location.search);
     const tab = params.get('tab');
-    if (tab && ['home', 'chat', 'calendar', 'projects', 'more'].includes(tab)) {
+    if (tab && ['home', 'board', 'calendar', 'projects', 'more'].includes(tab)) {
       return tab as TabType;
     }
     return 'home';
@@ -262,12 +262,12 @@ export function Dashboard({
 
   // プッシュ通知クリック時のナビゲーション処理
   const handleNotificationNavigation = useCallback((link: string) => {
-    if (link.startsWith('chat:')) {
-      const targetId = link.replace('chat:', '');
-      setChatTargetId(targetId);
-      setActiveTab('chat');
-    } else if (link === 'chat') {
-      setActiveTab('chat');
+    if (link.startsWith('board:')) {
+      const targetId = link.replace('board:', '');
+      setBoardInitialPostId(targetId);
+      setActiveTab('board');
+    } else if (link === 'board') {
+      setActiveTab('board');
     } else if (link === 'todo') {
       setActiveTabState('more');
       setMoreSubView('todo');
@@ -417,7 +417,7 @@ export function Dashboard({
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
 
-  const unreadChatCount = notifications.filter(n => !n.read && (n.type === 'chat_message' || n.type === 'mention')).length;
+  const unreadBoardCount = notifications.filter(n => !n.read && (n.type === 'board_post' || n.type === 'board_comment')).length;
   const unreadTaskCount = notifications.filter(n => !n.read && (n.type === 'task_assigned' || n.type === 'task_comment')).length;
   const unreadSurveyCount = notifications.filter(n => !n.read && n.type === 'survey').length;
 
@@ -909,7 +909,7 @@ export function Dashboard({
   // タブ定義
   const tabs = [
     { id: 'home' as TabType, label: 'ホーム', icon: Home, badge: 0 },
-    { id: 'chat' as TabType, label: 'トーク', icon: MessageCircle, badge: unreadChatCount },
+    { id: 'board' as TabType, label: 'ボード', icon: Newspaper, badge: unreadBoardCount },
     { id: 'calendar' as TabType, label: 'スケジュール', icon: Calendar, badge: 0 },
     { id: 'projects' as TabType, label: 'プロジェクト', icon: Folder, badge: unreadTaskCount },
     { id: 'more' as TabType, label: 'その他', icon: Menu, badge: moreBadgeCount },
@@ -926,8 +926,8 @@ export function Dashboard({
 
   return (
     <div className="fixed inset-0 flex flex-col bg-gray-50" style={{ height: isMobile ? `${viewportHeight}px` : '100dvh' }}>
-      {/* 共通ヘッダー（チャット以外で表示） */}
-      {activeTab !== 'chat' && (
+      {/* 共通ヘッダー */}
+      {(
         <header className="bg-white shadow-sm flex-shrink-0">
           <div className="px-4 py-3 flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -980,13 +980,13 @@ export function Dashboard({
             <div className="px-4 py-4 space-y-4">
               {/* サマリーカード */}
               <div className="grid grid-cols-2 gap-3">
-                {unreadChatCount > 0 && (
-                  <div onClick={() => setActiveTab('chat')} className="bg-white rounded-xl p-4 shadow-sm cursor-pointer active:bg-gray-50">
+                {unreadBoardCount > 0 && (
+                  <div onClick={() => setActiveTab('board')} className="bg-white rounded-xl p-4 shadow-sm cursor-pointer active:bg-gray-50">
                     <div className="flex items-center gap-2 mb-1">
-                      <MessageCircle className="w-4 h-4 text-indigo-600" />
-                      <span className="text-xs text-gray-500">未読メッセージ</span>
+                      <Newspaper className="w-4 h-4 text-indigo-600" />
+                      <span className="text-xs text-gray-500">未読のボード</span>
                     </div>
-                    <p className="text-2xl font-bold text-indigo-600">{unreadChatCount}</p>
+                    <p className="text-2xl font-bold text-indigo-600">{unreadBoardCount}</p>
                   </div>
                 )}
                 {unreadTaskCount > 0 && (
@@ -1257,24 +1257,18 @@ export function Dashboard({
           </div>
         </div>
 
-        {/* トーク（Chat） */}
-        <div style={{ display: activeTab === 'chat' ? 'block' : 'none' }} className="h-full relative overflow-hidden animate-view-fade">
-          <Chat
+        {/* ボード */}
+        <div style={{ display: activeTab === 'board' ? 'block' : 'none' }} className="h-full relative overflow-hidden animate-view-fade">
+          <Board
             organizationName={organizationName}
             organizationId={organizationId}
             currentUserId={userId}
             currentUserName={userName}
-            onBack={() => setActiveTab('home')}
-            initialChatTargetId={chatTargetId || undefined}
-            onClearInitialTarget={() => setChatTargetId(null)}
-            onMessagesRead={() => markNotificationsByTypeAsRead(['chat_message', 'mention'])}
-            onConversationChange={setInChatConversation}
-            onNavigateToSurvey={(surveyId) => {
-              setInitialSurveyId(surveyId);
-              setActiveTabState('more');
-              setMoreSubView('survey');
-            }}
-            onNavigateToTask={handleNavigateToTask}
+            currentUserRole={currentUserRole}
+            initialPostId={boardInitialPostId || undefined}
+            onClearInitialPost={() => setBoardInitialPostId(null)}
+            onMessagesRead={() => markNotificationsByTypeAsRead(['board_post', 'board_comment'])}
+            onDetailChange={setInBoardDetail}
           />
         </div>
 
@@ -1497,7 +1491,7 @@ export function Dashboard({
 
       {/* 下部タブバー（各タブで該当のモーダルが開いている時のみ非表示） */}
       <nav className={`bg-white border-t border-gray-200 flex-shrink-0 ${
-        (activeTab === 'chat' && inChatConversation) ||
+        (activeTab === 'board' && inBoardDetail) ||
         (activeTab === 'calendar' && inCalendarModal) ||
         (activeTab === 'projects' && inProjectModal) ||
         (activeTab === 'more' && moreSubView === 'equipment' && inEquipmentModal) ||

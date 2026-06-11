@@ -6,7 +6,7 @@ import { PasswordResetForm } from './components/PasswordResetForm';
 import { UpdatePasswordForm } from './components/UpdatePasswordForm';
 import { OrganizationSelector } from './components/OrganizationSelector';
 import { Dashboard } from './components/Dashboard';
-import { Calendar, MessageCircle, Users, X, Smartphone, Bell, Check } from 'lucide-react';
+import { Calendar, Newspaper, Users, X, Smartphone, Bell, Check } from 'lucide-react';
 import logoImage from 'figma:asset/338bfdeb86299bc349401f922f97a4d9c57b8c84.png';
 import { projectId, publicAnonKey } from './utils/supabase/info';
 import { useIOSPWA } from './hooks/useIOSPWA';
@@ -912,9 +912,9 @@ export default function App() {
               </div>
               <div className="text-center">
                 <div className="inline-flex items-center justify-center w-12 h-12 bg-white rounded-xl shadow-md mb-2">
-                  <MessageCircle className="w-6 h-6 text-indigo-500" />
+                  <Newspaper className="w-6 h-6 text-indigo-500" />
                 </div>
-                <p className="text-gray-700">チャット</p>
+                <p className="text-gray-700">ボード</p>
               </div>
               <div className="text-center">
                 <div className="inline-flex items-center justify-center w-12 h-12 bg-white rounded-xl shadow-md mb-2">

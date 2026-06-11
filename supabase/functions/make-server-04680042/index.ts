@@ -2885,6 +2885,452 @@ app.delete("/make-server-04680042/meeting-minutes/:organizationId/:minuteId", as
   }
 });
 
+// =====================================================
+// ボード機能（投稿型情報共有。チャットを廃止しその枠に新設）
+// - 投稿(テキスト＋画像)、コメント、公開範囲(団体全体/部門)
+// - 一覧取得はフロントから直接 Supabase。書き込みのみ Edge(作成者名付与・Push)
+// =====================================================
+
+// 公開範囲に応じた通知対象ユーザーを解決（投稿者自身は除外）
+async function resolveBoardRecipients(
+  supabase: any,
+  organizationId: string,
+  visibility: string,
+  department: string | null,
+  excludeUserId: string,
+): Promise<string[]> {
+  const targets = new Set<string>();
+  try {
+    if (visibility === 'department' && department) {
+      const { data: deptMembers } = await supabase
+        .from('organization_member_departments')
+        .select('user_id')
+        .eq('organization_id', organizationId)
+        .eq('department', department);
+      (deptMembers || []).forEach((m: any) => { if (m.user_id) targets.add(m.user_id); });
+    } else {
+      const { data: allMembers } = await supabase
+        .from('organization_members')
+        .select('user_id')
+        .eq('organization_id', organizationId);
+      (allMembers || []).forEach((m: any) => { if (m.user_id) targets.add(m.user_id); });
+    }
+  } catch (e) {
+    console.error('[Board] resolveBoardRecipients error:', e);
+  }
+  targets.delete(excludeUserId);
+  return Array.from(targets);
+}
+
+// ボード投稿の作成 (multipart/form-data: title, content, visibility, department, image0..imageN)
+app.post("/make-server-04680042/board/:organizationId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const formData = await c.req.formData();
+    const title = (formData.get('title') as string || '').trim();
+    const content = (formData.get('content') as string || '').trim();
+    const visibility = (formData.get('visibility') as string) === 'department' ? 'department' : 'organization';
+    const department = visibility === 'department' ? ((formData.get('department') as string) || '').trim() : '';
+
+    if (!title) return c.json({ error: 'タイトルを入力してください' }, 400);
+    if (visibility === 'department' && !department) {
+      return c.json({ error: '公開する部門を選択してください' }, 400);
+    }
+
+    // 画像アップロード（meeting-minutes バケットの board/ 配下を流用）
+    const imagePaths: string[] = [];
+    {
+      let idx = 0;
+      while (idx < 10) {
+        const f = formData.get(`image${idx}`) as File | null;
+        if (!f || !f.size) { idx++; if (idx >= 10) break; else continue; }
+        const ext = (f.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '').substring(0, 5) || 'jpg';
+        const ts = Date.now();
+        const rand = Math.random().toString(36).slice(2, 8);
+        const path = `${organizationId}/board/${ts}_${rand}_${idx}.${ext}`;
+        try {
+          const ab = await f.arrayBuffer();
+          const { error: imgErr } = await supabase.storage
+            .from('meeting-minutes')
+            .upload(path, new Uint8Array(ab), { contentType: f.type || 'image/jpeg', upsert: false });
+          if (!imgErr) imagePaths.push(path);
+          else console.error('[Board] image upload error:', imgErr);
+        } catch (e) {
+          console.error('[Board] image upload exception:', e);
+        }
+        idx++;
+      }
+    }
+
+    const { data: senderData } = await supabase.auth.admin.getUserById(user.id);
+    const createdByName = senderData?.user?.user_metadata?.name || 'メンバー';
+
+    const { data: inserted, error: insertError } = await supabase
+      .from('board_posts')
+      .insert({
+        organization_id: organizationId,
+        title,
+        content,
+        visibility,
+        department: visibility === 'department' ? department : null,
+        image_paths: imagePaths,
+        created_by: user.id,
+        created_by_name: createdByName,
+      })
+      .select()
+      .single();
+
+    if (insertError) {
+      if (imagePaths.length > 0) {
+        try { await supabase.storage.from('meeting-minutes').remove(imagePaths); } catch { /* ignore */ }
+      }
+      console.error('[Board] insert error:', insertError);
+      return c.json({ error: `投稿に失敗しました: ${insertError.message}` }, 500);
+    }
+
+    // Push通知（公開範囲のメンバーへ。投稿者は除外）
+    const recipients = await resolveBoardRecipients(supabase, organizationId, visibility, department || null, user.id);
+    const bodyText = content.length > 50 ? content.substring(0, 50) + '...' : (content || title);
+    for (const targetUserId of recipients) {
+      await createNotification(
+        supabase,
+        targetUserId,
+        organizationId,
+        'board_post',
+        `新しい投稿: ${title}`,
+        `${createdByName}さん: ${bodyText}`,
+        user.id,
+        createdByName,
+        inserted.id,
+        `board:${inserted.id}`,
+      );
+    }
+
+    return c.json({ success: true, post: inserted });
+  } catch (error: any) {
+    console.error('Create board post error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// ボード投稿の編集 (multipart/form-data: title, content, visibility, department, keepImagePaths, image0..imageN)
+app.put("/make-server-04680042/board/:organizationId/:postId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const postId = c.req.param('postId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const { data: existing } = await supabase
+      .from('board_posts').select('created_by, image_paths')
+      .eq('id', postId).eq('organization_id', organizationId).maybeSingle();
+    if (!existing) return c.json({ error: '投稿が見つかりません' }, 404);
+    if (existing.created_by !== user.id && membership.role !== 'admin') {
+      return c.json({ error: '編集権限がありません' }, 403);
+    }
+
+    const formData = await c.req.formData();
+    const title = (formData.get('title') as string || '').trim();
+    const content = (formData.get('content') as string || '').trim();
+    const visibility = (formData.get('visibility') as string) === 'department' ? 'department' : 'organization';
+    const department = visibility === 'department' ? ((formData.get('department') as string) || '').trim() : '';
+    const keepImagePathsRaw = formData.get('keepImagePaths') as string | null;
+    let keepImagePaths: string[] = [];
+    try { keepImagePaths = keepImagePathsRaw ? JSON.parse(keepImagePathsRaw) : []; } catch { keepImagePaths = []; }
+
+    if (!title) return c.json({ error: 'タイトルを入力してください' }, 400);
+    if (visibility === 'department' && !department) {
+      return c.json({ error: '公開する部門を選択してください' }, 400);
+    }
+
+    // 新規画像アップロード
+    const newImagePaths: string[] = [];
+    {
+      let idx = 0;
+      while (idx < 10) {
+        const f = formData.get(`image${idx}`) as File | null;
+        if (!f || !f.size) { idx++; if (idx >= 10) break; else continue; }
+        const ext = (f.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '').substring(0, 5) || 'jpg';
+        const ts = Date.now();
+        const rand = Math.random().toString(36).slice(2, 8);
+        const path = `${organizationId}/board/${ts}_${rand}_${idx}.${ext}`;
+        try {
+          const ab = await f.arrayBuffer();
+          const { error: imgErr } = await supabase.storage
+            .from('meeting-minutes')
+            .upload(path, new Uint8Array(ab), { contentType: f.type || 'image/jpeg', upsert: false });
+          if (!imgErr) newImagePaths.push(path);
+          else console.error('[Board] PUT image upload error:', imgErr);
+        } catch (e) {
+          console.error('[Board] PUT image upload exception:', e);
+        }
+        idx++;
+      }
+    }
+
+    const existingImagePaths: string[] = (existing.image_paths || []) as string[];
+    const removedImagePaths = existingImagePaths.filter(p => !keepImagePaths.includes(p));
+    const finalImagePaths = [...keepImagePaths.filter(p => existingImagePaths.includes(p)), ...newImagePaths];
+
+    const { data: updated, error: updateError } = await supabase
+      .from('board_posts')
+      .update({
+        title,
+        content,
+        visibility,
+        department: visibility === 'department' ? department : null,
+        image_paths: finalImagePaths,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', postId)
+      .eq('organization_id', organizationId)
+      .select()
+      .single();
+
+    if (updateError) {
+      if (newImagePaths.length > 0) {
+        try { await supabase.storage.from('meeting-minutes').remove(newImagePaths); } catch { /* ignore */ }
+      }
+      console.error('[Board] update error:', updateError);
+      return c.json({ error: '投稿の更新に失敗しました' }, 500);
+    }
+
+    if (removedImagePaths.length > 0) {
+      try { await supabase.storage.from('meeting-minutes').remove(removedImagePaths); } catch { /* ignore */ }
+    }
+
+    return c.json({ success: true, post: updated });
+  } catch (error: any) {
+    console.error('Update board post error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// ボード投稿の削除
+app.delete("/make-server-04680042/board/:organizationId/:postId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const postId = c.req.param('postId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const { data: post } = await supabase
+      .from('board_posts').select('created_by, image_paths')
+      .eq('id', postId).eq('organization_id', organizationId).maybeSingle();
+    if (!post) return c.json({ error: '投稿が見つかりません' }, 404);
+    if (post.created_by !== user.id && membership.role !== 'admin') {
+      return c.json({ error: '削除権限がありません' }, 403);
+    }
+
+    const imgs: string[] = (post.image_paths || []) as string[];
+    if (imgs.length > 0) {
+      try { await supabase.storage.from('meeting-minutes').remove(imgs); } catch { /* ignore */ }
+    }
+    const { error: delErr } = await supabase
+      .from('board_posts').delete()
+      .eq('id', postId).eq('organization_id', organizationId);
+    if (delErr) {
+      console.error('[Board] delete error:', delErr);
+      return c.json({ error: '削除に失敗しました' }, 500);
+    }
+    return c.json({ success: true });
+  } catch (error: any) {
+    console.error('Delete board post error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// ボード投稿のコメント取得
+app.get("/make-server-04680042/board/:organizationId/:postId/comments", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const postId = c.req.param('postId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const { data: comments, error: commentsError } = await supabase
+      .from('board_comments')
+      .select('*')
+      .eq('board_post_id', postId)
+      .order('created_at', { ascending: true });
+    if (commentsError) {
+      console.error('[Board] comments fetch error:', commentsError);
+      return c.json({ error: 'コメントの取得に失敗しました' }, 500);
+    }
+
+    const commentsWithNames = await Promise.all((comments || []).map(async (comment: any) => {
+      const { data: userData } = await supabase.auth.admin.getUserById(comment.user_id);
+      return {
+        id: comment.id,
+        board_post_id: comment.board_post_id,
+        user_id: comment.user_id,
+        content: comment.content,
+        created_at: comment.created_at,
+        userName: userData?.user?.user_metadata?.name || 'メンバー',
+        isOwn: comment.user_id === user.id,
+      };
+    }));
+
+    return c.json({ success: true, comments: commentsWithNames });
+  } catch (error: any) {
+    console.error('Get board comments error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// ボード投稿へのコメント追加
+app.post("/make-server-04680042/board/:organizationId/:postId/comments", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const postId = c.req.param('postId');
+    const { content } = await c.req.json();
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    if (!content || content.trim() === '') return c.json({ error: 'コメント内容を入力してください' }, 400);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const { data: comment, error: insertError } = await supabase
+      .from('board_comments')
+      .insert({ board_post_id: postId, user_id: user.id, content: content.trim() })
+      .select()
+      .single();
+    if (insertError) {
+      console.error('[Board] comment insert error:', insertError);
+      return c.json({ error: 'コメントの追加に失敗しました' }, 500);
+    }
+
+    const { data: userData } = await supabase.auth.admin.getUserById(user.id);
+    const commenterName = userData?.user?.user_metadata?.name || 'メンバー';
+
+    // 投稿者へ通知（コメント者自身が投稿者の場合は除く）
+    const { data: postData } = await supabase
+      .from('board_posts').select('title, created_by')
+      .eq('id', postId).maybeSingle();
+    if (postData?.created_by && postData.created_by !== user.id) {
+      const msg = content.trim().length > 50 ? content.trim().substring(0, 50) + '...' : content.trim();
+      await createNotification(
+        supabase,
+        postData.created_by,
+        organizationId,
+        'board_comment',
+        '投稿にコメントがつきました',
+        `${commenterName}さんが「${postData.title || '投稿'}」にコメント: ${msg}`,
+        user.id,
+        commenterName,
+        postId,
+        `board:${postId}`,
+      );
+    }
+
+    return c.json({ success: true, comment: { ...comment, userName: commenterName, isOwn: true } });
+  } catch (error: any) {
+    console.error('Add board comment error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// ボード投稿のコメント削除（自分のコメント、または管理者）
+app.delete("/make-server-04680042/board/:organizationId/:postId/comments/:commentId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const commentId = c.req.param('commentId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const { data: comment } = await supabase
+      .from('board_comments').select('user_id').eq('id', commentId).maybeSingle();
+    if (!comment) return c.json({ error: 'コメントが見つかりません' }, 404);
+    if (comment.user_id !== user.id && membership.role !== 'admin') {
+      return c.json({ error: '削除権限がありません' }, 403);
+    }
+
+    const { error: delErr } = await supabase
+      .from('board_comments').delete().eq('id', commentId);
+    if (delErr) {
+      console.error('[Board] comment delete error:', delErr);
+      return c.json({ error: '削除に失敗しました' }, 500);
+    }
+    return c.json({ success: true });
+  } catch (error: any) {
+    console.error('Delete board comment error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
 // メンバーロール変更エンドポイント
 app.put("/make-server-04680042/organizations/:organizationId/members/:userId", async (c) => {
   try {
@@ -13089,8 +13535,8 @@ async function createNotification(
     // プッシュ通知も送信（バックグラウンドで実行）
     // 通知タイプに応じてプッシュ通知を送信
     const pushNotificationTypes = [
-      'chat_message',
-      'mention',
+      'board_post',
+      'board_comment',
       'task_assigned',
       'task_comment',
       'project_assigned',
