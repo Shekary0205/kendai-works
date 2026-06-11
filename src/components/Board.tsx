@@ -579,7 +579,8 @@ export function Board({
                 <button
                   type="button"
                   onClick={() => setFormVisibility('organization')}
-                  className={`flex items-center justify-center gap-1.5 px-2 py-2 text-sm font-medium rounded-lg border-2 transition-colors ${formVisibility === 'organization' ? 'bg-blue-50 text-blue-700 border-blue-500' : 'bg-gray-50 text-gray-700 border-gray-200'}`}
+                  className={`flex items-center justify-center gap-1.5 px-2 py-2 text-sm font-medium rounded-lg border-2 ${formVisibility === 'organization' ? 'bg-blue-50 text-blue-700 border-blue-500' : 'bg-gray-50 text-gray-700 border-gray-200'}`}
+                  style={{ transition: 'background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, transform 0.12s ease' }}
                 >
                   <Globe className="w-4 h-4" />団体全体
                 </button>
@@ -587,25 +588,38 @@ export function Board({
                   type="button"
                   onClick={() => setFormVisibility('department')}
                   disabled={departments.length === 0}
-                  className={`flex items-center justify-center gap-1.5 px-2 py-2 text-sm font-medium rounded-lg border-2 transition-colors disabled:opacity-40 ${formVisibility === 'department' ? 'bg-amber-50 text-amber-700 border-amber-300' : 'bg-gray-50 text-gray-700 border-gray-200'}`}
+                  className={`flex items-center justify-center gap-1.5 px-2 py-2 text-sm font-medium rounded-lg border-2 disabled:opacity-40 ${formVisibility === 'department' ? 'bg-amber-50 text-amber-700 border-amber-300' : 'bg-gray-50 text-gray-700 border-gray-200'}`}
+                  style={{ transition: 'background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, transform 0.12s ease' }}
                 >
                   <Users className="w-4 h-4" />部門のみ
                 </button>
               </div>
-              {formVisibility === 'department' && (
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mt-2">
+              {/* 部門セレクタ: 公開範囲切替時に高さ＋フェードで自然に開閉する */}
+              <div
+                style={{
+                  overflow: 'hidden',
+                  maxHeight: formVisibility === 'department' ? '600px' : '0px',
+                  opacity: formVisibility === 'department' ? 1 : 0,
+                  marginTop: formVisibility === 'department' ? '0.5rem' : '0px',
+                  transform: formVisibility === 'department' ? 'translateY(0)' : 'translateY(-4px)',
+                  transition: 'max-height 0.3s ease, opacity 0.25s ease, margin-top 0.3s ease, transform 0.3s ease',
+                }}
+              >
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   {departments.map(d => (
                     <button
                       key={d}
                       type="button"
+                      tabIndex={formVisibility === 'department' ? 0 : -1}
                       onClick={() => setFormDept(d)}
-                      className={`px-2 py-2 text-sm font-medium rounded-lg border-2 transition-colors ${formDept === d ? 'bg-amber-50 text-amber-700 border-amber-300' : 'bg-gray-50 text-gray-700 border-gray-200'}`}
+                      className={`px-2 py-2 text-sm font-medium rounded-lg border-2 ${formDept === d ? 'bg-amber-50 text-amber-700 border-amber-300' : 'bg-gray-50 text-gray-700 border-gray-200'}`}
+                      style={{ transition: 'background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease' }}
                     >
                       {d}
                     </button>
                   ))}
                 </div>
-              )}
+              </div>
             </div>
             {/* 画像 */}
             <div>
