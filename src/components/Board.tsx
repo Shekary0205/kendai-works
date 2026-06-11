@@ -590,7 +590,7 @@ export function Board({
           style={{ maxHeight: `${Math.round(viewportHeight * 0.92)}px` }}
           onClick={e => e.stopPropagation()}
         >
-          <div className="flex items-center justify-between p-4 border-b border-gray-200">
+          <div className="flex-shrink-0 flex items-center justify-between p-4 border-b border-gray-200">
             <h3 className="text-gray-900 font-bold flex items-center gap-2">
               {editingPost ? <Pencil className="w-4 h-4 text-blue-500" /> : <Plus className="w-4 h-4 text-blue-500" />}
               {editingPost ? '投稿を編集' : '新しい投稿'}
@@ -600,7 +600,7 @@ export function Board({
             </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          <div className="flex-1 overflow-y-auto p-4 space-y-4" style={{ minHeight: 0 }}>
             {/* タイトル */}
             <div>
               <label className="block text-gray-700 font-medium text-sm mb-1.5">タイトル<span className="ml-1 text-red-500">*</span></label>
@@ -710,7 +710,7 @@ export function Board({
             </div>
           </div>
 
-          <div className="p-4 border-t border-gray-200 flex gap-3">
+          <div className="flex-shrink-0 p-4 border-t border-gray-200 flex gap-3">
             <button type="button" onClick={() => closeForm()} disabled={submitting} className="flex-1 py-2 border-2 border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 font-medium disabled:opacity-50 text-sm">
               キャンセル
             </button>
