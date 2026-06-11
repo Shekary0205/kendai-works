@@ -403,7 +403,11 @@ export function Board({
     return (
       <div
         className="fixed inset-0 z-40 bg-gray-50 flex flex-col animate-view-fade"
-        style={{ height: isMobile ? `${viewportHeight}px` : undefined }}
+        style={{
+          height: isMobile ? `${viewportHeight}px` : undefined,
+          paddingTop: 'env(safe-area-inset-top, 0px)',
+          paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+        }}
       >
         {/* ヘッダー */}
         <div className="flex-shrink-0 bg-white border-b border-gray-200 px-3 py-3 flex items-center gap-2">
@@ -792,17 +796,10 @@ export function Board({
                 </div>
                 <h3 className="text-gray-900 font-bold text-sm mb-1 break-words line-clamp-1">{p.title}</h3>
                 {p.content && <p className="text-xs text-gray-600 mb-2 break-words line-clamp-2 whitespace-pre-wrap">{p.content}</p>}
-                {p.image_urls && p.image_urls.length > 0 && (
-                  <div className="flex gap-1.5 mb-2">
-                    {p.image_urls.slice(0, 3).map((u, i) => (
-                      <img key={i} src={u} alt="" className="w-14 h-14 object-cover rounded-md border border-gray-100" />
-                    ))}
-                    {p.image_urls.length > 3 && (
-                      <div className="w-14 h-14 rounded-md bg-gray-100 flex items-center justify-center text-xs text-gray-500">+{p.image_urls.length - 3}</div>
-                    )}
-                  </div>
-                )}
                 <div className="flex items-center gap-3 text-[11px] text-gray-400">
+                  {p.image_paths && p.image_paths.length > 0 && (
+                    <span className="flex items-center gap-1"><ImagePlus className="w-3 h-3" />{p.image_paths.length}</span>
+                  )}
                   <span>{p.created_by_name || 'メンバー'}</span>
                   <span className="flex items-center gap-1"><Calendar className="w-3 h-3" />{formatDate(p.created_at)}</span>
                 </div>
