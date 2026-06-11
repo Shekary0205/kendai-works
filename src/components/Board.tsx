@@ -475,23 +475,23 @@ export function Board({
                     </div>
                     <div className="flex flex-col" style={{ maxWidth: '75%', minWidth: 0, alignItems: c.isOwn ? 'flex-end' : 'flex-start' }}>
                       <span className="text-[11px] text-gray-400 mb-0.5 px-1">{c.userName}</span>
-                      <div
-                        className={`relative px-3 py-2 rounded-2xl text-sm break-words whitespace-pre-wrap ${c.isOwn ? 'text-white' : 'bg-white text-gray-900 border border-gray-200'}`}
-                        style={{
-                          backgroundColor: c.isOwn ? '#3b82f6' : undefined,
-                          paddingBottom: (c.isOwn || isAdmin) ? '1.3rem' : undefined,
-                        }}
-                      >
-                        {c.content}
-                        {/* 削除ボタン: メッセージ右下に小さく常時表示 */}
+                      {/* 吹き出しと削除ボタンを横並びにし、削除ボタンは吹き出しの外に置く */}
+                      <div className="flex items-end gap-1" style={{ flexDirection: c.isOwn ? 'row-reverse' : 'row', minWidth: 0 }}>
+                        <div
+                          className={`px-3 py-2 rounded-2xl text-sm break-words whitespace-pre-wrap ${c.isOwn ? 'text-white' : 'bg-white text-gray-900 border border-gray-200'}`}
+                          style={{ backgroundColor: c.isOwn ? '#3b82f6' : undefined, minWidth: 0 }}
+                        >
+                          {c.content}
+                        </div>
+                        {/* 削除ボタン: 吹き出しの外（横）に小さく表示 */}
                         {(c.isOwn || isAdmin) && (
                           <button
                             onClick={() => setDeleteCommentTarget(c)}
-                            className="absolute rounded-full"
-                            style={{ bottom: '2px', right: '6px', padding: '2px', lineHeight: 0 }}
+                            className="flex-shrink-0 rounded-full hover:bg-gray-200 active:bg-gray-300"
+                            style={{ padding: '4px', lineHeight: 0 }}
                             title="削除"
                           >
-                            <Trash2 style={{ width: '14px', height: '14px', color: c.isOwn ? 'rgba(255,255,255,0.85)' : '#9ca3af' }} />
+                            <Trash2 style={{ width: '14px', height: '14px', color: '#9ca3af' }} />
                           </button>
                         )}
                       </div>
