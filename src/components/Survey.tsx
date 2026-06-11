@@ -15,13 +15,6 @@ interface ShareMember {
   organizationName?: string;
 }
 
-interface ShareGroup {
-  id: string;
-  name: string;
-  iconUrl?: string;
-  memberCount: number;
-}
-
 interface CrossOrgMemberGroup {
   organizationName: string;
   members: { id: string; name: string }[];
@@ -199,15 +192,6 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
   const [selectedSharedOrgs, setSelectedSharedOrgs] = useState<string[]>([]);
   const [loadingConnectedOrgs, setLoadingConnectedOrgs] = useState(false);
 
-  // チャット共有用の状態
-  const [showShareModal, setShowShareModal] = useState(false);
-  const [sharingSurvey, setSharingSurvey] = useState<Survey | null>(null);
-  const [shareMembers, setShareMembers] = useState<ShareMember[]>([]);
-  const [shareGroups, setShareGroups] = useState<ShareGroup[]>([]);
-  const [shareLoading, setShareLoading] = useState(false);
-  const [shareSending, setShareSending] = useState(false);
-  const [shareTab, setShareTab] = useState<'members' | 'groups'>('members');
-
   // 回答閲覧者管理用の状態
   const [showViewerModal, setShowViewerModal] = useState(false);
   const [viewerMembers, setViewerMembers] = useState<ShareMember[]>([]);
@@ -259,93 +243,6 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
       onInitialSurveyHandled?.();
     }
   }, [initialSurveyId, loading, surveys]);
-
-  // チャット共有先（メンバー・グループ）を取得
-  const fetchShareTargets = async () => {
-    setShareLoading(true);
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-
-      // メンバー一覧を取得
-      const membersResponse = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/members`,
-        { headers: { 'Authorization': `Bearer ${session.access_token}` } }
-      );
-      const membersResult = await membersResponse.json();
-      if (membersResponse.ok && membersResult.members) {
-        setShareMembers(
-          membersResult.members
-            .filter((m: any) => m.id !== currentUserId)
-            .map((m: any) => ({ id: m.id, name: m.name, profileImageUrl: m.profileImageUrl }))
-        );
-      }
-
-      // グループ一覧を取得
-      const groupsResponse = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/groups`,
-        { headers: { 'Authorization': `Bearer ${session.access_token}` } }
-      );
-      const groupsResult = await groupsResponse.json();
-      if (groupsResponse.ok && groupsResult.success) {
-        setShareGroups(groupsResult.groups || []);
-      }
-    } catch (error) {
-      console.error('Failed to fetch share targets:', error);
-    } finally {
-      setShareLoading(false);
-    }
-  };
-
-  // アンケートをチャットに共有
-  const handleShareToChat = async (targetType: 'member' | 'group', targetId: string, targetName: string) => {
-    if (!sharingSurvey || shareSending) return;
-    setShareSending(true);
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-
-      const surveyPayload = JSON.stringify({
-        surveyId: sharingSurvey.id,
-        surveyTitle: sharingSurvey.title,
-        surveyDescription: sharingSurvey.description || '',
-        surveyCreatorName: sharingSurvey.created_by_name,
-      });
-
-      let url: string;
-      if (targetType === 'group') {
-        url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/groups/${targetId}/messages`;
-      } else {
-        url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/${targetId}/messages`;
-      }
-
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${session.access_token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          type: 'survey_share',
-          content: surveyPayload,
-        }),
-      });
-
-      const result = await response.json();
-      if (response.ok && result.success) {
-        alert(`${targetName}にアンケートを共有しました`);
-        setShowShareModal(false);
-        setSharingSurvey(null);
-      } else {
-        alert(result.error || '共有に失敗しました');
-      }
-    } catch (error) {
-      console.error('Failed to share survey:', error);
-      alert('共有に失敗しました');
-    } finally {
-      setShareSending(false);
-    }
-  };
 
   // 回答閲覧者モーダルを開く
   const openViewerModal = async () => {
@@ -1127,19 +1024,6 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                           回答する
                         </button>
                       )}
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSharingSurvey(survey);
-                          setShowShareModal(true);
-                          setShareTab('members');
-                          fetchShareTargets();
-                        }}
-                        className="p-2 text-gray-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                        title="チャットで共有"
-                      >
-                        <Share2 className="w-5 h-5" />
-                      </button>
                       {(survey.created_by === currentUserId || (survey.result_viewers || []).includes(currentUserId)) && (
                         <button
                           onClick={() => {
@@ -1949,116 +1833,6 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
           )}
         </div>
       )}
-      {/* チャット共有モーダル */}
-      {showShareModal && sharingSurvey && (
-        <div
-          className="fixed inset-0 bg-black/50 z-50 flex items-end sm:items-center justify-center"
-          onClick={() => { setShowShareModal(false); setSharingSurvey(null); }}
-          onTouchMove={(e) => e.preventDefault()}
-        >
-          <div
-            className="bg-white w-full sm:w-96 sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden"
-            style={{ maxHeight: '70vh' }}
-            onClick={(e) => e.stopPropagation()}
-            onTouchMove={(e) => e.stopPropagation()}
-          >
-            {/* ヘッダー */}
-            <div className="flex items-center justify-between p-4 border-b flex-shrink-0">
-              <h3 className="font-medium text-gray-900">チャットで共有</h3>
-              <button onClick={() => { setShowShareModal(false); setSharingSurvey(null); }}>
-                <X className="w-5 h-5 text-gray-500" />
-              </button>
-            </div>
-
-            {/* アンケート情報 */}
-            <div className="px-4 py-3 bg-gray-50 border-b flex-shrink-0">
-              <div className="flex items-center gap-2 mb-1">
-                <ClipboardList className="w-4 h-4 text-blue-500" />
-                <span className="text-xs text-blue-600 font-medium">アンケート</span>
-              </div>
-              <p className="text-sm font-medium text-gray-900 truncate">{sharingSurvey.title}</p>
-              {sharingSurvey.description && (
-                <p className="text-xs text-gray-500 mt-1 line-clamp-1">{sharingSurvey.description}</p>
-              )}
-            </div>
-
-            {/* タブ */}
-            <div className="flex border-b flex-shrink-0">
-              <button
-                onClick={() => setShareTab('members')}
-                className={`flex-1 py-3 text-sm font-medium transition-colors ${shareTab === 'members' ? 'text-blue-600 border-b-2 border-blue-600' : 'text-gray-500'}`}
-              >
-                メンバー
-              </button>
-              <button
-                onClick={() => setShareTab('groups')}
-                className={`flex-1 py-3 text-sm font-medium transition-colors ${shareTab === 'groups' ? 'text-blue-600 border-b-2 border-blue-600' : 'text-gray-500'}`}
-              >
-                グループ
-              </button>
-            </div>
-
-            {/* 一覧 */}
-            <div
-              className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
-              style={{ WebkitOverflowScrolling: 'touch' }}
-              onTouchMove={(e) => e.stopPropagation()}
-            >
-              {shareLoading ? (
-                <div className="flex items-center justify-center py-12">
-                  <Loader2 className="w-6 h-6 text-blue-500 animate-spin" />
-                </div>
-              ) : shareTab === 'members' ? (
-                shareMembers.length === 0 ? (
-                  <p className="text-center text-gray-500 py-8 text-sm">メンバーがいません</p>
-                ) : (
-                  shareMembers.map(member => (
-                    <button
-                      key={member.id}
-                      onClick={() => handleShareToChat('member', member.id, member.name)}
-                      disabled={shareSending}
-                      className="w-full p-4 flex items-center gap-3 hover:bg-gray-50 active:bg-gray-100 border-b border-gray-100 transition-colors disabled:opacity-50"
-                    >
-                      {member.profileImageUrl ? (
-                        <img src={member.profileImageUrl} alt={member.name} className="w-10 h-10 rounded-full object-cover flex-shrink-0" />
-                      ) : (
-                        <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center flex-shrink-0">
-                          <span className="text-white font-medium text-sm">{member.name.charAt(0)}</span>
-                        </div>
-                      )}
-                      <span className="text-gray-900 text-sm flex-1 text-left">{member.name}</span>
-                      <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
-                    </button>
-                  ))
-                )
-              ) : (
-                shareGroups.length === 0 ? (
-                  <p className="text-center text-gray-500 py-8 text-sm">グループがありません</p>
-                ) : (
-                  shareGroups.map(group => (
-                    <button
-                      key={group.id}
-                      onClick={() => handleShareToChat('group', group.id, group.name)}
-                      disabled={shareSending}
-                      className="w-full p-4 flex items-center gap-3 hover:bg-gray-50 active:bg-gray-100 border-b border-gray-100 transition-colors disabled:opacity-50"
-                    >
-                      <div className="w-10 h-10 bg-gradient-to-r from-green-500 to-emerald-600 rounded-full flex items-center justify-center flex-shrink-0">
-                        <Users className="w-5 h-5 text-white" />
-                      </div>
-                      <div className="text-left flex-1">
-                        <span className="text-gray-900 text-sm block">{group.name}</span>
-                        <span className="text-gray-400 text-xs">{group.memberCount}人</span>
-                      </div>
-                      <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
-                    </button>
-                  ))
-                )
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* 回答閲覧者選択モーダル */}
       {showViewerModal && selectedSurvey && (
         <div

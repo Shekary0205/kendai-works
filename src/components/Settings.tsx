@@ -1551,7 +1551,7 @@ export function Settings({
               <div className="flex-1">
                 <p className="text-gray-900">プッシュ通知を有効にする</p>
                 <p className="text-gray-600 text-sm mt-1">
-                  チャットメッセージ、タスク割り当て、タスクコメントの通知を受け取ります
+                  ボード投稿、タスク割り当て、タスクコメントの通知を受け取ります
                 </p>
               </div>
               <button
@@ -1590,7 +1590,7 @@ export function Settings({
                   プッシュ通知が有効です（所属している全ての団体で通知を受け取ります）:
                 </p>
                 <ul className="mt-2 text-green-700 text-sm list-disc list-inside">
-                  <li>チャットメッセージ</li>
+                  <li>ボード投稿・コメント</li>
                   <li>タスクの割り当て</li>
                   <li>タスクへのコメント</li>
                 </ul>

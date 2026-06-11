@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { Plus, X, ChevronDown, ChevronRight, Edit2, Trash2, CheckCircle, Clock, AlertCircle, Folder, Calendar, User, List, MapPin, Loader2, Users, ArrowLeft, Send, Pencil, History, FileText, MessageCircle, ListTodo, CheckSquare, Square, Building2, Share2, ClipboardList, Pin, Bell } from 'lucide-react';
+import { Plus, X, ChevronDown, ChevronRight, Edit2, Trash2, CheckCircle, Clock, AlertCircle, Folder, Calendar, User, List, MapPin, Loader2, Users, ArrowLeft, Send, Pencil, History, FileText, MessageCircle, ListTodo, CheckSquare, Square, Building2, ClipboardList, Pin, Bell } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -173,20 +173,14 @@ export function ProjectManagement({
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<{ type: 'project' | 'task'; id: string; projectId?: string; name: string } | null>(null);
 
-  // タスクをチャットに共有するステート
-  interface ShareMemberEntry { id: string; name: string; profileImageUrl?: string; organizationName?: string; organizationId?: string }
-  interface ShareGroupEntry { id: string; name: string; memberCount: number }
-  const [showTaskShareModal, setShowTaskShareModal] = useState(false);
-  const [sharingTask, setSharingTask] = useState<ProjectTask | null>(null);
-
   // モーダル/詳細表示中はタブバーを非表示にする (Dashboard 経由)
   useEffect(() => {
     const anyOpen = showAddProjectModal || showEditProjectModal || showAddTaskModal
-      || showTaskDetailModal || showTaskShareModal;
+      || showTaskDetailModal;
     onModalOpenChange?.(anyOpen);
   }, [
     showAddProjectModal, showEditProjectModal, showAddTaskModal,
-    showTaskDetailModal, showTaskShareModal,
+    showTaskDetailModal,
     onModalOpenChange,
   ]);
 
@@ -198,17 +192,9 @@ export function ProjectManagement({
   // 戻るボタンで現在開いているモーダル/詳細を閉じる
   // 開いている要素ごとに対応する setShow~(false) を呼ぶ
   useBackButtonClose(showTaskDetailModal, () => setShowTaskDetailModal(false));
-  useBackButtonClose(showTaskShareModal, () => setShowTaskShareModal(false));
   useBackButtonClose(showAddProjectModal, () => setShowAddProjectModal(false));
   useBackButtonClose(showEditProjectModal, () => setShowEditProjectModal(false));
   useBackButtonClose(showAddTaskModal, () => setShowAddTaskModal(false));
-
-  const [sharingTaskProject, setSharingTaskProject] = useState<Project | null>(null);
-  const [shareTab, setShareTab] = useState<'members' | 'groups'>('members');
-  const [shareTargetMembers, setShareTargetMembers] = useState<ShareMemberEntry[]>([]);
-  const [shareTargetGroups, setShareTargetGroups] = useState<ShareGroupEntry[]>([]);
-  const [shareLoading, setShareLoading] = useState(false);
-  const [shareSending, setShareSending] = useState(false);
 
   // 部門フィルタ（部門が登録されている団体のみ表示）
   const { departments: orgDepartments, hasDepartments, deptMap } = useMemberFilter({
@@ -240,113 +226,6 @@ export function ProjectManagement({
     } catch (error) {
       console.error('Failed to fetch projects:', error);
       setLoading(false);
-    }
-  };
-
-  // タスク共有モーダルを開く
-  const openTaskShareModal = async (task: ProjectTask, project: Project) => {
-    setSharingTask(task);
-    setSharingTaskProject(project);
-    setShowTaskShareModal(true);
-    setShareTab('members');
-    setShareLoading(true);
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-
-      // メンバー一覧（自団体）
-      const membersResponse = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/members`,
-        { headers: { 'Authorization': `Bearer ${session.access_token}` } }
-      );
-      const membersResult = await membersResponse.json();
-      const allMembers: ShareMemberEntry[] = [];
-      if (membersResponse.ok && membersResult.members) {
-        for (const m of membersResult.members) {
-          if (m.id !== currentUserId) {
-            allMembers.push({ id: m.id, name: m.name, profileImageUrl: m.profileImageUrl });
-          }
-        }
-      }
-      // 他団体メンバーも追加
-      for (const group of crossOrgMemberGroups) {
-        for (const m of group.members) {
-          allMembers.push({ id: m.id, name: m.name, organizationName: group.organizationName });
-        }
-      }
-      setShareTargetMembers(allMembers);
-
-      // グループ一覧
-      const groupsResponse = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/groups`,
-        { headers: { 'Authorization': `Bearer ${session.access_token}` } }
-      );
-      const groupsResult = await groupsResponse.json();
-      if (groupsResponse.ok && groupsResult.success) {
-        setShareTargetGroups(groupsResult.groups || []);
-      }
-    } catch (e) {
-      console.error('Failed to fetch share targets:', e);
-    } finally {
-      setShareLoading(false);
-    }
-  };
-
-  // タスクをチャットに共有
-  const handleShareTaskToChat = async (targetType: 'member' | 'group', targetId: string, targetName: string) => {
-    if (!sharingTask || !sharingTaskProject || shareSending) return;
-    setShareSending(true);
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-
-      const taskPayload = JSON.stringify({
-        taskId: sharingTask.id,
-        todoId: sharingTask.todo_id || null,
-        taskTitle: sharingTask.title,
-        projectId: sharingTaskProject.id,
-        projectTitle: sharingTaskProject.title,
-        assigneeNames: sharingTask.assignees.map(a => a.name),
-        dueDate: sharingTask.due_date || null,
-      });
-
-      let url: string;
-      if (targetType === 'group') {
-        url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/groups/${targetId}/messages`;
-      } else {
-        // 他団体メンバーか判定
-        const member = shareTargetMembers.find(m => m.id === targetId);
-        if (member?.organizationName) {
-          // クロスオーグチャットとして送信
-          url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/cross-org-chats/${organizationId}/${targetId}/messages`;
-        } else {
-          url = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/chats/${organizationId}/${targetId}/messages`;
-        }
-      }
-
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${session.access_token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ type: 'task_share', content: taskPayload }),
-      });
-
-      const result = await response.json();
-      if (response.ok && (result.success || result.message)) {
-        alert(`${targetName}にタスクを共有しました`);
-        setShowTaskShareModal(false);
-        setSharingTask(null);
-        setSharingTaskProject(null);
-      } else {
-        alert(result.error || '共有に失敗しました');
-      }
-    } catch (e) {
-      console.error('Failed to share task:', e);
-      alert('共有に失敗しました');
-    } finally {
-      setShareSending(false);
     }
   };
 
@@ -1216,16 +1095,6 @@ export function ProjectManagement({
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
-                              openTaskShareModal(task, project);
-                            }}
-                            className="p-1 text-gray-400 hover:text-blue-600 transition-colors"
-                            title="チャットで共有"
-                          >
-                            <Share2 className="w-4 h-4" />
-                          </button>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
                               setDeleteTarget({
                                 type: 'task',
                                 id: task.id,
@@ -1367,119 +1236,6 @@ export function ProjectManagement({
           setDeleteTarget(null);
         }}
       />
-
-      {/* タスクをチャットに共有するモーダル */}
-      {showTaskShareModal && sharingTask && sharingTaskProject && (
-        <div
-          className="fixed inset-0 bg-black/50 z-50 flex items-end sm:items-center justify-center"
-          onClick={() => { setShowTaskShareModal(false); setSharingTask(null); setSharingTaskProject(null); }}
-          onTouchMove={(e) => e.preventDefault()}
-        >
-          <div
-            className="bg-white w-full sm:w-96 sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden"
-            style={{ maxHeight: '70vh' }}
-            onClick={(e) => e.stopPropagation()}
-            onTouchMove={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between p-4 border-b flex-shrink-0">
-              <h3 className="font-medium text-gray-900">チャットで共有</h3>
-              <button onClick={() => { setShowTaskShareModal(false); setSharingTask(null); setSharingTaskProject(null); }}>
-                <X className="w-5 h-5 text-gray-500" />
-              </button>
-            </div>
-
-            {/* タスク情報プレビュー */}
-            <div className="px-4 py-3 bg-gradient-to-r from-orange-50 to-amber-50 border-b flex-shrink-0">
-              <div className="flex items-center gap-2 mb-1">
-                <ClipboardList className="w-4 h-4 text-orange-600" />
-                <span className="text-xs text-orange-700 font-medium">仕事の割り振り</span>
-              </div>
-              <p className="text-sm font-medium text-gray-900 truncate">{sharingTask.title}</p>
-              <p className="text-xs text-gray-500 mt-0.5 truncate">{sharingTaskProject.title}</p>
-              {sharingTask.assignees.length > 0 && (
-                <p className="text-xs text-gray-600 mt-1">担当: {sharingTask.assignees.map(a => a.name).join(', ')}</p>
-              )}
-            </div>
-
-            {/* タブ */}
-            <div className="flex border-b flex-shrink-0">
-              <button
-                onClick={() => setShareTab('members')}
-                className={`flex-1 py-3 text-sm font-medium transition-colors ${shareTab === 'members' ? 'text-blue-600 border-b-2 border-blue-600' : 'text-gray-500'}`}
-              >
-                メンバー
-              </button>
-              <button
-                onClick={() => setShareTab('groups')}
-                className={`flex-1 py-3 text-sm font-medium transition-colors ${shareTab === 'groups' ? 'text-blue-600 border-b-2 border-blue-600' : 'text-gray-500'}`}
-              >
-                グループ
-              </button>
-            </div>
-
-            {/* リスト */}
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain" style={{ WebkitOverflowScrolling: 'touch' }} onTouchMove={(e) => e.stopPropagation()}>
-              {shareLoading ? (
-                <div className="flex items-center justify-center py-12">
-                  <Loader2 className="w-6 h-6 text-blue-500 animate-spin" />
-                </div>
-              ) : shareTab === 'members' ? (
-                shareTargetMembers.length === 0 ? (
-                  <p className="text-center text-gray-500 py-8 text-sm">メンバーがいません</p>
-                ) : (
-                  shareTargetMembers.map(member => (
-                    <button
-                      key={`${member.organizationName || 'own'}-${member.id}`}
-                      onClick={() => handleShareTaskToChat('member', member.id, member.name)}
-                      disabled={shareSending}
-                      className="w-full p-4 flex items-center gap-3 hover:bg-gray-50 active:bg-gray-100 border-b border-gray-100 transition-colors disabled:opacity-50"
-                    >
-                      {member.profileImageUrl ? (
-                        <img src={member.profileImageUrl} alt={member.name} className="w-10 h-10 rounded-full object-cover flex-shrink-0" />
-                      ) : (
-                        <div className={`w-10 h-10 ${member.organizationName ? 'bg-gradient-to-r from-purple-500 to-pink-600' : 'bg-gradient-to-r from-blue-500 to-indigo-600'} rounded-full flex items-center justify-center flex-shrink-0`}>
-                          <span className="text-white font-medium text-sm">{member.name.charAt(0)}</span>
-                        </div>
-                      )}
-                      <div className="flex-1 text-left min-w-0">
-                        <span className="text-gray-900 text-sm truncate block">{member.name}</span>
-                        {member.organizationName && (
-                          <span className="text-xs text-purple-500 px-1 py-0.5 bg-purple-50 rounded inline-flex items-center gap-1 mt-0.5">
-                            <Building2 className="w-3 h-3" />{member.organizationName}
-                          </span>
-                        )}
-                      </div>
-                      <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
-                    </button>
-                  ))
-                )
-              ) : (
-                shareTargetGroups.length === 0 ? (
-                  <p className="text-center text-gray-500 py-8 text-sm">グループがありません</p>
-                ) : (
-                  shareTargetGroups.map(group => (
-                    <button
-                      key={group.id}
-                      onClick={() => handleShareTaskToChat('group', group.id, group.name)}
-                      disabled={shareSending}
-                      className="w-full p-4 flex items-center gap-3 hover:bg-gray-50 active:bg-gray-100 border-b border-gray-100 transition-colors disabled:opacity-50"
-                    >
-                      <div className="w-10 h-10 bg-gradient-to-r from-green-500 to-emerald-600 rounded-full flex items-center justify-center flex-shrink-0">
-                        <Users className="w-5 h-5 text-white" />
-                      </div>
-                      <div className="text-left flex-1">
-                        <span className="text-gray-900 text-sm block">{group.name}</span>
-                        <span className="text-gray-400 text-xs">{group.memberCount}人</span>
-                      </div>
-                      <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
-                    </button>
-                  ))
-                )
-              )}
-            </div>
-          </div>
-        </div>
-      )}
 
     </div>
   );
