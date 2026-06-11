@@ -556,7 +556,7 @@ export function Board({
                 type="text"
                 value={formTitle}
                 onChange={e => setFormTitle(e.target.value)}
-                placeholder="例: 来週の作業日程について"
+                placeholder="例: お昼ご飯食べてます。"
                 maxLength={100}
                 className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none text-gray-900 text-sm"
               />
