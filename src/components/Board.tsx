@@ -390,7 +390,7 @@ export function Board({
     const p = detailPost;
     return (
       <div
-        className="fixed inset-0 z-40 bg-gray-50 flex flex-col"
+        className="fixed inset-0 z-40 bg-gray-50 flex flex-col animate-view-fade"
         style={{ height: isMobile ? `${viewportHeight}px` : undefined }}
       >
         {/* ヘッダー */}
@@ -449,18 +449,33 @@ export function Board({
                 <p className="text-center text-sm text-gray-400 py-6">まだコメントはありません</p>
               ) : (
                 comments.map(c => (
-                  <div key={c.id} className={`flex ${c.isOwn ? 'justify-end' : 'justify-start'}`}>
-                    <div className={`max-w-[80%] ${c.isOwn ? 'items-end' : 'items-start'} flex flex-col`}>
+                  <div key={c.id} className="flex gap-2" style={{ flexDirection: c.isOwn ? 'row-reverse' : 'row' }}>
+                    {/* メンバーアイコン（イニシャル） */}
+                    <div
+                      className="flex-shrink-0 rounded-full flex items-center justify-center text-white font-bold"
+                      style={{ width: '32px', height: '32px', backgroundColor: c.isOwn ? '#2563eb' : '#9ca3af', fontSize: '13px' }}
+                    >
+                      {(c.userName || 'メ').charAt(0)}
+                    </div>
+                    <div className="flex flex-col" style={{ maxWidth: '75%', minWidth: 0, alignItems: c.isOwn ? 'flex-end' : 'flex-start' }}>
                       <span className="text-[11px] text-gray-400 mb-0.5 px-1">{c.userName}</span>
-                      <div className={`group relative px-3 py-2 rounded-2xl text-sm break-words whitespace-pre-wrap ${c.isOwn ? 'bg-blue-500 text-white' : 'bg-white text-gray-900 border border-gray-200'}`}>
+                      <div
+                        className={`relative px-3 py-2 rounded-2xl text-sm break-words whitespace-pre-wrap ${c.isOwn ? 'text-white' : 'bg-white text-gray-900 border border-gray-200'}`}
+                        style={{
+                          backgroundColor: c.isOwn ? '#3b82f6' : undefined,
+                          paddingBottom: (c.isOwn || isAdmin) ? '1.3rem' : undefined,
+                        }}
+                      >
                         {c.content}
+                        {/* 削除ボタン: メッセージ右下に小さく常時表示 */}
                         {(c.isOwn || isAdmin) && (
                           <button
                             onClick={() => setDeleteCommentTarget(c)}
-                            className={`absolute -top-2 ${c.isOwn ? '-left-2' : '-right-2'} p-1 bg-white border border-gray-200 rounded-full text-red-400 opacity-0 group-hover:opacity-100 transition-opacity shadow-sm`}
+                            className="absolute rounded-full"
+                            style={{ bottom: '2px', right: '6px', padding: '2px', lineHeight: 0 }}
                             title="削除"
                           >
-                            <Trash2 className="w-3 h-3" />
+                            <Trash2 style={{ width: '14px', height: '14px', color: c.isOwn ? 'rgba(255,255,255,0.85)' : '#9ca3af' }} />
                           </button>
                         )}
                       </div>
@@ -488,14 +503,20 @@ export function Board({
               }}
               placeholder="コメントを入力..."
               rows={1}
-              className="flex-1 px-3 py-2 border-2 border-gray-300 rounded-2xl focus:border-blue-500 focus:outline-none text-gray-900 text-sm resize-none max-h-32"
+              className="flex-1 px-3 py-2 border-2 border-gray-300 rounded-2xl focus:border-blue-500 focus:outline-none text-gray-900 resize-none max-h-32"
+              style={{ fontSize: '16px' }}
             />
             <button
               onClick={handleSendComment}
               disabled={!newComment.trim() || sendingComment}
-              className="p-2.5 bg-blue-500 text-white rounded-full disabled:opacity-40 flex-shrink-0"
+              className="flex items-center justify-center text-white rounded-full flex-shrink-0"
+              style={{
+                width: '48px',
+                height: '48px',
+                backgroundColor: (!newComment.trim() || sendingComment) ? '#93c5fd' : '#2563eb',
+              }}
             >
-              {sendingComment ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-5 h-5" />}
+              {sendingComment ? <Loader2 className="w-6 h-6 animate-spin" /> : <Send className="w-6 h-6" />}
             </button>
           </div>
         </div>
