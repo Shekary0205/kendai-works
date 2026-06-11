@@ -663,25 +663,29 @@ export function Board({
 
   return (
     <div className="h-full flex flex-col bg-gray-50">
-      {/* ヘッダー */}
+      {/* ヘッダー
+         注: 検索 input のフォントは 16px にする。16px 未満だと iOS Safari が
+         フォーカス時に自動ズームし、右上の「投稿」ボタンが画面外に押し出されて
+         隠れてしまうため。また pl-9 はプリコンパイル済み CSS に無いので pl-10 を使う。 */}
       <div className="flex-shrink-0 bg-white border-b border-gray-200 px-4 py-3">
-        <div className="flex items-center justify-between mb-3">
-          <h2 className="text-lg font-bold text-gray-900">ボード</h2>
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <h2 className="text-lg font-bold text-gray-900 truncate">ボード</h2>
           <button
             onClick={openCreate}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-500 text-white rounded-lg text-sm font-bold hover:bg-indigo-600"
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-500 text-white rounded-lg text-sm font-bold hover:bg-indigo-600 flex-shrink-0"
           >
             <Plus className="w-4 h-4" />投稿
           </button>
         </div>
         <div className="relative">
-          <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             value={search}
             onChange={e => setSearch(e.target.value)}
             placeholder="投稿を検索..."
-            className="w-full pl-9 pr-3 py-2 bg-gray-100 rounded-lg text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-200"
+            className="w-full pl-10 bg-gray-100 rounded-lg text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-200"
+            style={{ paddingTop: '0.5rem', paddingBottom: '0.5rem', paddingRight: '0.75rem', fontSize: '16px' }}
           />
         </div>
       </div>
