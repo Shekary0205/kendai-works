@@ -1265,6 +1265,7 @@ export function Dashboard({
             currentUserId={userId}
             currentUserName={userName}
             currentUserRole={currentUserRole}
+            organizationMembers={members}
             initialPostId={boardInitialPostId || undefined}
             onClearInitialPost={() => setBoardInitialPostId(null)}
             onMessagesRead={() => markNotificationsByTypeAsRead(['board_post', 'board_comment'])}

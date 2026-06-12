@@ -2899,11 +2899,14 @@ async function resolveBoardRecipients(
   organizationId: string,
   visibility: string,
   departments: string[] | null,
+  memberIds: string[] | null,
   excludeUserId: string,
 ): Promise<string[]> {
   const targets = new Set<string>();
   try {
-    if (visibility === 'department' && departments && departments.length > 0) {
+    if (visibility === 'members' && memberIds && memberIds.length > 0) {
+      memberIds.forEach((id) => { if (id) targets.add(id); });
+    } else if (visibility === 'department' && departments && departments.length > 0) {
       const { data: deptMembers } = await supabase
         .from('organization_member_departments')
         .select('user_id')
@@ -2939,6 +2942,20 @@ function parseBoardDepartments(formData: FormData): string[] {
   return single ? [single] : [];
 }
 
+// formData から個別メンバーID配列を取得（memberIds JSON 配列）
+function parseBoardMemberIds(formData: FormData): string[] {
+  const raw = formData.get('memberIds') as string | null;
+  if (raw) {
+    try {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) {
+        return arr.map((d) => String(d).trim()).filter((d) => d.length > 0);
+      }
+    } catch { /* fallthrough */ }
+  }
+  return [];
+}
+
 // ボード投稿の作成 (multipart/form-data: title, content, visibility, department, image0..imageN)
 app.post("/make-server-04680042/board/:organizationId", async (c) => {
   try {
@@ -2961,12 +2978,17 @@ app.post("/make-server-04680042/board/:organizationId", async (c) => {
     const formData = await c.req.formData();
     const title = (formData.get('title') as string || '').trim();
     const content = (formData.get('content') as string || '').trim();
-    const visibility = (formData.get('visibility') as string) === 'department' ? 'department' : 'organization';
+    const rawVisibility = formData.get('visibility') as string;
+    const visibility = (rawVisibility === 'department' || rawVisibility === 'members') ? rawVisibility : 'organization';
     const departments = visibility === 'department' ? parseBoardDepartments(formData) : [];
+    const memberIds = visibility === 'members' ? parseBoardMemberIds(formData) : [];
 
     if (!title) return c.json({ error: 'タイトルを入力してください' }, 400);
     if (visibility === 'department' && departments.length === 0) {
       return c.json({ error: '公開する部門を選択してください' }, 400);
+    }
+    if (visibility === 'members' && memberIds.length === 0) {
+      return c.json({ error: '共有するメンバーを選択してください' }, 400);
     }
 
     // 画像アップロード（meeting-minutes バケットの board/ 配下を流用）
@@ -3006,6 +3028,7 @@ app.post("/make-server-04680042/board/:organizationId", async (c) => {
         visibility,
         department: visibility === 'department' ? (departments[0] || null) : null,
         departments: visibility === 'department' ? departments : [],
+        member_ids: visibility === 'members' ? memberIds : [],
         image_paths: imagePaths,
         created_by: user.id,
         created_by_name: createdByName,
@@ -3022,7 +3045,7 @@ app.post("/make-server-04680042/board/:organizationId", async (c) => {
     }
 
     // Push通知（公開範囲のメンバーへ。投稿者は除外）
-    const recipients = await resolveBoardRecipients(supabase, organizationId, visibility, departments, user.id);
+    const recipients = await resolveBoardRecipients(supabase, organizationId, visibility, departments, memberIds, user.id);
     const bodyText = content.length > 50 ? content.substring(0, 50) + '...' : (content || title);
     for (const targetUserId of recipients) {
       await createNotification(
@@ -3077,8 +3100,10 @@ app.put("/make-server-04680042/board/:organizationId/:postId", async (c) => {
     const formData = await c.req.formData();
     const title = (formData.get('title') as string || '').trim();
     const content = (formData.get('content') as string || '').trim();
-    const visibility = (formData.get('visibility') as string) === 'department' ? 'department' : 'organization';
+    const rawVisibility = formData.get('visibility') as string;
+    const visibility = (rawVisibility === 'department' || rawVisibility === 'members') ? rawVisibility : 'organization';
     const departments = visibility === 'department' ? parseBoardDepartments(formData) : [];
+    const memberIds = visibility === 'members' ? parseBoardMemberIds(formData) : [];
     const keepImagePathsRaw = formData.get('keepImagePaths') as string | null;
     let keepImagePaths: string[] = [];
     try { keepImagePaths = keepImagePathsRaw ? JSON.parse(keepImagePathsRaw) : []; } catch { keepImagePaths = []; }
@@ -3086,6 +3111,9 @@ app.put("/make-server-04680042/board/:organizationId/:postId", async (c) => {
     if (!title) return c.json({ error: 'タイトルを入力してください' }, 400);
     if (visibility === 'department' && departments.length === 0) {
       return c.json({ error: '公開する部門を選択してください' }, 400);
+    }
+    if (visibility === 'members' && memberIds.length === 0) {
+      return c.json({ error: '共有するメンバーを選択してください' }, 400);
     }
 
     // 新規画像アップロード
@@ -3125,6 +3153,7 @@ app.put("/make-server-04680042/board/:organizationId/:postId", async (c) => {
         visibility,
         department: visibility === 'department' ? (departments[0] || null) : null,
         departments: visibility === 'department' ? departments : [],
+        member_ids: visibility === 'members' ? memberIds : [],
         image_paths: finalImagePaths,
         updated_at: new Date().toISOString(),
       })
