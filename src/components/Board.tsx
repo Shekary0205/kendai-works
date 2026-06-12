@@ -35,6 +35,7 @@ interface BoardPost {
   content: string;
   visibility: 'organization' | 'department';
   department: string | null;
+  departments?: string[] | null;
   image_paths: string[];
   created_by: string;
   created_by_name?: string;
@@ -52,6 +53,12 @@ interface BoardComment {
   userName: string;
   isOwn: boolean;
 }
+
+// 投稿の公開対象部門リスト（新: departments 配列 / 旧: 単一 department）
+const getPostDepartments = (p: BoardPost): string[] =>
+  (p.departments && p.departments.length > 0)
+    ? p.departments
+    : (p.department ? [p.department] : []);
 
 export function Board({
   organizationId,
@@ -92,7 +99,7 @@ export function Board({
   const [formTitle, setFormTitle] = useState('');
   const [formContent, setFormContent] = useState('');
   const [formVisibility, setFormVisibility] = useState<'organization' | 'department'>('organization');
-  const [formDept, setFormDept] = useState('');
+  const [formDepts, setFormDepts] = useState<string[]>([]);
   const [formNewImages, setFormNewImages] = useState<File[]>([]);
   const [formKeepPaths, setFormKeepPaths] = useState<string[]>([]); // 編集時に保持する既存パス
   const [submitting, setSubmitting] = useState(false);
@@ -186,7 +193,8 @@ export function Board({
       if (p.visibility === 'organization') return true;
       if (isAdmin) return true;
       if (p.created_by === currentUserId) return true;
-      return !!p.department && myDepartments.includes(p.department);
+      // 公開対象部門のいずれかに所属していれば閲覧可
+      return getPostDepartments(p).some(d => myDepartments.includes(d));
     });
   }, [posts, isAdmin, currentUserId, myDepartments]);
 
@@ -196,7 +204,7 @@ export function Board({
     if (deptFilter === 'organization') {
       list = list.filter(p => p.visibility === 'organization');
     } else if (deptFilter !== 'all') {
-      list = list.filter(p => p.visibility === 'department' && p.department === deptFilter);
+      list = list.filter(p => p.visibility === 'department' && getPostDepartments(p).includes(deptFilter));
     }
     // 検索
     const q = search.trim().toLowerCase();
@@ -306,7 +314,7 @@ export function Board({
     setFormTitle('');
     setFormContent('');
     setFormVisibility('organization');
-    setFormDept('');
+    setFormDepts([]);
     setFormNewImages([]);
     setFormKeepPaths([]);
     setLockedFormHeight(window.innerHeight);
@@ -318,7 +326,7 @@ export function Board({
     setFormTitle(post.title);
     setFormContent(post.content || '');
     setFormVisibility(post.visibility);
-    setFormDept(post.department || '');
+    setFormDepts(getPostDepartments(post));
     setFormNewImages([]);
     setFormKeepPaths(post.image_paths || []);
     setLockedFormHeight(window.innerHeight);
@@ -336,14 +344,14 @@ export function Board({
   const handleSubmitForm = async () => {
     if (submitting) return;
     if (!formTitle.trim()) { alert('タイトルを入力してください'); return; }
-    if (formVisibility === 'department' && !formDept) { alert('公開する部門を選択してください'); return; }
+    if (formVisibility === 'department' && formDepts.length === 0) { alert('公開する部門を選択してください'); return; }
     setSubmitting(true);
     try {
       const fd = new FormData();
       fd.append('title', formTitle.trim());
       fd.append('content', formContent.trim());
       fd.append('visibility', formVisibility);
-      if (formVisibility === 'department') fd.append('department', formDept);
+      if (formVisibility === 'department') fd.append('departments', JSON.stringify(formDepts));
       formNewImages.forEach((f, i) => fd.append(`image${i}`, f, f.name));
       if (editingPost) fd.append('keepImagePaths', JSON.stringify(formKeepPaths));
 
@@ -448,9 +456,11 @@ export function Board({
           <div className="max-w-2xl mx-auto">
             {/* 投稿本文 */}
             <div className="bg-white px-4 py-4 border-b border-gray-200">
-              <div className="flex items-center gap-2 mb-2">
+              <div className="flex items-center gap-1.5 flex-wrap mb-2">
                 {p.visibility === 'department'
-                  ? <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] bg-amber-100 text-amber-700 rounded-full"><Users className="w-3 h-3" />{p.department}</span>
+                  ? getPostDepartments(p).map(d => (
+                      <span key={d} className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] bg-amber-100 text-amber-700 rounded-full"><Users className="w-3 h-3" />{d}</span>
+                    ))
                   : <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] bg-blue-100 text-blue-700 rounded-full"><Globe className="w-3 h-3" />全体</span>}
               </div>
               <h1 className="text-lg font-bold text-gray-900 mb-1 break-words">{p.title}</h1>
@@ -672,19 +682,23 @@ export function Board({
                   transition: 'max-height 0.3s ease, opacity 0.25s ease, margin-top 0.3s ease, transform 0.3s ease',
                 }}
               >
+                <p className="text-xs text-gray-400 mb-1.5">複数選択できます（選んだ部門すべてに共有されます）</p>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  {departments.map(d => (
-                    <button
-                      key={d}
-                      type="button"
-                      tabIndex={formVisibility === 'department' ? 0 : -1}
-                      onClick={() => setFormDept(d)}
-                      className={`px-2 py-2 text-sm font-medium rounded-lg border-2 ${formDept === d ? 'bg-amber-50 text-amber-700 border-amber-300' : 'bg-gray-50 text-gray-700 border-gray-200'}`}
-                      style={{ transition: 'background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease' }}
-                    >
-                      {d}
-                    </button>
-                  ))}
+                  {departments.map(d => {
+                    const selected = formDepts.includes(d);
+                    return (
+                      <button
+                        key={d}
+                        type="button"
+                        tabIndex={formVisibility === 'department' ? 0 : -1}
+                        onClick={() => setFormDepts(prev => prev.includes(d) ? prev.filter(x => x !== d) : [...prev, d])}
+                        className={`px-2 py-2 text-sm font-medium rounded-lg border-2 ${selected ? 'bg-amber-50 text-amber-700 border-amber-300' : 'bg-gray-50 text-gray-700 border-gray-200'}`}
+                        style={{ transition: 'background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease' }}
+                      >
+                        {selected ? '✓ ' : ''}{d}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             </div>
@@ -730,8 +744,8 @@ export function Board({
             <button
               type="button"
               onClick={handleSubmitForm}
-              disabled={submitting || !formTitle.trim() || (formVisibility === 'department' && !formDept)}
-              className={`flex-1 py-2 rounded-lg font-bold flex items-center justify-center gap-2 border-2 text-sm ${submitting || !formTitle.trim() || (formVisibility === 'department' && !formDept) ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed' : 'bg-blue-50 text-blue-700 border-blue-500 hover:bg-blue-100'}`}
+              disabled={submitting || !formTitle.trim() || (formVisibility === 'department' && formDepts.length === 0)}
+              className={`flex-1 py-2 rounded-lg font-bold flex items-center justify-center gap-2 border-2 text-sm ${submitting || !formTitle.trim() || (formVisibility === 'department' && formDepts.length === 0) ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed' : 'bg-blue-50 text-blue-700 border-blue-500 hover:bg-blue-100'}`}
             >
               {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
               {submitting ? (editingPost ? '更新中...' : '投稿中...') : (editingPost ? '更新' : '投稿')}
@@ -819,9 +833,11 @@ export function Board({
                 onClick={() => openDetail(p)}
                 className="bg-white rounded-xl p-4 shadow-sm cursor-pointer active:bg-gray-50 transition-colors"
               >
-                <div className="flex items-center gap-2 mb-1.5">
+                <div className="flex items-center gap-1.5 flex-wrap mb-1.5">
                   {p.visibility === 'department'
-                    ? <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] bg-amber-100 text-amber-700 rounded-full"><Users style={{ width: '11px', height: '11px' }} />{p.department}</span>
+                    ? getPostDepartments(p).map(d => (
+                        <span key={d} className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] bg-amber-100 text-amber-700 rounded-full"><Users style={{ width: '11px', height: '11px' }} />{d}</span>
+                      ))
                     : <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] bg-blue-100 text-blue-700 rounded-full"><Globe style={{ width: '11px', height: '11px' }} />全体</span>}
                 </div>
                 <h3 className="text-gray-900 font-bold text-sm mb-1 break-words line-clamp-1">{p.title}</h3>
