@@ -581,16 +581,20 @@ export function Board({
     // なる(iPadOSはデスクトップUA)ため、isMobile に依らず常に visualViewport の
     // viewportHeight に連動させ、キーボード表示時の白抜けを防ぐ。
     return createPortal((
+      // 全画面レイアウト(議事録フォーム/詳細画面と同方式)。中央寄せモーダルだと
+      // キーボード表示で表示領域が縮んだ際にモーダルが再センタリングされて
+      // 上方向に動き、先頭のタイトル入力が隠れてしまうため、上端固定の
+      // 全画面にして header/body/footer を flex で固定する。
       <div
-        className="fixed inset-0 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 animate-modal-fade-in"
-        onClick={() => closeForm()}
-        style={{ height: `${viewportHeight}px`, zIndex: 60 }}
+        className="fixed inset-0 bg-gray-50 flex flex-col animate-view-fade"
+        style={{
+          height: `${viewportHeight}px`,
+          zIndex: 60,
+          paddingTop: 'env(safe-area-inset-top, 0px)',
+          paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+        }}
       >
-        <div
-          className="bg-white w-full max-w-lg sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden animate-modal-slide-up"
-          style={{ maxHeight: `${Math.round(viewportHeight * 0.92)}px` }}
-          onClick={e => e.stopPropagation()}
-        >
+        <div className="max-w-2xl mx-auto w-full flex flex-col flex-1 bg-white" style={{ minHeight: 0 }}>
           <div className="flex-shrink-0 flex items-center justify-between p-4 border-b border-gray-200">
             <h3 className="text-gray-900 font-bold flex items-center gap-2">
               {editingPost ? <Pencil className="w-4 h-4 text-blue-500" /> : <Plus className="w-4 h-4 text-blue-500" />}
@@ -609,16 +613,6 @@ export function Board({
                 type="text"
                 value={formTitle}
                 onChange={e => setFormTitle(e.target.value)}
-                onFocus={() => {
-                  // タイトルは本文先頭にあるため、iOS の自動スクロールを打ち消して
-                  // 最上部に保つ（フォーカス時に上へスクロールして隠れるのを防ぐ）
-                  const el = formBodyRef.current;
-                  if (!el) return;
-                  el.scrollTop = 0;
-                  requestAnimationFrame(() => { el.scrollTop = 0; });
-                  setTimeout(() => { el.scrollTop = 0; }, 100);
-                  setTimeout(() => { el.scrollTop = 0; }, 350);
-                }}
                 placeholder="例: お昼ご飯食べてます。"
                 maxLength={100}
                 className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none text-gray-900"
