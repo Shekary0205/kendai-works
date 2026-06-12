@@ -96,6 +96,9 @@ export function Board({
   const [formNewImages, setFormNewImages] = useState<File[]>([]);
   const [formKeepPaths, setFormKeepPaths] = useState<string[]>([]); // 編集時に保持する既存パス
   const [submitting, setSubmitting] = useState(false);
+  // フォームを開いた時点の画面高さを固定。キーボード表示でコンテナを縮めず、
+  // フッター(キャンセル/投稿)を画面下端に留めて本文だけスクロールさせる。
+  const [lockedFormHeight, setLockedFormHeight] = useState<number | null>(null);
 
   const [deleteTarget, setDeleteTarget] = useState<BoardPost | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -306,6 +309,7 @@ export function Board({
     setFormDept('');
     setFormNewImages([]);
     setFormKeepPaths([]);
+    setLockedFormHeight(window.innerHeight);
     setShowForm(true);
   };
 
@@ -317,6 +321,7 @@ export function Board({
     setFormDept(post.department || '');
     setFormNewImages([]);
     setFormKeepPaths(post.image_paths || []);
+    setLockedFormHeight(window.innerHeight);
     setShowForm(true);
   };
 
@@ -588,7 +593,10 @@ export function Board({
       <div
         className="fixed inset-0 bg-gray-50 flex flex-col animate-view-fade"
         style={{
-          height: `${viewportHeight}px`,
+          // 開いた時点の画面高さで固定し、キーボードが出ても縮めない。
+          // これでフッターは画面下端(キーボードの裏)に留まり、本文だけが
+          // スクロールしてフォーカス中の入力欄がキーボード上に表示される。
+          height: `${lockedFormHeight ?? viewportHeight}px`,
           zIndex: 60,
           paddingTop: 'env(safe-area-inset-top, 0px)',
           paddingBottom: 'env(safe-area-inset-bottom, 0px)',
