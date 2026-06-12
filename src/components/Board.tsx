@@ -84,6 +84,7 @@ export function Board({
   const [newComment, setNewComment] = useState('');
   const [sendingComment, setSendingComment] = useState(false);
   const commentsEndRef = useRef<HTMLDivElement>(null);
+  const formBodyRef = useRef<HTMLDivElement>(null);
 
   // 作成 / 編集
   const [showForm, setShowForm] = useState(false);
@@ -600,7 +601,7 @@ export function Board({
             </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-4 space-y-4" style={{ minHeight: 0 }}>
+          <div ref={formBodyRef} className="flex-1 overflow-y-auto p-4 space-y-4" style={{ minHeight: 0 }}>
             {/* タイトル */}
             <div>
               <label className="block text-gray-700 font-medium text-sm mb-1.5">タイトル<span className="ml-1 text-red-500">*</span></label>
@@ -608,6 +609,16 @@ export function Board({
                 type="text"
                 value={formTitle}
                 onChange={e => setFormTitle(e.target.value)}
+                onFocus={() => {
+                  // タイトルは本文先頭にあるため、iOS の自動スクロールを打ち消して
+                  // 最上部に保つ（フォーカス時に上へスクロールして隠れるのを防ぐ）
+                  const el = formBodyRef.current;
+                  if (!el) return;
+                  el.scrollTop = 0;
+                  requestAnimationFrame(() => { el.scrollTop = 0; });
+                  setTimeout(() => { el.scrollTop = 0; }, 100);
+                  setTimeout(() => { el.scrollTop = 0; }, 350);
+                }}
                 placeholder="例: お昼ご飯食べてます。"
                 maxLength={100}
                 className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none text-gray-900"
