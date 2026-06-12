@@ -101,6 +101,8 @@ export function Board({
   const [search, setSearch] = useState('');
   const [myDepartments, setMyDepartments] = useState<string[]>([]);
   const [departments, setDepartments] = useState<string[]>([]);
+  // メンバーID → 所属部門名[] (個別共有のメンバー絞り込み用)
+  const [memberDeptMap, setMemberDeptMap] = useState<Map<string, string[]>>(new Map());
   // 絞り込み: 'all'(すべて) / 'organization'(全体公開) / 部門名
   const [deptFilter, setDeptFilter] = useState<string>('all');
 
@@ -121,6 +123,9 @@ export function Board({
   const [formVisibility, setFormVisibility] = useState<BoardVisibility>('organization');
   const [formDepts, setFormDepts] = useState<string[]>([]);
   const [formMemberIds, setFormMemberIds] = useState<string[]>([]);
+  // 個別共有のメンバー選択時の絞り込み（名前検索 / 部門）
+  const [memberSearch, setMemberSearch] = useState('');
+  const [memberDeptFilter, setMemberDeptFilter] = useState<string>('all');
   const [formNewImages, setFormNewImages] = useState<File[]>([]);
   const [formKeepPaths, setFormKeepPaths] = useState<string[]>([]); // 編集時に保持する既存パス
   const [submitting, setSubmitting] = useState(false);
@@ -148,7 +153,7 @@ export function Board({
   // 自分の所属部門 + 団体の部門一覧
   const fetchDepartments = useCallback(async () => {
     try {
-      const [listRes, mineRes] = await Promise.all([
+      const [listRes, assignRes] = await Promise.all([
         supabase
           .from('organization_departments')
           .select('name, created_at')
@@ -156,12 +161,21 @@ export function Board({
           .order('created_at', { ascending: true }),
         supabase
           .from('organization_member_departments')
-          .select('department')
-          .eq('organization_id', organizationId)
-          .eq('user_id', currentUserId),
+          .select('user_id, department')
+          .eq('organization_id', organizationId),
       ]);
       setDepartments((listRes.data || []).map((r: any) => r.name as string));
-      setMyDepartments((mineRes.data || []).map((r: any) => r.department as string));
+      // 全メンバーの所属部門マップ＋自分の所属部門を構築
+      const map = new Map<string, string[]>();
+      const mine: string[] = [];
+      (assignRes.data || []).forEach((r: any) => {
+        const arr = map.get(r.user_id) || [];
+        arr.push(r.department);
+        map.set(r.user_id, arr);
+        if (r.user_id === currentUserId) mine.push(r.department);
+      });
+      setMemberDeptMap(map);
+      setMyDepartments(mine);
     } catch (e) {
       console.error('[Board] fetch departments error:', e);
     }
@@ -344,6 +358,8 @@ export function Board({
     setFormVisibility('organization');
     setFormDepts([]);
     setFormMemberIds([]);
+    setMemberSearch('');
+    setMemberDeptFilter('all');
     setFormNewImages([]);
     setFormKeepPaths([]);
     setLockedFormHeight(window.innerHeight);
@@ -357,6 +373,8 @@ export function Board({
     setFormVisibility(post.visibility);
     setFormDepts(getPostDepartments(post));
     setFormMemberIds(getPostMemberIds(post));
+    setMemberSearch('');
+    setMemberDeptFilter('all');
     setFormNewImages([]);
     setFormKeepPaths(post.image_paths || []);
     setLockedFormHeight(window.innerHeight);
@@ -750,34 +768,83 @@ export function Board({
               <div
                 style={{
                   overflow: 'hidden',
-                  maxHeight: formVisibility === 'members' ? '1200px' : '0px',
+                  maxHeight: formVisibility === 'members' ? '3000px' : '0px',
                   opacity: formVisibility === 'members' ? 1 : 0,
                   marginTop: formVisibility === 'members' ? '0.5rem' : '0px',
                   transform: formVisibility === 'members' ? 'translateY(0)' : 'translateY(-4px)',
                   transition: 'max-height 0.3s ease, opacity 0.25s ease, margin-top 0.3s ease, transform 0.3s ease',
                 }}
               >
-                <p className="text-xs text-gray-400 mb-1.5">複数選択できます（選んだメンバーにのみ共有されます）</p>
-                <div className="grid grid-cols-2 gap-2">
-                  {selectableMembers.map(m => {
-                    const selected = formMemberIds.includes(m.id);
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        tabIndex={formVisibility === 'members' ? 0 : -1}
-                        onClick={() => setFormMemberIds(prev => prev.includes(m.id) ? prev.filter(x => x !== m.id) : [...prev, m.id])}
-                        className={`flex items-center gap-1.5 px-2 py-2 text-sm font-medium rounded-lg border-2 text-left ${selected ? 'bg-purple-50 text-purple-700 border-purple-400' : 'bg-gray-50 text-gray-700 border-gray-200'}`}
-                        style={{ transition: 'background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease' }}
-                      >
-                        <span className="flex-shrink-0 w-6 h-6 rounded-full flex items-center justify-center text-white text-[11px] font-bold" style={{ backgroundColor: selected ? '#7c3aed' : '#9ca3af' }}>
-                          {(m.name || 'メ').charAt(0)}
-                        </span>
-                        <span className="truncate">{m.name}</span>
-                      </button>
-                    );
-                  })}
+                <p className="text-xs text-gray-400 mb-1.5">複数選択できます（選んだメンバーにのみ共有されます）{formMemberIds.length > 0 ? ` ・選択中 ${formMemberIds.length}名` : ''}</p>
+                {/* 名前検索 */}
+                <div className="relative mb-2">
+                  <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={memberSearch}
+                    onChange={e => setMemberSearch(e.target.value)}
+                    placeholder="メンバーを検索..."
+                    tabIndex={formVisibility === 'members' ? 0 : -1}
+                    className="w-full pl-10 bg-gray-100 rounded-lg text-gray-900 focus:outline-none focus:ring-2 focus:ring-purple-200"
+                    style={{ paddingTop: '0.4rem', paddingBottom: '0.4rem', paddingRight: '0.75rem', fontSize: '16px' }}
+                  />
                 </div>
+                {/* 部門で絞り込み（部門が設定されている場合のみ） */}
+                {departments.length > 0 && (
+                  <div className="flex gap-1.5 overflow-x-auto mb-2" style={{ WebkitOverflowScrolling: 'touch', paddingBottom: '0.25rem' }}>
+                    {['all', ...departments].map(key => {
+                      const active = memberDeptFilter === key;
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          tabIndex={formVisibility === 'members' ? 0 : -1}
+                          onClick={() => setMemberDeptFilter(key)}
+                          className="flex-shrink-0 px-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap"
+                          style={{
+                            border: active ? '1px solid #7c3aed' : '1px solid #e5e7eb',
+                            backgroundColor: active ? '#7c3aed' : '#f3f4f6',
+                            color: active ? '#ffffff' : '#374151',
+                          }}
+                        >
+                          {key === 'all' ? 'すべて' : key}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                {(() => {
+                  const q = memberSearch.trim().toLowerCase();
+                  const filtered = selectableMembers.filter(m =>
+                    (!q || m.name.toLowerCase().includes(q))
+                    && (memberDeptFilter === 'all' || (memberDeptMap.get(m.id) || []).includes(memberDeptFilter))
+                  );
+                  if (filtered.length === 0) {
+                    return <p className="text-center text-xs text-gray-400 py-4">該当するメンバーがいません</p>;
+                  }
+                  return (
+                    <div className="grid grid-cols-2 gap-2">
+                      {filtered.map(m => {
+                        const selected = formMemberIds.includes(m.id);
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            tabIndex={formVisibility === 'members' ? 0 : -1}
+                            onClick={() => setFormMemberIds(prev => prev.includes(m.id) ? prev.filter(x => x !== m.id) : [...prev, m.id])}
+                            className={`flex items-center gap-1.5 px-2 py-2 text-sm font-medium rounded-lg border-2 text-left ${selected ? 'bg-purple-50 text-purple-700 border-purple-400' : 'bg-gray-50 text-gray-700 border-gray-200'}`}
+                            style={{ transition: 'background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease' }}
+                          >
+                            <span className="flex-shrink-0 w-6 h-6 rounded-full flex items-center justify-center text-white text-[11px] font-bold" style={{ backgroundColor: selected ? '#7c3aed' : '#9ca3af' }}>
+                              {(m.name || 'メ').charAt(0)}
+                            </span>
+                            <span className="truncate">{m.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
               </div>
             </div>
             {/* 画像 */}
