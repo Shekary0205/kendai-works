@@ -63,6 +63,7 @@ export function Settings({
   const [department, setDepartment] = useState<string>('');
   const [course, setCourse] = useState<string>('');
   const [grade, setGrade] = useState<string>('');
+  const [livingSituation, setLivingSituation] = useState<string>('');
   const [busynessLevel, setBusynessLevel] = useState(3);
 
   // 学部・学科データ
@@ -178,6 +179,7 @@ export function Settings({
           setDepartment(result.department || '');
           setCourse(result.course || '');
           setGrade(result.grade || '');
+          setLivingSituation(result.livingSituation || '');
           setExternalOrganizations(result.externalOrganizations || []);
           setGoals(result.goals || '');
           setTimetable(result.timetable || {});
@@ -352,6 +354,7 @@ export function Settings({
       formData.append('department', department);
       formData.append('course', course.trim());
       formData.append('grade', grade);
+      formData.append('livingSituation', livingSituation);
       if (profileImageFile) {
         formData.append('profileImage', profileImageFile);
       }
@@ -1231,6 +1234,20 @@ export function Settings({
                     <option value="6">6年</option>
                   </>
                 )}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-gray-700 mb-2">生活状況</label>
+              <select
+                value={livingSituation}
+                onChange={(e) => setLivingSituation(e.target.value)}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              >
+                <option value="">選択してください</option>
+                <option value="一人暮らし">一人暮らし</option>
+                <option value="実家暮らし">実家暮らし</option>
+                <option value="寮生活">寮生活</option>
               </select>
             </div>
           </div>

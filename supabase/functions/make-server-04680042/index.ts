@@ -4598,15 +4598,24 @@ app.get("/make-server-04680042/events/:organizationId/:eventId/attendance", asyn
     const { data: { users: allUsers } } = await supabase.auth.admin.listUsers({ perPage: 1000 });
     const userMap = new Map((allUsers || []).map((u: any) => [u.id, u]));
 
-    const attendees: Array<{ id: string; name: string; attendedAt: string }> = [];
-    const absentees: Array<{ id: string; name: string }> = [];
+    const attendees: Array<any> = [];
+    const absentees: Array<any> = [];
     for (const pid of participantIds) {
       const u = userMap.get(pid);
-      const name = (u as any)?.user_metadata?.name || (u as any)?.email || 'Unknown';
+      const meta = (u as any)?.user_metadata || {};
+      const name = meta.name || (u as any)?.email || 'Unknown';
+      // Excel カスタム出力用にプロフィール情報も付与
+      const profile = {
+        grade: meta.grade || '',
+        faculty: meta.faculty || '',
+        academicDepartment: meta.department || '', // 学科（団体の部門とは別）
+        course: meta.course || '',
+        livingSituation: meta.livingSituation || '',
+      };
       if (attendedMap.has(pid)) {
-        attendees.push({ id: pid, name, attendedAt: attendedMap.get(pid)! });
+        attendees.push({ id: pid, name, attendedAt: attendedMap.get(pid)!, ...profile });
       } else {
-        absentees.push({ id: pid, name });
+        absentees.push({ id: pid, name, ...profile });
       }
     }
     // 自分が参加者か & 出席済みか
@@ -11967,6 +11976,7 @@ app.put("/make-server-04680042/users/profile", async (c) => {
     let department: string | undefined;
     let course: string | undefined;
     let grade: string | undefined;
+    let livingSituation: string | undefined;
 
     if (contentType.includes('multipart/form-data')) {
       const formData = await c.req.formData();
@@ -11976,6 +11986,7 @@ app.put("/make-server-04680042/users/profile", async (c) => {
       department = formData.get('department') as string | undefined;
       course = formData.get('course') as string | undefined;
       grade = formData.get('grade') as string | undefined;
+      livingSituation = formData.get('livingSituation') as string | undefined;
     } else {
       const body = await c.req.json();
       name = body.name;
@@ -11983,6 +11994,7 @@ app.put("/make-server-04680042/users/profile", async (c) => {
       department = body.department;
       course = body.course;
       grade = body.grade;
+      livingSituation = body.livingSituation;
     }
 
     // プロフィール画像をアップロード
@@ -12032,6 +12044,7 @@ app.put("/make-server-04680042/users/profile", async (c) => {
     if (department !== undefined) updateData.department = department;
     if (course !== undefined) updateData.course = course;
     if (grade !== undefined) updateData.grade = grade;
+    if (livingSituation !== undefined) updateData.livingSituation = livingSituation;
 
     const { error: updateError } = await supabase.auth.admin.updateUserById(user.id, {
       user_metadata: {
@@ -12105,6 +12118,7 @@ app.get("/make-server-04680042/users/profile", async (c) => {
       department: user.user_metadata?.department || '',
       course: user.user_metadata?.course || '',
       grade: user.user_metadata?.grade || '',
+      livingSituation: user.user_metadata?.livingSituation || '',
       externalOrganizations: user.user_metadata?.externalOrganizations || [],
       goals: user.user_metadata?.goals || '',
       timetable: user.user_metadata?.timetable || {},
@@ -12400,6 +12414,7 @@ app.get("/make-server-04680042/users/:userId/profile", async (c) => {
         department: targetUser.user_metadata?.department || '',
         course: targetUser.user_metadata?.course || '',
         grade: targetUser.user_metadata?.grade || '',
+        livingSituation: targetUser.user_metadata?.livingSituation || '',
         goals: targetUser.user_metadata?.goals || '',
         externalOrganizations: targetUser.user_metadata?.externalOrganizations || [],
         organizations,

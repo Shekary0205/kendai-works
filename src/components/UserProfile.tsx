@@ -20,6 +20,7 @@ interface UserProfileData {
   department?: string;
   course?: string;
   grade?: string;
+  livingSituation?: string;
   goals?: string;
   externalOrganizations?: string[];
   organizations?: { id: string; name: string; position?: string }[];
@@ -213,7 +214,7 @@ export function UserProfile({ userId, userName, onBack }: UserProfileProps) {
         {/* 詳細情報 */}
         <div className="space-y-6">
           {/* 学部・学科・コース・学年 */}
-          {(profile.faculty || profile.department || profile.course || profile.grade) && (
+          {(profile.faculty || profile.department || profile.course || profile.grade || profile.livingSituation) && (
             <div className="border-t border-gray-200 pt-6">
               <div className="flex items-center gap-2 mb-4">
                 <GraduationCap className="w-5 h-5 text-blue-500" />
@@ -242,6 +243,12 @@ export function UserProfile({ userId, userName, onBack }: UserProfileProps) {
                   <div className="bg-gray-50 rounded-lg p-4">
                     <p className="text-xs text-gray-500 mb-1">学年</p>
                     <p className="text-gray-900">{profile.grade}年</p>
+                  </div>
+                )}
+                {profile.livingSituation && (
+                  <div className="bg-gray-50 rounded-lg p-4">
+                    <p className="text-xs text-gray-500 mb-1">生活状況</p>
+                    <p className="text-gray-900">{profile.livingSituation}</p>
                   </div>
                 )}
               </div>
