@@ -326,8 +326,8 @@ export function RegistrationForm({ onSwitchToLogin, inviteLinkData }: Registrati
                   className={`block w-full pl-10 pr-3 py-3 border rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all ${
                     errors.inviteCode ? 'border-red-500' : 'border-gray-300'
                   }`}
-                  placeholder="XXXXXXXX"
-                  maxLength={8}
+                  placeholder="例: ABC12345"
+                  maxLength={12}
                   required
                 />
               </div>
@@ -335,7 +335,7 @@ export function RegistrationForm({ onSwitchToLogin, inviteLinkData }: Registrati
                 <p className="mt-1 text-red-500">{errors.inviteCode}</p>
               )}
               <p className="mt-1 text-sm text-gray-500">
-                管理者から提供された8桁の招待コードを入力してください
+                管理者から提供された招待コードを入力してください
               </p>
             </div>
           )}
