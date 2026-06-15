@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Users, ChevronRight, LogOut, Shield, Plus, Loader2, X } from 'lucide-react';
+import { Users, ChevronRight, LogOut, Shield, Plus, Loader2, X, Ticket } from 'lucide-react';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useIOSPWA } from '../hooks/useIOSPWA';
 import { createClient } from '../utils/supabase/client';
@@ -32,6 +32,10 @@ export function OrganizationSelector({
   const [newOrgName, setNewOrgName] = useState('');
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState('');
+  const [showJoinModal, setShowJoinModal] = useState(false);
+  const [inviteCode, setInviteCode] = useState('');
+  const [joining, setJoining] = useState(false);
+  const [joinError, setJoinError] = useState('');
   const [transitioning, setTransitioning] = useState(false);
   const [transitioningOrgName, setTransitioningOrgName] = useState('');
   const { isIOSPWA, viewportHeight } = useIOSPWA();
@@ -108,6 +112,63 @@ export function OrganizationSelector({
       setCreateError('団体の作成に失敗しました');
     } finally {
       setCreating(false);
+    }
+  };
+
+  const handleJoinOrganization = async () => {
+    const code = inviteCode.trim();
+    if (!code) {
+      setJoinError('招待コードを入力してください');
+      return;
+    }
+    // 既に加入済みかチェック（同名/同IDの重複加入を避ける軽いガード）
+    setJoining(true);
+    setJoinError('');
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) {
+        setJoinError('認証エラーが発生しました');
+        setJoining(false);
+        return;
+      }
+
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/join`,
+        {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ inviteCode: code }),
+        }
+      );
+
+      const result = await response.json();
+
+      if (response.ok && result.success && result.organization) {
+        // 既にリストにある場合は重複追加しない
+        const already = userOrganizations.some(o => o.id === result.organization.id);
+        setShowJoinModal(false);
+        setInviteCode('');
+        if (already) {
+          setJoinError('');
+          alert('すでにこの団体に参加しています');
+          return;
+        }
+        onOrganizationCreated({
+          id: result.organization.id,
+          name: result.organization.name,
+          role: 'member',
+        });
+      } else {
+        setJoinError(result.error || '団体への参加に失敗しました');
+      }
+    } catch (error) {
+      console.error('Join organization error:', error);
+      setJoinError('団体への参加に失敗しました');
+    } finally {
+      setJoining(false);
     }
   };
 
@@ -227,6 +288,19 @@ export function OrganizationSelector({
             </div>
           )}
 
+          {/* 団体へ加入ボタン（招待コード） */}
+          <button
+            onClick={() => {
+              setShowJoinModal(true);
+              setInviteCode('');
+              setJoinError('');
+            }}
+            className="w-full flex items-center justify-center gap-2 p-4 mt-4 rounded-xl bg-gradient-to-r from-blue-500 to-indigo-600 text-white hover:from-blue-600 hover:to-indigo-700 transition-all shadow-sm"
+          >
+            <Ticket className="w-5 h-5" />
+            団体へ加入（招待コード）
+          </button>
+
           {/* 団体作成ボタン */}
           <button
             onClick={() => {
@@ -234,7 +308,7 @@ export function OrganizationSelector({
               setNewOrgName('');
               setCreateError('');
             }}
-            className="w-full flex items-center justify-center gap-2 p-4 mt-4 rounded-xl border-2 border-dashed border-gray-300 text-gray-600 hover:border-indigo-400 hover:text-indigo-600 hover:bg-indigo-50 transition-all"
+            className="w-full flex items-center justify-center gap-2 p-4 mt-3 rounded-xl border-2 border-dashed border-gray-300 text-gray-600 hover:border-indigo-400 hover:text-indigo-600 hover:bg-indigo-50 transition-all"
           >
             <Plus className="w-5 h-5" />
             新しい団体を作成
@@ -321,6 +395,91 @@ export function OrganizationSelector({
                     </>
                   ) : (
                     '作成する'
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 団体へ加入モーダル */}
+      {showJoinModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="absolute inset-0 bg-black bg-opacity-50"
+            onClick={() => !joining && setShowJoinModal(false)}
+          />
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full relative z-10 p-6">
+            <div className="flex items-center justify-between mb-6">
+              <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
+                <Ticket className="w-5 h-5 text-indigo-600" />
+                団体へ加入
+              </h3>
+              <button
+                onClick={() => !joining && setShowJoinModal(false)}
+                className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+                disabled={joining}
+              >
+                <X className="w-5 h-5 text-gray-600" />
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <label className="block text-gray-700 mb-2">招待コード *</label>
+                <input
+                  type="text"
+                  value={inviteCode}
+                  onChange={(e) => {
+                    setInviteCode(e.target.value.toUpperCase());
+                    setJoinError('');
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !(e.nativeEvent as any).isComposing && inviteCode.trim() && !joining) {
+                      e.preventDefault();
+                      handleJoinOrganization();
+                    }
+                  }}
+                  placeholder="例: ABC12345"
+                  autoCapitalize="characters"
+                  autoComplete="off"
+                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 tracking-widest font-mono"
+                  disabled={joining}
+                  maxLength={32}
+                />
+              </div>
+
+              {joinError && (
+                <p className="text-red-500 text-sm">{joinError}</p>
+              )}
+
+              <div className="bg-blue-50 rounded-lg p-4">
+                <p className="text-sm text-blue-700">
+                  <strong>ヒント:</strong> 招待コードは加入したい団体の管理者から受け取ってください。
+                </p>
+              </div>
+
+              <div className="flex gap-3 pt-2">
+                <button
+                  onClick={() => setShowJoinModal(false)}
+                  className="flex-1 px-4 py-3 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
+                  disabled={joining}
+                >
+                  キャンセル
+                </button>
+                <button
+                  onClick={handleJoinOrganization}
+                  disabled={joining || !inviteCode.trim()}
+                  className="flex-1 px-4 py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+                >
+                  {joining ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      参加中...
+                    </>
+                  ) : (
+                    '参加する'
                   )}
                 </button>
               </div>
