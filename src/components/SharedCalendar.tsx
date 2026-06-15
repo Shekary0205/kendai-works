@@ -1885,9 +1885,14 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
             onClick={(e) => e.stopPropagation()}
             onTouchMove={(e) => e.stopPropagation()}
           >
-            {/* ヘッダー */}
-            <div className="flex items-center justify-between p-4 border-b flex-shrink-0 gap-2">
-              <h3 className="font-bold text-gray-900">出席状況</h3>
+            {/* ヘッダー（タイトル行＋操作ボタン行の2段。横に詰まって見切れるのを防ぐ） */}
+            <div className="p-4 border-b flex-shrink-0">
+              <div className="flex items-center justify-between mb-2.5">
+                <h3 className="font-bold text-gray-900">出席状況</h3>
+                <button onClick={attendanceModal.requestClose} className="p-1 hover:bg-gray-100 rounded">
+                  <X className="w-5 h-5 text-gray-500" />
+                </button>
+              </div>
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => setShowCustomize(true)}
@@ -1909,9 +1914,6 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
                     <Download className="w-3.5 h-3.5" />
                   )}
                   <span>Excel出力</span>
-                </button>
-                <button onClick={attendanceModal.requestClose} className="p-1 hover:bg-gray-100 rounded">
-                  <X className="w-5 h-5 text-gray-500" />
                 </button>
               </div>
             </div>
