@@ -5,7 +5,9 @@
 // バージョンを上げると、activate 時に古いキャッシュが全削除される。
 // HTML の Stale-While-Revalidate により最新版の反映が 1 ロード遅れる不具合
 // (Gmail / イベント周りの最新 UI が出ない) を解消したため v4 に更新。
-const CACHE_VERSION = 'v4';
+// v5: 出席Excelのカスタマイズボタン等、古いアセットキャッシュに固定される
+// 端末へ最新バンドルを確実に配るためバージョンアップ。
+const CACHE_VERSION = 'v5';
 const STATIC_CACHE = `kendai-static-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `kendai-runtime-${CACHE_VERSION}`;
 
