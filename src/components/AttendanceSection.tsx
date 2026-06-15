@@ -28,6 +28,7 @@ interface OngoingEvent {
 interface AttendanceSectionProps {
   organizationId: string;
   currentUserId: string;
+  userRole?: 'admin' | 'member' | 'accountant' | 'secretary';
 }
 
 // イベント配列から自分が参加対象かつ「開催中 / 24h以内開始」のイベントを抽出
@@ -66,7 +67,8 @@ function pickOngoing(rawEvents: any[], currentUserId: string, now: Date): Ongoin
   return ongoing;
 }
 
-export function AttendanceSection({ organizationId, currentUserId }: AttendanceSectionProps) {
+export function AttendanceSection({ organizationId, currentUserId, userRole = 'member' }: AttendanceSectionProps) {
+  const isAdmin = userRole === 'admin';
   // キャッシュから初期表示を作る (即時 paint で長いロードを回避)
   // 当月 + 翌月の両方を見て月境界をまたぐ 24h 以内のイベントも拾う
   const initialFromCache = (() => {
@@ -106,6 +108,7 @@ export function AttendanceSection({ organizationId, currentUserId }: AttendanceS
   const [submittingId, setSubmittingId] = useState<string | null>(null);
   const [attendanceListEventId, setAttendanceListEventId] = useState<string | null>(null);
   const [attendanceList, setAttendanceList] = useState<{ attendees: { id: string; name: string; attendedAt: string }[]; absentees: { id: string; name: string }[] } | null>(null);
+  const [correctingId, setCorrectingId] = useState<string | null>(null);
   const [, setNow] = useState(new Date());
   const supabase = createClient();
   const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
@@ -263,6 +266,49 @@ export function AttendanceSection({ organizationId, currentUserId }: AttendanceS
     }
   };
 
+  // 出席状況の修正（管理者のみ）。欠席↔出席を切り替える。
+  const handleCorrectAttendance = async (targetUserId: string, name: string, attended: boolean) => {
+    if (!isAdmin || !attendanceListEventId || correctingId) return;
+    setCorrectingId(targetUserId);
+    // 楽観的更新（即座にリスト間を移動）
+    setAttendanceList(prev => {
+      if (!prev) return prev;
+      if (attended) {
+        return {
+          attendees: [...prev.attendees, { id: targetUserId, name, attendedAt: new Date().toISOString() }],
+          absentees: prev.absentees.filter(a => a.id !== targetUserId),
+        };
+      }
+      return {
+        attendees: prev.attendees.filter(a => a.id !== targetUserId),
+        absentees: [...prev.absentees, { id: targetUserId, name }],
+      };
+    });
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const res = await fetch(
+        `${apiBase}/events/${organizationId}/${attendanceListEventId}/attendance/${targetUserId}`,
+        {
+          method: 'PUT',
+          headers: { 'Authorization': `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ attended }),
+        }
+      );
+      const r = await res.json();
+      if (!(res.ok && r.success)) {
+        alert(r.error || '出席の修正に失敗しました');
+        handleShowAttendance(attendanceListEventId); // 失敗時は再取得してロールバック
+      }
+    } catch (e) {
+      console.error('Correct attendance error:', e);
+      alert('出席の修正に失敗しました');
+      if (attendanceListEventId) handleShowAttendance(attendanceListEventId);
+    } finally {
+      setCorrectingId(null);
+    }
+  };
+
   return (
     <>
       <div className="bg-white rounded-xl shadow-sm p-4">
@@ -358,6 +404,9 @@ export function AttendanceSection({ organizationId, currentUserId }: AttendanceS
                 </div>
               ) : (
                 <>
+                  {isAdmin && (
+                    <p className="text-xs text-gray-400 mb-3">管理者: 名前の右のボタンで出席/欠席を修正できます</p>
+                  )}
                   <div className="mb-4">
                     <h4 className="text-sm font-bold text-green-700 mb-2 flex items-center gap-1">
                       <CheckCircle2 className="w-4 h-4" />
@@ -368,7 +417,18 @@ export function AttendanceSection({ organizationId, currentUserId }: AttendanceS
                     ) : (
                       <ul className="space-y-1">
                         {attendanceList.attendees.map(a => (
-                          <li key={a.id} className="px-3 py-2 bg-green-50 rounded-lg text-sm text-gray-800">{a.name}</li>
+                          <li key={a.id} className="flex items-center justify-between gap-2 px-3 py-2 bg-green-50 rounded-lg text-sm text-gray-800">
+                            <span className="truncate">{a.name}</span>
+                            {isAdmin && (
+                              <button
+                                onClick={() => handleCorrectAttendance(a.id, a.name, false)}
+                                disabled={correctingId === a.id}
+                                className="flex-shrink-0 px-2 py-1 text-xs rounded-md border border-gray-300 text-gray-600 hover:bg-gray-100 disabled:opacity-50"
+                              >
+                                {correctingId === a.id ? '...' : '欠席にする'}
+                              </button>
+                            )}
+                          </li>
                         ))}
                       </ul>
                     )}
@@ -380,7 +440,18 @@ export function AttendanceSection({ organizationId, currentUserId }: AttendanceS
                     ) : (
                       <ul className="space-y-1">
                         {attendanceList.absentees.map(a => (
-                          <li key={a.id} className="px-3 py-2 bg-gray-50 rounded-lg text-sm text-gray-600">{a.name}</li>
+                          <li key={a.id} className="flex items-center justify-between gap-2 px-3 py-2 bg-gray-50 rounded-lg text-sm text-gray-600">
+                            <span className="truncate">{a.name}</span>
+                            {isAdmin && (
+                              <button
+                                onClick={() => handleCorrectAttendance(a.id, a.name, true)}
+                                disabled={correctingId === a.id}
+                                className="flex-shrink-0 px-2 py-1 text-xs rounded-md border border-green-300 text-green-700 hover:bg-green-50 disabled:opacity-50"
+                              >
+                                {correctingId === a.id ? '...' : '出席にする'}
+                              </button>
+                            )}
+                          </li>
                         ))}
                       </ul>
                     )}

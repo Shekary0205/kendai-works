@@ -1442,7 +1442,7 @@ interface EventDetailModalProps {
 
 // イベント詳細内で出席状況を表示するセクション
 // ボタンをタップすると出席者・欠席者一覧モーダルを開く（人数が多い場合に対応）
-function AttendanceStatusSection({ eventId, organizationId, participants, eventTitle, eventDate, eventStartTime, eventEndTime, organizationName, organizationMembers }: {
+function AttendanceStatusSection({ eventId, organizationId, participants, eventTitle, eventDate, eventStartTime, eventEndTime, organizationName, organizationMembers, userRole = 'member' }: {
   eventId: string;
   organizationId: string;
   participants: { id: string; name: string }[];
@@ -1452,13 +1452,71 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
   eventEndTime?: string;
   organizationName?: string;
   organizationMembers?: Member[];
+  userRole?: 'admin' | 'member' | 'accountant' | 'secretary';
 }) {
+  const isAdmin = userRole === 'admin';
   const [attendees, setAttendees] = useState<{ id: string; name: string; attendedAt: string }[]>([]);
   const [absentees, setAbsentees] = useState<{ id: string; name: string }[]>([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [correctingId, setCorrectingId] = useState<string | null>(null);
   const supabase = createClient();
+
+  // 出席状況の修正（管理者のみ）: 欠席↔出席
+  const handleCorrectAttendance = async (targetUserId: string, name: string, attended: boolean) => {
+    if (!isAdmin || correctingId) return;
+    setCorrectingId(targetUserId);
+    // 楽観的更新
+    if (attended) {
+      setAttendees(prev => [...prev, { id: targetUserId, name, attendedAt: new Date().toISOString() }]);
+      setAbsentees(prev => prev.filter(a => a.id !== targetUserId));
+    } else {
+      setAttendees(prev => prev.filter(a => a.id !== targetUserId));
+      setAbsentees(prev => [...prev, { id: targetUserId, name }]);
+    }
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const res = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}/${eventId}/attendance/${targetUserId}`,
+        {
+          method: 'PUT',
+          headers: { 'Authorization': `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ attended }),
+        }
+      );
+      const r = await res.json();
+      if (!(res.ok && r.success)) {
+        alert(r.error || '出席の修正に失敗しました');
+        reloadAttendance();
+      }
+    } catch (e) {
+      console.error('[AttendanceStatus] correct error:', e);
+      alert('出席の修正に失敗しました');
+      reloadAttendance();
+    } finally {
+      setCorrectingId(null);
+    }
+  };
+
+  const reloadAttendance = async () => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const res = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}/${eventId}/attendance`,
+        { headers: { 'Authorization': `Bearer ${session.access_token}` } }
+      );
+      const r = await res.json();
+      if (res.ok && r.success) {
+        setAttendees(r.attendees || []);
+        setAbsentees(r.absentees || []);
+      }
+    } catch (e) {
+      console.error('[AttendanceStatus] reload error:', e);
+    }
+  };
 
   // モーダル開閉アニメーション
   const attendanceModal = useAnimatedModal(showModal, () => setShowModal(false));
@@ -1851,11 +1909,22 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
                       ) : (
                         <ul className="space-y-1">
                           {filteredAttendees.map(a => (
-                            <li key={a.id} className="px-3 py-2 bg-green-50 border border-green-100 rounded-lg text-sm text-gray-800 flex items-center justify-between">
-                              <span>{a.name}</span>
-                              <span className="text-xs text-green-600">
-                                {new Date(a.attendedAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })}
-                              </span>
+                            <li key={a.id} className="px-3 py-2 bg-green-50 border border-green-100 rounded-lg text-sm text-gray-800 flex items-center justify-between gap-2">
+                              <span className="truncate">{a.name}</span>
+                              <div className="flex items-center gap-2 flex-shrink-0">
+                                <span className="text-xs text-green-600">
+                                  {new Date(a.attendedAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })}
+                                </span>
+                                {isAdmin && (
+                                  <button
+                                    onClick={() => handleCorrectAttendance(a.id, a.name, false)}
+                                    disabled={correctingId === a.id}
+                                    className="px-2 py-1 text-xs rounded-md border border-gray-300 text-gray-600 hover:bg-gray-100 disabled:opacity-50"
+                                  >
+                                    {correctingId === a.id ? '...' : '欠席にする'}
+                                  </button>
+                                )}
+                              </div>
                             </li>
                           ))}
                         </ul>
@@ -1873,8 +1942,17 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
                       ) : (
                         <ul className="space-y-1">
                           {filteredAbsentees.map(a => (
-                            <li key={a.id} className="px-3 py-2 bg-gray-50 border border-gray-100 rounded-lg text-sm text-gray-600">
-                              {a.name}
+                            <li key={a.id} className="px-3 py-2 bg-gray-50 border border-gray-100 rounded-lg text-sm text-gray-600 flex items-center justify-between gap-2">
+                              <span className="truncate">{a.name}</span>
+                              {isAdmin && (
+                                <button
+                                  onClick={() => handleCorrectAttendance(a.id, a.name, true)}
+                                  disabled={correctingId === a.id}
+                                  className="flex-shrink-0 px-2 py-1 text-xs rounded-md border border-green-300 text-green-700 hover:bg-green-50 disabled:opacity-50"
+                                >
+                                  {correctingId === a.id ? '...' : '出席にする'}
+                                </button>
+                              )}
                             </li>
                           ))}
                         </ul>
@@ -2071,6 +2149,7 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
               eventDate={event.date}
               eventStartTime={event.startTime}
               eventEndTime={event.endTime}
+              userRole={userRole}
             />
           )}
 

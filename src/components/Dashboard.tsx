@@ -1019,7 +1019,7 @@ export function Dashboard({
               </div>
 
               {/* 出席機能（全団体共通） */}
-              <AttendanceSection organizationId={organizationId} currentUserId={userId} />
+              <AttendanceSection organizationId={organizationId} currentUserId={userId} userRole={currentUserRole} />
 
               {/* 議事録ボタン（全団体共通） */}
               <button

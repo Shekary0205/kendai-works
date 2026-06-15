@@ -4620,6 +4620,72 @@ app.get("/make-server-04680042/events/:organizationId/:eventId/attendance", asyn
   }
 });
 
+// 出席状況の修正（管理者のみ）。欠席↔出席を切り替える。
+app.put("/make-server-04680042/events/:organizationId/:eventId/attendance/:userId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const eventId = c.req.param('eventId');
+    const targetUserId = c.req.param('userId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    // 管理者チェック
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    if (membership.role !== 'admin') {
+      return c.json({ error: '出席の修正は管理者のみが行えます' }, 403);
+    }
+
+    const { attended } = await c.req.json();
+    const isAttended = !!attended;
+
+    // 対象ユーザーがこのイベントの参加者か確認
+    const { data: participant } = await supabase
+      .from('event_participants').select('user_id')
+      .eq('event_id', eventId).eq('user_id', targetUserId).maybeSingle();
+    if (!participant) {
+      return c.json({ error: 'このイベントの出席対象者ではありません' }, 400);
+    }
+
+    if (isAttended) {
+      const { error: upsertError } = await supabase
+        .from('event_attendance')
+        .upsert(
+          { event_id: eventId, user_id: targetUserId, attended_at: new Date().toISOString() },
+          { onConflict: 'event_id,user_id' },
+        );
+      if (upsertError) {
+        console.error('Attendance correct upsert error:', upsertError);
+        return c.json({ error: '出席の修正に失敗しました' }, 500);
+      }
+    } else {
+      const { error: delError } = await supabase
+        .from('event_attendance')
+        .delete()
+        .eq('event_id', eventId)
+        .eq('user_id', targetUserId);
+      if (delError) {
+        console.error('Attendance correct delete error:', delError);
+        return c.json({ error: '出席の修正に失敗しました' }, 500);
+      }
+    }
+
+    return c.json({ success: true, attended: isAttended });
+  } catch (error: any) {
+    console.error('Correct attendance error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
 // 全メンバーを参加者として一括登録
 app.post("/make-server-04680042/events/:organizationId/:eventId/participants/all", async (c) => {
   try {
