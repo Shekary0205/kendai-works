@@ -8,7 +8,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Plus, Loader2, X, Search, MessageSquare, Trash2, Pencil, ImagePlus,
-  Send, Globe, Users, User, ArrowLeft, Calendar, AlertCircle,
+  Send, Globe, Users, User, ArrowLeft, Calendar, AlertCircle, Pin,
 } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -42,6 +42,8 @@ interface BoardPost {
   department: string | null;
   departments?: string[] | null;
   member_ids?: string[] | null;
+  pinned?: boolean;
+  pinned_at?: string | null;
   image_paths: string[];
   created_by: string;
   created_by_name?: string;
@@ -257,7 +259,16 @@ export function Board({
         || (p.created_by_name || '').toLowerCase().includes(q),
       );
     }
-    return list;
+    // ピン留めを最上部に（ピン同士は pinned_at の新しい順、それ以外は元の作成日順を維持）
+    const score = (p: BoardPost) => (p.pinned ? 1 : 0);
+    return [...list].sort((a, b) => {
+      const d = score(b) - score(a);
+      if (d !== 0) return d;
+      if (a.pinned && b.pinned) {
+        return new Date(b.pinned_at || 0).getTime() - new Date(a.pinned_at || 0).getTime();
+      }
+      return 0; // 非ピンは元の順序（作成日降順）を維持
+    });
   }, [visiblePosts, search, deptFilter, currentUserId]);
 
   // 初回: 通知からの遷移で特定投稿を開く
@@ -454,6 +465,32 @@ export function Board({
     }
   };
 
+  const [pinningId, setPinningId] = useState<string | null>(null);
+  // ピン留め切替（管理者のみ）
+  const handleTogglePin = async (post: BoardPost) => {
+    if (!isAdmin || pinningId) return;
+    const newPinned = !post.pinned;
+    setPinningId(post.id);
+    try {
+      const res = await fetch(`${apiBase}/${post.id}/pin`, {
+        method: 'PUT',
+        headers: { 'Authorization': await authHeader(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pinned: newPinned }),
+      });
+      const r = await res.json();
+      if (res.ok && r.success) {
+        setPosts(prev => prev.map(p => p.id === post.id ? { ...p, pinned: r.post.pinned, pinned_at: r.post.pinned_at } : p));
+        setDetailPost(prev => (prev && prev.id === post.id) ? { ...prev, pinned: r.post.pinned, pinned_at: r.post.pinned_at } : prev);
+      } else {
+        alert(r.error || 'ピン留めの更新に失敗しました');
+      }
+    } catch (e: any) {
+      alert(`ピン留めに失敗しました: ${e?.message || ''}`);
+    } finally {
+      setPinningId(null);
+    }
+  };
+
   const onPickImages = (files: FileList | null) => {
     if (!files) return;
     const arr = Array.from(files).filter(f => f.type.startsWith('image/'));
@@ -488,6 +525,16 @@ export function Board({
               <ArrowLeft className="w-5 h-5 text-gray-700" />
             </button>
             <h2 className="flex-1 text-gray-900 font-bold truncate">投稿</h2>
+            {isAdmin && (
+              <button
+                onClick={() => handleTogglePin(p)}
+                disabled={pinningId === p.id}
+                className={`p-2 rounded-lg disabled:opacity-50 ${p.pinned ? 'text-amber-600 bg-amber-50 hover:bg-amber-100' : 'text-gray-500 hover:bg-gray-100'}`}
+                title={p.pinned ? 'ピン留めを解除' : 'ピン留め'}
+              >
+                <Pin className="w-4 h-4" style={p.pinned ? { fill: 'currentColor' } : undefined} />
+              </button>
+            )}
             {canEdit(p) && (
               <>
                 <button onClick={() => openEdit(p)} className="p-2 text-blue-500 hover:bg-blue-50 rounded-lg" title="編集">
@@ -976,24 +1023,39 @@ export function Board({
               <div
                 key={p.id}
                 onClick={() => openDetail(p)}
-                className="bg-white rounded-xl p-4 shadow-sm cursor-pointer active:bg-gray-50 transition-colors"
+                className={`rounded-xl p-4 shadow-sm cursor-pointer active:bg-gray-50 transition-colors ${p.pinned ? 'bg-amber-50/60 ring-1 ring-amber-200' : 'bg-white'}`}
               >
-                <div className="flex items-center gap-1.5 flex-wrap mb-1.5">
-                  {p.visibility === 'department'
-                    ? getPostDepartments(p).map(d => (
-                        <span key={d} className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] bg-amber-100 text-amber-700 rounded-full"><Users style={{ width: '11px', height: '11px' }} />{d}</span>
-                      ))
-                    : p.visibility === 'members'
-                      ? (() => {
-                          const ids = getPostMemberIds(p);
-                          const first = ids.length > 0 ? (memberNameById.get(ids[0]) || 'メンバー') : '';
-                          return (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] bg-purple-100 text-purple-700 rounded-full">
-                              <User style={{ width: '11px', height: '11px' }} />個別: {first}{ids.length > 1 ? ` 他${ids.length - 1}名` : ''}
-                            </span>
-                          );
-                        })()
-                      : <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] bg-blue-100 text-blue-700 rounded-full"><Globe style={{ width: '11px', height: '11px' }} />全体</span>}
+                <div className="flex items-start justify-between gap-2 mb-1.5">
+                  <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                    {p.pinned && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] bg-amber-100 text-amber-700 rounded-full"><Pin style={{ width: '11px', height: '11px', fill: 'currentColor' }} />ピン留め</span>
+                    )}
+                    {p.visibility === 'department'
+                      ? getPostDepartments(p).map(d => (
+                          <span key={d} className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] bg-amber-100 text-amber-700 rounded-full"><Users style={{ width: '11px', height: '11px' }} />{d}</span>
+                        ))
+                      : p.visibility === 'members'
+                        ? (() => {
+                            const ids = getPostMemberIds(p);
+                            const first = ids.length > 0 ? (memberNameById.get(ids[0]) || 'メンバー') : '';
+                            return (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] bg-purple-100 text-purple-700 rounded-full">
+                                <User style={{ width: '11px', height: '11px' }} />個別: {first}{ids.length > 1 ? ` 他${ids.length - 1}名` : ''}
+                              </span>
+                            );
+                          })()
+                        : <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] bg-blue-100 text-blue-700 rounded-full"><Globe style={{ width: '11px', height: '11px' }} />全体</span>}
+                  </div>
+                  {isAdmin && (
+                    <button
+                      onClick={(e) => { e.stopPropagation(); handleTogglePin(p); }}
+                      disabled={pinningId === p.id}
+                      className={`flex-shrink-0 p-1 rounded-full disabled:opacity-50 ${p.pinned ? 'text-amber-600' : 'text-gray-300 hover:text-gray-500'}`}
+                      title={p.pinned ? 'ピン留めを解除' : 'ピン留め'}
+                    >
+                      <Pin className="w-4 h-4" style={p.pinned ? { fill: 'currentColor' } : undefined} />
+                    </button>
+                  )}
                 </div>
                 <h3 className="text-gray-900 font-bold text-sm mb-1 break-words line-clamp-1">{p.title}</h3>
                 {p.content && <p className="text-xs text-gray-600 mb-2 break-words line-clamp-2 whitespace-pre-wrap">{p.content}</p>}

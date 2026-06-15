@@ -3316,6 +3316,54 @@ app.delete("/make-server-04680042/board/:organizationId/:postId", async (c) => {
   }
 });
 
+// ボード投稿のピン留め切替（管理者のみ）
+app.put("/make-server-04680042/board/:organizationId/:postId/pin", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const postId = c.req.param('postId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    if (membership.role !== 'admin') {
+      return c.json({ error: 'ピン留めは管理者のみが行えます' }, 403);
+    }
+
+    const { pinned } = await c.req.json();
+    const isPinned = !!pinned;
+
+    const { data: updated, error: updateError } = await supabase
+      .from('board_posts')
+      .update({
+        pinned: isPinned,
+        pinned_at: isPinned ? new Date().toISOString() : null,
+      })
+      .eq('id', postId)
+      .eq('organization_id', organizationId)
+      .select()
+      .single();
+
+    if (updateError) {
+      console.error('[Board] pin update error:', updateError);
+      return c.json({ error: 'ピン留めの更新に失敗しました' }, 500);
+    }
+    return c.json({ success: true, post: updated });
+  } catch (error: any) {
+    console.error('Pin board post error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
 // ボード投稿のコメント取得
 app.get("/make-server-04680042/board/:organizationId/:postId/comments", async (c) => {
   try {
