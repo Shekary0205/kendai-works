@@ -78,6 +78,9 @@ export function Settings({
   const [inviteCodes, setInviteCodes] = useState<any[]>([]);
   const [isGeneratingCode, setIsGeneratingCode] = useState(false);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  // 無期限(永続)招待コード
+  const [permanentCodeInput, setPermanentCodeInput] = useState('');
+  const [settingPermanent, setSettingPermanent] = useState(false);
   const [joinInviteCode, setJoinInviteCode] = useState('');
   const [isJoining, setIsJoining] = useState(false);
   const [isSavingProfile, setIsSavingProfile] = useState(false);
@@ -189,10 +192,11 @@ export function Settings({
     fetchProfile();
   }, [currentUser]);
 
-  // 管理者の場合、招待リンク一覧を取得
+  // 管理者の場合、招待リンク・招待コード一覧を取得
   useEffect(() => {
     if (isAdmin) {
       fetchInviteLinks();
+      fetchInviteCodes();
     }
   }, [isAdmin, organizationId]);
 
@@ -492,6 +496,65 @@ export function Settings({
       alert('招待コードの生成に失敗しました');
     } finally {
       setIsGeneratingCode(false);
+    }
+  };
+
+  // 既存の招待コード一覧を取得（無期限コードの表示用）
+  const fetchInviteCodes = async () => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/invite-codes/${organizationId}`,
+        { headers: { 'Authorization': `Bearer ${session.access_token}` } }
+      );
+      const result = await response.json();
+      if (response.ok && Array.isArray(result.inviteCodes)) {
+        setInviteCodes(result.inviteCodes);
+      }
+    } catch (error) {
+      console.error('Fetch invite codes error:', error);
+    }
+  };
+
+  // 無期限(永続)招待コードを登録
+  const handleSetPermanentCode = async () => {
+    const code = permanentCodeInput.trim().toUpperCase();
+    if (!/^[A-Z0-9]{4,12}$/.test(code)) {
+      alert('招待コードは英数字4〜12文字で入力してください');
+      return;
+    }
+    setSettingPermanent(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) {
+        alert('ログインセッションが切れています。再度ログインしてください。');
+        return;
+      }
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/invite-codes/set-permanent`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+          body: JSON.stringify({ organizationId, organizationName, code }),
+        }
+      );
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setPermanentCodeInput('');
+        await fetchInviteCodes();
+        alert(`無期限の招待コードを「${result.inviteCode}」に設定しました`);
+      } else {
+        alert(result.error || '招待コードの設定に失敗しました');
+      }
+    } catch (error) {
+      console.error('Set permanent invite code error:', error);
+      alert('招待コードの設定に失敗しました');
+    } finally {
+      setSettingPermanent(false);
     }
   };
 
@@ -1679,11 +1742,62 @@ export function Settings({
           </div>
 
           <div className="space-y-4">
+            {/* 無期限(永続)招待コード */}
+            <div className="p-4 bg-indigo-50 rounded-lg">
+              <div className="flex items-center gap-2 mb-1">
+                <Key className="w-4 h-4 text-indigo-600" />
+                <p className="text-gray-900">無期限の招待コード</p>
+              </div>
+              <p className="text-gray-600 text-sm mb-3">
+                任意の英数字（4〜12文字）で、何度でも無期限に使える招待コードを設定できます。
+              </p>
+              {(() => {
+                const current = inviteCodes.find((c: any) => c.permanent);
+                return current ? (
+                  <div className="flex items-center justify-between p-3 bg-white rounded-lg border border-indigo-200 mb-3">
+                    <div>
+                      <p className="text-xs text-gray-500">現在のコード</p>
+                      <p className="text-lg font-mono font-bold tracking-widest text-indigo-700">{current.code}</p>
+                    </div>
+                    <button
+                      onClick={() => handleCopyCode(current.code)}
+                      className="px-3 py-2 bg-indigo-600 text-white rounded-lg text-sm hover:bg-indigo-700 transition-colors whitespace-nowrap"
+                    >
+                      {copiedCode === current.code ? 'コピー済み' : 'コピー'}
+                    </button>
+                  </div>
+                ) : (
+                  <p className="text-sm text-gray-500 mb-3">まだ設定されていません</p>
+                );
+              })()}
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={permanentCodeInput}
+                  onChange={(e) => setPermanentCodeInput(e.target.value.toUpperCase())}
+                  placeholder="例: TORYU6"
+                  maxLength={12}
+                  autoCapitalize="characters"
+                  autoComplete="off"
+                  className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 tracking-widest font-mono"
+                  style={{ fontSize: '16px' }}
+                  disabled={settingPermanent}
+                />
+                <button
+                  onClick={handleSetPermanentCode}
+                  disabled={settingPermanent || !permanentCodeInput.trim()}
+                  className="px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md disabled:opacity-50 whitespace-nowrap"
+                >
+                  {settingPermanent ? '設定中...' : '設定する'}
+                </button>
+              </div>
+            </div>
+
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-gray-50 rounded-lg">
               <div>
-                <p className="text-gray-900">招待コード生成</p>
+                <p className="text-gray-900">招待コード生成（30日間）</p>
                 <p className="text-gray-600 text-sm mt-1">
-                  新しいメンバーを招待するためのコードを生成
+                  新しいメンバーを招待するための使い切りコードを生成
                 </p>
               </div>
               <button
@@ -1696,7 +1810,7 @@ export function Settings({
             </div>
 
             <div className="space-y-2">
-              {inviteCodes.map((code) => (
+              {inviteCodes.filter((c: any) => !c.permanent).map((code) => (
                 <div key={code.code} className="flex items-center justify-between p-4 bg-gray-50 rounded-lg">
                   <div>
                     <p className="text-gray-900">コード: {code.code}</p>

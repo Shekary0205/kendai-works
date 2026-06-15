@@ -853,6 +853,95 @@ app.get("/make-server-04680042/invite-codes/:organizationId", async (c) => {
   }
 });
 
+// 任意の無期限(永続)招待コードを登録するエンドポイント（管理者のみ）
+// 団体ごとに1つの永続コードを設定でき、何度でも無期限で使用できる。
+app.post("/make-server-04680042/invite-codes/set-permanent", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const { organizationId, organizationName, code } = await c.req.json();
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+    if (!organizationId) {
+      return c.json({ error: '団体IDが必要です' }, 400);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 管理者権限チェック
+    const { data: memberData, error: memberError } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+    if (memberError || !memberData || memberData.role !== 'admin') {
+      return c.json({ error: '招待コードの設定は管理者のみが行えます' }, 403);
+    }
+
+    // コードの正規化・バリデーション（英数字 4〜12文字、大文字に統一）
+    const normalized = (code || '').toString().trim().toUpperCase();
+    if (!/^[A-Z0-9]{4,12}$/.test(normalized)) {
+      return c.json({ error: '招待コードは英数字4〜12文字で入力してください' }, 400);
+    }
+
+    // 他団体が既に同じコードを使用していないか確認
+    const existing = await kv.get(`invite_code:${normalized}`);
+    if (existing && existing.organizationId !== organizationId) {
+      return c.json({ error: 'このコードは既に他の団体で使用されています。別のコードを入力してください。' }, 409);
+    }
+
+    const orgCodesKey = `org_invite_codes:${organizationId}`;
+    const orgCodes: string[] = (await kv.get(orgCodesKey)) || [];
+
+    // この団体の既存の永続コードを削除（1団体1つにする。一時コードは残す）
+    for (const c2 of [...orgCodes]) {
+      if (c2 === normalized) continue;
+      const data = await kv.get(`invite_code:${c2}`);
+      if (data && data.permanent) {
+        await kv.del(`invite_code:${c2}`);
+      }
+    }
+    const keptCodes = [];
+    for (const c2 of orgCodes) {
+      if (c2 === normalized) continue;
+      const data = await kv.get(`invite_code:${c2}`);
+      if (data) keptCodes.push(c2); // 削除されていない(=一時コード)のみ残す
+    }
+
+    // 永続コードを登録
+    const inviteData = {
+      code: normalized,
+      organizationId,
+      organizationName: organizationName || '',
+      createdBy: user.id,
+      createdAt: new Date().toISOString(),
+      permanent: true,
+      used: false,
+    };
+    await kv.set(`invite_code:${normalized}`, inviteData);
+
+    if (!keptCodes.includes(normalized)) keptCodes.push(normalized);
+    await kv.set(orgCodesKey, keptCodes);
+
+    console.log('Permanent invite code set:', normalized, 'for organization:', organizationId);
+
+    return c.json({ success: true, inviteCode: normalized });
+  } catch (error) {
+    console.error('Set permanent invite code error:', error);
+    return c.json({ error: `招待コード設定中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
 // テスト用固定招待コードの初期化エンドポイント
 app.post("/make-server-04680042/invite-codes/init-test-code", async (c) => {
   try {
