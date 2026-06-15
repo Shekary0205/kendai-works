@@ -33,9 +33,20 @@ export function OrganizationSelector({
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState('');
   const [showJoinModal, setShowJoinModal] = useState(false);
+  const [joinClosing, setJoinClosing] = useState(false);
   const [inviteCode, setInviteCode] = useState('');
   const [joining, setJoining] = useState(false);
   const [joinError, setJoinError] = useState('');
+
+  // 閉じるアニメーション後にアンマウントする
+  const closeJoinModal = () => {
+    if (joining || joinClosing) return;
+    setJoinClosing(true);
+    setTimeout(() => {
+      setShowJoinModal(false);
+      setJoinClosing(false);
+    }, 230);
+  };
   const [transitioning, setTransitioning] = useState(false);
   const [transitioningOrgName, setTransitioningOrgName] = useState('');
   const { isIOSPWA, viewportHeight } = useIOSPWA();
@@ -291,6 +302,7 @@ export function OrganizationSelector({
           {/* 団体へ加入ボタン（招待コード） */}
           <button
             onClick={() => {
+              setJoinClosing(false);
               setShowJoinModal(true);
               setInviteCode('');
               setJoinError('');
@@ -406,7 +418,7 @@ export function OrganizationSelector({
 
       {/* 団体へ加入モーダル */}
       {showJoinModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div className={`fixed inset-0 z-50 flex items-center justify-center p-4 ${joinClosing ? 'animate-modal-fade-out' : ''}`}>
           <div
             className="absolute inset-0"
             style={{
@@ -414,16 +426,16 @@ export function OrganizationSelector({
               backdropFilter: 'blur(8px)',
               WebkitBackdropFilter: 'blur(8px)',
             }}
-            onClick={() => !joining && setShowJoinModal(false)}
+            onClick={closeJoinModal}
           />
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full relative z-10 p-6">
+          <div className={`bg-white rounded-2xl shadow-2xl max-w-md w-full relative z-10 p-6 ${joinClosing ? 'animate-modal-slide-down' : ''}`}>
             <div className="flex items-center justify-between mb-6">
               <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
                 <Ticket className="w-5 h-5 text-indigo-600" />
                 団体へ加入
               </h3>
               <button
-                onClick={() => !joining && setShowJoinModal(false)}
+                onClick={closeJoinModal}
                 className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
                 disabled={joining}
               >
@@ -468,7 +480,7 @@ export function OrganizationSelector({
 
               <div className="flex gap-3 pt-2">
                 <button
-                  onClick={() => setShowJoinModal(false)}
+                  onClick={closeJoinModal}
                   className="flex-1 px-4 py-3 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
                   disabled={joining}
                 >
