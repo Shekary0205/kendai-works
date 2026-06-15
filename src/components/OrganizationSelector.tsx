@@ -308,7 +308,8 @@ export function OrganizationSelector({
               setNewOrgName('');
               setCreateError('');
             }}
-            className="w-full flex items-center justify-center gap-2 p-4 mt-3 rounded-xl border-2 border-dashed border-gray-300 text-gray-600 hover:border-indigo-400 hover:text-indigo-600 hover:bg-indigo-50 transition-all"
+            className="w-full flex items-center justify-center gap-2 p-4 rounded-xl border-2 border-dashed border-gray-300 text-gray-600 hover:border-indigo-400 hover:text-indigo-600 hover:bg-indigo-50 transition-all"
+            style={{ marginTop: '0.75rem' }}
           >
             <Plus className="w-5 h-5" />
             新しい団体を作成
@@ -407,7 +408,12 @@ export function OrganizationSelector({
       {showJoinModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div
-            className="absolute inset-0 bg-black bg-opacity-50"
+            className="absolute inset-0"
+            style={{
+              background: 'linear-gradient(135deg, rgba(239, 246, 255, 0.7) 0%, rgba(238, 242, 255, 0.7) 50%, rgba(250, 245, 255, 0.7) 100%)',
+              backdropFilter: 'blur(8px)',
+              WebkitBackdropFilter: 'blur(8px)',
+            }}
             onClick={() => !joining && setShowJoinModal(false)}
           />
           <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full relative z-10 p-6">
