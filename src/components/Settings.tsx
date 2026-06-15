@@ -1775,7 +1775,7 @@ export function Settings({
                   type="text"
                   value={permanentCodeInput}
                   onChange={(e) => setPermanentCodeInput(e.target.value.toUpperCase())}
-                  placeholder="例: TORYU6"
+                  placeholder="例: ABC123"
                   maxLength={12}
                   autoCapitalize="characters"
                   autoComplete="off"
