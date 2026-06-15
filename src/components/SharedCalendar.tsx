@@ -1683,7 +1683,7 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
             statusCell.font = { color: { argb: 'FF6B7280' } };
           }
           colLetters.forEach((L) => {
-            row.getCell(`${L}${7 + idx}`).border = {
+            row.getCell(L).border = {
               top: { style: 'thin', color: { argb: 'FFEEEEEE' } },
               bottom: { style: 'thin', color: { argb: 'FFEEEEEE' } },
               left: { style: 'thin', color: { argb: 'FFEEEEEE' } },
