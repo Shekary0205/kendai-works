@@ -2013,7 +2013,7 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
       {showCustomize && createPortal(
         <div
           className="fixed inset-0 flex items-end sm:items-center justify-center p-4 bg-black/50"
-          style={{ zIndex: 60 }}
+          style={{ zIndex: 210 }}
           onClick={() => setShowCustomize(false)}
         >
           <div
