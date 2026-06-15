@@ -465,12 +465,25 @@ export function Board({
     }
   };
 
-  const [pinningId, setPinningId] = useState<string | null>(null);
-  // ピン留め切替（管理者のみ）
+  // タップ直後のパルス対象（即時フィードバック用）
+  const [pulsedPinId, setPulsedPinId] = useState<string | null>(null);
+  // ピン留め切替（管理者のみ）。ドライブと同様、即時パルス＋楽観的更新で素早く反映。
   const handleTogglePin = async (post: BoardPost) => {
-    if (!isAdmin || pinningId) return;
+    if (!isAdmin) return;
     const newPinned = !post.pinned;
-    setPinningId(post.id);
+    const nowIso = new Date().toISOString();
+
+    // 即時フィードバック（パルス）
+    setPulsedPinId(post.id);
+    setTimeout(() => setPulsedPinId(prev => (prev === post.id ? null : prev)), 360);
+
+    // 楽観的更新（即座に最上部へ移動・バッジ表示）
+    const apply = (pinned: boolean, pinnedAt: string | null) => {
+      setPosts(prev => prev.map(p => p.id === post.id ? { ...p, pinned, pinned_at: pinnedAt } : p));
+      setDetailPost(prev => (prev && prev.id === post.id) ? { ...prev, pinned, pinned_at: pinnedAt } : prev);
+    };
+    apply(newPinned, newPinned ? nowIso : null);
+
     try {
       const res = await fetch(`${apiBase}/${post.id}/pin`, {
         method: 'PUT',
@@ -479,15 +492,15 @@ export function Board({
       });
       const r = await res.json();
       if (res.ok && r.success) {
-        setPosts(prev => prev.map(p => p.id === post.id ? { ...p, pinned: r.post.pinned, pinned_at: r.post.pinned_at } : p));
-        setDetailPost(prev => (prev && prev.id === post.id) ? { ...prev, pinned: r.post.pinned, pinned_at: r.post.pinned_at } : prev);
+        // サーバの正確な pinned_at に同期
+        apply(!!r.post.pinned, r.post.pinned_at ?? null);
       } else {
+        apply(!!post.pinned, post.pinned_at ?? null); // ロールバック
         alert(r.error || 'ピン留めの更新に失敗しました');
       }
     } catch (e: any) {
+      apply(!!post.pinned, post.pinned_at ?? null); // ロールバック
       alert(`ピン留めに失敗しました: ${e?.message || ''}`);
-    } finally {
-      setPinningId(null);
     }
   };
 
@@ -528,11 +541,10 @@ export function Board({
             {isAdmin && (
               <button
                 onClick={() => handleTogglePin(p)}
-                disabled={pinningId === p.id}
-                className={`p-2 rounded-lg disabled:opacity-50 ${p.pinned ? 'text-amber-600 bg-amber-50 hover:bg-amber-100' : 'text-gray-500 hover:bg-gray-100'}`}
+                className={`p-2 rounded-lg ${p.pinned ? 'text-amber-600 bg-amber-50 hover:bg-amber-100' : 'text-gray-500 hover:bg-gray-100'}`}
                 title={p.pinned ? 'ピン留めを解除' : 'ピン留め'}
               >
-                <Pin className="w-4 h-4" style={p.pinned ? { fill: 'currentColor' } : undefined} />
+                <Pin className={`w-4 h-4 ${pulsedPinId === p.id ? 'animate-pin-pulse' : ''}`} style={p.pinned ? { fill: 'currentColor' } : undefined} />
               </button>
             )}
             {canEdit(p) && (
@@ -1028,7 +1040,7 @@ export function Board({
                 <div className="flex items-start justify-between gap-2 mb-1.5">
                   <div className="flex items-center gap-1.5 flex-wrap min-w-0">
                     {p.pinned && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] bg-amber-100 text-amber-700 rounded-full"><Pin style={{ width: '11px', height: '11px', fill: 'currentColor' }} />ピン留め</span>
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] bg-amber-100 text-amber-700 rounded-full animate-pin-appear"><Pin style={{ width: '11px', height: '11px', fill: 'currentColor' }} />ピン留め</span>
                     )}
                     {p.visibility === 'department'
                       ? getPostDepartments(p).map(d => (
@@ -1049,11 +1061,10 @@ export function Board({
                   {isAdmin && (
                     <button
                       onClick={(e) => { e.stopPropagation(); handleTogglePin(p); }}
-                      disabled={pinningId === p.id}
-                      className={`flex-shrink-0 p-1 rounded-full disabled:opacity-50 ${p.pinned ? 'text-amber-600' : 'text-gray-300 hover:text-gray-500'}`}
+                      className={`flex-shrink-0 p-1 rounded-full ${p.pinned ? 'text-amber-600' : 'text-gray-300 hover:text-gray-500'}`}
                       title={p.pinned ? 'ピン留めを解除' : 'ピン留め'}
                     >
-                      <Pin className="w-4 h-4" style={p.pinned ? { fill: 'currentColor' } : undefined} />
+                      <Pin className={`w-4 h-4 ${pulsedPinId === p.id ? 'animate-pin-pulse' : ''}`} style={p.pinned ? { fill: 'currentColor' } : undefined} />
                     </button>
                   )}
                 </div>
