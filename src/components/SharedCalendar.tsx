@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useMemberFilter } from './MemberFilterBar';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
-import { ChevronLeft, ChevronRight, Plus, X, Users as UsersIcon, Building2, Send, Pencil, Trash2, Loader2, User, Clock, Calendar as CalendarIcon, MapPin, FileText, CheckSquare, Square, Bell, BellOff, Download, ExternalLink, Link2, Search } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, X, Users as UsersIcon, Building2, Send, Pencil, Trash2, Loader2, User, Clock, Calendar as CalendarIcon, MapPin, FileText, CheckSquare, Square, Bell, BellOff, Download, ExternalLink, Link2, Search, SlidersHorizontal } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { prefetch, endpoints, getCached, writeCache } from '../utils/dataCache';
@@ -1440,6 +1440,18 @@ interface EventDetailModalProps {
   onDelete: (eventId: string) => Promise<void>;
 }
 
+// 出席者/欠席者（プロフィール情報付き。Excelカスタム出力で使用）
+interface AttendeeProfile {
+  id: string;
+  name: string;
+  attendedAt?: string;
+  grade?: string;
+  faculty?: string;
+  academicDepartment?: string;
+  course?: string;
+  livingSituation?: string;
+}
+
 // イベント詳細内で出席状況を表示するセクション
 // ボタンをタップすると出席者・欠席者一覧モーダルを開く（人数が多い場合に対応）
 function AttendanceStatusSection({ eventId, organizationId, participants, eventTitle, eventDate, eventStartTime, eventEndTime, organizationName, organizationMembers, userRole = 'member' }: {
@@ -1455,25 +1467,33 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
   userRole?: 'admin' | 'member' | 'accountant' | 'secretary';
 }) {
   const isAdmin = userRole === 'admin';
-  const [attendees, setAttendees] = useState<{ id: string; name: string; attendedAt: string }[]>([]);
-  const [absentees, setAbsentees] = useState<{ id: string; name: string }[]>([]);
+  const [attendees, setAttendees] = useState<AttendeeProfile[]>([]);
+  const [absentees, setAbsentees] = useState<AttendeeProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [correctingId, setCorrectingId] = useState<string | null>(null);
+  // Excel カスタム出力設定
+  const [showCustomize, setShowCustomize] = useState(false);
+  const [exportGroupBy, setExportGroupBy] = useState<'department' | 'grade' | 'academic' | 'none'>('department');
+  const [exportCols, setExportCols] = useState<{ grade: boolean; faculty: boolean; academic: boolean; course: boolean; living: boolean }>({
+    grade: false, faculty: false, academic: false, course: false, living: false,
+  });
   const supabase = createClient();
 
   // 出席状況の修正（管理者のみ）: 欠席↔出席
   const handleCorrectAttendance = async (targetUserId: string, name: string, attended: boolean) => {
     if (!isAdmin || correctingId) return;
     setCorrectingId(targetUserId);
-    // 楽観的更新
+    // 楽観的更新（プロフィール情報を保持したままリスト間を移動）
     if (attended) {
-      setAttendees(prev => [...prev, { id: targetUserId, name, attendedAt: new Date().toISOString() }]);
+      const base = absentees.find(a => a.id === targetUserId);
+      setAttendees(prev => [...prev, { ...(base || { id: targetUserId, name }), attendedAt: new Date().toISOString() }]);
       setAbsentees(prev => prev.filter(a => a.id !== targetUserId));
     } else {
+      const base = attendees.find(a => a.id === targetUserId);
       setAttendees(prev => prev.filter(a => a.id !== targetUserId));
-      setAbsentees(prev => [...prev, { id: targetUserId, name }]);
+      setAbsentees(prev => [...prev, { ...(base || { id: targetUserId, name }), attendedAt: undefined }]);
     }
     try {
       const { data: { session } } = await supabase.auth.getSession();
@@ -1547,20 +1567,10 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
       const ExcelJS: any = ExcelJSModule.default || ExcelJSModule;
       console.log('[Attendance] ExcelJS loaded');
 
-      // 2) テンプレートファイルを取得
-      const tplResp = await fetch('/attendance_template.xlsx');
-      if (!tplResp.ok) {
-        throw new Error(`テンプレート取得失敗: ${tplResp.status}`);
-      }
-      const tplBuffer = await tplResp.arrayBuffer();
-      console.log('[Attendance] Template loaded, size:', tplBuffer.byteLength);
-
-      // 3) テンプレートから Workbook を構築
+      // 2) Workbook を新規作成（カスタム列に対応するためテンプレートは使わない）
       const wb = new ExcelJS.Workbook();
-      await wb.xlsx.load(tplBuffer);
-      const ws = wb.worksheets[0];
 
-      // 4) 日付情報
+      // 3) 日付情報
       const dateObj = typeof eventDate === 'string' ? new Date(eventDate) : eventDate;
       const yyyy = dateObj.getFullYear();
       const mm = String(dateObj.getMonth() + 1).padStart(2, '0');
@@ -1568,34 +1578,103 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
       const dateStr = `${yyyy}年${dateObj.getMonth() + 1}月${dateObj.getDate()}日`;
       const eventTimeStr = eventStartTime && eventEndTime ? `${eventStartTime} 〜 ${eventEndTime}` : '';
 
-      // 5) プレースホルダーを置換
-      // A1: タイトル
-      ws.getCell('A1').value = `${eventTitle} 出席状況`;
-      // A2: 日時
-      ws.getCell('A2').value = `日時: ${dateStr}${eventTimeStr ? '  ' + eventTimeStr : ''}`;
-      // A3: 団体名（未指定時は空）
-      ws.getCell('A3').value = organizationName ? `団体: ${organizationName}` : '';
-      // A4: サマリー
-      ws.getCell('A4').value = `出席 ${attendees.length}名 / 欠席 ${absentees.length}名 / 計 ${participants.length}名`;
-
-      // 6) データ行を追加（7行目以降に挿入）— 全体シート
-      const sorted = [
-        ...attendees.map(a => ({ id: a.id, name: a.name, status: '出席', attendedAt: a.attendedAt })),
-        ...absentees.map(a => ({ id: a.id, name: a.name, status: '欠席', attendedAt: '' })),
+      // 4) 出力する列を構築（基本列＋カスタム列）
+      type Col = { key: string; header: string; width: number };
+      const cols: Col[] = [
+        { key: 'no', header: 'No', width: 6 },
+        { key: 'name', header: '名前', width: 24 },
+        { key: 'status', header: '出欠', width: 10 },
+        { key: 'time', header: '出席時刻', width: 14 },
       ];
+      if (exportCols.grade) cols.push({ key: 'grade', header: '学年', width: 8 });
+      if (exportCols.faculty) cols.push({ key: 'faculty', header: '学部', width: 18 });
+      if (exportCols.academic) cols.push({ key: 'academic', header: '学科', width: 18 });
+      if (exportCols.course) cols.push({ key: 'course', header: 'コース', width: 14 });
+      if (exportCols.living) cols.push({ key: 'living', header: '生活状況', width: 12 });
+      const colLetters = cols.map((_, i) => String.fromCharCode(65 + i));
+      const lastCol = colLetters[colLetters.length - 1];
+      const statusColIndex = cols.findIndex(c => c.key === 'status') + 1; // 1-based
 
-      const fillRows = (sheet: any, list: typeof sorted, startRow: number) => {
-        list.forEach((member, idx) => {
-          const rowNum = startRow + idx;
-          const memberTimeStr = member.attendedAt
+      // 5) データ（プロフィール情報付き）
+      const sorted = [
+        ...attendees.map(a => ({ ...a, status: '出席' as const })),
+        ...absentees.map(a => ({ ...a, status: '欠席' as const, attendedAt: '' })),
+      ];
+      type Row = typeof sorted[number];
+
+      const cellValue = (member: Row, key: string, idx: number): any => {
+        switch (key) {
+          case 'no': return idx + 1;
+          case 'name': return member.name;
+          case 'status': return member.status;
+          case 'time': return member.attendedAt
             ? new Date(member.attendedAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })
             : '';
-          const row = sheet.getRow(rowNum);
-          row.values = [idx + 1, member.name, member.status, memberTimeStr];
+          case 'grade': return member.grade ? `${member.grade}年` : '';
+          case 'faculty': return member.faculty || '';
+          case 'academic': return member.academicDepartment || '';
+          case 'course': return member.course || '';
+          case 'living': return member.livingSituation || '';
+          default: return '';
+        }
+      };
+
+      // 6) 1シートを構築するヘルパー
+      const usedSheetNames = new Set<string>();
+      const buildSheet = (rawName: string, titleSuffix: string, subtitle: string, list: Row[]) => {
+        let sheetName = (rawName || 'シート').replace(/[:\\/?*\[\]]/g, '_').substring(0, 31) || 'シート';
+        let suffix = 1;
+        while (usedSheetNames.has(sheetName)) {
+          sheetName = `${sheetName.substring(0, 28)}_${suffix++}`;
+        }
+        usedSheetNames.add(sheetName);
+
+        const sh = wb.addWorksheet(sheetName);
+        sh.columns = cols.map(c => ({ width: c.width }));
+
+        const attended = list.filter(m => m.status === '出席').length;
+        sh.getCell('A1').value = `${eventTitle} 出席状況${titleSuffix ? ' - ' + titleSuffix : ''}`;
+        sh.mergeCells(`A1:${lastCol}1`);
+        sh.getCell('A1').font = { size: 14, bold: true };
+        sh.getCell('A1').alignment = { vertical: 'middle', horizontal: 'center' };
+        sh.getRow(1).height = 26;
+
+        sh.getCell('A2').value = `日時: ${dateStr}${eventTimeStr ? '  ' + eventTimeStr : ''}`;
+        sh.mergeCells(`A2:${lastCol}2`);
+        sh.getCell('A2').font = { size: 11 };
+
+        sh.getCell('A3').value = subtitle;
+        sh.mergeCells(`A3:${lastCol}3`);
+        sh.getCell('A3').font = { size: 11, bold: true, color: { argb: 'FF6D28D9' } };
+
+        sh.getCell('A4').value = `出席 ${attended}名 / 欠席 ${list.length - attended}名 / 計 ${list.length}名`;
+        sh.mergeCells(`A4:${lastCol}4`);
+        sh.getCell('A4').font = { size: 11, color: { argb: 'FF555555' } };
+
+        // 列ヘッダー(6行目)
+        const header = sh.getRow(6);
+        header.values = cols.map(c => c.header);
+        header.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+        header.alignment = { vertical: 'middle', horizontal: 'center' };
+        header.height = 22;
+        colLetters.forEach((L) => {
+          const c = sh.getCell(`${L}6`);
+          c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF4F46E5' } };
+          c.border = {
+            top: { style: 'thin', color: { argb: 'FFCCCCCC' } },
+            bottom: { style: 'thin', color: { argb: 'FFCCCCCC' } },
+            left: { style: 'thin', color: { argb: 'FFCCCCCC' } },
+            right: { style: 'thin', color: { argb: 'FFCCCCCC' } },
+          };
+        });
+
+        // データ行(7行目〜)
+        list.forEach((member, idx) => {
+          const row = sh.getRow(7 + idx);
+          row.values = cols.map(c => cellValue(member, c.key, idx));
           row.alignment = { vertical: 'middle', horizontal: 'center' };
           row.getCell(2).alignment = { vertical: 'middle', horizontal: 'left' };
-          // 出欠セルの色付け
-          const statusCell = row.getCell(3);
+          const statusCell = row.getCell(statusColIndex);
           if (member.status === '出席') {
             statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD1FAE5' } };
             statusCell.font = { color: { argb: 'FF065F46' }, bold: true };
@@ -1603,10 +1682,8 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
             statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3F4F6' } };
             statusCell.font = { color: { argb: 'FF6B7280' } };
           }
-          // 罫線
-          ['A', 'B', 'C', 'D'].forEach((col) => {
-            const cell = row.getCell(col);
-            cell.border = {
+          colLetters.forEach((L) => {
+            row.getCell(`${L}${7 + idx}`).border = {
               top: { style: 'thin', color: { argb: 'FFEEEEEE' } },
               bottom: { style: 'thin', color: { argb: 'FFEEEEEE' } },
               left: { style: 'thin', color: { argb: 'FFEEEEEE' } },
@@ -1617,74 +1694,29 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
         });
       };
 
-      fillRows(ws, sorted, 7);
+      // 7) 全体シートを先頭に作成
+      buildSheet('全体', '', organizationName ? `団体: ${organizationName}` : '全体', sorted);
 
-      // 6.5) 部門が登録されている団体は部門ごとのシートも追加
-      if (departments.length > 0 && deptMap.size > 0) {
-        // 元シート名を「全体」へリネーム
-        ws.name = '全体';
-
-        const usedSheetNames = new Set<string>(['全体']);
+      // 8) グループ分けシート
+      if (exportGroupBy === 'department' && departments.length > 0 && deptMap.size > 0) {
         for (const dept of departments) {
-          const deptList = sorted.filter(m => (deptMap.get(m.id) || []).includes(dept));
-          if (deptList.length === 0) continue;
-
-          // Excel シート名の制約 (31文字以内・記号禁止・重複不可) に合わせて整形
-          let sheetName = dept.replace(/[:\\/?*\[\]]/g, '_').substring(0, 31) || '部門';
-          let suffix = 1;
-          while (usedSheetNames.has(sheetName)) {
-            const base = sheetName.substring(0, 28);
-            sheetName = `${base}_${suffix++}`;
-          }
-          usedSheetNames.add(sheetName);
-
-          const deptWs = wb.addWorksheet(sheetName);
-          deptWs.columns = [
-            { width: 6 },
-            { width: 24 },
-            { width: 12 },
-            { width: 18 },
-          ];
-          // ヘッダー領域をコピー（タイトル/日時/団体/サマリー/列ヘッダー）
-          const deptAttended = deptList.filter(m => m.status === '出席').length;
-          const deptAbsent = deptList.length - deptAttended;
-
-          deptWs.getCell('A1').value = `${eventTitle} 出席状況 - ${dept}`;
-          deptWs.mergeCells('A1:D1');
-          deptWs.getCell('A1').font = { size: 14, bold: true };
-          deptWs.getCell('A1').alignment = { vertical: 'middle', horizontal: 'center' };
-          deptWs.getRow(1).height = 26;
-
-          deptWs.getCell('A2').value = `日時: ${dateStr}${eventTimeStr ? '  ' + eventTimeStr : ''}`;
-          deptWs.mergeCells('A2:D2');
-          deptWs.getCell('A2').font = { size: 11 };
-
-          deptWs.getCell('A3').value = `部門: ${dept}`;
-          deptWs.mergeCells('A3:D3');
-          deptWs.getCell('A3').font = { size: 11, bold: true, color: { argb: 'FF6D28D9' } };
-
-          deptWs.getCell('A4').value = `出席 ${deptAttended}名 / 欠席 ${deptAbsent}名 / 計 ${deptList.length}名`;
-          deptWs.mergeCells('A4:D4');
-          deptWs.getCell('A4').font = { size: 11, color: { argb: 'FF555555' } };
-
-          // 列ヘッダー(6行目)
-          const deptHeader = deptWs.getRow(6);
-          deptHeader.values = ['No', '名前', '出欠', '出席時刻'];
-          deptHeader.font = { bold: true, color: { argb: 'FFFFFFFF' } };
-          deptHeader.alignment = { vertical: 'middle', horizontal: 'center' };
-          deptHeader.height = 22;
-          ['A6', 'B6', 'C6', 'D6'].forEach((addr: string) => {
-            const c = deptWs.getCell(addr);
-            c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF4F46E5' } };
-            c.border = {
-              top: { style: 'thin', color: { argb: 'FFCCCCCC' } },
-              bottom: { style: 'thin', color: { argb: 'FFCCCCCC' } },
-              left: { style: 'thin', color: { argb: 'FFCCCCCC' } },
-              right: { style: 'thin', color: { argb: 'FFCCCCCC' } },
-            };
-          });
-
-          fillRows(deptWs, deptList, 7);
+          const list = sorted.filter(m => (deptMap.get(m.id) || []).includes(dept));
+          if (list.length === 0) continue;
+          buildSheet(dept, dept, `部門: ${dept}`, list);
+        }
+      } else if (exportGroupBy === 'grade') {
+        const keys = Array.from(new Set(sorted.map(m => m.grade || ''))).sort();
+        for (const g of keys) {
+          const list = sorted.filter(m => (m.grade || '') === g);
+          const label = g ? `${g}年` : '学年未設定';
+          buildSheet(label, label, `学年: ${label}`, list);
+        }
+      } else if (exportGroupBy === 'academic') {
+        const keys = Array.from(new Set(sorted.map(m => m.academicDepartment || '')));
+        for (const k of keys) {
+          const list = sorted.filter(m => (m.academicDepartment || '') === k);
+          const label = k || '学科未設定';
+          buildSheet(label, label, `学科: ${label}`, list);
         }
       }
 
@@ -1858,6 +1890,14 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
               <h3 className="font-bold text-gray-900">出席状況</h3>
               <div className="flex items-center gap-2">
                 <button
+                  onClick={() => setShowCustomize(true)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold rounded-lg transition-colors border border-gray-300"
+                  title="出力内容をカスタマイズ"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <span>カスタマイズ</span>
+                </button>
+                <button
                   onClick={handleExportExcel}
                   disabled={exporting}
                   className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-100 hover:bg-emerald-200 disabled:opacity-50 text-emerald-700 text-xs font-bold rounded-lg transition-colors border border-emerald-300"
@@ -1962,6 +2002,104 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
                 </>
               );
             })()}
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Excel出力カスタマイズモーダル */}
+      {showCustomize && createPortal(
+        <div
+          className="fixed inset-0 flex items-end sm:items-center justify-center p-4 bg-black/50"
+          style={{ zIndex: 60 }}
+          onClick={() => setShowCustomize(false)}
+        >
+          <div
+            className="bg-white w-full max-w-md sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden"
+            style={{ maxHeight: '85vh' }}
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between p-4 border-b flex-shrink-0">
+              <h3 className="font-bold text-gray-900 flex items-center gap-2">
+                <SlidersHorizontal className="w-4 h-4 text-gray-600" />
+                出力のカスタマイズ
+              </h3>
+              <button onClick={() => setShowCustomize(false)} className="p-1 hover:bg-gray-100 rounded">
+                <X className="w-5 h-5 text-gray-500" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-5">
+              {/* シートの分け方 */}
+              <div>
+                <p className="text-sm font-bold text-gray-700 mb-2">シートの分け方</p>
+                <div className="space-y-1.5">
+                  {[
+                    { key: 'department', label: '部門ごと' },
+                    { key: 'grade', label: '学年ごと' },
+                    { key: 'academic', label: '学科ごと' },
+                    { key: 'none', label: '分けない（全体のみ）' },
+                  ].map(opt => {
+                    const checked = exportGroupBy === opt.key;
+                    return (
+                      <label key={opt.key} className={`flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer ${checked ? 'bg-indigo-50 border-indigo-300' : 'bg-gray-50 border-gray-200'}`}>
+                        <input
+                          type="radio"
+                          name="exportGroupBy"
+                          checked={checked}
+                          onChange={() => setExportGroupBy(opt.key as any)}
+                        />
+                        <span className="text-sm text-gray-800">{opt.label}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <p className="text-xs text-gray-400 mt-1.5">「全体」シートは常に出力されます</p>
+              </div>
+
+              {/* 追加する列 */}
+              <div>
+                <p className="text-sm font-bold text-gray-700 mb-1">追加する列</p>
+                <p className="text-xs text-gray-400 mb-2">名前・出欠・出席時刻は常に出力されます</p>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    { key: 'grade', label: '学年' },
+                    { key: 'faculty', label: '学部' },
+                    { key: 'academic', label: '学科' },
+                    { key: 'course', label: 'コース' },
+                    { key: 'living', label: '生活状況' },
+                  ].map(opt => {
+                    const checked = (exportCols as any)[opt.key];
+                    return (
+                      <label key={opt.key} className={`flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer ${checked ? 'bg-indigo-50 border-indigo-300 text-indigo-700' : 'bg-gray-50 border-gray-200 text-gray-700'}`}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => setExportCols(prev => ({ ...prev, [opt.key]: !checked }))}
+                        />
+                        <span className="text-sm">{opt.label}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            <div className="p-4 border-t flex-shrink-0 flex gap-2">
+              <button
+                onClick={() => setShowCustomize(false)}
+                className="flex-1 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 text-sm font-medium"
+              >
+                閉じる
+              </button>
+              <button
+                onClick={() => { setShowCustomize(false); handleExportExcel(); }}
+                disabled={exporting}
+                className="flex-1 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 disabled:opacity-50 text-sm font-bold flex items-center justify-center gap-1.5"
+              >
+                <Download className="w-4 h-4" />この設定で出力
+              </button>
+            </div>
           </div>
         </div>,
         document.body
