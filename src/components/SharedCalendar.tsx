@@ -1905,7 +1905,8 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
                 <button
                   onClick={handleExportExcel}
                   disabled={exporting}
-                  className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-100 hover:bg-emerald-200 disabled:opacity-50 text-emerald-700 text-xs font-bold rounded-lg transition-colors border border-emerald-300"
+                  className="flex items-center gap-1.5 px-3 py-1.5 text-white disabled:opacity-50 text-xs font-bold rounded-lg transition-colors"
+                  style={{ backgroundColor: '#059669' }}
                   title="Excelファイルで出力"
                 >
                   {exporting ? (
@@ -2097,7 +2098,8 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
               <button
                 onClick={() => { setShowCustomize(false); handleExportExcel(); }}
                 disabled={exporting}
-                className="flex-1 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 disabled:opacity-50 text-sm font-bold flex items-center justify-center gap-1.5"
+                className="flex-1 py-2 text-white rounded-lg disabled:opacity-50 text-sm font-bold flex items-center justify-center gap-1.5"
+                style={{ backgroundColor: '#059669' }}
               >
                 <Download className="w-4 h-4" />この設定で出力
               </button>
