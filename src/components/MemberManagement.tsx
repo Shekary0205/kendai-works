@@ -471,7 +471,7 @@ export function MemberManagement({
       const r = matrixData || await loadMatrixData();
       if (!r) return; // 取得失敗時は loadMatrixData 内でアラート済み
 
-      type Ev = { id: string; title: string; eventDate: string; startTime: string; endTime: string; ended: boolean };
+      type Ev = { id: string; title: string; eventDate: string; startTime: string; endTime: string; ended: boolean; participantCount: number };
       type Mem = { id: string; name: string; email: string; role: string; position: string; grade: string; faculty: string; academicDepartment: string; course: string; livingSituation: string; departments: string[]; cells: Record<string, string> };
       const allEvents: Ev[] = r.events || [];
       const allMembers: Mem[] = r.members || [];
@@ -480,7 +480,7 @@ export function MemberManagement({
       // 対象イベントの絞り込み（開催済みのみ / 参加者がいない回を除外 / 個別選択で除外）
       let evs = allEvents.filter(e => (matrixEventScope === 'ended' ? e.ended : true));
       if (matrixOnlyWithParticipants) {
-        evs = evs.filter(e => allMembers.some(m => m.cells[e.id] !== undefined));
+        evs = evs.filter(e => (e.participantCount || 0) > 0);
       }
       evs = evs.filter(e => !matrixExcludedEventIds.includes(e.id));
       if (evs.length === 0) { alert('列に表示するイベントが選択されていません'); return; }
@@ -1256,7 +1256,7 @@ export function MemberManagement({
                 </div>
                 <label className="flex items-center gap-2 mt-2 px-1 cursor-pointer">
                   <input type="checkbox" checked={matrixOnlyWithParticipants} onChange={() => setMatrixOnlyWithParticipants(v => !v)} />
-                  <span className="text-sm text-gray-700">担当者がいない回を除外する</span>
+                  <span className="text-sm text-gray-700">参加者がいない回を除外する</span>
                 </label>
               </div>
 
@@ -1268,10 +1268,9 @@ export function MemberManagement({
                 </div>
                 {(() => {
                   const events = matrixData?.events || [];
-                  const members = matrixData?.members || [];
                   const candidates = events
                     .filter((e: any) => (matrixEventScope === 'ended' ? e.ended : true))
-                    .filter((e: any) => matrixOnlyWithParticipants ? members.some((m: any) => m.cells[e.id] !== undefined) : true)
+                    .filter((e: any) => matrixOnlyWithParticipants ? (e.participantCount || 0) > 0 : true)
                     .sort((a: any, b: any) => (a.eventDate || '').localeCompare(b.eventDate || ''));
                   if (candidates.length === 0) {
                     return <p className="text-xs text-gray-400 py-2">{matrixDataLoading ? 'イベントを読み込み中...' : '対象となるイベントがありません'}</p>;

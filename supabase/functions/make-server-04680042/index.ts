@@ -4818,26 +4818,46 @@ app.get("/make-server-04680042/organizations/:organizationId/attendance-matrix",
     const events = eventRows || [];
     const eventIds = events.map((e: any) => e.id);
 
-    // 3) 参加者(担当者) と 4) 出席 を一括取得して user_id -> Set<event_id> に
+    // 3) 参加者(担当者) と 4) 出席 と 参加希望 を取得して user_id -> Set<event_id> に
+    // PostgREST の既定上限(1000行)を超えるとデータが欠落するため range でページング取得する
     const participantsByUser = new Map<string, Set<string>>();
     const attendedByUser = new Map<string, Set<string>>();
     const hopefulsByUser = new Map<string, Set<string>>();
+    // 参加者数(担当者数)を直接集計（イベントが参加者を持つかの判定に使用）
+    const participantCountByEvent = new Map<string, number>();
+    const fetchAllByEvents = async (table: string): Promise<any[]> => {
+      const out: any[] = [];
+      const pageSize = 1000;
+      let from = 0;
+      while (true) {
+        const { data, error } = await supabase
+          .from(table).select('event_id, user_id')
+          .in('event_id', eventIds)
+          .order('event_id', { ascending: true })
+          .order('user_id', { ascending: true })
+          .range(from, from + pageSize - 1);
+        if (error) { console.error(`[matrix] ${table} fetch error:`, error); break; }
+        const rows = data || [];
+        out.push(...rows);
+        if (rows.length < pageSize) break;
+        from += pageSize;
+      }
+      return out;
+    };
     if (eventIds.length > 0) {
-      const { data: parts } = await supabase
-        .from('event_participants').select('event_id, user_id').in('event_id', eventIds);
-      (parts || []).forEach((p: any) => {
+      const parts = await fetchAllByEvents('event_participants');
+      parts.forEach((p: any) => {
         if (!participantsByUser.has(p.user_id)) participantsByUser.set(p.user_id, new Set());
         participantsByUser.get(p.user_id)!.add(p.event_id);
+        participantCountByEvent.set(p.event_id, (participantCountByEvent.get(p.event_id) || 0) + 1);
       });
-      const { data: atts } = await supabase
-        .from('event_attendance').select('event_id, user_id').in('event_id', eventIds);
-      (atts || []).forEach((a: any) => {
+      const atts = await fetchAllByEvents('event_attendance');
+      atts.forEach((a: any) => {
         if (!attendedByUser.has(a.user_id)) attendedByUser.set(a.user_id, new Set());
         attendedByUser.get(a.user_id)!.add(a.event_id);
       });
-      const { data: hopes } = await supabase
-        .from('event_hopefuls').select('event_id, user_id').in('event_id', eventIds);
-      (hopes || []).forEach((h: any) => {
+      const hopes = await fetchAllByEvents('event_hopefuls');
+      hopes.forEach((h: any) => {
         if (!hopefulsByUser.has(h.user_id)) hopefulsByUser.set(h.user_id, new Set());
         hopefulsByUser.get(h.user_id)!.add(h.event_id);
       });
@@ -4879,6 +4899,7 @@ app.get("/make-server-04680042/organizations/:organizationId/attendance-matrix",
         startTime: e.start_time || '',
         endTime: e.end_time || '',
         ended: !!day && new Date(endIso) < now,
+        participantCount: participantCountByEvent.get(e.id) || 0,
       };
     });
 
