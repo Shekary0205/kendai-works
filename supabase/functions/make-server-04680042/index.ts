@@ -17319,6 +17319,79 @@ app.post("/make-server-04680042/invite-links/generate", async (c) => {
   }
 });
 
+// 無期限(永続)招待リンクを生成（管理者のみ・団体ごとに1つ・何度でも使用可）
+app.post("/make-server-04680042/invite-links/generate-permanent", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const { organizationId, organizationName } = await c.req.json();
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+    if (!organizationId || !organizationName) {
+      return c.json({ error: '団体情報が不足しています' }, 400);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 管理者権限チェック
+    const { data: memberData, error: memberError } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (memberError || !memberData || memberData.role !== 'admin') {
+      return c.json({ error: '招待リンクの生成は管理者のみが行えます' }, 403);
+    }
+
+    const orgLinksKey = `org_invite_links:${organizationId}`;
+    const orgLinks: string[] = (await kv.get(orgLinksKey)) || [];
+
+    // 既存の永続リンクを削除（団体ごとに1つにする。一時リンクは保持）
+    const keptTokens: string[] = [];
+    for (const t of orgLinks) {
+      const data = await kv.get(`invite_link:${t}`);
+      if (!data) continue; // 既に消えているトークンはスキップ
+      if (data.permanent) {
+        await kv.del(`invite_link:${t}`);
+      } else {
+        keptTokens.push(t);
+      }
+    }
+
+    // 新しい永続リンクを作成（有効期限なし）
+    const token = crypto.randomUUID();
+    const inviteLinkData = {
+      token,
+      organizationId,
+      organizationName,
+      createdBy: user.id,
+      createdAt: new Date().toISOString(),
+      permanent: true,
+    };
+    await kv.set(`invite_link:${token}`, inviteLinkData);
+    keptTokens.push(token);
+    await kv.set(orgLinksKey, keptTokens);
+
+    console.log('Permanent invite link generated:', token, 'for organization:', organizationId);
+
+    return c.json({ success: true, token, permanent: true });
+  } catch (error) {
+    console.error('Permanent invite link generation error:', error);
+    return c.json({ error: `招待リンク生成中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
 // 招待リンク検証（認証不要）
 app.get("/make-server-04680042/invite-links/validate/:token", async (c) => {
   try {
@@ -17330,7 +17403,7 @@ app.get("/make-server-04680042/invite-links/validate/:token", async (c) => {
       return c.json({ valid: false, error: '無効な招待リンクです' });
     }
 
-    if (new Date(inviteData.expiresAt) < new Date()) {
+    if (!inviteData.permanent && inviteData.expiresAt && new Date(inviteData.expiresAt) < new Date()) {
       // 期限切れのリンクを削除
       await kv.del(`invite_link:${token}`);
       const orgLinksKey = `org_invite_links:${inviteData.organizationId}`;
@@ -17381,7 +17454,7 @@ app.post("/make-server-04680042/invite-links/join", async (c) => {
       return c.json({ error: '無効な招待リンクです' }, 400);
     }
 
-    if (new Date(inviteData.expiresAt) < new Date()) {
+    if (!inviteData.permanent && inviteData.expiresAt && new Date(inviteData.expiresAt) < new Date()) {
       return c.json({ error: 'この招待リンクは有効期限切れです' }, 400);
     }
 
@@ -17498,7 +17571,7 @@ app.post("/make-server-04680042/auth/signup-with-link", async (c) => {
       return c.json({ error: '無効な招待リンクです' }, 400);
     }
 
-    if (new Date(inviteData.expiresAt) < new Date()) {
+    if (!inviteData.permanent && inviteData.expiresAt && new Date(inviteData.expiresAt) < new Date()) {
       return c.json({ error: 'この招待リンクは有効期限切れです' }, 400);
     }
 
@@ -17621,7 +17694,7 @@ app.get("/make-server-04680042/invite-links/:organizationId", async (c) => {
       const linkData = await kv.get(`invite_link:${token}`);
       if (linkData) {
         // 期限切れのものは除外・削除
-        if (new Date(linkData.expiresAt) < new Date()) {
+        if (!linkData.permanent && linkData.expiresAt && new Date(linkData.expiresAt) < new Date()) {
           await kv.del(`invite_link:${token}`);
         } else {
           inviteLinks.push(linkData);

@@ -134,6 +134,7 @@ export function Settings({
   // 招待リンク関連
   const [inviteLinks, setInviteLinks] = useState<any[]>([]);
   const [isGeneratingLink, setIsGeneratingLink] = useState(false);
+  const [isGeneratingPermanentLink, setIsGeneratingPermanentLink] = useState(false);
   const [copiedLink, setCopiedLink] = useState<string | null>(null);
 
   const days = ['月', '火', '水', '木', '金'];
@@ -642,6 +643,54 @@ export function Settings({
       alert('招待リンクの生成に失敗しました');
     } finally {
       setIsGeneratingLink(false);
+    }
+  };
+
+  // 無期限(永続)招待リンクの生成（団体ごとに1つ・何度でも使用可）
+  const handleGeneratePermanentLink = async () => {
+    if (isGeneratingPermanentLink) return;
+    // 既存の無期限リンクがある場合は再生成の確認（古いリンクは無効になる）
+    const existing = inviteLinks.find((l: any) => l.permanent);
+    if (existing && !confirm('現在の無期限リンクは無効になり、新しいリンクが発行されます。続行しますか？')) return;
+    setIsGeneratingPermanentLink(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) {
+        alert('ログインセッションが切れています。再度ログインしてください。');
+        return;
+      }
+      const response = await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/invite-links/generate-permanent`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({ organizationId, organizationName }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        alert(`エラー: ${result.error || '招待リンクの生成に失敗しました'}`);
+        return;
+      }
+      // 一覧を更新（既存の無期限リンクを差し替え、一時リンクは保持）
+      setInviteLinks(prev => [
+        { token: result.token, permanent: true, createdAt: new Date().toISOString() },
+        ...prev.filter((l: any) => !l.permanent),
+      ]);
+      const linkUrl = `${window.location.origin}${window.location.pathname}?invite=${result.token}`;
+      const copied = await copyToClipboard(linkUrl);
+      if (copied) {
+        setCopiedLink(result.token);
+        setTimeout(() => setCopiedLink(null), 3000);
+        alert('無期限の招待リンクを生成し、クリップボードにコピーしました！');
+      } else {
+        alert('無期限の招待リンクを生成しました。下のリンクからコピーしてください。');
+      }
+    } catch (error) {
+      console.error('Permanent invite link generation error:', error);
+      alert('招待リンクの生成に失敗しました');
+    } finally {
+      setIsGeneratingPermanentLink(false);
     }
   };
 
@@ -1845,13 +1894,56 @@ export function Settings({
               ))}
             </div>
 
+            {/* 無期限の招待リンク（団体ごとに1つ・何度でも使用可） */}
+            <div className="border-t border-gray-200 pt-4 mt-4">
+              {(() => {
+                const permanentLink = inviteLinks.find((l: any) => l.permanent);
+                const permUrl = permanentLink ? `${window.location.origin}${window.location.pathname}?invite=${permanentLink.token}` : '';
+                return (
+                  <>
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-lg" style={{ backgroundColor: '#ecfdf5' }}>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <Link className="w-4 h-4" style={{ color: '#059669' }} />
+                          <p className="text-gray-900">無期限の招待リンク</p>
+                        </div>
+                        <p className="text-gray-600 text-sm mt-1">
+                          有効期限なし・何度でも使えるリンクです（団体につき1つ）。
+                        </p>
+                      </div>
+                      <button
+                        onClick={handleGeneratePermanentLink}
+                        disabled={isGeneratingPermanentLink}
+                        className="px-4 py-2 text-white rounded-lg transition-all shadow-md hover:shadow-lg whitespace-nowrap disabled:opacity-50"
+                        style={{ backgroundColor: '#059669' }}
+                      >
+                        {isGeneratingPermanentLink ? '生成中...' : (permanentLink ? '再生成' : 'リンクを生成')}
+                      </button>
+                    </div>
+                    {permanentLink && (
+                      <div className="flex items-center justify-between gap-3 p-4 bg-gray-50 rounded-lg mt-2">
+                        <p className="text-gray-900 text-sm truncate min-w-0 flex-1" title={permUrl}>{permUrl}</p>
+                        <button
+                          onClick={() => handleCopyLink(permanentLink.token)}
+                          className="px-4 py-2 text-white rounded-lg transition-all shadow-md hover:shadow-lg whitespace-nowrap flex-shrink-0"
+                          style={{ backgroundColor: '#059669' }}
+                        >
+                          {copiedLink === permanentLink.token ? 'コピー済み' : 'コピー'}
+                        </button>
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
+            </div>
+
             {/* 招待リンク生成 */}
             <div className="border-t border-gray-200 pt-4 mt-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-green-50 rounded-lg">
                 <div>
                   <div className="flex items-center gap-2">
                     <Link className="w-4 h-4 text-green-600" />
-                    <p className="text-gray-900">招待リンク生成</p>
+                    <p className="text-gray-900">一時的な招待リンク</p>
                   </div>
                   <p className="text-gray-600 text-sm mt-1">
                     24時間有効・何度でも使用可能なリンクを生成
@@ -1867,7 +1959,7 @@ export function Settings({
               </div>
 
               <div className="space-y-2 mt-2">
-                {inviteLinks.map((link) => (
+                {inviteLinks.filter((link: any) => !link.permanent).map((link) => (
                   <div key={link.token} className="flex items-center justify-between p-4 bg-gray-50 rounded-lg">
                     <div className="min-w-0 flex-1 mr-3">
                       <p className="text-gray-900 text-sm truncate">
