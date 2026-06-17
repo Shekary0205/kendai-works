@@ -158,6 +158,7 @@ export function Board({
   const [formVisibility, setFormVisibility] = useState<BoardVisibility>('organization');
   const [formDepts, setFormDepts] = useState<string[]>([]);
   const [formMemberIds, setFormMemberIds] = useState<string[]>([]);
+  const [formNotify, setFormNotify] = useState(true); // 新規投稿時に通知を送るか
   // 個別共有のメンバー選択時の絞り込み（名前検索 / 部門）
   const [memberSearch, setMemberSearch] = useState('');
   const [memberDeptFilter, setMemberDeptFilter] = useState<string>('all');
@@ -404,6 +405,7 @@ export function Board({
     setFormVisibility('organization');
     setFormDepts([]);
     setFormMemberIds([]);
+    setFormNotify(true);
     setMemberSearch('');
     setMemberDeptFilter('all');
     setFormNewImages([]);
@@ -448,6 +450,7 @@ export function Board({
       fd.append('visibility', formVisibility);
       if (formVisibility === 'department') fd.append('departments', JSON.stringify(formDepts));
       if (formVisibility === 'members') fd.append('memberIds', JSON.stringify(formMemberIds));
+      if (!editingPost) fd.append('notify', formNotify ? 'true' : 'false'); // 通知ON/OFF(新規時のみ)
       formNewImages.forEach((f, i) => fd.append(`image${i}`, f, f.name));
       if (editingPost) fd.append('keepImagePaths', JSON.stringify(formKeepPaths));
 
@@ -974,6 +977,30 @@ export function Board({
                 )}
               </div>
             </div>
+
+            {/* 通知の送信ON/OFF（新規投稿時のみ） */}
+            {!editingPost && (
+              <div>
+                <label className="flex items-center justify-between gap-3 px-3 py-2 rounded-lg border-2 border-gray-200 bg-gray-50 cursor-pointer">
+                  <span className="text-sm text-gray-800">
+                    通知を送る
+                    <span className="block text-xs text-gray-400 mt-0.5">公開相手に新着のプッシュ通知を送ります</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setFormNotify(v => !v)}
+                    className="relative w-12 h-6 rounded-full flex-shrink-0 transition-colors"
+                    style={{ backgroundColor: formNotify ? '#2563eb' : '#d1d5db' }}
+                    aria-pressed={formNotify}
+                  >
+                    <span
+                      className="absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full transition-transform"
+                      style={{ transform: formNotify ? 'translateX(24px)' : 'translateX(0)' }}
+                    />
+                  </button>
+                </label>
+              </div>
+            )}
           </div>
 
           <div className="flex-shrink-0 p-4 border-t border-gray-200 flex gap-3">

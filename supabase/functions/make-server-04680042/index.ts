@@ -3071,6 +3071,8 @@ app.post("/make-server-04680042/board/:organizationId", async (c) => {
     const visibility = (rawVisibility === 'department' || rawVisibility === 'members') ? rawVisibility : 'organization';
     const departments = visibility === 'department' ? parseBoardDepartments(formData) : [];
     const memberIds = visibility === 'members' ? parseBoardMemberIds(formData) : [];
+    // 通知を送るか（既定: 送る）。'false' のときのみ送らない。
+    const notify = (formData.get('notify') as string) !== 'false';
 
     if (!title) return c.json({ error: 'タイトルを入力してください' }, 400);
     if (visibility === 'department' && departments.length === 0) {
@@ -3133,22 +3135,24 @@ app.post("/make-server-04680042/board/:organizationId", async (c) => {
       return c.json({ error: `投稿に失敗しました: ${insertError.message}` }, 500);
     }
 
-    // Push通知（公開範囲のメンバーへ。投稿者は除外）
-    const recipients = await resolveBoardRecipients(supabase, organizationId, visibility, departments, memberIds, user.id);
-    const bodyText = content.length > 50 ? content.substring(0, 50) + '...' : (content || title);
-    for (const targetUserId of recipients) {
-      await createNotification(
-        supabase,
-        targetUserId,
-        organizationId,
-        'board_post',
-        `新しい投稿: ${title}`,
-        `${createdByName}さん: ${bodyText}`,
-        user.id,
-        createdByName,
-        inserted.id,
-        `board:${inserted.id}`,
-      );
+    // Push通知（公開範囲のメンバーへ。投稿者は除外）。notify=false の場合は送らない。
+    if (notify) {
+      const recipients = await resolveBoardRecipients(supabase, organizationId, visibility, departments, memberIds, user.id);
+      const bodyText = content.length > 50 ? content.substring(0, 50) + '...' : (content || title);
+      for (const targetUserId of recipients) {
+        await createNotification(
+          supabase,
+          targetUserId,
+          organizationId,
+          'board_post',
+          `新しい投稿: ${title}`,
+          `${createdByName}さん: ${bodyText}`,
+          user.id,
+          createdByName,
+          inserted.id,
+          `board:${inserted.id}`,
+        );
+      }
     }
 
     return c.json({ success: true, post: inserted });
