@@ -119,6 +119,36 @@ export function Board({
   const [sendingComment, setSendingComment] = useState(false);
   const commentsEndRef = useRef<HTMLDivElement>(null);
   const formBodyRef = useRef<HTMLDivElement>(null);
+  const detailContainerRef = useRef<HTMLDivElement>(null);
+
+  // 詳細(コメント)画面の高さを visualViewport に直接同期する。
+  // React state(viewportHeight)経由だと再レンダーが1フレーム遅れ、キーボード
+  // 表示時に入力欄が一瞬キーボードの裏へ隠れる/ズームしたように見える。
+  // ここでは resize/scroll ハンドラ内で DOM の style.height を直接書き換え、
+  // ブラウザのキーボード表示と同じフレームで高さを反映させる(iPadでも有効)。
+  useEffect(() => {
+    if (!detailPost) return;
+    const vv = window.visualViewport;
+    const apply = () => {
+      const el = detailContainerRef.current;
+      if (!el) return;
+      const h = vv ? vv.height : window.innerHeight;
+      el.style.height = `${Math.round(h)}px`;
+    };
+    apply();
+    if (vv) {
+      vv.addEventListener('resize', apply);
+      vv.addEventListener('scroll', apply);
+    }
+    window.addEventListener('resize', apply);
+    return () => {
+      if (vv) {
+        vv.removeEventListener('resize', apply);
+        vv.removeEventListener('scroll', apply);
+      }
+      window.removeEventListener('resize', apply);
+    };
+  }, [detailPost]);
 
   // 作成 / 編集
   const [showForm, setShowForm] = useState(false);
@@ -525,12 +555,12 @@ export function Board({
     // 隠れる問題への対処）
     return createPortal((
       <div
+        ref={detailContainerRef}
         className="fixed inset-0 z-50 bg-gray-50 flex flex-col animate-view-fade"
         style={{
-          // iPad は isMobile が false(デスクトップUA)になるため条件を付けず、
-          // 常に visualViewport の高さに連動させてキーボード表示時に入力欄が
-          // 隠れない/ズームしないようにする
-          height: `${viewportHeight}px`,
+          // 高さは上の useEffect が visualViewport から直接 px を書き込む。
+          // 100dvh は初回ペイント用のフォールバック(キーボード非表示時=全画面)。
+          height: '100dvh',
           paddingTop: 'env(safe-area-inset-top, 0px)',
           paddingBottom: 'env(safe-area-inset-bottom, 0px)',
         }}
