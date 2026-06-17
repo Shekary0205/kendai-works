@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Users, Shield, Trash2, Activity, ArrowLeft, Loader2, User, Briefcase, Check, X, Building2, ChevronRight, Filter, Wallet, Search, Download, SlidersHorizontal } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
@@ -75,6 +75,31 @@ export function MemberManagement({
   useBackButtonClose(showDepartmentManagement, () => setShowDepartmentManagement(false));
   useBackButtonClose(!!selectedMember, () => setSelectedMember(null));
   useBackButtonClose(showMatrixCustomize, () => setShowMatrixCustomize(false));
+
+  // メンバー詳細から戻ったときに一覧のスクロール位置を復元するための保持。
+  const listRootRef = useRef<HTMLDivElement>(null);
+  const savedScrollRef = useRef(0);
+  const getScrollParent = (node: HTMLElement | null): HTMLElement | null => {
+    let cur: HTMLElement | null = node?.parentElement || null;
+    while (cur) {
+      const oy = getComputedStyle(cur).overflowY;
+      if ((oy === 'auto' || oy === 'scroll') && cur.scrollHeight > cur.clientHeight) return cur;
+      cur = cur.parentElement;
+    }
+    return null;
+  };
+  const openMemberDetail = (m: { id: string; name: string }) => {
+    const sp = getScrollParent(listRootRef.current);
+    savedScrollRef.current = sp ? sp.scrollTop : 0;
+    setSelectedMember(m);
+  };
+  // 詳細→一覧に戻ったら、開く前のスクロール位置へ復元する。
+  useLayoutEffect(() => {
+    if (selectedMember) return;
+    if (savedScrollRef.current <= 0) return;
+    const sp = getScrollParent(listRootRef.current);
+    if (sp) sp.scrollTop = savedScrollRef.current;
+  }, [selectedMember]);
 
   // 部門管理画面/メンバー詳細表示中はタブバーを非表示にする (Dashboard 経由)
   useEffect(() => {
@@ -162,8 +187,11 @@ export function MemberManagement({
           (apiMembers || []).forEach((am: any) => { if (am?.id) byId.set(am.id, am.busynessLevel ?? 3); });
           return list.map(m => ({ ...m, busynessLevel: byId.get(m.id) ?? m.busynessLevel }));
         };
+        // getCached は CacheEntry({ data, timestamp }) を返すため .data.members を参照する。
+        // ログイン時プリフェッチ済みなら busyness を即座に反映できる(「普通」表示のチラつき防止)。
         const cachedMembers = getCached<any>(endpoints.organizationMembers(organizationId));
-        setMembers(cachedMembers?.members ? applyBusyness(enrichedMembers, cachedMembers.members) : enrichedMembers);
+        const cachedList = cachedMembers?.data?.members;
+        setMembers(Array.isArray(cachedList) ? applyBusyness(enrichedMembers, cachedList) : enrichedMembers);
         // 最新の busyness を取得して上書き
         (async () => {
           try {
@@ -735,7 +763,7 @@ export function MemberManagement({
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" ref={listRootRef}>
       {/* ヘッダー */}
       <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
         <button
@@ -962,7 +990,7 @@ export function MemberManagement({
               <div
                 key={member.id}
                 className="border-2 border-gray-200 rounded-lg p-4 hover:border-blue-300 transition-colors cursor-pointer"
-                onClick={() => setSelectedMember({ id: member.id, name: member.name })}
+                onClick={() => openMemberDetail({ id: member.id, name: member.name })}
               >
                 <div className="flex flex-col lg:flex-row lg:items-center gap-4">
                   {/* プロフィール画像 */}
