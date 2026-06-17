@@ -54,6 +54,8 @@ export function MemberManagement({
   const [matrixEventScope, setMatrixEventScope] = useState<'ended' | 'all'>('ended');
   const [matrixOnlyWithParticipants, setMatrixOnlyWithParticipants] = useState(true);
   const [matrixSort, setMatrixSort] = useState<'name' | 'rateDesc' | 'rateAsc'>('name');
+  // 参加希望(担当外だが参加希望)のメンバーを△で表示するか
+  const [matrixShowHopeful, setMatrixShowHopeful] = useState(true);
 
   // 権限変更確認ダイアログ用の状態
   const [showRoleConfirm, setShowRoleConfirm] = useState(false);
@@ -539,23 +541,31 @@ export function MemberManagement({
         sh.getCell('A3').value = subtitle;
         sh.mergeCells(`A3:${lastColL}3`);
         sh.getCell('A3').font = { size: 11, bold: true, color: { argb: 'FF6D28D9' } };
-        sh.getCell('A4').value = '凡例: ⚫=出席 / ×=欠席(担当だが不参加) / 空欄=対象外';
+        sh.getCell('A4').value = matrixShowHopeful
+          ? '凡例: ⚫=出席 / ×=欠席(担当だが不参加) / △=参加希望(担当外) / 空欄=対象外'
+          : '凡例: ⚫=出席 / ×=欠席(担当だが不参加) / 空欄=対象外';
         sh.mergeCells(`A4:${lastColL}4`);
         sh.getCell('A4').font = { size: 10, color: { argb: 'FF555555' } };
 
-        // ヘッダー(6行目)
+        // ヘッダー(6行目)。イベント列は日付ではなくイベント名を縦書き(90°回転)で表示
         const header = sh.getRow(6);
+        const maxTitleLen = evs.reduce((mx, e) => Math.max(mx, (e.title || '').length), 0);
         cols.forEach((c, i) => {
           const cell = header.getCell(i + 1);
           cell.value = c.kind === 'event' && c.ev
-            ? c.ev.eventDate.substring(5).replace('-', '/')
+            ? c.ev.title
             : c.label;
           cell.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: c.kind === 'event' ? 9 : 11 };
-          cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+          cell.alignment = c.kind === 'event'
+            ? { vertical: 'bottom', horizontal: 'center', textRotation: 90, wrapText: true }
+            : { vertical: 'middle', horizontal: 'center', wrapText: true };
           cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF4F46E5' } };
           if (c.kind === 'event' && c.ev) cell.note = `${c.ev.eventDate} ${c.ev.title}`;
         });
-        header.height = 26;
+        // 縦書きイベント名が収まるよう行高を動的に調整
+        header.height = eventCols.length > 0
+          ? Math.min(200, Math.max(40, maxTitleLen * 8 + 12))
+          : 26;
 
         // データ(7行目〜)
         list.forEach((m, idx) => {
@@ -576,6 +586,10 @@ export function MemberManagement({
                 cell.value = '×';
                 cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEE2E2' } };
                 cell.font = { color: { argb: 'FFEF4444' }, bold: true };
+              } else if (st === 'hopeful' && matrixShowHopeful) {
+                cell.value = '△';
+                cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } };
+                cell.font = { color: { argb: 'FFB45309' }, bold: true };
               } else {
                 cell.value = '';
               }
@@ -1194,7 +1208,7 @@ export function MemberManagement({
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 space-y-5">
-              <p className="text-xs text-gray-400">名前・各回の出欠（⚫/×/空欄）・出席集計は常に出力されます。</p>
+              <p className="text-xs text-gray-400">名前・各回の出欠（⚫/×/△/空欄）・出席集計は常に出力されます。</p>
 
               {/* 対象イベント */}
               <div>
@@ -1214,6 +1228,16 @@ export function MemberManagement({
                   <input type="checkbox" checked={matrixOnlyWithParticipants} onChange={() => setMatrixOnlyWithParticipants(v => !v)} />
                   <span className="text-sm text-gray-700">担当者がいない回を除外する</span>
                 </label>
+              </div>
+
+              {/* 参加希望の表示 */}
+              <div>
+                <p className="text-sm font-bold text-gray-700 mb-2">参加希望</p>
+                <label className="flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer bg-gray-50 border-gray-200">
+                  <input type="checkbox" checked={matrixShowHopeful} onChange={() => setMatrixShowHopeful(v => !v)} />
+                  <span className="text-sm text-gray-800">参加希望者を△で表示する</span>
+                </label>
+                <p className="text-xs text-gray-400 mt-1.5">担当者ではないが参加希望に登録されたメンバーを各回の列に△で表示します。</p>
               </div>
 
               {/* 並び順 */}

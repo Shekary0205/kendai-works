@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useMemberFilter } from './MemberFilterBar';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
-import { ChevronLeft, ChevronRight, Plus, X, Users as UsersIcon, Building2, Send, Pencil, Trash2, Loader2, User, Clock, Calendar as CalendarIcon, MapPin, FileText, CheckSquare, Square, Bell, BellOff, Download, ExternalLink, Link2, Search, SlidersHorizontal } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, X, Users as UsersIcon, UserPlus, Building2, Send, Pencil, Trash2, Loader2, User, Clock, Calendar as CalendarIcon, MapPin, FileText, CheckSquare, Square, Bell, BellOff, Download, ExternalLink, Link2, Search, SlidersHorizontal } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { prefetch, endpoints, getCached, writeCache } from '../utils/dataCache';
@@ -1479,6 +1479,14 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
   const [exportCols, setExportCols] = useState<{ grade: boolean; faculty: boolean; academic: boolean; course: boolean; living: boolean }>({
     grade: false, faculty: false, academic: false, course: false, living: false,
   });
+  // 参加希望者（担当者ではないが参加希望のメンバー）
+  const [hopefuls, setHopefuls] = useState<AttendeeProfile[]>([]);
+  const [showHopefulList, setShowHopefulList] = useState(false);
+  const [showHopefulRegister, setShowHopefulRegister] = useState(false);
+  const [hopefulSelIds, setHopefulSelIds] = useState<string[]>([]);
+  const [hopefulSearch, setHopefulSearch] = useState('');
+  const [hopefulDeptFilter, setHopefulDeptFilter] = useState<string>('all');
+  const [savingHopefuls, setSavingHopefuls] = useState(false);
   const supabase = createClient();
 
   // 出席状況の修正（管理者のみ）: 欠席↔出席
@@ -1532,9 +1540,44 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
       if (res.ok && r.success) {
         setAttendees(r.attendees || []);
         setAbsentees(r.absentees || []);
+        setHopefuls(r.hopefuls || []);
       }
     } catch (e) {
       console.error('[AttendanceStatus] reload error:', e);
+    }
+  };
+
+  // 参加希望者の登録モーダルを開く（現在の登録内容をプリフィル）
+  const openHopefulRegister = () => {
+    setHopefulSelIds(hopefuls.map(h => h.id));
+    setHopefulSearch('');
+    setHopefulDeptFilter('all');
+    setShowHopefulRegister(true);
+  };
+
+  // 参加希望者を保存（全置換）
+  const saveHopefuls = async () => {
+    if (savingHopefuls) return;
+    setSavingHopefuls(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) { alert('セッションが切れています'); return; }
+      const res = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}/${eventId}/hopefuls`,
+        { method: 'PUT', headers: { 'Authorization': `Bearer ${session.access_token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ userIds: hopefulSelIds }) },
+      );
+      const r = await res.json();
+      if (res.ok && r.success) {
+        setShowHopefulRegister(false);
+        reloadAttendance();
+      } else {
+        alert(r.error || '参加希望者の登録に失敗しました');
+      }
+    } catch (e) {
+      console.error('[AttendanceStatus] save hopefuls error:', e);
+      alert('参加希望者の登録に失敗しました');
+    } finally {
+      setSavingHopefuls(false);
     }
   };
 
@@ -1829,6 +1872,7 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
         if (res.ok && r.success) {
           setAttendees(r.attendees || []);
           setAbsentees(r.absentees || []);
+          setHopefuls(r.hopefuls || []);
         }
       } catch (e) {
         console.error('[AttendanceStatus] fetch error:', e);
@@ -1916,6 +1960,29 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
                   )}
                   <span>Excel出力</span>
                 </button>
+              </div>
+              {/* 参加希望者（担当者ではないが参加希望のメンバー）操作 */}
+              <div className="flex items-center gap-2 mt-2">
+                <button
+                  onClick={() => setShowHopefulList(true)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg transition-colors border"
+                  style={{ backgroundColor: '#fffbeb', color: '#b45309', borderColor: '#fde68a' }}
+                  title="参加希望者の一覧を表示"
+                >
+                  <UsersIcon className="w-3.5 h-3.5" />
+                  <span>参加希望者一覧{hopefuls.length > 0 ? `（${hopefuls.length}）` : ''}</span>
+                </button>
+                {isAdmin && (
+                  <button
+                    onClick={openHopefulRegister}
+                    className="flex items-center gap-1.5 px-3 py-1.5 text-white text-xs font-bold rounded-lg transition-colors"
+                    style={{ backgroundColor: '#f59e0b' }}
+                    title="参加希望者を登録"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>参加希望者登録</span>
+                  </button>
+                )}
               </div>
             </div>
 
@@ -2103,6 +2170,201 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
               >
                 <Download className="w-4 h-4" />この設定で出力
               </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* 参加希望者一覧モーダル */}
+      {showHopefulList && createPortal(
+        <div
+          className="fixed inset-0 flex items-end sm:items-center justify-center sm:p-4 bg-black/50 animate-modal-fade-in"
+          style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)', zIndex: 1000 }}
+          onClick={() => setShowHopefulList(false)}
+        >
+          <div
+            className="bg-white w-full sm:w-96 sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden h-[80vh] sm:h-auto sm:max-h-[85vh] animate-modal-slide-up"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 border-b flex-shrink-0 flex items-center justify-between">
+              <h3 className="font-bold flex items-center gap-1.5" style={{ color: '#b45309' }}>
+                <UsersIcon className="w-4 h-4" />
+                参加希望者一覧（{hopefuls.length}名）
+              </h3>
+              <button onClick={() => setShowHopefulList(false)} className="p-1 hover:bg-gray-100 rounded">
+                <X className="w-5 h-5 text-gray-500" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4">
+              <p className="text-xs text-gray-400 mb-3">担当者ではないが参加を希望しているメンバーです。</p>
+              {hopefuls.length === 0 ? (
+                <p className="text-gray-400 text-sm text-center py-8">参加希望者はまだ登録されていません</p>
+              ) : (
+                <ul className="space-y-1">
+                  {hopefuls.map(h => {
+                    const dep = (deptMap.get(h.id) || []).join('・');
+                    return (
+                      <li key={h.id} className="px-3 py-2 rounded-lg text-sm flex items-center justify-between gap-2" style={{ backgroundColor: '#fffbeb', border: '1px solid #fde68a', color: '#92400e' }}>
+                        <span className="truncate">{h.name}</span>
+                        <span className="text-xs flex-shrink-0" style={{ color: '#b45309' }}>
+                          {[h.grade ? `${h.grade}年` : '', dep].filter(Boolean).join(' / ')}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+            {isAdmin && (
+              <div className="p-4 border-t flex-shrink-0">
+                <button
+                  onClick={() => { setShowHopefulList(false); openHopefulRegister(); }}
+                  className="w-full py-2 text-white rounded-lg text-sm font-bold flex items-center justify-center gap-1.5"
+                  style={{ backgroundColor: '#f59e0b' }}
+                >
+                  <UserPlus className="w-4 h-4" />参加希望者を編集
+                </button>
+              </div>
+            )}
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* 参加希望者登録モーダル（部門絞り込み + 名前検索） */}
+      {showHopefulRegister && createPortal(
+        <div
+          className="fixed inset-0 flex items-end sm:items-center justify-center sm:p-4 bg-black/50 animate-modal-fade-in"
+          style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)', zIndex: 1000 }}
+          onClick={() => setShowHopefulRegister(false)}
+        >
+          <div
+            className="bg-white w-full sm:w-96 sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden h-[88vh] sm:h-auto sm:max-h-[88vh] animate-modal-slide-up"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 border-b flex-shrink-0 flex items-center justify-between">
+              <h3 className="font-bold flex items-center gap-1.5" style={{ color: '#b45309' }}>
+                <UserPlus className="w-4 h-4" />
+                参加希望者を登録
+              </h3>
+              <button onClick={() => setShowHopefulRegister(false)} className="p-1 hover:bg-gray-100 rounded">
+                <X className="w-5 h-5 text-gray-500" />
+              </button>
+            </div>
+
+            {/* 検索 + 部門絞り込み */}
+            <div className="p-4 border-b flex-shrink-0 space-y-2">
+              <div className="flex items-center gap-2 px-3 py-2 bg-gray-50 rounded-lg border border-gray-200">
+                <Search className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                <input
+                  type="text"
+                  value={hopefulSearch}
+                  onChange={e => setHopefulSearch(e.target.value)}
+                  placeholder="名前で検索"
+                  className="flex-1 bg-transparent outline-none text-gray-800"
+                  style={{ fontSize: '16px' }}
+                />
+                {hopefulSearch && (
+                  <button onClick={() => setHopefulSearch('')} className="p-0.5 hover:bg-gray-200 rounded">
+                    <X className="w-4 h-4 text-gray-400" />
+                  </button>
+                )}
+              </div>
+              {departments.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setHopefulDeptFilter('all')}
+                    className="px-2.5 py-1 text-xs rounded-full border transition-colors"
+                    style={hopefulDeptFilter === 'all'
+                      ? { backgroundColor: '#dbeafe', color: '#1e40af', borderColor: '#60a5fa', fontWeight: 700 }
+                      : { backgroundColor: '#fff', color: '#374151', borderColor: '#d1d5db' }}
+                  >
+                    すべて
+                  </button>
+                  {departments.map(d => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => setHopefulDeptFilter(d)}
+                      className="px-2.5 py-1 text-xs rounded-full border transition-colors"
+                      style={hopefulDeptFilter === d
+                        ? { backgroundColor: '#f3e8ff', color: '#6b21a8', borderColor: '#c084fc', fontWeight: 700 }
+                        : { backgroundColor: '#fff', color: '#374151', borderColor: '#d1d5db' }}
+                    >
+                      {d}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* メンバー一覧（担当者を除く） */}
+            <div className="flex-1 overflow-y-auto p-4">
+              {(() => {
+                const participantIds = new Set(participants.map(p => p.id));
+                const q = hopefulSearch.trim();
+                const selectable = (organizationMembers || []).filter(m => {
+                  if (participantIds.has(m.id)) return false; // 担当者は除外
+                  if (hopefulDeptFilter !== 'all') {
+                    const ud = deptMap.get(m.id) || [];
+                    if (!ud.includes(hopefulDeptFilter)) return false;
+                  }
+                  if (q && !m.name.includes(q)) return false;
+                  return true;
+                });
+                if (selectable.length === 0) {
+                  return <p className="text-gray-400 text-sm text-center py-8">該当するメンバーがいません</p>;
+                }
+                return (
+                  <ul className="space-y-1">
+                    {selectable.map(m => {
+                      const checked = hopefulSelIds.includes(m.id);
+                      const dep = (deptMap.get(m.id) || []).join('・');
+                      return (
+                        <li key={m.id}>
+                          <label
+                            className="flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer"
+                            style={checked
+                              ? { backgroundColor: '#fffbeb', borderColor: '#fcd34d' }
+                              : { backgroundColor: '#f9fafb', borderColor: '#e5e7eb' }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => setHopefulSelIds(prev => checked ? prev.filter(id => id !== m.id) : [...prev, m.id])}
+                            />
+                            <span className="flex-1 truncate text-sm text-gray-800">{m.name}</span>
+                            {dep && <span className="text-xs text-gray-400 flex-shrink-0">{dep}</span>}
+                          </label>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                );
+              })()}
+            </div>
+
+            <div className="p-4 border-t flex-shrink-0">
+              <p className="text-xs text-gray-400 mb-2">{hopefulSelIds.length}名を選択中</p>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => setShowHopefulRegister(false)}
+                  className="flex-1 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 text-sm font-medium"
+                >
+                  キャンセル
+                </button>
+                <button
+                  onClick={saveHopefuls}
+                  disabled={savingHopefuls}
+                  className="flex-1 py-2 text-white rounded-lg disabled:opacity-50 text-sm font-bold flex items-center justify-center gap-1.5"
+                  style={{ backgroundColor: '#f59e0b' }}
+                >
+                  {savingHopefuls ? <Loader2 className="w-4 h-4 animate-spin" /> : <UserPlus className="w-4 h-4" />}
+                  保存
+                </button>
+              </div>
             </div>
           </div>
         </div>,

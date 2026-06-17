@@ -4622,13 +4622,91 @@ app.get("/make-server-04680042/events/:organizationId/:eventId/attendance", asyn
         absentees.push({ id: pid, name, ...profile });
       }
     }
+    // 参加希望者（担当者ではないが参加を希望していたメンバー）
+    const { data: hopefulRows } = await supabase
+      .from('event_hopefuls').select('user_id').eq('event_id', eventId);
+    const hopefuls = (hopefulRows || []).map((h: any) => {
+      const u = userMap.get(h.user_id);
+      const meta = (u as any)?.user_metadata || {};
+      return {
+        id: h.user_id,
+        name: meta.name || (u as any)?.email || 'Unknown',
+        grade: meta.grade || '',
+        faculty: meta.faculty || '',
+        academicDepartment: meta.department || '',
+        course: meta.course || '',
+        livingSituation: meta.livingSituation || '',
+      };
+    });
+
     // 自分が参加者か & 出席済みか
     const isParticipant = participantIds.includes(user.id);
     const hasAttended = attendedMap.has(user.id);
 
-    return c.json({ success: true, attendees, absentees, isParticipant, hasAttended });
+    return c.json({ success: true, attendees, absentees, hopefuls, isParticipant, hasAttended });
   } catch (error) {
     console.error('Get event attendance error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// 参加希望者の取得
+app.get("/make-server-04680042/events/:organizationId/:eventId/hopefuls", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const eventId = c.req.param('eventId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    const supabase = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const { data: rows } = await supabase
+      .from('event_hopefuls').select('user_id').eq('event_id', eventId);
+    const ids = (rows || []).map((r: any) => r.user_id);
+    return c.json({ success: true, userIds: ids });
+  } catch (error: any) {
+    console.error('Get hopefuls error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// 参加希望者の登録（管理者のみ。userIds で全置換）
+app.put("/make-server-04680042/events/:organizationId/:eventId/hopefuls", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const eventId = c.req.param('eventId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    const supabase = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    if (membership.role !== 'admin') return c.json({ error: '参加希望者の登録は管理者のみが行えます' }, 403);
+
+    const body = await c.req.json();
+    const userIds: string[] = Array.isArray(body?.userIds) ? body.userIds.map((x: any) => String(x)) : [];
+
+    // 既存を全削除してから登録（全置換）
+    await supabase.from('event_hopefuls').delete().eq('event_id', eventId);
+    if (userIds.length > 0) {
+      const rows = userIds.map((uid) => ({ event_id: eventId, user_id: uid }));
+      const { error: insErr } = await supabase.from('event_hopefuls').insert(rows);
+      if (insErr) {
+        console.error('Insert hopefuls error:', insErr);
+        return c.json({ error: '参加希望者の登録に失敗しました' }, 500);
+      }
+    }
+    return c.json({ success: true, userIds });
+  } catch (error: any) {
+    console.error('Set hopefuls error:', error);
     return c.json({ error: `エラー: ${error.message}` }, 500);
   }
 });
@@ -4743,6 +4821,7 @@ app.get("/make-server-04680042/organizations/:organizationId/attendance-matrix",
     // 3) 参加者(担当者) と 4) 出席 を一括取得して user_id -> Set<event_id> に
     const participantsByUser = new Map<string, Set<string>>();
     const attendedByUser = new Map<string, Set<string>>();
+    const hopefulsByUser = new Map<string, Set<string>>();
     if (eventIds.length > 0) {
       const { data: parts } = await supabase
         .from('event_participants').select('event_id, user_id').in('event_id', eventIds);
@@ -4755,6 +4834,12 @@ app.get("/make-server-04680042/organizations/:organizationId/attendance-matrix",
       (atts || []).forEach((a: any) => {
         if (!attendedByUser.has(a.user_id)) attendedByUser.set(a.user_id, new Set());
         attendedByUser.get(a.user_id)!.add(a.event_id);
+      });
+      const { data: hopes } = await supabase
+        .from('event_hopefuls').select('event_id, user_id').in('event_id', eventIds);
+      (hopes || []).forEach((h: any) => {
+        if (!hopefulsByUser.has(h.user_id)) hopefulsByUser.set(h.user_id, new Set());
+        hopefulsByUser.get(h.user_id)!.add(h.event_id);
       });
     }
 
@@ -4803,8 +4888,11 @@ app.get("/make-server-04680042/organizations/:organizationId/attendance-matrix",
       const meta = u.user_metadata || {};
       const myParts = participantsByUser.get(m.user_id) || new Set<string>();
       const myAtt = attendedByUser.get(m.user_id) || new Set<string>();
+      const myHope = hopefulsByUser.get(m.user_id) || new Set<string>();
       const cells: Record<string, string> = {};
       myParts.forEach((eid) => { cells[eid] = myAtt.has(eid) ? 'attended' : 'absent'; });
+      // 担当者でない参加希望は 'hopeful'
+      myHope.forEach((eid) => { if (!cells[eid]) cells[eid] = 'hopeful'; });
       return {
         id: m.user_id,
         name: meta.name || u.email || 'Unknown',
