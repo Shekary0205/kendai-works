@@ -56,6 +56,11 @@ export function MemberManagement({
   const [matrixSort, setMatrixSort] = useState<'name' | 'rateDesc' | 'rateAsc'>('name');
   // 参加希望(担当外だが参加希望)のメンバーを△で表示するか
   const [matrixShowHopeful, setMatrixShowHopeful] = useState(true);
+  // マトリクスのデータ（モーダルでイベント列を選択するために事前取得し、出力時に再利用）
+  const [matrixData, setMatrixData] = useState<{ events: any[]; members: any[]; departments: string[] } | null>(null);
+  const [matrixDataLoading, setMatrixDataLoading] = useState(false);
+  // 列に含めないイベントID（空＝全イベントを列にする。既存の挙動を維持）
+  const [matrixExcludedEventIds, setMatrixExcludedEventIds] = useState<string[]>([]);
 
   // 権限変更確認ダイアログ用の状態
   const [showRoleConfirm, setShowRoleConfirm] = useState(false);
@@ -428,20 +433,43 @@ export function MemberManagement({
     return s;
   };
 
-  const handleExportMatrix = async () => {
-    if (matrixExporting) return;
-    setMatrixExporting(true);
+  // マトリクス用データを取得（イベント一覧＋メンバー＋部門）。モーダル表示時と出力時に使用。
+  const loadMatrixData = async (): Promise<{ events: any[]; members: any[]; departments: string[] } | null> => {
     try {
+      setMatrixDataLoading(true);
       const supabase = createClient();
       const { data: { session } } = await supabase.auth.getSession();
-      if (!session) { alert('ログインセッションが切れています'); return; }
-
+      if (!session) { alert('ログインセッションが切れています'); return null; }
       const res = await fetch(
         `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/attendance-matrix`,
         { headers: { Authorization: `Bearer ${session.access_token}` } },
       );
       const r = await res.json();
-      if (!res.ok || !r.success) { alert(r.error || '出席データの取得に失敗しました'); return; }
+      if (!res.ok || !r.success) { alert(r.error || '出席データの取得に失敗しました'); return null; }
+      const data = { events: r.events || [], members: r.members || [], departments: r.departments || [] };
+      setMatrixData(data);
+      return data;
+    } catch (e) {
+      console.error('[Matrix] load error:', e);
+      alert('出席データの取得に失敗しました');
+      return null;
+    } finally {
+      setMatrixDataLoading(false);
+    }
+  };
+
+  // カスタマイズモーダルを開いたらイベント一覧を取得（列にするイベントの選択用）
+  useEffect(() => {
+    if (showMatrixCustomize) loadMatrixData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showMatrixCustomize]);
+
+  const handleExportMatrix = async () => {
+    if (matrixExporting) return;
+    setMatrixExporting(true);
+    try {
+      const r = matrixData || await loadMatrixData();
+      if (!r) return; // 取得失敗時は loadMatrixData 内でアラート済み
 
       type Ev = { id: string; title: string; eventDate: string; startTime: string; endTime: string; ended: boolean };
       type Mem = { id: string; name: string; email: string; role: string; position: string; grade: string; faculty: string; academicDepartment: string; course: string; livingSituation: string; departments: string[]; cells: Record<string, string> };
@@ -449,11 +477,13 @@ export function MemberManagement({
       const allMembers: Mem[] = r.members || [];
       const deptList: string[] = r.departments || [];
 
-      // 対象イベントの絞り込み（開催済みのみ / 参加者がいない回を除外）
+      // 対象イベントの絞り込み（開催済みのみ / 参加者がいない回を除外 / 個別選択で除外）
       let evs = allEvents.filter(e => (matrixEventScope === 'ended' ? e.ended : true));
       if (matrixOnlyWithParticipants) {
         evs = evs.filter(e => allMembers.some(m => m.cells[e.id] !== undefined));
       }
+      evs = evs.filter(e => !matrixExcludedEventIds.includes(e.id));
+      if (evs.length === 0) { alert('列に表示するイベントが選択されていません'); return; }
       const evIds = evs.map(e => e.id);
 
       // メンバーごとの集計（対象/出席/率）
@@ -1228,6 +1258,56 @@ export function MemberManagement({
                   <input type="checkbox" checked={matrixOnlyWithParticipants} onChange={() => setMatrixOnlyWithParticipants(v => !v)} />
                   <span className="text-sm text-gray-700">担当者がいない回を除外する</span>
                 </label>
+              </div>
+
+              {/* 列にするイベントの選択 */}
+              <div>
+                <div className="flex items-center gap-2 mb-2">
+                  <p className="text-sm font-bold text-gray-700">列にするイベント</p>
+                  {matrixDataLoading && <Loader2 className="w-3.5 h-3.5 animate-spin text-gray-400" />}
+                </div>
+                {(() => {
+                  const events = matrixData?.events || [];
+                  const members = matrixData?.members || [];
+                  const candidates = events
+                    .filter((e: any) => (matrixEventScope === 'ended' ? e.ended : true))
+                    .filter((e: any) => matrixOnlyWithParticipants ? members.some((m: any) => m.cells[e.id] !== undefined) : true)
+                    .sort((a: any, b: any) => (a.eventDate || '').localeCompare(b.eventDate || ''));
+                  if (candidates.length === 0) {
+                    return <p className="text-xs text-gray-400 py-2">{matrixDataLoading ? 'イベントを読み込み中...' : '対象となるイベントがありません'}</p>;
+                  }
+                  const candidateIds = candidates.map((e: any) => e.id);
+                  const selectedCount = candidateIds.filter((id: string) => !matrixExcludedEventIds.includes(id)).length;
+                  return (
+                    <>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <span className="text-xs text-gray-500">{selectedCount}/{candidates.length} 件を選択中</span>
+                        <div className="flex gap-3">
+                          <button type="button" onClick={() => setMatrixExcludedEventIds([])} className="text-xs text-blue-600 hover:underline">全選択</button>
+                          <button type="button" onClick={() => setMatrixExcludedEventIds(candidateIds)} className="text-xs text-gray-500 hover:underline">全解除</button>
+                        </div>
+                      </div>
+                      <div className="max-h-48 overflow-y-auto border border-gray-200 rounded-lg divide-y divide-gray-100">
+                        {candidates.map((e: any) => {
+                          const checked = !matrixExcludedEventIds.includes(e.id);
+                          const md = (e.eventDate || '').substring(5).replace('-', '/');
+                          return (
+                            <label key={e.id} className="flex items-center gap-2 px-3 py-2 cursor-pointer hover:bg-gray-50">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => setMatrixExcludedEventIds(prev => checked ? [...prev, e.id] : prev.filter(id => id !== e.id))}
+                              />
+                              <span className="text-xs text-gray-400 flex-shrink-0" style={{ width: '2.6rem' }}>{md}</span>
+                              <span className="text-sm text-gray-800 truncate flex-1">{e.title || '(無題)'}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                      <p className="text-xs text-gray-400 mt-1.5">チェックしたイベントだけが列として出力されます。</p>
+                    </>
+                  );
+                })()}
               </div>
 
               {/* 参加希望の表示 */}
