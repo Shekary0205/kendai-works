@@ -6,6 +6,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { UserProfile } from './UserProfile';
 import { DepartmentManagement } from './DepartmentManagement';
+import { getCached, endpoints } from '../utils/dataCache';
 
 interface Member {
   id: string;
@@ -139,7 +140,30 @@ export function MemberManagement({
             position: m.position || '',
           };
         });
-        setMembers(enrichedMembers);
+
+        // 忙しさは KV 保存のため public_user_profiles には反映されない
+        // (一覧が全員「普通」になる原因)。団体メンバーAPI(KVのbusynessを返す)で上書き。
+        const applyBusyness = (list: Member[], apiMembers: any[]): Member[] => {
+          const byId = new Map<string, number>();
+          (apiMembers || []).forEach((am: any) => { if (am?.id) byId.set(am.id, am.busynessLevel ?? 3); });
+          return list.map(m => ({ ...m, busynessLevel: byId.get(m.id) ?? m.busynessLevel }));
+        };
+        const cachedMembers = getCached<any>(endpoints.organizationMembers(organizationId));
+        setMembers(cachedMembers?.members ? applyBusyness(enrichedMembers, cachedMembers.members) : enrichedMembers);
+        // 最新の busyness を取得して上書き
+        (async () => {
+          try {
+            const { data: { session } } = await supabase.auth.getSession();
+            if (!session) return;
+            const res = await fetch(endpoints.organizationMembers(organizationId), {
+              headers: { Authorization: `Bearer ${session.access_token}` },
+            });
+            const r = await res.json();
+            if (res.ok && r.success && Array.isArray(r.members)) {
+              setMembers(prev => applyBusyness(prev, r.members));
+            }
+          } catch { /* ignore */ }
+        })();
 
         // 3. 部門リスト（定義）と所属情報を取得（全団体共通）
         try {
@@ -425,6 +449,7 @@ export function MemberManagement({
       <UserProfile
         userId={selectedMember.id}
         userName={selectedMember.name}
+        departments={departmentMap.get(selectedMember.id) || []}
         onBack={() => setSelectedMember(null)}
       />
     );

@@ -7,6 +7,7 @@ import { fetchSWR, getCached } from '../utils/dataCache';
 interface UserProfileProps {
   userId: string;
   userName: string;
+  departments?: string[]; // この団体での所属部門
   onBack: () => void;
 }
 
@@ -27,7 +28,7 @@ interface UserProfileData {
   timetable?: { [key: string]: string };
 }
 
-export function UserProfile({ userId, userName, onBack }: UserProfileProps) {
+export function UserProfile({ userId, userName, departments = [], onBack }: UserProfileProps) {
   const supabase = createClient();
 
   // 同一ユーザーのプロフィール URL。dataCache のキーにもなる。
@@ -251,6 +252,23 @@ export function UserProfile({ userId, userName, onBack }: UserProfileProps) {
                     <p className="text-gray-900">{profile.livingSituation}</p>
                   </div>
                 )}
+              </div>
+            </div>
+          )}
+
+          {/* 所属部門（この団体） */}
+          {departments.length > 0 && (
+            <div className="border-t border-gray-200 pt-6">
+              <div className="flex items-center gap-2 mb-4">
+                <Building2 className="w-5 h-5 text-blue-500" />
+                <h4 className="font-medium text-gray-900">所属部門</h4>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {departments.map((d) => (
+                  <span key={d} className="inline-flex items-center gap-1 px-3 py-1.5 bg-blue-50 text-blue-700 rounded-lg text-sm">
+                    <Building2 className="w-3.5 h-3.5" />{d}
+                  </span>
+                ))}
               </div>
             </div>
           )}
