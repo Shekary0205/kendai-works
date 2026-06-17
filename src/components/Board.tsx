@@ -132,8 +132,15 @@ export function Board({
     const apply = () => {
       const el = detailContainerRef.current;
       if (!el) return;
-      const h = vv ? vv.height : window.innerHeight;
-      el.style.height = `${Math.round(h)}px`;
+      if (vv) {
+        // visualViewport にぴったり重ねる。offsetTop を反映しないと、iOS が
+        // フォーカス時にビューポートを上へずらした分だけ入力欄が上に行きすぎる。
+        el.style.top = `${Math.round(vv.offsetTop)}px`;
+        el.style.height = `${Math.round(vv.height)}px`;
+      } else {
+        el.style.top = '0px';
+        el.style.height = `${window.innerHeight}px`;
+      }
     };
     apply();
     if (vv) {
