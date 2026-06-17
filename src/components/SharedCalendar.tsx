@@ -1920,7 +1920,7 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
       {attendanceModal.render && createPortal(
         <div
           className={`fixed inset-0 z-[200] flex items-end sm:items-center justify-center sm:p-4 bg-black/50 ${attendanceModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
-          style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)', zIndex: 200 }}
+          style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)', zIndex: 200, backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
           onClick={attendanceModal.requestClose}
           onTouchMove={(e) => e.preventDefault()}
         >
@@ -2081,7 +2081,7 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
       {showCustomize && createPortal(
         <div
           className="fixed inset-0 flex items-end sm:items-center justify-center p-4 bg-black/50"
-          style={{ zIndex: 1000 }}
+          style={{ zIndex: 1000, backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
           onClick={() => setShowCustomize(false)}
         >
           <div
@@ -2180,7 +2180,7 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
       {showHopefulList && createPortal(
         <div
           className="fixed inset-0 flex items-end sm:items-center justify-center sm:p-4 bg-black/50 animate-modal-fade-in"
-          style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)', zIndex: 1000 }}
+          style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)', zIndex: 1000, backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
           onClick={() => setShowHopefulList(false)}
         >
           <div
@@ -2236,7 +2236,7 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
       {showHopefulRegister && createPortal(
         <div
           className="fixed inset-0 flex items-end sm:items-center justify-center sm:p-4 bg-black/50 animate-modal-fade-in"
-          style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)', zIndex: 1000 }}
+          style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)', zIndex: 1000, backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
           onClick={() => setShowHopefulRegister(false)}
         >
           <div
@@ -2405,7 +2405,7 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
   return (
     <div
       className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/50 ${animModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
-      style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+      style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)', backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
       onClick={handleAnimatedClose}
     >
       <div
@@ -2722,7 +2722,7 @@ function EventModal({ date, event, organizationId, organizationName, organizatio
   return (
     <div
       className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/50 ${animModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
-      style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+      style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)', backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
       onClick={handleAnimatedClose}
     >
       <div
@@ -3240,7 +3240,7 @@ function LinkedMinutesSection({ eventId, organizationId }: {
         <div
           className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center sm:p-4 bg-black/50 animate-modal-fade-in"
           onClick={() => setShowPicker(false)}
-          style={{ touchAction: 'none' }}
+          style={{ touchAction: 'none', backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
         >
           <div
             className="bg-white w-full max-w-md sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden animate-modal-slide-up"

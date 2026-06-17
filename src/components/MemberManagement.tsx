@@ -1189,7 +1189,7 @@ export function MemberManagement({
       {showMatrixCustomize && createPortal(
         <div
           className="fixed inset-0 flex items-end sm:items-center justify-center p-4 bg-black/50"
-          style={{ zIndex: 1000 }}
+          style={{ zIndex: 1000, backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
           onClick={() => !matrixExporting && setShowMatrixCustomize(false)}
         >
           <div
