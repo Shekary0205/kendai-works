@@ -100,6 +100,9 @@ export function Board({
 
   const [posts, setPosts] = useState<BoardPost[]>([]);
   const [loading, setLoading] = useState(true);
+  // 自分の所属部門など「閲覧可否の判定材料」が揃ったか。揃うまで一覧を描画せず、
+  // 非対象の投稿が一瞬でも表示されるのを防ぐ。
+  const [accessReady, setAccessReady] = useState(false);
   const [search, setSearch] = useState('');
   const [myDepartments, setMyDepartments] = useState<string[]>([]);
   const [departments, setDepartments] = useState<string[]>([]);
@@ -180,6 +183,9 @@ export function Board({
       setMyDepartments(mine);
     } catch (e) {
       console.error('[Board] fetch departments error:', e);
+    } finally {
+      // 失敗しても所属部門は空のまま判定する（非対象は表示しない側に倒す）
+      setAccessReady(true);
     }
   }, [organizationId, currentUserId, supabase]);
 
@@ -224,20 +230,19 @@ export function Board({
     return () => window.removeEventListener('appRefresh', onRefresh);
   }, [fetchPosts]);
 
-  // 閲覧可能な投稿のみ（部門公開は所属部門/管理者/作成者のみ）
+  // 閲覧可能な投稿のみ（公開相手に含まれているものだけ。管理者でも非対象は出さない）
   const visiblePosts = useMemo(() => {
     return posts.filter(p => {
       if (p.visibility === 'organization') return true;
-      if (isAdmin) return true;
-      if (p.created_by === currentUserId) return true;
+      if (p.created_by === currentUserId) return true; // 自分の投稿は常に表示
       if (p.visibility === 'members') {
         // 個別宛: 自分が対象に含まれていれば閲覧可
         return getPostMemberIds(p).includes(currentUserId);
       }
-      // 公開対象部門のいずれかに所属していれば閲覧可
+      // 部門公開: 自分が公開対象部門のいずれかに所属していれば閲覧可
       return getPostDepartments(p).some(d => myDepartments.includes(d));
     });
-  }, [posts, isAdmin, currentUserId, myDepartments]);
+  }, [posts, currentUserId, myDepartments]);
 
   const filteredPosts = useMemo(() => {
     let list = visiblePosts;
@@ -1019,7 +1024,7 @@ export function Board({
 
       {/* 一覧 */}
       <div className="flex-1 overflow-y-auto flex flex-col">
-        {loading ? (
+        {(loading || !accessReady) ? (
           <div className="flex-1 flex items-center justify-center"><Loader2 className="w-6 h-6 animate-spin text-blue-500" /></div>
         ) : filteredPosts.length === 0 ? (
           <div className="flex-1 flex flex-col items-center justify-center text-center px-4">
