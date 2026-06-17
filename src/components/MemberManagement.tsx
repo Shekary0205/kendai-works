@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Users, Shield, Trash2, Activity, ArrowLeft, Loader2, User, Briefcase, Check, X, Building2, ChevronRight, Filter, Wallet, Search } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Users, Shield, Trash2, Activity, ArrowLeft, Loader2, User, Briefcase, Check, X, Building2, ChevronRight, Filter, Wallet, Search, Download, SlidersHorizontal } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -42,6 +43,18 @@ export function MemberManagement({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // 全イベント出席マトリクスのExcel出力
+  const isAdmin = currentUserRole === 'admin';
+  const [showMatrixCustomize, setShowMatrixCustomize] = useState(false);
+  const [matrixExporting, setMatrixExporting] = useState(false);
+  const [matrixGroupBy, setMatrixGroupBy] = useState<'department' | 'grade' | 'academic' | 'none'>('none');
+  const [matrixCols, setMatrixCols] = useState<{ position: boolean; grade: boolean; faculty: boolean; academic: boolean; course: boolean; living: boolean; dept: boolean; email: boolean }>({
+    position: false, grade: false, faculty: false, academic: false, course: false, living: false, dept: false, email: false,
+  });
+  const [matrixEventScope, setMatrixEventScope] = useState<'ended' | 'all'>('ended');
+  const [matrixOnlyWithParticipants, setMatrixOnlyWithParticipants] = useState(true);
+  const [matrixSort, setMatrixSort] = useState<'name' | 'rateDesc' | 'rateAsc'>('name');
+
   // 権限変更確認ダイアログ用の状態
   const [showRoleConfirm, setShowRoleConfirm] = useState(false);
   const [roleChangeTarget, setRoleChangeTarget] = useState<{ id: string; name: string; newRole: 'admin' | 'member' | 'accountant' | 'secretary' } | null>(null);
@@ -61,11 +74,12 @@ export function MemberManagement({
   // 戻るボタンで部門管理画面 / メンバー詳細画面を閉じる
   useBackButtonClose(showDepartmentManagement, () => setShowDepartmentManagement(false));
   useBackButtonClose(!!selectedMember, () => setSelectedMember(null));
+  useBackButtonClose(showMatrixCustomize, () => setShowMatrixCustomize(false));
 
   // 部門管理画面/メンバー詳細表示中はタブバーを非表示にする (Dashboard 経由)
   useEffect(() => {
-    onModalOpenChange?.(showDepartmentManagement || !!selectedMember);
-  }, [showDepartmentManagement, selectedMember, onModalOpenChange]);
+    onModalOpenChange?.(showDepartmentManagement || !!selectedMember || showMatrixCustomize);
+  }, [showDepartmentManagement, selectedMember, showMatrixCustomize, onModalOpenChange]);
 
   useEffect(() => {
     return () => onModalOpenChange?.(false);
@@ -375,6 +389,259 @@ export function MemberManagement({
     }
   };
 
+  // ===== 全イベント出席マトリクスの Excel 出力 =====
+  // 列が26を超えても安全な列レター生成（AA, AB...）。罫線等のセルアクセスは
+  // 基本的に数値インデックス getCell(i) を使い、レターは mergeCells のみで使う。
+  const colLetter = (n: number): string => {
+    let s = '';
+    while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); }
+    return s;
+  };
+
+  const handleExportMatrix = async () => {
+    if (matrixExporting) return;
+    setMatrixExporting(true);
+    try {
+      const supabase = createClient();
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) { alert('ログインセッションが切れています'); return; }
+
+      const res = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/attendance-matrix`,
+        { headers: { Authorization: `Bearer ${session.access_token}` } },
+      );
+      const r = await res.json();
+      if (!res.ok || !r.success) { alert(r.error || '出席データの取得に失敗しました'); return; }
+
+      type Ev = { id: string; title: string; eventDate: string; startTime: string; endTime: string; ended: boolean };
+      type Mem = { id: string; name: string; email: string; role: string; position: string; grade: string; faculty: string; academicDepartment: string; course: string; livingSituation: string; departments: string[]; cells: Record<string, string> };
+      const allEvents: Ev[] = r.events || [];
+      const allMembers: Mem[] = r.members || [];
+      const deptList: string[] = r.departments || [];
+
+      // 対象イベントの絞り込み（開催済みのみ / 参加者がいない回を除外）
+      let evs = allEvents.filter(e => (matrixEventScope === 'ended' ? e.ended : true));
+      if (matrixOnlyWithParticipants) {
+        evs = evs.filter(e => allMembers.some(m => m.cells[e.id] !== undefined));
+      }
+      const evIds = evs.map(e => e.id);
+
+      // メンバーごとの集計（対象/出席/率）
+      const stat = (m: Mem) => {
+        let target = 0, attended = 0;
+        for (const id of evIds) {
+          const c = m.cells[id];
+          if (c === undefined) continue;
+          target++;
+          if (c === 'attended') attended++;
+        }
+        return { target, attended, rate: target > 0 ? attended / target : null };
+      };
+      const statById = new Map(allMembers.map(m => [m.id, stat(m)]));
+
+      // 並び替え
+      const sortedMembers = [...allMembers].sort((a, b) => {
+        if (matrixSort === 'name') return a.name.localeCompare(b.name, 'ja');
+        const ra = statById.get(a.id)!.rate; const rb = statById.get(b.id)!.rate;
+        const va = ra === null ? -1 : ra; const vb = rb === null ? -1 : rb;
+        return matrixSort === 'rateDesc' ? vb - va : va - vb;
+      });
+
+      // 列定義（情報列 + イベント列 + サマリー列）
+      type Col = { kind: 'info' | 'event' | 'summary'; key: string; label: string; width: number; ev?: Ev };
+      const infoCols: Col[] = [
+        { kind: 'info', key: 'no', label: 'No', width: 5 },
+        { kind: 'info', key: 'name', label: '名前', width: 22 },
+      ];
+      if (matrixCols.position) infoCols.push({ kind: 'info', key: 'position', label: '役職', width: 14 });
+      if (matrixCols.email) infoCols.push({ kind: 'info', key: 'email', label: 'メール', width: 24 });
+      if (matrixCols.grade) infoCols.push({ kind: 'info', key: 'grade', label: '学年', width: 7 });
+      if (matrixCols.faculty) infoCols.push({ kind: 'info', key: 'faculty', label: '学部', width: 16 });
+      if (matrixCols.academic) infoCols.push({ kind: 'info', key: 'academic', label: '学科', width: 16 });
+      if (matrixCols.course) infoCols.push({ kind: 'info', key: 'course', label: 'コース', width: 12 });
+      if (matrixCols.living) infoCols.push({ kind: 'info', key: 'living', label: '生活状況', width: 12 });
+      if (matrixCols.dept) infoCols.push({ kind: 'info', key: 'dept', label: '部門', width: 22 });
+      const eventCols: Col[] = evs.map(e => ({ kind: 'event', key: e.id, label: '', width: 5, ev: e }));
+      const summaryCols: Col[] = [
+        { kind: 'summary', key: 'attended', label: '出席', width: 7 },
+        { kind: 'summary', key: 'target', label: '対象', width: 7 },
+        { kind: 'summary', key: 'rate', label: '出席率', width: 9 },
+      ];
+      const cols: Col[] = [...infoCols, ...eventCols, ...summaryCols];
+      const total = cols.length;
+
+      const infoValue = (m: Mem, key: string, idx: number): string => {
+        switch (key) {
+          case 'no': return String(idx + 1);
+          case 'name': return m.name;
+          case 'position': return m.position || '';
+          case 'email': return m.email || '';
+          case 'grade': return m.grade ? `${m.grade}年` : '';
+          case 'faculty': return m.faculty || '';
+          case 'academic': return m.academicDepartment || '';
+          case 'course': return m.course || '';
+          case 'living': return m.livingSituation || '';
+          case 'dept': return (m.departments || []).join(' / ');
+          default: return '';
+        }
+      };
+
+      const ExcelJSModule: any = await import('exceljs');
+      const ExcelJS: any = ExcelJSModule.default || ExcelJSModule;
+      const wb = new ExcelJS.Workbook();
+      const usedSheetNames = new Set<string>();
+
+      const buildSheet = (rawName: string, groupSuffix: string, subtitle: string, list: Mem[]) => {
+        let sheetName = (rawName || 'シート').replace(/[:\\/?*\[\]]/g, '_').substring(0, 31) || 'シート';
+        let sfx = 1;
+        while (usedSheetNames.has(sheetName)) sheetName = `${sheetName.substring(0, 28)}_${sfx++}`;
+        usedSheetNames.add(sheetName);
+        const sh = wb.addWorksheet(sheetName);
+        sh.columns = cols.map(c => ({ width: c.width }));
+        const lastColL = colLetter(total);
+
+        // バナー(1-4行)
+        sh.getCell('A1').value = `${organizationName} 出席マトリクス${groupSuffix ? ' - ' + groupSuffix : ''}`;
+        sh.mergeCells(`A1:${lastColL}1`);
+        sh.getCell('A1').font = { size: 14, bold: true };
+        sh.getCell('A1').alignment = { vertical: 'middle', horizontal: 'center' };
+        sh.getRow(1).height = 26;
+        sh.getCell('A2').value = `対象イベント: ${evs.length}回（${matrixEventScope === 'ended' ? '開催済み' : '全イベント'}）`;
+        sh.mergeCells(`A2:${lastColL}2`);
+        sh.getCell('A3').value = subtitle;
+        sh.mergeCells(`A3:${lastColL}3`);
+        sh.getCell('A3').font = { size: 11, bold: true, color: { argb: 'FF6D28D9' } };
+        sh.getCell('A4').value = '凡例: ⚫=出席 / ×=欠席(担当だが不参加) / 空欄=対象外';
+        sh.mergeCells(`A4:${lastColL}4`);
+        sh.getCell('A4').font = { size: 10, color: { argb: 'FF555555' } };
+
+        // ヘッダー(6行目)
+        const header = sh.getRow(6);
+        cols.forEach((c, i) => {
+          const cell = header.getCell(i + 1);
+          cell.value = c.kind === 'event' && c.ev
+            ? c.ev.eventDate.substring(5).replace('-', '/')
+            : c.label;
+          cell.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: c.kind === 'event' ? 9 : 11 };
+          cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF4F46E5' } };
+          if (c.kind === 'event' && c.ev) cell.note = `${c.ev.eventDate} ${c.ev.title}`;
+        });
+        header.height = 26;
+
+        // データ(7行目〜)
+        list.forEach((m, idx) => {
+          const row = sh.getRow(7 + idx);
+          const s = statById.get(m.id)!;
+          cols.forEach((c, i) => {
+            const cell = row.getCell(i + 1);
+            if (c.kind === 'info') {
+              cell.value = infoValue(m, c.key, idx);
+              cell.alignment = { vertical: 'middle', horizontal: c.key === 'name' || c.key === 'email' || c.key === 'dept' ? 'left' : 'center' };
+            } else if (c.kind === 'event') {
+              const st = m.cells[c.key];
+              if (st === 'attended') {
+                cell.value = '⚫';
+                cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD1FAE5' } };
+                cell.font = { color: { argb: 'FF065F46' }, bold: true };
+              } else if (st === 'absent') {
+                cell.value = '×';
+                cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEE2E2' } };
+                cell.font = { color: { argb: 'FFEF4444' }, bold: true };
+              } else {
+                cell.value = '';
+              }
+              cell.alignment = { vertical: 'middle', horizontal: 'center' };
+            } else {
+              // summary
+              cell.value = c.key === 'attended' ? s.attended
+                : c.key === 'target' ? s.target
+                : (s.rate === null ? '-' : `${Math.round(s.rate * 100)}%`);
+              cell.alignment = { vertical: 'middle', horizontal: 'center' };
+              cell.font = { bold: true };
+            }
+            cell.border = {
+              top: { style: 'thin', color: { argb: 'FFEEEEEE' } },
+              bottom: { style: 'thin', color: { argb: 'FFEEEEEE' } },
+              left: { style: 'thin', color: { argb: 'FFEEEEEE' } },
+              right: { style: 'thin', color: { argb: 'FFEEEEEE' } },
+            };
+          });
+          row.commit();
+        });
+
+        // 情報列＋ヘッダー行を固定
+        sh.views = [{ state: 'frozen', xSplit: infoCols.length, ySplit: 6 }];
+      };
+
+      // 全体シート（常に）＋グループ分け
+      buildSheet('全体', '', '全体', sortedMembers);
+      if (matrixGroupBy === 'department' && deptList.length > 0) {
+        for (const dept of deptList) {
+          const list = sortedMembers.filter(m => (m.departments || []).includes(dept));
+          if (list.length > 0) buildSheet(dept, dept, `部門: ${dept}`, list);
+        }
+      } else if (matrixGroupBy === 'grade') {
+        const keys = Array.from(new Set(sortedMembers.map(m => m.grade || ''))).sort();
+        for (const g of keys) {
+          const label = g ? `${g}年` : '学年未設定';
+          buildSheet(label, label, `学年: ${label}`, sortedMembers.filter(m => (m.grade || '') === g));
+        }
+      } else if (matrixGroupBy === 'academic') {
+        const keys = Array.from(new Set(sortedMembers.map(m => m.academicDepartment || '')));
+        for (const k of keys) {
+          const label = k || '学科未設定';
+          buildSheet(label, label, `学科: ${label}`, sortedMembers.filter(m => (m.academicDepartment || '') === k));
+        }
+      }
+
+      const buffer = await wb.xlsx.writeBuffer();
+      const now = new Date();
+      const yyyy = now.getFullYear();
+      const mm = String(now.getMonth() + 1).padStart(2, '0');
+      const dd = String(now.getDate()).padStart(2, '0');
+      const safeOrg = (organizationName || '団体').replace(/[\\/:*?"<>|]/g, '_');
+      const filename = `出席マトリクス_${safeOrg}_${yyyy}${mm}${dd}.xlsx`;
+      const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+
+      const w = window as any;
+      const isNative = !!(w.Capacitor && (
+        (typeof w.Capacitor.isNativePlatform === 'function' && w.Capacitor.isNativePlatform()) ||
+        w.Capacitor.platform === 'android' || w.Capacitor.platform === 'ios'
+      ));
+      if (isNative) {
+        try {
+          const [{ Filesystem, Directory }, { Share }] = await Promise.all([
+            import('@capacitor/filesystem'), import('@capacitor/share'),
+          ]);
+          const base64 = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onloadend = () => { const res2 = reader.result as string; const idx = res2.indexOf(','); resolve(idx >= 0 ? res2.substring(idx + 1) : res2); };
+            reader.onerror = () => reject(reader.error);
+            reader.readAsDataURL(blob);
+          });
+          const writeResult = await Filesystem.writeFile({ path: filename, data: base64, directory: Directory.Cache });
+          await Share.share({ title: filename, text: `${organizationName} 出席マトリクス`, url: writeResult.uri, dialogTitle: 'Excelファイルを共有/保存' });
+          return;
+        } catch (nativeErr: any) {
+          if (nativeErr?.message && nativeErr.message.toLowerCase().includes('cancel')) return;
+          alert(`保存に失敗しました\n${nativeErr?.message || ''}`);
+          return;
+        }
+      }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = filename; a.rel = 'noopener';
+      document.body.appendChild(a); a.click();
+      setTimeout(() => { try { document.body.removeChild(a); URL.revokeObjectURL(url); } catch {} }, 1000);
+    } catch (e: any) {
+      console.error('[Matrix] export error:', e);
+      alert(`出力に失敗しました\n${e?.message || ''}`);
+    } finally {
+      setMatrixExporting(false);
+    }
+  };
+
   const adminCount = members.filter(m => m.role === 'admin').length;
   const memberCount = members.filter(m => m.role === 'member').length;
   const accountantCount = members.filter(m => m.role === 'accountant').length;
@@ -500,6 +767,24 @@ export function MemberManagement({
                 <p className="text-xs text-purple-700 mt-0.5">部門の作成・所属の管理</p>
               </div>
               <ChevronRight className="w-5 h-5 text-purple-600 group-hover:translate-x-0.5 transition-transform flex-shrink-0" />
+            </button>
+          )}
+
+          {/* 管理者のみ: 全イベント出席マトリクスの Excel 出力 */}
+          {isAdmin && (
+            <button
+              onClick={() => setShowMatrixCustomize(true)}
+              className="group flex items-center gap-3 w-full sm:w-auto px-4 py-3 rounded-xl transition-all text-left text-white"
+              style={{ backgroundColor: '#059669' }}
+            >
+              <div className="w-10 h-10 bg-white/20 rounded-lg flex items-center justify-center flex-shrink-0">
+                <Download className="w-5 h-5 text-white" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-bold">出席マトリクス出力</p>
+                <p className="text-xs text-white/80 mt-0.5">全イベントの出欠をExcelで</p>
+              </div>
+              <ChevronRight className="w-5 h-5 text-white/90 group-hover:translate-x-0.5 transition-transform flex-shrink-0" />
             </button>
           )}
 
@@ -857,6 +1142,128 @@ export function MemberManagement({
         onConfirm={executeRoleChange}
         onCancel={cancelRoleChange}
       />
+
+      {/* 出席マトリクス出力 カスタマイズモーダル */}
+      {showMatrixCustomize && createPortal(
+        <div
+          className="fixed inset-0 flex items-end sm:items-center justify-center p-4 bg-black/50"
+          style={{ zIndex: 1000 }}
+          onClick={() => !matrixExporting && setShowMatrixCustomize(false)}
+        >
+          <div
+            className="bg-white w-full max-w-md sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden"
+            style={{ maxHeight: '85vh' }}
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between p-4 border-b flex-shrink-0">
+              <h3 className="font-bold text-gray-900 flex items-center gap-2">
+                <SlidersHorizontal className="w-4 h-4 text-gray-600" />
+                出席マトリクスの出力
+              </h3>
+              <button onClick={() => !matrixExporting && setShowMatrixCustomize(false)} className="p-1 hover:bg-gray-100 rounded">
+                <X className="w-5 h-5 text-gray-500" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-5">
+              <p className="text-xs text-gray-400">名前・各回の出欠（⚫/×/空欄）・出席集計は常に出力されます。</p>
+
+              {/* 対象イベント */}
+              <div>
+                <p className="text-sm font-bold text-gray-700 mb-2">対象イベント</p>
+                <div className="space-y-1.5">
+                  {[{ k: 'ended', l: '開催済みのみ' }, { k: 'all', l: 'すべて' }].map(o => {
+                    const active = matrixEventScope === o.k;
+                    return (
+                      <label key={o.k} className={`flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer ${active ? 'bg-indigo-50 border-indigo-300' : 'bg-gray-50 border-gray-200'}`}>
+                        <input type="radio" name="matrixScope" checked={active} onChange={() => setMatrixEventScope(o.k as any)} />
+                        <span className="text-sm text-gray-800">{o.l}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <label className="flex items-center gap-2 mt-2 px-1 cursor-pointer">
+                  <input type="checkbox" checked={matrixOnlyWithParticipants} onChange={() => setMatrixOnlyWithParticipants(v => !v)} />
+                  <span className="text-sm text-gray-700">担当者がいない回を除外する</span>
+                </label>
+              </div>
+
+              {/* 並び順 */}
+              <div>
+                <p className="text-sm font-bold text-gray-700 mb-2">メンバーの並び順</p>
+                <div className="space-y-1.5">
+                  {[{ k: 'name', l: '名前順' }, { k: 'rateDesc', l: '出席率が高い順' }, { k: 'rateAsc', l: '出席率が低い順' }].map(o => {
+                    const active = matrixSort === o.k;
+                    return (
+                      <label key={o.k} className={`flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer ${active ? 'bg-indigo-50 border-indigo-300' : 'bg-gray-50 border-gray-200'}`}>
+                        <input type="radio" name="matrixSort" checked={active} onChange={() => setMatrixSort(o.k as any)} />
+                        <span className="text-sm text-gray-800">{o.l}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* シートの分け方 */}
+              <div>
+                <p className="text-sm font-bold text-gray-700 mb-2">シートの分け方</p>
+                <div className="space-y-1.5">
+                  {[{ k: 'none', l: '分けない（全体のみ）' }, { k: 'department', l: '部門ごと' }, { k: 'grade', l: '学年ごと' }, { k: 'academic', l: '学科ごと' }].map(o => {
+                    const active = matrixGroupBy === o.k;
+                    return (
+                      <label key={o.k} className={`flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer ${active ? 'bg-indigo-50 border-indigo-300' : 'bg-gray-50 border-gray-200'}`}>
+                        <input type="radio" name="matrixGroup" checked={active} onChange={() => setMatrixGroupBy(o.k as any)} />
+                        <span className="text-sm text-gray-800">{o.l}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <p className="text-xs text-gray-400 mt-1.5">「全体」シートは常に出力されます</p>
+              </div>
+
+              {/* 追加する列 */}
+              <div>
+                <p className="text-sm font-bold text-gray-700 mb-2">追加する列</p>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    { k: 'position', l: '役職' }, { k: 'grade', l: '学年' }, { k: 'faculty', l: '学部' },
+                    { k: 'academic', l: '学科' }, { k: 'course', l: 'コース' }, { k: 'living', l: '生活状況' },
+                    { k: 'dept', l: '部門' }, { k: 'email', l: 'メール' },
+                  ].map(o => {
+                    const checked = (matrixCols as any)[o.k];
+                    return (
+                      <label key={o.k} className={`flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer ${checked ? 'bg-indigo-50 border-indigo-300 text-indigo-700' : 'bg-gray-50 border-gray-200 text-gray-700'}`}>
+                        <input type="checkbox" checked={checked} onChange={() => setMatrixCols(prev => ({ ...prev, [o.k]: !checked }))} />
+                        <span className="text-sm">{o.l}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            <div className="p-4 border-t flex-shrink-0 flex gap-2">
+              <button
+                onClick={() => setShowMatrixCustomize(false)}
+                disabled={matrixExporting}
+                className="flex-1 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 text-sm font-medium disabled:opacity-50"
+              >
+                閉じる
+              </button>
+              <button
+                onClick={() => { setShowMatrixCustomize(false); handleExportMatrix(); }}
+                disabled={matrixExporting}
+                className="flex-1 py-2 text-white rounded-lg disabled:opacity-50 text-sm font-bold flex items-center justify-center gap-1.5"
+                style={{ backgroundColor: '#059669' }}
+              >
+                {matrixExporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                この設定で出力
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
     </div>
   );
 }

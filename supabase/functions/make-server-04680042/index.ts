@@ -4695,6 +4695,137 @@ app.put("/make-server-04680042/events/:organizationId/:eventId/attendance/:userI
   }
 });
 
+// 全イベントの出席マトリクス（管理者のみ）。
+// メンバー×イベントの出席状況(attended/absent/none)を一括で返し、Excel出力に使う。
+app.get("/make-server-04680042/organizations/:organizationId/attendance-matrix", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    // 管理者チェック
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    if (membership.role !== 'admin') {
+      return c.json({ error: '出席マトリクスの出力は管理者のみが行えます' }, 403);
+    }
+
+    // 1) 団体メンバー
+    const { data: memberRows } = await supabase
+      .from('organization_members')
+      .select('user_id, role, position')
+      .eq('organization_id', organizationId);
+    const memberIds = (memberRows || []).map((m: any) => m.user_id);
+
+    // 2) イベント（時系列昇順）
+    const { data: eventRows } = await supabase
+      .from('events')
+      .select('id, title, event_date, start_time, end_time')
+      .eq('organization_id', organizationId)
+      .order('event_date', { ascending: true })
+      .order('start_time', { ascending: true });
+    const events = eventRows || [];
+    const eventIds = events.map((e: any) => e.id);
+
+    // 3) 参加者(担当者) と 4) 出席 を一括取得して user_id -> Set<event_id> に
+    const participantsByUser = new Map<string, Set<string>>();
+    const attendedByUser = new Map<string, Set<string>>();
+    if (eventIds.length > 0) {
+      const { data: parts } = await supabase
+        .from('event_participants').select('event_id, user_id').in('event_id', eventIds);
+      (parts || []).forEach((p: any) => {
+        if (!participantsByUser.has(p.user_id)) participantsByUser.set(p.user_id, new Set());
+        participantsByUser.get(p.user_id)!.add(p.event_id);
+      });
+      const { data: atts } = await supabase
+        .from('event_attendance').select('event_id, user_id').in('event_id', eventIds);
+      (atts || []).forEach((a: any) => {
+        if (!attendedByUser.has(a.user_id)) attendedByUser.set(a.user_id, new Set());
+        attendedByUser.get(a.user_id)!.add(a.event_id);
+      });
+    }
+
+    // 5) ユーザー名 + プロフィール（listUsers をページングして1000件超でも漏らさない）
+    const userMap = new Map<string, any>();
+    let page = 1;
+    while (page <= 20) {
+      const { data: pageData } = await supabase.auth.admin.listUsers({ page, perPage: 1000 });
+      const us = pageData?.users || [];
+      us.forEach((u: any) => userMap.set(u.id, u));
+      if (us.length < 1000) break;
+      page++;
+    }
+
+    // 6) 部門（グループ分け用）
+    const { data: deptListRes } = await supabase
+      .from('organization_departments').select('name, created_at')
+      .eq('organization_id', organizationId).order('created_at', { ascending: true });
+    const departments = (deptListRes || []).map((r: any) => r.name as string);
+    const { data: deptAssign } = await supabase
+      .from('organization_member_departments').select('user_id, department')
+      .eq('organization_id', organizationId);
+    const deptMap = new Map<string, string[]>();
+    (deptAssign || []).forEach((r: any) => {
+      if (!deptMap.has(r.user_id)) deptMap.set(r.user_id, []);
+      deptMap.get(r.user_id)!.push(r.department);
+    });
+
+    const now = new Date();
+    const outEvents = events.map((e: any) => {
+      const day = (e.event_date || '').substring(0, 10);
+      const endIso = `${day}T${e.end_time || '23:59:59'}+09:00`;
+      return {
+        id: e.id,
+        title: e.title || '',
+        eventDate: day,
+        startTime: e.start_time || '',
+        endTime: e.end_time || '',
+        ended: !!day && new Date(endIso) < now,
+      };
+    });
+
+    const members = (memberRows || []).map((m: any) => {
+      const u = userMap.get(m.user_id);
+      if (!u) return null; // auth から消えたユーザーは除外（既存挙動に合わせる）
+      const meta = u.user_metadata || {};
+      const myParts = participantsByUser.get(m.user_id) || new Set<string>();
+      const myAtt = attendedByUser.get(m.user_id) || new Set<string>();
+      const cells: Record<string, string> = {};
+      myParts.forEach((eid) => { cells[eid] = myAtt.has(eid) ? 'attended' : 'absent'; });
+      return {
+        id: m.user_id,
+        name: meta.name || u.email || 'Unknown',
+        email: u.email || '',
+        role: m.role,
+        position: m.position || '',
+        grade: meta.grade || '',
+        faculty: meta.faculty || '',
+        academicDepartment: meta.department || '',
+        course: meta.course || '',
+        livingSituation: meta.livingSituation || '',
+        departments: deptMap.get(m.user_id) || [],
+        cells,
+      };
+    }).filter(Boolean);
+
+    members.sort((a: any, b: any) => String(a.name).localeCompare(String(b.name), 'ja'));
+
+    return c.json({ success: true, events: outEvents, members, departments });
+  } catch (error: any) {
+    console.error('Attendance matrix error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
 // 全メンバーを参加者として一括登録
 app.post("/make-server-04680042/events/:organizationId/:eventId/participants/all", async (c) => {
   try {
