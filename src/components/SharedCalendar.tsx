@@ -1479,6 +1479,8 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
   const [exportCols, setExportCols] = useState<{ grade: boolean; faculty: boolean; academic: boolean; course: boolean; living: boolean }>({
     grade: false, faculty: false, academic: false, course: false, living: false,
   });
+  // 参加希望者をExcelに含めるか（出席/欠席に加えて「参加希望」として出力）
+  const [exportShowHopeful, setExportShowHopeful] = useState(false);
   // 参加希望者（担当者ではないが参加希望のメンバー）
   const [hopefuls, setHopefuls] = useState<AttendeeProfile[]>([]);
   const [showHopefulList, setShowHopefulList] = useState(false);
@@ -1642,6 +1644,11 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
       const sorted = [
         ...attendees.map(a => ({ ...a, status: '出席' as const })),
         ...absentees.map(a => ({ ...a, status: '欠席' as const, attendedAt: '' })),
+        ...(exportShowHopeful
+          ? hopefuls
+              .filter(h => !attendees.some(a => a.id === h.id) && !absentees.some(a => a.id === h.id))
+              .map(h => ({ ...h, status: '参加希望' as const, attendedAt: '' }))
+          : []),
       ];
       type Row = typeof sorted[number];
 
@@ -1676,6 +1683,8 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
         sh.columns = cols.map(c => ({ width: c.width }));
 
         const attended = list.filter(m => m.status === '出席').length;
+        const hopefulCount = list.filter(m => m.status === '参加希望').length;
+        const absentCount = list.length - attended - hopefulCount;
         sh.getCell('A1').value = `${eventTitle} 出席状況${titleSuffix ? ' - ' + titleSuffix : ''}`;
         sh.mergeCells(`A1:${lastCol}1`);
         sh.getCell('A1').font = { size: 14, bold: true };
@@ -1690,7 +1699,7 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
         sh.mergeCells(`A3:${lastCol}3`);
         sh.getCell('A3').font = { size: 11, bold: true, color: { argb: 'FF6D28D9' } };
 
-        sh.getCell('A4').value = `出席 ${attended}名 / 欠席 ${list.length - attended}名 / 計 ${list.length}名`;
+        sh.getCell('A4').value = `出席 ${attended}名 / 欠席 ${absentCount}名${exportShowHopeful ? ` / 参加希望 ${hopefulCount}名` : ''} / 計 ${list.length}名`;
         sh.mergeCells(`A4:${lastCol}4`);
         sh.getCell('A4').font = { size: 11, color: { argb: 'FF555555' } };
 
@@ -1721,6 +1730,9 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
           if (member.status === '出席') {
             statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD1FAE5' } };
             statusCell.font = { color: { argb: 'FF065F46' }, bold: true };
+          } else if (member.status === '参加希望') {
+            statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } };
+            statusCell.font = { color: { argb: 'FFB45309' }, bold: true };
           } else {
             statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3F4F6' } };
             statusCell.font = { color: { argb: 'FF6B7280' } };
@@ -2125,6 +2137,19 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
                   })}
                 </div>
                 <p className="text-xs text-gray-400 mt-1.5">「全体」シートは常に出力されます</p>
+              </div>
+
+              {/* 参加希望者 */}
+              <div>
+                <p className="text-sm font-bold text-gray-700 mb-2">参加希望者</p>
+                <label
+                  className="flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer"
+                  style={exportShowHopeful ? { backgroundColor: '#fffbeb', borderColor: '#fcd34d' } : { backgroundColor: '#f9fafb', borderColor: '#e5e7eb' }}
+                >
+                  <input type="checkbox" checked={exportShowHopeful} onChange={() => setExportShowHopeful(v => !v)} />
+                  <span className="text-sm text-gray-800">参加希望者を含める（「参加希望」として出力）</span>
+                </label>
+                <p className="text-xs text-gray-400 mt-1.5">担当者ではないが参加希望に登録されたメンバーを、出欠欄に「参加希望」として追加します。</p>
               </div>
 
               {/* 追加する列 */}
