@@ -6,6 +6,7 @@ import { ChevronLeft, ChevronRight, Plus, X, Users as UsersIcon, UserPlus, Build
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { prefetch, endpoints, getCached, writeCache } from '../utils/dataCache';
+import { compareAcademic, academicRank } from '../utils/academicOrder';
 
 // 日付文字列（YYYY-MM-DD または ISO形式）をローカルタイムゾーンのDateオブジェクトに変換
 const parseDateString = (dateString: string): Date => {
@@ -1656,10 +1657,9 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
       ];
       // 行の並び替え（学年順 / 学科順）。学年は数値昇順(1年→)・未設定は末尾、第2優先はもう一方。
       const gradeNum = (g?: string) => { const m = String(g || '').match(/\d+/); return m ? parseInt(m[0]) : 999; };
-      const academicKey = (s?: string) => (s && s.trim() ? s : '￿');
       sorted.sort((a, b) => {
         const gradeAsc = gradeNum(a.grade) - gradeNum(b.grade);
-        const academicAsc = academicKey(a.academicDepartment).localeCompare(academicKey(b.academicDepartment), 'ja');
+        const academicAsc = compareAcademic(a.academicDepartment, b.academicDepartment);
         return exportSort === 'academic'
           ? (academicAsc || gradeAsc || a.name.localeCompare(b.name, 'ja'))
           : (gradeAsc || academicAsc || a.name.localeCompare(b.name, 'ja'));
@@ -1781,7 +1781,8 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
           buildSheet(label, label, `学年: ${label}`, list);
         }
       } else if (exportGroupBy === 'academic') {
-        const keys = Array.from(new Set(sorted.map(m => m.academicDepartment || '')));
+        const keys = Array.from(new Set(sorted.map(m => m.academicDepartment || '')))
+          .sort((a, b) => academicRank(a) - academicRank(b));
         for (const k of keys) {
           const list = sorted.filter(m => (m.academicDepartment || '') === k);
           const label = k || '学科未設定';

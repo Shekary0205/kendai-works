@@ -6,6 +6,7 @@ import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
+import { compareAcademic, academicRank } from '../utils/academicOrder';
 import { UserProfile } from './UserProfile';
 import { DepartmentManagement } from './DepartmentManagement';
 import { getCached, endpoints } from '../utils/dataCache';
@@ -506,10 +507,9 @@ export function MemberManagement({
       // 並び替え
       // 学年は数値昇順（1年→）、未設定は末尾。学科は日本語ロケール、未設定は末尾。
       const gradeNum = (g: string) => { const m = String(g || '').match(/\d+/); return m ? parseInt(m[0]) : 999; };
-      const academicKey = (s: string) => (s && s.trim() ? s : '￿');
       const sortedMembers = [...allMembers].sort((a, b) => {
         const gradeAsc = gradeNum(a.grade) - gradeNum(b.grade);
-        const academicAsc = academicKey(a.academicDepartment).localeCompare(academicKey(b.academicDepartment), 'ja');
+        const academicAsc = compareAcademic(a.academicDepartment, b.academicDepartment);
         if (matrixSort === 'grade') return gradeAsc || academicAsc || a.name.localeCompare(b.name, 'ja');
         if (matrixSort === 'academic') return academicAsc || gradeAsc || a.name.localeCompare(b.name, 'ja');
         if (matrixSort === 'name') return a.name.localeCompare(b.name, 'ja');
@@ -671,7 +671,8 @@ export function MemberManagement({
           buildSheet(label, label, `学年: ${label}`, sortedMembers.filter(m => (m.grade || '') === g));
         }
       } else if (matrixGroupBy === 'academic') {
-        const keys = Array.from(new Set(sortedMembers.map(m => m.academicDepartment || '')));
+        const keys = Array.from(new Set(sortedMembers.map(m => m.academicDepartment || '')))
+          .sort((a, b) => academicRank(a) - academicRank(b));
         for (const k of keys) {
           const label = k || '学科未設定';
           buildSheet(label, label, `学科: ${label}`, sortedMembers.filter(m => (m.academicDepartment || '') === k));
