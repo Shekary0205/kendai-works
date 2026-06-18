@@ -1108,9 +1108,6 @@ export function Board({
               >
                 <div className="flex items-start justify-between gap-2 mb-1.5">
                   <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-                    {p.pinned && (
-                      <span className="inline-flex items-center px-1.5 py-0.5 rounded-full animate-pin-appear" style={{ backgroundColor: '#fef3c7', color: '#b45309' }} title="ピン留め"><Pin style={{ width: '12px', height: '12px', fill: 'currentColor' }} /></span>
-                    )}
                     {p.visibility === 'department'
                       ? getPostDepartments(p).map(d => (
                           <span key={d} className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] bg-amber-100 text-amber-700 rounded-full"><Users style={{ width: '11px', height: '11px' }} />{d}</span>
