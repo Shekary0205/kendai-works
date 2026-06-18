@@ -1587,6 +1587,7 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
 
   // モーダル開閉アニメーション
   const attendanceModal = useAnimatedModal(showModal, () => setShowModal(false));
+  const customizeModal = useAnimatedModal(showCustomize, () => setShowCustomize(false));
 
   // フィルタ用：参加者全員を FilterableMember として渡す
   const filterableParticipants = useMemo(() => {
@@ -2103,14 +2104,14 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
       )}
 
       {/* Excel出力カスタマイズモーダル */}
-      {showCustomize && createPortal(
+      {customizeModal.render && createPortal(
         <div
-          className="fixed inset-0 flex items-end sm:items-center justify-center p-4 bg-black/50"
+          className={`fixed inset-0 flex items-end sm:items-center justify-center p-4 bg-black/50 ${customizeModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
           style={{ zIndex: 1000, backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
-          onClick={() => setShowCustomize(false)}
+          onClick={() => customizeModal.requestClose()}
         >
           <div
-            className="bg-white w-full max-w-md sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden"
+            className={`bg-white w-full max-w-md sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden ${customizeModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
             style={{ maxHeight: '85vh' }}
             onClick={e => e.stopPropagation()}
           >
@@ -2119,7 +2120,7 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
                 <SlidersHorizontal className="w-4 h-4 text-gray-600" />
                 出力のカスタマイズ
               </h3>
-              <button onClick={() => setShowCustomize(false)} className="p-1 hover:bg-gray-100 rounded">
+              <button onClick={() => customizeModal.requestClose()} className="p-1 hover:bg-gray-100 rounded">
                 <X className="w-5 h-5 text-gray-500" />
               </button>
             </div>
@@ -2219,13 +2220,13 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
 
             <div className="p-4 border-t flex-shrink-0 flex gap-2">
               <button
-                onClick={() => setShowCustomize(false)}
+                onClick={() => customizeModal.requestClose()}
                 className="flex-1 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 text-sm font-medium"
               >
                 閉じる
               </button>
               <button
-                onClick={() => { setShowCustomize(false); handleExportExcel(); }}
+                onClick={() => { customizeModal.requestClose(); handleExportExcel(); }}
                 disabled={exporting}
                 className="flex-1 py-2 text-white rounded-lg disabled:opacity-50 text-sm font-bold flex items-center justify-center gap-1.5"
                 style={{ backgroundColor: '#059669' }}

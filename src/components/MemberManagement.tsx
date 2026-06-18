@@ -5,6 +5,7 @@ import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
+import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { UserProfile } from './UserProfile';
 import { DepartmentManagement } from './DepartmentManagement';
 import { getCached, endpoints } from '../utils/dataCache';
@@ -81,7 +82,8 @@ export function MemberManagement({
   // 戻るボタンで部門管理画面 / メンバー詳細画面を閉じる
   useBackButtonClose(showDepartmentManagement, () => setShowDepartmentManagement(false));
   useBackButtonClose(!!selectedMember, () => setSelectedMember(null));
-  useBackButtonClose(showMatrixCustomize, () => setShowMatrixCustomize(false));
+  // マトリクスのカスタマイズモーダル（開閉アニメーション＋戻るボタン対応）
+  const matrixCustomizeModal = useAnimatedModal(showMatrixCustomize, () => setShowMatrixCustomize(false));
 
   // メンバー詳細から戻ったときに一覧のスクロール位置を復元するための保持。
   const listRootRef = useRef<HTMLDivElement>(null);
@@ -1225,14 +1227,14 @@ export function MemberManagement({
       />
 
       {/* 出席マトリクス出力 カスタマイズモーダル */}
-      {showMatrixCustomize && createPortal(
+      {matrixCustomizeModal.render && createPortal(
         <div
-          className="fixed inset-0 flex items-end sm:items-center justify-center p-4 bg-black/50"
+          className={`fixed inset-0 flex items-end sm:items-center justify-center p-4 bg-black/50 ${matrixCustomizeModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
           style={{ zIndex: 1000, backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
-          onClick={() => !matrixExporting && setShowMatrixCustomize(false)}
+          onClick={() => !matrixExporting && matrixCustomizeModal.requestClose()}
         >
           <div
-            className="bg-white w-full max-w-md sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden"
+            className={`bg-white w-full max-w-md sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden ${matrixCustomizeModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
             style={{ maxHeight: '85vh' }}
             onClick={e => e.stopPropagation()}
           >
@@ -1241,7 +1243,7 @@ export function MemberManagement({
                 <SlidersHorizontal className="w-4 h-4 text-gray-600" />
                 出席マトリクスの出力
               </h3>
-              <button onClick={() => !matrixExporting && setShowMatrixCustomize(false)} className="p-1 hover:bg-gray-100 rounded">
+              <button onClick={() => !matrixExporting && matrixCustomizeModal.requestClose()} className="p-1 hover:bg-gray-100 rounded">
                 <X className="w-5 h-5 text-gray-500" />
               </button>
             </div>
@@ -1384,14 +1386,14 @@ export function MemberManagement({
 
             <div className="p-4 border-t flex-shrink-0 flex gap-2">
               <button
-                onClick={() => setShowMatrixCustomize(false)}
+                onClick={() => matrixCustomizeModal.requestClose()}
                 disabled={matrixExporting}
                 className="flex-1 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 text-sm font-medium disabled:opacity-50"
               >
                 閉じる
               </button>
               <button
-                onClick={() => { setShowMatrixCustomize(false); handleExportMatrix(); }}
+                onClick={() => { matrixCustomizeModal.requestClose(); handleExportMatrix(); }}
                 disabled={matrixExporting}
                 className="flex-1 py-2 text-white rounded-lg disabled:opacity-50 text-sm font-bold flex items-center justify-center gap-1.5"
                 style={{ backgroundColor: '#059669' }}
