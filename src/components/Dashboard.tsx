@@ -980,15 +980,6 @@ export function Dashboard({
             <div className="px-4 py-4 space-y-4">
               {/* サマリーカード */}
               <div className="grid grid-cols-2 gap-3">
-                {unreadBoardCount > 0 && (
-                  <div onClick={() => setActiveTab('board')} className="bg-white rounded-xl p-4 shadow-sm cursor-pointer active:bg-gray-50">
-                    <div className="flex items-center gap-2 mb-1">
-                      <Newspaper className="w-4 h-4 text-indigo-600" />
-                      <span className="text-xs text-gray-500">未読のボード</span>
-                    </div>
-                    <p className="text-2xl font-bold text-indigo-600">{unreadBoardCount}</p>
-                  </div>
-                )}
                 {unreadTaskCount > 0 && (
                   <div onClick={() => setActiveTab('projects')} className="bg-white rounded-xl p-4 shadow-sm cursor-pointer active:bg-gray-50">
                     <div className="flex items-center gap-2 mb-1">
