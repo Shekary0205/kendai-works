@@ -1624,18 +1624,19 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
       const eventTimeStr = eventStartTime && eventEndTime ? `${eventStartTime} 〜 ${eventEndTime}` : '';
 
       // 4) 出力する列を構築（基本列＋カスタム列）
+      //    追加項目は名前の隣（出欠より左）に配置する
       type Col = { key: string; header: string; width: number };
       const cols: Col[] = [
         { key: 'no', header: 'No', width: 6 },
         { key: 'name', header: '名前', width: 24 },
-        { key: 'status', header: '出欠', width: 10 },
-        { key: 'time', header: '出席時刻', width: 14 },
       ];
       if (exportCols.grade) cols.push({ key: 'grade', header: '学年', width: 8 });
       if (exportCols.faculty) cols.push({ key: 'faculty', header: '学部', width: 18 });
       if (exportCols.academic) cols.push({ key: 'academic', header: '学科', width: 18 });
       if (exportCols.course) cols.push({ key: 'course', header: 'コース', width: 14 });
       if (exportCols.living) cols.push({ key: 'living', header: '生活状況', width: 12 });
+      cols.push({ key: 'status', header: '出欠', width: 10 });
+      cols.push({ key: 'time', header: '出席時刻', width: 14 });
       const colLetters = cols.map((_, i) => String.fromCharCode(65 + i));
       const lastCol = colLetters[colLetters.length - 1];
       const statusColIndex = cols.findIndex(c => c.key === 'status') + 1; // 1-based
