@@ -53,7 +53,7 @@ export function MemberManagement({
   });
   const [matrixEventScope, setMatrixEventScope] = useState<'ended' | 'all'>('ended');
   const [matrixOnlyWithParticipants, setMatrixOnlyWithParticipants] = useState(true);
-  const [matrixSort, setMatrixSort] = useState<'name' | 'rateDesc' | 'rateAsc'>('name');
+  const [matrixSort, setMatrixSort] = useState<'grade' | 'academic' | 'name' | 'rateDesc' | 'rateAsc'>('grade');
   // 参加希望(担当外だが参加希望)のメンバーを△で表示するか
   const [matrixShowHopeful, setMatrixShowHopeful] = useState(true);
   // マトリクスのデータ（モーダルでイベント列を選択するために事前取得し、出力時に再利用）
@@ -434,7 +434,7 @@ export function MemberManagement({
   };
 
   // マトリクス用データを取得（イベント一覧＋メンバー＋部門）。モーダル表示時と出力時に使用。
-  const loadMatrixData = async (): Promise<{ events: any[]; members: any[]; departments: string[] } | null> => {
+  const loadMatrixData = async (resetSelection = false): Promise<{ events: any[]; members: any[]; departments: string[] } | null> => {
     try {
       setMatrixDataLoading(true);
       const supabase = createClient();
@@ -448,6 +448,8 @@ export function MemberManagement({
       if (!res.ok || !r.success) { alert(r.error || '出席データの取得に失敗しました'); return null; }
       const data = { events: r.events || [], members: r.members || [], departments: r.departments || [] };
       setMatrixData(data);
+      // モーダルを開いた時は既定で全イベント未選択にする（全て除外＝全イベントのidを除外集合へ）
+      if (resetSelection) setMatrixExcludedEventIds((data.events || []).map((e: any) => e.id));
       return data;
     } catch (e) {
       console.error('[Matrix] load error:', e);
@@ -458,9 +460,9 @@ export function MemberManagement({
     }
   };
 
-  // カスタマイズモーダルを開いたらイベント一覧を取得（列にするイベントの選択用）
+  // カスタマイズモーダルを開いたらイベント一覧を取得（列にするイベントの選択用・既定は全未選択）
   useEffect(() => {
-    if (showMatrixCustomize) loadMatrixData();
+    if (showMatrixCustomize) loadMatrixData(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showMatrixCustomize]);
 
@@ -500,7 +502,14 @@ export function MemberManagement({
       const statById = new Map(allMembers.map(m => [m.id, stat(m)]));
 
       // 並び替え
+      // 学年は数値昇順（1年→）、未設定は末尾。学科は日本語ロケール、未設定は末尾。
+      const gradeNum = (g: string) => { const m = String(g || '').match(/\d+/); return m ? parseInt(m[0]) : 999; };
+      const academicKey = (s: string) => (s && s.trim() ? s : '￿');
       const sortedMembers = [...allMembers].sort((a, b) => {
+        const gradeAsc = gradeNum(a.grade) - gradeNum(b.grade);
+        const academicAsc = academicKey(a.academicDepartment).localeCompare(academicKey(b.academicDepartment), 'ja');
+        if (matrixSort === 'grade') return gradeAsc || academicAsc || a.name.localeCompare(b.name, 'ja');
+        if (matrixSort === 'academic') return academicAsc || gradeAsc || a.name.localeCompare(b.name, 'ja');
         if (matrixSort === 'name') return a.name.localeCompare(b.name, 'ja');
         const ra = statById.get(a.id)!.rate; const rb = statById.get(b.id)!.rate;
         const va = ra === null ? -1 : ra; const vb = rb === null ? -1 : rb;
@@ -1323,7 +1332,7 @@ export function MemberManagement({
               <div>
                 <p className="text-sm font-bold text-gray-700 mb-2">メンバーの並び順</p>
                 <div className="space-y-1.5">
-                  {[{ k: 'name', l: '名前順' }, { k: 'rateDesc', l: '出席率が高い順' }, { k: 'rateAsc', l: '出席率が低い順' }].map(o => {
+                  {[{ k: 'grade', l: '学年順（学科順）' }, { k: 'academic', l: '学科順（学年順）' }, { k: 'name', l: '名前順' }, { k: 'rateDesc', l: '出席率が高い順' }, { k: 'rateAsc', l: '出席率が低い順' }].map(o => {
                     const active = matrixSort === o.k;
                     return (
                       <label key={o.k} className={`flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer ${active ? 'bg-indigo-50 border-indigo-300' : 'bg-gray-50 border-gray-200'}`}>

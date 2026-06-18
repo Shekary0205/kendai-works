@@ -1476,6 +1476,8 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
   // Excel カスタム出力設定
   const [showCustomize, setShowCustomize] = useState(false);
   const [exportGroupBy, setExportGroupBy] = useState<'department' | 'grade' | 'academic' | 'none'>('department');
+  // 行の並び順（学年順 / 学科順）。既定は学年順（1年→昇順、第2優先で学科順）
+  const [exportSort, setExportSort] = useState<'grade' | 'academic'>('grade');
   const [exportCols, setExportCols] = useState<{ grade: boolean; faculty: boolean; academic: boolean; course: boolean; living: boolean }>({
     grade: false, faculty: false, academic: false, course: false, living: false,
   });
@@ -1651,6 +1653,16 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
               .map(h => ({ ...h, status: '参加希望' as const, attendedAt: '' }))
           : []),
       ];
+      // 行の並び替え（学年順 / 学科順）。学年は数値昇順(1年→)・未設定は末尾、第2優先はもう一方。
+      const gradeNum = (g?: string) => { const m = String(g || '').match(/\d+/); return m ? parseInt(m[0]) : 999; };
+      const academicKey = (s?: string) => (s && s.trim() ? s : '￿');
+      sorted.sort((a, b) => {
+        const gradeAsc = gradeNum(a.grade) - gradeNum(b.grade);
+        const academicAsc = academicKey(a.academicDepartment).localeCompare(academicKey(b.academicDepartment), 'ja');
+        return exportSort === 'academic'
+          ? (academicAsc || gradeAsc || a.name.localeCompare(b.name, 'ja'))
+          : (gradeAsc || academicAsc || a.name.localeCompare(b.name, 'ja'));
+      });
       type Row = typeof sorted[number];
 
       const cellValue = (member: Row, key: string, idx: number): any => {
@@ -2113,6 +2125,30 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 space-y-5">
+              {/* 並び順 */}
+              <div>
+                <p className="text-sm font-bold text-gray-700 mb-2">メンバーの並び順</p>
+                <div className="space-y-1.5">
+                  {[
+                    { key: 'grade', label: '学年順（学科順）' },
+                    { key: 'academic', label: '学科順（学年順）' },
+                  ].map(opt => {
+                    const checked = exportSort === opt.key;
+                    return (
+                      <label key={opt.key} className={`flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer ${checked ? 'bg-indigo-50 border-indigo-300' : 'bg-gray-50 border-gray-200'}`}>
+                        <input
+                          type="radio"
+                          name="exportSort"
+                          checked={checked}
+                          onChange={() => setExportSort(opt.key as any)}
+                        />
+                        <span className="text-sm text-gray-800">{opt.label}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
               {/* シートの分け方 */}
               <div>
                 <p className="text-sm font-bold text-gray-700 mb-2">シートの分け方</p>
