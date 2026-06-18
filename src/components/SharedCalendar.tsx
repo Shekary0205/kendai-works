@@ -2131,8 +2131,8 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
                 <p className="text-sm font-bold text-gray-700 mb-2">メンバーの並び順</p>
                 <div className="space-y-1.5">
                   {[
-                    { key: 'grade', label: '学年順（学科順）' },
-                    { key: 'academic', label: '学科順（学年順）' },
+                    { key: 'grade', label: '学年順' },
+                    { key: 'academic', label: '学科順' },
                   ].map(opt => {
                     const checked = exportSort === opt.key;
                     return (

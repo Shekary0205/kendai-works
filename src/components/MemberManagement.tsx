@@ -1334,7 +1334,7 @@ export function MemberManagement({
               <div>
                 <p className="text-sm font-bold text-gray-700 mb-2">メンバーの並び順</p>
                 <div className="space-y-1.5">
-                  {[{ k: 'grade', l: '学年順（学科順）' }, { k: 'academic', l: '学科順（学年順）' }, { k: 'name', l: '名前順' }, { k: 'rateDesc', l: '出席率が高い順' }, { k: 'rateAsc', l: '出席率が低い順' }].map(o => {
+                  {[{ k: 'grade', l: '学年順' }, { k: 'academic', l: '学科順' }, { k: 'name', l: '名前順' }, { k: 'rateDesc', l: '出席率が高い順' }, { k: 'rateAsc', l: '出席率が低い順' }].map(o => {
                     const active = matrixSort === o.k;
                     return (
                       <label key={o.k} className={`flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer ${active ? 'bg-indigo-50 border-indigo-300' : 'bg-gray-50 border-gray-200'}`}>
