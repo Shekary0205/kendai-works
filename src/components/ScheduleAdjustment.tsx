@@ -240,18 +240,18 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
             </div>
           </div>
           <div className="flex flex-wrap gap-2 mt-3">
-            <button onClick={() => handleCopy(selected)} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg text-white" style={{ backgroundColor: '#4f46e5' }}>
+            <button onClick={() => handleCopy(selected)} className="flex items-center gap-2 px-3 py-1.5 text-xs font-bold rounded-lg text-white" style={{ backgroundColor: '#4f46e5' }}>
               <Link2 className="w-3.5 h-3.5" />{copiedId === selected.id ? 'コピー済み' : 'リンクをコピー'}
             </button>
-            <button onClick={() => { setEditingResponse(null); setShowRespond(v => !v); }} disabled={selected.status === 'closed'} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+            <button onClick={() => { setEditingResponse(null); setShowRespond(v => !v); }} disabled={selected.status === 'closed'} className="flex items-center gap-2 px-3 py-1.5 text-xs font-bold rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-50">
               <Plus className="w-3.5 h-3.5" />自分の回答を追加
             </button>
             {canManage && (
               <>
-                <button onClick={() => handleToggleStatus(selected)} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50">
+                <button onClick={() => handleToggleStatus(selected)} className="flex items-center gap-2 px-3 py-1.5 text-xs font-bold rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50">
                   {selected.status === 'active' ? <><Lock className="w-3.5 h-3.5" />締め切る</> : <><Unlock className="w-3.5 h-3.5" />再開する</>}
                 </button>
-                <button onClick={() => handleDeletePoll(selected)} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg border" style={{ borderColor: '#fecaca', color: '#dc2626' }}>
+                <button onClick={() => handleDeletePoll(selected)} className="flex items-center gap-2 px-3 py-1.5 text-xs font-bold rounded-lg border" style={{ borderColor: '#fecaca', color: '#dc2626' }}>
                   <Trash2 className="w-3.5 h-3.5" />削除
                 </button>
               </>
@@ -323,7 +323,7 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
           <div className="text-center py-12">
             <Calendar className="w-14 h-14 text-gray-300 mx-auto mb-3" />
             <p className="text-gray-500 text-sm">日程調整はまだありません</p>
-            <button onClick={() => { resetCreate(); setShowCreate(true); }} className="mt-4 px-5 py-2 text-white rounded-lg text-sm" style={{ backgroundColor: '#4f46e5' }}>最初の日程調整を作成</button>
+            <button onClick={() => { resetCreate(); setShowCreate(true); }} className="mt-4 px-4 py-2 text-white rounded-lg text-sm" style={{ backgroundColor: '#4f46e5' }}>最初の日程調整を作成</button>
           </div>
         ) : (
           <div className="space-y-3">
@@ -395,7 +395,7 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
                 {draftCandidates.length > 0 && (
                   <div className="mt-3 flex flex-wrap gap-2">
                     {draftCandidates.map(cd => (
-                      <span key={cd.id} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs" style={{ backgroundColor: '#eef2ff', color: '#4338ca' }}>
+                      <span key={cd.id} className="inline-flex items-center gap-2 px-2 py-1 rounded-lg text-xs" style={{ backgroundColor: '#eef2ff', color: '#4338ca' }}>
                         <span className="whitespace-pre-line leading-tight">{cd.label.replace('\n', ' ')}</span>
                         <button onClick={() => removeCandidate(cd.id)}><X className="w-3.5 h-3.5" /></button>
                       </span>
@@ -406,7 +406,7 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
             </div>
             <div className="p-4 border-t flex-shrink-0 flex gap-2">
               <button onClick={() => createModal.requestClose()} className="flex-1 py-2 border border-gray-300 text-gray-700 rounded-lg text-sm font-medium hover:bg-gray-50">キャンセル</button>
-              <button onClick={handleCreate} disabled={creating || !title.trim() || draftCandidates.length === 0} className="flex-1 py-2 text-white rounded-lg text-sm font-bold disabled:opacity-50 flex items-center justify-center gap-1.5" style={{ backgroundColor: '#4f46e5' }}>
+              <button onClick={handleCreate} disabled={creating || !title.trim() || draftCandidates.length === 0} className="flex-1 py-2 text-white rounded-lg text-sm font-bold disabled:opacity-50 flex items-center justify-center gap-2" style={{ backgroundColor: '#4f46e5' }}>
                 {creating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}作成する
               </button>
             </div>

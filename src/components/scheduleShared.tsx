@@ -61,12 +61,12 @@ export function ScheduleResultsMatrix({ candidates, responses }: { candidates: C
       <table className="border-collapse text-sm" style={{ minWidth: '100%' }}>
         <thead>
           <tr>
-            <th className="px-3 py-2 text-left border border-gray-200" style={{ ...stickyName, backgroundColor: '#f9fafb', minWidth: '96px' }}>
+            <th className="px-3 py-3 text-left border border-gray-200" style={{ ...stickyName, backgroundColor: '#f9fafb', minWidth: '108px' }}>
               <span className="text-xs text-gray-500">名前</span>
             </th>
             {candidates.map(cand => (
-              <th key={cand.id} className="px-2 py-2 text-center border border-gray-200 align-bottom"
-                style={{ minWidth: '60px', backgroundColor: bestId === cand.id ? '#ecfdf5' : '#f9fafb' }}>
+              <th key={cand.id} className="px-3 py-3 text-center border border-gray-200 align-bottom"
+                style={{ minWidth: '78px', backgroundColor: bestId === cand.id ? '#ecfdf5' : '#f9fafb' }}>
                 <div className="text-[11px] text-gray-700 whitespace-pre-line leading-tight">{cand.label}</div>
                 {(() => {
                   const t = tallyCandidate(cand.id, responses);
@@ -85,21 +85,21 @@ export function ScheduleResultsMatrix({ candidates, responses }: { candidates: C
         <tbody>
           {responses.length === 0 ? (
             <tr>
-              <td colSpan={candidates.length + 1} className="px-3 py-6 text-center text-gray-400 border border-gray-200">
+              <td colSpan={candidates.length + 1} className="px-3 py-8 text-center text-gray-400 border border-gray-200">
                 まだ回答がありません
               </td>
             </tr>
           ) : responses.map(r => (
             <tr key={r.id}>
-              <td className="px-3 py-2 text-gray-800 border border-gray-200 truncate"
-                style={{ ...stickyName, backgroundColor: '#fff', maxWidth: '140px' }}
+              <td className="px-3 py-3 text-gray-800 border border-gray-200 truncate"
+                style={{ ...stickyName, backgroundColor: '#fff', maxWidth: '160px' }}
                 title={r.comment ? `${r.name}\n${r.comment}` : r.name}>
                 {r.name}
               </td>
               {candidates.map(cand => {
                 const m = r.marks?.[cand.id];
                 return (
-                  <td key={cand.id} className="px-2 py-2 text-center border border-gray-200"
+                  <td key={cand.id} className="px-3 py-3 text-center border border-gray-200"
                     style={{ color: m === 'maru' ? '#16a34a' : m === 'sankaku' ? '#ca8a04' : '#9ca3af', fontWeight: m === 'maru' ? 700 : 400 }}>
                     {markSymbol(m) || '・'}
                   </td>
@@ -148,9 +148,9 @@ export function ScheduleResponseForm({
   };
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-5">
       <div>
-        <label className="block text-xs text-gray-500 mb-1">名前 <span style={{ color: '#ef4444' }}>*</span></label>
+        <label className="block text-sm text-gray-600 mb-2">名前 <span style={{ color: '#ef4444' }}>*</span></label>
         <input
           type="text"
           value={name}
@@ -161,11 +161,11 @@ export function ScheduleResponseForm({
         />
       </div>
 
-      <div className="space-y-2">
+      <div className="space-y-3">
         {candidates.map(cand => (
-          <div key={cand.id} className="flex items-center justify-between gap-2 p-2 border border-gray-200 rounded-lg">
+          <div key={cand.id} className="flex items-center justify-between gap-3 p-3 border border-gray-200 rounded-xl">
             <span className="text-sm text-gray-800 flex-1 whitespace-pre-line leading-tight">{cand.label}</span>
-            <div className="flex gap-1 flex-shrink-0">
+            <div className="flex gap-2 flex-shrink-0">
               {MARKS.map(mk => {
                 const active = marks[cand.id] === mk.key;
                 return (
@@ -175,7 +175,7 @@ export function ScheduleResponseForm({
                     onClick={() => setMark(cand.id, mk.key)}
                     className="rounded-lg font-bold border transition-colors"
                     style={{
-                      width: '38px', height: '38px',
+                      width: '44px', height: '44px', fontSize: '18px',
                       ...(active
                         ? { backgroundColor: mk.bg, color: mk.color, borderColor: mk.color }
                         : { backgroundColor: '#fff', color: '#d1d5db', borderColor: '#e5e7eb' }),
@@ -191,7 +191,7 @@ export function ScheduleResponseForm({
       </div>
 
       <div>
-        <label className="block text-xs text-gray-500 mb-1">コメント（任意）</label>
+        <label className="block text-sm text-gray-600 mb-2">コメント（任意）</label>
         <textarea
           value={comment}
           onChange={(e) => setComment(e.target.value)}
@@ -202,16 +202,16 @@ export function ScheduleResponseForm({
         />
       </div>
 
-      <div className="flex gap-2 pt-1">
+      <div className="flex gap-3 pt-1">
         {onCancel && (
-          <button onClick={onCancel} className="flex-1 py-2 border border-gray-300 text-gray-700 rounded-lg text-sm font-medium hover:bg-gray-50">
+          <button onClick={onCancel} className="flex-1 py-3 border border-gray-300 text-gray-700 rounded-xl text-sm font-medium hover:bg-gray-50">
             キャンセル
           </button>
         )}
         <button
           onClick={submit}
           disabled={submitting || !name.trim()}
-          className="flex-1 py-2 text-white rounded-lg text-sm font-bold disabled:opacity-50"
+          className="flex-1 py-3 text-white rounded-xl text-sm font-bold disabled:opacity-50"
           style={{ backgroundColor: '#4f46e5' }}
         >
           {submitting ? '送信中...' : submitLabel}
