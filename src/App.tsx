@@ -6,6 +6,7 @@ import { PasswordResetForm } from './components/PasswordResetForm';
 import { UpdatePasswordForm } from './components/UpdatePasswordForm';
 import { OrganizationSelector } from './components/OrganizationSelector';
 import { Dashboard } from './components/Dashboard';
+import { ScheduleResponse } from './components/ScheduleResponse';
 import { Calendar, Newspaper, Users, X, Smartphone, Bell, Check } from 'lucide-react';
 import logoImage from 'figma:asset/338bfdeb86299bc349401f922f97a4d9c57b8c84.png';
 import { projectId, publicAnonKey } from './utils/supabase/info';
@@ -13,7 +14,7 @@ import { useIOSPWA } from './hooks/useIOSPWA';
 import { prefetchDashboardData } from './utils/dataCache';
 import { setNativePushUserId } from './utils/nativePushNotification';
 
-type ScreenType = 'login' | 'register' | 'passwordReset' | 'updatePassword' | 'organizationSelector' | 'dashboard';
+type ScreenType = 'login' | 'register' | 'passwordReset' | 'updatePassword' | 'organizationSelector' | 'dashboard' | 'scheduleResponse';
 
 interface Organization {
   id: string;
@@ -60,6 +61,8 @@ export default function App() {
   const initialScreen: ScreenType = cachedUser && cachedOrg ? 'dashboard' : 'login';
 
   const [currentScreen, setCurrentScreenState] = useState<ScreenType>(initialScreen);
+  // 日程調整（調整さん風）公開回答リンク用トークン
+  const [scheduleToken, setScheduleToken] = useState<string | null>(null);
   const [userData, setUserData] = useState<UserData | null>(cachedUser);
   const [selectedOrganization, setSelectedOrganization] = useState<Organization | null>(cachedOrg);
   // キャッシュがある場合はスピナーを出さない（楽観的UI）
@@ -268,6 +271,18 @@ export default function App() {
           localStorage.removeItem('pendingInviteToken');
           localStorage.removeItem('pendingInviteData');
         }
+      }
+
+      // 日程調整（調整さん風）公開回答リンクの検出。ログイン不要で回答ページを表示する。
+      const schedToken = params.get('schedule');
+      if (schedToken) {
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete('schedule');
+        window.history.replaceState(null, '', cleanUrl.toString());
+        setScheduleToken(schedToken);
+        setCurrentScreenState('scheduleResponse');
+        setLoading(false);
+        return;
       }
 
       // トークンベースのリカバリー（メールテンプレートからのリダイレクト）を処理
@@ -847,6 +862,16 @@ export default function App() {
           <p className="mt-4 text-gray-600">読み込み中...</p>
         </div>
       </div>
+    );
+  }
+
+  // 日程調整（調整さん風）公開回答ページ。ログイン状態に関わらずリンクから表示する。
+  if (currentScreen === 'scheduleResponse' && scheduleToken) {
+    return (
+      <ScheduleResponse
+        token={scheduleToken}
+        onExit={() => { window.location.href = window.location.pathname; }}
+      />
     );
   }
 

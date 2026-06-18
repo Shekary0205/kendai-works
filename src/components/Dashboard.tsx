@@ -9,6 +9,7 @@ import { Board } from './Board';
 import { Notifications, NotificationBadge, type Notification } from './Notifications';
 import { ProjectManagement } from './ProjectManagement';
 import { ManualManagement } from './ManualManagement';
+import { ScheduleAdjustment } from './ScheduleAdjustment';
 import { EquipmentManagement } from './EquipmentManagement';
 import { Survey } from './Survey';
 import { AccountingManagement } from './AccountingManagement';
@@ -51,7 +52,7 @@ interface DashboardProps {
 }
 
 type TabType = 'home' | 'board' | 'calendar' | 'projects' | 'more';
-type MoreSubView = null | 'accounting' | 'survey' | 'equipment' | 'manual' | 'members' | 'todo' | 'settings' | 'drive' | 'gmail';
+type MoreSubView = null | 'accounting' | 'survey' | 'equipment' | 'manual' | 'members' | 'todo' | 'settings' | 'drive' | 'gmail' | 'schedule';
 
 export function Dashboard({
   organizationName,
@@ -203,7 +204,7 @@ export function Dashboard({
   const [moreSubView, setMoreSubViewState] = useState<MoreSubView>(() => {
     const params = new URLSearchParams(window.location.search);
     const sub = params.get('sub');
-    if (sub && ['accounting', 'survey', 'equipment', 'manual', 'members', 'todo', 'settings', 'drive', 'gmail'].includes(sub)) {
+    if (sub && ['accounting', 'survey', 'equipment', 'manual', 'members', 'todo', 'settings', 'drive', 'gmail', 'schedule'].includes(sub)) {
       return sub as MoreSubView;
     }
     return null;
@@ -896,6 +897,7 @@ export function Dashboard({
   const moreMenuItems = [
     { id: 'accounting' as MoreSubView, label: '会計管理', icon: Wallet, bgColor: 'bg-emerald-100', iconColor: 'text-emerald-600', badge: accountingBadgeCount },
     { id: 'survey' as MoreSubView, label: 'アンケート', icon: ClipboardList, bgColor: 'bg-red-100', iconColor: 'text-red-600', badge: unreadSurveyCount },
+    { id: 'schedule' as MoreSubView, label: '日程調整', icon: Clock, bgColor: 'bg-green-100', iconColor: 'text-green-600', badge: 0 },
     { id: 'equipment' as MoreSubView, label: '備品管理', icon: Package, bgColor: 'bg-orange-100', iconColor: 'text-orange-600', badge: 0 },
     { id: 'manual' as MoreSubView, label: 'マニュアル', icon: BookOpen, bgColor: 'bg-gray-100', iconColor: 'text-gray-600', badge: 0 },
     { id: 'drive' as MoreSubView, label: 'Google Drive', icon: HardDrive, bgColor: 'bg-blue-100', iconColor: 'text-blue-600', badge: 0 },
@@ -1392,6 +1394,23 @@ export function Dashboard({
                   currentUserId={userId}
                   currentUserRole={currentUserRole}
                   onModalOpenChange={setInManualModal}
+                />
+              </div>
+            </div>
+          )}
+          {moreSubView === 'schedule' && (
+            <div className="flex-1 overflow-y-auto animate-view-enter">
+              <div className="px-4 py-4">
+                <button onClick={() => setMoreSubView(null)} className="mb-3 flex items-center text-gray-600 hover:text-gray-900 text-sm">
+                  <ArrowLeft className="w-4 h-4 mr-1" />戻る
+                </button>
+                <ScheduleAdjustment
+                  organizationName={organizationName}
+                  organizationId={organizationId}
+                  currentUserId={userId}
+                  currentUserName={userName}
+                  currentUserRole={currentUserRole}
+                  onBack={() => setMoreSubView(null)}
                 />
               </div>
             </div>

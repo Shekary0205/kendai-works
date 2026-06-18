@@ -1493,13 +1493,6 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                 <Plus className="w-5 h-5" />
                 セクションを追加
               </button>
-              <button
-                onClick={addScheduleSection}
-                className="flex-1 px-6 py-3 border-2 border-dashed border-green-300 text-green-600 rounded-xl hover:border-green-500 hover:text-green-700 hover:bg-green-50 transition-colors flex items-center justify-center gap-2"
-              >
-                <Calendar className="w-5 h-5" />
-                日程調整を追加
-              </button>
             </div>
             <button
               onClick={handleCreateSurvey}
