@@ -597,7 +597,14 @@ app.post("/make-server-04680042/auth/signup", async (c) => {
       return c.json({ error: "この招待コードは既に使用されています" }, 400);
     }
 
-    if (inviteData.expiresAt && new Date(inviteData.expiresAt) < new Date()) {
+    if (!inviteData.permanent && inviteData.expiresAt && new Date(inviteData.expiresAt) < new Date()) {
+      // 期限切れの招待コードは削除する
+      await kv.del(inviteCodeKey);
+      try {
+        const expOrgCodesKey = `org_invite_codes:${inviteData.organizationId}`;
+        const expOrgCodes = await kv.get(expOrgCodesKey) || [];
+        await kv.set(expOrgCodesKey, expOrgCodes.filter((cd: string) => `invite_code:${cd}` !== inviteCodeKey));
+      } catch (e) { console.error('Cleanup expired invite code error:', e); }
       return c.json({ error: "この招待コードは有効期限切れです" }, 400);
     }
 
@@ -833,13 +840,23 @@ app.get("/make-server-04680042/invite-codes/:organizationId", async (c) => {
     const orgCodesKey = `org_invite_codes:${organizationId}`;
     const codes = await kv.get(orgCodesKey) || [];
 
-    // 各招待コードの詳細情報を取得
+    // 各招待コードの詳細情報を取得（期限切れは削除して除外）
     const inviteCodes = [];
+    const validCodes = [];
     for (const code of codes) {
       const inviteData = await kv.get(`invite_code:${code}`);
-      if (inviteData) {
-        inviteCodes.push(inviteData);
+      if (!inviteData) continue; // 既に存在しないコードはリストから除外
+      // 永続でなく期限切れのコードは削除して一覧から除外
+      if (!inviteData.permanent && inviteData.expiresAt && new Date(inviteData.expiresAt) < new Date()) {
+        await kv.del(`invite_code:${code}`);
+        continue;
       }
+      inviteCodes.push(inviteData);
+      validCodes.push(code);
+    }
+    // クリーンアップ: 有効なコードのみ保持
+    if (validCodes.length !== codes.length) {
+      await kv.set(orgCodesKey, validCodes);
     }
 
     return c.json({

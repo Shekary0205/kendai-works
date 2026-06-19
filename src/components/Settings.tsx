@@ -1876,7 +1876,7 @@ export function Settings({
             </div>
 
             <div className="space-y-2">
-              {inviteCodes.filter((c: any) => !c.permanent).map((code) => (
+              {inviteCodes.filter((c: any) => !c.permanent && !(c.expiresAt && new Date(c.expiresAt) < new Date())).map((code) => (
                 <div key={code.code} className="flex items-center justify-between p-4 bg-gray-50 rounded-lg">
                   <div>
                     <p className="text-gray-900">コード: {code.code}</p>
@@ -1959,7 +1959,7 @@ export function Settings({
               </div>
 
               <div className="space-y-2 mt-2">
-                {inviteLinks.filter((link: any) => !link.permanent).map((link) => (
+                {inviteLinks.filter((link: any) => !link.permanent && !(link.expiresAt && new Date(link.expiresAt) < new Date())).map((link) => (
                   <div key={link.token} className="flex items-center justify-between p-4 bg-gray-50 rounded-lg">
                     <div className="min-w-0 flex-1 mr-3">
                       <p className="text-gray-900 text-sm truncate">
