@@ -41,6 +41,7 @@ interface Event {
   color: string;
   sharedWith?: string[];
   participatingOrganizations?: string;
+  participants_only?: boolean; // 限定公開（参加者にのみ表示）
   createdBy?: string;
   createdByName?: string;
   isShared?: boolean;
@@ -113,6 +114,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       createdBy: e.created_by, createdByName: e.createdByName,
       participants: e.participants || [], sharedWith: e.sharedWith || [],
       participatingOrganizations: e.participating_organizations || '',
+      participants_only: e.participants_only || false,
     }));
     const shared = (result.sharedEvents || []).map((e: any) => ({
       id: e.id, title: e.title, date: parseDateString(e.event_date),
@@ -121,6 +123,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       createdBy: e.created_by, createdByName: e.createdByName,
       participants: e.participants || [], isShared: true, sharedFrom: e.sharedFrom,
       participatingOrganizations: e.participating_organizations || '',
+      participants_only: e.participants_only || false,
     }));
     return { events: evs, sharedEvents: shared, hasCache: true };
   };
@@ -621,6 +624,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       })),
       sharedWith: sharedWithByEvent[e.id] || [],
       participating_organizations: e.participating_organizations || '',
+      participants_only: e.participants_only || false,
     }));
     const sharedEventsRaw = sharedEventsData.map(e => ({
       id: e.id,
@@ -639,7 +643,16 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       })),
       sharedFrom: orgNameMap.get(e.organization_id) || e.organization_id,
       participating_organizations: e.participating_organizations || '',
+      participants_only: e.participants_only || false,
     }));
+
+    // 限定公開（参加者にのみ表示）のイベントは、参加者または作成者のみに表示する
+    const canSee = (ev: any) =>
+      !ev.participants_only
+      || ev.created_by === currentUserId
+      || (ev.participants || []).some((p: { id: string }) => p.id === currentUserId);
+    const eventsRawVisible = eventsRaw.filter(canSee);
+    const sharedEventsRawVisible = sharedEventsRaw.filter(canSee);
 
     // 月切替時のホワイトアウトをなくすため、毎回 dataCache にも書き込む。
     // 次回同じ月に戻ってきた時 (および buildInitialFromCache が読む時) に
@@ -647,13 +660,13 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     try {
       writeCache(endpoints.events(organizationId, year, month), {
         success: true,
-        events: eventsRaw,
-        sharedEvents: sharedEventsRaw,
+        events: eventsRawVisible,
+        sharedEvents: sharedEventsRawVisible,
       });
     } catch {}
 
-    return { eventsRaw, sharedEventsRaw };
-  }, [organizationId, supabase]);
+    return { eventsRaw: eventsRawVisible, sharedEventsRaw: sharedEventsRawVisible };
+  }, [organizationId, supabase, currentUserId]);
 
   // 当該月のイベント取得（state 更新）
   const fetchEvents = useCallback(async () => {
@@ -676,6 +689,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
           ? { isShared: true, sharedFrom: e.sharedFrom }
           : { sharedWith: e.sharedWith || [] }),
         participatingOrganizations: e.participating_organizations || '',
+        participants_only: e.participants_only || false,
       });
 
       setEvents(eventsRaw.map(e => buildEvent(e, false)));
@@ -735,6 +749,8 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     color: string;
     participantIds: string[];
     sharedOrganizationIds: string[];
+    participatingOrganizations?: string;
+    participantsOnly?: boolean;
     sendNotification?: boolean;
   }) => {
     // 楽観的更新: 仮 ID で即座にローカル state に追加 → モーダル閉じる
@@ -755,6 +771,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       participants,
       sharedWith: [],
       createdBy: currentUserId,
+      participants_only: !!eventData.participantsOnly,
     };
     setEvents(prev => [...prev, optimistic]);
 
@@ -794,6 +811,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
               participants: serverEvent.participants || participants,
               sharedWith: serverEvent.sharedWith || [],
               participatingOrganizations: serverEvent.participating_organizations || '',
+              participants_only: !!serverEvent.participants_only,
             };
             setEvents(prev => prev.map(e => (e.id === tempId ? real : e)));
           } else {
@@ -826,6 +844,8 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     color: string;
     participantIds: string[];
     sharedOrganizationIds: string[];
+    participatingOrganizations?: string;
+    participantsOnly?: boolean;
   }) => {
     // ローカルに即時反映
     let previous: Event | undefined;
@@ -846,6 +866,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
         description: eventData.description,
         color: eventData.color,
         participants,
+        participants_only: !!eventData.participantsOnly,
       } : e);
     });
 
@@ -2703,6 +2724,8 @@ interface EventModalProps {
     color: string;
     participantIds: string[];
     sharedOrganizationIds: string[];
+    participatingOrganizations?: string;
+    participantsOnly?: boolean;
     sendNotification?: boolean;
   }) => Promise<void>;
   onDelete: (eventId: string) => Promise<void>;
@@ -2727,6 +2750,7 @@ function EventModal({ date, event, organizationId, organizationName, organizatio
   const [sharedWith, setSharedWith] = useState<string[]>(event?.sharedWith || []);
   const [participatingOrganizations, setParticipatingOrganizations] = useState(event?.participatingOrganizations || '');
   const [sendNotification, setSendNotification] = useState(true); // 新規作成時のみ使用、デフォルトON
+  const [participantsOnly, setParticipantsOnly] = useState<boolean>(event?.participants_only ?? false); // 限定公開（デフォルトOFF）
   const [saving, setSaving] = useState(false);
 
   const colorOptions = [
@@ -2768,6 +2792,7 @@ function EventModal({ date, event, organizationId, organizationName, organizatio
       participantIds: selectedParticipants,
       sharedOrganizationIds: sharedWith,
       participatingOrganizations,
+      participantsOnly,
       // 新規作成時のみ通知設定を送信（編集時は通知を送らない）
       sendNotification: !event ? sendNotification : false,
     });
@@ -2952,6 +2977,43 @@ function EventModal({ date, event, organizationId, organizationName, organizatio
                 選択中: {selectedParticipants.length}名
               </div>
             )}
+          </div>
+
+          {/* 限定公開（参加者にのみ表示）。新規・編集どちらでも表示。デフォルトOFF */}
+          <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 sm:p-4">
+            <button
+              type="button"
+              onClick={() => setParticipantsOnly(!participantsOnly)}
+              className="w-full flex items-center justify-between gap-3 text-left"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className={`w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 ${
+                  participantsOnly ? 'bg-blue-100' : 'bg-gray-200'
+                }`}>
+                  <UsersIcon className={`w-4 h-4 ${participantsOnly ? 'text-blue-600' : 'text-gray-500'}`} />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-gray-900">参加者にのみ表示</p>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    {participantsOnly
+                      ? '参加者に設定したメンバーのカレンダーにのみ表示されます'
+                      : '団体メンバー全員のカレンダーに表示されます'}
+                  </p>
+                </div>
+              </div>
+              {/* トグルスイッチ（横長ピル + 白丸ノブ） */}
+              <div
+                className={`relative h-7 w-12 rounded-full transition-colors duration-200 flex-shrink-0 ${
+                  participantsOnly ? 'bg-blue-600' : 'bg-gray-300'
+                }`}
+                aria-hidden="true"
+              >
+                <span
+                  className="absolute top-1 left-1 h-5 w-5 rounded-full bg-white shadow-md transition-transform duration-200"
+                  style={{ transform: participantsOnly ? 'translateX(20px)' : 'translateX(0)' }}
+                />
+              </div>
+            </button>
           </div>
 
           {/* プッシュ通知の送信設定（新規作成時のみ） */}

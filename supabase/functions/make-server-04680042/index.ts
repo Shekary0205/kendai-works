@@ -4012,6 +4012,7 @@ app.get("/make-server-04680042/events/:organizationId", async (c) => {
         return {
           ...event,
           participants: participantDetails,
+          participants_only: !!(event as any).participants_only,
           sharedWith: (sharedOrgs || []).map((s: { shared_organization_id: string }) => s.shared_organization_id),
           createdByName: creatorData?.user?.user_metadata?.name || 'Unknown',
         };
@@ -4074,6 +4075,7 @@ app.get("/make-server-04680042/events/:organizationId", async (c) => {
           return {
             ...event,
             participants: participantDetails,
+            participants_only: !!(event as any).participants_only,
             sharedFrom: orgMember?.organization_name || event.organization_id,
             isShared: true,
             createdByName: creatorData?.user?.user_metadata?.name || 'Unknown',
@@ -4082,10 +4084,16 @@ app.get("/make-server-04680042/events/:organizationId", async (c) => {
       );
     }
 
+    // 限定公開（参加者にのみ表示）のイベントは、参加者または作成者のみに返す
+    const isVisible = (ev: any) =>
+      !ev.participants_only
+      || ev.created_by === user.id
+      || (ev.participants || []).some((p: { id: string }) => p.id === user.id);
+
     return c.json({
       success: true,
-      events: eventsWithDetails,
-      sharedEvents: sharedEvents,
+      events: eventsWithDetails.filter(isVisible),
+      sharedEvents: (sharedEvents as any[]).filter(isVisible),
     });
 
   } catch (error) {
@@ -4192,6 +4200,7 @@ app.get("/make-server-04680042/events/:organizationId/:eventId", async (c) => {
       success: true,
       event: {
         ...event,
+        participants_only: !!event.participants_only,
         createdByName: creatorData?.user?.user_metadata?.name || 'Unknown',
       },
       participants: participantDetails,
@@ -4211,7 +4220,7 @@ app.post("/make-server-04680042/events/:organizationId", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
     const organizationId = c.req.param('organizationId');
-    const { title, date, startTime, endTime, location, description, color, participantIds, sharedOrganizationIds, participatingOrganizations, sendNotification } = await c.req.json();
+    const { title, date, startTime, endTime, location, description, color, participantIds, sharedOrganizationIds, participatingOrganizations, sendNotification, participantsOnly } = await c.req.json();
     // sendNotification: 未指定の場合は true（互換性のためデフォルトON）
     const shouldNotify = sendNotification !== false;
 
@@ -4260,6 +4269,7 @@ app.post("/make-server-04680042/events/:organizationId", async (c) => {
         color: color || 'bg-blue-500',
         created_by: user.id,
         participating_organizations: participatingOrganizations || '',
+        participants_only: !!participantsOnly,
       })
       .select()
       .single();
@@ -4350,7 +4360,7 @@ app.put("/make-server-04680042/events/:organizationId/:eventId", async (c) => {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
     const organizationId = c.req.param('organizationId');
     const eventId = c.req.param('eventId');
-    const { title, date, startTime, endTime, location, description, color, participantIds, sharedOrganizationIds, participatingOrganizations } = await c.req.json();
+    const { title, date, startTime, endTime, location, description, color, participantIds, sharedOrganizationIds, participatingOrganizations, participantsOnly } = await c.req.json();
 
     if (!accessToken) {
       return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
@@ -4402,6 +4412,7 @@ app.put("/make-server-04680042/events/:organizationId/:eventId", async (c) => {
         description: description || '',
         color: color || 'bg-blue-500',
         participating_organizations: participatingOrganizations || '',
+        participants_only: !!participantsOnly,
         updated_at: new Date().toISOString(),
       })
       .eq('id', eventId);
