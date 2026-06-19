@@ -268,9 +268,10 @@ export function Board({
     return () => window.removeEventListener('appRefresh', onRefresh);
   }, [fetchPosts]);
 
-  // 閲覧可能な投稿のみ（公開相手に含まれているものだけ。管理者でも非対象は出さない）
+  // 閲覧可能な投稿のみ。管理者は部門・個別を含む全ての投稿を閲覧できる。
   const visiblePosts = useMemo(() => {
     return posts.filter(p => {
+      if (isAdmin) return true; // 管理者は全投稿を閲覧可
       if (p.visibility === 'organization') return true;
       if (p.created_by === currentUserId) return true; // 自分の投稿は常に表示
       if (p.visibility === 'members') {
@@ -280,7 +281,7 @@ export function Board({
       // 部門公開: 自分が公開対象部門のいずれかに所属していれば閲覧可
       return getPostDepartments(p).some(d => myDepartments.includes(d));
     });
-  }, [posts, currentUserId, myDepartments]);
+  }, [posts, currentUserId, myDepartments, isAdmin]);
 
   const filteredPosts = useMemo(() => {
     let list = visiblePosts;
@@ -288,8 +289,8 @@ export function Board({
     if (deptFilter === 'organization') {
       list = list.filter(p => p.visibility === 'organization');
     } else if (deptFilter === 'members') {
-      // 個別: 自分宛(対象に自分が含まれる)の投稿
-      list = list.filter(p => p.visibility === 'members' && getPostMemberIds(p).includes(currentUserId));
+      // 個別: 管理者は全ての個別投稿、その他は自分宛(対象に自分が含まれる)のみ
+      list = list.filter(p => p.visibility === 'members' && (isAdmin || getPostMemberIds(p).includes(currentUserId)));
     } else if (deptFilter !== 'all') {
       list = list.filter(p => p.visibility === 'department' && getPostDepartments(p).includes(deptFilter));
     }
@@ -312,7 +313,7 @@ export function Board({
       }
       return 0; // 非ピンは元の順序（作成日降順）を維持
     });
-  }, [visiblePosts, search, deptFilter, currentUserId]);
+  }, [visiblePosts, search, deptFilter, currentUserId, isAdmin]);
 
   // 初回: 通知からの遷移で特定投稿を開く
   useEffect(() => {
