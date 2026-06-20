@@ -445,7 +445,8 @@ export function Dashboard({
     fetchAccountingCounts();
   }, [organizationId, activeTab]);
 
-  const moreBadgeCount = unreadSurveyCount + accountingBadgeCount;
+  // アンケートはリンク回答に統一したため、未回答バッジは表示しない
+  const moreBadgeCount = accountingBadgeCount;
 
   // 通知関連
   const markNotificationsByTypeAsRead = async (types: string[]) => {
@@ -896,7 +897,7 @@ export function Dashboard({
   // 「その他」メニュー定義
   const moreMenuItems = [
     { id: 'accounting' as MoreSubView, label: '会計管理', icon: Wallet, bgColor: 'bg-emerald-100', iconColor: 'text-emerald-600', badge: accountingBadgeCount },
-    { id: 'survey' as MoreSubView, label: 'アンケート', icon: ClipboardList, bgColor: 'bg-red-100', iconColor: 'text-red-600', badge: unreadSurveyCount },
+    { id: 'survey' as MoreSubView, label: 'アンケート', icon: ClipboardList, bgColor: 'bg-red-100', iconColor: 'text-red-600', badge: 0 },
     { id: 'schedule' as MoreSubView, label: '日程調整', icon: Clock, bgColor: 'bg-green-100', iconColor: 'text-green-600', badge: 0 },
     { id: 'equipment' as MoreSubView, label: '備品管理', icon: Package, bgColor: 'bg-orange-100', iconColor: 'text-orange-600', badge: 0 },
     { id: 'manual' as MoreSubView, label: 'マニュアル', icon: BookOpen, bgColor: 'bg-gray-100', iconColor: 'text-gray-600', badge: 0 },
@@ -998,15 +999,6 @@ export function Dashboard({
                       <span className="text-xs text-gray-500">支出伺い</span>
                     </div>
                     <p className="text-2xl font-bold text-emerald-600">{accountingBadgeCount}</p>
-                  </div>
-                )}
-                {unreadSurveyCount > 0 && (
-                  <div onClick={() => { setActiveTabState('more'); setMoreSubView('survey'); }} className="bg-white rounded-xl p-4 shadow-sm cursor-pointer active:bg-gray-50">
-                    <div className="flex items-center gap-2 mb-1">
-                      <ClipboardList className="w-4 h-4 text-red-600" />
-                      <span className="text-xs text-gray-500">未回答アンケート</span>
-                    </div>
-                    <p className="text-2xl font-bold text-red-600">{unreadSurveyCount}</p>
                   </div>
                 )}
               </div>

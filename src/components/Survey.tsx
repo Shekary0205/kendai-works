@@ -234,13 +234,14 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
     fetchSurveys();
   }, [organizationId]);
 
-  // ディープリンク: initialSurveyIdが指定された場合、そのアンケートの回答画面を開く
+  // ディープリンク: アプリ内回答は廃止したため、閲覧権限がある場合のみ結果を開く
   useEffect(() => {
     if (initialSurveyId && !loading && surveys.length > 0) {
       const targetSurvey = surveys.find(s => s.id === initialSurveyId);
-      if (targetSurvey) {
+      if (targetSurvey && (targetSurvey.created_by === currentUserId || (targetSurvey.result_viewers || []).includes(currentUserId))) {
         setSelectedSurvey(targetSurvey);
-        setView('respond');
+        fetchResponses(targetSurvey);
+        setView('results');
       }
       onInitialSurveyHandled?.();
     }
@@ -387,13 +388,6 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
     }
   };
 
-  // 作成画面に移動したときに接続済み団体を取得
-  useEffect(() => {
-    if (view === 'create') {
-      fetchConnectedOrganizations();
-      setSelectedSharedOrgs([]);
-    }
-  }, [view]);
 
   // クリップボードへコピー（フォールバック付き）
   const copyToClipboard = async (text: string): Promise<boolean> => {
@@ -454,16 +448,6 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
       }
     }
 
-    if (targetType === 'members' && targetMemberIds.length === 0) {
-      alert('送信先メンバーを1人以上選択してください');
-      return;
-    }
-
-    if (targetType === 'orgs' && selectedSharedOrgs.length === 0) {
-      alert('共有先の団体を1つ以上選択してください');
-      return;
-    }
-
     const hasScheduleSection = newSurveySections.some(s => s.type === 'schedule');
 
     setIsCreating(true);
@@ -484,21 +468,13 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
             description: newSurveyDescription.trim(),
             sections: newSurveySections,
             survey_type: hasScheduleSection ? 'schedule' : 'general',
-            targetType,
-            sharedOrganizations: targetType === 'orgs' ? selectedSharedOrgs : [],
-            targetMembers: targetType === 'members' ? targetMemberIds : [],
           }),
         }
       );
 
       const result = await response.json();
       if (response.ok && result.success) {
-        const sharedMessage = targetType === 'orgs' && selectedSharedOrgs.length > 0
-          ? `アンケートを作成し、${selectedSharedOrgs.length}つの団体と共有しました`
-          : targetType === 'members'
-          ? `アンケートを作成し、${targetMemberIds.length}名に送信しました`
-          : 'アンケートを作成しました';
-        alert(sharedMessage);
+        alert('アンケートを作成しました。一覧の共有ボタンから回答リンクをコピーできます。');
         resetCreateForm();
         setView('list');
         fetchSurveys();
@@ -513,72 +489,6 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
     }
   };
 
-  // アンケートに回答
-  const handleSubmitResponse = async () => {
-    if (!selectedSurvey) return;
-
-    // 締め切り済みなら回答不可
-    if (selectedSurvey.is_active === false) {
-      alert('このアンケートは締め切られています');
-      return;
-    }
-
-    // 必須質問のチェック
-    for (const section of selectedSurvey.sections) {
-      for (const question of section.questions) {
-        if (question.required) {
-          const answer = answers[question.id];
-          if (!answer || (Array.isArray(answer) && answer.length === 0)) {
-            alert(`「${question.question}」は必須項目です`);
-            return;
-          }
-        }
-      }
-    }
-
-    setIsSubmitting(true);
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-
-      // 共有アンケートの場合は元の団体IDを使用
-      const surveyOrgId = selectedSurvey.is_shared && selectedSurvey.source_organization_id
-        ? selectedSurvey.source_organization_id
-        : organizationId;
-
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/surveys/${surveyOrgId}/${selectedSurvey.id}/respond`,
-        {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            answers,
-            respondentOrganizationId: organizationId,
-          }),
-        }
-      );
-
-      const result = await response.json();
-      if (response.ok && result.success) {
-        alert('回答を送信しました');
-        onSurveyResponded?.(selectedSurvey.id);
-        setView('list');
-        setSelectedSurvey(null);
-        setAnswers({});
-        fetchSurveys();
-      } else {
-        alert(result.error || '回答の送信に失敗しました');
-      }
-    } catch (error) {
-      console.error('Failed to submit response:', error);
-      alert('回答の送信に失敗しました');
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
 
   // 回答一覧を取得
   const fetchResponses = async (survey: Survey) => {
@@ -1037,26 +947,11 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                       </div>
                     </div>
                     <div className="flex items-center gap-2 ml-4">
-                      {survey.has_responded ? (
-                        <span className="px-3 py-1 bg-green-100 text-green-700 rounded-lg text-sm flex items-center gap-1">
-                          <Check className="w-4 h-4" />
-                          回答済み
-                        </span>
-                      ) : survey.is_active === false ? (
+                      {survey.is_active === false && (
                         <span className="px-3 py-1 bg-gray-100 text-gray-500 rounded-lg text-sm flex items-center gap-1">
                           <Lock className="w-4 h-4" />
                           受付終了
                         </span>
-                      ) : (
-                        <button
-                          onClick={() => {
-                            setSelectedSurvey(survey);
-                            setView('respond');
-                          }}
-                          className="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors text-sm"
-                        >
-                          回答する
-                        </button>
                       )}
                       {(survey.created_by === currentUserId || (survey.result_viewers || []).includes(currentUserId)) && (
                         <button
@@ -1144,111 +1039,6 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
             </div>
           </div>
 
-          {/* 送信先 */}
-          <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-            <div className="flex items-center gap-2 mb-4">
-              <Users className="w-5 h-5 text-blue-600" />
-              <h3 className="text-gray-900 font-medium">送信先</h3>
-            </div>
-            <div className="space-y-3">
-              {/* ラジオボタン: 全メンバー */}
-              <label className={`flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${targetType === 'all' ? 'border-blue-500 bg-blue-50' : 'border-gray-200 hover:border-blue-300'}`}>
-                <input type="radio" name="targetType" checked={targetType === 'all'} onChange={() => { setTargetType('all'); setShowCrossOrgTarget(false); }} className="w-4 h-4 text-blue-600 focus:ring-blue-500" />
-                <div>
-                  <span className="text-gray-800 font-medium">全メンバーに送信</span>
-                  <p className="text-gray-500 text-xs mt-0.5">団体内の全メンバーにアンケートが表示されます</p>
-                </div>
-              </label>
-
-              {/* ラジオボタン: 接続済み他団体 */}
-              <label className={`flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${targetType === 'orgs' ? 'border-blue-500 bg-blue-50' : 'border-gray-200 hover:border-blue-300'}`}>
-                <input type="radio" name="targetType" checked={targetType === 'orgs'} onChange={() => { setTargetType('orgs'); setShowCrossOrgTarget(false); }} className="w-4 h-4 text-blue-600 focus:ring-blue-500" />
-                <div>
-                  <span className="text-gray-800 font-medium flex items-center gap-1"><Building2 className="w-4 h-4" />接続済み他団体に共有</span>
-                  <p className="text-gray-500 text-xs mt-0.5">接続済みの外部団体にアンケートを共有します</p>
-                </div>
-              </label>
-
-              {/* 他団体選択リスト */}
-              {targetType === 'orgs' && (
-                <div className="ml-7 space-y-2">
-                  {loadingConnectedOrgs ? (
-                    <div className="flex items-center justify-center py-4">
-                      <Loader2 className="w-5 h-5 animate-spin text-gray-400" />
-                    </div>
-                  ) : connectedOrganizations.length === 0 ? (
-                    <p className="text-gray-500 text-sm">接続済みの外部団体がありません</p>
-                  ) : (
-                    <>
-                      <p className="text-gray-600 text-sm">共有する団体を選択してください</p>
-                      {connectedOrganizations.map((org) => (
-                        <label key={org.id} className={`flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${selectedSharedOrgs.includes(org.id) ? 'border-blue-500 bg-blue-50' : 'border-gray-200 hover:border-blue-300'}`}>
-                          <input type="checkbox" checked={selectedSharedOrgs.includes(org.id)} onChange={(e) => { if (e.target.checked) { setSelectedSharedOrgs([...selectedSharedOrgs, org.id]); } else { setSelectedSharedOrgs(selectedSharedOrgs.filter(id => id !== org.id)); } }} className="w-4 h-4 text-blue-600 rounded focus:ring-blue-500" />
-                          <Building2 className="w-5 h-5 text-gray-500" />
-                          <span className="text-gray-800">{org.name}</span>
-                        </label>
-                      ))}
-                      {selectedSharedOrgs.length > 0 && (
-                        <p className="text-blue-600 text-sm">{selectedSharedOrgs.length}つの団体と共有します</p>
-                      )}
-                    </>
-                  )}
-                </div>
-              )}
-
-              {/* ラジオボタン: メンバーを選択 */}
-              <label className={`flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${targetType === 'members' ? 'border-blue-500 bg-blue-50' : 'border-gray-200 hover:border-blue-300'}`}>
-                <input type="radio" name="targetType" checked={targetType === 'members'} onChange={() => setTargetType('members')} className="w-4 h-4 text-blue-600 focus:ring-blue-500" />
-                <div>
-                  <span className="text-gray-800 font-medium flex items-center gap-1"><UserPlus className="w-4 h-4" />メンバーを選択して送信</span>
-                  <p className="text-gray-500 text-xs mt-0.5">特定のメンバーにのみアンケートを送信します</p>
-                </div>
-              </label>
-
-              {/* メンバー選択リスト */}
-              {targetType === 'members' && (
-                <div className="ml-7 space-y-2">
-                  {/* 自団体/他団体トグル */}
-                  {crossOrgMemberGroups.length > 0 && (
-                    <div className="flex gap-2">
-                      <button type="button" onClick={() => setShowCrossOrgTarget(false)} className={`px-3 py-1 text-xs rounded-full transition-colors ${!showCrossOrgTarget ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}>自団体</button>
-                      <button type="button" onClick={() => setShowCrossOrgTarget(true)} className={`px-3 py-1 text-xs rounded-full transition-colors flex items-center gap-1 ${showCrossOrgTarget ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}>
-                        <Building2 className="w-3 h-3" />他団体
-                      </button>
-                    </div>
-                  )}
-                  <div className="border border-gray-300 rounded-lg p-3 max-h-48 overflow-y-auto">
-                    {!showCrossOrgTarget ? (
-                      organizationMembers.filter(m => m.id !== currentUserId).map((member) => (
-                        <label key={member.id} className="flex items-center py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
-                          <input type="checkbox" checked={targetMemberIds.includes(member.id)} onChange={() => { if (targetMemberIds.includes(member.id)) { setTargetMemberIds(targetMemberIds.filter(id => id !== member.id)); } else { setTargetMemberIds([...targetMemberIds, member.id]); } }} className="w-4 h-4 text-blue-600 rounded focus:ring-2 focus:ring-blue-500" />
-                          <span className="ml-3 text-gray-700 text-sm">{member.name}</span>
-                        </label>
-                      ))
-                    ) : (
-                      crossOrgMemberGroups.map((group) => (
-                        <div key={group.organizationName}>
-                          <div className="flex items-center gap-1.5 py-1.5 px-2 bg-gray-50 rounded -mx-1 mb-1">
-                            <Building2 className="w-3 h-3 text-purple-500" />
-                            <span className="text-xs font-medium text-purple-600">{group.organizationName}</span>
-                          </div>
-                          {group.members.filter(m => m.id !== currentUserId).map((member) => (
-                            <label key={member.id} className="flex items-center py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
-                              <input type="checkbox" checked={targetMemberIds.includes(member.id)} onChange={() => { if (targetMemberIds.includes(member.id)) { setTargetMemberIds(targetMemberIds.filter(id => id !== member.id)); } else { setTargetMemberIds([...targetMemberIds, member.id]); } }} className="w-4 h-4 text-blue-600 rounded focus:ring-2 focus:ring-blue-500" />
-                              <span className="ml-3 text-gray-700 text-sm">{member.name}</span>
-                            </label>
-                          ))}
-                        </div>
-                      ))
-                    )}
-                  </div>
-                  {targetMemberIds.length > 0 && (
-                    <p className="text-blue-600 text-sm">{targetMemberIds.length}名に送信します</p>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
 
           {/* セクション一覧 */}
           {newSurveySections.map((section) => (
@@ -1559,169 +1349,6 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
         </div>
       )}
 
-      {/* アンケート回答 */}
-      {view === 'respond' && selectedSurvey && (
-        <div className="space-y-6">
-          {selectedSurvey.sections.map((section) => (
-            <div key={section.id} className={`bg-white rounded-2xl shadow-lg p-4 sm:p-6 ${section.type === 'schedule' ? 'border-l-4 border-green-500' : ''}`}>
-              <h3 className="text-lg font-medium text-gray-900 mb-4 flex items-center gap-2">
-                {section.type === 'schedule' && <Calendar className="w-5 h-5 text-green-600" />}
-                {section.title}
-              </h3>
-
-              {section.type === 'schedule' ? (
-                /* 日程調整セクションの回答 */
-                <div>
-                  <p className="text-sm text-gray-500 mb-3">各候補日時について参加可否を選択してください</p>
-                  <div className="flex items-center gap-4 mb-4 text-sm text-gray-600">
-                    <span className="flex items-center gap-1.5"><span className="w-6 h-6 bg-green-500 rounded-full flex items-center justify-center text-white text-sm font-bold">○</span>参加可能</span>
-                    <span className="flex items-center gap-1.5"><span className="w-6 h-6 bg-yellow-400 rounded-full flex items-center justify-center text-sm font-bold" style={{ color: '#333' }}>△</span>未定</span>
-                    <span className="flex items-center gap-1.5"><span className="w-6 h-6 bg-gray-300 rounded-full flex items-center justify-center text-sm font-bold" style={{ color: '#333' }}>×</span>参加不可</span>
-                  </div>
-                  <div className="space-y-4">
-                    {(() => {
-                      const question = section.questions[0];
-                      if (!question?.options) return null;
-                      const scheduleAnswers: Record<string, string> = (() => {
-                        try {
-                          const raw = answers[question.id];
-                          if (typeof raw === 'string' && raw.startsWith('{')) return JSON.parse(raw);
-                          return {};
-                        } catch { return {}; }
-                      })();
-                      // 日付ごとにグループ化
-                      const dateGroups: { date: string; slots: { option: string; timeLabel: string }[] }[] = [];
-                      for (const option of question.options) {
-                        // option format: "2026/3/29(日) 14:00〜16:00" or "2026/3/29(日) 終日"
-                        const spaceIdx = option.indexOf(') ');
-                        const datePart = spaceIdx >= 0 ? option.substring(0, spaceIdx + 1) : option;
-                        const timePart = spaceIdx >= 0 ? option.substring(spaceIdx + 2) : '終日';
-                        let group = dateGroups.find(g => g.date === datePart);
-                        if (!group) {
-                          group = { date: datePart, slots: [] };
-                          dateGroups.push(group);
-                        }
-                        group.slots.push({ option, timeLabel: timePart });
-                      }
-                      return dateGroups.map((group) => (
-                        <div key={group.date}>
-                          <div className="flex items-center gap-2 mb-2 px-1">
-                            <Calendar className="w-4 h-4 text-green-600 flex-shrink-0" />
-                            <span className="text-sm font-semibold text-gray-900">{group.date}</span>
-                          </div>
-                          <div className="space-y-2 ml-1">
-                            {group.slots.map((slot) => {
-                              const val = scheduleAnswers[slot.option] || '';
-                              return (
-                                <div key={slot.option} className="flex items-center justify-between p-3 sm:p-4 border border-gray-200 rounded-xl bg-gray-50">
-                                  <div className="flex items-center gap-2 flex-1 min-w-0">
-                                    <Clock className="w-4 h-4 text-gray-400 flex-shrink-0" />
-                                    <span className="text-sm font-medium text-gray-800">{slot.timeLabel}</span>
-                                  </div>
-                                  <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
-                                    {['○', '△', '×'].map(mark => (
-                                      <button
-                                        key={mark}
-                                        onClick={() => {
-                                          const newAns = { ...scheduleAnswers, [slot.option]: mark };
-                                          setAnswers({ ...answers, [question.id]: JSON.stringify(newAns) });
-                                        }}
-                                        className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full flex items-center justify-center text-base font-bold transition-all ${
-                                          val === mark
-                                            ? mark === '○' ? 'bg-green-500 text-white ring-2 ring-green-300 shadow-md'
-                                              : mark === '△' ? 'bg-yellow-400 ring-2 ring-yellow-300 shadow-md'
-                                              : 'bg-gray-400 ring-2 ring-gray-300 shadow-md'
-                                            : 'bg-white border-2 border-gray-200 text-gray-400 hover:border-gray-300 hover:bg-gray-50'
-                                        }`}
-                                        style={val === mark && mark !== '○' ? { color: '#333' } : undefined}
-                                      >{mark}</button>
-                                    ))}
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      ));
-                    })()}
-                  </div>
-                </div>
-              ) : (
-                /* 通常セクションの回答 */
-                <div className="space-y-6">
-                  {section.questions.map((question, questionIndex) => (
-                    <div key={question.id}>
-                      <label className="block text-gray-700 mb-2">
-                        Q{questionIndex + 1}. {question.question}
-                        {question.required && <span className="text-red-500 ml-1">*</span>}
-                      </label>
-
-                      {question.type === 'text' && (
-                        <textarea
-                          value={(answers[question.id] as string) || ''}
-                          onChange={(e) => setAnswers({ ...answers, [question.id]: e.target.value })}
-                          className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none"
-                          rows={3}
-                          placeholder="回答を入力"
-                        />
-                      )}
-
-                      {question.type === 'single' && (
-                        <div className="space-y-2">
-                          {question.options?.map((option, optionIndex) => (
-                            <label key={optionIndex} className="flex items-center gap-3 p-3 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer">
-                              <input type="radio" name={question.id} value={option} checked={answers[question.id] === option} onChange={(e) => setAnswers({ ...answers, [question.id]: e.target.value })} className="w-4 h-4 text-blue-500" />
-                              <span className="text-gray-700">{option}</span>
-                            </label>
-                          ))}
-                        </div>
-                      )}
-
-                      {question.type === 'multiple' && (
-                        <div className="space-y-2">
-                          {question.options?.map((option, optionIndex) => (
-                            <label key={optionIndex} className="flex items-center gap-3 p-3 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer">
-                              <input
-                                type="checkbox" value={option}
-                                checked={(answers[question.id] as string[] || []).includes(option)}
-                                onChange={(e) => {
-                                  const cur = (answers[question.id] as string[]) || [];
-                                  setAnswers({ ...answers, [question.id]: e.target.checked ? [...cur, option] : cur.filter(a => a !== option) });
-                                }}
-                                className="w-4 h-4 text-blue-500 rounded"
-                              />
-                              <span className="text-gray-700">{option}</span>
-                            </label>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          ))}
-
-          {/* 送信ボタン */}
-          <button
-            onClick={handleSubmitResponse}
-            disabled={isSubmitting}
-            className="w-full px-6 py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-xl hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md disabled:opacity-50 flex items-center justify-center gap-2"
-          >
-            {isSubmitting ? (
-              <>
-                <Loader2 className="w-5 h-5 animate-spin" />
-                送信中...
-              </>
-            ) : (
-              <>
-                <Check className="w-5 h-5" />
-                回答を送信
-              </>
-            )}
-          </button>
-        </div>
-      )}
 
       {/* 回答一覧 */}
       {view === 'results' && selectedSurvey && (
