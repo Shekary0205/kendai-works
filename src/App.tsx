@@ -7,6 +7,7 @@ import { UpdatePasswordForm } from './components/UpdatePasswordForm';
 import { OrganizationSelector } from './components/OrganizationSelector';
 import { Dashboard } from './components/Dashboard';
 import { ScheduleResponse } from './components/ScheduleResponse';
+import { SurveyResponse } from './components/SurveyResponse';
 import { Calendar, Newspaper, Users, X, Smartphone, Bell, Check } from 'lucide-react';
 import logoImage from 'figma:asset/338bfdeb86299bc349401f922f97a4d9c57b8c84.png';
 import { projectId, publicAnonKey } from './utils/supabase/info';
@@ -14,7 +15,7 @@ import { useIOSPWA } from './hooks/useIOSPWA';
 import { prefetchDashboardData } from './utils/dataCache';
 import { setNativePushUserId } from './utils/nativePushNotification';
 
-type ScreenType = 'login' | 'register' | 'passwordReset' | 'updatePassword' | 'organizationSelector' | 'dashboard' | 'scheduleResponse';
+type ScreenType = 'login' | 'register' | 'passwordReset' | 'updatePassword' | 'organizationSelector' | 'dashboard' | 'scheduleResponse' | 'surveyResponse';
 
 interface Organization {
   id: string;
@@ -63,6 +64,8 @@ export default function App() {
   const [currentScreen, setCurrentScreenState] = useState<ScreenType>(initialScreen);
   // 日程調整（調整さん風）公開回答リンク用トークン
   const [scheduleToken, setScheduleToken] = useState<string | null>(null);
+  // アンケート（調整さん風）公開回答リンク用トークン
+  const [surveyToken, setSurveyToken] = useState<string | null>(null);
   const [userData, setUserData] = useState<UserData | null>(cachedUser);
   const [selectedOrganization, setSelectedOrganization] = useState<Organization | null>(cachedOrg);
   // キャッシュがある場合はスピナーを出さない（楽観的UI）
@@ -281,6 +284,18 @@ export default function App() {
         window.history.replaceState(null, '', cleanUrl.toString());
         setScheduleToken(schedToken);
         setCurrentScreenState('scheduleResponse');
+        setLoading(false);
+        return;
+      }
+
+      // アンケート（調整さん風）公開回答リンクの検出。ログイン不要で回答ページを表示する。
+      const svToken = params.get('survey');
+      if (svToken) {
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete('survey');
+        window.history.replaceState(null, '', cleanUrl.toString());
+        setSurveyToken(svToken);
+        setCurrentScreenState('surveyResponse');
         setLoading(false);
         return;
       }
@@ -870,6 +885,16 @@ export default function App() {
     return (
       <ScheduleResponse
         token={scheduleToken}
+        onExit={() => { window.location.href = window.location.pathname; }}
+      />
+    );
+  }
+
+  // アンケート（調整さん風）公開回答ページ。ログイン状態に関わらずリンクから表示する。
+  if (currentScreen === 'surveyResponse' && surveyToken) {
+    return (
+      <SurveyResponse
+        token={surveyToken}
         onExit={() => { window.location.href = window.location.pathname; }}
       />
     );

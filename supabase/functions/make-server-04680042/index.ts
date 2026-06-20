@@ -16794,6 +16794,8 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
       created_by_name: user.user_metadata?.name || user.email,
       created_at: new Date().toISOString(),
       is_active: true,
+      // 調整さん風の公開回答リンク用トークン
+      public_token: crypto.randomUUID(),
     };
 
     // 送信先タイプを保存
@@ -16808,6 +16810,9 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
     const surveysKey = `surveys:${organizationId}`;
     const existingSurveys = await kv.get(surveysKey) || [];
     await kv.set(surveysKey, [newSurvey, ...existingSurveys]);
+
+    // 公開リンク用の逆引き（token -> organizationId/surveyId）
+    await kv.set(`survey_token:${newSurvey.public_token}`, { organizationId, surveyId: newSurvey.id });
 
     // 通知送信（送信先タイプに応じて分岐）
     const notifTitle = '新しいアンケート';
@@ -17264,6 +17269,139 @@ app.put("/make-server-04680042/surveys/:organizationId/:surveyId/viewers", async
   } catch (error) {
     console.error('Update survey viewers error:', error);
     return c.json({ error: `閲覧者更新中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// アンケートの公開回答リンク（調整さん風）用トークンを取得/生成（団体メンバー）
+app.post("/make-server-04680042/surveys/:organizationId/:surveyId/share-link", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const surveyId = c.req.param('surveyId');
+    if (!accessToken) return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+
+    const { data: membership } = await supabase
+      .from('organization_members').select('role')
+      .eq('user_id', user.id).eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const surveysKey = `surveys:${organizationId}`;
+    const surveys = await kv.get(surveysKey) || [];
+    const idx = surveys.findIndex((s: any) => s.id === surveyId);
+    if (idx === -1) return c.json({ error: 'アンケートが見つかりません' }, 404);
+
+    // 既存トークンが無ければ生成して永続化
+    let token = surveys[idx].public_token;
+    if (!token) {
+      token = crypto.randomUUID();
+      surveys[idx].public_token = token;
+      await kv.set(surveysKey, surveys);
+    }
+    // 逆引きを常に最新化
+    await kv.set(`survey_token:${token}`, { organizationId, surveyId });
+
+    return c.json({ success: true, token });
+  } catch (error) {
+    console.error('Survey share-link error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// 公開アンケート取得（認証不要）: トークンから設問を返す
+// 注: /surveys/:organizationId/:surveyId/respond 等のパラメータ経路との衝突を避けるため
+//     公開系は /public-survey/ プレフィックスで定義する。
+app.get("/make-server-04680042/public-survey/:token", async (c) => {
+  try {
+    const token = c.req.param('token');
+    if (!token) return c.json({ valid: false, error: 'トークンが必要です' }, 400);
+
+    const ref = await kv.get(`survey_token:${token}`);
+    if (!ref) return c.json({ valid: false, error: '無効なリンクです' }, 404);
+
+    const surveys = await kv.get(`surveys:${ref.organizationId}`) || [];
+    const survey = surveys.find((s: any) => s.id === ref.surveyId);
+    if (!survey) return c.json({ valid: false, error: 'アンケートが見つかりません' }, 404);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    let organizationName = '';
+    const { data: om } = await supabase
+      .from('organization_members').select('organization_name')
+      .eq('organization_id', ref.organizationId).limit(1).maybeSingle();
+    if (om) organizationName = om.organization_name || '';
+
+    return c.json({
+      valid: true,
+      survey: {
+        id: survey.id,
+        title: survey.title,
+        description: survey.description || '',
+        sections: (survey.sections || []).map((sec: any) => ({
+          id: sec.id,
+          title: sec.title,
+          questions: (sec.questions || []).map((q: any) => ({
+            id: q.id, type: q.type, question: q.question, options: q.options || [], required: !!q.required,
+          })),
+        })),
+        is_active: survey.is_active !== false,
+        createdByName: survey.created_by_name || '',
+        organizationName,
+      },
+    });
+  } catch (error) {
+    console.error('Get survey by token error:', error);
+    return c.json({ valid: false, error: 'アンケートの取得に失敗しました' }, 500);
+  }
+});
+
+// 公開アンケート回答（認証不要・アプリ未利用者でも回答可）
+app.post("/make-server-04680042/public-survey/:token/respond", async (c) => {
+  try {
+    const token = c.req.param('token');
+    const body = await c.req.json();
+    const respondentName = (body.respondentName || '').toString().trim();
+    const answers = (body.answers && typeof body.answers === 'object') ? body.answers : {};
+    if (!token) return c.json({ error: 'トークンが必要です' }, 400);
+    if (!respondentName) return c.json({ error: 'お名前を入力してください' }, 400);
+
+    const ref = await kv.get(`survey_token:${token}`);
+    if (!ref) return c.json({ error: '無効なリンクです' }, 404);
+
+    const surveysKey = `surveys:${ref.organizationId}`;
+    const surveys = await kv.get(surveysKey) || [];
+    const survey = surveys.find((s: any) => s.id === ref.surveyId);
+    if (!survey) return c.json({ error: 'アンケートが見つかりません' }, 404);
+    if (survey.is_active === false) return c.json({ error: 'このアンケートは締め切られています' }, 400);
+
+    const responsesKey = `survey_responses:${ref.surveyId}`;
+    const responses = await kv.get(responsesKey) || [];
+    const newResponse = {
+      id: crypto.randomUUID(),
+      survey_id: ref.surveyId,
+      user_id: null,
+      user_name: respondentName,
+      user_avatar_url: null,
+      organization_id: null,
+      organization_name: null,
+      external: true, // アプリ外（公開リンク）からの回答
+      answers,
+      submitted_at: new Date().toISOString(),
+    };
+    await kv.set(responsesKey, [...responses, newResponse]);
+
+    return c.json({ success: true, message: '回答を送信しました' });
+  } catch (error) {
+    console.error('Public survey respond error:', error);
+    return c.json({ error: `回答送信中にエラーが発生しました: ${error.message}` }, 500);
   }
 });
 

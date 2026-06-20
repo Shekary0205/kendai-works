@@ -181,6 +181,8 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
   // アンケート回答用の状態
   const [answers, setAnswers] = useState<{ [questionId: string]: string | string[] }>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // 公開回答リンクをコピーしたアンケートID（コピー済み表示用）
+  const [copiedSurveyId, setCopiedSurveyId] = useState<string | null>(null);
 
   // 送信先選択用の状態
   const [targetType, setTargetType] = useState<'all' | 'orgs' | 'members'>('all');
@@ -392,6 +394,38 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
       setSelectedSharedOrgs([]);
     }
   }, [view]);
+
+  // クリップボードへコピー（フォールバック付き）
+  const copyToClipboard = async (text: string): Promise<boolean> => {
+    try { await navigator.clipboard.writeText(text); return true; } catch {}
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.focus(); ta.select();
+      const ok = document.execCommand('copy'); document.body.removeChild(ta); return ok;
+    } catch { return false; }
+  };
+
+  // 公開回答リンク（調整さん風）を取得してコピー
+  const handleCopyShareLink = async (survey: Survey) => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) { alert('ログインセッションが切れています'); return; }
+      const res = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/surveys/${organizationId}/${survey.id}/share-link`,
+        { method: 'POST', headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' } },
+      );
+      const r = await res.json();
+      if (!res.ok || !r.success) { alert(r.error || 'リンクの生成に失敗しました'); return; }
+      const url = `${window.location.origin}${window.location.pathname}?survey=${r.token}`;
+      const ok = await copyToClipboard(url);
+      if (ok) { setCopiedSurveyId(survey.id); setTimeout(() => setCopiedSurveyId(null), 2000); }
+      else { window.prompt('以下のリンクをコピーしてください', url); }
+    } catch (e) {
+      console.error('[Survey] share-link error', e);
+      alert('リンクの生成に失敗しました');
+    }
+  };
 
   // アンケートを作成
   const handleCreateSurvey = async () => {
@@ -1035,6 +1069,16 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                           title="回答一覧"
                         >
                           <BarChart3 className="w-5 h-5" />
+                        </button>
+                      )}
+                      {/* 公開回答リンクのコピー（作成者のみ・調整さん風） */}
+                      {survey.created_by === currentUserId && !survey.is_shared && (
+                        <button
+                          onClick={(e) => { e.stopPropagation(); handleCopyShareLink(survey); }}
+                          className="p-2 text-gray-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
+                          title={copiedSurveyId === survey.id ? 'コピーしました' : '回答リンクをコピー'}
+                        >
+                          {copiedSurveyId === survey.id ? <Check className="w-5 h-5" style={{ color: '#16a34a' }} /> : <Share2 className="w-5 h-5" />}
                         </button>
                       )}
                       {/* 締め切りボタン: 作成者かつまだ受付中の場合のみ表示 */}
