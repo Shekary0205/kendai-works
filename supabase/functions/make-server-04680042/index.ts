@@ -5473,79 +5473,73 @@ app.get("/make-server-04680042/projects/:organizationId", async (c) => {
       return c.json({ error: 'プロジェクトの取得に失敗しました' }, 500);
     }
 
-    // 各プロジェクトの担当者とタスクを取得
-    const projectsWithDetails = await Promise.all(
-      (projects || []).map(async (project: { id: string; created_by: string }) => {
-        // 担当者取得
-        const { data: assignees } = await supabase
-          .from('project_assignees')
-          .select('user_id')
-          .eq('project_id', project.id);
-
-        const assigneeDetails = await Promise.all(
-          (assignees || []).map(async (a: { user_id: string }) => {
-            const { data: userData } = await supabase.auth.admin.getUserById(a.user_id);
-            return {
-              id: a.user_id,
-              name: userData?.user?.user_metadata?.name || 'Unknown',
-            };
-          })
-        );
-
-        // タスク取得
-        const { data: tasks } = await supabase
-          .from('project_tasks')
-          .select('*')
-          .eq('project_id', project.id)
-          .order('created_at', { ascending: true });
-
-        // タスクの担当者と作成者取得
-        const tasksWithAssignees = await Promise.all(
-          (tasks || []).map(async (task: { id: string; created_by: string }) => {
-            const { data: taskAssignees } = await supabase
-              .from('task_assignees')
-              .select('user_id')
-              .eq('task_id', task.id);
-
-            const taskAssigneeDetails = await Promise.all(
-              (taskAssignees || []).map(async (ta: { user_id: string }) => {
-                const { data: userData } = await supabase.auth.admin.getUserById(ta.user_id);
-                return {
-                  id: ta.user_id,
-                  name: userData?.user?.user_metadata?.name || 'Unknown',
-                };
-              })
-            );
-
-            // タスク作成者の名前を取得
-            const { data: taskCreatorData } = await supabase.auth.admin.getUserById(task.created_by);
-
-            return {
-              ...task,
-              assignees: taskAssigneeDetails,
-              createdByName: taskCreatorData?.user?.user_metadata?.name || 'Unknown',
-            };
-          })
-        );
-
-        // 作成者の名前を取得
-        const { data: creatorData } = await supabase.auth.admin.getUserById(project.created_by);
-
-        // 進捗を計算
-        const completedTasks = tasksWithAssignees.filter((t: { completed: boolean }) => t.completed).length;
-        const progress = tasksWithAssignees.length > 0
-          ? Math.round((completedTasks / tasksWithAssignees.length) * 100)
-          : 0;
-
-        return {
-          ...project,
-          assignees: assigneeDetails,
-          tasks: tasksWithAssignees,
-          progress,
-          createdByName: creatorData?.user?.user_metadata?.name || 'Unknown',
-        };
-      })
+    // 全ユーザー名を一度だけ取得してマップ化（担当者・作成者ごとの
+    // auth.admin.getUserById 呼び出し（N+1）を回避して高速化）
+    const { data: allUsersForNames } = await supabase.auth.admin.listUsers({ perPage: 1000 });
+    const userNameMap = new Map<string, string>(
+      (allUsersForNames?.users || []).map((u: any) => [u.id, u.user_metadata?.name || 'Unknown'])
     );
+    const getName = (id: string) => userNameMap.get(id) || 'Unknown';
+
+    // 各プロジェクトの担当者・タスク・タスク担当者をまとめて取得（N+1を回避）
+    const ownProjectIds = (projects || []).map((p: { id: string }) => p.id);
+    const [projAssigneeRes, ownTaskRes] = await Promise.all([
+      ownProjectIds.length > 0
+        ? supabase.from('project_assignees').select('project_id, user_id').in('project_id', ownProjectIds)
+        : Promise.resolve({ data: [] }),
+      ownProjectIds.length > 0
+        ? supabase.from('project_tasks').select('*').in('project_id', ownProjectIds).order('created_at', { ascending: true })
+        : Promise.resolve({ data: [] }),
+    ]);
+    const ownTaskRows = (ownTaskRes.data || []) as Array<{ id: string; project_id: string; created_by: string; completed: boolean }>;
+    const ownTaskIds = ownTaskRows.map((t) => t.id);
+    const { data: ownTaskAssigneeRows } = ownTaskIds.length > 0
+      ? await supabase.from('task_assignees').select('task_id, user_id').in('task_id', ownTaskIds)
+      : { data: [] };
+
+    // project_id / task_id ごとに担当者をグループ化
+    const projAssigneeMap = new Map<string, string[]>();
+    for (const r of (projAssigneeRes.data || []) as Array<{ project_id: string; user_id: string }>) {
+      const arr = projAssigneeMap.get(r.project_id) || [];
+      arr.push(r.user_id);
+      projAssigneeMap.set(r.project_id, arr);
+    }
+    const taskAssigneeMap = new Map<string, string[]>();
+    for (const r of (ownTaskAssigneeRows || []) as Array<{ task_id: string; user_id: string }>) {
+      const arr = taskAssigneeMap.get(r.task_id) || [];
+      arr.push(r.user_id);
+      taskAssigneeMap.set(r.task_id, arr);
+    }
+    const tasksByProject = new Map<string, any[]>();
+    for (const t of ownTaskRows) {
+      const arr = tasksByProject.get(t.project_id) || [];
+      arr.push(t);
+      tasksByProject.set(t.project_id, arr);
+    }
+
+    const projectsWithDetails = (projects || []).map((project: { id: string; created_by: string }) => {
+      const assigneeDetails = (projAssigneeMap.get(project.id) || []).map((uid) => ({ id: uid, name: getName(uid) }));
+
+      const tasksWithAssignees = (tasksByProject.get(project.id) || []).map((task: { id: string; created_by: string }) => ({
+        ...task,
+        assignees: (taskAssigneeMap.get(task.id) || []).map((uid) => ({ id: uid, name: getName(uid) })),
+        createdByName: getName(task.created_by),
+      }));
+
+      // 進捗を計算
+      const completedTasks = tasksWithAssignees.filter((t: { completed: boolean }) => t.completed).length;
+      const progress = tasksWithAssignees.length > 0
+        ? Math.round((completedTasks / tasksWithAssignees.length) * 100)
+        : 0;
+
+      return {
+        ...project,
+        assignees: assigneeDetails,
+        tasks: tasksWithAssignees,
+        progress,
+        createdByName: getName(project.created_by),
+      };
+    });
 
     // 他団体プロジェクト（接続済み団体のメンバーが担当者として含まれているもの）を取得
     // ルール: 別団体 X のプロジェクトが現団体 Y に表示されるのは、
@@ -5684,12 +5678,10 @@ app.get("/make-server-04680042/projects/:organizationId", async (c) => {
                   .select('user_id')
                   .eq('project_id', project.id);
 
-                const assigneeDetails = await Promise.all(
-                  (assignees || []).map(async (a: { user_id: string }) => {
-                    const { data: userData } = await supabase.auth.admin.getUserById(a.user_id);
-                    return { id: a.user_id, name: userData?.user?.user_metadata?.name || 'Unknown' };
-                  })
-                );
+                const assigneeDetails = (assignees || []).map((a: { user_id: string }) => ({
+                  id: a.user_id,
+                  name: getName(a.user_id),
+                }));
 
                 const { data: tasks } = await supabase
                   .from('project_tasks')
@@ -5703,18 +5695,14 @@ app.get("/make-server-04680042/projects/:organizationId", async (c) => {
                       .from('task_assignees')
                       .select('user_id')
                       .eq('task_id', task.id);
-                    const taskAssigneeDetails = await Promise.all(
-                      (taskAssignees || []).map(async (ta: { user_id: string }) => {
-                        const { data: userData } = await supabase.auth.admin.getUserById(ta.user_id);
-                        return { id: ta.user_id, name: userData?.user?.user_metadata?.name || 'Unknown' };
-                      })
-                    );
-                    const { data: taskCreatorData } = await supabase.auth.admin.getUserById(task.created_by);
-                    return { ...task, assignees: taskAssigneeDetails, createdByName: taskCreatorData?.user?.user_metadata?.name || 'Unknown' };
+                    const taskAssigneeDetails = (taskAssignees || []).map((ta: { user_id: string }) => ({
+                      id: ta.user_id,
+                      name: getName(ta.user_id),
+                    }));
+                    return { ...task, assignees: taskAssigneeDetails, createdByName: getName(task.created_by) };
                   })
                 );
 
-                const { data: creatorData } = await supabase.auth.admin.getUserById(project.created_by);
                 const completedTasks = tasksWithAssignees.filter((t: { completed: boolean }) => t.completed).length;
                 const progress = tasksWithAssignees.length > 0 ? Math.round((completedTasks / tasksWithAssignees.length) * 100) : 0;
 
@@ -5723,7 +5711,7 @@ app.get("/make-server-04680042/projects/:organizationId", async (c) => {
                   assignees: assigneeDetails,
                   tasks: tasksWithAssignees,
                   progress,
-                  createdByName: creatorData?.user?.user_metadata?.name || 'Unknown',
+                  createdByName: getName(project.created_by),
                   source_organization_id: project.organization_id,
                   source_organization_name: orgNameMap[project.organization_id] || 'Unknown',
                 };
