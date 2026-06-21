@@ -60,7 +60,6 @@ interface Task {
   id: string;
   title: string;
   dueDate: Date;
-  type: 'todo' | 'project';
   completed: boolean;
   projectName?: string;
   projectId?: string;
@@ -84,7 +83,7 @@ interface SharedCalendarProps {
   organizationMembers: Member[];
   currentUserId: string;
   userRole?: 'admin' | 'member';
-  onNavigateToTask?: (taskType: 'todo' | 'project', taskId: string, projectId?: string) => void;
+  onNavigateToTask?: (taskId: string, projectId?: string) => void;
   initialShowTasks?: boolean;
   onShowTasksChange?: (show: boolean) => void;
   onModalOpenChange?: (open: boolean) => void;
@@ -202,42 +201,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
 
-      const year = currentDate.getFullYear();
-      const month = currentDate.getMonth() + 1;
-
       const allTasks: Task[] = [];
-      // Todoリストのタスクを優先するため、プロジェクトIDとタイトルの組み合わせを記録
-      const todoProjectTaskKeys = new Set<string>();
-
-      // Todoリストからタスクを取得（filter=allですべてのタスクを取得）
-      const todoResponse = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/todos/${organizationId}?filter=all`,
-        {
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-          },
-        }
-      );
-
-      const todoResult = await todoResponse.json();
-      if (todoResponse.ok && todoResult.success) {
-        const todoTasks = (todoResult.todos || [])
-          .filter((t: { due_date?: string }) => t.due_date)
-          .map((t: { id: string; title: string; due_date: string; completed: boolean; project?: { id: string } }) => {
-            // プロジェクトに関連するTodoタスクの場合、プロジェクトIDとタイトルの組み合わせを記録
-            if (t.project?.id) {
-              todoProjectTaskKeys.add(`${t.project.id}:${t.title}`);
-            }
-            return {
-              id: t.id,
-              title: t.title,
-              dueDate: parseDateString(t.due_date),
-              type: 'todo' as const,
-              completed: t.completed,
-            };
-          });
-        allTasks.push(...todoTasks);
-      }
 
       // プロジェクト管理からタスクを取得（プロジェクト一覧にタスクが含まれている）
       const projectResponse = await fetch(
@@ -252,19 +216,12 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       const projectResult = await projectResponse.json();
       if (projectResponse.ok && projectResult.success) {
         for (const project of projectResult.projects || []) {
-          // プロジェクトに含まれるタスクを取得（Todoリストに既にあるタスクは除外）
           const projectTasks = (project.tasks || [])
-            .filter((t: { id: string; title: string; due_date?: string }) => {
-              if (!t.due_date) return false;
-              // プロジェクトIDとタイトルの組み合わせでTodoリストに既に存在するか確認
-              const key = `${project.id}:${t.title}`;
-              return !todoProjectTaskKeys.has(key);
-            })
+            .filter((t: { id: string; title: string; due_date?: string }) => !!t.due_date)
             .map((t: { id: string; title: string; due_date: string; completed: boolean }) => ({
               id: t.id,
               title: t.title,
               dueDate: parseDateString(t.due_date),
-              type: 'project' as const,
               completed: t.completed,
               projectName: project.name,
               projectId: project.id,
@@ -294,66 +251,27 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
 
       const headers = { 'Authorization': `Bearer ${session.access_token}` };
 
-      // 各団体のタスクを並列取得（団体ごとのTodo/Projectも並列で取得）
+      // 各団体のプロジェクトタスクを並列取得
       const perOrgTasks = await Promise.all(
         orgIds.map(async (orgId) => {
           const org = userOrganizations.find(o => o.id === orgId);
           const orgName = org?.name || '他団体';
-          // プロジェクトIDとタイトルの組み合わせを記録
-          const todoProjectTaskKeys = new Set<string>();
           const orgTasks: Task[] = [];
 
-          // Todoリストとプロジェクト管理を並列で取得
-          const [todoResponse, projectResponse] = await Promise.all([
-            fetch(
-              `https://${projectId}.supabase.co/functions/v1/make-server-04680042/todos/${orgId}?filter=all`,
-              { headers }
-            ),
-            fetch(
-              `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${orgId}`,
-              { headers }
-            ),
-          ]);
-
-          const todoResult = await todoResponse.json();
-          if (todoResponse.ok && todoResult.success) {
-            const todoTasks = (todoResult.todos || [])
-              .filter((t: { due_date?: string }) => t.due_date)
-              .map((t: { id: string; title: string; due_date: string; completed: boolean; description?: string; assignees?: { id: string; name: string }[]; project?: { id: string } }) => {
-                // プロジェクトに関連するTodoタスクの場合、プロジェクトIDとタイトルの組み合わせを記録
-                if (t.project?.id) {
-                  todoProjectTaskKeys.add(`${t.project.id}:${t.title}`);
-                }
-                return {
-                  id: t.id,
-                  title: t.title,
-                  dueDate: parseDateString(t.due_date),
-                  type: 'todo' as const,
-                  completed: t.completed,
-                  description: t.description,
-                  assignees: t.assignees,
-                  fromOrganizationId: orgId,
-                  fromOrganizationName: orgName,
-                };
-              });
-            orgTasks.push(...todoTasks);
-          }
+          const projectResponse = await fetch(
+            `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${orgId}`,
+            { headers }
+          );
 
           const projectResult = await projectResponse.json();
           if (projectResponse.ok && projectResult.success) {
             for (const project of projectResult.projects || []) {
               const projectTasks = (project.tasks || [])
-                .filter((t: { id: string; title: string; due_date?: string }) => {
-                  if (!t.due_date) return false;
-                  // プロジェクトIDとタイトルの組み合わせでTodoリストに既に存在するか確認
-                  const key = `${project.id}:${t.title}`;
-                  return !todoProjectTaskKeys.has(key);
-                })
+                .filter((t: { id: string; title: string; due_date?: string }) => !!t.due_date)
                 .map((t: { id: string; title: string; due_date: string; completed: boolean; description?: string; assignees?: { id: string; name: string }[] }) => ({
                   id: t.id,
                   title: t.title,
                   dueDate: parseDateString(t.due_date),
-                  type: 'project' as const,
                   completed: t.completed,
                   projectName: project.name,
                   projectId: project.id,
@@ -1227,8 +1145,8 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                             // 他団体のタスクは簡易モーダルを表示
                             setSelectedOtherOrgTask(task);
                           } else if (onNavigateToTask) {
-                            // 自分の団体のタスクは詳細画面に遷移
-                            onNavigateToTask(task.type, task.id, task.projectId);
+                            // 自分の団体のタスクはプロジェクトのタスク詳細に遷移
+                            onNavigateToTask(task.id, task.projectId);
                           }
                         }}
                       >
@@ -1365,7 +1283,7 @@ function OtherOrgTaskModal({ task, onClose }: OtherOrgTaskModalProps) {
             <div>
               <p className="text-gray-500 text-sm">種別</p>
               <p className="text-gray-900">
-                {task.type === 'todo' ? 'Todoリスト' : 'プロジェクト管理'}
+                プロジェクト管理
                 {task.projectName && ` (${task.projectName})`}
               </p>
             </div>

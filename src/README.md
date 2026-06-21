@@ -109,7 +109,7 @@ yarn dev
 │   ├── RegistrationForm.tsx  # 新規登録フォーム
 │   ├── Chat.tsx           # チャット
 │   ├── SharedCalendar.tsx # カレンダー
-│   ├── TodoList.tsx       # Todoリスト
+│   ├── ProjectManagement.tsx # プロジェクト管理（タスク管理）
 │   └── ...
 ├── supabase/              # Supabaseバックエンド
 │   └── functions/

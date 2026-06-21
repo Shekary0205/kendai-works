@@ -1,8 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Calendar, Newspaper, Users, Settings, LogOut, ArrowLeft, ListTodo, Plus, Folder, BookOpen, Megaphone, X, Check, Trash2, Clock, Loader2, Package, ClipboardList, Building2, Wallet, Home, Menu, FileText, RefreshCw, HardDrive, Mail } from 'lucide-react';
+import { Calendar, Newspaper, Users, Settings, LogOut, ArrowLeft, Plus, Folder, BookOpen, Megaphone, X, Check, Trash2, Clock, Loader2, Package, ClipboardList, Building2, Wallet, Home, Menu, FileText, RefreshCw, HardDrive, Mail } from 'lucide-react';
 import { ConfirmDialog } from './ConfirmDialog';
 import { SharedCalendar } from './SharedCalendar';
-import { TodoList } from './TodoList';
 import { Settings as SettingsComponent } from './Settings';
 import { MemberManagement } from './MemberManagement';
 import { Board } from './Board';
@@ -52,7 +51,7 @@ interface DashboardProps {
 }
 
 type TabType = 'home' | 'board' | 'calendar' | 'projects' | 'more';
-type MoreSubView = null | 'accounting' | 'survey' | 'equipment' | 'manual' | 'members' | 'todo' | 'settings' | 'drive' | 'gmail' | 'schedule';
+type MoreSubView = null | 'accounting' | 'survey' | 'equipment' | 'manual' | 'members' | 'settings' | 'drive' | 'gmail' | 'schedule';
 
 export function Dashboard({
   organizationName,
@@ -204,7 +203,7 @@ export function Dashboard({
   const [moreSubView, setMoreSubViewState] = useState<MoreSubView>(() => {
     const params = new URLSearchParams(window.location.search);
     const sub = params.get('sub');
-    if (sub && ['accounting', 'survey', 'equipment', 'manual', 'members', 'todo', 'settings', 'drive', 'gmail', 'schedule'].includes(sub)) {
+    if (sub && ['accounting', 'survey', 'equipment', 'manual', 'members', 'settings', 'drive', 'gmail', 'schedule'].includes(sub)) {
       return sub as MoreSubView;
     }
     return null;
@@ -270,8 +269,8 @@ export function Dashboard({
     } else if (link === 'board') {
       setActiveTab('board');
     } else if (link === 'todo') {
-      setActiveTabState('more');
-      setMoreSubView('todo');
+      // Todoリストは廃止。タスク関連通知はプロジェクト管理へ遷移
+      setActiveTab('projects');
     } else if (link === 'calendar') {
       setActiveTab('calendar');
     } else if (link === 'members') {
@@ -303,19 +302,13 @@ export function Dashboard({
     }
   }, [pendingNotificationLink, handleNotificationNavigation, onClearPendingNotificationLink]);
 
-  // タスクへのナビゲーションハンドラ
-  const handleNavigateToTask = useCallback((taskType: 'todo' | 'project', taskId: string, projectIdParam?: string) => {
+  // タスクへのナビゲーションハンドラ（プロジェクトのタスク詳細を開く）
+  const handleNavigateToTask = useCallback((taskId: string, projectIdParam?: string) => {
     setSelectedTaskId(taskId);
     setNavigatedFromCalendar(true);
-    if (taskType === 'project' && projectIdParam) {
-      setSelectedProjectId(projectIdParam);
-      setActiveTab('projects');
-    } else {
-      setSelectedProjectId(null);
-      setActiveTabState('more');
-      setMoreSubView('todo');
-    }
-  }, [setActiveTab, setMoreSubView]);
+    setSelectedProjectId(projectIdParam ?? null);
+    setActiveTab('projects');
+  }, [setActiveTab]);
 
   // タスク選択をクリア
   const handleClearTaskSelection = useCallback(() => {
@@ -904,8 +897,6 @@ export function Dashboard({
     { id: 'drive' as MoreSubView, label: 'Google Drive', icon: HardDrive, bgColor: 'bg-blue-100', iconColor: 'text-blue-600', badge: 0 },
     { id: 'gmail' as MoreSubView, label: 'Gmail', icon: Mail, bgColor: 'bg-red-100', iconColor: 'text-red-600', badge: 0 },
     { id: 'members' as MoreSubView, label: 'メンバー管理', icon: Users, bgColor: 'bg-purple-100', iconColor: 'text-purple-600', badge: 0 },
-    // Todoリストは非表示（ユーザー要望により2026-05非表示）
-    // { id: 'todo' as MoreSubView, label: 'Todoリスト', icon: ListTodo, bgColor: 'bg-green-100', iconColor: 'text-green-600', badge: 0 },
     { id: 'settings' as MoreSubView, label: '設定', icon: Settings, bgColor: 'bg-gray-100', iconColor: 'text-gray-600', badge: 0 },
   ];
 
@@ -1448,29 +1439,6 @@ export function Dashboard({
                 onBack={() => setMoreSubView(null)}
                 onModalOpenChange={setInMembersDetailView}
               />
-            </div>
-          )}
-          {moreSubView === 'todo' && (
-            <div className="flex-1 overflow-y-auto animate-view-enter">
-              <div className="px-4 py-4">
-                <button onClick={() => setMoreSubView(null)} className="mb-3 flex items-center text-gray-600 hover:text-gray-900 text-sm">
-                  <ArrowLeft className="w-4 h-4 mr-1" />戻る
-                </button>
-                <TodoList
-                  organizationName={organizationName}
-                  organizationId={organizationId}
-                  organizationMembers={members.map(m => ({ id: m.id, name: m.name }))}
-                  crossOrgMemberGroups={crossOrgMemberGroups}
-                  currentUserId={userId}
-                  currentUserRole={currentUserRole}
-                  initialSelectedTodoId={selectedTaskId || undefined}
-                  onClearSelection={handleClearTaskSelection}
-                  onTaskDetailOpen={() => {
-                    const taskNotifications = notifications.filter(n => !n.read && (n.type === 'task_assigned' || n.type === 'task_comment') && n.link === 'todo');
-                    if (taskNotifications.length > 0) markNotificationsByIdsAsRead(taskNotifications.map(n => n.id));
-                  }}
-                />
-              </div>
             </div>
           )}
           {moreSubView === 'settings' && (
