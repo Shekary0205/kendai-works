@@ -1117,13 +1117,13 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                         style={{
                           fontSize: '8px',
                           backgroundColor: task.completed
-                            ? '#9ca3af'
-                            : task.fromOrganizationId
-                              ? '#6ee7b7' // 他団体タスクは薄い緑
-                              : '#10b981', // 自分の団体タスクは濃い緑
-                          color: task.fromOrganizationId && !task.completed ? '#065f46' : 'white', // 他団体タスクは濃い緑の文字
+                            ? (task.fromOrganizationId ? '#d1d5db' : '#6b7280') // 完了: 他団体=薄いグレー / 自分の団体=濃いグレー
+                            : (task.fromOrganizationId ? '#6ee7b7' : '#10b981'), // 未完了: 他団体=薄い緑 / 自分の団体=濃い緑
+                          color: task.fromOrganizationId ? '#374151' : 'white', // 他団体タスクは濃い文字（薄い背景に対応）
+                          // 完了済みの他団体タスクは薄いグレー背景なので枠線を濃いグレーにして視認性を確保
+                          borderColor: task.completed && task.fromOrganizationId ? '#9ca3af' : undefined,
                           textDecoration: task.completed ? 'line-through' : 'none',
-                          opacity: task.completed ? 0.7 : 1
+                          opacity: task.completed ? 0.85 : 1
                         }}
                         title={
                           task.fromOrganizationName
