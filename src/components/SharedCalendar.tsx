@@ -251,40 +251,33 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
 
       const headers = { 'Authorization': `Bearer ${session.access_token}` };
 
-      // 各団体のプロジェクトタスクを並列取得
+      // 各団体の締切タスクを軽量エンドポイントから並列取得
       const perOrgTasks = await Promise.all(
         orgIds.map(async (orgId) => {
           const org = userOrganizations.find(o => o.id === orgId);
           const orgName = org?.name || '他団体';
-          const orgTasks: Task[] = [];
 
-          const projectResponse = await fetch(
-            `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${orgId}`,
+          const response = await fetch(
+            `https://${projectId}.supabase.co/functions/v1/make-server-04680042/task-deadlines/${orgId}`,
             { headers }
           );
 
-          const projectResult = await projectResponse.json();
-          if (projectResponse.ok && projectResult.success) {
-            for (const project of projectResult.projects || []) {
-              const projectTasks = (project.tasks || [])
-                .filter((t: { id: string; title: string; due_date?: string }) => !!t.due_date)
-                .map((t: { id: string; title: string; due_date: string; completed: boolean; description?: string; assignees?: { id: string; name: string }[] }) => ({
-                  id: t.id,
-                  title: t.title,
-                  dueDate: parseDateString(t.due_date),
-                  completed: t.completed,
-                  projectName: project.name,
-                  projectId: project.id,
-                  description: t.description,
-                  assignees: t.assignees,
-                  fromOrganizationId: orgId,
-                  fromOrganizationName: orgName,
-                }));
-              orgTasks.push(...projectTasks);
-            }
+          const result = await response.json();
+          if (response.ok && result.success) {
+            return (result.tasks || []).map((t: { id: string; title: string; due_date: string; completed: boolean; description?: string; projectId?: string; projectName?: string; assignees?: { id: string; name: string }[] }) => ({
+              id: t.id,
+              title: t.title,
+              dueDate: parseDateString(t.due_date),
+              completed: t.completed,
+              projectName: t.projectName,
+              projectId: t.projectId,
+              description: t.description,
+              assignees: t.assignees,
+              fromOrganizationId: orgId,
+              fromOrganizationName: orgName,
+            })) as Task[];
           }
-
-          return orgTasks;
+          return [] as Task[];
         })
       );
 

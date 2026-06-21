@@ -5421,6 +5421,109 @@ app.delete("/make-server-04680042/events/:organizationId/:eventId/linked-minutes
 // プロジェクト（案件）API
 // =====================================================
 
+// カレンダーの締切表示用・軽量タスク取得
+// 通常の /projects/ はクロス団体プロジェクト探索・involved_orgs計算・
+// 全ユーザーの取得など重い処理を含むため、カレンダーの締切表示には
+// 締切のあるプロジェクトタスクのみを最小クエリで返すこの軽量版を使う。
+app.get("/make-server-04680042/task-deadlines/:organizationId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 団体メンバーか確認（/projects/ と同じ認可ルール）
+    const { data: membership } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+    if (!membership) {
+      return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    }
+
+    // プロジェクト（id, title）を取得
+    const { data: projects } = await supabase
+      .from('projects')
+      .select('id, title')
+      .eq('organization_id', organizationId);
+    const projectIds = (projects || []).map((p: { id: string }) => p.id);
+    if (projectIds.length === 0) {
+      return c.json({ success: true, tasks: [] });
+    }
+    const projectTitleMap = new Map<string, string>(
+      (projects || []).map((p: { id: string; title: string }) => [p.id, p.title])
+    );
+
+    // 締切のあるタスクのみまとめて取得
+    const { data: tasks } = await supabase
+      .from('project_tasks')
+      .select('id, title, due_date, completed, description, project_id')
+      .in('project_id', projectIds)
+      .not('due_date', 'is', null)
+      .order('due_date', { ascending: true });
+    const taskList = (tasks || []) as Array<{ id: string; title: string; due_date: string; completed: boolean; description: string; project_id: string }>;
+    if (taskList.length === 0) {
+      return c.json({ success: true, tasks: [] });
+    }
+
+    // タスク担当者をまとめて取得
+    const taskIds = taskList.map((t) => t.id);
+    const { data: taskAssigneeRows } = await supabase
+      .from('task_assignees')
+      .select('task_id, user_id')
+      .in('task_id', taskIds);
+
+    // 担当者名を public_user_profiles から一括解決
+    const assigneeUserIds = [...new Set((taskAssigneeRows || []).map((r: { user_id: string }) => r.user_id))];
+    const nameMap = new Map<string, string>();
+    if (assigneeUserIds.length > 0) {
+      const { data: profiles } = await supabase
+        .from('public_user_profiles')
+        .select('id, name')
+        .in('id', assigneeUserIds);
+      for (const p of (profiles || []) as Array<{ id: string; name: string }>) {
+        nameMap.set(p.id, p.name || 'Unknown');
+      }
+    }
+    const assigneesByTask = new Map<string, { id: string; name: string }[]>();
+    for (const r of (taskAssigneeRows || []) as Array<{ task_id: string; user_id: string }>) {
+      const arr = assigneesByTask.get(r.task_id) || [];
+      arr.push({ id: r.user_id, name: nameMap.get(r.user_id) || 'Unknown' });
+      assigneesByTask.set(r.task_id, arr);
+    }
+
+    const result = taskList.map((t) => ({
+      id: t.id,
+      title: t.title,
+      due_date: t.due_date,
+      completed: t.completed,
+      description: t.description,
+      projectId: t.project_id,
+      projectName: projectTitleMap.get(t.project_id) || '',
+      assignees: assigneesByTask.get(t.id) || [],
+    }));
+
+    return c.json({ success: true, tasks: result });
+  } catch (error) {
+    console.error('Task deadlines error:', error);
+    return c.json({ error: `タスク締切の取得中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
 // プロジェクト一覧取得
 app.get("/make-server-04680042/projects/:organizationId", async (c) => {
   try {
