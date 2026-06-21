@@ -292,87 +292,85 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
 
-      const allOtherTasks: Task[] = [];
+      const headers = { 'Authorization': `Bearer ${session.access_token}` };
 
-      for (const orgId of orgIds) {
-        const org = userOrganizations.find(o => o.id === orgId);
-        const orgName = org?.name || '他団体';
-        // プロジェクトIDとタイトルの組み合わせを記録
-        const todoProjectTaskKeys = new Set<string>();
+      // 各団体のタスクを並列取得（団体ごとのTodo/Projectも並列で取得）
+      const perOrgTasks = await Promise.all(
+        orgIds.map(async (orgId) => {
+          const org = userOrganizations.find(o => o.id === orgId);
+          const orgName = org?.name || '他団体';
+          // プロジェクトIDとタイトルの組み合わせを記録
+          const todoProjectTaskKeys = new Set<string>();
+          const orgTasks: Task[] = [];
 
-        // Todoリストからタスクを取得
-        const todoResponse = await fetch(
-          `https://${projectId}.supabase.co/functions/v1/make-server-04680042/todos/${orgId}?filter=all`,
-          {
-            headers: {
-              'Authorization': `Bearer ${session.access_token}`,
-            },
+          // Todoリストとプロジェクト管理を並列で取得
+          const [todoResponse, projectResponse] = await Promise.all([
+            fetch(
+              `https://${projectId}.supabase.co/functions/v1/make-server-04680042/todos/${orgId}?filter=all`,
+              { headers }
+            ),
+            fetch(
+              `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${orgId}`,
+              { headers }
+            ),
+          ]);
+
+          const todoResult = await todoResponse.json();
+          if (todoResponse.ok && todoResult.success) {
+            const todoTasks = (todoResult.todos || [])
+              .filter((t: { due_date?: string }) => t.due_date)
+              .map((t: { id: string; title: string; due_date: string; completed: boolean; description?: string; assignees?: { id: string; name: string }[]; project?: { id: string } }) => {
+                // プロジェクトに関連するTodoタスクの場合、プロジェクトIDとタイトルの組み合わせを記録
+                if (t.project?.id) {
+                  todoProjectTaskKeys.add(`${t.project.id}:${t.title}`);
+                }
+                return {
+                  id: t.id,
+                  title: t.title,
+                  dueDate: parseDateString(t.due_date),
+                  type: 'todo' as const,
+                  completed: t.completed,
+                  description: t.description,
+                  assignees: t.assignees,
+                  fromOrganizationId: orgId,
+                  fromOrganizationName: orgName,
+                };
+              });
+            orgTasks.push(...todoTasks);
           }
-        );
 
-        const todoResult = await todoResponse.json();
-        if (todoResponse.ok && todoResult.success) {
-          const todoTasks = (todoResult.todos || [])
-            .filter((t: { due_date?: string }) => t.due_date)
-            .map((t: { id: string; title: string; due_date: string; completed: boolean; description?: string; assignees?: { id: string; name: string }[]; project?: { id: string } }) => {
-              // プロジェクトに関連するTodoタスクの場合、プロジェクトIDとタイトルの組み合わせを記録
-              if (t.project?.id) {
-                todoProjectTaskKeys.add(`${t.project.id}:${t.title}`);
-              }
-              return {
-                id: t.id,
-                title: t.title,
-                dueDate: parseDateString(t.due_date),
-                type: 'todo' as const,
-                completed: t.completed,
-                description: t.description,
-                assignees: t.assignees,
-                fromOrganizationId: orgId,
-                fromOrganizationName: orgName,
-              };
-            });
-          allOtherTasks.push(...todoTasks);
-        }
-
-        // プロジェクト管理からタスクを取得
-        const projectResponse = await fetch(
-          `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${orgId}`,
-          {
-            headers: {
-              'Authorization': `Bearer ${session.access_token}`,
-            },
+          const projectResult = await projectResponse.json();
+          if (projectResponse.ok && projectResult.success) {
+            for (const project of projectResult.projects || []) {
+              const projectTasks = (project.tasks || [])
+                .filter((t: { id: string; title: string; due_date?: string }) => {
+                  if (!t.due_date) return false;
+                  // プロジェクトIDとタイトルの組み合わせでTodoリストに既に存在するか確認
+                  const key = `${project.id}:${t.title}`;
+                  return !todoProjectTaskKeys.has(key);
+                })
+                .map((t: { id: string; title: string; due_date: string; completed: boolean; description?: string; assignees?: { id: string; name: string }[] }) => ({
+                  id: t.id,
+                  title: t.title,
+                  dueDate: parseDateString(t.due_date),
+                  type: 'project' as const,
+                  completed: t.completed,
+                  projectName: project.name,
+                  projectId: project.id,
+                  description: t.description,
+                  assignees: t.assignees,
+                  fromOrganizationId: orgId,
+                  fromOrganizationName: orgName,
+                }));
+              orgTasks.push(...projectTasks);
+            }
           }
-        );
 
-        const projectResult = await projectResponse.json();
-        if (projectResponse.ok && projectResult.success) {
-          for (const project of projectResult.projects || []) {
-            const projectTasks = (project.tasks || [])
-              .filter((t: { id: string; title: string; due_date?: string }) => {
-                if (!t.due_date) return false;
-                // プロジェクトIDとタイトルの組み合わせでTodoリストに既に存在するか確認
-                const key = `${project.id}:${t.title}`;
-                return !todoProjectTaskKeys.has(key);
-              })
-              .map((t: { id: string; title: string; due_date: string; completed: boolean; description?: string; assignees?: { id: string; name: string }[] }) => ({
-                id: t.id,
-                title: t.title,
-                dueDate: parseDateString(t.due_date),
-                type: 'project' as const,
-                completed: t.completed,
-                projectName: project.name,
-                projectId: project.id,
-                description: t.description,
-                assignees: t.assignees,
-                fromOrganizationId: orgId,
-                fromOrganizationName: orgName,
-              }));
-            allOtherTasks.push(...projectTasks);
-          }
-        }
-      }
+          return orgTasks;
+        })
+      );
 
-      setOtherOrgTasks(allOtherTasks);
+      setOtherOrgTasks(perOrgTasks.flat());
     } catch (error) {
       console.error('Failed to fetch other org tasks:', error);
     }
@@ -408,60 +406,58 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
 
       const year = currentDate.getFullYear();
       const month = currentDate.getMonth() + 1;
+      const headers = { 'Authorization': `Bearer ${session.access_token}` };
 
-      const allOtherEvents: Event[] = [];
+      // 各団体のイベントを並列取得
+      const perOrgEvents = await Promise.all(
+        orgIds.map(async (orgId) => {
+          const org = userOrganizations.find(o => o.id === orgId);
+          const orgName = org?.name || '他団体';
 
-      for (const orgId of orgIds) {
-        const org = userOrganizations.find(o => o.id === orgId);
-        const orgName = org?.name || '他団体';
+          const response = await fetch(
+            `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${orgId}?year=${year}&month=${month}`,
+            { headers }
+          );
 
-        const response = await fetch(
-          `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${orgId}?year=${year}&month=${month}`,
-          {
-            headers: {
-              'Authorization': `Bearer ${session.access_token}`,
-            },
+          const result = await response.json();
+          if (response.ok && result.success) {
+            return (result.events || []).map((e: {
+              id: string;
+              title: string;
+              event_date: string;
+              start_time: string;
+              end_time: string;
+              location?: string;
+              description: string;
+              color: string;
+              created_by: string;
+              createdByName: string;
+              participants: Participant[];
+              sharedWith: string[];
+              participating_organizations?: string;
+            }) => ({
+              id: e.id,
+              title: e.title,
+              date: parseDateString(e.event_date),
+              startTime: e.start_time?.substring(0, 5) || '',
+              endTime: e.end_time?.substring(0, 5) || '',
+              location: e.location || '',
+              description: e.description,
+              color: e.color,
+              createdBy: e.created_by,
+              createdByName: e.createdByName,
+              participants: e.participants || [],
+              sharedWith: e.sharedWith || [],
+              participatingOrganizations: e.participating_organizations || '',
+              fromOrganizationId: orgId,
+              fromOrganizationName: orgName,
+            })) as Event[];
           }
-        );
+          return [] as Event[];
+        })
+      );
 
-        const result = await response.json();
-        if (response.ok && result.success) {
-          const convertedEvents = (result.events || []).map((e: {
-            id: string;
-            title: string;
-            event_date: string;
-            start_time: string;
-            end_time: string;
-            location?: string;
-            description: string;
-            color: string;
-            created_by: string;
-            createdByName: string;
-            participants: Participant[];
-            sharedWith: string[];
-            participating_organizations?: string;
-          }) => ({
-            id: e.id,
-            title: e.title,
-            date: parseDateString(e.event_date),
-            startTime: e.start_time?.substring(0, 5) || '',
-            endTime: e.end_time?.substring(0, 5) || '',
-            location: e.location || '',
-            description: e.description,
-            color: e.color,
-            createdBy: e.created_by,
-            createdByName: e.createdByName,
-            participants: e.participants || [],
-            sharedWith: e.sharedWith || [],
-            participatingOrganizations: e.participating_organizations || '',
-            fromOrganizationId: orgId,
-            fromOrganizationName: orgName,
-          }));
-          allOtherEvents.push(...convertedEvents);
-        }
-      }
-
-      setOtherOrgEvents(allOtherEvents);
+      setOtherOrgEvents(perOrgEvents.flat());
     } catch (error) {
       console.error('Failed to fetch other org events:', error);
     } finally {
