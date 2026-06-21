@@ -2324,7 +2324,7 @@ function TaskDetailView({
     <div className="fixed inset-0 z-50 bg-gray-50 flex flex-col" style={{ height: isMobile ? `${viewportHeight}px` : undefined, paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
       {/* ヘッダー - 固定 */}
       <div className="flex-shrink-0 bg-white border-b border-gray-200 px-4 py-4 sm:px-6" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 1rem)' }}>
-        <div className="max-w-4xl mx-auto flex items-center gap-4">
+        <div className="mx-auto flex items-center gap-4" style={{ maxWidth: '56rem' }}>
           <button
             onClick={onClose}
             className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
@@ -2402,7 +2402,7 @@ function TaskDetailView({
 
       {/* スクロール可能なコンテンツエリア */}
       <div className="flex-1 overflow-y-auto">
-        <div className="max-w-4xl mx-auto">
+        <div className="mx-auto" style={{ maxWidth: '56rem' }}>
           {/* タスク情報 */}
           <div className="p-4 sm:p-6 border-b border-gray-200 bg-white">
             {isEditingTask ? (
@@ -2556,18 +2556,21 @@ function TaskDetailView({
               </div>
             ) : (
               /* 表示モード */
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="sm:col-span-2 lg:col-span-4">
+              <div className="space-y-4">
+                <div>
                   <h1 className="text-xl font-bold text-gray-900">{currentTask.title}</h1>
                 </div>
 
                 {currentTask.description && (
-                  <div className="sm:col-span-2 lg:col-span-4">
+                  <div>
                     <label className="block text-gray-500 text-sm mb-1">説明</label>
                     <p className="text-gray-700 whitespace-pre-wrap">{currentTask.description}</p>
                   </div>
                 )}
 
+                {/* メタ情報は最大2カラム（col-span系クラスがprecompiled CSS未収録のため、
+                    全幅にしたいタイトル・説明はグリッド外に出している） */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {currentTask.assignees.length > 0 && (
                   <div>
                     <label className="block text-gray-500 text-sm mb-1">担当者</label>
@@ -2614,6 +2617,7 @@ function TaskDetailView({
                     </p>
                   </div>
                 )}
+                </div>
               </div>
             )}
           </div>
@@ -2878,7 +2882,7 @@ function TaskDetailView({
 
       {/* コメント入力 - 画面下部に固定 */}
       <div className="flex-shrink-0 bg-white border-t border-gray-200 px-4 sm:px-6 py-4">
-        <div className="max-w-4xl mx-auto flex gap-3">
+        <div className="mx-auto flex gap-3" style={{ maxWidth: '56rem' }}>
           <textarea
             value={newComment}
             onChange={(e) => setNewComment(e.target.value)}
