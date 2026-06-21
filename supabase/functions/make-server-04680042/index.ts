@@ -5524,6 +5524,101 @@ app.get("/make-server-04680042/task-deadlines/:organizationId", async (c) => {
   }
 });
 
+// 単一タスクの詳細を即時取得（カレンダー等からの遷移用）
+// 重い /projects/（全件取得）を待たずにタスク詳細を開けるようにする軽量版。
+app.get("/make-server-04680042/project-task/:organizationId/:taskId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const taskId = c.req.param('taskId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 団体メンバーか確認
+    const { data: membership } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+    if (!membership) {
+      return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    }
+
+    // タスク取得
+    const { data: task } = await supabase
+      .from('project_tasks')
+      .select('id, todo_id, title, description, completed, due_date, location, created_by, project_id')
+      .eq('id', taskId)
+      .single();
+    if (!task) {
+      return c.json({ error: 'タスクが見つかりません' }, 404);
+    }
+
+    // 所属プロジェクト取得＋団体チェック（認可: 他団体のタスクを覗けないように）
+    const { data: project } = await supabase
+      .from('projects')
+      .select('id, title, organization_id')
+      .eq('id', task.project_id)
+      .single();
+    if (!project || project.organization_id !== organizationId) {
+      return c.json({ error: 'このタスクにアクセスする権限がありません' }, 403);
+    }
+
+    // 担当者取得
+    const { data: taskAssignees } = await supabase
+      .from('task_assignees')
+      .select('user_id')
+      .eq('task_id', taskId);
+    const assigneeIds = (taskAssignees || []).map((a: { user_id: string }) => a.user_id);
+
+    // 担当者＋作成者の名前を public_user_profiles から一括解決
+    const userIds = [...new Set([...assigneeIds, task.created_by].filter(Boolean))];
+    const nameMap = new Map<string, string>();
+    if (userIds.length > 0) {
+      const { data: profiles } = await supabase
+        .from('public_user_profiles')
+        .select('id, name')
+        .in('id', userIds);
+      for (const p of (profiles || []) as Array<{ id: string; name: string }>) {
+        nameMap.set(p.id, p.name || 'Unknown');
+      }
+    }
+
+    return c.json({
+      success: true,
+      task: {
+        id: task.id,
+        todo_id: task.todo_id,
+        title: task.title,
+        description: task.description || '',
+        completed: task.completed,
+        due_date: task.due_date,
+        location: task.location || '',
+        created_by: task.created_by,
+        createdByName: nameMap.get(task.created_by) || 'Unknown',
+        assignees: assigneeIds.map((id) => ({ id, name: nameMap.get(id) || 'Unknown' })),
+      },
+      project: { id: project.id, title: project.title },
+    });
+  } catch (error) {
+    console.error('Project task detail error:', error);
+    return c.json({ error: `タスク取得中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
 // プロジェクト一覧取得
 app.get("/make-server-04680042/projects/:organizationId", async (c) => {
   try {

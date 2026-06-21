@@ -69,7 +69,6 @@ export function Dashboard({
   // タスクナビゲーション用のstate
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
-  const [navigatedFromCalendar, setNavigatedFromCalendar] = useState(false);
   const [showTasksOnCalendar, setShowTasksOnCalendar] = useState(false);
   // プッシュ通知からのチャットナビゲーション用
   const [boardInitialPostId, setBoardInitialPostId] = useState<string | null>(null);
@@ -303,22 +302,19 @@ export function Dashboard({
   }, [pendingNotificationLink, handleNotificationNavigation, onClearPendingNotificationLink]);
 
   // タスクへのナビゲーションハンドラ（プロジェクトのタスク詳細を開く）
+  // タブは切り替えず、ProjectManagement の詳細モーダル（body直下にportalで
+  // 全画面表示）をカレンダーの上にオーバーレイ表示する。これにより「戻る」で
+  // モーダルを閉じれば自然にカレンダー（スケジュール）へ戻る。
   const handleNavigateToTask = useCallback((taskId: string, projectIdParam?: string) => {
     setSelectedTaskId(taskId);
-    setNavigatedFromCalendar(true);
     setSelectedProjectId(projectIdParam ?? null);
-    setActiveTab('projects');
-  }, [setActiveTab]);
+  }, []);
 
-  // タスク選択をクリア
+  // タスク選択をクリア（モーダルを閉じると呼ばれる）
   const handleClearTaskSelection = useCallback(() => {
     setSelectedTaskId(null);
     setSelectedProjectId(null);
-    if (navigatedFromCalendar) {
-      setNavigatedFromCalendar(false);
-      setActiveTab('calendar');
-    }
-  }, [navigatedFromCalendar, setActiveTab]);
+  }, []);
 
   // メンバー情報
   interface Member { id: string; name: string; role?: string; position?: string; }
@@ -1464,7 +1460,7 @@ export function Dashboard({
       <nav className={`bg-white border-t border-gray-200 flex-shrink-0 ${
         (activeTab === 'board' && inBoardDetail) ||
         (activeTab === 'calendar' && inCalendarModal) ||
-        (activeTab === 'projects' && inProjectModal) ||
+        inProjectModal ||
         (activeTab === 'more' && moreSubView === 'equipment' && inEquipmentModal) ||
         (activeTab === 'more' && moreSubView === 'manual' && inManualModal) ||
         (activeTab === 'more' && moreSubView === 'members' && inMembersDetailView) ||

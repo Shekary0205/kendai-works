@@ -189,9 +189,20 @@ export function ProjectManagement({
     return () => onModalOpenChange?.(false);
   }, [onModalOpenChange]);
 
+  // タスク詳細を閉じる共通処理（UI内の戻る・システムの戻る両方で使用）。
+  // カレンダーから開いた場合は onClearSelection 経由で選択が解除され、
+  // オーバーレイが閉じてカレンダーが再表示される。
+  const handleCloseTaskDetail = () => {
+    setShowTaskDetailModal(false);
+    setSelectedTask(null);
+    setSelectedProject(null);
+    fetchProjects();
+    onClearSelection?.();
+  };
+
   // 戻るボタンで現在開いているモーダル/詳細を閉じる
-  // 開いている要素ごとに対応する setShow~(false) を呼ぶ
-  useBackButtonClose(showTaskDetailModal, () => setShowTaskDetailModal(false));
+  // 開いている要素ごとに対応する閉じ処理を呼ぶ
+  useBackButtonClose(showTaskDetailModal, handleCloseTaskDetail);
   useBackButtonClose(showAddProjectModal, () => setShowAddProjectModal(false));
   useBackButtonClose(showEditProjectModal, () => setShowEditProjectModal(false));
   useBackButtonClose(showAddTaskModal, () => setShowAddTaskModal(false));
@@ -233,26 +244,60 @@ export function ProjectManagement({
     fetchProjects();
   }, [organizationId]);
 
-  // 初期選択タスクがある場合は自動的に詳細画面を開く
+  // 初期選択タスクがある場合は自動的に詳細画面を開く（即時表示）。
+  // 一覧(projects)のロード完了は待たず、キャッシュにあれば即オープン、
+  // 無ければ単体タスクを高速取得して即オープンする。
+  const openedTaskRef = useRef<string | null>(null);
+  const fetchingTaskRef = useRef<string | null>(null);
   useEffect(() => {
-    if (initialSelectedTaskId && initialSelectedProjectId && !loading) {
-      const project = projects.find(p => p.id === initialSelectedProjectId);
-      if (project) {
-        const task = project.tasks.find(t => t.id === initialSelectedTaskId);
-        if (task) {
-          setSelectedProject(project);
-          setSelectedTask(task);
-          setShowTaskDetailModal(true);
-          // プロジェクトを展開（折りたたみ解除）
-          setCollapsedProjects(prev => {
-            const next = new Set(prev);
-            next.delete(project.id);
-            return next;
-          });
-        }
-      }
+    const tid = initialSelectedTaskId;
+    const pid = initialSelectedProjectId;
+    if (!tid) {
+      openedTaskRef.current = null;
+      fetchingTaskRef.current = null;
+      return;
     }
-  }, [initialSelectedTaskId, initialSelectedProjectId, loading, projects]);
+    if (openedTaskRef.current === tid) return;
+
+    // 1) 取得済み/キャッシュ済みの projects から探して即オープン
+    const cachedProject = pid ? projects.find(p => p.id === pid) : undefined;
+    const cachedTask = cachedProject?.tasks.find(t => t.id === tid);
+    if (cachedProject && cachedTask) {
+      openedTaskRef.current = tid;
+      setSelectedProject(cachedProject);
+      setSelectedTask(cachedTask);
+      setShowTaskDetailModal(true);
+      setCollapsedProjects(prev => {
+        const next = new Set(prev);
+        next.delete(cachedProject.id);
+        return next;
+      });
+      return;
+    }
+
+    // 2) 無ければ単体タスクを高速取得して即オープン（重い一覧取得を待たない）
+    if (fetchingTaskRef.current === tid) return;
+    fetchingTaskRef.current = tid;
+    (async () => {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session) return;
+        const res = await fetch(
+          `https://${projectId}.supabase.co/functions/v1/make-server-04680042/project-task/${organizationId}/${encodeURIComponent(tid)}`,
+          { headers: { Authorization: `Bearer ${session.access_token}` } }
+        );
+        const json = await res.json();
+        if (res.ok && json.success && json.task && json.project && openedTaskRef.current !== tid) {
+          openedTaskRef.current = tid;
+          setSelectedProject(json.project as Project);
+          setSelectedTask(json.task as ProjectTask);
+          setShowTaskDetailModal(true);
+        }
+      } catch (e) {
+        console.error('Failed to fetch task detail:', e);
+      }
+    })();
+  }, [initialSelectedTaskId, initialSelectedProjectId, projects, organizationId]);
 
   // プロジェクト作成
   const createProject = async (projectData: {
@@ -1210,13 +1255,7 @@ export function ProjectManagement({
           crossOrgMemberGroups={crossOrgMemberGroups}
           currentUserId={currentUserId}
           currentUserRole={currentUserRole}
-          onClose={() => {
-            setShowTaskDetailModal(false);
-            setSelectedTask(null);
-            setSelectedProject(null);
-            fetchProjects();
-            onClearSelection?.();
-          }}
+          onClose={handleCloseTaskDetail}
           onDelete={(taskId) => deleteTask(selectedProject.id, taskId)}
           onToggleComplete={(taskId, completed) => toggleTaskComplete(selectedProject.id, taskId, completed)}
         />,
