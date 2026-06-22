@@ -237,14 +237,24 @@ export function Dashboard({
   }, []);
 
   // ブラウザの戻る・進むボタン
+  // popstate ハンドラ内で最新の activeTab を参照するための ref（依存[]のため）
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
   useEffect(() => {
     const handlePopState = (event: PopStateEvent) => {
+      // モーダル層のマーカーエントリはタブ情報ではないので、タブを変更しない
+      // （modalHistory が管理。孤児マーカーに着地しても誤ってタブを切替えない）
+      if ((event.state as { __modalLayer?: boolean } | null)?.__modalLayer) {
+        return;
+      }
       if (event.state?.tab) {
         setActiveTabState(event.state.tab);
         setMoreSubViewState(event.state.sub || null);
       } else {
         const params = new URLSearchParams(window.location.search);
-        const tab = params.get('tab') as TabType || 'home';
+        // tab が state にも URL にも無い曖昧な popstate では 'home' に飛ばさず
+        // 現在のタブを維持する（誤ってホームに着地する問題を防ぐ）
+        const tab = (params.get('tab') as TabType) || activeTabRef.current;
         const sub = params.get('sub') as MoreSubView || null;
         setActiveTabState(tab);
         setMoreSubViewState(sub);

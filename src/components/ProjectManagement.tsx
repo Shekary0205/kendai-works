@@ -278,15 +278,18 @@ export function ProjectManagement({
     // 2) 無ければ単体タスクを高速取得して即オープン（重い一覧取得を待たない）
     if (fetchingTaskRef.current === tid) return;
     fetchingTaskRef.current = tid;
+    let cancelled = false;
     (async () => {
       try {
         const { data: { session } } = await supabase.auth.getSession();
-        if (!session) return;
+        if (cancelled || !session) return;
         const res = await fetch(
           `https://${projectId}.supabase.co/functions/v1/make-server-04680042/project-task/${organizationId}/${encodeURIComponent(tid)}`,
           { headers: { Authorization: `Bearer ${session.access_token}` } }
         );
         const json = await res.json();
+        // フェッチ中に選択が変わった/解除された（戻る等）場合はオーバーレイを開かない
+        if (cancelled) return;
         if (res.ok && json.success && json.task && json.project && openedTaskRef.current !== tid) {
           openedTaskRef.current = tid;
           setSelectedProject(json.project as Project);
@@ -297,6 +300,7 @@ export function ProjectManagement({
         console.error('Failed to fetch task detail:', e);
       }
     })();
+    return () => { cancelled = true; };
   }, [initialSelectedTaskId, initialSelectedProjectId, projects, organizationId]);
 
   // プロジェクト作成
