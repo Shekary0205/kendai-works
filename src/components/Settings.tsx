@@ -97,6 +97,127 @@ export function Settings({
   const [externalOrganizations, setExternalOrganizations] = useState<string[]>([]);
   const [newExternalOrg, setNewExternalOrg] = useState('');
 
+  // 他団体との接続（接続コード方式）。以前はチャット機能内にあったが、
+  // チャット廃止に伴い設定画面へ移設。
+  const [connections, setConnections] = useState<{ id: string; name: string; connectedAt?: string }[]>([]);
+  const [generatedConnectionCode, setGeneratedConnectionCode] = useState<string | null>(null);
+  const [isGeneratingConnCode, setIsGeneratingConnCode] = useState(false);
+  const [connectionCodeCopied, setConnectionCodeCopied] = useState(false);
+  const [connectCodeInput, setConnectCodeInput] = useState('');
+  const [isConnecting, setIsConnecting] = useState(false);
+  const [connectionError, setConnectionError] = useState<string | null>(null);
+
+  // 接続済み団体を取得
+  const fetchConnections = async () => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const res = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/connections`,
+        { headers: { Authorization: `Bearer ${session.access_token}` } }
+      );
+      const result = await res.json();
+      if (res.ok && result.success) setConnections(result.connections || []);
+    } catch (error) {
+      console.error('Failed to fetch connections:', error);
+    }
+  };
+
+  useEffect(() => {
+    fetchConnections();
+  }, [organizationId]);
+
+  // 接続コードを生成（管理者）。相手の管理者に渡して接続してもらう。
+  const handleGenerateConnectionCode = async () => {
+    try {
+      setIsGeneratingConnCode(true);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const res = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/connection-code`,
+        { method: 'POST', headers: { Authorization: `Bearer ${session.access_token}` } }
+      );
+      const result = await res.json();
+      if (res.ok && result.success) {
+        setGeneratedConnectionCode(result.connectionCode);
+        setConnectionCodeCopied(false);
+      } else {
+        alert(result.error || '接続コードの生成に失敗しました');
+      }
+    } catch (error) {
+      console.error('Generate connection code error:', error);
+      alert('接続コードの生成に失敗しました');
+    } finally {
+      setIsGeneratingConnCode(false);
+    }
+  };
+
+  const handleCopyConnectionCode = async () => {
+    if (!generatedConnectionCode) return;
+    try {
+      await navigator.clipboard.writeText(generatedConnectionCode);
+      setConnectionCodeCopied(true);
+      setTimeout(() => setConnectionCodeCopied(false), 2000);
+    } catch {
+      // クリップボード非対応環境では無視
+    }
+  };
+
+  // 接続コードで他団体と接続（管理者）
+  const handleConnectWithCode = async () => {
+    const code = connectCodeInput.trim();
+    if (!code) return;
+    try {
+      setIsConnecting(true);
+      setConnectionError(null);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const res = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/connect`,
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ connectionCode: code }),
+        }
+      );
+      const result = await res.json();
+      if (res.ok && result.success) {
+        setConnectCodeInput('');
+        await fetchConnections();
+        alert(result.message || '団体と接続しました');
+      } else {
+        setConnectionError(result.error || '接続に失敗しました');
+      }
+    } catch (error) {
+      console.error('Connect error:', error);
+      setConnectionError('接続に失敗しました');
+    } finally {
+      setIsConnecting(false);
+    }
+  };
+
+  // 接続解除（管理者）
+  const handleDisconnectOrg = async (targetOrgId: string, name: string) => {
+    if (!confirm(`「${name}」との接続を解除しますか？`)) return;
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const res = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/connections/${targetOrgId}`,
+        { method: 'DELETE', headers: { Authorization: `Bearer ${session.access_token}` } }
+      );
+      const result = await res.json();
+      if (res.ok && result.success) {
+        setConnections(prev => prev.filter(o => o.id !== targetOrgId));
+      } else {
+        alert(result.error || '接続の解除に失敗しました');
+      }
+    } catch (error) {
+      console.error('Disconnect error:', error);
+      alert('接続の解除に失敗しました');
+    }
+  };
+
   // 目標・やりたいこと
   const [goals, setGoals] = useState<string>('');
   const [isSavingGoals, setIsSavingGoals] = useState(false);
@@ -1562,6 +1683,108 @@ export function Settings({
             </div>
           </div>
 
+        </div>
+      </div>
+
+      {/* 他団体との接続 */}
+      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+        <div className="flex items-center gap-3 mb-6">
+          <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
+            <Link className="w-5 h-5 text-white" />
+          </div>
+          <div>
+            <h3 className="text-gray-900">他団体との接続</h3>
+            <p className="text-gray-600 text-sm mt-1">接続すると、プロジェクトやスケジュールで他団体のメンバーと連携できます</p>
+          </div>
+        </div>
+
+        <div className="space-y-4">
+          {/* 接続済み団体一覧 */}
+          <div>
+            <p className="text-gray-500 text-sm mb-2">接続済みの団体</p>
+            {connections.length > 0 ? (
+              <div className="space-y-2">
+                {connections.map((org) => (
+                  <div key={org.id} className="flex items-center justify-between px-4 py-3 bg-gray-50 rounded-lg">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Building2 className="w-5 h-5 text-blue-500 flex-shrink-0" />
+                      <span className="text-gray-900 truncate">{org.name}</span>
+                    </div>
+                    {isAdmin && (
+                      <button
+                        onClick={() => handleDisconnectOrg(org.id, org.name)}
+                        className="px-3 py-1 text-xs border border-gray-300 rounded-lg hover:bg-gray-100 transition-colors flex-shrink-0"
+                        style={{ color: '#dc2626' }}
+                      >
+                        解除
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-gray-500 text-sm px-4 py-3 bg-gray-50 rounded-lg">接続済みの団体はありません</p>
+            )}
+          </div>
+
+          {isAdmin ? (
+            <>
+              {/* 接続コードを入力して接続 */}
+              <div>
+                <p className="text-gray-500 text-sm mb-2">接続コードを入力して接続</p>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={connectCodeInput}
+                    onChange={(e) => { setConnectCodeInput(e.target.value); setConnectionError(null); }}
+                    onKeyPress={(e) => e.key === 'Enter' && handleConnectWithCode()}
+                    placeholder="接続コードを入力"
+                    className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  />
+                  <button
+                    onClick={handleConnectWithCode}
+                    disabled={!connectCodeInput.trim() || isConnecting}
+                    className="px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-1"
+                  >
+                    {isConnecting ? <Loader2 className="w-4 h-4 animate-spin" /> : '接続する'}
+                  </button>
+                </div>
+                {connectionError && <p className="text-sm mt-2" style={{ color: '#dc2626' }}>{connectionError}</p>}
+              </div>
+
+              {/* 接続コードを生成して相手に渡す */}
+              <div>
+                <p className="text-gray-500 text-sm mb-2">接続コードを生成して相手の管理者に渡す</p>
+                {generatedConnectionCode ? (
+                  <div className="flex items-center justify-between px-4 py-3 bg-gray-50 rounded-lg gap-2">
+                    <span className="text-gray-900" style={{ fontFamily: 'monospace', letterSpacing: '0.1em' }}>{generatedConnectionCode}</span>
+                    <button
+                      onClick={handleCopyConnectionCode}
+                      className="px-3 py-1 text-xs text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-100 transition-colors flex items-center gap-1 flex-shrink-0"
+                    >
+                      {connectionCodeCopied ? (
+                        <><CheckCircle2 className="w-4 h-4" style={{ color: '#16a34a' }} />コピー済み</>
+                      ) : (
+                        <><Copy className="w-4 h-4" />コピー</>
+                      )}
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    onClick={handleGenerateConnectionCode}
+                    disabled={isGeneratingCode}
+                    className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors disabled:opacity-50 flex items-center gap-1"
+                  >
+                    {isGeneratingConnCode ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+                    接続コードを生成
+                  </button>
+                )}
+                <p className="text-gray-400 text-xs mt-2">コードは24時間有効です。相手の管理者がこのコードを入力すると接続されます。</p>
+              </div>
+            </>
+          ) : (
+            <p className="text-gray-400 text-xs">接続の追加・解除は管理者のみ行えます。</p>
+          )}
         </div>
       </div>
 
