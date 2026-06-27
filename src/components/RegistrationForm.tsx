@@ -15,6 +15,7 @@ const resolveEmailDomain = (studentId: string): string => {
 };
 import { projectId, publicAnonKey } from '../utils/supabase/info';
 import { isPushNotificationSupported, registerServiceWorker, requestNotificationPermission } from '../utils/pushNotification';
+import { LegalDocumentModal, LegalDocType } from './LegalDocumentModal';
 
 // 学部 → 学科のマッピング (Settings.tsx と同期)
 const FACULTY_DEPARTMENTS: { [key: string]: string[] } = {
@@ -60,6 +61,8 @@ export function RegistrationForm({ onSwitchToLogin, inviteLinkData }: Registrati
   const [isLoading, setIsLoading] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [pushSupported] = useState(() => isPushNotificationSupported());
+  // 利用規約・プライバシーポリシーの表示
+  const [openDoc, setOpenDoc] = useState<LegalDocType | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -562,13 +565,21 @@ export function RegistrationForm({ onSwitchToLogin, inviteLinkData }: Registrati
             </div>
             <div className="ml-3">
               <label className="text-gray-700">
-                <a href="#" className="text-indigo-600 hover:text-indigo-700">
+                <button
+                  type="button"
+                  onClick={() => setOpenDoc('terms')}
+                  className="text-indigo-600 hover:text-indigo-700 underline"
+                >
                   利用規約
-                </a>
+                </button>
                 と
-                <a href="#" className="text-indigo-600 hover:text-indigo-700">
+                <button
+                  type="button"
+                  onClick={() => setOpenDoc('privacy')}
+                  className="text-indigo-600 hover:text-indigo-700 underline"
+                >
                   プライバシーポリシー
-                </a>
+                </button>
                 に同意します
               </label>
               {errors.terms && (
@@ -600,6 +611,11 @@ export function RegistrationForm({ onSwitchToLogin, inviteLinkData }: Registrati
           </p>
         </div>
       </div>
+
+      {/* 利用規約・プライバシーポリシー モーダル */}
+      {openDoc && (
+        <LegalDocumentModal type={openDoc} onClose={() => setOpenDoc(null)} />
+      )}
     </div>
   );
 }

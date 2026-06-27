@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Mail, Lock, Calendar, MessageCircle, Users } from 'lucide-react';
+import { LegalDocumentModal, LegalDocType } from './LegalDocumentModal';
 
 interface LoginFormProps {
   onSwitchToRegister: () => void;
@@ -11,6 +12,8 @@ export function LoginForm({ onSwitchToRegister, onSwitchToPasswordReset, onLogin
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  // 利用規約・プライバシーポリシーの表示
+  const [openDoc, setOpenDoc] = useState<LegalDocType | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -109,6 +112,29 @@ export function LoginForm({ onSwitchToRegister, onSwitchToPasswordReset, onLogin
           </button>
         </p>
       </div>
+
+      {/* 利用規約・プライバシーポリシー */}
+      <div className="mt-6 text-center text-sm text-gray-500">
+        <button
+          type="button"
+          onClick={() => setOpenDoc('terms')}
+          className="hover:text-gray-700 underline transition-colors"
+        >
+          利用規約
+        </button>
+        <span className="mx-2">・</span>
+        <button
+          type="button"
+          onClick={() => setOpenDoc('privacy')}
+          className="hover:text-gray-700 underline transition-colors"
+        >
+          プライバシーポリシー
+        </button>
+      </div>
+
+      {openDoc && (
+        <LegalDocumentModal type={openDoc} onClose={() => setOpenDoc(null)} />
+      )}
     </div>
   );
 }

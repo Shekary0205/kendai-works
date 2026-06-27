@@ -12,6 +12,7 @@ import {
 import { isNativeApp, initializeNativePushNotifications, removeFCMTokenFromServer } from '../utils/nativePushNotification';
 import { projectId, publicAnonKey } from '../utils/supabase/info';
 import { createClient } from '../utils/supabase/client';
+import { LegalDocumentModal, LegalDocType } from './LegalDocumentModal';
 
 interface Organization {
   id: string;
@@ -57,6 +58,8 @@ export function Settings({
   onModalOpenChange,
 }: SettingsProps) {
   const [userName, setUserName] = useState(currentUser);
+  // 利用規約・プライバシーポリシーの表示
+  const [openLegalDoc, setOpenLegalDoc] = useState<LegalDocType | null>(null);
   const [profileImage, setProfileImage] = useState<string>('');
   const [profileImageFile, setProfileImageFile] = useState<File | null>(null);
   const [faculty, setFaculty] = useState<string>('');
@@ -2444,6 +2447,31 @@ export function Settings({
             </div>
           </div>
         </div>
+      )}
+
+      {/* 規約・ポリシー */}
+      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+        <h3 className="text-gray-900 mb-4">規約・ポリシー</h3>
+        <div className="space-y-2">
+          <button
+            type="button"
+            onClick={() => setOpenLegalDoc('terms')}
+            className="w-full text-left p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors text-gray-900"
+          >
+            利用規約
+          </button>
+          <button
+            type="button"
+            onClick={() => setOpenLegalDoc('privacy')}
+            className="w-full text-left p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors text-gray-900"
+          >
+            プライバシーポリシー
+          </button>
+        </div>
+      </div>
+
+      {openLegalDoc && (
+        <LegalDocumentModal type={openLegalDoc} onClose={() => setOpenLegalDoc(null)} />
       )}
     </div>
   );
