@@ -1243,8 +1243,8 @@ function OtherOrgTaskModal({ task, onClose }: OtherOrgTaskModalProps) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black opacity-50" onClick={onClose}></div>
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md relative z-10">
+      <div className="absolute inset-0 bg-black opacity-50 animate-modal-fade-in" onClick={onClose}></div>
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md relative z-10 animate-modal-slide-up">
         {/* ヘッダー */}
         <div className="bg-emerald-500 px-4 sm:px-6 py-4 rounded-t-2xl">
           <div className="flex items-start justify-between">

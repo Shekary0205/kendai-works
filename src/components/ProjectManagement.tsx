@@ -1363,7 +1363,7 @@ function ProjectModal({ mode, project, organizationId, organizationName, organiz
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-white flex flex-col" style={{ height: isMobile ? `${viewportHeight}px` : undefined, paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+    <div className="fixed inset-0 z-50 bg-white flex flex-col animate-modal-slide-up" style={{ height: isMobile ? `${viewportHeight}px` : undefined, paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
       <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-gray-200 flex-shrink-0" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 0.75rem)' }}>
         <h3 className="text-gray-900 font-bold">{mode === 'create' ? '新規案件追加' : '案件編集'}</h3>
         <button
@@ -1635,7 +1635,7 @@ function TaskModal({ mode, task, organizationId, organizationName, organizationM
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-white flex flex-col" style={{ height: isMobile ? `${viewportHeight}px` : undefined, paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+    <div className="fixed inset-0 z-50 bg-white flex flex-col animate-modal-slide-up" style={{ height: isMobile ? `${viewportHeight}px` : undefined, paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
       <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-gray-200 flex-shrink-0" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 0.75rem)' }}>
         <h3 className="text-gray-900 font-bold">{mode === 'create' ? 'タスク追加' : 'タスク編集'}</h3>
         <button
@@ -2332,7 +2332,7 @@ function TaskDetailView({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-gray-50 flex flex-col" style={{ height: isMobile ? `${viewportHeight}px` : undefined, paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+    <div className="fixed inset-0 z-50 bg-gray-50 flex flex-col animate-modal-slide-up" style={{ height: isMobile ? `${viewportHeight}px` : undefined, paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
       {/* ヘッダー - 固定 */}
       <div className="flex-shrink-0 bg-white border-b border-gray-200 px-4 py-4 sm:px-6" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 1rem)' }}>
         <div className="mx-auto flex items-center gap-4" style={{ maxWidth: '56rem' }}>
@@ -2938,8 +2938,8 @@ function TaskDetailView({
       {/* 編集履歴モーダル */}
       {showHistoryModal && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black bg-opacity-50" onClick={() => setShowHistoryModal(false)} />
-          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[80vh] overflow-hidden relative z-10">
+          <div className="absolute inset-0 bg-black bg-opacity-50 animate-modal-fade-in" onClick={() => setShowHistoryModal(false)} />
+          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[80vh] overflow-hidden relative z-10 animate-modal-slide-up">
             <div className="flex items-center justify-between p-4 border-b border-gray-200">
               <h3 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
                 <History className="w-5 h-5" />

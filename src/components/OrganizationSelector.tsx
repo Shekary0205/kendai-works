@@ -342,10 +342,10 @@ export function OrganizationSelector({
       {showCreateModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div
-            className="absolute inset-0 bg-black bg-opacity-50"
+            className="absolute inset-0 bg-black bg-opacity-50 animate-modal-fade-in"
             onClick={() => !creating && setShowCreateModal(false)}
           />
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full relative z-10 p-6">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full relative z-10 p-6 animate-modal-slide-up">
             <div className="flex items-center justify-between mb-6">
               <h3 className="text-lg font-bold text-gray-900">新しい団体を作成</h3>
               <button
@@ -418,7 +418,7 @@ export function OrganizationSelector({
 
       {/* 団体へ加入モーダル */}
       {showJoinModal && (
-        <div className={`fixed inset-0 z-50 flex items-center justify-center p-4 ${joinClosing ? 'animate-modal-fade-out' : ''}`}>
+        <div className={`fixed inset-0 z-50 flex items-center justify-center p-4 ${joinClosing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}>
           <div
             className="absolute inset-0"
             style={{
@@ -428,7 +428,7 @@ export function OrganizationSelector({
             }}
             onClick={closeJoinModal}
           />
-          <div className={`bg-white rounded-2xl shadow-2xl max-w-md w-full relative z-10 p-6 ${joinClosing ? 'animate-modal-slide-down' : ''}`}>
+          <div className={`bg-white rounded-2xl shadow-2xl max-w-md w-full relative z-10 p-6 ${joinClosing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}>
             <div className="flex items-center justify-between mb-6">
               <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
                 <Ticket className="w-5 h-5 text-indigo-600" />
