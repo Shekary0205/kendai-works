@@ -1148,7 +1148,24 @@ export function Dashboard({
                                   }
                                 } catch { /* ignore */ }
                               })();
-                              window.open(p.webViewLink, '_blank', 'noopener,noreferrer');
+                              {
+                                // ネイティブは既定ブラウザ（@capacitor/browser）、Webは新規タブ。
+                                // Googleフォーム等がアプリ内WebViewで開けない問題を回避。
+                                const url = p.webViewLink;
+                                const w = window as any;
+                                const isNative = !!(w.Capacitor && (
+                                  (typeof w.Capacitor.isNativePlatform === 'function' && w.Capacitor.isNativePlatform()) ||
+                                  w.Capacitor.platform === 'android' || w.Capacitor.platform === 'ios'
+                                ));
+                                if (isNative) {
+                                  import('@capacitor/browser').then((m: any) => {
+                                    if (m?.Browser?.open) m.Browser.open({ url });
+                                    else window.open(url, '_blank');
+                                  }).catch(() => window.open(url, '_blank'));
+                                } else {
+                                  window.open(url, '_blank', 'noopener,noreferrer');
+                                }
+                              }
                             }
                           }}
                         >

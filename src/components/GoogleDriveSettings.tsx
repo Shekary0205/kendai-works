@@ -285,6 +285,33 @@ export function GoogleDriveSettings({
     })();
   };
 
+  // ファイル（Googleフォーム含む）を既定のブラウザで開く。
+  // - ネイティブアプリ: @capacitor/browser（なければ window.open）で外部ブラウザを起動
+  //   （target="_blank" だとアプリ内WebViewで開きフォームが表示できないことがあるため）
+  // - Webブラウザ: 新規タブ
+  const openInBrowser = async (
+    item: { id: string; name?: string; mimeType?: string; webViewLink?: string },
+    via: string,
+  ) => {
+    if (!item.webViewLink) return;
+    recordAccess({ id: item.id, name: item.name, mimeType: item.mimeType }, via);
+    const url = item.webViewLink;
+    const w = window as any;
+    const isNative = !!(w.Capacitor && (
+      (typeof w.Capacitor.isNativePlatform === 'function' && w.Capacitor.isNativePlatform()) ||
+      w.Capacitor.platform === 'android' || w.Capacitor.platform === 'ios'
+    ));
+    if (isNative) {
+      try {
+        const mod = await import('@capacitor/browser').catch(() => null as any);
+        if (mod?.Browser?.open) { await mod.Browser.open({ url }); return; }
+      } catch { /* フォールバックへ */ }
+      window.open(url, '_blank');
+      return;
+    }
+    window.open(url, '_blank', 'noopener,noreferrer');
+  };
+
   // モード切替時に該当モードのデータをロード
   const loadRecent = async (mode: 'today' | 'recent7') => {
     setRecentLoading(true);
@@ -987,9 +1014,8 @@ export function GoogleDriveSettings({
                           setSearchInput('');
                           setSearchTerm('');
                         } else if (p.webViewLink) {
-                          // ファイル → 新規タブで Drive で開く
-                          recordAccess({ id: p.id, name: p.name, mimeType: p.mimeType }, 'pin');
-                          window.open(p.webViewLink, '_blank', 'noopener,noreferrer');
+                          // ファイル(フォーム含む) → 既定のブラウザで開く
+                          openInBrowser(p, 'pin');
                         }
                       }}
                     >
@@ -1114,16 +1140,14 @@ export function GoogleDriveSettings({
                           </p>
                         </div>
                         {item.webViewLink && (
-                          <a
-                            href={item.webViewLink}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={() => recordAccess({ id: item.id, name: item.name, mimeType: item.mimeType }, 'recent')}
+                          <button
+                            type="button"
+                            onClick={() => openInBrowser(item, 'recent')}
                             className="flex-shrink-0 inline-flex items-center gap-1 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg text-xs font-bold"
                           >
                             <ExternalLink className="w-3.5 h-3.5" />
                             開く
-                          </a>
+                          </button>
                         )}
                       </li>
                     );
@@ -1289,9 +1313,11 @@ export function GoogleDriveSettings({
                       <li
                         key={item.id}
                         className={`flex items-center gap-3 px-4 sm:px-6 py-3 transition-colors ${
-                          isFolder ? 'cursor-pointer hover:bg-blue-50/40 active:bg-blue-50' : 'hover:bg-gray-50'
+                          isFolder
+                            ? 'cursor-pointer hover:bg-blue-50/40 active:bg-blue-50'
+                            : item.webViewLink ? 'cursor-pointer hover:bg-gray-50 active:bg-gray-100' : 'hover:bg-gray-50'
                         }`}
-                        onClick={() => isFolder && enterFolder(item)}
+                        onClick={() => isFolder ? enterFolder(item) : (item.webViewLink && openInBrowser(item, 'browser'))}
                       >
                         <div className="w-9 h-9 flex items-center justify-center flex-shrink-0 bg-gray-50 rounded-lg">
                           {isFolder ? (
@@ -1324,19 +1350,17 @@ export function GoogleDriveSettings({
                           {isPinned ? <Pin className="w-4 h-4 fill-current" /> : <Pin className="w-4 h-4" />}
                         </button>
                         {!isFolder && item.webViewLink && (
-                          <a
-                            href={item.webViewLink}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                          <button
+                            type="button"
                             className="flex-shrink-0 inline-flex items-center gap-1 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg text-xs font-bold"
                             onClick={(e) => {
                               e.stopPropagation();
-                              recordAccess({ id: item.id, name: item.name, mimeType: item.mimeType }, 'browser');
+                              openInBrowser(item, 'browser');
                             }}
                           >
                             <ExternalLink className="w-3.5 h-3.5" />
                             開く
-                          </a>
+                          </button>
                         )}
                         {isFolder && (
                           <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />

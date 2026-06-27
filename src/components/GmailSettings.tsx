@@ -75,7 +75,7 @@ interface DraftApproval {
   approvers: { user_id: string; name: string; approved_at: string }[];
 }
 
-type GmailTab = 'inbox' | 'unreplied' | 'drafts';
+type GmailTab = 'inbox' | 'unreplied';
 
 export function GmailSettings({
   organizationId,
@@ -387,7 +387,6 @@ export function GmailSettings({
     if (!connected) return;
     if (tab === 'inbox') loadInbox();
     else if (tab === 'unreplied') loadUnreplied();
-    else if (tab === 'drafts') { loadDrafts(); loadApprovals(); }
     // eslint-disable-next-line
   }, [tab, connected]);
 
@@ -556,7 +555,6 @@ export function GmailSettings({
   const tabs: { id: GmailTab; label: string; icon: any }[] = [
     { id: 'inbox', label: '受信箱', icon: Inbox },
     { id: 'unreplied', label: '未返信(30日)', icon: MailQuestion },
-    { id: 'drafts', label: '下書き', icon: FileEdit },
   ];
 
   return (
@@ -743,112 +741,6 @@ export function GmailSettings({
             </SectionCard>
           )}
 
-          {/* 下書き */}
-          {tab === 'drafts' && (
-            <SectionCard title="下書き" icon={FileEdit} loading={draftsLoading || approvalsLoading} onRefresh={() => { loadDrafts(); loadApprovals(); }}>
-              <p className="px-4 sm:px-6 py-2 text-xs text-gray-500 bg-gray-50 border-b border-gray-100">
-                下書きの一覧です。「確認済み」をタップすると、確認したメンバーの一覧に追加されます
-              </p>
-              {combinedDrafts.length === 0 ? (
-                <Empty text="下書きはありません" />
-              ) : (
-                <ul className="divide-y divide-gray-100">
-                  {combinedDrafts.map(d => {
-                    const a = d.approval;
-                    const approvalCount = a?.approval_count || 0;
-                    const iApproved = a?.i_approved || false;
-                    const expanded = expandedApproverDraftIds.has(d.draftId);
-                    // 下書きのメッセージ ID を取得 (自分の下書きはGmail API から直接、共有された他人の下書きは approvals に保存された message_id)
-                    const draftMessageId = (drafts.find(x => x.id === d.draftId)?.messageId) || a?.message_id || null;
-                    return (
-                      <li key={d.draftId} className="px-4 sm:px-6 py-4 space-y-2">
-                        {/* タップ可能領域: 本文プレビュー (件名・宛先・スニペットの行) */}
-                        <div
-                          className="flex items-start gap-3 -mx-2 px-2 py-1 rounded-lg cursor-pointer hover:bg-red-50/30 active:bg-red-50 transition-colors"
-                          onClick={() => {
-                            if (draftMessageId) {
-                              openPreview({
-                                id: draftMessageId,
-                                subject: d.subject,
-                                from: d.ownerName,
-                                to: d.to,
-                                snippet: d.preview,
-                              });
-                            }
-                          }}
-                          title={draftMessageId ? '本文プレビューを開く' : ''}
-                        >
-                          <FileEdit className="w-5 h-5 text-gray-400 flex-shrink-0 mt-0.5" />
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center gap-2 mb-1 flex-wrap">
-                              <p className="text-sm font-bold text-gray-900 truncate">{d.subject || '(件名なし)'}</p>
-                              {!d.isOwn && (
-                                <span className="px-1.5 py-0.5 text-[10px] bg-gray-100 text-gray-600 rounded">{d.ownerName}</span>
-                              )}
-                            </div>
-                            <p className="text-xs text-gray-500 truncate">宛先: {d.to || '(未指定)'}</p>
-                            {d.preview && (
-                              <p className="text-xs text-gray-600 line-clamp-2 mt-1">{d.preview}</p>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* アクション: 確認済みトグル + 確認したメンバー一覧 (タップが行プレビューに伝播しないように分離) */}
-                        <div
-                          className="flex flex-wrap items-center gap-2 pt-1"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => toggleConfirmDraft(d.draftId)}
-                            className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold border transition-all duration-200 active:scale-95 ${
-                              iApproved
-                                ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
-                                : 'bg-blue-50 hover:bg-blue-100 text-blue-700 border-blue-200'
-                            } ${pulsedConfirmDraftId === d.draftId ? 'animate-pin-pulse' : ''}`}
-                            title={iApproved ? '確認を取り消す' : '確認済みにする'}
-                          >
-                            {iApproved
-                              ? <><CheckCircle2 className="w-3.5 h-3.5" /> 確認済み (取消)</>
-                              : <><Check className="w-3.5 h-3.5" /> 確認済み</>
-                            }
-                          </button>
-
-                          {/* 確認した人の一覧トグル */}
-                          <button
-                            type="button"
-                            onClick={() => toggleApproverExpand(d.draftId)}
-                            disabled={approvalCount === 0}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 rounded-lg text-xs font-bold disabled:opacity-50 disabled:cursor-not-allowed"
-                            title={approvalCount > 0 ? '確認したメンバーを表示' : 'まだ誰も確認していません'}
-                          >
-                            <Users className="w-3.5 h-3.5" />
-                            確認 {approvalCount}人
-                            {approvalCount > 0 && (expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />)}
-                          </button>
-                        </div>
-
-                        {/* 確認した人の一覧 (展開時) */}
-                        {expanded && a && a.approvers.length > 0 && (
-                          <div className="ml-1 pl-4 border-l-2 border-emerald-200 space-y-1">
-                            {a.approvers.map(p => (
-                              <div key={p.user_id} className="flex items-center gap-2 text-xs">
-                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0" />
-                                <span className="text-gray-900 font-medium">{p.name}</span>
-                                <span className="text-gray-400">
-                                  {new Date(p.approved_at).toLocaleString('ja-JP', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </SectionCard>
-          )}
         </>
       )}
 
