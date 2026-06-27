@@ -118,6 +118,13 @@ export default function App() {
         const screen = params.get('screen') as ScreenType;
         if (screen && ['login', 'register', 'passwordReset'].includes(screen)) {
           setCurrentScreenState(screen);
+        } else if (!userDataRef.current) {
+          // 履歴の最初（history.state を持たない）エントリに戻った場合の対応。
+          // 初期表示のログイン画面には pushState されないため state が無く、
+          // 新規登録 / パスワードリセット画面からの「戻る」が無反応になっていた。
+          // 未ログイン時のみログイン画面へ戻す（ログイン後はダッシュボード等を
+          // 誤って消さないよう、ここでは何もしない）。
+          setCurrentScreenState('login');
         }
       }
     };
