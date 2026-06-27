@@ -37,6 +37,8 @@ interface SettingsProps {
   currentUser: string;
   currentUserId: string;
   currentUserRole: 'admin' | 'member' | 'accountant' | 'secretary';
+  // 'user' = 通常の設定 / 'admin' = 管理者設定（招待コード・団体削除など、管理者のみ）
+  mode?: 'user' | 'admin';
   onBack: () => void;
   onOrganizationJoined?: (org: Organization) => void;
   onProfileUpdated?: (name: string, profileImageUrl?: string) => void;
@@ -51,6 +53,7 @@ export function Settings({
   currentUser,
   currentUserId,
   currentUserRole,
+  mode = 'user',
   onBack,
   onOrganizationJoined,
   onProfileUpdated,
@@ -1270,13 +1273,16 @@ export function Settings({
           ダッシュボードに戻る
         </button>
         <div>
-          <h2 className="text-gray-900">設定</h2>
+          <h2 className="text-gray-900">{mode === 'admin' ? '管理者設定' : '設定'}</h2>
           <p className="text-gray-600 mt-1 text-sm sm:text-base">
-            アカウント情報と通知設定を管理
+            {mode === 'admin' ? '招待コードや団体の管理（管理者のみ）' : 'アカウント情報と通知設定を管理'}
           </p>
         </div>
       </div>
 
+      {/* ===== 通常の設定（mode === 'user'）===== */}
+      {mode === 'user' && (
+      <>
       {/* プロフィール設定 */}
       <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
         <div className="flex items-center gap-3 mb-6">
@@ -2022,9 +2028,13 @@ export function Settings({
           </div>
         </div>
       </div>
+      </>
+      )}
+      {/* ===== ここまで通常の設定 ===== */}
 
-      {/* 管理者設定 */}
-      {isAdmin && (
+      {/* ===== 管理者設定（mode === 'admin' のみ）===== */}
+      {/* 管理者設定: 招待コード・招待リンク */}
+      {mode === 'admin' && isAdmin && (
         <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
           <div className="flex items-center gap-3 mb-6">
             <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
@@ -2210,7 +2220,7 @@ export function Settings({
       )}
 
       {/* 団体削除（管理者のみ） */}
-      {isAdmin && (
+      {mode === 'admin' && isAdmin && (
         <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
           <div className="flex items-center gap-3 mb-6">
             <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
@@ -2449,7 +2459,8 @@ export function Settings({
         </div>
       )}
 
-      {/* 規約・ポリシー */}
+      {/* 規約・ポリシー（通常設定のみ） */}
+      {mode === 'user' && (
       <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
         <h3 className="text-gray-900 mb-4">規約・ポリシー</h3>
         <div className="space-y-2">
@@ -2469,6 +2480,7 @@ export function Settings({
           </button>
         </div>
       </div>
+      )}
 
       {openLegalDoc && (
         <LegalDocumentModal type={openLegalDoc} onClose={() => setOpenLegalDoc(null)} />
