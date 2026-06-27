@@ -19276,6 +19276,151 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/r
   }
 });
 
+// 10b. POST /accounting/:organizationId/expenses/:expenseId/cancel-approval — 承認の取り消し（会計・管理者）
+// 承認済み（決算前: settlement_pending / approved）の支出伺いを「承認待ち(pending)」へ戻す
+app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/cancel-approval', async (c) => {
+  const organizationId = c.req.param('organizationId');
+  const expenseId = c.req.param('expenseId');
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+
+  if (!accessToken) {
+    return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+  }
+
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+
+  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  if (authError || !user) {
+    return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+  }
+
+  const { data: membership } = await supabase
+    .from('organization_members')
+    .select('role')
+    .eq('user_id', user.id)
+    .eq('organization_id', organizationId)
+    .single();
+
+  if (!membership || (membership.role !== 'accountant' && membership.role !== 'admin')) {
+    return c.json({ error: '承認の取り消しは会計担当または管理者のみが行えます' }, 403);
+  }
+
+  try {
+    const { data: expense } = await supabase
+      .from('expense_requests')
+      .select('*')
+      .eq('id', expenseId)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!expense) {
+      return c.json({ error: '支出伺いが見つかりません' }, 404);
+    }
+    if (expense.status !== 'settlement_pending' && expense.status !== 'approved') {
+      return c.json({ error: 'この支出伺いは承認の取り消しができません（決算処理が進んでいる可能性があります）。' }, 400);
+    }
+
+    const actorName = user.user_metadata?.name || 'ユーザー';
+
+    const { error: updateError } = await supabase
+      .from('expense_requests')
+      .update({
+        status: 'pending',
+        approved_by: null,
+        approved_by_name: null,
+        approved_at: null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', expenseId);
+
+    if (updateError) throw updateError;
+
+    // 作成者に通知（会計カテゴリの通知設定に従う）
+    await createNotification(
+      supabase, expense.created_by, organizationId, 'expense_rejected',
+      '支出伺いの承認が取り消されました',
+      `支出伺い「${expense.title}」の承認が${actorName}によって取り消されました。再度承認をお待ちください。`,
+      user.id, actorName, expense.id, 'accounting',
+    );
+
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('Expense cancel-approval error:', error);
+    return c.json({ error: '承認の取り消しに失敗しました' }, 500);
+  }
+});
+
+// 10c. DELETE /accounting/:organizationId/expenses/:expenseId — 却下された支出伺いの削除（作成者・会計・管理者）
+app.delete('/make-server-04680042/accounting/:organizationId/expenses/:expenseId', async (c) => {
+  const organizationId = c.req.param('organizationId');
+  const expenseId = c.req.param('expenseId');
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+
+  if (!accessToken) {
+    return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+  }
+
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+
+  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  if (authError || !user) {
+    return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+  }
+
+  const { data: membership } = await supabase
+    .from('organization_members')
+    .select('role')
+    .eq('user_id', user.id)
+    .eq('organization_id', organizationId)
+    .single();
+
+  if (!membership) {
+    return c.json({ error: '権限がありません' }, 403);
+  }
+
+  try {
+    const { data: expense } = await supabase
+      .from('expense_requests')
+      .select('*')
+      .eq('id', expenseId)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!expense) {
+      return c.json({ error: '支出伺いが見つかりません' }, 404);
+    }
+    if (expense.status !== 'rejected') {
+      return c.json({ error: '却下された支出伺いのみ削除できます。' }, 400);
+    }
+    const isOwner = expense.created_by === user.id;
+    const isAccountantOrAdmin = membership.role === 'accountant' || membership.role === 'admin';
+    if (!isOwner && !isAccountantOrAdmin) {
+      return c.json({ error: 'この支出伺いを削除する権限がありません' }, 403);
+    }
+
+    // 関連領収書（通常は無いが念のため）を削除
+    try { await supabase.from('expense_receipts').delete().eq('expense_id', expenseId); } catch (e) { console.error('delete expense_receipts error:', e); }
+
+    const { error: deleteError } = await supabase
+      .from('expense_requests')
+      .delete()
+      .eq('id', expenseId);
+
+    if (deleteError) throw deleteError;
+
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('Delete rejected expense error:', error);
+    return c.json({ error: '削除に失敗しました' }, 500);
+  }
+});
+
 // 11. POST /accounting/:organizationId/expenses/:expenseId/request-delete — 支出削除申請（会計のみ）
 app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/request-delete', async (c) => {
   const organizationId = c.req.param('organizationId');

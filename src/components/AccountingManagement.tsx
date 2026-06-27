@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { ArrowLeft, Plus, Loader2, Wallet, CheckCircle2, XCircle, Clock, ChevronRight, FileText, Trash2, Download, Camera, ImagePlus, X, Receipt } from 'lucide-react';
+import { ArrowLeft, Plus, Loader2, Wallet, CheckCircle2, XCircle, Clock, ChevronRight, FileText, Trash2, Download, Camera, ImagePlus, X, Receipt, RotateCcw } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { fetchSWR, getCached } from '../utils/dataCache';
@@ -426,6 +426,58 @@ export function AccountingManagement({
     } catch (error) {
       console.error(`Expense ${action} error:`, error);
       alert('処理に失敗しました');
+    }
+  };
+
+  // 却下された支出伺いを削除（作成者または会計・管理者）
+  const handleDeleteRejectedExpense = async (expenseId: string) => {
+    if (!confirm('この却下された支出伺いを削除しますか？この操作は取り消せません。')) return;
+    try {
+      const session = await getSession();
+      if (!session) return;
+      const response = await fetch(`${apiBase}/expenses/${expenseId}`, {
+        method: 'DELETE',
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        alert(result.error || '削除に失敗しました');
+        return;
+      }
+      setSelectedExpense(null);
+      setView(selectedBudget ? 'budgetDetail' : 'list');
+      if (selectedBudget) fetchBudgetDetail(selectedBudget.id);
+      fetchBudgetItems();
+    } catch (error) {
+      console.error('Delete rejected expense error:', error);
+      alert('削除に失敗しました');
+    }
+  };
+
+  // 支出伺いの承認を取り消す（会計・管理者）→ 承認待ちに戻す
+  const handleCancelApproval = async (expenseId: string) => {
+    if (!confirm('この支出伺いの承認を取り消しますか？「承認待ち」に戻ります。')) return;
+    try {
+      const session = await getSession();
+      if (!session) return;
+      const response = await fetch(`${apiBase}/expenses/${expenseId}/cancel-approval`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        alert(result.error || '承認の取り消しに失敗しました');
+        return;
+      }
+      alert('承認を取り消しました。承認待ちに戻りました。');
+      if (selectedExpense) {
+        setSelectedExpense({ ...selectedExpense, status: 'pending', approved_by_name: null, approved_at: null });
+      }
+      if (selectedBudget) fetchBudgetDetail(selectedBudget.id);
+      fetchBudgetItems();
+    } catch (error) {
+      console.error('Cancel approval error:', error);
+      alert('承認の取り消しに失敗しました');
     }
   };
 
@@ -1091,6 +1143,13 @@ export function AccountingManagement({
     }
   };
 
+  // 団体全体の予算サマリー（承認済み予算項目の合計）
+  const approvedBudgetItems = budgetItems.filter(i => i.status === 'approved');
+  const orgTotalBudget = approvedBudgetItems.reduce((s, i) => s + (Number(i.budget_amount) || 0), 0);
+  const orgTotalSpent = approvedBudgetItems.reduce((s, i) => s + (Number(i.spent_amount) || 0), 0);
+  const orgRemaining = orgTotalBudget - orgTotalSpent;
+  const orgUsageRate = orgTotalBudget > 0 ? Math.round((orgTotalSpent / orgTotalBudget) * 100) : 0;
+
   // ===== ビュー: 予算項目一覧 =====
   if (view === 'list') {
     return (
@@ -1133,6 +1192,38 @@ export function AccountingManagement({
               支出伺い登録
             </button>
           </div>
+        </div>
+
+        {/* 団体全体の予算・残高サマリー */}
+        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 mb-6">
+          <p className="text-gray-500 text-sm mb-3">団体全体の予算（承認済み予算項目の合計）</p>
+          <div className="grid grid-cols-3 gap-3">
+            <div className="text-center">
+              <p className="text-gray-500 text-xs mb-1">予算</p>
+              <p className="text-gray-900 font-bold text-lg">¥{orgTotalBudget.toLocaleString()}</p>
+            </div>
+            <div className="text-center">
+              <p className="text-gray-500 text-xs mb-1">支出済</p>
+              <p className="text-gray-900 font-bold text-lg">¥{orgTotalSpent.toLocaleString()}</p>
+            </div>
+            <div className="text-center">
+              <p className="text-gray-500 text-xs mb-1">残高</p>
+              <p className="font-bold text-lg" style={{ color: orgRemaining < 0 ? '#dc2626' : '#16a34a' }}>
+                ¥{orgRemaining.toLocaleString()}
+              </p>
+            </div>
+          </div>
+          {orgTotalBudget > 0 && (
+            <div className="mt-3">
+              <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
+                <div
+                  className="h-full rounded-full"
+                  style={{ width: `${Math.min(100, orgUsageRate)}%`, backgroundColor: orgTotalSpent > orgTotalBudget ? '#dc2626' : '#3b82f6' }}
+                />
+              </div>
+              <p className="text-gray-400 text-xs mt-1 text-right">使用率 {orgUsageRate}%</p>
+            </div>
+          )}
         </div>
 
         {/* 予算項目テーブル */}
@@ -1989,6 +2080,17 @@ export function AccountingManagement({
               </button>
             )}
 
+            {/* 承認を取り消す（会計・管理者）: 承認済み（決算前）の支出伺いを承認待ちに戻す */}
+            {(isAccountant || isAdmin) && selectedExpense.status === 'settlement_pending' && !showSettlementForm && (
+              <button
+                onClick={() => handleCancelApproval(selectedExpense.id)}
+                className="w-full py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors text-sm flex items-center justify-center gap-2"
+              >
+                <RotateCcw className="w-4 h-4" />
+                承認を取り消す
+              </button>
+            )}
+
             {/* 決算フォーム */}
             {(isAccountant || isAdmin || selectedExpense.created_by === currentUserId) && selectedExpense.status === 'settlement_pending' && showSettlementForm && (
               <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 space-y-4">
@@ -2161,6 +2263,17 @@ export function AccountingManagement({
                   </button>
                 </div>
               </div>
+            )}
+
+            {/* 却下された支出伺い → 削除（作成者・会計・管理者） */}
+            {selectedExpense.status === 'rejected' && (selectedExpense.created_by === currentUserId || isAccountant || isAdmin) && (
+              <button
+                onClick={() => handleDeleteRejectedExpense(selectedExpense.id)}
+                className="w-full py-3 bg-red-500 text-white rounded-lg hover:bg-red-600 transition-colors font-medium flex items-center justify-center gap-2"
+              >
+                <Trash2 className="w-4 h-4" />
+                この支出伺いを削除
+              </button>
             )}
           </div>
         </div>
