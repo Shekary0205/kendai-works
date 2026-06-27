@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertTriangle } from 'lucide-react';
+import { useAnimatedModal } from '../hooks/useAnimatedModal';
 
 interface ConfirmDialogProps {
   isOpen: boolean;
@@ -20,11 +21,18 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
-  if (!isOpen) return null;
+  const { render, closing, requestClose } = useAnimatedModal(isOpen, onCancel);
+  if (!render) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50">
-      <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 animate-in fade-in zoom-in duration-200">
+    <div
+      className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 ${closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
+      onClick={requestClose}
+    >
+      <div
+        className={`bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 ${closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex items-center mb-4">
           <div className="w-10 h-10 bg-orange-100 rounded-full flex items-center justify-center mr-3">
             <AlertTriangle className="w-5 h-5 text-orange-600" />

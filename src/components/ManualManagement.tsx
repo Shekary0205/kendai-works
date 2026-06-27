@@ -4,6 +4,7 @@ import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
+import { useAnimatedModal } from '../hooks/useAnimatedModal';
 
 interface Member {
   id: string;
@@ -95,9 +96,7 @@ export function ManualManagement({
     return () => onModalOpenChange?.(false);
   }, [onModalOpenChange]);
 
-  // 戻るボタンでモーダルを閉じる
-  useBackButtonClose(showAddModal, () => setShowAddModal(false));
-  useBackButtonClose(showCategoryModal, () => setShowCategoryModal(false));
+  // 戻るボタン/開閉アニメーションは各モーダル側の useAnimatedModal で処理する
 
   // カテゴリ一覧取得
   const fetchCategories = useCallback(async () => {
@@ -849,33 +848,31 @@ export function ManualManagement({
       </div>
 
       {/* マニュアル追加モーダル */}
-      {showAddModal && (
-        <ManualModal
-          organizationMembers={organizationMembers}
-          categories={categories}
-          onClose={() => setShowAddModal(false)}
-          onSave={async (formData) => {
-            const success = await createManual(formData);
-            if (success) {
-              setShowAddModal(false);
-            }
-          }}
-        />
-      )}
+      <ManualModal
+        isOpen={showAddModal}
+        organizationMembers={organizationMembers}
+        categories={categories}
+        onClose={() => setShowAddModal(false)}
+        onSave={async (formData) => {
+          const success = await createManual(formData);
+          if (success) {
+            setShowAddModal(false);
+          }
+        }}
+      />
 
       {/* カテゴリ管理モーダル */}
-      {showCategoryModal && (
-        <CategoryManageModal
-          categories={categories}
-          currentUserRole={currentUserRole}
-          onClose={() => setShowCategoryModal(false)}
-          onAdd={addCategory}
-          onDelete={(cat) => {
-            setDeleteCategoryTarget(cat);
-            setShowDeleteCategoryConfirm(true);
-          }}
-        />
-      )}
+      <CategoryManageModal
+        isOpen={showCategoryModal}
+        categories={categories}
+        currentUserRole={currentUserRole}
+        onClose={() => setShowCategoryModal(false)}
+        onAdd={addCategory}
+        onDelete={(cat) => {
+          setDeleteCategoryTarget(cat);
+          setShowDeleteCategoryConfirm(true);
+        }}
+      />
 
       {/* 削除確認ダイアログ */}
       <ConfirmDialog
@@ -911,6 +908,7 @@ export function ManualManagement({
 
 // カテゴリ管理モーダル
 interface CategoryManageModalProps {
+  isOpen: boolean;
   categories: ManualCategory[];
   currentUserRole: 'admin' | 'member';
   onClose: () => void;
@@ -918,7 +916,8 @@ interface CategoryManageModalProps {
   onDelete: (category: ManualCategory) => void;
 }
 
-function CategoryManageModal({ categories, currentUserRole, onClose, onAdd, onDelete }: CategoryManageModalProps) {
+function CategoryManageModal({ isOpen, categories, currentUserRole, onClose, onAdd, onDelete }: CategoryManageModalProps) {
+  const { render, closing, requestClose } = useAnimatedModal(isOpen, onClose);
   const [newCategoryName, setNewCategoryName] = useState('');
   const [selectedColor, setSelectedColor] = useState(CATEGORY_COLORS[0]);
   const [adding, setAdding] = useState(false);
@@ -934,10 +933,15 @@ function CategoryManageModal({ categories, currentUserRole, onClose, onAdd, onDe
     setAdding(false);
   };
 
+  if (!render) return null;
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black bg-opacity-50" onClick={onClose} />
-      <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto relative z-10">
+      <div
+        className={`absolute inset-0 bg-black bg-opacity-50 ${closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
+        onClick={requestClose}
+      />
+      <div className={`bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto relative z-10 ${closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}>
         {/* ヘッダー */}
         <div className="sticky top-0 bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between">
           <h3 className="text-gray-900 font-bold">カテゴリ管理</h3>
@@ -1039,13 +1043,15 @@ function CategoryManageModal({ categories, currentUserRole, onClose, onAdd, onDe
 
 // マニュアル追加モーダル
 interface ManualModalProps {
+  isOpen: boolean;
   organizationMembers: Member[];
   categories: ManualCategory[];
   onClose: () => void;
   onSave: (formData: FormData) => Promise<void>;
 }
 
-function ManualModal({ organizationMembers, categories, onClose, onSave }: ManualModalProps) {
+function ManualModal({ isOpen, organizationMembers, categories, onClose, onSave }: ManualModalProps) {
+  const { render, closing, requestClose } = useAnimatedModal(isOpen, onClose);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState(categories.length > 0 ? categories[0].id : '');
@@ -1105,8 +1111,13 @@ function ManualModal({ organizationMembers, categories, onClose, onSave }: Manua
     setSaving(false);
   };
 
+  if (!render) return null;
+
   return (
-    <div className="fixed inset-0 z-50 bg-white flex flex-col" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+    <div
+      className={`fixed inset-0 z-50 bg-white flex flex-col ${closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
+      style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+    >
       {/* ヘッダー */}
       <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-gray-200 flex-shrink-0">
         <h3 className="text-gray-900 font-bold">マニュアルを追加</h3>
