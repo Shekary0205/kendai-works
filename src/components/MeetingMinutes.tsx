@@ -862,7 +862,8 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                     value={extFileDate}
                     onChange={e => setExtFileDate(e.target.value)}
                     required
-                    className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 focus:outline-none text-gray-900 text-sm"
+                    className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 focus:outline-none text-gray-900"
+                    style={{ minWidth: 0, maxWidth: '100%', fontSize: '16px' }}
                   />
                 </div>
 
@@ -1016,7 +1017,8 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                     value={editExtDate}
                     onChange={e => setEditExtDate(e.target.value)}
                     required
-                    className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 focus:outline-none text-gray-900 text-sm"
+                    className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 focus:outline-none text-gray-900"
+                    style={{ minWidth: 0, maxWidth: '100%', fontSize: '16px' }}
                   />
                 </div>
 
@@ -1815,6 +1817,7 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
               value={meetingDate}
               onChange={(e) => setMeetingDate(e.target.value)}
               className="w-full px-4 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:ring-2 focus:ring-blue-200 focus:outline-none text-gray-900"
+              style={{ minWidth: 0, maxWidth: '100%', fontSize: '16px' }}
               required
             />
           </Field>
