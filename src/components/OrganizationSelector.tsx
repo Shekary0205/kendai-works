@@ -422,7 +422,7 @@ export function OrganizationSelector({
           <div
             className="absolute inset-0"
             style={{
-              background: 'linear-gradient(135deg, rgba(239, 246, 255, 0.7) 0%, rgba(238, 242, 255, 0.7) 50%, rgba(250, 245, 255, 0.7) 100%)',
+              backgroundColor: 'rgba(0, 0, 0, 0.4)',
               backdropFilter: 'blur(8px)',
               WebkitBackdropFilter: 'blur(8px)',
             }}

@@ -2942,3 +2942,17 @@ html {
 .animate-subtask-exit {
   animation: subtaskExit 0.22s ease forwards;
 }
+
+/* === モーダル背景の統一 ===
+   プリコンパイル済み index.css に bg-black/50・bg-opacity-50 が未収録のため、
+   全モーダルのオーバーレイ背景を「半透明黒 + ぼかし」で明示的に統一する。
+   （bg-black/50 が無効で透明＝そのまま表示、bg-black bg-opacity-50 が不透明＝真っ黒
+   になっていた不具合を解消し見た目を統一）。画像ビューア等の不透明 .bg-black 単体には適用しない。 */
+.bg-black\/50,
+.bg-black.bg-opacity-50,
+.bg-black.opacity-50 {
+  background-color: rgba(0, 0, 0, 0.4) !important;
+  opacity: 1 !important;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
