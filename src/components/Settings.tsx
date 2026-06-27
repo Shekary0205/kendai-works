@@ -13,6 +13,7 @@ import { isNativeApp, initializeNativePushNotifications, removeFCMTokenFromServe
 import { projectId, publicAnonKey } from '../utils/supabase/info';
 import { createClient } from '../utils/supabase/client';
 import { LegalDocumentModal, LegalDocType } from './LegalDocumentModal';
+import { useAnimatedModal } from '../hooks/useAnimatedModal';
 
 interface Organization {
   id: string;
@@ -342,6 +343,9 @@ export function Settings({
 
   // 団体削除機能
   const [showDeleteModal, setShowDeleteModal] = useState(false);
+  // モーダル開閉アニメーション
+  const timetableModal = useAnimatedModal(showTimetable, () => setShowTimetable(false));
+  const deleteOrgModal = useAnimatedModal(showDeleteModal, () => setShowDeleteModal(false));
   const [deleteRequest, setDeleteRequest] = useState<DeleteRequest | null>(null);
   const [isLoadingDeleteStatus, setIsLoadingDeleteStatus] = useState(false);
   const [isRequestingDelete, setIsRequestingDelete] = useState(false);
@@ -1572,13 +1576,13 @@ export function Settings({
             画面に収まらないコンテンツは内部スクロールで到達可能。
           - 高さは dvh ベース (キーボード表示で縮む可視領域) に揃え、未対応
             ブラウザは vh にフォールバック。 */}
-      {showTimetable && (
+      {timetableModal.render && (
         <div
-          className="fixed top-0 left-0 right-0 bg-black/50 flex items-start justify-center z-[60] p-2 sm:p-4 h-screen"
+          className={`fixed top-0 left-0 right-0 bg-black/50 flex items-start justify-center z-[60] p-2 sm:p-4 h-screen ${timetableModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
           style={{ height: '100dvh' }}
         >
           <div
-            className="bg-white rounded-2xl shadow-2xl w-full max-w-4xl flex flex-col max-h-[95vh] overflow-hidden"
+            className={`bg-white rounded-2xl shadow-2xl w-full max-w-4xl flex flex-col max-h-[95vh] overflow-hidden ${timetableModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
             style={{
               maxHeight: '95dvh',
               // safe-area-inset-top 分だけ天面を空ける (ノッチや時刻バー回避)
@@ -2456,13 +2460,13 @@ export function Settings({
       )}
 
       {/* 団体削除モーダル */}
-      {showDeleteModal && (
+      {deleteOrgModal.render && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div
-            className="absolute inset-0 bg-black bg-opacity-50"
+            className={`absolute inset-0 bg-black bg-opacity-50 ${deleteOrgModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
             onClick={() => !isExecutingDelete && setShowDeleteModal(false)}
           />
-          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full relative z-10 max-h-[90vh] overflow-y-auto">
+          <div className={`bg-white rounded-2xl shadow-2xl max-w-lg w-full relative z-10 max-h-[90vh] overflow-y-auto ${deleteOrgModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}>
             <div className="p-6 border-b border-gray-200">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center">

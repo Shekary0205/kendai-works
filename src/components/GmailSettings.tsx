@@ -777,7 +777,7 @@ function GmailPreviewModal({
     // 値: safe-area-inset-top (iOS ノッチ) + 56px (Dashboard ヘッダー高さ実測)
     // 背景は白で統一し、件名バーと本文の境目を消す。
     <div
-      className="fixed left-0 right-0 bottom-0 z-[70] flex flex-col bg-white"
+      className="fixed left-0 right-0 bottom-0 z-[70] flex flex-col bg-white animate-modal-slide-up"
       style={{ top: 'calc(env(safe-area-inset-top, 0px) + 56px)' }}
       onClick={onClose}
     >

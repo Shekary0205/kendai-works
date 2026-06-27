@@ -54,10 +54,10 @@ export function Notifications({ notifications, onMarkAsRead, onMarkAllAsRead, on
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center p-4 sm:pt-20">
       <div
-        className="absolute inset-0 bg-black bg-opacity-50"
+        className="absolute inset-0 bg-black bg-opacity-50 animate-modal-fade-in"
         onClick={onClose}
       />
-      <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[85vh] overflow-hidden relative z-10 flex flex-col">
+      <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[85vh] overflow-hidden relative z-10 flex flex-col animate-modal-slide-up">
         {/* ヘッダー */}
         <div className="sticky top-0 bg-white border-b border-gray-200 px-4 sm:px-6 py-4">
           <div className="flex items-center justify-between mb-4">

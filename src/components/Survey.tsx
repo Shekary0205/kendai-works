@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { ClipboardList, Plus, ArrowLeft, Loader2, X, ChevronRight, Check, BarChart3, Trash2, Edit3, Users, Share2, Building2, UserPlus, Calendar, Clock, ChevronLeft, Lock } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { useScrollMemory } from '../hooks/useScrollMemory';
+import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { projectId } from '../utils/supabase/info';
 import { getCached, writeCache, updateCachedData } from '../utils/dataCache';
 
@@ -214,6 +215,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
 
   // 回答閲覧者管理用の状態
   const [showViewerModal, setShowViewerModal] = useState(false);
+  const viewerModal = useAnimatedModal(showViewerModal, () => setShowViewerModal(false));
   const [viewerMembers, setViewerMembers] = useState<ShareMember[]>([]);
   const [selectedViewers, setSelectedViewers] = useState<string[]>([]);
   const [viewerLoading, setViewerLoading] = useState(false);
@@ -1874,14 +1876,14 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
         </div>
       )}
       {/* 回答閲覧者選択モーダル */}
-      {showViewerModal && selectedSurvey && (
+      {viewerModal.render && selectedSurvey && (
         <div
-          className="fixed inset-0 bg-black/50 z-50 flex items-end sm:items-center justify-center"
+          className={`fixed inset-0 bg-black/50 z-50 flex items-end sm:items-center justify-center ${viewerModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
           onClick={() => setShowViewerModal(false)}
           onTouchMove={(e) => e.preventDefault()}
         >
           <div
-            className="bg-white w-full sm:w-96 sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden"
+            className={`bg-white w-full sm:w-96 sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden ${viewerModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
             style={{ maxHeight: '70vh' }}
             onClick={(e) => e.stopPropagation()}
             onTouchMove={(e) => e.stopPropagation()}
