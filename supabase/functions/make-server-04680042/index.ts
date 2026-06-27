@@ -17074,7 +17074,7 @@ app.delete("/make-server-04680042/surveys/:organizationId/:surveyId", async (c) 
 
     // 回答データも削除
     const responsesKey = `survey_responses:${surveyId}`;
-    await kv.delete(responsesKey);
+    await kv.del(responsesKey);
 
     return c.json({
       success: true,

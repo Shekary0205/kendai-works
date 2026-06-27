@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { ClipboardList, Plus, ArrowLeft, Loader2, X, ChevronRight, Check, BarChart3, Trash2, Edit3, Users, Share2, Building2, UserPlus, Calendar, Clock, ChevronLeft, Lock } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
+import { getCached, writeCache, updateCachedData } from '../utils/dataCache';
 
 interface ConnectedOrganization {
   id: string;
@@ -86,8 +87,11 @@ interface SurveyResponse {
 }
 
 export function Survey({ organizationName, organizationId, currentUserId, currentUserName, onBack, onSurveyResponded, onSurveyClosed, initialSurveyId, onInitialSurveyHandled, organizationMembers = [], crossOrgMemberGroups = [] }: SurveyProps) {
-  const [surveys, setSurveys] = useState<Survey[]>([]);
-  const [loading, setLoading] = useState(true);
+  // アンケート一覧のキャッシュURL（即時表示用）
+  const surveyListUrl = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/surveys/${organizationId}`;
+  // キャッシュがあれば即描画し、ローディングスピナーを出さない（裏で最新を取得）
+  const [surveys, setSurveys] = useState<Survey[]>(() => getCached<Survey[]>(surveyListUrl)?.data ?? []);
+  const [loading, setLoading] = useState(() => !getCached(surveyListUrl));
   const [viewState, setViewState] = useState<'list' | 'create' | 'respond' | 'results'>('list');
   const [selectedSurvey, setSelectedSurvey] = useState<Survey | null>(null);
 
@@ -165,6 +169,8 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
   }, [view]);
   const [responses, setResponses] = useState<SurveyResponse[]>([]);
   const [responsesLoading, setResponsesLoading] = useState(false);
+  // 回答一覧の表示モード: 質問ごとの集計 / 回答者ごと
+  const [resultMode, setResultMode] = useState<'byQuestion' | 'byPerson'>('byQuestion');
 
   // アンケート作成用の状態
   const [newSurveyTitle, setNewSurveyTitle] = useState('');
@@ -206,22 +212,21 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
   // アンケート一覧を取得
   const fetchSurveys = async () => {
     try {
-      setLoading(true);
+      // キャッシュ表示済みの場合はスピナーを出さず、裏で最新を取得して差し替える
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
 
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/surveys/${organizationId}`,
-        {
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-          },
-        }
-      );
+      const response = await fetch(surveyListUrl, {
+        headers: {
+          'Authorization': `Bearer ${session.access_token}`,
+        },
+      });
 
       const result = await response.json();
       if (response.ok && result.success) {
-        setSurveys(result.surveys || []);
+        const list = result.surveys || [];
+        setSurveys(list);
+        writeCache(surveyListUrl, list);
       }
     } catch (error) {
       console.error('Failed to fetch surveys:', error);
@@ -577,9 +582,21 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
   const handleDeleteSurvey = async (surveyId: string) => {
     if (!confirm('このアンケートを削除しますか？回答データもすべて削除されます。')) return;
 
+    // 楽観的更新: 先にリストとキャッシュから削除して即座に反映する
+    const previousSurveys = surveys;
+    setSurveys(prev => prev.filter(s => s.id !== surveyId));
+    updateCachedData<Survey[]>(surveyListUrl, (cur) => (cur || []).filter(s => s.id !== surveyId));
+    if (selectedSurvey?.id === surveyId) {
+      setSelectedSurvey(null);
+      setView('list');
+    }
+
     try {
       const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
+      if (!session) {
+        setSurveys(previousSurveys);
+        return;
+      }
 
       const response = await fetch(
         `https://${projectId}.supabase.co/functions/v1/make-server-04680042/surveys/${organizationId}/${surveyId}`,
@@ -591,15 +608,18 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
         }
       );
 
-      if (response.ok) {
-        setSurveys(prev => prev.filter(s => s.id !== surveyId));
-        if (selectedSurvey?.id === surveyId) {
-          setSelectedSurvey(null);
-          setView('list');
-        }
+      if (!response.ok) {
+        // 失敗したらロールバック
+        const result = await response.json().catch(() => ({}));
+        setSurveys(previousSurveys);
+        writeCache(surveyListUrl, previousSurveys);
+        alert(result.error || 'アンケートの削除に失敗しました');
       }
     } catch (error) {
       console.error('Failed to delete survey:', error);
+      setSurveys(previousSurveys);
+      writeCache(surveyListUrl, previousSurveys);
+      alert('アンケートの削除に失敗しました');
     }
   };
 
@@ -1445,12 +1465,114 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                 );
               })}
 
-              {/* 通常セクションの回答一覧 */}
+              {/* 通常セクション: 「質問ごと」集計 / 「回答者ごと」 の切替 */}
               {selectedSurvey.sections.some(s => s.type !== 'schedule') && (
-                <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-                  <div className="space-y-6">
-                    {responses.map((response) => (
-                      <div key={response.id} className="border border-gray-200 rounded-xl p-4">
+                <>
+                  {/* 表示モード切替 */}
+                  <div className="bg-white rounded-2xl shadow-lg p-2 flex gap-2">
+                    <button
+                      onClick={() => setResultMode('byQuestion')}
+                      className={`flex-1 py-2 rounded-lg text-sm font-medium transition-colors ${
+                        resultMode === 'byQuestion' ? 'bg-blue-500 text-white' : 'text-gray-600 hover:bg-gray-100'
+                      }`}
+                    >
+                      質問ごと
+                    </button>
+                    <button
+                      onClick={() => setResultMode('byPerson')}
+                      className={`flex-1 py-2 rounded-lg text-sm font-medium transition-colors ${
+                        resultMode === 'byPerson' ? 'bg-blue-500 text-white' : 'text-gray-600 hover:bg-gray-100'
+                      }`}
+                    >
+                      回答者ごと
+                    </button>
+                  </div>
+
+                  {resultMode === 'byQuestion' ? (
+                    /* 質問ごとの集計（Googleフォーム風） */
+                    <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 space-y-6">
+                      {selectedSurvey.sections.filter(s => s.type !== 'schedule').map(section => (
+                        <div key={section.id}>
+                          <h4 className="text-sm font-medium text-gray-500 mb-3">{section.title}</h4>
+                          <div className="space-y-5">
+                            {section.questions.map(question => {
+                              // 自由記述: 回答をすべて列挙
+                              if (question.type === 'text') {
+                                const texts = responses
+                                  .map(r => r.answers[question.id])
+                                  .filter((a): a is string => typeof a === 'string' && a.trim() !== '');
+                                return (
+                                  <div key={question.id} className="border border-gray-200 rounded-xl p-4">
+                                    <p className="text-gray-900 font-medium">{question.question}</p>
+                                    <p className="text-xs text-gray-400 mt-1 mb-3">{texts.length}件の回答</p>
+                                    {texts.length === 0 ? (
+                                      <p className="text-sm text-gray-400">回答なし</p>
+                                    ) : (
+                                      <div className="space-y-2">
+                                        {texts.map((t, i) => (
+                                          <div key={i} className="bg-gray-50 rounded-lg px-3 py-2 text-sm text-gray-800 break-words">{t}</div>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              }
+                              // 単一選択 / 複数選択: 選択肢ごとの件数を集計
+                              const opts = question.options || [];
+                              const counts: Record<string, number> = {};
+                              opts.forEach(o => { counts[o] = 0; });
+                              let answeredCount = 0;
+                              for (const r of responses) {
+                                const a = r.answers[question.id];
+                                if (question.type === 'multiple') {
+                                  const arr = Array.isArray(a) ? a : (typeof a === 'string' && a ? [a] : []);
+                                  if (arr.length > 0) answeredCount++;
+                                  arr.forEach(v => { if (v in counts) counts[v]++; });
+                                } else {
+                                  const v = Array.isArray(a) ? a[0] : a;
+                                  if (typeof v === 'string' && v) {
+                                    answeredCount++;
+                                    if (v in counts) counts[v]++;
+                                  }
+                                }
+                              }
+                              const denom = responses.length || 1;
+                              return (
+                                <div key={question.id} className="border border-gray-200 rounded-xl p-4">
+                                  <p className="text-gray-900 font-medium">{question.question}</p>
+                                  <p className="text-xs text-gray-400 mt-1 mb-3">
+                                    {answeredCount}件の回答{question.type === 'multiple' ? '（複数選択可）' : ''}
+                                  </p>
+                                  <div className="space-y-3">
+                                    {opts.map(opt => {
+                                      const c = counts[opt];
+                                      const pct = Math.round((c / denom) * 100);
+                                      return (
+                                        <div key={opt}>
+                                          <div className="flex items-center justify-between text-sm mb-1">
+                                            <span className="text-gray-700 break-words">{opt}</span>
+                                            <span className="text-gray-500 flex-shrink-0 ml-2">{c}件 ({pct}%)</span>
+                                          </div>
+                                          <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
+                                            <div className="h-full bg-blue-500 rounded-full" style={{ width: `${pct}%` }} />
+                                          </div>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                  /* 回答者ごと（従来の一覧表示） */
+                  <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+                    <div className="space-y-6">
+                      {responses.map((response) => (
+                        <div key={response.id} className="border border-gray-200 rounded-xl p-4">
                         <div className="flex items-center justify-between mb-4">
                           <div className="flex items-center gap-3">
                             {response.user_avatar_url ? (
@@ -1499,6 +1621,8 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                     ))}
                   </div>
                 </div>
+                  )}
+                </>
               )}
             </>
           )}
