@@ -3,6 +3,7 @@ import { ArrowLeft, Plus, Loader2, Wallet, CheckCircle2, XCircle, Clock, Chevron
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { fetchSWR, getCached } from '../utils/dataCache';
+import { useScrollMemory } from '../hooks/useScrollMemory';
 // ExcelJSは動的インポートで遅延ロード（初回ロード時間短縮のため）
 
 interface BudgetItem {
@@ -134,6 +135,8 @@ export function AccountingManagement({
 
   const supabase = createClient();
   const isAdmin = currentUserRole === 'admin';
+  // 内部ビューごとにスクロール位置を保存／復元
+  const scrollMemoryRef = useScrollMemory<HTMLDivElement>(view);
   const isAccountant = currentUserRole === 'accountant';
 
   const paymentMethodLabels: Record<string, string> = {
@@ -1153,7 +1156,7 @@ export function AccountingManagement({
   // ===== ビュー: 予算項目一覧 =====
   if (view === 'list') {
     return (
-      <div key="acc-list" className="max-w-4xl mx-auto animate-view-enter">
+      <div ref={scrollMemoryRef} key="acc-list" className="max-w-4xl mx-auto animate-view-enter">
         {/* ヘッダー */}
         <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 mb-6">
           <div className="flex items-center justify-between mb-4">
@@ -1653,7 +1656,7 @@ export function AccountingManagement({
   // ===== ビュー: 予算項目詳細 =====
   if (view === 'budgetDetail' && selectedBudget) {
     return (
-      <div key="acc-budgetDetail" className="max-w-4xl mx-auto animate-view-enter">
+      <div ref={scrollMemoryRef} key="acc-budgetDetail" className="max-w-4xl mx-auto animate-view-enter">
         <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 mb-6">
           <div className="flex items-center gap-3 mb-4">
             <button onClick={() => window.history.back()} className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
@@ -1734,7 +1737,7 @@ export function AccountingManagement({
   // ===== ビュー: 支出伺い詳細 =====
   if (view === 'expenseDetail' && selectedExpense) {
     return (
-      <div key="acc-expenseDetail" className="max-w-lg mx-auto animate-view-enter">
+      <div ref={scrollMemoryRef} key="acc-expenseDetail" className="max-w-lg mx-auto animate-view-enter">
         <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
           <div className="flex items-center gap-3 mb-6">
             <button

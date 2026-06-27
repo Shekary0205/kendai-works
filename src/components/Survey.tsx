@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { ClipboardList, Plus, ArrowLeft, Loader2, X, ChevronRight, Check, BarChart3, Trash2, Edit3, Users, Share2, Building2, UserPlus, Calendar, Clock, ChevronLeft, Lock } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
+import { useScrollMemory } from '../hooks/useScrollMemory';
 import { projectId } from '../utils/supabase/info';
 import { getCached, writeCache, updateCachedData } from '../utils/dataCache';
 
@@ -147,6 +148,8 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
 
   // view変数を使用する部分のためにエイリアス
   const view = viewState;
+  // 内部ビューごとにスクロール位置を保存／復元
+  const scrollMemoryRef = useScrollMemory<HTMLDivElement>(viewState);
 
   // 戻るボタン: list 以外の view では popstate を捕捉して 1 段戻す
   useEffect(() => {
@@ -916,7 +919,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
   }
 
   return (
-    <div key={`survey-${view}`} className="space-y-6 animate-view-enter">
+    <div ref={scrollMemoryRef} key={`survey-${view}`} className="space-y-6 animate-view-enter">
       {/* ヘッダー */}
       <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
         <button

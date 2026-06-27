@@ -12,6 +12,7 @@ import {
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { UserProfile } from './UserProfile';
+import { useScrollMemory } from '../hooks/useScrollMemory';
 
 
 interface Member {
@@ -60,6 +61,8 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
 
   const supabase = createClient();
   const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
+  // 内部ビューごとにスクロール位置を保存／復元
+  const scrollMemoryRef = useScrollMemory<HTMLDivElement>(view);
 
   // タブバー非表示制御
   useEffect(() => {
@@ -228,7 +231,7 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
   // 使うので避ける)
   if (view === 'profile' && selectedMember) {
     return (
-      <div key="dept-profile" className="animate-view-fade">
+      <div ref={scrollMemoryRef} key="dept-profile" className="animate-view-fade">
         <UserProfile
           userId={selectedMember.id}
           userName={selectedMember.name}
@@ -252,7 +255,7 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
 
   // ===================== メンバー一覧画面 =====================
   return (
-    <div key="dept-list" className="max-w-4xl mx-auto space-y-4 animate-view-enter">
+    <div ref={scrollMemoryRef} key="dept-list" className="max-w-4xl mx-auto space-y-4 animate-view-enter">
       <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
         <button
           onClick={() => window.history.back()}
