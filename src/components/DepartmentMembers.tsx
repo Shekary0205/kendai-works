@@ -160,6 +160,13 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
     fetchMembers(dept);
   };
 
+  // 更新ボタン/プルダウン更新で、選択中の部門メンバーを再取得
+  useEffect(() => {
+    const onRefresh = () => { if (selectedDept) fetchMembers(selectedDept); };
+    window.addEventListener('appRefresh', onRefresh);
+    return () => window.removeEventListener('appRefresh', onRefresh);
+  }, [selectedDept, fetchMembers]);
+
   // ===================== 部門選択画面 =====================
   if (view === 'select') {
     return (

@@ -181,6 +181,13 @@ export function AccountingManagement({
     fetchBudgetItems();
   }, [organizationId]);
 
+  // 更新ボタン/プルダウン更新で再取得
+  useEffect(() => {
+    const onRefresh = () => fetchBudgetItems();
+    window.addEventListener('appRefresh', onRefresh);
+    return () => window.removeEventListener('appRefresh', onRefresh);
+  }, [organizationId]);
+
   // 戻るボタン制御: 'list' 以外の view では popstate を捕捉して 1 段戻す。
   // pushState はクリックハンドラ側で同期的に実行するので、
   // ここでは popstate リスナの登録/解除のみ行う。

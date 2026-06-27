@@ -234,6 +234,13 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
     fetchSurveys();
   }, [organizationId]);
 
+  // 更新ボタン/プルダウン更新で再取得
+  useEffect(() => {
+    const onRefresh = () => fetchSurveys();
+    window.addEventListener('appRefresh', onRefresh);
+    return () => window.removeEventListener('appRefresh', onRefresh);
+  }, [organizationId]);
+
   // ディープリンク: アプリ内回答は廃止したため、閲覧権限がある場合のみ結果を開く
   useEffect(() => {
     if (initialSurveyId && !loading && surveys.length > 0) {

@@ -89,6 +89,13 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
 
   useEffect(() => { fetchPolls(); }, [fetchPolls]);
 
+  // 更新ボタン/プルダウン更新で再取得
+  useEffect(() => {
+    const onRefresh = () => fetchPolls();
+    window.addEventListener('appRefresh', onRefresh);
+    return () => window.removeEventListener('appRefresh', onRefresh);
+  }, [fetchPolls]);
+
   const loadResults = useCallback(async (poll: Poll) => {
     setResultsLoading(true);
     try {

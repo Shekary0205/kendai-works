@@ -153,6 +153,14 @@ export function MemberManagement({
   };
 
   // メンバー一覧を取得 (直接 Supabase 経由 + public_user_profiles ビューと結合)
+  // 更新ボタン/プルダウン更新でメンバー一覧を再取得するためのトリガー
+  const [memberRefreshTick, setMemberRefreshTick] = useState(0);
+  useEffect(() => {
+    const onRefresh = () => setMemberRefreshTick(t => t + 1);
+    window.addEventListener('appRefresh', onRefresh);
+    return () => window.removeEventListener('appRefresh', onRefresh);
+  }, []);
+
   useEffect(() => {
     const fetchMembers = async () => {
       try {
@@ -250,7 +258,7 @@ export function MemberManagement({
     };
 
     fetchMembers();
-  }, [organizationId, showDepartmentManagement]);
+  }, [organizationId, showDepartmentManagement, memberRefreshTick]);
 
   // 権限変更の確認ダイアログを表示
   const handleChangeRole = (memberId: string, newRole: 'admin' | 'member' | 'accountant' | 'secretary') => {

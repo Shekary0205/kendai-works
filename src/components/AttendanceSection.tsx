@@ -6,7 +6,7 @@
  * - イベント終了後はホームから非表示（スケジュール画面で出席状況確認）
  */
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Loader2, MapPin, Clock, Users, CheckCircle2, X } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -105,6 +105,10 @@ export function AttendanceSection({ organizationId, currentUserId, userRole = 'm
   useEffect(() => {
     try { localStorage.setItem(ATTENDED_KEY, JSON.stringify(attendingMap)); } catch {}
   }, [ATTENDED_KEY, attendingMap]);
+  // 出席ボタン押下直後だけ「出席済み」を維持するための一時記録（eventId -> 押下時刻ms）。
+  // これにより Edge 反映遅延による一瞬の false 上書きは防ぎつつ、更新/再マウント時は
+  // サーバーの最新状態を反映できる（古い「出席済み」が残り続けないようにする）。
+  const recentAttendRef = useRef<Record<string, number>>({});
   const [submittingId, setSubmittingId] = useState<string | null>(null);
   const [attendanceListEventId, setAttendanceListEventId] = useState<string | null>(null);
   const [attendanceList, setAttendanceList] = useState<{ attendees: { id: string; name: string; attendedAt: string }[]; absentees: { id: string; name: string }[] } | null>(null);
@@ -166,8 +170,10 @@ export function AttendanceSection({ organizationId, currentUserId, userRole = 'm
           .then(r => {
             if (r?.success) {
               setAttendingMap(prev => {
-                if (prev[ev.id] === true && !r.hasAttended) {
-                  // 既に出席済み判定なら維持
+                const recent = recentAttendRef.current[ev.id];
+                // 押下直後(15秒以内)で、まだサーバーに反映されていない場合のみ true を維持。
+                // それ以外はサーバーの最新値を信頼（更新/再マウントで正しく同期される）。
+                if (recent && Date.now() - recent < 15000 && !r.hasAttended) {
                   return prev;
                 }
                 return { ...prev, [ev.id]: !!r.hasAttended };
@@ -227,20 +233,23 @@ export function AttendanceSection({ organizationId, currentUserId, userRole = 'm
   const handleAttend = async (eventId: string) => {
     setSubmittingId(eventId);
     // 楽観的更新: 先に「出席済み」表示にして即時反映（失敗時にロールバック）
+    recentAttendRef.current[eventId] = Date.now();
     setAttendingMap(prev => ({ ...prev, [eventId]: true }));
     try {
       const { data: { session } } = await supabase.auth.getSession();
-      if (!session) { setAttendingMap(prev => ({ ...prev, [eventId]: false })); return; }
+      if (!session) { delete recentAttendRef.current[eventId]; setAttendingMap(prev => ({ ...prev, [eventId]: false })); return; }
       const res = await fetch(`${apiBase}/events/${organizationId}/${eventId}/attend`, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${session.access_token}` },
       });
       const result = await res.json();
       if (!(res.ok && result.success)) {
+        delete recentAttendRef.current[eventId];
         setAttendingMap(prev => ({ ...prev, [eventId]: false }));
         alert(result.error || '出席登録に失敗しました');
       }
     } catch (e) {
+      delete recentAttendRef.current[eventId];
       setAttendingMap(prev => ({ ...prev, [eventId]: false }));
       console.error('Attend error:', e);
       alert('出席登録中にエラーが発生しました');

@@ -196,6 +196,13 @@ export function EquipmentManagement({
     fetchEquipment();
   }, [organizationId]);
 
+  // 更新ボタン/プルダウン更新で再取得
+  useEffect(() => {
+    const onRefresh = () => fetchEquipment();
+    window.addEventListener('appRefresh', onRefresh);
+    return () => window.removeEventListener('appRefresh', onRefresh);
+  }, [organizationId]);
+
   const fetchEquipment = async () => {
     try {
       const supabase = createClient();

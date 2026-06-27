@@ -244,6 +244,13 @@ export function ProjectManagement({
     fetchProjects();
   }, [organizationId]);
 
+  // 更新ボタン/プルダウン更新で再取得
+  useEffect(() => {
+    const onRefresh = () => fetchProjects();
+    window.addEventListener('appRefresh', onRefresh);
+    return () => window.removeEventListener('appRefresh', onRefresh);
+  }, [organizationId]);
+
   // 初期選択タスクがある場合は自動的に詳細画面を開く（即時表示）。
   // 一覧(projects)のロード完了は待たず、キャッシュにあれば即オープン、
   // 無ければ単体タスクを高速取得して即オープンする。
