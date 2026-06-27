@@ -11,6 +11,7 @@ import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
+import { useAnimatedModal } from '../hooks/useAnimatedModal';
 
 interface Category {
   id: string;
@@ -129,8 +130,10 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
   // 戻るボタン: 登録/編集画面/カテゴリ管理 → 一覧へ
   // (一覧→ホームの戻り処理は Dashboard 側の useBackButtonClose で処理)
   useBackButtonClose(view !== 'list', () => { setView('list'); setEditingMinute(null); });
-  useBackButtonClose(showCategoryManager, () => setShowCategoryManager(false));
-  useBackButtonClose(showExternalFileModal, () => setShowExternalFileModal(false));
+  const categoryManagerModal = useAnimatedModal(showCategoryManager, () => setShowCategoryManager(false));
+  const externalFileModal = useAnimatedModal(showExternalFileModal, () => setShowExternalFileModal(false));
+  // 編集モーダルは editExtTarget(オブジェクト)に依存するため、閉じアニメ中に null 参照で
+  // クラッシュしないよう開くアニメーションのみ（戻るボタンは従来通り）
   useBackButtonClose(!!editExtTarget, () => setEditExtTarget(null));
 
   const fetchMinutes = useCallback(async () => {
@@ -719,13 +722,13 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
         {/* カテゴリ管理モーダル
             カテゴリ削除の ConfirmDialog はこのモーダルの「後」に配置することで、
             同じ z-50 でも DOM 順序により ConfirmDialog が上に表示される。 */}
-        {showCategoryManager && (
+        {categoryManagerModal.render && (
           <div
-            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 animate-modal-fade-in"
+            className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 ${categoryManagerModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
             onClick={() => setShowCategoryManager(false)}
           >
             <div
-              className="bg-white w-full max-w-md sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden animate-modal-slide-up"
+              className={`bg-white w-full max-w-md sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden ${categoryManagerModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
               style={{ maxHeight: '85vh' }}
               onClick={e => e.stopPropagation()}
             >
@@ -820,13 +823,13 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
         />
 
         {/* 外部ファイル登録モーダル */}
-        {showExternalFileModal && (
+        {externalFileModal.render && (
           <div
-            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 animate-modal-fade-in"
+            className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 ${externalFileModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
             onClick={() => { if (!extFileSubmitting) setShowExternalFileModal(false); }}
           >
             <div
-              className="bg-white w-full max-w-md sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden animate-modal-slide-up"
+              className={`bg-white w-full max-w-md sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden ${externalFileModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
               style={{ maxHeight: '90vh' }}
               onClick={e => e.stopPropagation()}
             >
