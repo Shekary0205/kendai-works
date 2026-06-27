@@ -25,6 +25,7 @@ import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
+import { useAnimatedModal } from '../hooks/useAnimatedModal';
 
 interface Equipment {
   id: string;
@@ -172,11 +173,12 @@ export function EquipmentManagement({
     setShowEditModal(false);
     setSelectedEquipment(null);
   });
-  useBackButtonClose(showHistoryModal, () => {
+  // 開閉アニメーション付きモーダル（履歴・カテゴリ管理）
+  const historyModal = useAnimatedModal(showHistoryModal, () => {
     setShowHistoryModal(false);
     setHistoryEquipment(null);
   });
-  useBackButtonClose(showCategoryModal, () => setShowCategoryModal(false));
+  const categoryModal = useAnimatedModal(showCategoryModal, () => setShowCategoryModal(false));
 
   // モーダル/詳細表示中はタブバーを非表示にする (Dashboard 経由)
   useEffect(() => {
@@ -1303,13 +1305,13 @@ export function EquipmentManagement({
       )}
 
       {/* カテゴリ管理モーダル（管理者） */}
-      {showCategoryModal && isAdmin && (
+      {categoryModal.render && isAdmin && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50"
+          className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 ${categoryModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
           onClick={() => setShowCategoryModal(false)}
         >
           <div
-            className="bg-white w-full max-w-md rounded-2xl shadow-2xl max-h-[85vh] flex flex-col animate-modal-slide-up"
+            className={`bg-white w-full max-w-md rounded-2xl shadow-2xl max-h-[85vh] flex flex-col ${categoryModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
@@ -1388,14 +1390,14 @@ export function EquipmentManagement({
       />
 
       {/* 履歴モーダル */}
-      {showHistoryModal && historyEquipment && (
+      {historyModal.render && historyEquipment && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black bg-opacity-50" onClick={() => {
+          <div className={`absolute inset-0 bg-black bg-opacity-50 ${historyModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`} onClick={() => {
             setShowHistoryModal(false);
             setHistoryEquipment(null);
             setHistoryData([]);
           }} />
-          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[90vh] overflow-hidden relative z-10">
+          <div className={`bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[90vh] overflow-hidden relative z-10 ${historyModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}>
             <div className="sticky top-0 bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between">
               <div>
                 <h3 className="text-lg font-bold text-gray-900">変更履歴</h3>
@@ -1474,7 +1476,7 @@ function DetailModal({ equipment, onClose, onEdit, onHistory, formatDate, format
   const [showFullImage, setShowFullImage] = useState(false);
 
   return (
-    <div className="fixed inset-0 z-50 bg-white flex flex-col">
+    <div className="fixed inset-0 z-50 bg-white flex flex-col animate-modal-slide-up">
       {/* ヘッダー */}
       <div className="bg-white border-b border-gray-200 px-4 py-3 flex items-center justify-between flex-shrink-0">
         <button
@@ -1620,7 +1622,7 @@ function DetailModal({ equipment, onClose, onEdit, onHistory, formatDate, format
       {/* 画像フルスクリーン表示 */}
       {showFullImage && equipment.image_url && (
         <div
-          className="fixed inset-0 z-[60] bg-black flex items-center justify-center"
+          className="fixed inset-0 z-[60] bg-black flex items-center justify-center animate-modal-fade-in"
           onClick={() => setShowFullImage(false)}
         >
           <button
@@ -1704,7 +1706,7 @@ function EquipmentModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-white flex flex-col" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+    <div className="fixed inset-0 z-50 bg-white flex flex-col animate-modal-slide-up" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
       <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-gray-200 flex-shrink-0">
         <h3 className="text-lg font-bold text-gray-900">{title}</h3>
         <button
