@@ -226,20 +226,22 @@ export function AttendanceSection({ organizationId, currentUserId, userRole = 'm
   // 出席ボタン
   const handleAttend = async (eventId: string) => {
     setSubmittingId(eventId);
+    // 楽観的更新: 先に「出席済み」表示にして即時反映（失敗時にロールバック）
+    setAttendingMap(prev => ({ ...prev, [eventId]: true }));
     try {
       const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
+      if (!session) { setAttendingMap(prev => ({ ...prev, [eventId]: false })); return; }
       const res = await fetch(`${apiBase}/events/${organizationId}/${eventId}/attend`, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${session.access_token}` },
       });
       const result = await res.json();
-      if (res.ok && result.success) {
-        setAttendingMap(prev => ({ ...prev, [eventId]: true }));
-      } else {
+      if (!(res.ok && result.success)) {
+        setAttendingMap(prev => ({ ...prev, [eventId]: false }));
         alert(result.error || '出席登録に失敗しました');
       }
     } catch (e) {
+      setAttendingMap(prev => ({ ...prev, [eventId]: false }));
       console.error('Attend error:', e);
       alert('出席登録中にエラーが発生しました');
     } finally {

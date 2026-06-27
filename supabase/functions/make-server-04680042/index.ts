@@ -532,6 +532,38 @@ app.use(
   }),
 );
 
+// プロフィール一括取得ヘルパー（auth admin の getUserById/listUsers の N+1 を回避）
+// public_user_profiles ビューから必要なユーザーのみ取得し、auth user 互換の形で Map を返す。
+// 返り値: Map<id, { id, email, user_metadata: { name, faculty, department, course, grade, livingSituation, profileImageUrl, profile_image_url } }>
+async function fetchProfilesMap(supabase: any, ids: (string | null | undefined)[]): Promise<Map<string, any>> {
+  const uniq = Array.from(new Set((ids || []).filter(Boolean))) as string[];
+  const map = new Map<string, any>();
+  if (uniq.length === 0) return map;
+  for (let i = 0; i < uniq.length; i += 1000) {
+    const chunk = uniq.slice(i, i + 1000);
+    const { data, error } = await supabase
+      .from('public_user_profiles')
+      .select('id, name, email, profile_image_url, faculty, department, course, grade, living_situation')
+      .in('id', chunk);
+    if (error) { console.error('fetchProfilesMap error:', error); continue; }
+    (data || []).forEach((p: any) => map.set(p.id, {
+      id: p.id,
+      email: p.email,
+      user_metadata: {
+        name: p.name,
+        faculty: p.faculty,
+        department: p.department,
+        course: p.course,
+        grade: p.grade,
+        livingSituation: p.living_situation,
+        profileImageUrl: p.profile_image_url,
+        profile_image_url: p.profile_image_url,
+      },
+    }));
+  }
+  return map;
+}
+
 // Health check endpoint
 app.get("/make-server-04680042/health", (c) => {
   return c.json({ status: "ok" });
@@ -3980,44 +4012,35 @@ app.get("/make-server-04680042/events/:organizationId", async (c) => {
       return c.json({ error: 'イベントの取得に失敗しました' }, 500);
     }
 
-    // 各イベントの参加者と共有団体を取得
-    const eventsWithDetails = await Promise.all(
-      (events || []).map(async (event: { id: string; created_by: string }) => {
-        // 参加者取得
-        const { data: participants } = await supabase
-          .from('event_participants')
-          .select('user_id')
-          .eq('event_id', event.id);
-
-        // 参加者の名前を取得
-        const participantDetails = await Promise.all(
-          (participants || []).map(async (p: { user_id: string }) => {
-            const { data: userData } = await supabase.auth.admin.getUserById(p.user_id);
-            return {
-              id: p.user_id,
-              name: userData?.user?.user_metadata?.name || 'Unknown',
-            };
-          })
-        );
-
-        // 共有団体取得
-        const { data: sharedOrgs } = await supabase
-          .from('event_shared_organizations')
-          .select('shared_organization_id')
-          .eq('event_id', event.id);
-
-        // 作成者の名前を取得
-        const { data: creatorData } = await supabase.auth.admin.getUserById(event.created_by);
-
-        return {
-          ...event,
-          participants: participantDetails,
-          participants_only: !!(event as any).participants_only,
-          sharedWith: (sharedOrgs || []).map((s: { shared_organization_id: string }) => s.shared_organization_id),
-          createdByName: creatorData?.user?.user_metadata?.name || 'Unknown',
-        };
-      })
-    );
+    // 各イベントの参加者・共有団体・作成者名を「一括取得」して N+1 を回避
+    const ownEvents = events || [];
+    const ownEventIds = ownEvents.map((e: any) => e.id);
+    const partsByEvent = new Map<string, string[]>();
+    const sharedByEvent = new Map<string, string[]>();
+    if (ownEventIds.length > 0) {
+      const { data: allParts } = await supabase
+        .from('event_participants').select('event_id, user_id').in('event_id', ownEventIds);
+      (allParts || []).forEach((p: any) => {
+        const arr = partsByEvent.get(p.event_id) || []; arr.push(p.user_id); partsByEvent.set(p.event_id, arr);
+      });
+      const { data: allShared } = await supabase
+        .from('event_shared_organizations').select('event_id, shared_organization_id').in('event_id', ownEventIds);
+      (allShared || []).forEach((s: any) => {
+        const arr = sharedByEvent.get(s.event_id) || []; arr.push(s.shared_organization_id); sharedByEvent.set(s.event_id, arr);
+      });
+    }
+    const ownUserMap = await fetchProfilesMap(supabase, [
+      ...ownEvents.map((e: any) => e.created_by),
+      ...Array.from(partsByEvent.values()).flat(),
+    ]);
+    const nameOf = (id: string) => ownUserMap.get(id)?.user_metadata?.name || 'Unknown';
+    const eventsWithDetails = ownEvents.map((event: any) => ({
+      ...event,
+      participants: (partsByEvent.get(event.id) || []).map((uid: string) => ({ id: uid, name: nameOf(uid) })),
+      participants_only: !!event.participants_only,
+      sharedWith: sharedByEvent.get(event.id) || [],
+      createdByName: nameOf(event.created_by),
+    }));
 
     // 共有されたイベントも取得
     const { data: sharedEventIds } = await supabase
@@ -4043,45 +4066,37 @@ app.get("/make-server-04680042/events/:organizationId", async (c) => {
 
       const { data: sharedEventsData } = await sharedQuery.order('event_date', { ascending: true });
 
-      sharedEvents = await Promise.all(
-        (sharedEventsData || []).map(async (event: { id: string; created_by: string; organization_id: string }) => {
-          // 参加者取得
-          const { data: participants } = await supabase
-            .from('event_participants')
-            .select('user_id')
-            .eq('event_id', event.id);
-
-          const participantDetails = await Promise.all(
-            (participants || []).map(async (p: { user_id: string }) => {
-              const { data: userData } = await supabase.auth.admin.getUserById(p.user_id);
-              return {
-                id: p.user_id,
-                name: userData?.user?.user_metadata?.name || 'Unknown',
-              };
-            })
-          );
-
-          // 元の団体名を取得
-          const { data: orgMember } = await supabase
-            .from('organization_members')
-            .select('organization_name')
-            .eq('organization_id', event.organization_id)
-            .limit(1)
-            .single();
-
-          // 作成者の名前を取得
-          const { data: creatorData } = await supabase.auth.admin.getUserById(event.created_by);
-
-          return {
-            ...event,
-            participants: participantDetails,
-            participants_only: !!(event as any).participants_only,
-            sharedFrom: orgMember?.organization_name || event.organization_id,
-            isShared: true,
-            createdByName: creatorData?.user?.user_metadata?.name || 'Unknown',
-          };
-        })
-      );
+      // 共有イベントも一括取得で N+1 を回避
+      const sharedList = sharedEventsData || [];
+      const sharedIds = sharedList.map((e: any) => e.id);
+      const sPartsByEvent = new Map<string, string[]>();
+      if (sharedIds.length > 0) {
+        const { data: sParts } = await supabase
+          .from('event_participants').select('event_id, user_id').in('event_id', sharedIds);
+        (sParts || []).forEach((p: any) => {
+          const arr = sPartsByEvent.get(p.event_id) || []; arr.push(p.user_id); sPartsByEvent.set(p.event_id, arr);
+        });
+      }
+      // 共有元の団体名（organization_id ごとに1件）
+      const srcOrgIds = Array.from(new Set(sharedList.map((e: any) => e.organization_id)));
+      const orgNameMap = new Map<string, string>();
+      if (srcOrgIds.length > 0) {
+        const { data: orgRows } = await supabase
+          .from('organization_members').select('organization_id, organization_name').in('organization_id', srcOrgIds);
+        (orgRows || []).forEach((o: any) => { if (!orgNameMap.has(o.organization_id)) orgNameMap.set(o.organization_id, o.organization_name); });
+      }
+      const sharedUserMap = await fetchProfilesMap(supabase, [
+        ...sharedList.map((e: any) => e.created_by),
+        ...Array.from(sPartsByEvent.values()).flat(),
+      ]);
+      sharedEvents = sharedList.map((event: any) => ({
+        ...event,
+        participants: (sPartsByEvent.get(event.id) || []).map((uid: string) => ({ id: uid, name: sharedUserMap.get(uid)?.user_metadata?.name || 'Unknown' })),
+        participants_only: !!event.participants_only,
+        sharedFrom: orgNameMap.get(event.organization_id) || event.organization_id,
+        isShared: true,
+        createdByName: sharedUserMap.get(event.created_by)?.user_metadata?.name || 'Unknown',
+      }));
     }
 
     // 限定公開（参加者にのみ表示）のイベントは、参加者または作成者のみに返す
@@ -4626,9 +4641,15 @@ app.get("/make-server-04680042/events/:organizationId/:eventId/attendance", asyn
     const attendedMap = new Map<string, string>();
     (attendance || []).forEach((a: any) => attendedMap.set(a.user_id, a.attended_at));
 
-    // ユーザー名を取得
-    const { data: { users: allUsers } } = await supabase.auth.admin.listUsers({ perPage: 1000 });
-    const userMap = new Map((allUsers || []).map((u: any) => [u.id, u]));
+    // 参加希望者（担当者ではないが参加を希望していたメンバー）を先に取得
+    const { data: hopefulRows } = await supabase
+      .from('event_hopefuls').select('user_id').eq('event_id', eventId);
+
+    // ユーザー名・プロフィールを必要分だけ一括取得（listUsers の全件取得を回避）
+    const userMap = await fetchProfilesMap(supabase, [
+      ...participantIds,
+      ...((hopefulRows || []).map((h: any) => h.user_id)),
+    ]);
 
     const attendees: Array<any> = [];
     const absentees: Array<any> = [];
@@ -4650,9 +4671,7 @@ app.get("/make-server-04680042/events/:organizationId/:eventId/attendance", asyn
         absentees.push({ id: pid, name, ...profile });
       }
     }
-    // 参加希望者（担当者ではないが参加を希望していたメンバー）
-    const { data: hopefulRows } = await supabase
-      .from('event_hopefuls').select('user_id').eq('event_id', eventId);
+    // 参加希望者（担当者ではないが参加を希望していたメンバー）の整形
     const hopefuls = (hopefulRows || []).map((h: any) => {
       const u = userMap.get(h.user_id);
       const meta = (u as any)?.user_metadata || {};
@@ -11676,16 +11695,18 @@ app.get("/make-server-04680042/chats/:organizationId/:partnerId/messages", async
         .eq('is_read', false);
     }
 
-    // ユーザー情報を取得
-    const { data: { users } } = await supabase.auth.admin.listUsers({ perPage: 1000 });
-    const userMap = new Map(users.map(u => [u.id, u]));
-
     // メッセージIDを収集してリアクションを一括取得
     const messageIds = messages.map(msg => msg.id);
     const { data: reactions } = await supabase
       .from('chat_message_reactions')
       .select('message_id, emoji, user_id')
       .in('message_id', messageIds);
+
+    // ユーザー情報を必要分だけ一括取得（listUsers の全件取得を回避）
+    const userMap = await fetchProfilesMap(supabase, [
+      ...messages.map((m: any) => m.sender_id),
+      ...((reactions || []).map((r: any) => r.user_id)),
+    ]);
 
     // メッセージIDごとにリアクションをグループ化
     const reactionsMap = new Map<string, Array<{ emoji: string; userId: string; userName: string; profileImageUrl?: string }>>();
