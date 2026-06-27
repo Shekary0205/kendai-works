@@ -225,6 +225,9 @@ export function Dashboard({
 
   const setMoreSubView = useCallback((sub: MoreSubView) => {
     setMoreSubViewState(sub);
+    // フィーチャーを開く時は「その他」タブに切り替える（履歴は pushState で1つだけ積む。
+    // setActiveTab を別途呼ぶと {tab:more} の余分な履歴が残り、戻ると一覧に飛ぶため）
+    if (sub) setActiveTabState('more');
     const url = new URL(window.location.href);
     if (sub) {
       url.searchParams.set('tab', 'more');
@@ -1051,7 +1054,7 @@ export function Dashboard({
                       <span className="text-xs text-gray-500">本日 {todayInbox.length}件</span>
                     </div>
                     <button
-                      onClick={() => { setActiveTab('more'); setMoreSubView('gmail'); }}
+                      onClick={() => { setMoreSubView('gmail'); }}
                       className="text-xs text-red-600 hover:text-red-800 font-medium"
                     >
                       Gmail を開く
@@ -1068,7 +1071,7 @@ export function Dashboard({
                           <li
                             key={m.id}
                             className="py-2 flex items-start gap-2 cursor-pointer hover:bg-red-50/40 active:bg-red-50 -mx-2 px-2 rounded"
-                            onClick={() => { setActiveTab('more'); setMoreSubView('gmail'); }}
+                            onClick={() => { setMoreSubView('gmail'); }}
                           >
                             <Mail className="w-4 h-4 text-red-400 flex-shrink-0 mt-0.5" />
                             <div className="flex-1 min-w-0">
@@ -1101,7 +1104,6 @@ export function Dashboard({
                     <button
                       onClick={() => {
                         setDriveInitialFolder(null);
-                        setActiveTab('more');
                         setMoreSubView('drive');
                       }}
                       className="text-xs text-blue-600 hover:text-blue-800 font-medium"
@@ -1120,7 +1122,6 @@ export function Dashboard({
                             if (isFolder) {
                               // フォルダ → Drive 画面に遷移して該当フォルダを開く
                               setDriveInitialFolder({ id: p.id, name: p.name });
-                              setActiveTab('more');
                               setMoreSubView('drive');
                             } else if (p.webViewLink) {
                               // ファイル → Drive で開く (新規タブ) + アクセスログ記録
@@ -1348,7 +1349,7 @@ export function Dashboard({
                 currentUserId={userId}
                 currentUserName={userName}
                 currentUserRole={currentUserRole}
-                onBack={() => setMoreSubView(null)}
+                onBack={() => window.history.back()}
                 initialExpenseId={initialExpenseId}
                 onInitialExpenseHandled={() => setInitialExpenseId(null)}
               />
@@ -1361,7 +1362,7 @@ export function Dashboard({
                 organizationId={organizationId}
                 currentUserId={userId}
                 currentUserName={userName}
-                onBack={() => setMoreSubView(null)}
+                onBack={() => window.history.back()}
                 onSurveyResponded={(surveyId) => {
                   const surveyNotifications = notifications.filter(n => !n.read && n.type === 'survey' && n.relatedId === surveyId);
                   if (surveyNotifications.length > 0) markNotificationsByIdsAsRead(surveyNotifications.map(n => n.id));
@@ -1385,7 +1386,7 @@ export function Dashboard({
                 organizationName={organizationName}
                 organizationId={organizationId}
                 currentUserRole={currentUserRole}
-                onBack={() => setMoreSubView(null)}
+                onBack={() => window.history.back()}
                 onModalOpenChange={setInEquipmentModal}
               />
             </div>
@@ -1393,7 +1394,7 @@ export function Dashboard({
           {moreSubView === 'manual' && (
             <div className="flex-1 overflow-y-auto animate-view-enter">
               <div className="px-4 py-4">
-                <button onClick={() => setMoreSubView(null)} className="mb-3 flex items-center text-gray-600 hover:text-gray-900 text-sm">
+                <button onClick={() => window.history.back()} className="mb-3 flex items-center text-gray-600 hover:text-gray-900 text-sm">
                   <ArrowLeft className="w-4 h-4 mr-1" />戻る
                 </button>
                 <ManualManagement
@@ -1410,7 +1411,7 @@ export function Dashboard({
           {moreSubView === 'schedule' && (
             <div className="flex-1 overflow-y-auto animate-view-enter">
               <div className="px-4 py-4">
-                <button onClick={() => setMoreSubView(null)} className="mb-3 flex items-center text-gray-600 hover:text-gray-900 text-sm">
+                <button onClick={() => window.history.back()} className="mb-3 flex items-center text-gray-600 hover:text-gray-900 text-sm">
                   <ArrowLeft className="w-4 h-4 mr-1" />戻る
                 </button>
                 <ScheduleAdjustment
@@ -1419,7 +1420,7 @@ export function Dashboard({
                   currentUserId={userId}
                   currentUserName={userName}
                   currentUserRole={currentUserRole}
-                  onBack={() => setMoreSubView(null)}
+                  onBack={() => window.history.back()}
                 />
               </div>
             </div>
@@ -1433,8 +1434,8 @@ export function Dashboard({
                   currentUserRole={currentUserRole}
                   initialFolder={driveInitialFolder}
                   onBack={() => {
-                    setMoreSubView(null);
                     setDriveInitialFolder(null);
+                    window.history.back();
                   }}
                 />
               </div>
@@ -1449,7 +1450,7 @@ export function Dashboard({
                   currentUserId={userId}
                   currentUserName={userName}
                   currentUserRole={currentUserRole}
-                  onBack={() => setMoreSubView(null)}
+                  onBack={() => window.history.back()}
                 />
               </div>
             </div>
@@ -1462,7 +1463,7 @@ export function Dashboard({
                 currentUser={userName}
                 currentUserId={userId}
                 currentUserRole={currentUserRole}
-                onBack={() => setMoreSubView(null)}
+                onBack={() => window.history.back()}
                 onModalOpenChange={setInMembersDetailView}
               />
             </div>
@@ -1475,7 +1476,7 @@ export function Dashboard({
                 currentUser={userName}
                 currentUserId={userId}
                 currentUserRole={currentUserRole}
-                onBack={() => setMoreSubView(null)}
+                onBack={() => window.history.back()}
                 onOrganizationJoined={onOrganizationJoined}
                 onOrganizationDeleted={onBackToOrganizationSelector}
                 onModalOpenChange={setInSettingsModal}
@@ -1491,7 +1492,7 @@ export function Dashboard({
                 currentUser={userName}
                 currentUserId={userId}
                 currentUserRole={currentUserRole}
-                onBack={() => setMoreSubView(null)}
+                onBack={() => window.history.back()}
                 onOrganizationJoined={onOrganizationJoined}
                 onOrganizationDeleted={onBackToOrganizationSelector}
                 onModalOpenChange={setInSettingsModal}
