@@ -726,11 +726,13 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
           <div
             className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 ${categoryManagerModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
             onClick={() => setShowCategoryManager(false)}
+            onTouchMove={(e) => e.preventDefault()}
           >
             <div
               className={`bg-white w-full max-w-md sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden ${categoryManagerModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
               style={{ maxHeight: '85vh' }}
               onClick={e => e.stopPropagation()}
+              onTouchMove={e => e.stopPropagation()}
             >
               <div className="flex items-center justify-between p-4 border-b border-gray-200">
                 <h3 className="text-gray-900 font-bold flex items-center gap-2">
@@ -741,7 +743,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                   <X className="w-5 h-5 text-gray-600" />
                 </button>
               </div>
-              <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              <div className="flex-1 overflow-y-auto p-4 space-y-3" style={{ overscrollBehavior: 'contain' }}>
                 {/* 追加フォーム
                     captureInput=false で IME が正常動作するため、標準的な
                     controlled input でOK。Enter キーは確定 Enter (IME) を
@@ -827,11 +829,13 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
           <div
             className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 ${externalFileModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
             onClick={() => { if (!extFileSubmitting) setShowExternalFileModal(false); }}
+            onTouchMove={(e) => e.preventDefault()}
           >
             <div
               className={`bg-white w-full max-w-md sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden ${externalFileModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
               style={{ maxHeight: '90vh' }}
               onClick={e => e.stopPropagation()}
+              onTouchMove={e => e.stopPropagation()}
             >
               {/* ヘッダー */}
               <div className="flex items-center justify-between p-4 border-b border-gray-200">
@@ -851,6 +855,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
               <form
                 onSubmit={handleSubmitExternalFile}
                 className="flex-1 overflow-y-auto p-4 space-y-4"
+                style={{ overscrollBehavior: 'contain' }}
               >
                 {/* 日付・時刻 */}
                 <div>
@@ -982,11 +987,13 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
           <div
             className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 animate-modal-fade-in"
             onClick={() => { if (!editExtSubmitting) setEditExtTarget(null); }}
+            onTouchMove={(e) => e.preventDefault()}
           >
             <div
               className="bg-white w-full max-w-md sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden animate-modal-slide-up"
               style={{ maxHeight: '90vh' }}
               onClick={e => e.stopPropagation()}
+              onTouchMove={e => e.stopPropagation()}
             >
               {/* ヘッダー */}
               <div className="flex items-center justify-between p-4 border-b border-gray-200">
@@ -1006,6 +1013,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
               <form
                 onSubmit={handleSubmitEditExternal}
                 className="flex-1 overflow-y-auto p-4 space-y-4"
+                style={{ overscrollBehavior: 'contain' }}
               >
                 {/* 日付・時刻 */}
                 <div>
