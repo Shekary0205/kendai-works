@@ -17269,7 +17269,7 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
 
-    const { title, description, sections, sharedOrganizations, targetType, targetMembers } = await c.req.json();
+    const { title, description, sections, sharedOrganizations, targetType, targetMembers, allowAppResponse } = await c.req.json();
 
     if (!title || !sections || sections.length === 0) {
       return c.json({ error: 'タイトルとセクションは必須です' }, 400);
@@ -17289,6 +17289,9 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
       // 調整さん風の公開回答リンク用トークン
       public_token: crypto.randomUUID(),
     };
+
+    // アプリ内回答を受け付けるか（未指定は許可）
+    newSurvey.allow_app_response = allowAppResponse !== false;
 
     // 送信先タイプを保存
     if (targetType) {

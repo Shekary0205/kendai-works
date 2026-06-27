@@ -72,6 +72,11 @@ interface Survey {
   source_organization_id?: string;
   source_organization_name?: string;
   result_viewers?: string[];
+  // アプリ内回答を受け付けるか
+  allow_app_response?: boolean;
+  // 表示先（'all' = 全員 / 'members' = 指定メンバー）
+  target_type?: 'all' | 'orgs' | 'members';
+  target_members?: string[];
 }
 
 interface SurveyResponse {
@@ -194,6 +199,10 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
   const [targetType, setTargetType] = useState<'all' | 'orgs' | 'members'>('all');
   const [targetMemberIds, setTargetMemberIds] = useState<string[]>([]);
   const [showCrossOrgTarget, setShowCrossOrgTarget] = useState(false);
+  // アプリ内回答を受け付けるか（作成時に選択）
+  const [allowAppResponse, setAllowAppResponse] = useState(true);
+  // アプリ内回答の送信状態
+  const [submittingResponse, setSubmittingResponse] = useState(false);
 
   // 外部団体共有用の状態
   const [connectedOrganizations, setConnectedOrganizations] = useState<ConnectedOrganization[]>([]);
@@ -480,6 +489,9 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
             description: newSurveyDescription.trim(),
             sections: newSurveySections,
             survey_type: hasScheduleSection ? 'schedule' : 'general',
+            allowAppResponse,
+            targetType,
+            targetMembers: targetType === 'members' ? targetMemberIds : [],
           }),
         }
       );
@@ -531,6 +543,56 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
       console.error('Failed to fetch responses:', error);
     } finally {
       setResponsesLoading(false);
+    }
+  };
+
+  // アプリ内でアンケートに回答する
+  const handleStartRespond = (survey: Survey) => {
+    setSelectedSurvey(survey);
+    setAnswers({});
+    setView('respond');
+  };
+
+  const handleSubmitResponse = async () => {
+    if (!selectedSurvey) return;
+    // 必須チェック（自由記述/単一/複数のみ。日程調整はリンク回答）
+    for (const section of selectedSurvey.sections) {
+      if (section.type === 'schedule') continue;
+      for (const q of section.questions) {
+        if (q.required) {
+          const a = answers[q.id];
+          const empty = a === undefined || a === '' || (Array.isArray(a) && a.length === 0);
+          if (empty) { alert(`「${q.question}」は必須です`); return; }
+        }
+      }
+    }
+    setSubmittingResponse(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) { setSubmittingResponse(false); return; }
+      const surveyOrgId = selectedSurvey.is_shared && selectedSurvey.source_organization_id
+        ? selectedSurvey.source_organization_id
+        : organizationId;
+      const response = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/surveys/${surveyOrgId}/${selectedSurvey.id}/respond`,
+        {
+          method: 'POST',
+          headers: { 'Authorization': `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ answers, respondentOrganizationId: organizationId }),
+        }
+      );
+      const result = await response.json();
+      if (!response.ok) { alert(result.error || '回答の送信に失敗しました'); setSubmittingResponse(false); return; }
+      alert('回答を送信しました。ありがとうございました。');
+      setAnswers({});
+      onSurveyResponded?.(selectedSurvey.id);
+      setSelectedSurvey(null);
+      setView('list');
+      fetchSurveys();
+    } catch (e) {
+      console.error('Submit response error:', e);
+      alert('回答の送信に失敗しました');
+      setSubmittingResponse(false);
     }
   };
 
@@ -632,6 +694,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
     setTargetType('all');
     setTargetMemberIds([]);
     setShowCrossOrgTarget(false);
+    setAllowAppResponse(true);
     setScheduleCalendarMonths({});
     setScheduleSelectedDates({});
     setScheduleStartTimes({});
@@ -979,6 +1042,23 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                           <Lock className="w-4 h-4" />
                           受付終了
                         </span>
+                      )}
+                      {/* アプリ内回答（受付中・一般アンケート・アプリ回答ON） */}
+                      {survey.allow_app_response && survey.is_active !== false && survey.survey_type !== 'schedule' && (
+                        survey.has_responded ? (
+                          <span className="px-3 py-1.5 bg-green-50 text-green-700 rounded-lg text-sm flex items-center gap-1 flex-shrink-0">
+                            <Check className="w-4 h-4" />
+                            回答済み
+                          </span>
+                        ) : (
+                          <button
+                            onClick={(e) => { e.stopPropagation(); handleStartRespond(survey); }}
+                            className="px-3 py-1.5 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg text-sm font-medium hover:from-blue-600 hover:to-indigo-700 transition-all flex items-center gap-1 flex-shrink-0"
+                          >
+                            <Edit3 className="w-4 h-4" />
+                            回答する
+                          </button>
+                        )
                       )}
                       {(survey.created_by === currentUserId || (survey.result_viewers || []).includes(currentUserId)) && (
                         <button
@@ -1344,6 +1424,70 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
             </div>
           ))}
 
+          {/* 回答方法・表示先 */}
+          <div className="bg-white rounded-xl border border-gray-200 p-4 space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex-1 pr-3">
+                <p className="text-gray-900 font-medium text-sm">アプリ内から回答を受け付ける</p>
+                <p className="text-gray-500 text-xs mt-1">
+                  オンにすると、対象メンバーが KENDAI WORKS 上で直接回答できます（回答リンクは常に利用できます）。
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAllowAppResponse(v => !v)}
+                className={`relative w-12 h-6 rounded-full transition-colors flex-shrink-0 ${allowAppResponse ? 'bg-blue-500' : 'bg-gray-300'}`}
+              >
+                <div className={`absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full transition-transform ${allowAppResponse ? 'transform translate-x-6' : ''}`} />
+              </button>
+            </div>
+
+            <div>
+              <p className="text-gray-900 font-medium text-sm mb-2">表示するメンバー</p>
+              <div className="flex gap-2 mb-2">
+                <button
+                  type="button"
+                  onClick={() => setTargetType('all')}
+                  className={`flex-1 py-2 rounded-lg text-sm font-medium transition-colors ${targetType !== 'members' ? 'bg-blue-500 text-white' : 'bg-gray-100 text-gray-600'}`}
+                >
+                  全員
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTargetType('members')}
+                  className={`flex-1 py-2 rounded-lg text-sm font-medium transition-colors ${targetType === 'members' ? 'bg-blue-500 text-white' : 'bg-gray-100 text-gray-600'}`}
+                >
+                  特定のメンバー
+                </button>
+              </div>
+              {targetType === 'members' && (
+                <>
+                  <div className="border border-gray-200 rounded-lg overflow-y-auto divide-y divide-gray-100" style={{ maxHeight: '12rem' }}>
+                    {organizationMembers.length === 0 ? (
+                      <p className="text-gray-400 text-sm text-center py-4">メンバーがいません</p>
+                    ) : organizationMembers.map(m => {
+                      const checked = targetMemberIds.includes(m.id);
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => setTargetMemberIds(prev => checked ? prev.filter(id => id !== m.id) : [...prev, m.id])}
+                          className="w-full flex items-center gap-3 px-3 py-2 hover:bg-gray-50 text-left"
+                        >
+                          <div className={`w-5 h-5 rounded border-2 flex items-center justify-center flex-shrink-0 ${checked ? 'bg-blue-500 border-blue-500' : 'border-gray-300'}`}>
+                            {checked && <Check className="w-3 h-3 text-white" />}
+                          </div>
+                          <span className="text-sm text-gray-800">{m.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-gray-400 text-xs mt-1">{targetMemberIds.length}人を選択中。選択したメンバーにのみ表示されます。</p>
+                </>
+              )}
+            </div>
+          </div>
+
           {/* セクション追加・作成ボタン */}
           <div className="flex flex-col gap-3">
             <div className="flex flex-col sm:flex-row gap-3">
@@ -1376,6 +1520,104 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
         </div>
       )}
 
+
+      {/* アプリ内回答フォーム */}
+      {view === 'respond' && selectedSurvey && (
+        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+          <div className="space-y-6">
+            {selectedSurvey.sections.filter(s => s.type !== 'schedule').map(section => (
+              <div key={section.id}>
+                {section.title && <h3 className="text-gray-900 font-bold mb-3">{section.title}</h3>}
+                <div className="space-y-5">
+                  {section.questions.map(q => (
+                    <div key={q.id}>
+                      <p className="text-gray-900 mb-2">
+                        {q.question}
+                        {q.required && <span className="text-red-500 ml-1">*</span>}
+                      </p>
+                      {q.type === 'text' && (
+                        <textarea
+                          value={(answers[q.id] as string) || ''}
+                          onChange={(e) => setAnswers(prev => ({ ...prev, [q.id]: e.target.value }))}
+                          rows={3}
+                          className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
+                          style={{ fontSize: '16px' }}
+                          placeholder="回答を入力"
+                        />
+                      )}
+                      {q.type === 'single' && (
+                        <div className="space-y-2">
+                          {(q.options || []).map(opt => (
+                            <label key={opt} className="flex items-center gap-2 p-2 rounded-lg hover:bg-gray-50 cursor-pointer">
+                              <input
+                                type="radio"
+                                name={q.id}
+                                value={opt}
+                                checked={answers[q.id] === opt}
+                                onChange={() => setAnswers(prev => ({ ...prev, [q.id]: opt }))}
+                                className="w-4 h-4"
+                              />
+                              <span className="text-gray-800">{opt}</span>
+                            </label>
+                          ))}
+                        </div>
+                      )}
+                      {q.type === 'multiple' && (
+                        <div className="space-y-2">
+                          {(q.options || []).map(opt => {
+                            const arr = (answers[q.id] as string[]) || [];
+                            const checked = arr.includes(opt);
+                            return (
+                              <label key={opt} className="flex items-center gap-2 p-2 rounded-lg hover:bg-gray-50 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => setAnswers(prev => {
+                                    const cur = (prev[q.id] as string[]) || [];
+                                    return { ...prev, [q.id]: cur.includes(opt) ? cur.filter(o => o !== opt) : [...cur, opt] };
+                                  })}
+                                  className="w-4 h-4"
+                                />
+                                <span className="text-gray-800">{opt}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+
+            {selectedSurvey.sections.some(s => s.type === 'schedule') && (
+              <div className="p-3 bg-gray-50 border border-gray-200 rounded-lg">
+                <p className="text-gray-600 text-sm">
+                  日程調整セクションはアプリ内回答に対応していません。回答リンクからご回答ください。
+                </p>
+              </div>
+            )}
+
+            <button
+              onClick={handleSubmitResponse}
+              disabled={submittingResponse}
+              className="w-full px-6 py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-xl hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md disabled:opacity-50 flex items-center justify-center gap-2"
+            >
+              {submittingResponse ? (
+                <>
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                  送信中...
+                </>
+              ) : (
+                <>
+                  <Check className="w-5 h-5" />
+                  回答を送信
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 回答一覧 */}
       {view === 'results' && selectedSurvey && (
