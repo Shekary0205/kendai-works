@@ -98,6 +98,101 @@ export function Settings({
   const [pushNotificationSupported, setPushNotificationSupported] = useState(false);
   const [isTogglingPush, setIsTogglingPush] = useState(false);
 
+  // 機能別の通知オン/オフ設定
+  const NOTIF_FEATURES: { key: string; label: string }[] = [
+    { key: 'board', label: 'ボード（投稿・コメント）' },
+    { key: 'schedule', label: 'スケジュール（イベント参加）' },
+    { key: 'task', label: 'タスク（割り当て・コメント）' },
+    { key: 'project', label: 'プロジェクト（割り当て・コメント）' },
+    { key: 'accounting', label: '会計（申請・承認・精算）' },
+    { key: 'manual', label: 'マニュアル' },
+    { key: 'member', label: 'メンバー（加入・権限変更）' },
+    { key: 'survey', label: 'アンケート' },
+  ];
+  const [notifPrefs, setNotifPrefs] = useState<Record<string, boolean>>(
+    () => Object.fromEntries(['board', 'schedule', 'task', 'project', 'accounting', 'manual', 'member', 'survey'].map(k => [k, true]))
+  );
+  const [savingNotifKey, setSavingNotifKey] = useState<string | null>(null);
+
+  // アカウント削除
+  const [showDeleteAccountModal, setShowDeleteAccountModal] = useState(false);
+  const [deleteAccountConfirmText, setDeleteAccountConfirmText] = useState('');
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+
+  // 機能別通知設定を取得
+  useEffect(() => {
+    (async () => {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session) return;
+        const res = await fetch(
+          `https://${projectId}.supabase.co/functions/v1/make-server-04680042/notification-preferences`,
+          { headers: { 'Authorization': `Bearer ${session.access_token}` } }
+        );
+        const result = await res.json();
+        if (res.ok && result.success && result.preferences) {
+          setNotifPrefs(prev => ({ ...prev, ...result.preferences }));
+        }
+      } catch (e) {
+        console.error('Failed to fetch notification preferences:', e);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // 機能別通知のオン/オフを切り替え
+  const handleToggleNotifPref = async (key: string) => {
+    const previous = notifPrefs;
+    const next = { ...notifPrefs, [key]: !notifPrefs[key] };
+    setNotifPrefs(next);
+    setSavingNotifKey(key);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) { setNotifPrefs(previous); return; }
+      const res = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/notification-preferences`,
+        {
+          method: 'PUT',
+          headers: { 'Authorization': `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ preferences: { [key]: next[key] } }),
+        }
+      );
+      if (!res.ok) setNotifPrefs(previous);
+    } catch (e) {
+      console.error('Failed to update notification preference:', e);
+      setNotifPrefs(previous);
+    } finally {
+      setSavingNotifKey(null);
+    }
+  };
+
+  // アカウント削除を実行
+  const handleDeleteAccount = async () => {
+    setIsDeletingAccount(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) { setIsDeletingAccount(false); return; }
+      const res = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/users/account/delete`,
+        { method: 'POST', headers: { 'Authorization': `Bearer ${session.access_token}` } }
+      );
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        alert(result.error || 'アカウントの削除に失敗しました');
+        setIsDeletingAccount(false);
+        return;
+      }
+      alert('アカウントを削除しました。ご利用ありがとうございました。');
+      await supabase.auth.signOut().catch(() => {});
+      try { localStorage.clear(); } catch {}
+      window.location.href = '/';
+    } catch (e) {
+      console.error('Failed to delete account:', e);
+      alert('アカウント削除中にエラーが発生しました');
+      setIsDeletingAccount(false);
+    }
+  };
+
   // 所属団体関連
   const [userOrganizations, setUserOrganizations] = useState<{ id: string; name: string }[]>([]);
   const [externalOrganizations, setExternalOrganizations] = useState<string[]>([]);
@@ -1910,9 +2005,9 @@ export function Settings({
           <div className="space-y-4">
             <div className="flex items-center justify-between p-4 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors">
               <div className="flex-1">
-                <p className="text-gray-900">プッシュ通知を有効にする</p>
+                <p className="text-gray-900">プッシュ通知を受け取る</p>
                 <p className="text-gray-600 text-sm mt-1">
-                  ボード投稿、タスク割り当て、タスクコメントの通知を受け取ります
+                  オンにすると、アプリを閉じていてもお知らせを受け取れます（所属する全団体共通）。
                 </p>
               </div>
               <button
@@ -1945,20 +2040,36 @@ export function Settings({
               </div>
             )}
 
-            {pushNotificationEnabled && (
-              <div className="p-4 bg-green-50 border border-green-200 rounded-lg">
-                <p className="text-green-800 text-sm">
-                  プッシュ通知が有効です（所属している全ての団体で通知を受け取ります）:
-                </p>
-                <ul className="mt-2 text-green-700 text-sm list-disc list-inside">
-                  <li>ボード投稿・コメント</li>
-                  <li>タスクの割り当て</li>
-                  <li>タスクへのコメント</li>
-                </ul>
-              </div>
-            )}
           </div>
         )}
+
+        {/* 機能ごとの通知オン/オフ */}
+        <div className="mt-4 pt-4 border-t border-gray-100">
+          <p className="text-gray-900 mb-1">通知する機能</p>
+          <p className="text-gray-600 text-sm mb-3">
+            オフにした機能は、アプリ内のお知らせもプッシュ通知も届かなくなります。
+          </p>
+          <div className="space-y-2">
+            {NOTIF_FEATURES.map(f => (
+              <div key={f.key} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+                <span className="text-gray-800 text-sm">{f.label}</span>
+                <button
+                  onClick={() => handleToggleNotifPref(f.key)}
+                  disabled={savingNotifKey === f.key}
+                  className={`relative w-12 h-6 rounded-full transition-colors flex-shrink-0 ${
+                    notifPrefs[f.key] ? 'bg-blue-500' : 'bg-gray-300'
+                  } ${savingNotifKey === f.key ? 'opacity-50' : ''}`}
+                >
+                  <div
+                    className={`absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full transition-transform ${
+                      notifPrefs[f.key] ? 'transform translate-x-6' : ''
+                    }`}
+                  />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
       </div>
 
       {/* セキュリティ */}
@@ -2028,6 +2139,86 @@ export function Settings({
           </div>
         </div>
       </div>
+
+      {/* アカウント削除（危険操作） */}
+      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 border border-red-100">
+        <div className="flex items-center gap-3 mb-4">
+          <div className="w-10 h-10 bg-red-100 rounded-xl flex items-center justify-center">
+            <Trash2 className="w-5 h-5 text-red-600" />
+          </div>
+          <div>
+            <h3 className="text-gray-900">アカウント削除</h3>
+            <p className="text-gray-600 text-sm mt-1">アカウントとデータを完全に削除します</p>
+          </div>
+        </div>
+        <div className="p-4 bg-red-50 rounded-lg mb-4">
+          <p className="text-red-800 text-sm">
+            この操作は取り消せません。プロフィール・所属・通知などのデータが完全に削除され、すべての団体から退出します。
+          </p>
+        </div>
+        <button
+          onClick={() => { setDeleteAccountConfirmText(''); setShowDeleteAccountModal(true); }}
+          className="px-4 py-2 text-white rounded-lg transition-colors"
+          style={{ backgroundColor: '#dc2626' }}
+        >
+          アカウントを削除
+        </button>
+      </div>
+
+      {/* アカウント削除 確認モーダル */}
+      {showDeleteAccountModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50"
+          onClick={() => !isDeletingAccount && setShowDeleteAccountModal(false)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3 mb-4">
+              <div className="w-10 h-10 bg-red-100 rounded-full flex items-center justify-center">
+                <AlertTriangle className="w-5 h-5 text-red-600" />
+              </div>
+              <h3 className="text-gray-900 font-bold">本当に削除しますか？</h3>
+            </div>
+            <p className="text-gray-600 text-sm mb-4">
+              この操作は取り消せません。続行するには、下の入力欄に「削除」と入力してください。
+            </p>
+            <input
+              type="text"
+              value={deleteAccountConfirmText}
+              onChange={(e) => setDeleteAccountConfirmText(e.target.value)}
+              placeholder="削除"
+              className="block w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-red-500 focus:border-red-500 outline-none mb-4"
+              style={{ fontSize: '16px' }}
+            />
+            <div className="flex gap-3">
+              <button
+                onClick={() => setShowDeleteAccountModal(false)}
+                disabled={isDeletingAccount}
+                className="flex-1 px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors disabled:opacity-50"
+              >
+                キャンセル
+              </button>
+              <button
+                onClick={handleDeleteAccount}
+                disabled={isDeletingAccount || deleteAccountConfirmText.trim() !== '削除'}
+                className="flex-1 px-4 py-2 text-white rounded-lg transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+                style={{ backgroundColor: '#dc2626' }}
+              >
+                {isDeletingAccount ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    削除中...
+                  </>
+                ) : (
+                  '削除する'
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       </>
       )}
       {/* ===== ここまで通常の設定 ===== */}

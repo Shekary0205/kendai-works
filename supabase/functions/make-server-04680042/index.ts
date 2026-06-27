@@ -14243,6 +14243,46 @@ app.get("/make-server-04680042/chats/:organizationId/groups/:groupId/files", asy
 
 // ===== 通知API =====
 
+// 通知タイプ → 機能カテゴリ。ユーザーが機能ごとに通知のオン/オフを設定できる。
+const NOTIFICATION_FEATURE: Record<string, string> = {
+  board_post: 'board',
+  board_comment: 'board',
+  event_participant: 'schedule',
+  task_assigned: 'task',
+  task_comment: 'task',
+  project_assigned: 'project',
+  project_comment: 'project',
+  manual_added: 'manual',
+  new_member: 'member',
+  role_changed: 'member',
+  survey: 'survey',
+  budget_approved: 'accounting',
+  budget_rejected: 'accounting',
+  budget_delete_requested: 'accounting',
+  budget_deleted: 'accounting',
+  budget_delete_rejected: 'accounting',
+  expense_submitted: 'accounting',
+  expense_approved: 'accounting',
+  expense_rejected: 'accounting',
+  expense_settled: 'accounting',
+  expense_settlement_review: 'accounting',
+  expense_settlement_rejected: 'accounting',
+};
+
+// 受信者の機能別通知設定を確認（無効ならアプリ内通知もプッシュも作成しない）。
+// 設定未登録（notification_prefs:{userId} が無い）場合や機能未分類の場合は通知する。
+async function isNotificationFeatureEnabled(userId: string, type: string): Promise<boolean> {
+  const feature = NOTIFICATION_FEATURE[type];
+  if (!feature) return true;
+  try {
+    const prefs = await kv.get(`notification_prefs:${userId}`);
+    if (!prefs) return true;
+    return prefs[feature] !== false;
+  } catch {
+    return true;
+  }
+}
+
 // 通知作成ヘルパー関数（プッシュ通知も同時に送信）
 async function createNotification(
   supabase: any,
@@ -14257,6 +14297,11 @@ async function createNotification(
   link?: string
 ) {
   try {
+    // ユーザーがこの機能の通知をオフにしている場合は何も作成しない
+    if (!(await isNotificationFeatureEnabled(userId, type))) {
+      return;
+    }
+
     // アプリ内通知を作成
     const { error } = await supabase
       .from('notifications')
@@ -14316,6 +14361,125 @@ async function createNotification(
     console.error('Create notification error:', error);
   }
 }
+
+// 機能別通知設定: 既定値
+const NOTIFICATION_PREF_KEYS = ['board', 'schedule', 'task', 'project', 'accounting', 'manual', 'member', 'survey'];
+const defaultNotificationPrefs = () => Object.fromEntries(NOTIFICATION_PREF_KEYS.map(k => [k, true]));
+
+// 機能別通知設定: 取得
+app.get("/make-server-04680042/notification-preferences", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    if (!accessToken) return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+
+    const stored = (await kv.get(`notification_prefs:${user.id}`)) || {};
+    return c.json({ success: true, preferences: { ...defaultNotificationPrefs(), ...stored } });
+  } catch (error) {
+    console.error('Get notification preferences error:', error);
+    return c.json({ error: '通知設定の取得に失敗しました' }, 500);
+  }
+});
+
+// 機能別通知設定: 更新
+app.put("/make-server-04680042/notification-preferences", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    if (!accessToken) return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+
+    const body = await c.req.json();
+    const incoming = body.preferences || {};
+    const current = (await kv.get(`notification_prefs:${user.id}`)) || {};
+    const next: Record<string, boolean> = { ...current };
+    for (const key of NOTIFICATION_PREF_KEYS) {
+      if (typeof incoming[key] === 'boolean') next[key] = incoming[key];
+    }
+    await kv.set(`notification_prefs:${user.id}`, next);
+    return c.json({ success: true, preferences: { ...defaultNotificationPrefs(), ...next } });
+  } catch (error) {
+    console.error('Update notification preferences error:', error);
+    return c.json({ error: '通知設定の更新に失敗しました' }, 500);
+  }
+});
+
+// アカウント削除（本人のみ）
+app.post("/make-server-04680042/users/account/delete", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    if (!accessToken) return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    const userId = user.id;
+
+    // 唯一の管理者である団体がある場合は削除をブロック（団体が管理者不在になるのを防ぐ）
+    const { data: myMemberships } = await supabase
+      .from('organization_members')
+      .select('organization_id, organization_name, role')
+      .eq('user_id', userId);
+    const adminOrgs = (myMemberships || []).filter((m: any) => m.role === 'admin');
+    const soleAdminOrgs: string[] = [];
+    for (const m of adminOrgs) {
+      const { data: admins } = await supabase
+        .from('organization_members')
+        .select('user_id')
+        .eq('organization_id', m.organization_id)
+        .eq('role', 'admin');
+      if (!admins || admins.length <= 1) soleAdminOrgs.push(m.organization_name || m.organization_id);
+    }
+    if (soleAdminOrgs.length > 0) {
+      return c.json({
+        error: `あなたは次の団体の唯一の管理者です: ${soleAdminOrgs.join('、')}。\n他のメンバーを管理者に変更するか、団体を削除してからアカウントを削除してください。`,
+        soleAdminOrgs,
+      }, 400);
+    }
+
+    // 所属レコードを削除
+    try { await supabase.from('organization_member_departments').delete().eq('user_id', userId); } catch (e) { console.error('delete member_departments error:', e); }
+    try { await supabase.from('organization_members').delete().eq('user_id', userId); } catch (e) { console.error('delete organization_members error:', e); }
+
+    // 通知・プッシュ購読を削除
+    try { await supabase.from('notifications').delete().eq('user_id', userId); } catch (e) { console.error('delete notifications error:', e); }
+    try { await supabase.from('push_subscriptions').delete().eq('user_id', userId); } catch (e) { console.error('delete push_subscriptions error:', e); }
+
+    // KV データを削除
+    try { await kv.del(`busyness:${userId}`); } catch (e) {}
+    try { await kv.del(`fcm_token:${userId}`); } catch (e) {}
+    try { await kv.del(`notification_prefs:${userId}`); } catch (e) {}
+
+    // プロフィール画像を削除（chat-files バケットの profiles/{userId}/...）
+    try {
+      const path = (user.user_metadata as any)?.profileImagePath;
+      if (path) await supabase.storage.from('chat-files').remove([path]);
+    } catch (e) { console.error('remove profile image error:', e); }
+
+    // 認証ユーザーを削除
+    const { error: delError } = await supabase.auth.admin.deleteUser(userId);
+    if (delError) {
+      console.error('Delete auth user error:', delError);
+      return c.json({ error: 'アカウントの削除に失敗しました' }, 500);
+    }
+
+    return c.json({ success: true, message: 'アカウントを削除しました' });
+  } catch (error) {
+    console.error('Account deletion error:', error);
+    return c.json({ error: `アカウント削除中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
 
 // 通知一覧取得エンドポイント
 app.get("/make-server-04680042/notifications/:organizationId", async (c) => {
