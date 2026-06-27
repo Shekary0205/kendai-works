@@ -2401,6 +2401,127 @@ app.delete("/make-server-04680042/meeting-minute-categories/:organizationId/:cat
   }
 });
 
+// ===== 備品カテゴリ（団体ごとに管理者が登録・管理）=====
+// カテゴリ取得（メンバー）
+app.get("/make-server-04680042/equipment-categories/:organizationId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const { data: categories, error } = await supabase
+      .from('equipment_categories')
+      .select('*')
+      .eq('organization_id', organizationId)
+      .order('created_at', { ascending: true });
+    if (error) {
+      console.error('Fetch equipment categories error:', error);
+      return c.json({ error: 'カテゴリの取得に失敗しました' }, 500);
+    }
+    return c.json({ success: true, categories: categories || [] });
+  } catch (error: any) {
+    console.error('Get equipment categories error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// カテゴリ追加（管理者のみ）
+app.post("/make-server-04680042/equipment-categories/:organizationId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    if (membership.role !== 'admin') {
+      return c.json({ error: 'カテゴリの追加は管理者のみ可能です' }, 403);
+    }
+
+    const body = await c.req.json();
+    const name = (body.name || '').trim();
+    if (!name) return c.json({ error: 'カテゴリ名は必須です' }, 400);
+    if (name.length > 30) return c.json({ error: 'カテゴリ名は30文字以下にしてください' }, 400);
+
+    const { data: created, error } = await supabase
+      .from('equipment_categories')
+      .insert({ organization_id: organizationId, name, created_by: user.id })
+      .select()
+      .single();
+    if (error) {
+      if (error.code === '23505') {
+        return c.json({ error: 'そのカテゴリは既に登録されています' }, 409);
+      }
+      console.error('Insert equipment category error:', error);
+      return c.json({ error: 'カテゴリの追加に失敗しました' }, 500);
+    }
+    return c.json({ success: true, category: created });
+  } catch (error: any) {
+    console.error('Add equipment category error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// カテゴリ削除（管理者のみ）
+app.delete("/make-server-04680042/equipment-categories/:organizationId/:categoryId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const categoryId = c.req.param('categoryId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    if (membership.role !== 'admin') {
+      return c.json({ error: 'カテゴリの削除は管理者のみ可能です' }, 403);
+    }
+
+    const { error } = await supabase
+      .from('equipment_categories')
+      .delete()
+      .eq('id', categoryId)
+      .eq('organization_id', organizationId);
+    if (error) {
+      console.error('Delete equipment category error:', error);
+      return c.json({ error: 'カテゴリの削除に失敗しました' }, 500);
+    }
+    return c.json({ success: true });
+  } catch (error: any) {
+    console.error('Delete equipment category error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
 // 議事録一覧取得
 app.get("/make-server-04680042/meeting-minutes/:organizationId", async (c) => {
   try {

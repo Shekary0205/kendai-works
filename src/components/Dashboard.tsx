@@ -1367,6 +1367,7 @@ export function Dashboard({
               <EquipmentManagement
                 organizationName={organizationName}
                 organizationId={organizationId}
+                currentUserRole={currentUserRole}
                 onBack={() => setMoreSubView(null)}
                 onModalOpenChange={setInEquipmentModal}
               />

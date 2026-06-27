@@ -64,8 +64,14 @@ interface EquipmentHistory {
 interface EquipmentManagementProps {
   organizationName: string;
   organizationId: string;
+  currentUserRole?: 'admin' | 'member' | 'accountant' | 'secretary';
   onBack: () => void;
   onModalOpenChange?: (open: boolean) => void;
+}
+
+interface EquipmentCategory {
+  id: string;
+  name: string;
 }
 
 const statusLabels: Record<Equipment['status'], string> = {
@@ -82,7 +88,8 @@ const statusColors: Record<Equipment['status'], string> = {
   disposed: 'bg-gray-100 text-gray-500',
 };
 
-const categories = [
+// 既定カテゴリ（新規団体や未取得時のフォールバック用。実際の一覧はサーバーから取得）
+const DEFAULT_EQUIPMENT_CATEGORIES = [
   '会室備品',
   '設備',
   '消耗品',
@@ -109,14 +116,25 @@ const parseQuantity = (value: string): number => {
 export function EquipmentManagement({
   organizationName,
   organizationId,
+  currentUserRole,
   onBack,
   onModalOpenChange,
 }: EquipmentManagementProps) {
+  const isAdmin = currentUserRole === 'admin';
   const [equipment, setEquipment] = useState<Equipment[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
+
+  // カテゴリ（団体ごとに管理者が登録・管理）
+  const [categoryList, setCategoryList] = useState<EquipmentCategory[]>([]);
+  const categories = categoryList.length > 0 ? categoryList.map(c => c.name) : DEFAULT_EQUIPMENT_CATEGORIES;
+  const [showCategoryModal, setShowCategoryModal] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [addingCategory, setAddingCategory] = useState(false);
+  const [deletingCategoryId, setDeletingCategoryId] = useState<string | null>(null);
+  const categoryApiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/equipment-categories/${organizationId}`;
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [showFilterDropdown, setShowFilterDropdown] = useState(false);
 
@@ -158,12 +176,13 @@ export function EquipmentManagement({
     setShowHistoryModal(false);
     setHistoryEquipment(null);
   });
+  useBackButtonClose(showCategoryModal, () => setShowCategoryModal(false));
 
   // モーダル/詳細表示中はタブバーを非表示にする (Dashboard 経由)
   useEffect(() => {
-    const anyOpen = showAddModal || showEditModal || showDetailModal || showHistoryModal;
+    const anyOpen = showAddModal || showEditModal || showDetailModal || showHistoryModal || showCategoryModal;
     onModalOpenChange?.(anyOpen);
-  }, [showAddModal, showEditModal, showDetailModal, showHistoryModal, onModalOpenChange]);
+  }, [showAddModal, showEditModal, showDetailModal, showHistoryModal, showCategoryModal, onModalOpenChange]);
 
   useEffect(() => {
     return () => onModalOpenChange?.(false);
@@ -191,17 +210,91 @@ export function EquipmentManagement({
     notes: '',
   });
 
-  // 備品一覧を取得
+  // 備品一覧・カテゴリを取得
   useEffect(() => {
     fetchEquipment();
+    fetchCategories();
   }, [organizationId]);
 
   // 更新ボタン/プルダウン更新で再取得
   useEffect(() => {
-    const onRefresh = () => fetchEquipment();
+    const onRefresh = () => { fetchEquipment(); fetchCategories(); };
     window.addEventListener('appRefresh', onRefresh);
     return () => window.removeEventListener('appRefresh', onRefresh);
   }, [organizationId]);
+
+  // カテゴリ一覧を取得
+  const fetchCategories = async () => {
+    try {
+      const supabase = createClient();
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) return;
+      const response = await fetch(categoryApiBase, {
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+      const result = await response.json();
+      if (response.ok && result.success) {
+        setCategoryList(result.categories || []);
+      }
+    } catch (err) {
+      console.error('Fetch equipment categories error:', err);
+    }
+  };
+
+  // カテゴリ追加（管理者）
+  const handleAddCategory = async () => {
+    const name = newCategoryName.trim();
+    if (!name) return;
+    setAddingCategory(true);
+    try {
+      const supabase = createClient();
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) return;
+      const response = await fetch(categoryApiBase, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        alert(result.error || 'カテゴリの追加に失敗しました');
+        return;
+      }
+      setNewCategoryName('');
+      await fetchCategories();
+    } catch (err) {
+      console.error('Add equipment category error:', err);
+      alert('カテゴリの追加に失敗しました');
+    } finally {
+      setAddingCategory(false);
+    }
+  };
+
+  // カテゴリ削除（管理者）
+  const handleDeleteCategory = async (category: EquipmentCategory) => {
+    if (!confirm(`カテゴリ「${category.name}」を削除しますか？\n（この操作では既存の備品は削除されません）`)) return;
+    setDeletingCategoryId(category.id);
+    try {
+      const supabase = createClient();
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) return;
+      const response = await fetch(`${categoryApiBase}/${category.id}`, {
+        method: 'DELETE',
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        alert(result.error || 'カテゴリの削除に失敗しました');
+        return;
+      }
+      await fetchCategories();
+    } catch (err) {
+      console.error('Delete equipment category error:', err);
+      alert('カテゴリの削除に失敗しました');
+    } finally {
+      setDeletingCategoryId(null);
+    }
+  };
 
   const fetchEquipment = async () => {
     try {
@@ -738,54 +831,26 @@ export function EquipmentManagement({
               {organizationName}の備品を管理
             </p>
           </div>
-          <button
-            onClick={() => {
-              resetForm();
-              setShowAddModal(true);
-            }}
-            className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md"
-          >
-            <Plus className="w-5 h-5" />
-            備品を登録
-          </button>
-        </div>
-      </div>
-
-      {/* 統計情報 */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white rounded-2xl shadow-lg p-6">
-          <div className="flex items-center gap-3">
-            <div className="w-12 h-12 bg-blue-100 rounded-xl flex items-center justify-center">
-              <Package className="w-6 h-6 text-blue-600" />
-            </div>
-            <div>
-              <p className="text-gray-600 text-sm">総備品数</p>
-              <p className="text-2xl text-gray-900 font-bold">{totalItems}</p>
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-white rounded-2xl shadow-lg p-6">
-          <div className="flex items-center gap-3">
-            <div className="w-12 h-12 bg-green-100 rounded-xl flex items-center justify-center">
-              <Package className="w-6 h-6 text-green-600" />
-            </div>
-            <div>
-              <p className="text-gray-600 text-sm">利用可能</p>
-              <p className="text-2xl text-gray-900 font-bold">{availableCount}</p>
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-white rounded-2xl shadow-lg p-6">
-          <div className="flex items-center gap-3">
-            <div className="w-12 h-12 bg-indigo-100 rounded-xl flex items-center justify-center">
-              <Building2 className="w-6 h-6 text-indigo-600" />
-            </div>
-            <div>
-              <p className="text-gray-600 text-sm">貸し出し中</p>
-              <p className="text-2xl text-gray-900 font-bold">{lendingCount}</p>
-            </div>
+          <div className="flex items-center gap-2">
+            {isAdmin && (
+              <button
+                onClick={() => setShowCategoryModal(true)}
+                className="flex items-center gap-2 px-4 py-2 bg-white border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors shadow-sm"
+              >
+                <Tag className="w-5 h-5" />
+                <span className="hidden sm:inline">カテゴリ管理</span>
+              </button>
+            )}
+            <button
+              onClick={() => {
+                resetForm();
+                setShowAddModal(true);
+              }}
+              className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md"
+            >
+              <Plus className="w-5 h-5" />
+              備品を登録
+            </button>
           </div>
         </div>
       </div>
@@ -1235,6 +1300,77 @@ export function EquipmentManagement({
           formatDate={formatDate}
           formatPrice={formatPrice}
         />
+      )}
+
+      {/* カテゴリ管理モーダル（管理者） */}
+      {showCategoryModal && isAdmin && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50"
+          onClick={() => setShowCategoryModal(false)}
+        >
+          <div
+            className="bg-white w-full max-w-md rounded-2xl shadow-2xl max-h-[85vh] flex flex-col animate-modal-slide-up"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
+              <div className="flex items-center gap-2">
+                <Tag className="w-5 h-5 text-blue-600" />
+                <h3 className="text-gray-900 font-bold">カテゴリ管理</h3>
+              </div>
+              <button onClick={() => setShowCategoryModal(false)} className="p-2 hover:bg-gray-100 rounded-full transition-colors">
+                <X className="w-5 h-5 text-gray-500" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto px-6 py-4 flex-1">
+              {/* 追加フォーム */}
+              <div className="flex gap-2 mb-4">
+                <input
+                  type="text"
+                  value={newCategoryName}
+                  onChange={(e) => setNewCategoryName(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') handleAddCategory(); }}
+                  placeholder="新しいカテゴリ名"
+                  maxLength={30}
+                  className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
+                  style={{ fontSize: '16px' }}
+                />
+                <button
+                  onClick={handleAddCategory}
+                  disabled={addingCategory || !newCategoryName.trim()}
+                  className="px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 flex items-center gap-1 whitespace-nowrap"
+                >
+                  <Plus className="w-4 h-4" />
+                  追加
+                </button>
+              </div>
+
+              {/* カテゴリ一覧 */}
+              {categoryList.length === 0 ? (
+                <p className="text-gray-400 text-sm text-center py-6">カテゴリがありません。上の入力欄から追加してください。</p>
+              ) : (
+                <div className="space-y-2">
+                  {categoryList.map((cat) => (
+                    <div key={cat.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+                      <span className="text-gray-800">{cat.name}</span>
+                      <button
+                        onClick={() => handleDeleteCategory(cat)}
+                        disabled={deletingCategoryId === cat.id}
+                        className="p-1 text-gray-400 hover:text-red-600 transition-colors disabled:opacity-50"
+                        title="削除"
+                      >
+                        {deletingCategoryId === cat.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <p className="text-gray-400 text-xs mt-4">
+                カテゴリを削除しても、既存の備品自体は削除されません。
+              </p>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* 削除確認ダイアログ */}
