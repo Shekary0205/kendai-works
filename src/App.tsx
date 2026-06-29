@@ -76,6 +76,9 @@ export default function App() {
   const [pendingNotificationLink, setPendingNotificationLink] = useState<string | null>(null);
   const supabase = createClient();
 
+  // メール未確認アカウントのログイン時に、認証画面へ渡すメールアドレス
+  const [pendingVerifyEmail, setPendingVerifyEmail] = useState<string | null>(null);
+
   // isRecoveryModeの更新をrefにも同期
   const setRecoveryMode = (value: boolean) => {
     setIsRecoveryMode(value);
@@ -721,6 +724,20 @@ export default function App() {
     });
 
     if (error) {
+      const msg = (error.message || '').toLowerCase();
+      // メール未確認アカウント（登録後に認証を完了していない）の場合は
+      // 確認コードを再送信してメール認証画面へ誘導する
+      if (msg.includes('not confirmed') || msg.includes('email not confirmed')) {
+        try {
+          await supabase.auth.resend({ type: 'signup', email });
+        } catch (resendErr) {
+          console.error('Resend on unconfirmed login failed:', resendErr);
+        }
+        setPendingVerifyEmail(email);
+        setCurrentScreen('register');
+        alert('メールアドレスがまだ確認されていません。確認コードを送信しましたので、メールに記載の6桁コードを入力してください。');
+        return;
+      }
       console.error('Login error:', error.message);
       alert('ログインに失敗しました: ' + error.message);
       return;
@@ -928,15 +945,16 @@ export default function App() {
 
           {/* フォームの切り替え */}
           {currentScreen === 'login' && (
-            <LoginForm 
-              onSwitchToRegister={() => setCurrentScreen('register')}
+            <LoginForm
+              onSwitchToRegister={() => { setPendingVerifyEmail(null); setCurrentScreen('register'); }}
               onSwitchToPasswordReset={() => setCurrentScreen('passwordReset')}
               onLogin={handleLogin}
             />
           )}
           {currentScreen === 'register' && (
             <RegistrationForm
-              onSwitchToLogin={() => setCurrentScreen('login')}
+              onSwitchToLogin={() => { setPendingVerifyEmail(null); setCurrentScreen('login'); }}
+              pendingVerifyEmail={pendingVerifyEmail}
               inviteLinkData={
                 (() => {
                   const data = localStorage.getItem('pendingInviteData');

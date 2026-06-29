@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
-import { Mail, Lock, User, Users, Check, Key, Bell, Link, GraduationCap, Building2, IdCard } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Mail, Lock, User, Users, Check, Key, Bell, Link, GraduationCap, Building2, IdCard, ShieldCheck } from 'lucide-react';
+import { createClient } from '../utils/supabase/client';
 
 // 高崎健康福祉大学の学校配布メールアドレスドメイン
 const SCHOOL_EMAIL_DOMAIN = '@takasaki-u.ac.jp';
@@ -29,6 +30,8 @@ const FACULTIES = Object.keys(FACULTY_DEPARTMENTS);
 
 interface RegistrationFormProps {
   onSwitchToLogin: () => void;
+  // ログイン時にメール未確認だった場合、このメール宛の認証画面で開始する
+  pendingVerifyEmail?: string | null;
   inviteLinkData?: {
     token: string;
     organizationId: string;
@@ -44,7 +47,7 @@ const ORGANIZATIONS = [
   'KPAL',
 ];
 
-export function RegistrationForm({ onSwitchToLogin, inviteLinkData }: RegistrationFormProps) {
+export function RegistrationForm({ onSwitchToLogin, pendingVerifyEmail, inviteLinkData }: RegistrationFormProps) {
   const [formData, setFormData] = useState({
     name: '',
     studentId: '',  // 学籍番号 (この値に @takasaki-u.ac.jp を付けたものが email)
@@ -63,6 +66,34 @@ export function RegistrationForm({ onSwitchToLogin, inviteLinkData }: Registrati
   const [pushSupported] = useState(() => isPushNotificationSupported());
   // 利用規約・プライバシーポリシーの表示
   const [openDoc, setOpenDoc] = useState<LegalDocType | null>(null);
+
+  // メール認証（6桁コード）用の状態
+  const supabase = createClient();
+  const [step, setStep] = useState<'form' | 'verify'>('form');
+  const [pendingEmail, setPendingEmail] = useState('');
+  const [code, setCode] = useState('');
+  const [verifying, setVerifying] = useState(false);
+  const [verifyError, setVerifyError] = useState('');
+  const [verifyInfo, setVerifyInfo] = useState('');
+  const [resending, setResending] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+
+  // 再送信のクールダウン（秒）をカウントダウン
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const t = setTimeout(() => setResendCooldown((s) => s - 1), 1000);
+    return () => clearTimeout(t);
+  }, [resendCooldown]);
+
+  // ログイン時にメール未確認だった場合は、最初から認証画面を表示する
+  useEffect(() => {
+    if (pendingVerifyEmail) {
+      setPendingEmail(pendingVerifyEmail);
+      setStep('verify');
+      setResendCooldown(60);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingVerifyEmail]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -169,30 +200,100 @@ export function RegistrationForm({ onSwitchToLogin, inviteLinkData }: Registrati
         localStorage.removeItem('pendingInviteData');
       }
 
-      // プッシュ通知を有効にする場合
-      if (enablePushNotification && pushSupported) {
-        try {
-          await registerServiceWorker();
-          const permission = await requestNotificationPermission();
-          if (permission === 'granted') {
-            alert('新規登録が完了しました！プッシュ通知も有効になりました。ログイン後に通知設定が完了します。');
-          } else {
-            alert('新規登録が完了しました！プッシュ通知の許可が得られませんでした。後から設定画面で有効にできます。');
-          }
-        } catch (error) {
-          console.error('Push notification setup error:', error);
-          alert('新規登録が完了しました！プッシュ通知の設定に失敗しましたが、後から設定画面で有効にできます。');
-        }
-      } else {
-        alert('新規登録が完了しました！ログイン画面に戻ります。');
+      // 確認コード（6桁）をメールで送信し、メール認証ステップへ進む
+      setPendingEmail(fullEmail);
+      try {
+        await supabase.auth.resend({ type: 'signup', email: fullEmail });
+      } catch (sendErr) {
+        // 送信に失敗しても認証画面へ進み、「コードを再送信」で再試行できるようにする
+        console.error('Failed to send verification code:', sendErr);
       }
-      onSwitchToLogin();
-      
+      setResendCooldown(60);
+      setStep('verify');
+      setIsLoading(false);
+      return;
+
     } catch (error) {
       console.error('Registration error:', error);
       setErrors({ submit: '登録処理中にエラーが発生しました' });
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  // 6桁コードを検証してメール認証を完了する
+  const handleVerify = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setVerifyError('');
+    setVerifyInfo('');
+    const token = code.replace(/\s/g, '');
+    if (!/^\d{6}$/.test(token)) {
+      setVerifyError('6桁の数字コードを入力してください');
+      return;
+    }
+    setVerifying(true);
+    try {
+      const { data, error } = await supabase.auth.verifyOtp({
+        email: pendingEmail,
+        token,
+        type: 'signup',
+      });
+
+      if (error) {
+        const msg = (error.message || '').toLowerCase();
+        if (msg.includes('expired')) {
+          setVerifyError('確認コードの有効期限が切れています。「コードを再送信」してください。');
+        } else {
+          setVerifyError('確認コードが正しくありません。もう一度ご確認ください。');
+        }
+        setVerifying(false);
+        return;
+      }
+
+      if (!data?.session) {
+        setVerifyError('認証に失敗しました。お手数ですがもう一度お試しください。');
+        setVerifying(false);
+        return;
+      }
+
+      // 認証成功。プッシュ通知を希望していれば登録（任意・失敗しても続行）
+      if (enablePushNotification && pushSupported) {
+        try {
+          await registerServiceWorker();
+          await requestNotificationPermission();
+        } catch (pushErr) {
+          console.error('Push notification setup error:', pushErr);
+        }
+      }
+
+      // セッションが確立されたので App 側の onAuthStateChange が
+      // 自動でダッシュボードへ遷移する。verifying は true のまま維持。
+    } catch (err) {
+      console.error('Verify error:', err);
+      setVerifyError('確認処理中にエラーが発生しました。通信環境をご確認ください。');
+      setVerifying(false);
+    }
+  };
+
+  // 確認コードを再送信する
+  const handleResend = async () => {
+    if (resending || resendCooldown > 0 || !pendingEmail) return;
+    setResending(true);
+    setVerifyError('');
+    setVerifyInfo('');
+    try {
+      const { error } = await supabase.auth.resend({ type: 'signup', email: pendingEmail });
+      if (error) {
+        setVerifyError('再送信に失敗しました: ' + error.message);
+      } else {
+        setVerifyInfo('確認コードを再送信しました。メールをご確認ください。');
+        setResendCooldown(60);
+      }
+    } catch (err) {
+      console.error('Resend error:', err);
+      setVerifyError('再送信に失敗しました。通信環境をご確認ください。');
+    } finally {
+      setResending(false);
     }
   };
 
@@ -216,6 +317,104 @@ export function RegistrationForm({ onSwitchToLogin, inviteLinkData }: Registrati
       setErrors({ ...errors, organizations: '' });
     }
   };
+
+  // メール認証（6桁コード入力）画面
+  if (step === 'verify') {
+    return (
+      <div>
+        <div className="text-center mb-6">
+          <h2 className="text-gray-900 mb-2">メール認証</h2>
+          <p className="text-gray-600">確認コードを入力してください</p>
+        </div>
+
+        <div className="bg-white rounded-2xl shadow-xl p-8">
+          <div className="flex flex-col items-center text-center mb-6">
+            <div className="w-14 h-14 bg-blue-100 rounded-full flex items-center justify-center mb-4">
+              <ShieldCheck className="w-7 h-7 text-blue-600" />
+            </div>
+            <p className="text-gray-700">
+              <span className="font-medium text-gray-900 break-all">{pendingEmail}</span>
+              <br />
+              宛に6桁の確認コードを送信しました。メールに記載のコードを入力してください。
+            </p>
+          </div>
+
+          <form onSubmit={handleVerify} className="space-y-4">
+            <div>
+              <label htmlFor="otp" className="block text-gray-700 mb-2">
+                確認コード（6桁）
+              </label>
+              <input
+                id="otp"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                value={code}
+                onChange={(e) => {
+                  setCode(e.target.value.replace(/[^0-9]/g, ''));
+                  if (verifyError) setVerifyError('');
+                }}
+                className={`block w-full text-center py-3 border rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all ${
+                  verifyError ? 'border-red-500' : 'border-gray-300'
+                }`}
+                style={{ fontSize: '28px', letterSpacing: '0.4em', fontWeight: 600 }}
+                placeholder="------"
+                required
+                autoFocus
+              />
+            </div>
+
+            {verifyError && (
+              <div className="bg-red-50 border border-red-200 rounded-lg p-4">
+                <p className="text-red-800">{verifyError}</p>
+              </div>
+            )}
+            {verifyInfo && (
+              <div className="bg-green-50 border border-green-200 rounded-lg p-4">
+                <p className="text-green-800">{verifyInfo}</p>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={verifying || code.length !== 6}
+              className="w-full bg-gradient-to-r from-blue-500 to-indigo-600 text-white py-3 rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {verifying ? '認証中...' : '認証してはじめる'}
+            </button>
+          </form>
+
+          <div className="mt-6 text-center space-y-3">
+            <button
+              type="button"
+              onClick={handleResend}
+              disabled={resending || resendCooldown > 0}
+              className="text-indigo-600 hover:text-indigo-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {resending
+                ? '送信中...'
+                : resendCooldown > 0
+                ? `コードを再送信 (${resendCooldown}秒)`
+                : 'コードを再送信'}
+            </button>
+            <p className="text-sm text-gray-500">
+              メールが届かない場合は、迷惑メールフォルダもご確認ください。
+            </p>
+            <div>
+              <button
+                type="button"
+                onClick={onSwitchToLogin}
+                className="text-gray-500 hover:text-gray-700 transition-colors text-sm"
+              >
+                ログイン画面へ戻る
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div>

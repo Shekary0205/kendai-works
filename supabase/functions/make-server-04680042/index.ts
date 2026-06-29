@@ -646,7 +646,8 @@ app.post("/make-server-04680042/auth/signup", async (c) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    // ユーザーを作成 (メール認証は廃止のため email_confirm: true で即時アクティベート)
+    // ユーザーを作成 (メール認証あり: email_confirm: false で未確認状態にし、
+    // フロント側で6桁コードを送信→verifyOtp で本人確認する)
     const { data, error } = await supabase.auth.admin.createUser({
       email: email,
       password: password,
@@ -658,7 +659,7 @@ app.post("/make-server-04680042/auth/signup", async (c) => {
         ...(department ? { department } : {}),
         ...(grade ? { grade } : {}),
       },
-      email_confirm: true,
+      email_confirm: false,
     });
 
     if (error) {
@@ -18119,7 +18120,8 @@ app.post("/make-server-04680042/auth/signup-with-link", async (c) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    // ユーザー作成 (メール認証は廃止のため email_confirm: true で即時アクティベート)
+    // ユーザー作成 (メール認証あり: email_confirm: false で未確認状態にし、
+    // フロント側で6桁コードを送信→verifyOtp で本人確認する)
     const { data, error } = await supabase.auth.admin.createUser({
       email,
       password,
@@ -18131,7 +18133,7 @@ app.post("/make-server-04680042/auth/signup-with-link", async (c) => {
         ...(department ? { department } : {}),
         ...(grade ? { grade } : {}),
       },
-      email_confirm: true,
+      email_confirm: false,
     });
 
     if (error) {
