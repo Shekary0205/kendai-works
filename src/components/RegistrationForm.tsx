@@ -67,7 +67,7 @@ export function RegistrationForm({ onSwitchToLogin, pendingVerifyEmail, inviteLi
   // 利用規約・プライバシーポリシーの表示
   const [openDoc, setOpenDoc] = useState<LegalDocType | null>(null);
 
-  // メール認証（6桁コード）用の状態
+  // メール認証（確認コード）用の状態
   const supabase = createClient();
   const [step, setStep] = useState<'form' | 'verify'>('form');
   const [pendingEmail, setPendingEmail] = useState('');
@@ -200,7 +200,7 @@ export function RegistrationForm({ onSwitchToLogin, pendingVerifyEmail, inviteLi
         localStorage.removeItem('pendingInviteData');
       }
 
-      // 確認コード（6桁）をメールで送信し、メール認証ステップへ進む
+      // 確認コードをメールで送信し、メール認証ステップへ進む
       setPendingEmail(fullEmail);
       try {
         await supabase.auth.resend({ type: 'signup', email: fullEmail });
@@ -221,14 +221,14 @@ export function RegistrationForm({ onSwitchToLogin, pendingVerifyEmail, inviteLi
     }
   };
 
-  // 6桁コードを検証してメール認証を完了する
+  // 確認コードを検証してメール認証を完了する
   const handleVerify = async (e: React.FormEvent) => {
     e.preventDefault();
     setVerifyError('');
     setVerifyInfo('');
     const token = code.replace(/\s/g, '');
-    if (!/^\d{6}$/.test(token)) {
-      setVerifyError('6桁の数字コードを入力してください');
+    if (!/^\d{6,8}$/.test(token)) {
+      setVerifyError('メールに記載の確認コードを正しく入力してください');
       return;
     }
     setVerifying(true);
@@ -318,7 +318,7 @@ export function RegistrationForm({ onSwitchToLogin, pendingVerifyEmail, inviteLi
     }
   };
 
-  // メール認証（6桁コード入力）画面
+  // メール認証（確認コード入力）画面
   if (step === 'verify') {
     return (
       <div>
@@ -335,21 +335,21 @@ export function RegistrationForm({ onSwitchToLogin, pendingVerifyEmail, inviteLi
             <p className="text-gray-700">
               <span className="font-medium text-gray-900 break-all">{pendingEmail}</span>
               <br />
-              宛に6桁の確認コードを送信しました。メールに記載のコードを入力してください。
+              宛に確認コードを送信しました。メールに記載のコードを入力してください。
             </p>
           </div>
 
           <form onSubmit={handleVerify} className="space-y-4">
             <div>
               <label htmlFor="otp" className="block text-gray-700 mb-2">
-                確認コード（6桁）
+                確認コード
               </label>
               <input
                 id="otp"
                 type="text"
                 inputMode="numeric"
                 autoComplete="one-time-code"
-                maxLength={6}
+                maxLength={8}
                 value={code}
                 onChange={(e) => {
                   setCode(e.target.value.replace(/[^0-9]/g, ''));
@@ -359,7 +359,7 @@ export function RegistrationForm({ onSwitchToLogin, pendingVerifyEmail, inviteLi
                   verifyError ? 'border-red-500' : 'border-gray-300'
                 }`}
                 style={{ fontSize: '28px', letterSpacing: '0.4em', fontWeight: 600 }}
-                placeholder="------"
+                placeholder="--------"
                 required
                 autoFocus
               />
@@ -378,7 +378,7 @@ export function RegistrationForm({ onSwitchToLogin, pendingVerifyEmail, inviteLi
 
             <button
               type="submit"
-              disabled={verifying || code.length !== 6}
+              disabled={verifying || code.length < 6}
               className="w-full bg-gradient-to-r from-blue-500 to-indigo-600 text-white py-3 rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {verifying ? '認証中...' : '認証してはじめる'}

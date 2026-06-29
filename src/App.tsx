@@ -735,7 +735,7 @@ export default function App() {
         }
         setPendingVerifyEmail(email);
         setCurrentScreen('register');
-        alert('メールアドレスがまだ確認されていません。確認コードを送信しましたので、メールに記載の6桁コードを入力してください。');
+        alert('メールアドレスがまだ確認されていません。確認コードを送信しましたので、メールに記載のコードを入力してください。');
         return;
       }
       console.error('Login error:', error.message);
