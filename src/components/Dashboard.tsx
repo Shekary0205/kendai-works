@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Calendar, Newspaper, Users, Settings, LogOut, ArrowLeft, Plus, Folder, BookOpen, Megaphone, X, Check, Trash2, Clock, Loader2, Package, ClipboardList, Building2, Wallet, Home, Menu, FileText, RefreshCw, HardDrive, Mail, ShieldCheck } from 'lucide-react';
+import { Calendar, Newspaper, Users, Settings, LogOut, ArrowLeft, Plus, Folder, BookOpen, Megaphone, X, Check, Trash2, Clock, Loader2, Package, ClipboardList, Building2, Wallet, Home, Menu, FileText, RefreshCw, HardDrive, Mail, ShieldCheck, GraduationCap } from 'lucide-react';
 import { ConfirmDialog } from './ConfirmDialog';
 import { SharedCalendar } from './SharedCalendar';
 import { Settings as SettingsComponent } from './Settings';
@@ -17,6 +17,7 @@ import { MeetingMinutes } from './MeetingMinutes';
 import { DepartmentMembers } from './DepartmentMembers';
 import { GoogleDriveSettings } from './GoogleDriveSettings';
 import { GmailSettings } from './GmailSettings';
+import { UnipaFeature } from './UnipaFeature';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -51,7 +52,7 @@ interface DashboardProps {
 }
 
 type TabType = 'home' | 'board' | 'calendar' | 'projects' | 'more';
-type MoreSubView = null | 'accounting' | 'survey' | 'equipment' | 'manual' | 'members' | 'settings' | 'adminSettings' | 'drive' | 'gmail' | 'schedule';
+type MoreSubView = null | 'accounting' | 'survey' | 'equipment' | 'manual' | 'members' | 'settings' | 'adminSettings' | 'drive' | 'gmail' | 'schedule' | 'unipa';
 
 export function Dashboard({
   organizationName,
@@ -909,6 +910,8 @@ export function Dashboard({
     { id: 'settings' as MoreSubView, label: '設定', icon: Settings, bgColor: 'bg-gray-100', iconColor: 'text-gray-600', badge: 0 },
     // 管理者のみ表示（招待コード・団体削除などの管理機能。表示制御は描画時に id で判定）
     { id: 'adminSettings' as MoreSubView, label: '管理者設定', icon: ShieldCheck, bgColor: 'bg-indigo-100', iconColor: 'text-indigo-600', badge: 0 },
+    // 管理者のみ表示（UNIPA連携・試験運用。表示制御は描画時に id で判定）
+    { id: 'unipa' as MoreSubView, label: 'UNIPA', icon: GraduationCap, bgColor: 'bg-indigo-100', iconColor: 'text-indigo-600', badge: 0 },
   ];
 
   // タブ定義
@@ -1322,7 +1325,7 @@ export function Dashboard({
               <div className="px-4 py-4">
                 <h2 className="text-gray-900 font-bold text-lg mb-4">その他</h2>
                 <div className="grid grid-cols-2 gap-3">
-                  {moreMenuItems.filter(item => item.id !== 'adminSettings' || currentUserRole === 'admin').map(item => (
+                  {moreMenuItems.filter(item => (item.id !== 'adminSettings' && item.id !== 'unipa') || currentUserRole === 'admin').map(item => (
                     <div key={item.id} onClick={() => setMoreSubView(item.id)} className="bg-white rounded-xl p-4 shadow-sm cursor-pointer active:bg-gray-50 relative">
                       {item.badge > 0 && (
                         <span className="absolute bg-red-500 text-white rounded-full flex items-center justify-center font-bold shadow" style={{ minWidth: '20px', height: '20px', fontSize: '11px', lineHeight: 1, top: '-6px', right: '-6px', padding: '0 4px' }}>
@@ -1497,6 +1500,11 @@ export function Dashboard({
                 onOrganizationDeleted={onBackToOrganizationSelector}
                 onModalOpenChange={setInSettingsModal}
               />
+            </div>
+          )}
+          {moreSubView === 'unipa' && currentUserRole === 'admin' && (
+            <div className="flex-1 overflow-y-auto animate-view-enter">
+              <UnipaFeature onBack={() => window.history.back()} />
             </div>
           )}
         </div>
