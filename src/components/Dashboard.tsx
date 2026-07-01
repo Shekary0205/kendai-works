@@ -17,7 +17,6 @@ import { MeetingMinutes } from './MeetingMinutes';
 import { DepartmentMembers } from './DepartmentMembers';
 import { GoogleDriveSettings } from './GoogleDriveSettings';
 import { GmailSettings } from './GmailSettings';
-import { UnipaFeature } from './UnipaFeature';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -52,7 +51,7 @@ interface DashboardProps {
 }
 
 type TabType = 'home' | 'board' | 'calendar' | 'projects' | 'more';
-type MoreSubView = null | 'accounting' | 'survey' | 'equipment' | 'manual' | 'members' | 'settings' | 'adminSettings' | 'drive' | 'gmail' | 'schedule' | 'unipa';
+type MoreSubView = null | 'accounting' | 'survey' | 'equipment' | 'manual' | 'members' | 'settings' | 'adminSettings' | 'drive' | 'gmail' | 'schedule';
 
 export function Dashboard({
   organizationName,
@@ -203,7 +202,7 @@ export function Dashboard({
   const [moreSubView, setMoreSubViewState] = useState<MoreSubView>(() => {
     const params = new URLSearchParams(window.location.search);
     const sub = params.get('sub');
-    if (sub && ['accounting', 'survey', 'equipment', 'manual', 'members', 'settings', 'drive', 'gmail', 'schedule', 'unipa'].includes(sub)) {
+    if (sub && ['accounting', 'survey', 'equipment', 'manual', 'members', 'settings', 'drive', 'gmail', 'schedule'].includes(sub)) {
       return sub as MoreSubView;
     }
     return null;
@@ -910,7 +909,6 @@ export function Dashboard({
     { id: 'settings' as MoreSubView, label: '設定', icon: Settings, bgColor: 'bg-gray-100', iconColor: 'text-gray-600', badge: 0 },
     // 管理者のみ表示（招待コード・団体削除などの管理機能。表示制御は描画時に id で判定）
     { id: 'adminSettings' as MoreSubView, label: '管理者設定', icon: ShieldCheck, bgColor: 'bg-indigo-100', iconColor: 'text-indigo-600', badge: 0 },
-    // 注: UNIPA連携(unipa)はメニューには出さない。直リンク ?tab=more&sub=unipa からのみ開く
   ];
 
   // タブ定義
@@ -1499,12 +1497,6 @@ export function Dashboard({
                 onOrganizationDeleted={onBackToOrganizationSelector}
                 onModalOpenChange={setInSettingsModal}
               />
-            </div>
-          )}
-          {/* UNIPA連携: メニュー非表示。直リンク ?tab=more&sub=unipa からのみ到達（機密データ無しのためrole非依存で開く） */}
-          {moreSubView === 'unipa' && (
-            <div className="flex-1 overflow-y-auto animate-view-enter">
-              <UnipaFeature onBack={() => window.history.back()} />
             </div>
           )}
         </div>
