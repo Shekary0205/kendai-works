@@ -3332,17 +3332,22 @@ app.post("/make-server-04680042/board/:organizationId", async (c) => {
     }
 
     // Push通知（公開範囲のメンバーへ。投稿者は除外）。notify=false の場合は送らない。
+    // 投票つき投稿は「投票がはじまった」と分かる文面にする。
     if (notify) {
       const recipients = await resolveBoardRecipients(supabase, organizationId, visibility, departments, memberIds, user.id);
       const bodyText = content.length > 50 ? content.substring(0, 50) + '...' : (content || title);
+      const notifTitle = poll ? `🗳️ 新しい投票: ${title}` : `新しい投稿: ${title}`;
+      const notifBody = poll
+        ? `${createdByName}さんが投票を作成しました。タップして投票できます`
+        : `${createdByName}さん: ${bodyText}`;
       for (const targetUserId of recipients) {
         await createNotification(
           supabase,
           targetUserId,
           organizationId,
           'board_post',
-          `新しい投稿: ${title}`,
-          `${createdByName}さん: ${bodyText}`,
+          notifTitle,
+          notifBody,
           user.id,
           createdByName,
           inserted.id,

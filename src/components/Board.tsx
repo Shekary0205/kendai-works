@@ -1643,8 +1643,10 @@ export function Board({
               <div>
                 <label className="flex items-center justify-between gap-3 px-3 py-2 rounded-lg border-2 border-gray-200 bg-gray-50 cursor-pointer">
                   <span className="text-sm text-gray-800">
-                    通知を送る
-                    <span className="block text-xs text-gray-400 mt-0.5">公開相手に新着のプッシュ通知を送ります</span>
+                    {formPollEnabled ? '投票開始の通知を送る' : '通知を送る'}
+                    <span className="block text-xs text-gray-400 mt-0.5">
+                      {formPollEnabled ? '公開相手に「投票がはじまりました」とプッシュ通知します' : '公開相手に新着のプッシュ通知を送ります'}
+                    </span>
                   </span>
                   <button
                     type="button"
@@ -1692,8 +1694,46 @@ export function Board({
            自動ズームしてレイアウトが崩れるため。
          - pl-9 はプリコンパイル済み CSS に無いので pl-10 を使う。 */}
       <div className="flex-shrink-0 bg-white border-b border-gray-200 px-4 py-3">
-        {/* タブ: 投稿 / 匿名お題箱 */}
-        <div className="flex gap-1 bg-gray-100 rounded-xl p-1 mb-3">
+        {/* 上段: 検索＋投稿ボタン（投稿タブ）/ お題ヘッダー＋投稿ボタン（お題箱タブ） */}
+        {boardTab === 'posts' ? (
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1 min-w-0">
+              <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={search}
+                onChange={e => setSearch(e.target.value)}
+                placeholder="投稿を検索..."
+                className="w-full pl-10 bg-gray-100 rounded-lg text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-200"
+                style={{ paddingTop: '0.5rem', paddingBottom: '0.5rem', paddingRight: '0.75rem', fontSize: '16px' }}
+              />
+            </div>
+            <button
+              onClick={openCreate}
+              className="flex items-center gap-1.5 px-3 py-2 bg-blue-600 text-white rounded-lg text-sm font-bold hover:bg-blue-700 flex-shrink-0"
+              style={{ backgroundColor: '#2563eb' }}
+            >
+              <Plus className="w-4 h-4" />投稿
+            </button>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2">
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-bold text-gray-900">匿名お題箱</p>
+              <p className="text-[11px] text-gray-500 mt-0.5">お題も回答も、誰が書いたかは表示されません</p>
+            </div>
+            <button
+              onClick={() => { setTopicTitle(''); setShowTopicForm(true); }}
+              className="flex items-center gap-1.5 px-3 py-2 text-white rounded-lg text-sm font-bold flex-shrink-0"
+              style={{ backgroundColor: '#7c3aed' }}
+            >
+              <Plus className="w-4 h-4" />お題を投稿
+            </button>
+          </div>
+        )}
+
+        {/* タブ: 投稿 / 匿名お題箱（検索ボックス・投稿ボタンの下に配置） */}
+        <div className="flex gap-1 bg-gray-100 rounded-xl p-1" style={{ marginTop: '0.75rem' }}>
           {([
             { key: 'posts', label: '投稿', icon: MessageSquare },
             { key: 'anon', label: '匿名お題箱', icon: EyeOff },
@@ -1716,67 +1756,28 @@ export function Board({
           })}
         </div>
 
-        {boardTab === 'posts' ? (
-          <>
-            <div className="flex items-center gap-2">
-              <div className="relative flex-1 min-w-0">
-                <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={search}
-                  onChange={e => setSearch(e.target.value)}
-                  placeholder="投稿を検索..."
-                  className="w-full pl-10 bg-gray-100 rounded-lg text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-200"
-                  style={{ paddingTop: '0.5rem', paddingBottom: '0.5rem', paddingRight: '0.75rem', fontSize: '16px' }}
-                />
-              </div>
-              <button
-                onClick={openCreate}
-                className="flex items-center gap-1.5 px-3 py-2 bg-blue-600 text-white rounded-lg text-sm font-bold hover:bg-blue-700 flex-shrink-0"
-                style={{ backgroundColor: '#2563eb' }}
-              >
-                <Plus className="w-4 h-4" />投稿
-              </button>
-            </div>
-
-            {/* 絞り込みタブ（すべて/全体/個別 ＋ 部門があれば部門タブ） */}
-            {(
-              <div className="flex gap-2 overflow-x-auto" style={{ WebkitOverflowScrolling: 'touch', marginTop: '0.75rem', paddingBottom: '0.25rem' }}>
-                {[{ key: 'all', label: 'すべて' }, { key: 'organization', label: '全体' }, { key: 'members', label: '個別' }, ...departments.map(d => ({ key: d, label: d }))].map(opt => {
-                  const active = deptFilter === opt.key;
-                  return (
-                    <button
-                      key={opt.key}
-                      type="button"
-                      onClick={() => setDeptFilter(opt.key)}
-                      className="flex-shrink-0 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap"
-                      style={{
-                        border: active ? '1px solid #2563eb' : '1px solid #e5e7eb',
-                        backgroundColor: active ? '#2563eb' : '#f3f4f6',
-                        color: active ? '#ffffff' : '#374151',
-                        transition: 'background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease',
-                      }}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </>
-        ) : (
-          <div className="flex items-center gap-2">
-            <div className="flex-1 min-w-0">
-              <p className="text-sm font-bold text-gray-900">匿名お題箱</p>
-              <p className="text-[11px] text-gray-500 mt-0.5">お題も回答も、誰が書いたかは表示されません</p>
-            </div>
-            <button
-              onClick={() => { setTopicTitle(''); setShowTopicForm(true); }}
-              className="flex items-center gap-1.5 px-3 py-2 text-white rounded-lg text-sm font-bold flex-shrink-0"
-              style={{ backgroundColor: '#7c3aed' }}
-            >
-              <Plus className="w-4 h-4" />お題を投稿
-            </button>
+        {/* 絞り込みチップ（投稿タブのみ・タブの下） */}
+        {boardTab === 'posts' && (
+          <div className="flex gap-2 overflow-x-auto" style={{ WebkitOverflowScrolling: 'touch', marginTop: '0.75rem', paddingBottom: '0.25rem' }}>
+            {[{ key: 'all', label: 'すべて' }, { key: 'organization', label: '全体' }, { key: 'members', label: '個別' }, ...departments.map(d => ({ key: d, label: d }))].map(opt => {
+              const active = deptFilter === opt.key;
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setDeptFilter(opt.key)}
+                  className="flex-shrink-0 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap"
+                  style={{
+                    border: active ? '1px solid #2563eb' : '1px solid #e5e7eb',
+                    backgroundColor: active ? '#2563eb' : '#f3f4f6',
+                    color: active ? '#ffffff' : '#374151',
+                    transition: 'background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease',
+                  }}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
