@@ -868,7 +868,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                     onChange={e => setExtFileDate(e.target.value)}
                     required
                     className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 focus:outline-none text-gray-900"
-                    style={{ minWidth: 0, maxWidth: '100%', fontSize: '16px' }}
+                    style={{ minWidth: 0, maxWidth: '100%', width: '100%', boxSizing: 'border-box', fontSize: '16px', WebkitAppearance: 'none', appearance: 'none' }}
                   />
                 </div>
 
@@ -1026,7 +1026,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                     onChange={e => setEditExtDate(e.target.value)}
                     required
                     className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 focus:outline-none text-gray-900"
-                    style={{ minWidth: 0, maxWidth: '100%', fontSize: '16px' }}
+                    style={{ minWidth: 0, maxWidth: '100%', width: '100%', boxSizing: 'border-box', fontSize: '16px', WebkitAppearance: 'none', appearance: 'none' }}
                   />
                 </div>
 
@@ -1191,6 +1191,10 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
 }) {
   const supabase = createClient();
   const isEditing = !!editingMinute;
+  // フォームを開いた時点の画面高さで固定し、キーボード表示でコンテナを縮めない。
+  // これで下部のボタンバー(キャンセル/下書き保存/登録)がキーボードの上へ押し上げ
+  // られず、画面下端(キーボードの裏)に留まる。誤ってキャンセルを押す事故を防ぐ。
+  const [lockedHeight] = useState(() => (typeof window !== 'undefined' ? window.innerHeight : 0));
   // 下書きキー: 新規作成専用 (編集モードはサーバーが正本のためキャッシュしない)
   const draftKey = `kw-minute-draft:${organizationId}:${currentUserId}`;
   // カテゴリラベル
@@ -1779,7 +1783,7 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
   };
 
   return (
-    <div key={isEditing ? 'minutes-edit' : 'minutes-create'} className="fixed inset-0 z-50 bg-gray-50 flex flex-col animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+    <div key={isEditing ? 'minutes-edit' : 'minutes-create'} className="fixed inset-0 z-50 bg-gray-50 flex flex-col animate-view-enter" style={{ height: lockedHeight ? `${lockedHeight}px` : '100dvh', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
       {/* ヘッダー（白背景 + 薄い青アクセント） */}
       <div className="bg-white flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 flex-shrink-0 border-b border-gray-200">
         <button
@@ -1793,7 +1797,7 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
         <div className="w-16" />
       </div>
 
-      <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-6">
+      <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-6" style={{ overflowX: 'hidden' }}>
         <form onSubmit={handleSubmit} className="space-y-4 max-w-2xl mx-auto bg-white rounded-2xl shadow-sm p-4 sm:p-6">
           {/* 下書き復元バナー (新規作成モードのみ) */}
           {!isEditing && draftRestored && lastSavedAt && (
@@ -1825,7 +1829,7 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
               value={meetingDate}
               onChange={(e) => setMeetingDate(e.target.value)}
               className="w-full px-4 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:ring-2 focus:ring-blue-200 focus:outline-none text-gray-900"
-              style={{ minWidth: 0, maxWidth: '100%', fontSize: '16px' }}
+              style={{ minWidth: 0, maxWidth: '100%', width: '100%', boxSizing: 'border-box', fontSize: '16px', WebkitAppearance: 'none', appearance: 'none' }}
               required
             />
           </Field>
