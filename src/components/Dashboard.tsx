@@ -243,11 +243,23 @@ export function Dashboard({
   // popstate ハンドラ内で最新の activeTab を参照するための ref（依存[]のため）
   const activeTabRef = useRef(activeTab);
   activeTabRef.current = activeTab;
+  // 議事録/部門メンバーのフルスクリーンオーバーレイが開いているか（popstate ハンドラ用）
+  const overlayOpenRef = useRef(false);
+  overlayOpenRef.current = showMeetingMinutes || showDeptMembers;
   useEffect(() => {
     const handlePopState = (event: PopStateEvent) => {
       // モーダル層のマーカーエントリはタブ情報ではないので、タブを変更しない
       // （modalHistory が管理。孤児マーカーに着地しても誤ってタブを切替えない）
       if ((event.state as { __modalLayer?: boolean } | null)?.__modalLayer) {
+        return;
+      }
+      // 議事録/部門メンバーのオーバーレイ表示中の戻るは modalHistory が処理する。
+      // これらはホームから開くフルスクリーンオーバーレイで、tab履歴を積まないため、
+      // 内部ビューの戻りでマーカーを1つ消費すると着地先が {tab:'home'} になる。
+      // ここで早期 return しないと Dashboard がそれを拾って一瞬ホームへ切替え、
+      // 「戻る→ホームが一瞬出て約1秒フリーズ」の原因になる（overlay自体は showX で
+      // 覆い続け、内部ビューは modalHistory の onBack が正しく1つ戻す）。
+      if (overlayOpenRef.current) {
         return;
       }
       if (event.state?.tab) {
