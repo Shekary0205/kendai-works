@@ -1195,6 +1195,24 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
   // これで下部のボタンバー(キャンセル/下書き保存/登録)がキーボードの上へ押し上げ
   // られず、画面下端(キーボードの裏)に留まる。誤ってキャンセルを押す事故を防ぐ。
   const [lockedHeight] = useState(() => (typeof window !== 'undefined' ? window.innerHeight : 0));
+  // ソフトキーボード表示中はフッター(キャンセル/下書き保存/登録)を隠す。
+  // iOS では下部の入力にフォーカスすると固定コンテナごとせり上がり、フッターが
+  // キーボードの上に出て「閉じる時に誤タップ」の原因になる。表示中は非表示にして
+  // 物理的に押せないようにし、キーボードを閉じると元通り表示する。
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const onResize = () => {
+      const base = lockedHeight || window.innerHeight;
+      // 視覚ビューポートが基準より150px以上小さい = ソフトキーボード表示中
+      // (URLバーの開閉程度では誤検知しない閾値)
+      setKeyboardOpen(base - vv.height > 150);
+    };
+    onResize();
+    vv.addEventListener('resize', onResize);
+    return () => vv.removeEventListener('resize', onResize);
+  }, [lockedHeight]);
   // 下書きキー: 新規作成専用 (編集モードはサーバーが正本のためキャッシュしない)
   const draftKey = `kw-minute-draft:${organizationId}:${currentUserId}`;
   // カテゴリラベル
@@ -2018,8 +2036,8 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
         </form>
       </div>
 
-      {/* フッター */}
-      <div className="bg-white border-t border-gray-200 px-4 sm:px-6 py-3 sm:py-4 flex flex-col sm:flex-row gap-2 sm:gap-3 flex-shrink-0">
+      {/* フッター（キーボード表示中は非表示にして誤タップを防ぐ） */}
+      <div className="bg-white border-t border-gray-200 px-4 sm:px-6 py-3 sm:py-4 flex flex-col sm:flex-row gap-2 sm:gap-3 flex-shrink-0" style={{ display: keyboardOpen ? 'none' : undefined }}>
         <div className="flex gap-2 sm:gap-3">
           <button
             type="button"
