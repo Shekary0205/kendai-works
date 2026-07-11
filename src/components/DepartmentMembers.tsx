@@ -13,7 +13,6 @@ import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { UserProfile } from './UserProfile';
 import { useScrollMemory } from '../hooks/useScrollMemory';
-import { useBackButtonClose } from '../hooks/useBackButtonClose';
 
 
 interface Member {
@@ -73,16 +72,31 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
     return () => onModalOpenChange?.(false);
   }, [onModalOpenChange]);
 
-  // 内部ビューの戻る処理（modalHistory に一元委譲）。
+  // 内部ビューの戻る処理（実 history エントリで1段ずつ管理）。
   //
-  // この画面は Dashboard 側で useBackButtonClose(showDeptMembers, 閉じる) により
-  // 「フィーチャーを閉じる」最下層エントリが積まれている。その上に各ビューを
-  // 「現在のビューちょうど」の条件で1つずつ重ねることで、modalHistory が LIFO で
-  // 1段ずつ閉じる：profile/attendance → list → select →（フィーチャーを閉じてホーム）。
-  // 条件を重複させない（exact match）のが重要。重複させると過剰 pop でホームに飛ぶ。
-  useBackButtonClose(view === 'list', () => setView('select'));
-  useBackButtonClose(view === 'profile', () => setView('list'));
-  useBackButtonClose(view === 'attendance', () => setView('list'));
+  // この画面はホームから開くフルスクリーンオーバーレイで、Dashboard が
+  // {homeOverlay:'deptMembers'} の実 history エントリで表示を管理している。
+  // その上に各内部ビュー(list/profile/attendance)を deptView 付きの実エントリとして
+  // 積み、専用 popstate で1段ずつ戻す。modalHistory のマーカー共有に依存しないため、
+  // 多段(select→list→profile)でも「戻る→ホーム」に飛ばず確実に1つ前へ戻る。
+  const navTo = useCallback((next: 'list' | 'profile' | 'attendance') => {
+    try {
+      window.history.pushState({ ...(window.history.state || {}), deptView: next }, '', window.location.href);
+    } catch { /* ignore */ }
+    setView(next);
+  }, []);
+  useEffect(() => {
+    const handler = (e: PopStateEvent) => {
+      const st = e.state as { homeOverlay?: string; deptView?: string } | null;
+      // オーバーレイ外（homeOverlay が deptMembers でない）への戻りは Dashboard が処理。
+      if (st?.homeOverlay !== 'deptMembers') return;
+      const dv = st?.deptView;
+      // 着地先の deptView に応じて内部ビューを復元（無ければ select）。
+      setView(dv === 'profile' ? 'profile' : dv === 'attendance' ? 'attendance' : dv === 'list' ? 'list' : 'select');
+    };
+    window.addEventListener('popstate', handler);
+    return () => window.removeEventListener('popstate', handler);
+  }, []);
 
   // 団体の部門リストを取得
   useEffect(() => {
@@ -152,7 +166,7 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
 
   const handleSelectDept = (dept: string) => {
     setSelectedDept(dept);
-    setView('list');
+    navTo('list');
     fetchMembers(dept);
   };
 
@@ -219,7 +233,7 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
         <UserProfile
           userId={selectedMember.id}
           userName={selectedMember.name}
-          onBack={() => setView('list')}
+          onBack={() => window.history.back()}
         />
       </div>
     );
@@ -232,7 +246,7 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
         department={selectedDept}
         loading={loadingAttendance}
         data={attendanceData}
-        onBack={() => setView('list')}
+        onBack={() => window.history.back()}
       />
     );
   }
@@ -242,7 +256,7 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
     <div ref={scrollMemoryRef} key="dept-list" className="max-w-4xl mx-auto space-y-4 animate-view-enter">
       <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
         <button
-          onClick={() => setView('select')}
+          onClick={() => window.history.back()}
           className="flex items-center gap-2 text-gray-600 hover:text-gray-900 mb-4 transition-colors text-sm"
         >
           <ArrowLeft className="w-4 h-4" />
@@ -260,7 +274,7 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
           </div>
           <button
             onClick={() => {
-              setView('attendance');
+              navTo('attendance');
               fetchAttendance(selectedDept);
             }}
             className="flex items-center justify-center gap-2 px-4 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 border-2 border-blue-200 rounded-lg transition-colors font-bold text-sm"
@@ -291,7 +305,7 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
                 key={m.id}
                 onClick={() => {
                   setSelectedMember({ id: m.id, name: m.name });
-                  setView('profile');
+                  navTo('profile');
                 }}
                 className="flex items-center gap-3 p-4 hover:bg-blue-50/50 active:bg-blue-100/50 cursor-pointer transition-colors"
               >
