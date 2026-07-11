@@ -52,8 +52,8 @@ interface BoardPost {
   image_urls?: string[];
 }
 
-// ボードのリアクション絵文字（匿名・3種）
-const REACTION_EMOJIS = ['👍', '❤️', '🎉'];
+// ボードのリアクション絵文字（匿名）。増減時は Edge の BOARD_REACTION_EMOJIS も合わせる。
+const REACTION_EMOJIS = ['👍', '❤️', '😆', '😮', '🎉', '🙏'];
 
 // 投稿の公開対象部門リスト（新: departments 配列 / 旧: 単一 department）
 const getPostDepartments = (p: BoardPost): string[] =>
@@ -638,7 +638,7 @@ export function Board({
               {loadingReactions ? (
                 <div className="flex justify-center py-4"><Loader2 className="w-5 h-5 animate-spin text-blue-500" /></div>
               ) : (
-                <div className="flex gap-3">
+                <div className="grid grid-cols-3 gap-3">
                   {REACTION_EMOJIS.map(emoji => {
                     const mine = myReactions.has(emoji);
                     const count = reactionCounts[emoji] || 0;
@@ -648,7 +648,7 @@ export function Board({
                         key={emoji}
                         onClick={() => toggleReaction(emoji)}
                         disabled={busy}
-                        className="flex-1 flex flex-col items-center justify-center gap-1 rounded-2xl py-3"
+                        className="flex flex-col items-center justify-center gap-1 rounded-2xl py-3"
                         style={{
                           border: mine ? '2px solid #2563eb' : '2px solid #e5e7eb',
                           backgroundColor: mine ? '#eff6ff' : '#ffffff',
@@ -665,7 +665,7 @@ export function Board({
                 </div>
               )}
               <p className="text-[11px] text-gray-400 mt-3 text-center">
-                タップして気持ちを伝えられます。誰が押したかは表示されません。
+                タップしてリアクションできます。<br />誰が押したかは表示されません。
               </p>
             </div>
           </div>

@@ -3706,7 +3706,7 @@ app.delete("/make-server-04680042/board/:organizationId/:postId/comments/:commen
 //        書き込みは service_role のみ（この /react 経由）。
 //   集計は SECURITY DEFINER の RPC board_reaction_counts で emoji ごとの件数のみ返す。
 // body: { emoji: string, reacted: boolean } — reacted=true で付与、false で解除（トグル）
-const BOARD_REACTION_EMOJIS = ['👍', '❤️', '🎉'];
+const BOARD_REACTION_EMOJIS = ['👍', '❤️', '😆', '😮', '🎉', '🙏'];
 app.post("/make-server-04680042/board/:organizationId/:postId/react", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
