@@ -3699,6 +3699,84 @@ app.delete("/make-server-04680042/board/:organizationId/:postId/comments/:commen
   }
 });
 
+// ---- ボード絵文字リアクション（匿名） ----
+// DDL(適用済み): board_reactions(post_id uuid FK ON DELETE CASCADE, user_id uuid,
+//   organization_id text, emoji text, created_at, PRIMARY KEY(post_id,user_id,emoji))
+//   RLS: SELECT は authenticated かつ user_id=auth.uid()（自分の行のみ＝匿名）、
+//        書き込みは service_role のみ（この /react 経由）。
+//   集計は SECURITY DEFINER の RPC board_reaction_counts で emoji ごとの件数のみ返す。
+// body: { emoji: string, reacted: boolean } — reacted=true で付与、false で解除（トグル）
+const BOARD_REACTION_EMOJIS = ['👍', '❤️', '🎉'];
+app.post("/make-server-04680042/board/:organizationId/:postId/react", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const postId = c.req.param('postId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const body = await c.req.json();
+    const emoji = String(body?.emoji ?? '');
+    const reacted = body?.reacted === true;
+    if (!BOARD_REACTION_EMOJIS.includes(emoji)) return c.json({ error: '不正なリアクションです' }, 400);
+
+    const { data: post } = await supabase
+      .from('board_posts').select('id, visibility, member_ids, departments, department, created_by')
+      .eq('id', postId).eq('organization_id', organizationId).maybeSingle();
+    if (!post) return c.json({ error: '投稿が見つかりません' }, 404);
+
+    // 閲覧権限のない投稿にはリアクションさせない（フロントの visiblePosts と同等）
+    const isAdminUser = membership.role === 'admin';
+    let canView = post.visibility === 'organization' || post.created_by === user.id || isAdminUser;
+    if (!canView && post.visibility === 'members') {
+      canView = Array.isArray(post.member_ids) && post.member_ids.includes(user.id);
+    }
+    if (!canView && post.visibility === 'department') {
+      const deps: string[] = (post.departments && post.departments.length > 0)
+        ? post.departments : (post.department ? [post.department] : []);
+      const { data: myDeps } = await supabase
+        .from('organization_member_departments').select('department')
+        .eq('organization_id', organizationId).eq('user_id', user.id);
+      const mine = (myDeps || []).map((r: any) => r.department);
+      canView = deps.some((d) => mine.includes(d));
+    }
+    if (!canView) return c.json({ error: 'この投稿にリアクションする権限がありません' }, 403);
+
+    if (reacted) {
+      const { error: upErr } = await supabase
+        .from('board_reactions')
+        .upsert({ post_id: postId, user_id: user.id, organization_id: organizationId, emoji }, { onConflict: 'post_id,user_id,emoji' });
+      if (upErr) {
+        console.error('[Board] reaction upsert error:', upErr);
+        return c.json({ error: `リアクションに失敗しました: ${upErr.message}` }, 500);
+      }
+    } else {
+      const { error: delErr } = await supabase
+        .from('board_reactions').delete()
+        .eq('post_id', postId).eq('user_id', user.id).eq('emoji', emoji);
+      if (delErr) {
+        console.error('[Board] reaction delete error:', delErr);
+        return c.json({ error: `リアクションの解除に失敗しました: ${delErr.message}` }, 500);
+      }
+    }
+    return c.json({ success: true });
+  } catch (error: any) {
+    console.error('Board reaction error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
 // メンバーロール変更エンドポイント
 app.put("/make-server-04680042/organizations/:organizationId/members/:userId", async (c) => {
   try {

@@ -1,14 +1,14 @@
 /**
  * ボード機能（投稿型情報共有）
  * - チャットを廃止し、その枠に新設した機能
- * - 投稿(テキスト＋画像)、コメント、公開範囲(団体全体/部門)、一覧・検索
- * - 一覧・コメントの読み取りは負荷軽減のため直接Supabase/最小限のEdge呼び出し
+ * - 投稿(テキスト＋画像)、絵文字リアクション(匿名)、公開範囲(団体全体/部門)、一覧・検索
+ * - 一覧・リアクション集計の読み取りは負荷軽減のため直接Supabase/RPCを利用
  */
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Plus, Loader2, X, Search, MessageSquare, Trash2, Pencil, ImagePlus,
-  Send, Globe, Users, User, ArrowLeft, Calendar, AlertCircle, Pin,
+  Globe, Users, User, ArrowLeft, Calendar, AlertCircle, Pin,
 } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -52,15 +52,8 @@ interface BoardPost {
   image_urls?: string[];
 }
 
-interface BoardComment {
-  id: string;
-  board_post_id: string;
-  user_id: string;
-  content: string;
-  created_at: string;
-  userName: string;
-  isOwn: boolean;
-}
+// ボードのリアクション絵文字（匿名・3種）
+const REACTION_EMOJIS = ['👍', '❤️', '🎉'];
 
 // 投稿の公開対象部門リスト（新: departments 配列 / 旧: 単一 department）
 const getPostDepartments = (p: BoardPost): string[] =>
@@ -113,11 +106,11 @@ export function Board({
 
   // 詳細表示
   const [detailPost, setDetailPost] = useState<BoardPost | null>(null);
-  const [comments, setComments] = useState<BoardComment[]>([]);
-  const [loadingComments, setLoadingComments] = useState(false);
-  const [newComment, setNewComment] = useState('');
-  const [sendingComment, setSendingComment] = useState(false);
-  const commentsEndRef = useRef<HTMLDivElement>(null);
+  // 絵文字リアクション（匿名）: 絵文字→件数 / 自分が押した絵文字の集合
+  const [reactionCounts, setReactionCounts] = useState<Record<string, number>>({});
+  const [myReactions, setMyReactions] = useState<Set<string>>(new Set());
+  const [loadingReactions, setLoadingReactions] = useState(false);
+  const [reactingEmoji, setReactingEmoji] = useState<string | null>(null);
   const formBodyRef = useRef<HTMLDivElement>(null);
   const detailContainerRef = useRef<HTMLDivElement>(null);
 
@@ -174,7 +167,6 @@ export function Board({
 
   const [deleteTarget, setDeleteTarget] = useState<BoardPost | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [deleteCommentTarget, setDeleteCommentTarget] = useState<BoardComment | null>(null);
 
   // モーダル/詳細が開いているか親に通知（タブバー非表示用）
   useEffect(() => {
@@ -333,71 +325,72 @@ export function Board({
     return `Bearer ${session.access_token}`;
   };
 
-  // ---- コメント ----
-  const fetchComments = useCallback(async (postId: string) => {
+  // ---- 絵文字リアクション（匿名） ----
+  // 集計は SECURITY DEFINER RPC(件数のみ)で取得し、誰が押したかは自分の行しか
+  // 取得できない(RLS: user_id=auth.uid())ため匿名性が保たれる。
+  const fetchReactions = useCallback(async (postId: string) => {
     try {
-      setLoadingComments(true);
-      const res = await fetch(`${apiBase}/${postId}/comments`, {
-        headers: { 'Authorization': await authHeader() },
-      });
-      const r = await res.json();
-      if (res.ok && r.success) setComments(r.comments || []);
+      setLoadingReactions(true);
+      const [countsRes, mineRes] = await Promise.all([
+        supabase.rpc('board_reaction_counts', { p_post_ids: [postId] }),
+        supabase.from('board_reactions').select('emoji').eq('post_id', postId).eq('user_id', currentUserId),
+      ]);
+      const counts: Record<string, number> = {};
+      (countsRes.data || []).forEach((r: any) => { counts[r.emoji] = Number(r.cnt); });
+      setReactionCounts(counts);
+      setMyReactions(new Set((mineRes.data || []).map((r: any) => r.emoji as string)));
     } catch (e) {
-      console.error('[Board] fetch comments error:', e);
+      console.error('[Board] fetch reactions error:', e);
     } finally {
-      setLoadingComments(false);
+      setLoadingReactions(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [apiBase]);
+  }, [supabase, currentUserId]);
 
   const openDetail = (post: BoardPost) => {
     setDetailPost(post);
-    setComments([]);
-    fetchComments(post.id);
+    setReactionCounts({});
+    setMyReactions(new Set());
+    fetchReactions(post.id);
   };
 
-  useEffect(() => {
-    if (comments.length > 0) {
-      commentsEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, [comments.length]);
-
-  const handleSendComment = async () => {
-    if (!detailPost || !newComment.trim() || sendingComment) return;
-    setSendingComment(true);
+  const toggleReaction = async (emoji: string) => {
+    if (!detailPost || reactingEmoji) return;
+    const willReact = !myReactions.has(emoji);
+    setReactingEmoji(emoji);
+    // 楽観的更新（自分の集合＋件数を即時反映）
+    setMyReactions(prev => {
+      const next = new Set(prev);
+      if (willReact) next.add(emoji); else next.delete(emoji);
+      return next;
+    });
+    setReactionCounts(prev => ({
+      ...prev,
+      [emoji]: Math.max(0, (prev[emoji] || 0) + (willReact ? 1 : -1)),
+    }));
     try {
-      const res = await fetch(`${apiBase}/${detailPost.id}/comments`, {
+      const res = await fetch(`${apiBase}/${detailPost.id}/react`, {
         method: 'POST',
         headers: { 'Authorization': await authHeader(), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content: newComment.trim() }),
+        body: JSON.stringify({ emoji, reacted: willReact }),
       });
-      const r = await res.json();
-      if (res.ok && r.success) {
-        setComments(prev => [...prev, r.comment]);
-        setNewComment('');
-      } else {
-        alert(r.error || 'コメントの送信に失敗しました');
+      if (!res.ok) {
+        const r = await res.json().catch(() => ({}));
+        throw new Error(r.error || 'リアクションに失敗しました');
       }
     } catch (e: any) {
-      alert(`送信に失敗しました: ${e?.message || ''}`);
-    } finally {
-      setSendingComment(false);
-    }
-  };
-
-  const handleDeleteComment = async () => {
-    if (!deleteCommentTarget || !detailPost) return;
-    const target = deleteCommentTarget;
-    setDeleteCommentTarget(null);
-    try {
-      const res = await fetch(`${apiBase}/${detailPost.id}/comments/${target.id}`, {
-        method: 'DELETE',
-        headers: { 'Authorization': await authHeader() },
+      // ロールバック
+      setMyReactions(prev => {
+        const next = new Set(prev);
+        if (willReact) next.delete(emoji); else next.add(emoji);
+        return next;
       });
-      if (res.ok) setComments(prev => prev.filter(c => c.id !== target.id));
-      else { const r = await res.json(); alert(r.error || '削除に失敗しました'); }
-    } catch (e: any) {
-      alert(`削除に失敗しました: ${e?.message || ''}`);
+      setReactionCounts(prev => ({
+        ...prev,
+        [emoji]: Math.max(0, (prev[emoji] || 0) + (willReact ? -1 : 1)),
+      }));
+      alert(e?.message || 'リアクションに失敗しました');
+    } finally {
+      setReactingEmoji(null);
     }
   };
 
@@ -637,84 +630,44 @@ export function Board({
               )}
             </div>
 
-            {/* コメント */}
-            <div className="px-4 py-4 space-y-3">
-              <p className="text-xs font-medium text-gray-500">コメント</p>
-              {loadingComments ? (
-                <div className="flex justify-center py-6"><Loader2 className="w-5 h-5 animate-spin text-blue-500" /></div>
-              ) : comments.length === 0 ? (
-                <p className="text-center text-sm text-gray-400 py-6">まだコメントはありません</p>
+            {/* 絵文字リアクション（匿名） */}
+            <div className="px-4 py-6">
+              <p className="text-xs font-medium text-gray-500 mb-3">
+                リアクション<span className="ml-1.5 text-gray-400">（匿名）</span>
+              </p>
+              {loadingReactions ? (
+                <div className="flex justify-center py-4"><Loader2 className="w-5 h-5 animate-spin text-blue-500" /></div>
               ) : (
-                comments.map(c => (
-                  <div key={c.id} className="flex gap-2" style={{ flexDirection: c.isOwn ? 'row-reverse' : 'row' }}>
-                    {/* メンバーアイコン（イニシャル） */}
-                    <div
-                      className="flex-shrink-0 rounded-full flex items-center justify-center text-white font-bold"
-                      style={{ width: '32px', height: '32px', backgroundColor: c.isOwn ? '#2563eb' : '#9ca3af', fontSize: '13px' }}
-                    >
-                      {(c.userName || 'メ').charAt(0)}
-                    </div>
-                    <div className="flex flex-col" style={{ maxWidth: '75%', minWidth: 0, alignItems: c.isOwn ? 'flex-end' : 'flex-start' }}>
-                      <span className="text-[11px] text-gray-400 mb-0.5 px-1">{c.userName}</span>
-                      {/* 吹き出しと削除ボタンを横並びにし、削除ボタンは吹き出しの外に置く */}
-                      <div className="flex items-end gap-1" style={{ flexDirection: c.isOwn ? 'row-reverse' : 'row', minWidth: 0 }}>
-                        <div
-                          className={`px-3 py-2 rounded-2xl text-sm break-words whitespace-pre-wrap ${c.isOwn ? 'text-white' : 'bg-white text-gray-900 border border-gray-200'}`}
-                          style={{ backgroundColor: c.isOwn ? '#3b82f6' : undefined, minWidth: 0 }}
-                        >
-                          {c.content}
-                        </div>
-                        {/* 削除ボタン: 吹き出しの外（横）に小さく表示 */}
-                        {(c.isOwn || isAdmin) && (
-                          <button
-                            onClick={() => setDeleteCommentTarget(c)}
-                            className="flex-shrink-0 rounded-full hover:bg-gray-200 active:bg-gray-300"
-                            style={{ padding: '4px', lineHeight: 0 }}
-                            title="削除"
-                          >
-                            <Trash2 style={{ width: '14px', height: '14px', color: '#9ca3af' }} />
-                          </button>
-                        )}
-                      </div>
-                      <span className="text-[10px] text-gray-300 mt-0.5 px-1">{formatDate(c.created_at)}</span>
-                    </div>
-                  </div>
-                ))
+                <div className="flex gap-3">
+                  {REACTION_EMOJIS.map(emoji => {
+                    const mine = myReactions.has(emoji);
+                    const count = reactionCounts[emoji] || 0;
+                    const busy = reactingEmoji === emoji;
+                    return (
+                      <button
+                        key={emoji}
+                        onClick={() => toggleReaction(emoji)}
+                        disabled={busy}
+                        className="flex-1 flex flex-col items-center justify-center gap-1 rounded-2xl py-3"
+                        style={{
+                          border: mine ? '2px solid #2563eb' : '2px solid #e5e7eb',
+                          backgroundColor: mine ? '#eff6ff' : '#ffffff',
+                          opacity: busy ? 0.6 : 1,
+                          transition: 'background-color 0.15s ease, border-color 0.15s ease',
+                        }}
+                        aria-pressed={mine}
+                      >
+                        <span style={{ fontSize: '30px', lineHeight: 1 }}>{emoji}</span>
+                        <span className="text-sm font-bold" style={{ color: mine ? '#2563eb' : '#6b7280' }}>{count}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               )}
-              <div ref={commentsEndRef} />
+              <p className="text-[11px] text-gray-400 mt-3 text-center">
+                タップして気持ちを伝えられます。誰が押したかは表示されません。
+              </p>
             </div>
-          </div>
-        </div>
-
-        {/* 入力欄（キーボード上に固定） */}
-        <div className="flex-shrink-0 bg-white border-t border-gray-200 px-3 py-3">
-          <div className="max-w-2xl mx-auto flex gap-2 items-end">
-            <textarea
-              value={newComment}
-              onChange={(e) => setNewComment(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey && !(e.nativeEvent as any).isComposing) {
-                  e.preventDefault();
-                  handleSendComment();
-                }
-              }}
-              placeholder="コメントを入力..."
-              rows={1}
-              className="flex-1 px-3 py-2 border-2 border-gray-300 rounded-2xl focus:border-blue-500 focus:outline-none text-gray-900 resize-none max-h-32"
-              style={{ fontSize: '16px' }}
-            />
-            <button
-              onClick={handleSendComment}
-              disabled={!newComment.trim() || sendingComment}
-              className="flex items-center justify-center text-white rounded-full flex-shrink-0"
-              style={{
-                width: '48px',
-                height: '48px',
-                backgroundColor: (!newComment.trim() || sendingComment) ? '#93c5fd' : '#2563eb',
-              }}
-            >
-              {sendingComment ? <Loader2 className="w-6 h-6 animate-spin" /> : <Send className="w-6 h-6" />}
-            </button>
           </div>
         </div>
 
@@ -727,15 +680,6 @@ export function Board({
           cancelText="キャンセル"
           onConfirm={handleDeletePost}
           onCancel={() => setDeleteTarget(null)}
-        />
-        <ConfirmDialog
-          isOpen={!!deleteCommentTarget}
-          title="コメントを削除"
-          message="このコメントを削除します。よろしいですか？"
-          confirmText="削除"
-          cancelText="キャンセル"
-          onConfirm={handleDeleteComment}
-          onCancel={() => setDeleteCommentTarget(null)}
         />
 
         {/* 作成/編集フォーム（詳細からも開ける） */}
