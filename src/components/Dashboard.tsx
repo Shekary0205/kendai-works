@@ -17,7 +17,6 @@ import { MeetingMinutes } from './MeetingMinutes';
 import { DepartmentMembers } from './DepartmentMembers';
 import { GoogleDriveSettings } from './GoogleDriveSettings';
 import { GmailSettings } from './GmailSettings';
-import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { useIOSPWA } from '../hooks/useIOSPWA';
@@ -152,9 +151,8 @@ export function Dashboard({
     _initialGmail ? _initialGmail.connected : null,
   );
 
-  // 戻るボタンで議事録/部門メンバーを閉じる
-  useBackButtonClose(showMeetingMinutes, () => setShowMeetingMinutes(false));
-  useBackButtonClose(showDeptMembers, () => setShowDeptMembers(false));
+  // 議事録/部門メンバーのオーバーレイの開閉は openHomeOverlay の実 history エントリ
+  // ＋ handlePopState で管理する（modalHistory マーカーには載せない）。
   // プッシュ通知からの支出伺い詳細ナビゲーション用
   const [initialExpenseId, setInitialExpenseId] = useState<string | null>(null);
   // チャットからのアンケートナビゲーション用
@@ -243,9 +241,18 @@ export function Dashboard({
   // popstate ハンドラ内で最新の activeTab を参照するための ref（依存[]のため）
   const activeTabRef = useRef(activeTab);
   activeTabRef.current = activeTab;
-  // 議事録/部門メンバーのフルスクリーンオーバーレイが開いているか（popstate ハンドラ用）
-  const overlayOpenRef = useRef(false);
-  overlayOpenRef.current = showMeetingMinutes || showDeptMembers;
+  // 議事録/部門メンバーのフルスクリーンオーバーレイを「実 history エントリ」で開く。
+  // これらは他機能(moreSubView)と違いタブ履歴を積まないため、以前は内部ビューの
+  // 戻りで着地先が {tab:'home'} になり、Dashboard が一瞬ホームへ切替えて
+  // フリーズして見えていた。homeOverlay を持つ実エントリを積むことで、戻って
+  // 着地しても overlay を継続でき、ホームちらつきを根本から解消する。
+  const openHomeOverlay = useCallback((which: 'meetingMinutes' | 'deptMembers') => {
+    if (which === 'meetingMinutes') { setShowMeetingMinutes(true); setShowDeptMembers(false); }
+    else { setShowDeptMembers(true); setShowMeetingMinutes(false); }
+    try {
+      window.history.pushState({ ...(window.history.state || {}), homeOverlay: which }, '', window.location.href);
+    } catch { /* ignore */ }
+  }, []);
   useEffect(() => {
     const handlePopState = (event: PopStateEvent) => {
       // モーダル層のマーカーエントリはタブ情報ではないので、タブを変更しない
@@ -253,15 +260,14 @@ export function Dashboard({
       if ((event.state as { __modalLayer?: boolean } | null)?.__modalLayer) {
         return;
       }
-      // 議事録/部門メンバーのオーバーレイ表示中の戻るは modalHistory が処理する。
-      // これらはホームから開くフルスクリーンオーバーレイで、tab履歴を積まないため、
-      // 内部ビューの戻りでマーカーを1つ消費すると着地先が {tab:'home'} になる。
-      // ここで早期 return しないと Dashboard がそれを拾って一瞬ホームへ切替え、
-      // 「戻る→ホームが一瞬出て約1秒フリーズ」の原因になる（overlay自体は showX で
-      // 覆い続け、内部ビューは modalHistory の onBack が正しく1つ戻す）。
-      if (overlayOpenRef.current) {
-        return;
-      }
+      // 議事録/部門メンバーのフルスクリーンオーバーレイを履歴 state から開閉する。
+      // 内部ビュー(登録フォーム/プロフィール)の戻りでマーカーを消費して着地しても、
+      // 着地先 state に homeOverlay が残るためオーバーレイを継続でき、
+      // 「一瞬ホーム→約1秒フリーズ」を根本から防ぐ（overlay表示中はタブも変えない）。
+      const overlay = (event.state as { homeOverlay?: string } | null)?.homeOverlay;
+      setShowMeetingMinutes(overlay === 'meetingMinutes');
+      setShowDeptMembers(overlay === 'deptMembers');
+      if (overlay) return;
       if (event.state?.tab) {
         setActiveTabState(event.state.tab);
         setMoreSubViewState(event.state.sub || null);
@@ -1022,7 +1028,7 @@ export function Dashboard({
 
               {/* 議事録ボタン（全団体共通） */}
               <button
-                onClick={() => setShowMeetingMinutes(true)}
+                onClick={() => openHomeOverlay('meetingMinutes')}
                 className="w-full flex items-center gap-3 bg-white rounded-xl shadow-sm p-4 hover:bg-blue-50 active:bg-blue-100 transition-colors text-left border-2 border-transparent hover:border-blue-200"
               >
                 <div className="w-10 h-10 bg-blue-50 rounded-lg flex items-center justify-center flex-shrink-0 border border-blue-200">
@@ -1040,7 +1046,7 @@ export function Dashboard({
               {/* 部門別メンバー一覧（部門が1つ以上登録されている団体） */}
               {hasDepartments && (
                 <button
-                  onClick={() => setShowDeptMembers(true)}
+                  onClick={() => openHomeOverlay('deptMembers')}
                   className="w-full flex items-center gap-3 bg-white rounded-xl shadow-sm p-4 hover:bg-blue-50 active:bg-blue-100 transition-colors text-left border-2 border-transparent hover:border-blue-200"
                 >
                   <div className="w-10 h-10 bg-blue-50 rounded-lg flex items-center justify-center flex-shrink-0 border border-blue-200">
@@ -1670,7 +1676,7 @@ export function Dashboard({
               organizationName={organizationName}
               currentUserId={userId}
               currentUserRole={currentUserRole}
-              onBack={() => setShowMeetingMinutes(false)}
+              onBack={() => window.history.back()}
               onModalOpenChange={setInMeetingMinutesModal}
             />
           </div>
@@ -1683,7 +1689,7 @@ export function Dashboard({
           <div className="px-4 py-4">
             <DepartmentMembers
               organizationId={organizationId}
-              onBack={() => setShowDeptMembers(false)}
+              onBack={() => window.history.back()}
               onModalOpenChange={setInDeptMembersSubView}
             />
           </div>
