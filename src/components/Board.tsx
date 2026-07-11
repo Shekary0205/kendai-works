@@ -129,31 +129,27 @@ export function Board({
   useEffect(() => {
     if (!detailPost) return;
     const vv = window.visualViewport;
+    // 高さのみを visualViewport に合わせる（キーボード表示時の縮小に追従）。
+    // top は常に 0 に固定する。以前は top=vv.offsetTop も反映していたが、
+    // スクロール時に背景(一覧)へ伝播した分だけ visualViewport がずれ、コンテナが
+    // 上下に動いて「背景が隙間から見える／スクロールが逆に感じる」不具合になっていた。
     const apply = () => {
       const el = detailContainerRef.current;
       if (!el) return;
-      if (vv) {
-        // visualViewport にぴったり重ねる。offsetTop を反映しないと、iOS が
-        // フォーカス時にビューポートを上へずらした分だけ入力欄が上に行きすぎる。
-        el.style.top = `${Math.round(vv.offsetTop)}px`;
-        el.style.height = `${Math.round(vv.height)}px`;
-      } else {
-        el.style.top = '0px';
-        el.style.height = `${window.innerHeight}px`;
-      }
+      el.style.top = '0px';
+      el.style.height = `${Math.round(vv ? vv.height : window.innerHeight)}px`;
     };
     apply();
-    if (vv) {
-      vv.addEventListener('resize', apply);
-      vv.addEventListener('scroll', apply);
-    }
+    if (vv) vv.addEventListener('resize', apply);
     window.addEventListener('resize', apply);
+    // 詳細を開いている間は背景のスクロールを止める（伝播による visualViewport の
+    // ずれと「前の画面が見える」を根本から防ぐ）。
+    const prevBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     return () => {
-      if (vv) {
-        vv.removeEventListener('resize', apply);
-        vv.removeEventListener('scroll', apply);
-      }
+      if (vv) vv.removeEventListener('resize', apply);
       window.removeEventListener('resize', apply);
+      document.body.style.overflow = prevBodyOverflow;
     };
   }, [detailPost]);
 
@@ -607,7 +603,7 @@ export function Board({
         </div>
 
         {/* 本文＋コメント（スクロール領域） */}
-        <div className="flex-1 overflow-y-auto">
+        <div className="flex-1 overflow-y-auto" style={{ overscrollBehavior: 'contain' }}>
           <div className="max-w-2xl mx-auto">
             {/* 投稿本文 */}
             <div className="bg-white px-4 py-4 border-b border-gray-200">
