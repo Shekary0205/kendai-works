@@ -127,13 +127,21 @@ export function GmailSettings({
     try { localStorage.setItem(key, JSON.stringify(data)); } catch { /* ignore */ }
   };
 
-  // 受信箱 (キャッシュからの初期復元あり)
-  const [inbox, setInbox] = useState<GmailMessage[]>(() => readCache<GmailMessage[]>(inboxCacheKey) || []);
+  // 受信箱。開いた直後に前回キャッシュを描画すると「古い一覧が一瞬見えてから
+  // 最新に差し替わる」チラつきになるため、初期値は空にしてスピナーを出し、
+  // フレッシュ取得後に一度だけ描画する。localStorage キャッシュは取得失敗
+  // (オフライン等) 時のフォールバックとしてのみ使う。
+  // 「このセッションで一度取得したか」は inboxLoaded で判定する。件数(length)で
+  // は「未取得」と「取得したが0件」を区別できず、空の受信箱だとタブを戻る度に
+  // スピナーが再点滅してしまうため、明示フラグを使う。
+  const [inbox, setInbox] = useState<GmailMessage[]>([]);
   const [inboxLoading, setInboxLoading] = useState(false);
+  const [inboxLoaded, setInboxLoaded] = useState(false);
 
-  // 未返信
-  const [unreplied, setUnreplied] = useState<GmailMessage[]>(() => readCache<GmailMessage[]>(unrepliedCacheKey) || []);
+  // 未返信 (受信箱と同じ理由で開いた直後のキャッシュ描画はしない)
+  const [unreplied, setUnreplied] = useState<GmailMessage[]>([]);
   const [unrepliedLoading, setUnrepliedLoading] = useState(false);
+  const [unrepliedLoaded, setUnrepliedLoaded] = useState(false);
 
   // 下書き
   const [drafts, setDrafts] = useState<GmailDraft[]>(() => readCache<GmailDraft[]>(draftsCacheKey) || []);
@@ -298,6 +306,7 @@ export function GmailSettings({
     setConnectedEmail(null);
     setConnectedByName(null);
     setInbox([]); setUnreplied([]); setDrafts([]); setApprovals([]);
+    setInboxLoaded(false); setUnrepliedLoaded(false);
     // すべてのキャッシュを破棄 (古いメールが復活しないように)
     try {
       localStorage.removeItem(statusCacheKey);
@@ -307,12 +316,15 @@ export function GmailSettings({
     } catch { /* ignore */ }
   };
 
-  // データ取得 (キャッシュ優先 + バックグラウンド更新)
-  // キャッシュがあれば即時表示し、ローダーは出さない。
-  // 新規 (キャッシュなし) のときだけスピナー表示。
+  // データ取得。
+  // - 初回 (このセッションでまだ取得していない = !inboxLoaded) はスピナーを出し、
+  //   フレッシュ取得後に一度だけ描画する (開いた直後の古い内容のチラつき防止)。
+  // - 2回目以降 (タブを戻る/リフレッシュ) はスピナーを出さず裏で更新する。
+  // - 取得成功時は前回のエラーバナーを消す (新しい内容が出たのに古いエラーが
+  //   残って「最新なのか古いのか」分からなくなるのを防ぐ)。
   const loadInbox = async () => {
-    const hasCache = inbox.length > 0;
-    if (!hasCache) setInboxLoading(true);
+    const firstLoad = !inboxLoaded;
+    if (firstLoad) setInboxLoading(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
@@ -321,16 +333,23 @@ export function GmailSettings({
       if (!r.ok) throw new Error(j.error || '取得失敗');
       const list = (j.messages || []) as GmailMessage[];
       setInbox(list);
+      setInboxLoaded(true);
+      setError(null);
       writeCache(inboxCacheKey, list);
     } catch (e: any) {
-      if (!hasCache) setError(e?.message || 'エラー');
+      // 取得失敗 (オフライン等) で初回なら最後のキャッシュで代替
+      if (firstLoad) {
+        const cached = readCache<GmailMessage[]>(inboxCacheKey);
+        if (cached && cached.length) { setInbox(cached); setInboxLoaded(true); }
+        else setError(e?.message || 'エラー');
+      }
     } finally {
-      if (!hasCache) setInboxLoading(false);
+      if (firstLoad) setInboxLoading(false);
     }
   };
   const loadUnreplied = async () => {
-    const hasCache = unreplied.length > 0;
-    if (!hasCache) setUnrepliedLoading(true);
+    const firstLoad = !unrepliedLoaded;
+    if (firstLoad) setUnrepliedLoading(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
@@ -339,11 +358,18 @@ export function GmailSettings({
       if (!r.ok) throw new Error(j.error || '取得失敗');
       const list = (j.threads || []) as GmailMessage[];
       setUnreplied(list);
+      setUnrepliedLoaded(true);
+      setError(null);
       writeCache(unrepliedCacheKey, list);
     } catch (e: any) {
-      if (!hasCache) setError(e?.message || 'エラー');
+      // 取得失敗 (オフライン等) で初回なら最後のキャッシュで代替
+      if (firstLoad) {
+        const cached = readCache<GmailMessage[]>(unrepliedCacheKey);
+        if (cached && cached.length) { setUnreplied(cached); setUnrepliedLoaded(true); }
+        else setError(e?.message || 'エラー');
+      }
     } finally {
-      if (!hasCache) setUnrepliedLoading(false);
+      if (firstLoad) setUnrepliedLoading(false);
     }
   };
   const loadDrafts = async () => {
