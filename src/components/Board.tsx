@@ -4,7 +4,7 @@
  * - 投稿(テキスト＋画像)、絵文字リアクション(匿名)、公開範囲(団体全体/部門)、一覧・検索
  * - 一覧・リアクション集計の読み取りは負荷軽減のため直接Supabase/RPCを利用
  */
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Plus, Loader2, X, Search, MessageSquare, Trash2, Pencil, ImagePlus,
@@ -113,6 +113,11 @@ export function Board({
   const [reactingEmoji, setReactingEmoji] = useState<string | null>(null);
   const formBodyRef = useRef<HTMLDivElement>(null);
   const detailContainerRef = useRef<HTMLDivElement>(null);
+  // 一覧のスクロール位置。詳細を開くと一覧は一旦アンマウントされる(詳細は早期
+  // return でポータル描画される)ため、開く直前の scrollTop を保存し、戻った際に
+  // 復元して「毎回先頭に戻る」のを防ぐ。
+  const listScrollRef = useRef<HTMLDivElement>(null);
+  const savedListScrollRef = useRef(0);
 
   // 詳細(コメント)画面の高さを visualViewport に直接同期する。
   // React state(viewportHeight)経由だと再レンダーが1フレーム遅れ、キーボード
@@ -347,11 +352,25 @@ export function Board({
   }, [supabase, currentUserId]);
 
   const openDetail = (post: BoardPost) => {
+    // 一覧がアンマウントされる前に現在のスクロール位置を控える
+    savedListScrollRef.current = listScrollRef.current?.scrollTop ?? 0;
     setDetailPost(post);
     setReactionCounts({});
     setMyReactions(new Set());
     fetchReactions(post.id);
   };
+
+  // 詳細から一覧へ戻ったとき、開く前のスクロール位置を復元する。
+  // useLayoutEffect でペイント前に scrollTop を戻すことで先頭への一瞬のジャンプを防ぐ。
+  useLayoutEffect(() => {
+    const el = listScrollRef.current;
+    if (detailPost || !el) return;
+    // 詳細を開いている間に投稿が削除/並び替えされて一覧が短くなっている場合、
+    // 保存した scrollTop が新しいスクロール範囲を超えることがある。新しい最大値に
+    // 丸めてから復元する（ブラウザも自動でクランプするが、意図を明示しておく）。
+    const max = Math.max(0, el.scrollHeight - el.clientHeight);
+    el.scrollTop = Math.min(savedListScrollRef.current, max);
+  }, [detailPost]);
 
   const toggleReaction = async (emoji: string) => {
     if (!detailPost || reactingEmoji) return;
@@ -1028,7 +1047,7 @@ export function Board({
       </div>
 
       {/* 一覧 */}
-      <div className="flex-1 overflow-y-auto flex flex-col">
+      <div ref={listScrollRef} className="flex-1 overflow-y-auto flex flex-col">
         {(loading || !accessReady) ? (
           <div className="flex-1 flex items-center justify-center"><Loader2 className="w-6 h-6 animate-spin text-blue-500" /></div>
         ) : filteredPosts.length === 0 ? (
