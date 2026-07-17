@@ -7209,7 +7209,12 @@ app.get("/make-server-04680042/organizations/:organizationId/gmail/inbox", async
     if ('error' in tokInfo) return c.json({ error: tokInfo.error }, 400);
 
     const limit = Math.min(Math.max(parseInt(c.req.query('limit') || '20', 10), 1), 50);
-    const listRes = await gmailFetch(tokInfo.token, `/users/me/messages?labelIds=INBOX&maxResults=${limit}&q=${encodeURIComponent('-in:trash -in:spam')}`);
+    // ページング用: pageToken があれば次ページを取得。nextPageToken を返して
+    // フロント側で「次へ／前へ」遷移できるようにする。
+    const pageToken = c.req.query('pageToken') || '';
+    let listPath = `/users/me/messages?labelIds=INBOX&maxResults=${limit}&q=${encodeURIComponent('-in:trash -in:spam')}`;
+    if (pageToken) listPath += `&pageToken=${encodeURIComponent(pageToken)}`;
+    const listRes = await gmailFetch(tokInfo.token, listPath);
     if (!listRes.ok) {
       return c.json({ error: `Gmail API エラー (${listRes.status})` }, 500);
     }
@@ -7221,7 +7226,7 @@ app.get("/make-server-04680042/organizations/:organizationId/gmail/inbox", async
       if (!r.ok) return null;
       return parseGmailMessage(await r.json());
     }));
-    return c.json({ success: true, messages: msgs.filter(Boolean), email: tokInfo.email });
+    return c.json({ success: true, messages: msgs.filter(Boolean), email: tokInfo.email, nextPageToken: list.nextPageToken || null });
   } catch (error: any) {
     return c.json({ error: `エラー: ${error.message}` }, 500);
   }

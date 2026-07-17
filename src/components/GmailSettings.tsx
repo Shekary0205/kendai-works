@@ -8,7 +8,7 @@
  * GCP の OAuth 2.0 Client ID (Web application) を作成し、
  * 承認済みリダイレクト URI に "<アプリの origin>/oauth-callback.html" を登録する。
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Mail,
@@ -26,6 +26,8 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  ChevronLeft,
+  ChevronRight,
   X,
 } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
@@ -76,6 +78,10 @@ interface DraftApproval {
 }
 
 type GmailTab = 'inbox' | 'unreplied';
+
+// 受信箱ページング: 1ページ20件・最大3ページ(=最大60件)まで遷移できる。
+const INBOX_PAGE_SIZE = 20;
+const INBOX_MAX_PAGE = 3;
 
 export function GmailSettings({
   organizationId,
@@ -131,12 +137,20 @@ export function GmailSettings({
   // 最新に差し替わる」チラつきになるため、初期値は空にしてスピナーを出し、
   // フレッシュ取得後に一度だけ描画する。localStorage キャッシュは取得失敗
   // (オフライン等) 時のフォールバックとしてのみ使う。
-  // 「このセッションで一度取得したか」は inboxLoaded で判定する。件数(length)で
-  // は「未取得」と「取得したが0件」を区別できず、空の受信箱だとタブを戻る度に
-  // スピナーが再点滅してしまうため、明示フラグを使う。
+  // inbox は「現在表示中のページ」のメール。ページ管理は下記の ref/state で行う。
   const [inbox, setInbox] = useState<GmailMessage[]>([]);
   const [inboxLoading, setInboxLoading] = useState(false);
-  const [inboxLoaded, setInboxLoaded] = useState(false);
+  // ページング状態: 現在ページ(1..INBOX_MAX_PAGE) と「次ページがあるか」。
+  const [inboxPage, setInboxPage] = useState(1);
+  const [inboxHasNext, setInboxHasNext] = useState(false);
+  // 取得済みページのキャッシュと、各ページを取得するための pageToken。
+  // ページ1は token 不要。ページ N+1 の token は ページ N の nextPageToken。
+  // ref で持つのは、遷移のたびに最新値を同期的に参照するため(クロージャ回避)。
+  const inboxPagesRef = useRef<Record<number, GmailMessage[]>>({});
+  const inboxTokensRef = useRef<Record<number, string | undefined>>({});
+  // 取得中フラグ(同期). ボタン disabled だけだと素早い二度押しで再レンダー前に
+  // 2回 fetch が走りうるため、ref で同期的に多重取得を防ぐ。
+  const inboxFetchingRef = useRef(false);
 
   // 未返信 (受信箱と同じ理由で開いた直後のキャッシュ描画はしない)
   const [unreplied, setUnreplied] = useState<GmailMessage[]>([]);
@@ -306,7 +320,8 @@ export function GmailSettings({
     setConnectedEmail(null);
     setConnectedByName(null);
     setInbox([]); setUnreplied([]); setDrafts([]); setApprovals([]);
-    setInboxLoaded(false); setUnrepliedLoaded(false);
+    inboxPagesRef.current = {}; inboxTokensRef.current = {};
+    setInboxPage(1); setInboxHasNext(false); setUnrepliedLoaded(false);
     // すべてのキャッシュを破棄 (古いメールが復活しないように)
     try {
       localStorage.removeItem(statusCacheKey);
@@ -316,37 +331,69 @@ export function GmailSettings({
     } catch { /* ignore */ }
   };
 
-  // データ取得。
-  // - 初回 (このセッションでまだ取得していない = !inboxLoaded) はスピナーを出し、
-  //   フレッシュ取得後に一度だけ描画する (開いた直後の古い内容のチラつき防止)。
-  // - 2回目以降 (タブを戻る/リフレッシュ) はスピナーを出さず裏で更新する。
-  // - 取得成功時は前回のエラーバナーを消す (新しい内容が出たのに古いエラーが
-  //   残って「最新なのか古いのか」分からなくなるのを防ぐ)。
-  const loadInbox = async () => {
-    const firstLoad = !inboxLoaded;
-    if (firstLoad) setInboxLoading(true);
+  // 受信箱の指定ページを表示する。
+  // - 取得済みページは即時表示(スピナー無し)。
+  // - 未取得ページのみ取得しスピナーを出す。ページ1は token 不要、2ページ目以降は
+  //   直前ページの nextPageToken を使う。最大 INBOX_MAX_PAGE ページ(60件)まで。
+  const loadInboxPage = async (page: number) => {
+    if (page < 1 || page > INBOX_MAX_PAGE) return;
+    const token = page === 1 ? undefined : inboxTokensRef.current[page];
+    if (page > 1 && !token) return; // 取得用トークンが無ければ移動不可(ガード)
+
+    const cached = inboxPagesRef.current[page];
+    if (cached) {
+      setInbox(cached);
+      setInboxPage(page);
+      setInboxHasNext(page < INBOX_MAX_PAGE && inboxTokensRef.current[page + 1] !== undefined);
+      return;
+    }
+
+    if (inboxFetchingRef.current) return; // 多重取得防止(素早い二度押し対策)
+    inboxFetchingRef.current = true;
+    setInboxLoading(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
-      const r = await fetch(`${apiBase}/organizations/${organizationId}/gmail/inbox?limit=20`, { headers: { Authorization: `Bearer ${session.access_token}` } });
+      const url = `${apiBase}/organizations/${organizationId}/gmail/inbox?limit=${INBOX_PAGE_SIZE}`
+        + (token ? `&pageToken=${encodeURIComponent(token)}` : '');
+      const r = await fetch(url, { headers: { Authorization: `Bearer ${session.access_token}` } });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || '取得失敗');
       const list = (j.messages || []) as GmailMessage[];
+      inboxPagesRef.current[page] = list;
+      const next = (j.nextPageToken || null) as string | null;
+      if (page < INBOX_MAX_PAGE && next) inboxTokensRef.current[page + 1] = next;
       setInbox(list);
-      setInboxLoaded(true);
+      setInboxPage(page);
+      setInboxHasNext(page < INBOX_MAX_PAGE && !!next);
       setError(null);
-      writeCache(inboxCacheKey, list);
+      if (page === 1) writeCache(inboxCacheKey, list); // オフライン代替用(1ページ目のみ)
     } catch (e: any) {
-      // 取得失敗 (オフライン等) で初回なら最後のキャッシュで代替
-      if (firstLoad) {
-        const cached = readCache<GmailMessage[]>(inboxCacheKey);
-        if (cached && cached.length) { setInbox(cached); setInboxLoaded(true); }
+      // 取得失敗。1ページ目なら最後のキャッシュで代替、それ以外はエラー表示
+      if (page === 1) {
+        const cached2 = readCache<GmailMessage[]>(inboxCacheKey);
+        if (cached2 && cached2.length) { inboxPagesRef.current[1] = cached2; setInbox(cached2); setInboxPage(1); }
         else setError(e?.message || 'エラー');
+      } else {
+        setError(e?.message || 'エラー');
       }
     } finally {
-      if (firstLoad) setInboxLoading(false);
+      inboxFetchingRef.current = false;
+      setInboxLoading(false);
     }
   };
+  // タブ表示時: 現在ページを(未取得なら)読み込む。取得済みなら即時表示。
+  const loadInbox = () => { loadInboxPage(inboxPage); };
+  // リフレッシュ: トークン列とキャッシュを破棄して1ページ目から取り直す。
+  const refreshInbox = () => {
+    inboxPagesRef.current = {};
+    inboxTokensRef.current = {};
+    setInboxHasNext(false);
+    setInboxPage(1);
+    loadInboxPage(1);
+  };
+  // ページ遷移
+  const goInboxPage = (page: number) => { loadInboxPage(page); };
   const loadUnreplied = async () => {
     const firstLoad = !unrepliedLoaded;
     if (firstLoad) setUnrepliedLoading(true);
@@ -708,7 +755,7 @@ export function GmailSettings({
 
           {/* 受信箱 */}
           {tab === 'inbox' && (
-            <SectionCard title="受信箱" icon={Inbox} loading={inboxLoading} onRefresh={loadInbox}>
+            <SectionCard title="受信箱" icon={Inbox} loading={inboxLoading} onRefresh={refreshInbox}>
               {inbox.length === 0 ? (
                 <Empty text="受信メールがありません" />
               ) : (
@@ -717,6 +764,28 @@ export function GmailSettings({
                     <MessageRow key={m.id} m={m} onOpenPreview={() => openPreview(m)} />
                   ))}
                 </ul>
+              )}
+              {/* ページャー(前へ / ページ番号 / 次へ)。ternary の外に置き、万一ページが
+                  空になっても「前へ」で戻れるようにする。1ページ目のみのときは非表示。
+                  1ページ20件・最大3ページ(60件)まで。 */}
+              {(inboxPage > 1 || inboxHasNext) && (
+                <div className="flex items-center justify-between px-4 sm:px-6 py-3 border-t border-gray-100">
+                  <button
+                    onClick={() => goInboxPage(inboxPage - 1)}
+                    disabled={inboxPage <= 1 || inboxLoading}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-sm font-bold border border-gray-200 text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <ChevronLeft className="w-4 h-4" />前へ
+                  </button>
+                  <span className="text-xs text-gray-500">ページ {inboxPage} / {INBOX_MAX_PAGE}</span>
+                  <button
+                    onClick={() => goInboxPage(inboxPage + 1)}
+                    disabled={!inboxHasNext || inboxLoading}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-sm font-bold border border-gray-200 text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    次へ<ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
               )}
             </SectionCard>
           )}
