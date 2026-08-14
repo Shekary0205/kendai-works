@@ -1,6 +1,8 @@
 import { createRoot } from "react-dom/client";
 import App from "./App.tsx";
 import "./index.css";
+// iOS/iPadOS Safari の入力フォーカス時ズーム対策 (index.css の後に読み込んで優先)
+import "./ios-zoom-fix.css";
 import { initSupabaseStorage } from "./utils/supabase/client";
 import { setupNativePushListeners } from "./utils/nativePushNotification";
 

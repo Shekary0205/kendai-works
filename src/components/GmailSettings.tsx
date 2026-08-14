@@ -927,7 +927,7 @@ function GmailPreviewModal({
             ) : html ? (
               <iframe
                 title="email-html"
-                srcDoc={`<!doctype html><meta charset="utf-8"><base target="_blank"><style>body{font-family:-apple-system,BlinkMacSystemFont,'Hiragino Sans','Yu Gothic',sans-serif;font-size:14px;color:#1f2937;margin:0;padding:0;line-height:1.6;word-break:break-word}img{max-width:100%;height:auto}a{color:#2563eb}table{max-width:100%}</style>${html}`}
+                srcDoc={`<!doctype html><meta charset="utf-8"><base target="_blank"><style>body{font-family:-apple-system,BlinkMacSystemFont,'Hiragino Sans','Yu Gothic',sans-serif;font-size:14px;color:#1f2937;margin:0;padding:0;line-height:1.6;word-break:break-word}img{max-width:100%;height:auto}a{color:#2563eb}table{max-width:100%}input,textarea,select{font-size:16px}</style>${html}`}
                 sandbox="allow-popups allow-popups-to-escape-sandbox"
                 className="w-full bg-white"
                 style={{ minHeight: '60vh', border: 0 }}

@@ -1,0 +1,30 @@
+/*
+ * iOS / iPadOS Safari の「入力欄フォーカス時の自動ズーム」対策（全機能・全モーダル共通）
+ *
+ * iOS/iPadOS Safari は input/textarea/select の描画 font-size が 16px 未満だと、
+ * フォーカスした瞬間にページを自動でズームインしてしまい、モーダル内の入力が
+ * しづらくなる。アプリ側は text-sm(14px)/text-xs(12px) を多用しているため各所で発生する。
+ *
+ * 対策: タッチ端末では全ての文字入力系フォームコントロールを 16px 以上に強制する。
+ * これがフォーカス時ズームを防ぐ唯一確実な方法（maximum-scale/user-scalable=no は
+ * iOS Safari では無視される）。
+ *
+ * - `any-pointer: coarse` でタッチ端末(iPhone/iPad/Android)のみに限定し、
+ *   PC(非タッチ)は既存の見た目(text-sm など)を維持する。PC Safari は自動ズームしない。
+ * - Tailwind の text-sm/text-xs クラスや inline の font-size より確実に勝たせるため !important。
+ *   (element セレクタ + !important は、通常宣言の class/inline font-size に確実に勝つ)
+ * - checkbox/radio 等は Tailwind の w-4/h-4(rem 固定)でサイズ指定されており font-size に
+ *   影響されないため、まとめて 16px にしても見た目は変わらない。
+ */
+@media (any-pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+  /* 例外: 確認コード等、意図的に大きく見せたい入力欄は縮小しない。すでに 16px 以上のため
+     iOS の自動ズームは起きない。class の特異度(0,1,0) が上の element 規則(0,0,1)に勝つ。 */
+  .kw-code-input {
+    font-size: 28px !important;
+  }
+}

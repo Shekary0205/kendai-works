@@ -355,7 +355,7 @@ export function RegistrationForm({ onSwitchToLogin, pendingVerifyEmail, inviteLi
                   setCode(e.target.value.replace(/[^0-9]/g, ''));
                   if (verifyError) setVerifyError('');
                 }}
-                className={`block w-full text-center py-3 border rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all ${
+                className={`kw-code-input block w-full text-center py-3 border rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all ${
                   verifyError ? 'border-red-500' : 'border-gray-300'
                 }`}
                 style={{ fontSize: '28px', letterSpacing: '0.4em', fontWeight: 600 }}
