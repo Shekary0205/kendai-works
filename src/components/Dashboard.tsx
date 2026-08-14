@@ -208,7 +208,7 @@ export function Dashboard({
   });
 
   const [currentUserRole, setCurrentUserRole] = useState<'admin' | 'member' | 'accountant' | 'secretary'>('member');
-  const { isIOSPWA, viewportHeight, layoutHeight, isMobile, keyboardOpen } = useIOSPWA();
+  const { isIOSPWA, layoutHeight, isMobile, keyboardOpen } = useIOSPWA();
 
   // タブ変更時にURL更新
   const setActiveTab = useCallback((tab: TabType) => {
@@ -951,18 +951,7 @@ export function Dashboard({
   };
 
   return (
-    <div
-      className="fixed inset-0 flex flex-col bg-gray-50"
-      style={{
-        // 高さはキーボードで縮まない layoutHeight で固定（画面全体はスクロールしない）。
-        height: isMobile ? `${layoutHeight}px` : '100dvh',
-        // キーボード表示中はキーボードの高さぶん下パディングを入れ、内部コンテンツを
-        // キーボードの上側に収める。ルート自体は全画面(bg)を覆ったままなので、下部の
-        // 入力欄を選んだときにページごとスクロールして下から余白(下地)が見える現象を防ぐ。
-        // box-sizing:border-box のため paddingBottom は内容領域を縮め、外形(全画面)は保つ。
-        paddingBottom: isMobile && keyboardOpen ? `${Math.max(0, layoutHeight - viewportHeight)}px` : undefined,
-      }}
-    >
+    <div className="fixed inset-0 flex flex-col bg-gray-50" style={{ height: isMobile ? `${layoutHeight}px` : '100dvh' }}>
       {/* 共通ヘッダー */}
       {(
         <header className="bg-white shadow-sm flex-shrink-0">
@@ -1379,7 +1368,7 @@ export function Dashboard({
 
           {/* サブビュー（各機能画面） */}
           {moreSubView === 'accounting' && (
-            <div className="flex-1 overflow-y-auto animate-view-enter">
+            <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
               <AccountingManagement
                 organizationName={organizationName}
                 organizationId={organizationId}
@@ -1393,7 +1382,7 @@ export function Dashboard({
             </div>
           )}
           {moreSubView === 'survey' && (
-            <div className="flex-1 overflow-y-auto animate-view-enter">
+            <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
               <Survey
                 organizationName={organizationName}
                 organizationId={organizationId}
@@ -1418,7 +1407,7 @@ export function Dashboard({
             </div>
           )}
           {moreSubView === 'equipment' && (
-            <div className="flex-1 overflow-y-auto animate-view-enter">
+            <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
               <EquipmentManagement
                 organizationName={organizationName}
                 organizationId={organizationId}
@@ -1429,7 +1418,7 @@ export function Dashboard({
             </div>
           )}
           {moreSubView === 'manual' && (
-            <div className="flex-1 overflow-y-auto animate-view-enter">
+            <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
               <div className="px-4 py-4">
                 <button onClick={() => window.history.back()} className="mb-3 flex items-center text-gray-600 hover:text-gray-900 text-sm">
                   <ArrowLeft className="w-4 h-4 mr-1" />戻る
@@ -1446,7 +1435,7 @@ export function Dashboard({
             </div>
           )}
           {moreSubView === 'schedule' && (
-            <div className="flex-1 overflow-y-auto animate-view-enter">
+            <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
               <div className="px-4 py-4">
                 <button onClick={() => window.history.back()} className="mb-3 flex items-center text-gray-600 hover:text-gray-900 text-sm">
                   <ArrowLeft className="w-4 h-4 mr-1" />戻る
@@ -1463,7 +1452,7 @@ export function Dashboard({
             </div>
           )}
           {moreSubView === 'drive' && (
-            <div className="flex-1 overflow-y-auto animate-view-enter">
+            <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
               <div className="px-4 py-4">
                 <GoogleDriveSettings
                   organizationId={organizationId}
@@ -1479,7 +1468,7 @@ export function Dashboard({
             </div>
           )}
           {moreSubView === 'gmail' && (
-            <div className="flex-1 overflow-y-auto animate-view-enter">
+            <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
               <div className="px-4 py-4">
                 <GmailSettings
                   organizationId={organizationId}
@@ -1493,7 +1482,7 @@ export function Dashboard({
             </div>
           )}
           {moreSubView === 'members' && (
-            <div className="flex-1 overflow-y-auto animate-view-enter">
+            <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
               <MemberManagement
                 organizationName={organizationName}
                 organizationId={organizationId}
@@ -1506,7 +1495,7 @@ export function Dashboard({
             </div>
           )}
           {moreSubView === 'settings' && (
-            <div className="flex-1 overflow-y-auto animate-view-enter">
+            <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
               <SettingsComponent
                 organizationName={organizationName}
                 organizationId={organizationId}
@@ -1521,7 +1510,7 @@ export function Dashboard({
             </div>
           )}
           {moreSubView === 'adminSettings' && currentUserRole === 'admin' && (
-            <div className="flex-1 overflow-y-auto animate-view-enter">
+            <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
               <SettingsComponent
                 mode="admin"
                 organizationName={organizationName}
