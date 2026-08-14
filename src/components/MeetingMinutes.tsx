@@ -505,25 +505,6 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                   <Settings className="w-4 h-4" />
                 </button>
               )}
-              {/* 下書きから開始 (下書きが存在するときだけ表示) */}
-              {hasDraft && (
-                <button
-                  onClick={() => {
-                    if (categories.length === 0) {
-                      alert('議事録を登録するには、先にカテゴリを追加してください');
-                      if (canManageCategories) setShowCategoryManager(true);
-                      return;
-                    }
-                    setResumeFromDraft(true);
-                    setView('create');
-                  }}
-                  className="flex items-center justify-center gap-2 px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-700 border-2 border-amber-200 rounded-lg transition-colors font-bold text-sm"
-                  title="自動保存された書きかけの続きから再開します"
-                >
-                  <FileText className="w-4 h-4" />
-                  書きかけを再開
-                </button>
-              )}
               <button
                 onClick={handleOpenExternalFileModal}
                 className="flex items-center justify-center gap-2 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-2 border-emerald-200 rounded-lg transition-colors font-bold text-sm"
@@ -554,6 +535,28 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
               </button>
             </div>
           </div>
+
+          {/* 書きかけを再開: 上のボタン行に並べるとスマホで窮屈になり文字が折り返す
+              ため、設定/外部ファイル登録/議事録を登録 の行の下に独立したフル幅の行と
+              して配置する (下書きがあるときだけ表示) */}
+          {hasDraft && (
+            <button
+              onClick={() => {
+                if (categories.length === 0) {
+                  alert('議事録を登録するには、先にカテゴリを追加してください');
+                  if (canManageCategories) setShowCategoryManager(true);
+                  return;
+                }
+                setResumeFromDraft(true);
+                setView('create');
+              }}
+              className="w-full mt-3 flex items-center justify-center gap-2 px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-700 border-2 border-amber-200 rounded-lg transition-colors font-bold text-sm"
+              title="自動保存された書きかけの続きから再開します"
+            >
+              <FileText className="w-4 h-4" />
+              書きかけを再開
+            </button>
+          )}
         </div>
 
         {/* タブ (カテゴリ) */}
@@ -1857,7 +1860,11 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
         <div className="w-16" />
       </div>
 
-      <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-6" style={{ overflowX: 'hidden' }}>
+      {/* overscrollBehavior: 'contain' で最上部からのオーバースクロールが
+          ルート(body)へ連鎖して pull-to-refresh(再読込)を誘発するのを防ぐ。
+          再読込は SW の network-first(最大1.5秒)により「約1秒フリーズ」して見える。
+          他のモーダルのスクロール領域と同じ対策。 */}
+      <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-6" style={{ overflowX: 'hidden', overscrollBehavior: 'contain' }}>
         <form onSubmit={handleSubmit} className="space-y-4 max-w-2xl mx-auto bg-white rounded-2xl shadow-sm p-4 sm:p-6">
           {/* 下書き復元バナー (新規作成モードのみ) */}
           {!isEditing && draftRestored && lastSavedAt && (
