@@ -68,6 +68,8 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
   const [resumeFromDraft, setResumeFromDraft] = useState(false);
   // 下書きの存在状態 (一覧画面の「下書きから開始」ボタン表示判定用)
   const [hasDraft, setHasDraft] = useState(false);
+  // 「議事録を登録(新規)」を押したとき、書きかけの下書きが残っている場合の確認
+  const [confirmNewOverDraft, setConfirmNewOverDraft] = useState(false);
   // カテゴリ名(string)でタブを識別
   const [activeTab, setActiveTab] = useState<string>('');
   const [deleteTarget, setDeleteTarget] = useState<Minute | null>(null);
@@ -516,10 +518,10 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                     setView('create');
                   }}
                   className="flex items-center justify-center gap-2 px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-700 border-2 border-amber-200 rounded-lg transition-colors font-bold text-sm"
-                  title="保存した下書きから続きを書く"
+                  title="自動保存された書きかけの続きから再開します"
                 >
                   <FileText className="w-4 h-4" />
-                  下書きから開始
+                  書きかけを再開
                 </button>
               )}
               <button
@@ -535,6 +537,11 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                   if (categories.length === 0) {
                     alert('議事録を登録するには、先にカテゴリを追加してください');
                     if (canManageCategories) setShowCategoryManager(true);
+                    return;
+                  }
+                  // 書きかけの下書きがある場合は、誤って破棄しないよう確認する
+                  if (hasDraft) {
+                    setConfirmNewOverDraft(true);
                     return;
                   }
                   setResumeFromDraft(false);
@@ -717,6 +724,23 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
           cancelText="キャンセル"
           onConfirm={handleDelete}
           onCancel={() => setDeleteTarget(null)}
+        />
+
+        {/* 新規作成で書きかけの下書きを破棄する前の確認 */}
+        <ConfirmDialog
+          isOpen={confirmNewOverDraft}
+          title="新しく作成しますか？"
+          message={'書きかけの下書きが自動保存されています。新規作成すると、この下書きは破棄されます。\n続きから書く場合は「キャンセル」を押して「書きかけを再開」を選んでください。'}
+          confirmText="破棄して新規作成"
+          cancelText="キャンセル"
+          onConfirm={() => {
+            try { localStorage.removeItem(draftKey); } catch { /* ignore */ }
+            setHasDraft(false);
+            setConfirmNewOverDraft(false);
+            setResumeFromDraft(false);
+            setView('create');
+          }}
+          onCancel={() => setConfirmNewOverDraft(false)}
         />
 
         {/* カテゴリ管理モーダル
@@ -1284,12 +1308,9 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
   const [draftRestored, setDraftRestored] = useState(!!initialDraft);
   // 「下書きを保存しました」の一時通知 (3秒で自動非表示)
   const [draftSavedToast, setDraftSavedToast] = useState(false);
-  // 自動保存の有効化フラグ:
-  // - resumeFromDraft (下書きから開始) で来たときは即時 true
-  // - 「議事録を登録」で来たとき (resumeFromDraft=false) は false にしておき、
-  //   ユーザーが「下書き保存」を一度押した後で初めて true に上げる。
-  //   これにより、誤って「議事録を登録」を開いた人が既存下書きを上書きしない。
-  const [autoSaveEnabled, setAutoSaveEnabled] = useState(!!resumeFromDraft);
+  // 自動保存は新規作成では最初から常時有効(手動保存を待たない)。誤って「議事録を
+  // 登録(新規)」を開いて既存下書きを上書きする事故は、親側で「破棄して新規作成」の
+  // 確認を挟むことで防ぐ。
   const previewRef = useRef<HTMLDivElement>(null);
 
   // 添付画像
@@ -1640,11 +1661,10 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
       && !announcements.trim() && !questionsIdeas.trim() && !freeText.trim();
   }, [location, title, todayContent, completedWork, inProgressWork, nextActions, announcements, questionsIdeas, freeText]);
 
-  // 自動保存: フォーム値が変化してから 1.5 秒で localStorage に書き込む
-  // (編集モードでは無効、空のフォームではスキップ、autoSaveEnabled=false 中もスキップ)
+  // 自動保存: フォーム値が変化してから 1.5 秒で localStorage に書き込む。
+  // 新規作成では最初から常時有効(手動保存を待たない)。編集モード・空フォームは対象外。
   useEffect(() => {
     if (isEditing) return;
-    if (!autoSaveEnabled) return;
     if (isDraftEmpty()) return;
     const timer = window.setTimeout(() => {
       try {
@@ -1656,7 +1676,31 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
       }
     }, 1500);
     return () => window.clearTimeout(timer);
-  }, [isEditing, autoSaveEnabled, draftKey, buildDraft, isDraftEmpty]);
+  }, [isEditing, draftKey, buildDraft, isDraftEmpty]);
+
+  // 取りこぼし防止: アプリが背面化/閉じられる直前に即座に書き出す。
+  // (1.5秒デバウンスの発火前に閉じても内容が残るように。最新値は ref 経由で参照し、
+  //  キー入力ごとにリスナーを貼り直さない。)
+  const buildDraftRef = useRef(buildDraft);
+  buildDraftRef.current = buildDraft;
+  const isDraftEmptyRef = useRef(isDraftEmpty);
+  isDraftEmptyRef.current = isDraftEmpty;
+  useEffect(() => {
+    if (isEditing) return;
+    const flush = () => {
+      try {
+        if (isDraftEmptyRef.current()) return;
+        localStorage.setItem(draftKey, JSON.stringify(buildDraftRef.current()));
+      } catch { /* ignore */ }
+    };
+    const onVisibility = () => { if (document.visibilityState === 'hidden') flush(); };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', flush);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', flush);
+    };
+  }, [isEditing, draftKey]);
 
   // 手動保存: ボタンタップで即座に下書きを保存
   const handleSaveDraft = useCallback(() => {
@@ -1672,8 +1716,6 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
       localStorage.setItem(draftKey, JSON.stringify(draft));
       setLastSavedAt(draft.savedAt);
       setDraftRestored(false); // 「復元しました」表示は手動保存後は隠す
-      // 手動保存以降は自動保存も有効化 (継続編集される下書き=自分のものとみなす)
-      setAutoSaveEnabled(true);
       // 一時的に「下書きを保存しました」トーストを表示 (3秒で消える)
       setDraftSavedToast(true);
       window.setTimeout(() => setDraftSavedToast(false), 3000);
@@ -1835,9 +1877,10 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
             </div>
           )}
 
-          {/* 下書き状態インジケータ (新規作成モードのみ、保存済みのとき) */}
+          {/* 下書き状態インジケータ (新規作成モードのみ、保存済みのとき)。
+              自動保存が効いていることを伝え、閉じても続きから再開できると分かるようにする。 */}
           {!isEditing && !draftRestored && lastSavedAt && (
-            <p className="text-xs text-gray-500">下書きを保存しました（{formatSavedAt(lastSavedAt)}）</p>
+            <p className="text-xs text-gray-500">自動保存しました（{formatSavedAt(lastSavedAt)}）・閉じても「書きかけを再開」から続けられます</p>
           )}
 
           {/* 日時 */}
