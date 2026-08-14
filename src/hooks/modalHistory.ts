@@ -77,6 +77,105 @@ function selfBackTo(): void {
   }
 }
 
+// =====================================================================
+// 背景スクロール抑止 (モーダル表示中の scroll bleed 対策)
+// ---------------------------------------------------------------------
+// このアプリはルート(Dashboard)が `fixed inset-0` で、body 自体はスクロール
+// しない。スクロールは各所の入れ子 `overflow-y-auto` コンテナが担う。そのため
+// body に overflow:hidden を掛けても背景スクロールは止まらない。
+//
+// モーダル(fixed inset-0 のオーバーレイ)を開いていても、パネルのヘッダー/
+// フッター/余白など「スクロールできない領域」を指でなぞると、その touchmove は
+// どこにも preventDefault されず、ブラウザが背景の入れ子スクローラを動かして
+// しまう(= 裏の画面がスクロールする)。
+//
+// 対策: モーダルが1つ以上開いている間だけ document にキャプチャ段階の
+// touch/wheel リスナーを張り、「モーダル内のスクロール可能領域の中で、その方向に
+// まだスクロール余地がある」場合以外は preventDefault して背景に伝えない。
+// - キャプチャ段階にするのは、パネルの onTouchMove={stopPropagation} で
+//   ネイティブイベントが document まで来なくなるのを避けるため。
+// - モーダルのスクローラ判定は、対象から上へ辿り最初の fixed 祖先(=モーダル層)
+//   に達するまでにスクロール可能要素があるか、で行う。背景スクローラは fixed の
+//   さらに外側なので決して許可対象にならない。
+let scrollGuardOn = false;
+let gestureScroller: HTMLElement | null = null;
+let gestureStartY = 0;
+let gestureStartX = 0;
+
+// 対象要素から上に辿り、モーダル層(最初の position:fixed 祖先)に達するまでに
+// 見つかる「スクロール可能(その内容がはみ出している)要素」を返す。無ければ null。
+function scrollerForTarget(target: EventTarget | null): HTMLElement | null {
+  let el: Element | null = target instanceof Element ? target : null;
+  while (el && el !== document.body && el !== document.documentElement) {
+    if (el instanceof HTMLElement) {
+      const s = window.getComputedStyle(el);
+      const oy = s.overflowY;
+      if ((oy === 'auto' || oy === 'scroll') && el.scrollHeight > el.clientHeight) return el;
+      // モーダル層のルート(fixed)に到達。ここまでにスクローラが無ければ背景扱い。
+      if (s.position === 'fixed') return null;
+    }
+    el = el.parentElement;
+  }
+  return null;
+}
+
+function guardTouchStart(e: TouchEvent): void {
+  if (e.touches.length !== 1) { gestureScroller = null; return; }
+  gestureStartY = e.touches[0].clientY;
+  gestureStartX = e.touches[0].clientX;
+  gestureScroller = scrollerForTarget(e.target);
+}
+
+function guardTouchMove(e: TouchEvent): void {
+  if (e.touches.length !== 1) return; // ピンチ等のマルチタッチは邪魔しない
+  const dy = e.touches[0].clientY - gestureStartY;
+  const dx = e.touches[0].clientX - gestureStartX;
+  // 横方向優勢のジェスチャは縦背景スクロールを起こさない。モーダル内の横スクロール
+  // (カテゴリのチップ行 等)を活かすため通す。
+  if (Math.abs(dx) > Math.abs(dy)) return;
+  const scroller = gestureScroller;
+  if (!scroller) {
+    // モーダル内の縦スクロール可能領域外 → 背景に伝えない
+    if (e.cancelable) e.preventDefault();
+    return;
+  }
+  const atTop = scroller.scrollTop <= 0;
+  const atBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1;
+  // dy>0: 指を下げる=上端でこれ以上引けない / dy<0: 指を上げる=下端でこれ以上送れない
+  if ((dy > 0 && atTop) || (dy < 0 && atBottom)) {
+    if (e.cancelable) e.preventDefault();
+  }
+}
+
+function guardWheel(e: WheelEvent): void {
+  // 横ホイール優勢は横スクロールに任せる(縦背景スクロールを起こさない)
+  if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+  const scroller = scrollerForTarget(e.target);
+  if (!scroller) { if (e.cancelable) e.preventDefault(); return; }
+  const atTop = scroller.scrollTop <= 0;
+  const atBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1;
+  if ((e.deltaY < 0 && atTop) || (e.deltaY > 0 && atBottom)) {
+    if (e.cancelable) e.preventDefault();
+  }
+}
+
+function syncScrollGuard(): void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  const want = stack.length > 0;
+  if (want === scrollGuardOn) return;
+  scrollGuardOn = want;
+  if (want) {
+    document.addEventListener('touchstart', guardTouchStart, { capture: true, passive: true });
+    document.addEventListener('touchmove', guardTouchMove, { capture: true, passive: false });
+    document.addEventListener('wheel', guardWheel, { capture: true, passive: false });
+  } else {
+    document.removeEventListener('touchstart', guardTouchStart, { capture: true } as any);
+    document.removeEventListener('touchmove', guardTouchMove, { capture: true } as any);
+    document.removeEventListener('wheel', guardWheel, { capture: true } as any);
+    gestureScroller = null;
+  }
+}
+
 function scheduleReconcile(): void {
   if (reconcileScheduled) return;
   reconcileScheduled = true;
@@ -126,6 +225,7 @@ export function openModalEntry(id: number, onBack: () => void): void {
   }
   stack.push({ id, onBack });
   scheduleReconcile();
+  syncScrollGuard();
 }
 
 /** モーダルが閉じた / アンマウントされた時に呼ぶ */
@@ -134,6 +234,7 @@ export function closeModalEntry(id: number): void {
   if (idx === -1) return;
   stack.splice(idx, 1);
   scheduleReconcile();
+  syncScrollGuard();
 }
 
 if (typeof window !== 'undefined') {
@@ -157,6 +258,9 @@ if (typeof window !== 'undefined') {
     // 最前面のモーダルを1つ閉じる。
     markerPresent = false;
     const top = stack.pop();
+    // stack を直接 pop したのでスクロールガードも同期(この経路は closeModalEntry を
+    // 通らないため、ここで同期しないと全モーダル閉時にガードが解除されず取り残される)
+    syncScrollGuard();
     try {
       top?.onBack();
     } catch {

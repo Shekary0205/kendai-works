@@ -14,6 +14,7 @@ import { projectId, publicAnonKey } from '../utils/supabase/info';
 import { createClient } from '../utils/supabase/client';
 import { LegalDocumentModal, LegalDocType } from './LegalDocumentModal';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
+import { useBackButtonClose } from '../hooks/useBackButtonClose';
 
 interface Organization {
   id: string;
@@ -119,6 +120,7 @@ export function Settings({
   const [showDeleteAccountModal, setShowDeleteAccountModal] = useState(false);
   const [deleteAccountConfirmText, setDeleteAccountConfirmText] = useState('');
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+  useBackButtonClose(showDeleteAccountModal, () => { if (!isDeletingAccount) setShowDeleteAccountModal(false); });
 
   // 機能別通知設定を取得
   useEffect(() => {

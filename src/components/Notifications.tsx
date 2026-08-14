@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Bell, X, MessageSquare, Calendar, Users, CheckCircle, Trash2 } from 'lucide-react';
+import { useBackButtonClose } from '../hooks/useBackButtonClose';
 
 export interface Notification {
   id: string;
@@ -24,6 +25,7 @@ interface NotificationsProps {
 
 export function Notifications({ notifications, onMarkAsRead, onMarkAllAsRead, onDelete, onClose, onNotificationClick }: NotificationsProps) {
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
+  useBackButtonClose(true, onClose);
 
   const getIcon = (type: Notification['type']) => {
     switch (type) {

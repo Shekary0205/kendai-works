@@ -12,6 +12,7 @@ import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { getCached, endpoints } from '../utils/dataCache';
 import { useDashboardRealtime } from '../hooks/useDashboardRealtime';
+import { useBackButtonClose } from '../hooks/useBackButtonClose';
 
 interface OngoingEvent {
   id: string;
@@ -111,6 +112,7 @@ export function AttendanceSection({ organizationId, currentUserId, userRole = 'm
   const recentAttendRef = useRef<Record<string, number>>({});
   const [submittingId, setSubmittingId] = useState<string | null>(null);
   const [attendanceListEventId, setAttendanceListEventId] = useState<string | null>(null);
+  useBackButtonClose(!!attendanceListEventId, () => setAttendanceListEventId(null));
   const [attendanceList, setAttendanceList] = useState<{ attendees: { id: string; name: string; attendedAt: string }[]; absentees: { id: string; name: string }[] } | null>(null);
   const [correctingId, setCorrectingId] = useState<string | null>(null);
   const [, setNow] = useState(new Date());

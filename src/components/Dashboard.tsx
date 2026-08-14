@@ -29,6 +29,7 @@ import {
   getCached,
 } from '../utils/dataCache';
 import { useDashboardRealtime } from '../hooks/useDashboardRealtime';
+import { useBackButtonClose } from '../hooks/useBackButtonClose';
 
 interface Organization {
   id: string;
@@ -601,6 +602,8 @@ export function Dashboard({
   const [newAnnouncementTitle, setNewAnnouncementTitle] = useState('');
   const [newAnnouncementDescription, setNewAnnouncementDescription] = useState('');
   const [newAnnouncementColor, setNewAnnouncementColor] = useState('blue');
+  useBackButtonClose(showAddAnnouncementModal, () => { setShowAddAnnouncementModal(false); setNewAnnouncementTitle(''); setNewAnnouncementDescription(''); setNewAnnouncementColor('blue'); });
+  useBackButtonClose(!!showAnnouncementDetail, () => setShowAnnouncementDetail(null));
   const [creatingAnnouncement, setCreatingAnnouncement] = useState(false);
   const [showPendingAnnouncements, setShowPendingAnnouncements] = useState(false);
 

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useMemberFilter } from './MemberFilterBar';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
+import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { ChevronLeft, ChevronRight, Plus, X, Users as UsersIcon, UserPlus, Building2, Send, Pencil, Trash2, Loader2, User, Clock, Calendar as CalendarIcon, MapPin, FileText, CheckSquare, Square, Bell, BellOff, Download, ExternalLink, Link2, Search, SlidersHorizontal } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -1236,6 +1237,7 @@ interface OtherOrgTaskModalProps {
 }
 
 function OtherOrgTaskModal({ task, onClose }: OtherOrgTaskModalProps) {
+  useBackButtonClose(true, onClose);
   const formatDate = (date: Date) => {
     const weekDays = ['日', '月', '火', '水', '木', '金', '土'];
     return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日（${weekDays[date.getDay()]}）`;

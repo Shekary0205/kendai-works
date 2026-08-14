@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Users, ChevronRight, LogOut, Shield, Plus, Loader2, X, Ticket } from 'lucide-react';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useIOSPWA } from '../hooks/useIOSPWA';
+import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 
@@ -51,6 +52,9 @@ export function OrganizationSelector({
   const [transitioningOrgName, setTransitioningOrgName] = useState('');
   const { isIOSPWA, viewportHeight } = useIOSPWA();
   const supabase = createClient();
+  useBackButtonClose(showCreateModal, () => { if (!creating) setShowCreateModal(false); });
+  useBackButtonClose(showJoinModal, () => setShowJoinModal(false));
+  useBackButtonClose(showLogoutConfirm, () => setShowLogoutConfirm(false));
 
   const handleSelectOrganization = async (org: Organization) => {
     setSelectedOrg(org.id);

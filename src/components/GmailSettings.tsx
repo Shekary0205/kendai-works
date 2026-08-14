@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
+import { useBackButtonClose } from '../hooks/useBackButtonClose';
 
 interface GmailSettingsProps {
   organizationId: string;
@@ -174,6 +175,7 @@ export function GmailSettings({
   // メール本文プレビュー
   type FullMessage = GmailMessage & { body: string; html: string };
   const [previewing, setPreviewing] = useState<{ initial: GmailMessage | null; loading: boolean; data: FullMessage | null; error: string | null } | null>(null);
+  useBackButtonClose(!!previewing, () => setPreviewing(null));
 
   const openPreview = async (m: { id?: string; threadId?: string; subject?: string; from?: string; to?: string; date?: string; snippet?: string }) => {
     const initial: GmailMessage | null = (m.threadId || m.id) ? {
