@@ -4,6 +4,9 @@ export function useIOSPWA() {
   const [viewportHeight, setViewportHeight] = useState(window.innerHeight);
   const [isIOSPWA, setIsIOSPWA] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
+  // ソフトキーボード表示中か。表示中は下部タブバーを隠して、タブが本文の上に
+  // せり上がってきて画面を覆う不具合を防ぐ（全機能共通）。
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
 
   useEffect(() => {
     const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
@@ -20,7 +23,12 @@ export function useIOSPWA() {
     //    window.innerHeightはiOSでキーボード表示時に変化しない
     const updateHeight = () => {
       const vp = window.visualViewport;
-      setViewportHeight(vp ? Math.round(vp.height) : window.innerHeight);
+      const h = vp ? Math.round(vp.height) : window.innerHeight;
+      setViewportHeight(h);
+      // ソフトキーボード表示判定: レイアウトビューポート(innerHeight)より視覚ビューポート
+      // が 150px 以上小さければキーボード表示中とみなす。iOS は innerHeight がキーボード
+      // 表示で変化しないため、この差分で確実に検出できる（URLバー開閉程度では誤検知しない）。
+      setKeyboardOpen(window.innerHeight - h > 150);
     };
 
     updateHeight();
@@ -41,5 +49,5 @@ export function useIOSPWA() {
     };
   }, []);
 
-  return { isIOSPWA, viewportHeight, isMobile };
+  return { isIOSPWA, viewportHeight, isMobile, keyboardOpen };
 }

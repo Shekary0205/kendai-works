@@ -208,7 +208,7 @@ export function Dashboard({
   });
 
   const [currentUserRole, setCurrentUserRole] = useState<'admin' | 'member' | 'accountant' | 'secretary'>('member');
-  const { isIOSPWA, viewportHeight, isMobile } = useIOSPWA();
+  const { isIOSPWA, viewportHeight, isMobile, keyboardOpen } = useIOSPWA();
 
   // タブ変更時にURL更新
   const setActiveTab = useCallback((tab: TabType) => {
@@ -1529,8 +1529,11 @@ export function Dashboard({
         </div>
       </div>
 
-      {/* 下部タブバー（各タブで該当のモーダルが開いている時のみ非表示） */}
+      {/* 下部タブバー（該当モーダル表示中、またはソフトキーボード表示中は非表示）。
+          キーボード表示時に隠すことで、タブが本文の上にせり上がって画面を覆う
+          不具合を全機能・全画面で防ぐ。 */}
       <nav className={`bg-white border-t border-gray-200 flex-shrink-0 ${
+        keyboardOpen ||
         (activeTab === 'board' && inBoardDetail) ||
         (activeTab === 'calendar' && inCalendarModal) ||
         inProjectModal ||
