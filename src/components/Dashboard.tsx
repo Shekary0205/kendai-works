@@ -1669,7 +1669,7 @@ export function Dashboard({
 
       {/* 議事録機能（全団体共通、フルスクリーンオーバーレイ） */}
       {showMeetingMinutes && (
-        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <div className="px-4 py-4">
             <MeetingMinutes
               organizationId={organizationId}
@@ -1685,7 +1685,7 @@ export function Dashboard({
 
       {/* 部門別メンバー一覧（部門が1つ以上登録されている団体、フルスクリーンオーバーレイ） */}
       {showDeptMembers && (
-        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <div className="px-4 py-4">
             <DepartmentMembers
               organizationId={organizationId}

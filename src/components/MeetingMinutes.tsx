@@ -536,7 +536,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
             </div>
           </div>
 
-          {/* 書きかけを再開: 上のボタン行に並べるとスマホで窮屈になり文字が折り返す
+          {/* 途中から再開: 上のボタン行に並べるとスマホで窮屈になり文字が折り返す
               ため、設定/外部ファイル登録/議事録を登録 の行の下に独立したフル幅の行と
               して配置する (下書きがあるときだけ表示) */}
           {hasDraft && (
@@ -550,11 +550,11 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                 setResumeFromDraft(true);
                 setView('create');
               }}
-              className="w-full mt-3 flex items-center justify-center gap-2 px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-700 border-2 border-amber-200 rounded-lg transition-colors font-bold text-sm"
+              className="w-full mt-4 flex items-center justify-center gap-2 px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-700 border-2 border-amber-200 rounded-lg transition-colors font-bold text-sm"
               title="自動保存された書きかけの続きから再開します"
             >
               <FileText className="w-4 h-4" />
-              書きかけを再開
+              途中から再開
             </button>
           )}
         </div>
@@ -733,7 +733,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
         <ConfirmDialog
           isOpen={confirmNewOverDraft}
           title="新しく作成しますか？"
-          message={'書きかけの下書きが自動保存されています。新規作成すると、この下書きは破棄されます。\n続きから書く場合は「キャンセル」を押して「書きかけを再開」を選んでください。'}
+          message={'書きかけの下書きが自動保存されています。新規作成すると、この下書きは破棄されます。\n続きから書く場合は「キャンセル」を押して「途中から再開」を選んでください。'}
           confirmText="破棄して新規作成"
           cancelText="キャンセル"
           onConfirm={() => {
@@ -1887,7 +1887,7 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
           {/* 下書き状態インジケータ (新規作成モードのみ、保存済みのとき)。
               自動保存が効いていることを伝え、閉じても続きから再開できると分かるようにする。 */}
           {!isEditing && !draftRestored && lastSavedAt && (
-            <p className="text-xs text-gray-500">自動保存しました（{formatSavedAt(lastSavedAt)}）・閉じても「書きかけを再開」から続けられます</p>
+            <p className="text-xs text-gray-500">自動保存しました（{formatSavedAt(lastSavedAt)}）・閉じても「途中から再開」から続けられます</p>
           )}
 
           {/* 日時 */}
