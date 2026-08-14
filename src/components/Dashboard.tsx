@@ -208,42 +208,7 @@ export function Dashboard({
   });
 
   const [currentUserRole, setCurrentUserRole] = useState<'admin' | 'member' | 'accountant' | 'secretary'>('member');
-  const { isIOSPWA, viewportHeight, isMobile, keyboardOpen } = useIOSPWA();
-  // Dashboard ルート(fixed)の高さを visualViewport に「同期的に」合わせる。
-  // React state(viewportHeight)経由だと反映が1フレーム遅れ、その隙に iOS が
-  // 入力フォーカスで画面全体をスクロールして固定レイアウトが上にずれ、見えなく
-  // なってしまう。ここで DOM を直接書き換え、キーボード表示と同一フレームで高さを
-  // 反映することでズレを防ぐ(ボード詳細と同じ実績のある方式)。併せて body の
-  // スクロールも止め、視覚ビューポートのオフセット発生を根本から抑える。
-  const dashboardRootRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!isMobile) return;
-    const vv = window.visualViewport;
-    const apply = () => {
-      const el = dashboardRootRef.current;
-      if (!el) return;
-      el.style.top = '0px';
-      el.style.height = `${Math.round(vv ? vv.height : window.innerHeight)}px`;
-    };
-    apply();
-    if (vv) {
-      vv.addEventListener('resize', apply);
-      vv.addEventListener('scroll', apply);
-    }
-    window.addEventListener('resize', apply);
-    window.addEventListener('orientationchange', apply);
-    const prevBodyOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      if (vv) {
-        vv.removeEventListener('resize', apply);
-        vv.removeEventListener('scroll', apply);
-      }
-      window.removeEventListener('resize', apply);
-      window.removeEventListener('orientationchange', apply);
-      document.body.style.overflow = prevBodyOverflow;
-    };
-  }, [isMobile]);
+  const { isIOSPWA, viewportHeight, layoutHeight, isMobile, keyboardOpen } = useIOSPWA();
 
   // タブ変更時にURL更新
   const setActiveTab = useCallback((tab: TabType) => {
@@ -986,7 +951,7 @@ export function Dashboard({
   };
 
   return (
-    <div ref={dashboardRootRef} className="fixed inset-0 flex flex-col bg-gray-50" style={{ height: isMobile ? `${viewportHeight}px` : '100dvh' }}>
+    <div className="fixed inset-0 flex flex-col bg-gray-50" style={{ height: isMobile ? `${layoutHeight}px` : '100dvh' }}>
       {/* 共通ヘッダー */}
       {(
         <header className="bg-white shadow-sm flex-shrink-0">

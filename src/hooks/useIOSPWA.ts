@@ -1,7 +1,12 @@
 import { useState, useEffect } from 'react';
 
 export function useIOSPWA() {
+  // visualViewport.height。キーボード表示で縮む「見えている高さ」。
   const [viewportHeight, setViewportHeight] = useState(window.innerHeight);
+  // window.innerHeight。iOSではキーボードで変化しない「レイアウト高さ」。固定
+  // レイアウトの高さに使うと、議事録画面のようにキーボードで縮まず、フォーカス時
+  // に画面全体がスクロールするのを防げる（内部スクローラだけが動く）。
+  const [layoutHeight, setLayoutHeight] = useState(window.innerHeight);
   const [isIOSPWA, setIsIOSPWA] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
   // ソフトキーボード表示中か。表示中は下部タブバーを隠して、タブが本文の上に
@@ -25,6 +30,8 @@ export function useIOSPWA() {
       const vp = window.visualViewport;
       const h = vp ? Math.round(vp.height) : window.innerHeight;
       setViewportHeight(h);
+      // レイアウト高さ(キーボードで変化しない)を更新。回転/URLバー開閉時のみ変わる。
+      setLayoutHeight(window.innerHeight);
       // ソフトキーボード表示判定: レイアウトビューポート(innerHeight)より視覚ビューポート
       // が 150px 以上小さければキーボード表示中とみなす。iOS は innerHeight がキーボード
       // 表示で変化しないため、この差分で確実に検出できる（URLバー開閉程度では誤検知しない）。
@@ -49,5 +56,5 @@ export function useIOSPWA() {
     };
   }, []);
 
-  return { isIOSPWA, viewportHeight, isMobile, keyboardOpen };
+  return { isIOSPWA, viewportHeight, layoutHeight, isMobile, keyboardOpen };
 }
