@@ -951,7 +951,18 @@ export function Dashboard({
   };
 
   return (
-    <div className="fixed inset-0 flex flex-col bg-gray-50" style={{ height: isMobile ? `${layoutHeight}px` : '100dvh' }}>
+    <div
+      className="fixed inset-0 flex flex-col bg-gray-50"
+      style={{
+        // 高さはキーボードで縮まない layoutHeight で固定（画面全体はスクロールしない）。
+        height: isMobile ? `${layoutHeight}px` : '100dvh',
+        // キーボード表示中はキーボードの高さぶん下パディングを入れ、内部コンテンツを
+        // キーボードの上側に収める。ルート自体は全画面(bg)を覆ったままなので、下部の
+        // 入力欄を選んだときにページごとスクロールして下から余白(下地)が見える現象を防ぐ。
+        // box-sizing:border-box のため paddingBottom は内容領域を縮め、外形(全画面)は保つ。
+        paddingBottom: isMobile && keyboardOpen ? `${Math.max(0, layoutHeight - viewportHeight)}px` : undefined,
+      }}
+    >
       {/* 共通ヘッダー */}
       {(
         <header className="bg-white shadow-sm flex-shrink-0">
