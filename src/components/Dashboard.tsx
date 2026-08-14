@@ -1173,7 +1173,12 @@ export function Dashboard({
                               {
                                 // ネイティブは既定ブラウザ（@capacitor/browser）、Webは新規タブ。
                                 // Googleフォーム等がアプリ内WebViewで開けない問題を回避。
-                                const url = p.webViewLink;
+                                // フォームの編集URL(/edit)は iOS Safari でループするため
+                                // 回答ビュー(/viewform)に変換して開く（GoogleDriveSettings と同様）。
+                                let url = p.webViewLink;
+                                if (url && p.mimeType === 'application/vnd.google-apps.form') {
+                                  url = url.replace(/\/edit(?=$|[?#])/, '/viewform');
+                                }
                                 const w = window as any;
                                 const isNative = !!(w.Capacitor && (
                                   (typeof w.Capacitor.isNativePlatform === 'function' && w.Capacitor.isNativePlatform()) ||

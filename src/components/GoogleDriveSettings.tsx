@@ -295,7 +295,15 @@ export function GoogleDriveSettings({
   ) => {
     if (!item.webViewLink) return;
     recordAccess({ id: item.id, name: item.name, mimeType: item.mimeType }, via);
-    const url = item.webViewLink;
+    // Google フォームの編集URL(/edit)は iOS Safari で「フォーム⇄ブラウザ」が
+    // ループして開けない不具合があるため、回答ビュー(/viewform)に変換して開く。
+    // (ドキュメント/スプレッドシートの /edit は問題ないが、フォームの編集画面のみ
+    //  モバイルで特殊な遷移をする。ドライブから共有フォームを開く目的は通常
+    //  「回答/閲覧」なので /viewform の方が素直に開ける)
+    let url = item.webViewLink;
+    if (item.mimeType === 'application/vnd.google-apps.form') {
+      url = url.replace(/\/edit(?=$|[?#])/, '/viewform');
+    }
     const w = window as any;
     const isNative = !!(w.Capacitor && (
       (typeof w.Capacitor.isNativePlatform === 'function' && w.Capacitor.isNativePlatform()) ||
