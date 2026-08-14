@@ -1,14 +1,16 @@
 import React, { useState } from 'react';
-import { Mail, Lock, Calendar, MessageCircle, Users } from 'lucide-react';
+import { Mail, Lock, Calendar, MessageCircle, Users, Link } from 'lucide-react';
 import { LegalDocumentModal, LegalDocType } from './LegalDocumentModal';
 
 interface LoginFormProps {
   onSwitchToRegister: () => void;
   onSwitchToPasswordReset: () => void;
   onLogin: (email: string, password: string) => void;
+  // 加入リンク経由のとき、参加先団体を表示する（招待が保持されている安心材料）
+  inviteLinkData?: { organizationName: string };
 }
 
-export function LoginForm({ onSwitchToRegister, onSwitchToPasswordReset, onLogin }: LoginFormProps) {
+export function LoginForm({ onSwitchToRegister, onSwitchToPasswordReset, onLogin, inviteLinkData }: LoginFormProps) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -25,6 +27,21 @@ export function LoginForm({ onSwitchToRegister, onSwitchToPasswordReset, onLogin
   return (
     <div className="bg-white rounded-2xl shadow-xl p-8">
       <h2 className="text-gray-900 mb-6">ログイン</h2>
+
+      {/* 加入リンク経由: 参加先団体バナー（招待は保持されている） */}
+      {inviteLinkData && (
+        <div className="bg-blue-50 border border-blue-200 rounded-lg p-4" style={{ marginBottom: '1.25rem' }}>
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 bg-blue-100 rounded-full flex items-center justify-center flex-shrink-0">
+              <Link className="w-5 h-5 text-blue-600" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm text-blue-600 font-medium">この団体に参加します</p>
+              <p className="text-blue-900 font-bold break-words">{inviteLinkData.organizationName}</p>
+            </div>
+          </div>
+        </div>
+      )}
 
       <form onSubmit={handleSubmit} className="space-y-5">
         {/* メールアドレス入力 */}

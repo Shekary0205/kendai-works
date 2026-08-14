@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { createClient } from './utils/supabase/client';
 import { LoginForm } from './components/LoginForm';
 import { RegistrationForm } from './components/RegistrationForm';
+import { InviteLanding } from './components/InviteLanding';
 import { PasswordResetForm } from './components/PasswordResetForm';
 import { UpdatePasswordForm } from './components/UpdatePasswordForm';
 import { OrganizationSelector } from './components/OrganizationSelector';
@@ -15,7 +16,7 @@ import { useIOSPWA } from './hooks/useIOSPWA';
 import { prefetchDashboardData } from './utils/dataCache';
 import { setNativePushUserId } from './utils/nativePushNotification';
 
-type ScreenType = 'login' | 'register' | 'passwordReset' | 'updatePassword' | 'organizationSelector' | 'dashboard' | 'scheduleResponse' | 'surveyResponse';
+type ScreenType = 'login' | 'register' | 'inviteLanding' | 'passwordReset' | 'updatePassword' | 'organizationSelector' | 'dashboard' | 'scheduleResponse' | 'surveyResponse';
 
 interface Organization {
   id: string;
@@ -98,7 +99,7 @@ export default function App() {
   // 画面変更時にブラウザ履歴を更新（ログイン前の画面のみ）
   const setCurrentScreen = (screen: ScreenType, addToHistory = true) => {
     setCurrentScreenState(screen);
-    if (addToHistory && ['login', 'register', 'passwordReset'].includes(screen)) {
+    if (addToHistory && ['login', 'register', 'inviteLanding', 'passwordReset'].includes(screen)) {
       const url = new URL(window.location.href);
       url.searchParams.delete('view'); // ダッシュボード用のパラメータをクリア
       if (screen !== 'login') {
@@ -119,7 +120,7 @@ export default function App() {
         // URLからスクリーンを取得
         const params = new URLSearchParams(window.location.search);
         const screen = params.get('screen') as ScreenType;
-        if (screen && ['login', 'register', 'passwordReset'].includes(screen)) {
+        if (screen && ['login', 'register', 'inviteLanding', 'passwordReset'].includes(screen)) {
           setCurrentScreenState(screen);
         } else if (!userDataRef.current) {
           // 履歴の最初（history.state を持たない）エントリに戻った場合の対応。
@@ -553,10 +554,13 @@ export default function App() {
           setSelectedOrganization(null);
           localStorage.removeItem('selectedOrganization');
 
-          // 招待リンクデータがあれば登録画面へ
+          // 招待リンクデータがあれば「招待ランディング」へ。
+          // (以前は 'register' 固定だったため、登録済みユーザーが新規登録画面に
+          //  誘導されて加入できず詰まっていた。ランディングでログイン/新規登録を
+          //  選ばせ、どちらでも認証後に自動参加させる)
           const pendingInviteData = localStorage.getItem('pendingInviteData');
           if (pendingInviteData) {
-            setCurrentScreenState('register');
+            setCurrentScreenState('inviteLanding');
           } else {
             setCurrentScreenState('login');
           }
@@ -943,12 +947,32 @@ export default function App() {
             </p>
           </div>
 
+          {/* 招待ランディング: 加入リンクを未ログインで開いたとき */}
+          {currentScreen === 'inviteLanding' && (
+            <InviteLanding
+              organizationName={(() => {
+                try {
+                  const d = localStorage.getItem('pendingInviteData');
+                  return d ? (JSON.parse(d).organizationName || 'この団体') : 'この団体';
+                } catch { return 'この団体'; }
+              })()}
+              onLogin={() => setCurrentScreen('login')}
+              onRegister={() => setCurrentScreen('register')}
+            />
+          )}
+
           {/* フォームの切り替え */}
           {currentScreen === 'login' && (
             <LoginForm
               onSwitchToRegister={() => { setPendingVerifyEmail(null); setCurrentScreen('register'); }}
               onSwitchToPasswordReset={() => setCurrentScreen('passwordReset')}
               onLogin={handleLogin}
+              inviteLinkData={(() => {
+                try {
+                  const d = localStorage.getItem('pendingInviteData');
+                  return d ? JSON.parse(d) : undefined;
+                } catch { return undefined; }
+              })()}
             />
           )}
           {currentScreen === 'register' && (
