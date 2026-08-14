@@ -1564,18 +1564,17 @@ export function Dashboard({
         </div>
       </div>
 
-      {/* 下部タブバー（該当モーダル表示中、またはソフトキーボード表示中は非表示）。
-          キーボード表示時に隠すことで、タブが本文の上にせり上がって画面を覆う
-          不具合を全機能・全画面で防ぐ。 */}
+      {/* 下部タブバー。
+          - 「その他」から個別機能を開いている間(moreSubView != null)は、議事録/部門
+            メンバーと同様にタブバーごと非表示にして機能を全画面で表示する。これに
+            より入力時にタブバーが本文へせり上がる問題を根本から回避する。
+          - 各タブのモーダル表示中/キーボード表示中も非表示。 */}
       <nav className={`bg-white border-t border-gray-200 flex-shrink-0 ${
         keyboardOpen ||
         (activeTab === 'board' && inBoardDetail) ||
         (activeTab === 'calendar' && inCalendarModal) ||
         inProjectModal ||
-        (activeTab === 'more' && moreSubView === 'equipment' && inEquipmentModal) ||
-        (activeTab === 'more' && moreSubView === 'manual' && inManualModal) ||
-        (activeTab === 'more' && moreSubView === 'members' && inMembersDetailView) ||
-        (activeTab === 'more' && moreSubView === 'settings' && inSettingsModal) ||
+        (activeTab === 'more' && moreSubView !== null) ||
         showMeetingMinutes ||
         showDeptMembers
         ? 'hidden' : ''
