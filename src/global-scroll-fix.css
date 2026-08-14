@@ -1,0 +1,29 @@
+/*
+ * pull-to-refresh(引っ張って更新)による再読込フリーズを全画面で無効化するグローバルCSS。
+ *
+ * 症状: どの画面でも、スクロール領域の最上部でさらに上に引っ張る(オーバースクロール)と
+ * 約1秒フリーズする。
+ * 原因: このアプリはルート(Dashboard)が fixed inset-0 で body 自体はスクロールせず、各所の
+ * 入れ子 overflow-y-auto がスクロールを担う。入れ子スクローラの端でのオーバースクロールが
+ * ルート(ビューポート)へ連鎖してブラウザ標準の pull-to-refresh(再読込)を誘発し、
+ * Service Worker のナビゲーション処理(network-first・最大1.5秒待ち)で「約1秒フリーズ」に見える。
+ *
+ * 対策(グローバル・全機能/全画面):
+ * 1) html/body で標準の pull-to-refresh を無効化する(ルートへ連鎖しても発火させない)。
+ * 2) すべてのスクロール領域でオーバースクロールをそのコンテナ内に閉じ込め、そもそも
+ *    ルートへ連鎖させない(入れ子スクローラや inline スタイル漏れの保険)。
+ *
+ * 独自の pull-to-refresh(src/hooks/usePullToRefresh.ts)は JS で touch を監視して動くため、
+ * overscroll-behavior の影響を受けず従来どおり機能する(引っ張って更新は使える)。
+ */
+html,
+body {
+  overscroll-behavior-y: none;
+}
+
+.overflow-y-auto,
+.overflow-auto,
+.overflow-y-scroll,
+.overflow-scroll {
+  overscroll-behavior: contain;
+}

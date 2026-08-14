@@ -3,6 +3,8 @@ import App from "./App.tsx";
 import "./index.css";
 // iOS/iPadOS Safari の入力フォーカス時ズーム対策 (index.css の後に読み込んで優先)
 import "./ios-zoom-fix.css";
+// pull-to-refresh(引っ張って更新)による再読込フリーズを全画面で無効化
+import "./global-scroll-fix.css";
 import { initSupabaseStorage } from "./utils/supabase/client";
 import { setupNativePushListeners } from "./utils/nativePushNotification";
 
