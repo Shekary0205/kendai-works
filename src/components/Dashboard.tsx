@@ -1366,165 +1366,10 @@ export function Dashboard({
             </div>
           )}
 
-          {/* サブビュー（各機能画面） */}
-          {moreSubView === 'accounting' && (
-            <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
-              <AccountingManagement
-                organizationName={organizationName}
-                organizationId={organizationId}
-                currentUserId={userId}
-                currentUserName={userName}
-                currentUserRole={currentUserRole}
-                onBack={() => window.history.back()}
-                initialExpenseId={initialExpenseId}
-                onInitialExpenseHandled={() => setInitialExpenseId(null)}
-              />
-            </div>
-          )}
-          {moreSubView === 'survey' && (
-            <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
-              <Survey
-                organizationName={organizationName}
-                organizationId={organizationId}
-                currentUserId={userId}
-                currentUserName={userName}
-                onBack={() => window.history.back()}
-                onSurveyResponded={(surveyId) => {
-                  const surveyNotifications = notifications.filter(n => !n.read && n.type === 'survey' && n.relatedId === surveyId);
-                  if (surveyNotifications.length > 0) markNotificationsByIdsAsRead(surveyNotifications.map(n => n.id));
-                }}
-                onSurveyClosed={(surveyId) => {
-                  // 締め切られたアンケートを「未回答アンケート」カードや
-                  // バッジから即座に消すため、関連通知を既読化する
-                  const surveyNotifications = notifications.filter(n => !n.read && n.type === 'survey' && n.relatedId === surveyId);
-                  if (surveyNotifications.length > 0) markNotificationsByIdsAsRead(surveyNotifications.map(n => n.id));
-                }}
-                initialSurveyId={initialSurveyId}
-                onInitialSurveyHandled={() => setInitialSurveyId(null)}
-                organizationMembers={members.map(m => ({ id: m.id, name: m.name }))}
-                crossOrgMemberGroups={crossOrgMemberGroups}
-              />
-            </div>
-          )}
-          {moreSubView === 'equipment' && (
-            <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
-              <EquipmentManagement
-                organizationName={organizationName}
-                organizationId={organizationId}
-                currentUserRole={currentUserRole}
-                onBack={() => window.history.back()}
-                onModalOpenChange={setInEquipmentModal}
-              />
-            </div>
-          )}
-          {moreSubView === 'manual' && (
-            <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
-              <div className="px-4 py-4">
-                <button onClick={() => window.history.back()} className="mb-3 flex items-center text-gray-600 hover:text-gray-900 text-sm">
-                  <ArrowLeft className="w-4 h-4 mr-1" />戻る
-                </button>
-                <ManualManagement
-                  organizationName={organizationName}
-                  organizationId={organizationId}
-                  organizationMembers={members}
-                  currentUserId={userId}
-                  currentUserRole={currentUserRole}
-                  onModalOpenChange={setInManualModal}
-                />
-              </div>
-            </div>
-          )}
-          {moreSubView === 'schedule' && (
-            <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
-              <div className="px-4 py-4">
-                <button onClick={() => window.history.back()} className="mb-3 flex items-center text-gray-600 hover:text-gray-900 text-sm">
-                  <ArrowLeft className="w-4 h-4 mr-1" />戻る
-                </button>
-                <ScheduleAdjustment
-                  organizationName={organizationName}
-                  organizationId={organizationId}
-                  currentUserId={userId}
-                  currentUserName={userName}
-                  currentUserRole={currentUserRole}
-                  onBack={() => window.history.back()}
-                />
-              </div>
-            </div>
-          )}
-          {moreSubView === 'drive' && (
-            <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
-              <div className="px-4 py-4">
-                <GoogleDriveSettings
-                  organizationId={organizationId}
-                  organizationName={organizationName}
-                  currentUserRole={currentUserRole}
-                  initialFolder={driveInitialFolder}
-                  onBack={() => {
-                    setDriveInitialFolder(null);
-                    window.history.back();
-                  }}
-                />
-              </div>
-            </div>
-          )}
-          {moreSubView === 'gmail' && (
-            <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
-              <div className="px-4 py-4">
-                <GmailSettings
-                  organizationId={organizationId}
-                  organizationName={organizationName}
-                  currentUserId={userId}
-                  currentUserName={userName}
-                  currentUserRole={currentUserRole}
-                  onBack={() => window.history.back()}
-                />
-              </div>
-            </div>
-          )}
-          {moreSubView === 'members' && (
-            <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
-              <MemberManagement
-                organizationName={organizationName}
-                organizationId={organizationId}
-                currentUser={userName}
-                currentUserId={userId}
-                currentUserRole={currentUserRole}
-                onBack={() => window.history.back()}
-                onModalOpenChange={setInMembersDetailView}
-              />
-            </div>
-          )}
-          {moreSubView === 'settings' && (
-            <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
-              <SettingsComponent
-                organizationName={organizationName}
-                organizationId={organizationId}
-                currentUser={userName}
-                currentUserId={userId}
-                currentUserRole={currentUserRole}
-                onBack={() => window.history.back()}
-                onOrganizationJoined={onOrganizationJoined}
-                onOrganizationDeleted={onBackToOrganizationSelector}
-                onModalOpenChange={setInSettingsModal}
-              />
-            </div>
-          )}
-          {moreSubView === 'adminSettings' && currentUserRole === 'admin' && (
-            <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
-              <SettingsComponent
-                mode="admin"
-                organizationName={organizationName}
-                organizationId={organizationId}
-                currentUser={userName}
-                currentUserId={userId}
-                currentUserRole={currentUserRole}
-                onBack={() => window.history.back()}
-                onOrganizationJoined={onOrganizationJoined}
-                onOrganizationDeleted={onBackToOrganizationSelector}
-                onModalOpenChange={setInSettingsModal}
-              />
-            </div>
-          )}
+          {/* 各機能画面(会計/アンケート/…)はルート直下のfixedオーバーレイへ移動した。
+              iOS Safariでは will-change/overflow を持つ祖先の内側の position:fixed が
+              ビューポート基準にならずヘッダーが残るため、議事録/部門メンバーと同じ
+              「ルート直下」階層で描画する。ここ(その他タブ内)にはメニューのみ残す。 */}
         </div>
         </div>
       </div>
@@ -1674,6 +1519,169 @@ export function Dashboard({
               <button onClick={() => setShowAnnouncementDetail(null)} className="flex-1 px-4 py-2 border-2 border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50">閉じる</button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* ===== その他タブの各機能画面（ルート直下のフルスクリーンオーバーレイ） =====
+          iOS Safari では will-change/overflow を持つ祖先の内側の position:fixed が
+          ビューポート基準にならずヘッダーが残るため、議事録/部門メンバーと同階層
+          （ルート直下）で描画する。上余白は全機能で「safe-area + 16px」に統一。 */}
+      {activeTab === 'more' && moreSubView === 'accounting' && (
+        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 16px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+          <AccountingManagement
+            organizationName={organizationName}
+            organizationId={organizationId}
+            currentUserId={userId}
+            currentUserName={userName}
+            currentUserRole={currentUserRole}
+            onBack={() => window.history.back()}
+            initialExpenseId={initialExpenseId}
+            onInitialExpenseHandled={() => setInitialExpenseId(null)}
+          />
+        </div>
+      )}
+      {activeTab === 'more' && moreSubView === 'survey' && (
+        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 16px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+          <Survey
+            organizationName={organizationName}
+            organizationId={organizationId}
+            currentUserId={userId}
+            currentUserName={userName}
+            onBack={() => window.history.back()}
+            onSurveyResponded={(surveyId) => {
+              const surveyNotifications = notifications.filter(n => !n.read && n.type === 'survey' && n.relatedId === surveyId);
+              if (surveyNotifications.length > 0) markNotificationsByIdsAsRead(surveyNotifications.map(n => n.id));
+            }}
+            onSurveyClosed={(surveyId) => {
+              // 締め切られたアンケートを「未回答アンケート」カードや
+              // バッジから即座に消すため、関連通知を既読化する
+              const surveyNotifications = notifications.filter(n => !n.read && n.type === 'survey' && n.relatedId === surveyId);
+              if (surveyNotifications.length > 0) markNotificationsByIdsAsRead(surveyNotifications.map(n => n.id));
+            }}
+            initialSurveyId={initialSurveyId}
+            onInitialSurveyHandled={() => setInitialSurveyId(null)}
+            organizationMembers={members.map(m => ({ id: m.id, name: m.name }))}
+            crossOrgMemberGroups={crossOrgMemberGroups}
+          />
+        </div>
+      )}
+      {activeTab === 'more' && moreSubView === 'equipment' && (
+        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 16px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+          <EquipmentManagement
+            organizationName={organizationName}
+            organizationId={organizationId}
+            currentUserRole={currentUserRole}
+            onBack={() => window.history.back()}
+            onModalOpenChange={setInEquipmentModal}
+          />
+        </div>
+      )}
+      {activeTab === 'more' && moreSubView === 'manual' && (
+        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+          <div className="px-4 py-4">
+            <button onClick={() => window.history.back()} className="mb-3 flex items-center text-gray-600 hover:text-gray-900 text-sm">
+              <ArrowLeft className="w-4 h-4 mr-1" />戻る
+            </button>
+            <ManualManagement
+              organizationName={organizationName}
+              organizationId={organizationId}
+              organizationMembers={members}
+              currentUserId={userId}
+              currentUserRole={currentUserRole}
+              onModalOpenChange={setInManualModal}
+            />
+          </div>
+        </div>
+      )}
+      {activeTab === 'more' && moreSubView === 'schedule' && (
+        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+          <div className="px-4 py-4">
+            <button onClick={() => window.history.back()} className="mb-3 flex items-center text-gray-600 hover:text-gray-900 text-sm">
+              <ArrowLeft className="w-4 h-4 mr-1" />戻る
+            </button>
+            <ScheduleAdjustment
+              organizationName={organizationName}
+              organizationId={organizationId}
+              currentUserId={userId}
+              currentUserName={userName}
+              currentUserRole={currentUserRole}
+              onBack={() => window.history.back()}
+            />
+          </div>
+        </div>
+      )}
+      {activeTab === 'more' && moreSubView === 'drive' && (
+        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+          <div className="px-4 py-4">
+            <GoogleDriveSettings
+              organizationId={organizationId}
+              organizationName={organizationName}
+              currentUserRole={currentUserRole}
+              initialFolder={driveInitialFolder}
+              onBack={() => {
+                setDriveInitialFolder(null);
+                window.history.back();
+              }}
+            />
+          </div>
+        </div>
+      )}
+      {activeTab === 'more' && moreSubView === 'gmail' && (
+        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+          <div className="px-4 py-4">
+            <GmailSettings
+              organizationId={organizationId}
+              organizationName={organizationName}
+              currentUserId={userId}
+              currentUserName={userName}
+              currentUserRole={currentUserRole}
+              onBack={() => window.history.back()}
+            />
+          </div>
+        </div>
+      )}
+      {activeTab === 'more' && moreSubView === 'members' && (
+        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 16px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+          <MemberManagement
+            organizationName={organizationName}
+            organizationId={organizationId}
+            currentUser={userName}
+            currentUserId={userId}
+            currentUserRole={currentUserRole}
+            onBack={() => window.history.back()}
+            onModalOpenChange={setInMembersDetailView}
+          />
+        </div>
+      )}
+      {activeTab === 'more' && moreSubView === 'settings' && (
+        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 16px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+          <SettingsComponent
+            organizationName={organizationName}
+            organizationId={organizationId}
+            currentUser={userName}
+            currentUserId={userId}
+            currentUserRole={currentUserRole}
+            onBack={() => window.history.back()}
+            onOrganizationJoined={onOrganizationJoined}
+            onOrganizationDeleted={onBackToOrganizationSelector}
+            onModalOpenChange={setInSettingsModal}
+          />
+        </div>
+      )}
+      {activeTab === 'more' && moreSubView === 'adminSettings' && currentUserRole === 'admin' && (
+        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 16px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+          <SettingsComponent
+            mode="admin"
+            organizationName={organizationName}
+            organizationId={organizationId}
+            currentUser={userName}
+            currentUserId={userId}
+            currentUserRole={currentUserRole}
+            onBack={() => window.history.back()}
+            onOrganizationJoined={onOrganizationJoined}
+            onOrganizationDeleted={onBackToOrganizationSelector}
+            onModalOpenChange={setInSettingsModal}
+          />
         </div>
       )}
 
