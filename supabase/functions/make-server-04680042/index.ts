@@ -7059,6 +7059,277 @@ app.get("/make-server-04680042/organizations/:organizationId/drive-meta/:fileId"
 });
 
 // =====================================================
+// Google 2段階認証 (TOTP) ゲート エンドポイント
+// =====================================================
+// 団体の共有 Google アカウントの 2段階認証コード (RFC 6238 / Google 認証
+// システム互換: SHA-1, 6桁, 30秒) をサーバー側でのみ生成し、発行のたびに
+// 「誰が・いつ・どの端末/IP から」を記録する。secret はクライアントへ返さない。
+// テーブル: organization_totp_secrets / totp_code_logs (022_google_totp.sql)
+
+const TOTP_BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+
+function totpBase32Decode(input: string): Uint8Array | null {
+  const clean = String(input).toUpperCase().replace(/[\s-]/g, '').replace(/=+$/, '');
+  if (!clean || /[^A-Z2-7]/.test(clean)) return null;
+  let bits = 0, value = 0;
+  const out: number[] = [];
+  for (const ch of clean) {
+    value = (value << 5) | TOTP_BASE32_ALPHABET.indexOf(ch);
+    bits += 5;
+    if (bits >= 8) {
+      out.push((value >>> (bits - 8)) & 0xff);
+      bits -= 8;
+    }
+  }
+  return new Uint8Array(out);
+}
+
+// 現在時刻の TOTP コードと残り秒数を返す。secret が不正なら null。
+async function generateTotp(secretBase32: string): Promise<{ code: string; expiresIn: number } | null> {
+  const key = totpBase32Decode(secretBase32);
+  if (!key || key.length < 10) return null;
+  const now = Date.now();
+  const counter = Math.floor(now / 1000 / 30);
+  const buf = new ArrayBuffer(8);
+  const view = new DataView(buf);
+  view.setUint32(0, Math.floor(counter / 0x100000000));
+  view.setUint32(4, counter >>> 0);
+  const cryptoKey = await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']);
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', cryptoKey, buf));
+  const offset = sig[sig.length - 1] & 0x0f;
+  const binCode = ((sig[offset] & 0x7f) << 24) | (sig[offset + 1] << 16) | (sig[offset + 2] << 8) | sig[offset + 3];
+  const code = String(binCode % 1_000_000).padStart(6, '0');
+  const expiresIn = 30 - (Math.floor(now / 1000) % 30);
+  return { code, expiresIn };
+}
+
+// 設定状態の確認 (メンバー全員)
+app.get("/make-server-04680042/organizations/:organizationId/totp/status", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    const supabase = createClient();
+    const { data: { user } } = await supabase.auth.getUser(accessToken);
+    if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
+
+    const { data: row } = await supabase
+      .from('organization_totp_secrets')
+      .select('label, updated_at')
+      .eq('organization_id', organizationId)
+      .maybeSingle();
+    return c.json({
+      success: true,
+      configured: !!row,
+      label: row?.label || null,
+      updatedAt: row?.updated_at || null,
+    });
+  } catch (error: any) {
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// セットアップキーの登録/再登録 (管理者のみ)
+app.post("/make-server-04680042/organizations/:organizationId/totp/setup", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    const supabase = createClient();
+    const { data: { user } } = await supabase.auth.getUser(accessToken);
+    if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
+    if (membership.role !== 'admin') return c.json({ error: '管理者権限が必要です' }, 403);
+
+    const body = await c.req.json().catch(() => ({}));
+    const rawSecret = typeof body?.secret === 'string' ? body.secret : '';
+    const label = typeof body?.label === 'string' ? body.label.slice(0, 200) : null;
+    const normalized = rawSecret.toUpperCase().replace(/[\s-]/g, '').replace(/=+$/, '');
+    const totp = await generateTotp(normalized);
+    if (!totp) {
+      return c.json({ error: 'セットアップキーが不正です (Base32 形式で16文字以上を入力してください)' }, 400);
+    }
+
+    const { error: upsertError } = await supabase.from('organization_totp_secrets').upsert({
+      organization_id: organizationId,
+      secret: normalized,
+      label,
+      created_by: user.id,
+      updated_at: new Date().toISOString(),
+    });
+    if (upsertError) {
+      console.error('totp setup upsert error:', upsertError);
+      return c.json({ error: '保存に失敗しました' }, 500);
+    }
+    // Google 側の有効化確認にすぐ使えるよう現在のコードも返す。ただし発行
+    // ログに記録できた場合のみ (setup 自体の実行者は created_by で別途記録済み。
+    // 記録に失敗したときはフロントが「コード」タブから再発行させる)
+    const logged = await insertTotpCodeLog(supabase, c, organizationId, user.id);
+    return c.json({
+      success: true,
+      code: logged ? totp.code : null,
+      expiresIn: logged ? totp.expiresIn : null,
+    });
+  } catch (error: any) {
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// コード発行ログの記録 (発行者名は public_user_profiles から取得)。
+// 記録できたら true。監査台帳が欠落しないよう、呼び出し元は false のとき
+// コードを返さないこと (フェイルクローズ)。
+async function insertTotpCodeLog(supabase: any, c: any, organizationId: string, userId: string): Promise<boolean> {
+  try {
+    let userName: string | null = null;
+    const { data: prof } = await supabase
+      .from('public_user_profiles').select('name, email').eq('id', userId).maybeSingle();
+    userName = prof?.name || prof?.email || null;
+    // IP はクライアントが偽装できない基盤付与ヘッダーを優先する
+    // (x-forwarded-for の先頭はクライアント自前ヘッダーで上書きされ得る)
+    const ip = (
+      c.req.header('cf-connecting-ip') ||
+      c.req.header('x-real-ip') ||
+      (c.req.header('x-forwarded-for') || '').split(',')[0]
+    ).trim() || null;
+    const userAgent = c.req.header('user-agent') || null;
+    const { error } = await supabase.from('totp_code_logs').insert({
+      organization_id: organizationId,
+      user_id: userId,
+      user_name: userName,
+      ip,
+      user_agent: userAgent,
+    });
+    if (error) {
+      console.error('totp code log insert error:', error);
+      return false;
+    }
+    return true;
+  } catch (e) {
+    console.error('totp code log error:', e);
+    return false;
+  }
+}
+
+// コードの発行 (メンバー全員。発行のたびにログを記録)
+app.post("/make-server-04680042/organizations/:organizationId/totp/code", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    const supabase = createClient();
+    const { data: { user } } = await supabase.auth.getUser(accessToken);
+    if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
+
+    const { data: row } = await supabase
+      .from('organization_totp_secrets')
+      .select('secret')
+      .eq('organization_id', organizationId)
+      .maybeSingle();
+    if (!row) return c.json({ error: '2段階認証がまだ設定されていません' }, 404);
+
+    const totp = await generateTotp(row.secret);
+    if (!totp) return c.json({ error: '保存されているセットアップキーが不正です。管理者に再設定を依頼してください' }, 500);
+
+    // 監査ゲート: 発行記録を保存できない場合はコードを返さない (フェイルクローズ)
+    const logged = await insertTotpCodeLog(supabase, c, organizationId, user.id);
+    if (!logged) {
+      return c.json({ error: '発行記録の保存に失敗したため、コードを発行できません。もう一度お試しください' }, 500);
+    }
+    return c.json({ success: true, code: totp.code, expiresIn: totp.expiresIn });
+  } catch (error: any) {
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// 発行ログ一覧 (管理者のみ)
+app.get("/make-server-04680042/organizations/:organizationId/totp/logs", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    const supabase = createClient();
+    const { data: { user } } = await supabase.auth.getUser(accessToken);
+    if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
+    if (membership.role !== 'admin') return c.json({ error: '管理者権限が必要です' }, 403);
+
+    const limitRaw = parseInt(c.req.query('limit') || '50', 10);
+    const limit = Math.min(Math.max(isNaN(limitRaw) ? 50 : limitRaw, 1), 200);
+    const before = c.req.query('before') || null; // created_at カーソル (これより古いものを返す)
+
+    let query = supabase
+      .from('totp_code_logs')
+      .select('id, user_id, user_name, ip, user_agent, created_at')
+      .eq('organization_id', organizationId)
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    if (before) query = query.lt('created_at', before);
+    const { data: logs, error } = await query;
+    if (error) {
+      console.error('totp logs select error:', error);
+      return c.json({ error: 'ログの取得に失敗しました' }, 500);
+    }
+    return c.json({
+      success: true,
+      logs: (logs || []).map((l: any) => ({
+        id: l.id,
+        userId: l.user_id,
+        userName: l.user_name,
+        ip: l.ip,
+        userAgent: l.user_agent,
+        createdAt: l.created_at,
+      })),
+      hasMore: (logs || []).length === limit,
+    });
+  } catch (error: any) {
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// 設定の解除 (管理者のみ。発行ログは履歴として残す)
+app.delete("/make-server-04680042/organizations/:organizationId/totp", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    const supabase = createClient();
+    const { data: { user } } = await supabase.auth.getUser(accessToken);
+    if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
+    if (membership.role !== 'admin') return c.json({ error: '管理者権限が必要です' }, 403);
+
+    const { error } = await supabase
+      .from('organization_totp_secrets')
+      .delete()
+      .eq('organization_id', organizationId);
+    if (error) {
+      console.error('totp delete error:', error);
+      return c.json({ error: '解除に失敗しました' }, 500);
+    }
+    return c.json({ success: true });
+  } catch (error: any) {
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// =====================================================
 // Gmail 連携 エンドポイント
 // =====================================================
 
