@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Calendar, Newspaper, Users, Settings, LogOut, ArrowLeft, Plus, Folder, BookOpen, Megaphone, X, Check, Trash2, Clock, Loader2, Package, ClipboardList, Building2, Wallet, Home, Menu, FileText, RefreshCw, HardDrive, Mail, ShieldCheck } from 'lucide-react';
+import { Calendar, Newspaper, Users, Settings, LogOut, ArrowLeft, Plus, Folder, BookOpen, Megaphone, X, Check, Trash2, Clock, Loader2, Package, ClipboardList, Building2, Wallet, Home, Menu, FileText, RefreshCw, HardDrive, Mail, ShieldCheck, MonitorSmartphone } from 'lucide-react';
 import { ConfirmDialog } from './ConfirmDialog';
 import { SharedCalendar } from './SharedCalendar';
 import { Settings as SettingsComponent } from './Settings';
@@ -17,6 +17,7 @@ import { MeetingMinutes } from './MeetingMinutes';
 import { DepartmentMembers } from './DepartmentMembers';
 import { GoogleDriveSettings } from './GoogleDriveSettings';
 import { GmailSettings } from './GmailSettings';
+import { LoginDevices } from './LoginDevices';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { useIOSPWA } from '../hooks/useIOSPWA';
@@ -51,7 +52,7 @@ interface DashboardProps {
 }
 
 type TabType = 'home' | 'board' | 'calendar' | 'projects' | 'more';
-type MoreSubView = null | 'accounting' | 'survey' | 'equipment' | 'manual' | 'members' | 'settings' | 'adminSettings' | 'drive' | 'gmail' | 'schedule';
+type MoreSubView = null | 'accounting' | 'survey' | 'equipment' | 'manual' | 'members' | 'settings' | 'adminSettings' | 'drive' | 'gmail' | 'schedule' | 'devices';
 
 export function Dashboard({
   organizationName,
@@ -201,7 +202,7 @@ export function Dashboard({
   const [moreSubView, setMoreSubViewState] = useState<MoreSubView>(() => {
     const params = new URLSearchParams(window.location.search);
     const sub = params.get('sub');
-    if (sub && ['accounting', 'survey', 'equipment', 'manual', 'members', 'settings', 'drive', 'gmail', 'schedule'].includes(sub)) {
+    if (sub && ['accounting', 'survey', 'equipment', 'manual', 'members', 'settings', 'drive', 'gmail', 'schedule', 'devices'].includes(sub)) {
       return sub as MoreSubView;
     }
     return null;
@@ -927,6 +928,7 @@ export function Dashboard({
     { id: 'drive' as MoreSubView, label: 'Google Drive', icon: HardDrive, bgColor: 'bg-blue-100', iconColor: 'text-blue-600', badge: 0 },
     { id: 'gmail' as MoreSubView, label: 'Gmail', icon: Mail, bgColor: 'bg-red-100', iconColor: 'text-red-600', badge: 0 },
     { id: 'members' as MoreSubView, label: 'メンバー管理', icon: Users, bgColor: 'bg-purple-100', iconColor: 'text-purple-600', badge: 0 },
+    { id: 'devices' as MoreSubView, label: 'ログイン端末', icon: MonitorSmartphone, bgColor: 'bg-indigo-100', iconColor: 'text-indigo-600', badge: 0 },
     { id: 'settings' as MoreSubView, label: '設定', icon: Settings, bgColor: 'bg-gray-100', iconColor: 'text-gray-600', badge: 0 },
     // 管理者のみ表示（招待コード・団体削除などの管理機能。表示制御は描画時に id で判定）
     { id: 'adminSettings' as MoreSubView, label: '管理者設定', icon: ShieldCheck, bgColor: 'bg-indigo-100', iconColor: 'text-indigo-600', badge: 0 },
@@ -1637,6 +1639,13 @@ export function Dashboard({
               currentUserRole={currentUserRole}
               onBack={() => window.history.back()}
             />
+          </div>
+        </div>
+      )}
+      {activeTab === 'more' && moreSubView === 'devices' && (
+        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+          <div className="px-4 py-4">
+            <LoginDevices onBack={() => window.history.back()} />
           </div>
         </div>
       )}
