@@ -7171,11 +7171,12 @@ app.post("/make-server-04680042/organizations/:organizationId/totp/setup", async
     // Google 側の有効化確認にすぐ使えるよう現在のコードも返す。ただし発行
     // ログに記録できた場合のみ (setup 自体の実行者は created_by で別途記録済み。
     // 記録に失敗したときはフロントが「コード」タブから再発行させる)
-    const logged = await insertTotpCodeLog(supabase, c, organizationId, user.id);
+    const logId = await insertTotpCodeLog(supabase, c, organizationId, user.id);
     return c.json({
       success: true,
-      code: logged ? totp.code : null,
-      expiresIn: logged ? totp.expiresIn : null,
+      code: logId ? totp.code : null,
+      expiresIn: logId ? totp.expiresIn : null,
+      logId,
     });
   } catch (error: any) {
     return c.json({ error: `エラー: ${error.message}` }, 500);
@@ -7183,9 +7184,9 @@ app.post("/make-server-04680042/organizations/:organizationId/totp/setup", async
 });
 
 // コード発行ログの記録 (発行者名は public_user_profiles から取得)。
-// 記録できたら true。監査台帳が欠落しないよう、呼び出し元は false のとき
-// コードを返さないこと (フェイルクローズ)。
-async function insertTotpCodeLog(supabase: any, c: any, organizationId: string, userId: string): Promise<boolean> {
+// 記録できたら挿入したログの id、失敗したら null。監査台帳が欠落しないよう、
+// 呼び出し元は null のときコードを返さないこと (フェイルクローズ)。
+async function insertTotpCodeLog(supabase: any, c: any, organizationId: string, userId: string): Promise<string | null> {
   try {
     let userName: string | null = null;
     const { data: prof } = await supabase
@@ -7199,21 +7200,100 @@ async function insertTotpCodeLog(supabase: any, c: any, organizationId: string, 
       (c.req.header('x-forwarded-for') || '').split(',')[0]
     ).trim() || null;
     const userAgent = c.req.header('user-agent') || null;
-    const { error } = await supabase.from('totp_code_logs').insert({
+    const { data: inserted, error } = await supabase.from('totp_code_logs').insert({
       organization_id: organizationId,
       user_id: userId,
       user_name: userName,
       ip,
       user_agent: userAgent,
-    });
+    }).select('id').single();
     if (error) {
       console.error('totp code log insert error:', error);
-      return false;
+      return null;
     }
-    return true;
+    return inserted?.id || null;
   } catch (e) {
     console.error('totp code log error:', e);
-    return false;
+    return null;
+  }
+}
+
+// Google がアカウント自身へ送るセキュリティ通知メール (新しい端末/ブラウザでの
+// ログイン等) を既存の Gmail 連携 (readonly) で取り込み、発行ログと時刻で突合する。
+// 通知時刻の 15分前〜5分後にあった直近のコード発行を「使用された可能性が高い」
+// として matched_log_id に紐づける。
+// ログイン系の通知のみ発行ログと突合する (no-reply@accounts.google.com は
+// パスワード変更・セキュリティ診断等も送るため、無条件に突合すると誤帰属になる)
+const LOGIN_ALERT_SUBJECT_RE = /ログイン|サインイン|sign[\s-]?in|新しい(デバイス|端末)|new device|セキュリティ通知|critical security alert/i;
+
+async function scanGoogleLoginAlerts(supabase: any, organizationId: string): Promise<{ scanned: boolean; notConnected?: boolean; error?: string }> {
+  try {
+    // Gmail 未連携は「エラー」ではなく機能無効として扱う (恒常エラー表示の防止)
+    const { data: tokenRow } = await supabase
+      .from('organization_gmail_tokens')
+      .select('organization_id')
+      .eq('organization_id', organizationId)
+      .maybeSingle();
+    if (!tokenRow) return { scanned: false, notConnected: true };
+
+    const tok = await getOrgGmailAccessToken(supabase, organizationId);
+    if ('error' in tok) return { scanned: false, error: tok.error };
+
+    const q = encodeURIComponent('from:no-reply@accounts.google.com newer_than:7d');
+    const listRes = await gmailFetch(tok.token, `/users/me/messages?q=${q}&maxResults=30`);
+    if (!listRes.ok) return { scanned: false, error: `Gmail API エラー (${listRes.status})` };
+    const list = await listRes.json();
+    const ids: string[] = (list.messages || []).map((m: any) => m.id);
+
+    if (ids.length > 0) {
+      const { data: existing } = await supabase
+        .from('google_login_alerts')
+        .select('gmail_message_id')
+        .eq('organization_id', organizationId)
+        .in('gmail_message_id', ids);
+      const known = new Set((existing || []).map((r: any) => r.gmail_message_id));
+      const newIds = ids.filter((id) => !known.has(id)).slice(0, 15);
+
+      for (const id of newIds) {
+        const msgRes = await gmailFetch(tok.token, `/users/me/messages/${id}?format=metadata&metadataHeaders=Subject`);
+        if (!msgRes.ok) continue;
+        const msg = await msgRes.json();
+        const subject = (msg.payload?.headers || []).find((h: any) => (h.name || '').toLowerCase() === 'subject')?.value || '';
+        const occurredAt = msg.internalDate ? new Date(parseInt(msg.internalDate, 10)).toISOString() : null;
+
+        let matchedLogId: string | null = null;
+        if (occurredAt && LOGIN_ALERT_SUBJECT_RE.test(subject)) {
+          const t = new Date(occurredAt).getTime();
+          const { data: cand } = await supabase
+            .from('totp_code_logs')
+            .select('id, created_at')
+            .eq('organization_id', organizationId)
+            .gte('created_at', new Date(t - 15 * 60_000).toISOString())
+            .lte('created_at', new Date(t + 5 * 60_000).toISOString())
+            .order('created_at', { ascending: false })
+            .limit(1);
+          matchedLogId = cand?.[0]?.id || null;
+        }
+
+        await supabase.from('google_login_alerts').upsert({
+          organization_id: organizationId,
+          gmail_message_id: id,
+          occurred_at: occurredAt,
+          subject,
+          snippet: msg.snippet || null,
+          matched_log_id: matchedLogId,
+        });
+      }
+    }
+
+    await supabase
+      .from('organization_totp_secrets')
+      .update({ login_scan_at: new Date().toISOString() })
+      .eq('organization_id', organizationId);
+    return { scanned: true };
+  } catch (e: any) {
+    console.error('scanGoogleLoginAlerts error:', e);
+    return { scanned: false, error: e?.message || 'スキャンに失敗しました' };
   }
 }
 
@@ -7242,11 +7322,11 @@ app.post("/make-server-04680042/organizations/:organizationId/totp/code", async 
     if (!totp) return c.json({ error: '保存されているセットアップキーが不正です。管理者に再設定を依頼してください' }, 500);
 
     // 監査ゲート: 発行記録を保存できない場合はコードを返さない (フェイルクローズ)
-    const logged = await insertTotpCodeLog(supabase, c, organizationId, user.id);
-    if (!logged) {
+    const logId = await insertTotpCodeLog(supabase, c, organizationId, user.id);
+    if (!logId) {
       return c.json({ error: '発行記録の保存に失敗したため、コードを発行できません。もう一度お試しください' }, 500);
     }
-    return c.json({ success: true, code: totp.code, expiresIn: totp.expiresIn });
+    return c.json({ success: true, code: totp.code, expiresIn: totp.expiresIn, logId });
   } catch (error: any) {
     return c.json({ error: `エラー: ${error.message}` }, 500);
   }
@@ -7271,9 +7351,31 @@ app.get("/make-server-04680042/organizations/:organizationId/totp/logs", async (
     const limit = Math.min(Math.max(isNaN(limitRaw) ? 50 : limitRaw, 1), 200);
     const before = c.req.query('before') || null; // created_at カーソル (これより古いものを返す)
 
+    // 1ページ目の表示時、前回スキャンから5分以上経っていれば Google の
+    // セキュリティ通知メール (ログイン検知) を取り込む
+    let scanError: string | null = null;
+    let gmailConnected = true;
+    if (!before) {
+      const { data: secretRow } = await supabase
+        .from('organization_totp_secrets')
+        .select('login_scan_at')
+        .eq('organization_id', organizationId)
+        .maybeSingle();
+      if (secretRow) {
+        const lastScan = secretRow.login_scan_at ? new Date(secretRow.login_scan_at).getTime() : 0;
+        if (Date.now() - lastScan > 5 * 60_000) {
+          const scan = await scanGoogleLoginAlerts(supabase, organizationId);
+          if (!scan.scanned) {
+            if (scan.notConnected) gmailConnected = false;
+            else scanError = scan.error || null;
+          }
+        }
+      }
+    }
+
     let query = supabase
       .from('totp_code_logs')
-      .select('id, user_id, user_name, ip, user_agent, created_at')
+      .select('id, user_id, user_name, ip, user_agent, created_at, used_reported_at')
       .eq('organization_id', organizationId)
       .order('created_at', { ascending: false })
       .limit(limit);
@@ -7283,6 +7385,33 @@ app.get("/make-server-04680042/organizations/:organizationId/totp/logs", async (
       console.error('totp logs select error:', error);
       return c.json({ error: 'ログの取得に失敗しました' }, 500);
     }
+
+    // ログイン検知 (1ページ目のみ)。突合相手の発行者名も解決して返す
+    let alerts: any[] = [];
+    if (!before) {
+      const { data: alertRows } = await supabase
+        .from('google_login_alerts')
+        .select('gmail_message_id, occurred_at, subject, snippet, matched_log_id')
+        .eq('organization_id', organizationId)
+        .order('occurred_at', { ascending: false, nullsFirst: false })
+        .limit(30);
+      const matchedIds = (alertRows || []).map((a: any) => a.matched_log_id).filter(Boolean);
+      const matchedMap: Record<string, string | null> = {};
+      if (matchedIds.length > 0) {
+        const { data: matchedLogs } = await supabase
+          .from('totp_code_logs').select('id, user_name').in('id', matchedIds);
+        for (const m of matchedLogs || []) matchedMap[m.id] = m.user_name;
+      }
+      alerts = (alertRows || []).map((a: any) => ({
+        id: a.gmail_message_id,
+        occurredAt: a.occurred_at,
+        subject: a.subject,
+        snippet: a.snippet,
+        matchedLogId: a.matched_log_id,
+        matchedUserName: a.matched_log_id ? (matchedMap[a.matched_log_id] || null) : null,
+      }));
+    }
+
     return c.json({
       success: true,
       logs: (logs || []).map((l: any) => ({
@@ -7292,9 +7421,57 @@ app.get("/make-server-04680042/organizations/:organizationId/totp/logs", async (
         ip: l.ip,
         userAgent: l.user_agent,
         createdAt: l.created_at,
+        usedReportedAt: l.used_reported_at,
       })),
       hasMore: (logs || []).length === limit,
+      alerts,
+      scanError,
+      gmailConnected,
     });
+  } catch (error: any) {
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// 「このコードでログインした」の自己申告 (発行者本人のみ・自分の発行記録のみ)
+app.post("/make-server-04680042/organizations/:organizationId/totp/code/:logId/used", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const logId = c.req.param('logId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(logId)) {
+      return c.json({ error: '不正なIDです' }, 400);
+    }
+    const supabase = createClient();
+    const { data: { user } } = await supabase.auth.getUser(accessToken);
+    if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
+
+    const { data: updated, error } = await supabase
+      .from('totp_code_logs')
+      .update({ used_reported_at: new Date().toISOString() })
+      .eq('id', logId)
+      .eq('organization_id', organizationId)
+      .eq('user_id', user.id)
+      .is('used_reported_at', null)
+      .select('id');
+    if (error) {
+      console.error('totp used report error:', error);
+      return c.json({ error: '記録に失敗しました' }, 500);
+    }
+    if (!updated || updated.length === 0) {
+      // 既に報告済みなら成功扱い。存在しない/他人の記録なら 404
+      const { data: row } = await supabase
+        .from('totp_code_logs').select('used_reported_at')
+        .eq('id', logId).eq('user_id', user.id).eq('organization_id', organizationId).maybeSingle();
+      if (row?.used_reported_at) return c.json({ success: true, already: true });
+      return c.json({ error: '対象の発行記録が見つかりません' }, 404);
+    }
+    return c.json({ success: true });
   } catch (error: any) {
     return c.json({ error: `エラー: ${error.message}` }, 500);
   }

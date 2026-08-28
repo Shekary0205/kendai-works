@@ -42,6 +42,17 @@ interface TotpLog {
   ip: string | null;
   userAgent: string | null;
   createdAt: string;
+  usedReportedAt: string | null;
+}
+
+// Google がアカウント宛に送るセキュリティ通知 (ログイン検知) の取込結果
+interface LoginAlert {
+  id: string;
+  occurredAt: string | null;
+  subject: string | null;
+  snippet: string | null;
+  matchedLogId: string | null;
+  matchedUserName: string | null;
 }
 
 type TotpTab = 'code' | 'logs' | 'settings';
@@ -92,12 +103,16 @@ export function GoogleTotp({
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
 
   // 発行済みコード (expiresIn は 1秒ごとにローカルでカウントダウン)
-  const [issued, setIssued] = useState<{ code: string; expiresIn: number } | null>(null);
+  const [issued, setIssued] = useState<{ code: string; expiresIn: number; logId: string | null; usedReported: boolean } | null>(null);
   const [issuing, setIssuing] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [reportingUsed, setReportingUsed] = useState(false);
 
   // 発行ログ (管理者)
   const [logs, setLogs] = useState<TotpLog[]>([]);
+  const [alerts, setAlerts] = useState<LoginAlert[]>([]);
+  const [scanError, setScanError] = useState<string | null>(null);
+  const [gmailConnected, setGmailConnected] = useState(true);
   const [logsLoading, setLogsLoading] = useState(false);
   const [logsLoaded, setLogsLoaded] = useState(false);
   const [logsHasMore, setLogsHasMore] = useState(false);
@@ -165,7 +180,7 @@ export function GoogleTotp({
       });
       const j = await r.json().catch(() => ({} as any));
       if (!r.ok) throw new Error(j.error || 'コードの発行に失敗しました');
-      setIssued({ code: j.code, expiresIn: j.expiresIn });
+      setIssued({ code: j.code, expiresIn: j.expiresIn, logId: j.logId || null, usedReported: false });
       setError(null);
       // 残りわずかなコードだった場合は期限切れ後に自動で取り直す
       // (再取得後は expiresIn がほぼ30秒になるためループはしない)
@@ -177,6 +192,29 @@ export function GoogleTotp({
       setError(e?.message || 'コードの発行に失敗しました');
     } finally {
       setIssuing(false);
+    }
+  };
+
+  // 「このコードでログインした」の自己申告 (発行記録に used_reported_at が残る)
+  const reportUsed = async () => {
+    if (!issued?.logId || issued.usedReported) return;
+    setReportingUsed(true);
+    try {
+      const headers = await authedHeaders();
+      if (!headers) throw new Error('未ログイン');
+      const r = await fetch(`${apiBase}/organizations/${organizationId}/totp/code/${issued.logId}/used`, {
+        method: 'POST', headers,
+      });
+      const j = await r.json().catch(() => ({} as any));
+      if (!r.ok) throw new Error(j.error || '記録に失敗しました');
+      // 往復中に再発行された場合、新しいコードに誤って「記録済み」を付けない
+      const reportedLogId = issued.logId;
+      setIssued(prev => (prev && prev.logId === reportedLogId ? { ...prev, usedReported: true } : prev));
+      setError(null);
+    } catch (e: any) {
+      setError(e?.message || '記録に失敗しました');
+    } finally {
+      setReportingUsed(false);
     }
   };
 
@@ -202,6 +240,11 @@ export function GoogleTotp({
       const list = (j.logs || []) as TotpLog[];
       setLogs(prev => (more ? [...prev, ...list] : list));
       setLogsHasMore(!!j.hasMore);
+      if (!more) {
+        setAlerts((j.alerts || []) as LoginAlert[]);
+        setScanError(j.scanError || null);
+        setGmailConnected(j.gmailConnected !== false);
+      }
       setLogsLoaded(true);
       setError(null);
     } catch (e: any) {
@@ -243,7 +286,7 @@ export function GoogleTotp({
       setShowSetupForm(false);
       // Google 側の有効化確認にすぐ使えるよう、返ってきたコードを表示してコードタブへ
       // (発行記録に失敗した場合 code は null で返るため、コードタブから発行し直す)
-      setIssued(j.code ? { code: j.code, expiresIn: j.expiresIn } : null);
+      setIssued(j.code ? { code: j.code, expiresIn: j.expiresIn, logId: j.logId || null, usedReported: false } : null);
       setTab('code');
       await loadStatus();
       setError(null);
@@ -288,6 +331,8 @@ export function GoogleTotp({
   ];
   const visibleTabs = tabs.filter(t => !t.adminOnly || isAdmin);
   const codeAlive = !!issued && issued.expiresIn > 0;
+  // ログイン検知と突合済みの発行ログ id (行バッジ表示用)
+  const matchedLogIds = new Set(alerts.filter(a => a.matchedLogId).map(a => a.matchedLogId as string));
 
   return (
     <div className="max-w-2xl mx-auto space-y-4 animate-view-enter">
@@ -445,6 +490,32 @@ export function GoogleTotp({
                       </button>
                     </>
                   )}
+                  {/* ログイン完了の自己申告 (期限切れ後もログイン中の可能性があるため表示し続ける) */}
+                  {issued?.logId && (
+                    <div className="mt-4">
+                      {issued.usedReported ? (
+                        <p className="text-xs text-green-700 inline-flex items-center gap-1" style={{ fontWeight: 600 }}>
+                          <Check className="w-4 h-4" />
+                          ログインを記録しました
+                        </p>
+                      ) : (
+                        <>
+                          <button
+                            onClick={reportUsed}
+                            disabled={reportingUsed}
+                            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 bg-blue-50 text-blue-700 border border-blue-200 rounded-lg text-sm disabled:opacity-50"
+                            style={{ fontWeight: 600 }}
+                          >
+                            {reportingUsed ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                            このコードでログインした (記録する)
+                          </button>
+                          <p className="text-xs text-gray-400 mt-1">
+                            Google へのログインが完了したらタップしてください。発行記録に「ログイン報告」が残ります。
+                          </p>
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
                 <div className="bg-blue-50 border border-blue-200 rounded-2xl p-4 flex items-start gap-3">
                   <ShieldCheck className="w-5 h-5 text-blue-600 flex-shrink-0 mt-0.5" />
@@ -459,6 +530,7 @@ export function GoogleTotp({
 
           {/* ===== 発行ログ (管理者) ===== */}
           {tab === 'logs' && isAdmin && (
+            <>
             <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
               <div className="px-4 sm:px-6 py-3 border-b border-gray-100 flex items-center justify-between">
                 <h3 className="text-gray-900">コード発行ログ</h3>
@@ -505,6 +577,20 @@ export function GoogleTotp({
                             <p className="text-xs text-gray-500 mt-0.5">
                               {d.label}{l.ip ? ` ・ IP: ${l.ip}` : ''}
                             </p>
+                            {(l.usedReportedAt || matchedLogIds.has(l.id)) && (
+                              <div className="flex items-center gap-1 mt-1 flex-wrap">
+                                {l.usedReportedAt && (
+                                  <span className="text-xs px-2 py-1 bg-green-100 text-green-700 rounded-full" style={{ fontWeight: 600 }}>
+                                    ログイン報告あり
+                                  </span>
+                                )}
+                                {matchedLogIds.has(l.id) && (
+                                  <span className="text-xs px-2 py-1 bg-blue-100 text-blue-700 rounded-full" style={{ fontWeight: 600 }}>
+                                    ログイン検知
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </div>
                         </li>
                       );
@@ -525,6 +611,52 @@ export function GoogleTotp({
                 </>
               )}
             </div>
+
+            {/* ログイン検知 (Google がアカウント宛に送るセキュリティ通知の自動取込) */}
+            <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
+              <div className="px-4 sm:px-6 py-3 border-b border-gray-100">
+                <h3 className="text-gray-900">ログイン検知 (Google セキュリティ通知)</h3>
+              </div>
+              <p className="px-4 sm:px-6 py-2 text-xs text-gray-500 bg-gray-50 border-b border-gray-100">
+                Google が新しい端末/ブラウザからのログイン時などにアカウント宛へ送る通知メールを、Gmail 連携で自動取得しています (直近7日)。
+                時刻の近いコード発行と自動で突合します。既知の端末からの再ログインは通知が送られない場合があります。
+              </p>
+              {!gmailConnected && (
+                <p className="px-4 sm:px-6 py-2 text-xs text-blue-800 bg-blue-50 border-b border-gray-100">
+                  Gmail 連携が未設定のため、ログイン検知は利用できません。「その他 → Gmail」から連携すると自動検知が有効になります。
+                </p>
+              )}
+              {scanError && (
+                <p className="px-4 sm:px-6 py-2 text-xs text-red-700 bg-red-50 border-b border-gray-100">
+                  取込エラー: {scanError}
+                </p>
+              )}
+              {alerts.length === 0 ? (
+                <div className="py-8 text-center text-sm text-gray-500">
+                  {gmailConnected ? '直近7日の通知はありません' : '― '}
+                </div>
+              ) : (
+                <ul>
+                  {alerts.map((a, i) => (
+                    <li key={a.id} className={`px-4 sm:px-6 py-3 ${i === 0 ? '' : 'border-t border-gray-100'}`}>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-sm text-gray-900 truncate" style={{ fontWeight: 600 }}>{a.subject || '(件名なし)'}</p>
+                        <span className="text-xs text-gray-400 flex-shrink-0 whitespace-nowrap">
+                          {a.occurredAt ? new Date(a.occurredAt).toLocaleString('ja-JP', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''}
+                        </span>
+                      </div>
+                      {a.snippet && <p className="text-xs text-gray-500 mt-0.5 line-clamp-2">{a.snippet}</p>}
+                      <p className="text-xs mt-1" style={{ color: a.matchedUserName ? '#1d4ed8' : '#9ca3af', fontWeight: a.matchedUserName ? 600 : 400 }}>
+                        {a.matchedUserName
+                          ? `→ この時間帯のコード発行: ${a.matchedUserName}`
+                          : '→ 対応するコード発行なし (コードを使わないログイン・別の通知の可能性)'}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            </>
           )}
 
           {/* ===== 設定 (管理者) ===== */}
