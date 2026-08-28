@@ -700,10 +700,10 @@ export function GoogleTotp({
                   <h3 className="text-gray-900">セットアップキーの登録</h3>
                   <div className="bg-gray-50 rounded-xl p-4 space-y-2">
                     {[
-                      '団体の Google アカウントで「Google アカウント管理 → セキュリティ → 2段階認証プロセス」を開く',
-                      '「認証システム」を追加し、QR コードの画面で「スキャンできない場合」を選んでセットアップキーを表示・コピーする',
+                      '団体の Google アカウントで「Google アカウント管理 → セキュリティ → 2段階認証プロセス」から「認証システム」の設定を開始する (既に認証システムが設定済みの場合は、一度削除して作り直す)',
+                      'QR コードの画面で「スキャンできない場合」を選び、セットアップキーをコピーする。【重要】この画面は閉じたり戻ったりせず開いたままにする (開き直すとキーが変わり、コードが一致しなくなります)',
                       'コピーしたキーを下の欄に貼り付けて保存する',
-                      '保存すると6桁コードが表示されるので、Google 側の確認欄に入力して有効化する',
+                      '保存すると6桁コードが表示されるので、開いたままにした Google の確認欄にすぐ入力して有効化する',
                       'Google が発行するバックアップコードを必ず取得し、管理者が安全な場所に保管する (緊急時のログイン用)',
                     ].map((step, i) => (
                       <div key={i} className="flex items-start gap-2 text-xs text-gray-700">
@@ -717,6 +717,10 @@ export function GoogleTotp({
                       </div>
                     ))}
                   </div>
+                  <p className="text-xs text-gray-500">
+                    Google に「このコードは無効です」と表示される場合は、Google 側のキーとアプリに登録したキーがズレています。
+                    Google 側で認証システムの設定をやり直して新しいセットアップキーを表示し、上の手順どおり「キーを再登録」で登録し直してください。
+                  </p>
                   <div>
                     <label className="text-xs text-gray-600 mb-1 flex" style={{ fontWeight: 600 }}>セットアップキー (必須)</label>
                     <input

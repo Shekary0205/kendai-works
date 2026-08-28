@@ -7237,7 +7237,17 @@ async function scanGoogleLoginAlerts(supabase: any, organizationId: string): Pro
     if (!tokenRow) return { scanned: false, notConnected: true };
 
     const tok = await getOrgGmailAccessToken(supabase, organizationId);
-    if ('error' in tok) return { scanned: false, error: tok.error };
+    if ('error' in tok) {
+      // invalid_grant = パスワード変更やアクセス取り消しで refresh_token が失効。
+      // 生のAPIエラーではなく再連携の案内に変換する
+      if (/invalid_grant|expired or revoked/i.test(tok.error)) {
+        return {
+          scanned: false,
+          error: 'Gmail 連携が失効しています (Google アカウントのパスワード変更やアクセス権の取り消しで発生します)。「その他 → Gmail」で連携を解除し、再連携してください。',
+        };
+      }
+      return { scanned: false, error: tok.error };
+    }
 
     const q = encodeURIComponent('from:no-reply@accounts.google.com newer_than:7d');
     const listRes = await gmailFetch(tok.token, `/users/me/messages?q=${q}&maxResults=30`);
