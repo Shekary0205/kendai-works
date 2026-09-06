@@ -7,6 +7,7 @@
  */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Loader2, MapPin, Clock, Users, CheckCircle2, X } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -400,9 +401,10 @@ export function AttendanceSection({ organizationId, currentUserId, userRole = 'm
         )}
       </div>
 
-      {/* 出席者一覧モーダル */}
-      {attendanceListEventId && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4 bg-black/50" onClick={() => setAttendanceListEventId(null)}>
+      {/* 出席者一覧モーダル（createPortalでoverflow:hidden/will-change親のクリップ・
+          下部タブバー被りを回避。下端アンカーなので safe-area 分の下余白も確保する） */}
+      {attendanceListEventId && createPortal(
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4 bg-black/50" style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))' }} onClick={() => setAttendanceListEventId(null)}>
           <div className="bg-white w-full max-w-md sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden" style={{ maxHeight: '80vh' }} onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between p-4 border-b">
               <h3 className="font-bold text-gray-900">出席状況</h3>
@@ -473,7 +475,8 @@ export function AttendanceSection({ organizationId, currentUserId, userRole = 'm
               )}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </>
   );
