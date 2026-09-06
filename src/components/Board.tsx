@@ -23,7 +23,7 @@ interface BoardProps {
   organizationName: string;
   currentUserId: string;
   currentUserName: string;
-  currentUserRole: 'admin' | 'member' | 'accountant' | 'secretary';
+  currentUserRole: 'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager';
   organizationMembers?: BoardMember[];
   initialPostId?: string;
   onClearInitialPost?: () => void;

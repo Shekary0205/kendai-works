@@ -47,7 +47,7 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
   const supabase = createClient();
   const [view, setView] = useState<'list' | 'results'>('list');
   const [polls, setPolls] = useState<Poll[]>([]);
-  const [isAdmin, setIsAdmin] = useState(currentUserRole === 'admin');
+  const [isAdmin, setIsAdmin] = useState(currentUserRole === 'admin' || currentUserRole === 'attendance_manager');
   const [loading, setLoading] = useState(true);
 
   // 作成フォーム

@@ -65,7 +65,7 @@ interface EquipmentHistory {
 interface EquipmentManagementProps {
   organizationName: string;
   organizationId: string;
-  currentUserRole?: 'admin' | 'member' | 'accountant' | 'secretary';
+  currentUserRole?: 'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager';
   onBack: () => void;
   onModalOpenChange?: (open: boolean) => void;
 }

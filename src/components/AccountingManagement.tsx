@@ -64,7 +64,7 @@ interface AccountingManagementProps {
   organizationId: string;
   currentUserId: string;
   currentUserName: string;
-  currentUserRole: 'admin' | 'member' | 'accountant' | 'secretary';
+  currentUserRole: 'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager';
   onBack: () => void;
   initialExpenseId?: string | null;
   onInitialExpenseHandled?: () => void;

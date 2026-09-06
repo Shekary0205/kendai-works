@@ -83,7 +83,7 @@ interface SharedCalendarProps {
   organizationId: string;
   organizationMembers: Member[];
   currentUserId: string;
-  userRole?: 'admin' | 'member';
+  userRole?: 'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager';
   onNavigateToTask?: (taskId: string, projectId?: string) => void;
   initialShowTasks?: boolean;
   onShowTasksChange?: (show: boolean) => void;
@@ -1365,7 +1365,7 @@ interface EventDetailModalProps {
   organizationName: string;
   organizationMembers: Member[];
   currentUserId: string;
-  userRole: 'admin' | 'member';
+  userRole: 'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager';
   onClose: () => void;
   onEdit: () => void;
   onDelete: (eventId: string) => Promise<void>;
@@ -1395,9 +1395,10 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
   eventEndTime?: string;
   organizationName?: string;
   organizationMembers?: Member[];
-  userRole?: 'admin' | 'member' | 'accountant' | 'secretary';
+  userRole?: 'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager';
 }) {
-  const isAdmin = userRole === 'admin';
+  // 出席の訂正・出席状況の管理は管理者に加え「一般メンバー(出席管理)」も可能
+  const isAdmin = userRole === 'admin' || userRole === 'attendance_manager';
   const [attendees, setAttendees] = useState<AttendeeProfile[]>([]);
   const [absentees, setAbsentees] = useState<AttendeeProfile[]>([]);
   const [loading, setLoading] = useState(true);
@@ -2379,7 +2380,7 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
   const supabase = createClient();
 
   // 共有イベントでなく、他団体のイベントでなく、作成者が自分かadminの場合は編集可能
-  const canEdit = !event.isShared && !event.fromOrganizationId && (!event.createdBy || event.createdBy === currentUserId || userRole === 'admin');
+  const canEdit = !event.isShared && !event.fromOrganizationId && (!event.createdBy || event.createdBy === currentUserId || userRole === 'admin' || userRole === 'attendance_manager');
 
   // 日付フォーマット
   const formatEventDate = (date: Date) => {

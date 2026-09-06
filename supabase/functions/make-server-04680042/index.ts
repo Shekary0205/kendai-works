@@ -3789,7 +3789,7 @@ app.put("/make-server-04680042/organizations/:organizationId/members/:userId", a
       return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
     }
 
-    if (!['admin', 'member', 'accountant', 'secretary'].includes(role)) {
+    if (!['admin', 'member', 'accountant', 'secretary', 'attendance_manager'].includes(role)) {
       return c.json({ error: '無効な役割です' }, 400);
     }
 
@@ -3842,8 +3842,8 @@ app.put("/make-server-04680042/organizations/:organizationId/members/:userId", a
 
     // 権限変更された本人に通知を送信
     if (oldRole !== role) {
-      const roleLabel = role === 'admin' ? '管理者' : role === 'accountant' ? '会計' : role === 'secretary' ? '書記' : 'メンバー';
-      const oldRoleLabel = oldRole === 'admin' ? '管理者' : oldRole === 'accountant' ? '会計' : oldRole === 'secretary' ? '書記' : 'メンバー';
+      const roleLabel = role === 'admin' ? '管理者' : role === 'accountant' ? '会計' : role === 'secretary' ? '書記' : role === 'attendance_manager' ? '一般メンバー(出席管理)' : 'メンバー';
+      const oldRoleLabel = oldRole === 'admin' ? '管理者' : oldRole === 'accountant' ? '会計' : oldRole === 'secretary' ? '書記' : oldRole === 'attendance_manager' ? '一般メンバー(出席管理)' : 'メンバー';
 
       // 操作者の名前を取得
       const { data: requesterData } = await supabase.auth.admin.getUserById(user.id);
@@ -4619,7 +4619,7 @@ app.put("/make-server-04680042/events/:organizationId/:eventId", async (c) => {
       .eq('organization_id', event.organization_id)
       .single();
 
-    if (event.created_by !== user.id && membership?.role !== 'admin') {
+    if (event.created_by !== user.id && membership?.role !== 'admin' && membership?.role !== 'attendance_manager') {
       return c.json({ error: '編集権限がありません' }, 403);
     }
 
@@ -4732,7 +4732,7 @@ app.delete("/make-server-04680042/events/:organizationId/:eventId", async (c) =>
       .eq('organization_id', event.organization_id)
       .single();
 
-    if (event.created_by !== user.id && membership?.role !== 'admin') {
+    if (event.created_by !== user.id && membership?.role !== 'admin' && membership?.role !== 'attendance_manager') {
       return c.json({ error: '削除権限がありません' }, 403);
     }
 
@@ -4987,8 +4987,8 @@ app.put("/make-server-04680042/events/:organizationId/:eventId/attendance/:userI
       .from('organization_members').select('role').eq('user_id', user.id)
       .eq('organization_id', organizationId).maybeSingle();
     if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
-    if (membership.role !== 'admin') {
-      return c.json({ error: '出席の修正は管理者のみが行えます' }, 403);
+    if (membership.role !== 'admin' && membership.role !== 'attendance_manager') {
+      return c.json({ error: '出席の修正は管理者または出席管理担当のみが行えます' }, 403);
     }
 
     const { attended } = await c.req.json();
@@ -5052,8 +5052,8 @@ app.get("/make-server-04680042/organizations/:organizationId/attendance-matrix",
       .from('organization_members').select('role').eq('user_id', user.id)
       .eq('organization_id', organizationId).maybeSingle();
     if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
-    if (membership.role !== 'admin') {
-      return c.json({ error: '出席マトリクスの出力は管理者のみが行えます' }, 403);
+    if (membership.role !== 'admin' && membership.role !== 'attendance_manager') {
+      return c.json({ error: '出席マトリクスの出力は管理者または出席管理担当のみが行えます' }, 403);
     }
 
     // 1) 団体メンバー
@@ -21104,7 +21104,7 @@ app.get("/make-server-04680042/organizations/:organizationId/schedule-polls", as
       return { ...p, responseCount: count || 0, isOwner: p.created_by === user.id };
     }));
 
-    return c.json({ success: true, polls: withCounts, isAdmin: membership.role === 'admin' });
+    return c.json({ success: true, polls: withCounts, isAdmin: membership.role === 'admin' || membership.role === 'attendance_manager' });
   } catch (error) {
     console.error('List schedule polls error:', error);
     return c.json({ error: `エラー: ${error.message}` }, 500);
@@ -21273,7 +21273,7 @@ app.patch("/make-server-04680042/organizations/:organizationId/schedule-polls/:p
       .from('schedule_polls').select('id, created_by')
       .eq('id', pollId).eq('organization_id', organizationId).maybeSingle();
     if (!poll) return c.json({ error: '日程調整が見つかりません' }, 404);
-    if (poll.created_by !== user.id && membership.role !== 'admin') {
+    if (poll.created_by !== user.id && membership.role !== 'admin' && membership.role !== 'attendance_manager') {
       return c.json({ error: '作成者または管理者のみ操作できます' }, 403);
     }
 
@@ -21312,7 +21312,7 @@ app.delete("/make-server-04680042/organizations/:organizationId/schedule-polls/:
       .from('schedule_polls').select('id, created_by')
       .eq('id', pollId).eq('organization_id', organizationId).maybeSingle();
     if (!poll) return c.json({ error: '日程調整が見つかりません' }, 404);
-    if (poll.created_by !== user.id && membership.role !== 'admin') {
+    if (poll.created_by !== user.id && membership.role !== 'admin' && membership.role !== 'attendance_manager') {
       return c.json({ error: '作成者または管理者のみ削除できます' }, 403);
     }
 

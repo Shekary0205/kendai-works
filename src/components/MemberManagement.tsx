@@ -15,7 +15,7 @@ interface Member {
   id: string;
   name: string;
   email: string;
-  role: 'admin' | 'member' | 'accountant' | 'secretary';
+  role: 'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager';
   busynessLevel: number;
   joinedDate: string;
   profileImageUrl?: string;
@@ -27,7 +27,7 @@ interface MemberManagementProps {
   organizationId: string;
   currentUser: string;
   currentUserId: string;
-  currentUserRole: 'admin' | 'member' | 'accountant' | 'secretary';
+  currentUserRole: 'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager';
   onBack: () => void;
   onModalOpenChange?: (open: boolean) => void;
 }
@@ -47,6 +47,8 @@ export function MemberManagement({
 
   // 全イベント出席マトリクスのExcel出力
   const isAdmin = currentUserRole === 'admin';
+  // 出席マトリクス出力は管理者に加え「一般メンバー(出席管理)」も可能
+  const canExportMatrix = currentUserRole === 'admin' || currentUserRole === 'attendance_manager';
   const [showMatrixCustomize, setShowMatrixCustomize] = useState(false);
   const [matrixExporting, setMatrixExporting] = useState(false);
   const [matrixGroupBy, setMatrixGroupBy] = useState<'department' | 'grade' | 'academic' | 'none'>('none');
@@ -66,7 +68,7 @@ export function MemberManagement({
 
   // 権限変更確認ダイアログ用の状態
   const [showRoleConfirm, setShowRoleConfirm] = useState(false);
-  const [roleChangeTarget, setRoleChangeTarget] = useState<{ id: string; name: string; newRole: 'admin' | 'member' | 'accountant' | 'secretary' } | null>(null);
+  const [roleChangeTarget, setRoleChangeTarget] = useState<{ id: string; name: string; newRole: 'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager' } | null>(null);
   const [isChangingRole, setIsChangingRole] = useState(false);
 
   // 役職編集用の状態
@@ -261,7 +263,7 @@ export function MemberManagement({
   }, [organizationId, showDepartmentManagement, memberRefreshTick]);
 
   // 権限変更の確認ダイアログを表示
-  const handleChangeRole = (memberId: string, newRole: 'admin' | 'member' | 'accountant' | 'secretary') => {
+  const handleChangeRole = (memberId: string, newRole: 'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager') => {
     if (currentUserRole !== 'admin') {
       alert('権限の変更は管理者のみが行えます');
       return;
@@ -309,7 +311,7 @@ export function MemberManagement({
         setMembers(members.map(m =>
           m.id === roleChangeTarget.id ? { ...m, role: roleChangeTarget.newRole } : m
         ));
-        const roleLabelMap: Record<string, string> = { admin: '管理者', member: '一般メンバー', accountant: '会計', secretary: '書記' };
+        const roleLabelMap: Record<string, string> = { admin: '管理者', member: '一般メンバー', accountant: '会計', secretary: '書記', attendance_manager: '一般メンバー(出席管理)' };
         alert(`${roleChangeTarget.name}さんの役割を${roleLabelMap[roleChangeTarget.newRole]}に変更しました`);
       } else {
         alert(`エラー: ${result.error}`);
@@ -862,8 +864,8 @@ export function MemberManagement({
             </button>
           )}
 
-          {/* 管理者のみ: 全イベント出席マトリクスの Excel 出力 */}
-          {isAdmin && (
+          {/* 管理者・出席管理担当: 全イベント出席マトリクスの Excel 出力 */}
+          {canExportMatrix && (
             <button
               onClick={() => setShowMatrixCustomize(true)}
               className="group flex items-center gap-3 w-full sm:w-auto px-4 py-3 rounded-xl transition-all text-left text-white"
@@ -1026,6 +1028,7 @@ export function MemberManagement({
                   <option value="admin">管理者</option>
                   <option value="accountant">会計</option>
                   <option value="secretary">書記</option>
+                  <option value="attendance_manager">一般メンバー(出席管理)</option>
                   <option value="member">一般メンバー</option>
                 </select>
               </div>
@@ -1091,8 +1094,9 @@ export function MemberManagement({
                             ? 'bg-blue-100 text-blue-700'
                             : 'bg-gray-100 text-gray-700'
                         }`}
+                        style={member.role === 'attendance_manager' ? { backgroundColor: '#ffedd5', color: '#c2410c' } : undefined}
                       >
-                        {member.role === 'admin' ? '管理者' : member.role === 'accountant' ? '会計' : member.role === 'secretary' ? '書記' : '一般'}
+                        {member.role === 'admin' ? '管理者' : member.role === 'accountant' ? '会計' : member.role === 'secretary' ? '書記' : member.role === 'attendance_manager' ? '出席管理' : '一般'}
                       </span>
                     </div>
                     <p className="text-gray-600 text-sm mb-2">{member.email}</p>
@@ -1188,13 +1192,14 @@ export function MemberManagement({
                     {currentUserRole === 'admin' && member.id !== currentUserId && (
                       <select
                         value={member.role}
-                        onChange={(e) => handleChangeRole(member.id, e.target.value as 'admin' | 'member' | 'accountant' | 'secretary')}
+                        onChange={(e) => handleChangeRole(member.id, e.target.value as 'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager')}
                         className="px-3 py-1 border-2 border-purple-500 text-purple-500 rounded-lg hover:bg-purple-50 transition-colors text-sm bg-white"
                       >
                         <option value="member">一般</option>
                         <option value="admin">管理者</option>
                         <option value="accountant">会計</option>
                         <option value="secretary">書記</option>
+                        <option value="attendance_manager">一般(出席管理)</option>
                       </select>
                     )}
                     {(currentUserRole === 'admin' || member.id === currentUserId) && (
@@ -1226,6 +1231,8 @@ export function MemberManagement({
               ? `${roleChangeTarget.name}さんを会計担当に変更してよろしいですか？\n会計担当は予算項目・支出伺いの承認が可能になります。`
               : roleChangeTarget.newRole === 'secretary'
               ? `${roleChangeTarget.name}さんを書記に変更してよろしいですか？\n書記は議事録の編集と、議事録カテゴリの追加が可能になります。`
+              : roleChangeTarget.newRole === 'attendance_manager'
+              ? `${roleChangeTarget.name}さんを「一般メンバー(出席管理)」に変更してよろしいですか？\n出席の訂正・出席マトリクスの出力・日程調整やカレンダーの管理など、出席・スケジュール管理に関する管理者権限が利用できるようになります。`
               : `${roleChangeTarget.name}さんを一般メンバーに変更してよろしいですか？\n現在の権限が削除されます。`
             : ''
         }

@@ -30,7 +30,7 @@ interface OngoingEvent {
 interface AttendanceSectionProps {
   organizationId: string;
   currentUserId: string;
-  userRole?: 'admin' | 'member' | 'accountant' | 'secretary';
+  userRole?: 'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager';
 }
 
 // イベント配列から自分が参加対象かつ「開催中 / 24h以内開始」のイベントを抽出
@@ -70,7 +70,8 @@ function pickOngoing(rawEvents: any[], currentUserId: string, now: Date): Ongoin
 }
 
 export function AttendanceSection({ organizationId, currentUserId, userRole = 'member' }: AttendanceSectionProps) {
-  const isAdmin = userRole === 'admin';
+  // 出席の訂正は管理者に加え「一般メンバー(出席管理)」も可能
+  const isAdmin = userRole === 'admin' || userRole === 'attendance_manager';
   // キャッシュから初期表示を作る (即時 paint で長いロードを回避)
   // 当月 + 翌月の両方を見て月境界をまたぐ 24h 以内のイベントも拾う
   const initialFromCache = (() => {

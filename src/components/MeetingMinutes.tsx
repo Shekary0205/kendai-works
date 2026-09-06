@@ -45,7 +45,7 @@ interface MeetingMinutesProps {
   organizationId: string;
   organizationName: string;
   currentUserId: string;
-  currentUserRole: 'admin' | 'member' | 'accountant' | 'secretary';
+  currentUserRole: 'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager';
   onBack: () => void;
   onModalOpenChange?: (open: boolean) => void;
 }

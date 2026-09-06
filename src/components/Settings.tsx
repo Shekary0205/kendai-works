@@ -38,7 +38,7 @@ interface SettingsProps {
   organizationId: string;
   currentUser: string;
   currentUserId: string;
-  currentUserRole: 'admin' | 'member' | 'accountant' | 'secretary';
+  currentUserRole: 'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager';
   // 'user' = 通常の設定 / 'admin' = 管理者設定（招待コード・団体削除など、管理者のみ）
   mode?: 'user' | 'admin';
   onBack: () => void;
