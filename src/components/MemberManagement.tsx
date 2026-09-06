@@ -45,9 +45,7 @@ export function MemberManagement({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // 全イベント出席マトリクスのExcel出力
-  const isAdmin = currentUserRole === 'admin';
-  // 出席マトリクス出力は管理者に加え「一般メンバー(出席管理)」も可能
+  // 全イベント出席マトリクスのExcel出力は管理者に加え「一般メンバー(出席管理)」も可能
   const canExportMatrix = currentUserRole === 'admin' || currentUserRole === 'attendance_manager';
   const [showMatrixCustomize, setShowMatrixCustomize] = useState(false);
   const [matrixExporting, setMatrixExporting] = useState(false);
