@@ -1282,6 +1282,15 @@ export function AccountingManagement({
           ? `${expense.title}（${toFullWidthDigits(pageNum)}）`
           : expense.title;
         sheet.getCell('C21').value = title;
+
+        // 複数ページに分かれる場合は「見落とし防止」の注意書きを記載（フォーム下・行23、結合なしの空き行）
+        // ＋シートタブ名も「N枚目(全M枚)」にして、他ページの存在を分かりやすくする。
+        if (totalPages > 1) {
+          const noteCell = sheet.getCell('A23');
+          noteCell.value = `※明細が多いため全${toFullWidthDigits(totalPages)}枚に分かれています（${toFullWidthDigits(pageNum)}枚目）。他のページ（画面下のシートタブ）も必ずご確認ください。`;
+          noteCell.font = { bold: true, size: 11, color: { argb: 'FFDC2626' } };
+          try { sheet.name = `${pageNum}枚目(全${totalPages}枚)`; } catch { /* シート名衝突等は無視 */ }
+        }
       });
 
       // Excelファイルをダウンロード
@@ -1295,6 +1304,11 @@ export function AccountingManagement({
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
+
+      // 明細が多く複数ページに分かれる場合は、見落とし防止のため出力時にも注意喚起する
+      if (totalPages > 1) {
+        alert(`明細が多いため、Excelは全${totalPages}枚（シート）に分かれています。\n2枚目以降も忘れずにご確認・印刷してください。`);
+      }
     } catch (error) {
       console.error('Excel export error:', error);
       alert('Excel出力に失敗しました');
@@ -2159,12 +2173,7 @@ export function AccountingManagement({
                   );
                 })()}
                 {(isAccountant || isAdmin) && (
-                  <div className="flex items-center justify-between mt-2">
-                    <p className="text-gray-400" style={{ fontSize: '10px' }}>会計・管理者のみ変更可。段階をタップで設定／現在の段階を再タップで取り消し。</p>
-                    {selectedExpense.workflow_stage && (
-                      <button onClick={() => handleWorkflowStage(selectedExpense.id, null)} disabled={workflowUpdating} className="text-gray-500" style={{ fontSize: '11px', textDecoration: 'underline', whiteSpace: 'nowrap', flexShrink: 0, marginLeft: '8px' }}>未設定に戻す</button>
-                    )}
-                  </div>
+                  <p className="text-gray-400 mt-2" style={{ fontSize: '10px' }}>会計・管理者のみ変更可。段階をタップで設定／現在の段階を再タップで取り消し。</p>
                 )}
                 {selectedExpense.workflow_stage && selectedExpense.workflow_updated_by_name && selectedExpense.workflow_updated_at && (
                   <p className="text-gray-400 mt-1" style={{ fontSize: '10px' }}>最終更新: {selectedExpense.workflow_updated_by_name} / {formatDate(selectedExpense.workflow_updated_at)}</p>
@@ -2268,105 +2277,6 @@ export function AccountingManagement({
               </div>
             )}
 
-            {/* 領収書セクション */}
-            {(expenseReceipts.length > 0) || isAccountant || isAdmin || selectedExpense.created_by === currentUserId ? (
-              <div className="space-y-2">
-                <button
-                  onClick={() => setShowReceipts(!showReceipts)}
-                  className="w-full py-3 bg-white border-2 border-gray-200 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors font-medium flex items-center justify-center gap-2"
-                >
-                  <Receipt className="w-4 h-4" />
-                  領収書{expenseReceipts.length > 0 ? `（${expenseReceipts.length}件）` : ''}
-                  <ChevronRight className={`w-4 h-4 transition-transform ${showReceipts ? 'rotate-90' : ''}`} />
-                </button>
-
-                {showReceipts && (
-                  <div className="space-y-2">
-                    {/* 領収書一覧 */}
-                    {expenseReceipts.length > 0 && (
-                      <div className="grid grid-cols-2 gap-2">
-                        {expenseReceipts.map((receipt) => (
-                          <div key={receipt.id} className="relative border border-gray-200 rounded-lg overflow-hidden">
-                            <a
-                              href={receipt.url || '#'}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="block hover:border-blue-300 transition-colors"
-                            >
-                              {receipt.url ? (
-                                <img src={receipt.url} alt={receipt.file_name} className="w-full h-32 object-cover" />
-                              ) : (
-                                <div className="w-full h-32 bg-gray-100 flex items-center justify-center">
-                                  <Receipt className="w-8 h-8 text-gray-400" />
-                                </div>
-                              )}
-                              <div className="p-1.5">
-                                <p className="text-xs text-gray-500 truncate">{receipt.file_name}</p>
-                              </div>
-                            </a>
-                            {(isAccountant || isAdmin || (selectedExpense && selectedExpense.created_by === currentUserId)) && (
-                              <button
-                                onClick={() => handleDeleteReceipt(receipt.id)}
-                                disabled={deletingReceiptId === receipt.id}
-                                className="absolute top-1 right-1 bg-red-500 text-white rounded-full p-1 hover:bg-red-600 transition-colors disabled:opacity-50"
-                                title="削除"
-                              >
-                                {deletingReceiptId === receipt.id ? (
-                                  <Loader2 className="w-3 h-3 animate-spin" />
-                                ) : (
-                                  <X className="w-3 h-3" />
-                                )}
-                              </button>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* 領収書追加ボタン（会計・管理者・作成者） */}
-                    {(isAccountant || isAdmin || (selectedExpense && selectedExpense.created_by === currentUserId)) && (
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() => addReceiptFileRef.current?.click()}
-                          disabled={addingReceipt}
-                          className="flex-1 py-2 bg-white border border-blue-300 text-blue-700 rounded-lg hover:bg-blue-50 transition-colors text-sm flex items-center justify-center gap-1 disabled:opacity-50"
-                        >
-                          {addingReceipt ? <Loader2 className="w-4 h-4 animate-spin" /> : <ImagePlus className="w-4 h-4" />}
-                          ライブラリから追加
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => addReceiptCameraRef.current?.click()}
-                          disabled={addingReceipt}
-                          className="flex-1 py-2 bg-white border border-blue-300 text-blue-700 rounded-lg hover:bg-blue-50 transition-colors text-sm flex items-center justify-center gap-1 disabled:opacity-50"
-                        >
-                          {addingReceipt ? <Loader2 className="w-4 h-4 animate-spin" /> : <Camera className="w-4 h-4" />}
-                          カメラで撮影
-                        </button>
-                        <input
-                          ref={addReceiptFileRef}
-                          type="file"
-                          accept="image/*"
-                          multiple
-                          onChange={handleAddReceipt}
-                          className="hidden"
-                        />
-                        <input
-                          ref={addReceiptCameraRef}
-                          type="file"
-                          accept="image/*"
-                          capture="environment"
-                          onChange={handleAddReceipt}
-                          className="hidden"
-                        />
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            ) : null}
-
             {/* エクセル出力ボタン */}
             <button
               onClick={() => handleExportExcel(selectedExpense)}
@@ -2405,6 +2315,36 @@ export function AccountingManagement({
               </button>
             )}
 
+            {/* 領収書（表示のみ）: 買い出し記録・決算で登録された領収書をまとめて表示。追加は買い出し記録/決算から行う。承認取り消しの1つ上に配置 */}
+            {selectedExpense.receipts && selectedExpense.receipts.length > 0 && (
+              <div className="space-y-2">
+                <button
+                  onClick={() => setShowReceipts(!showReceipts)}
+                  className="w-full py-3 bg-white border-2 border-gray-200 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors font-medium flex items-center justify-center gap-2"
+                >
+                  <Receipt className="w-4 h-4" />
+                  領収書（{selectedExpense.receipts.length}件）
+                  <ChevronRight className={`w-4 h-4 transition-transform ${showReceipts ? 'rotate-90' : ''}`} />
+                </button>
+                {showReceipts && (
+                  <div className="grid grid-cols-2 gap-2">
+                    {selectedExpense.receipts.map((receipt) => (
+                      <div key={receipt.id} className="border border-gray-200 rounded-lg overflow-hidden">
+                        <a href={receipt.url || '#'} target="_blank" rel="noopener noreferrer" className="block hover:border-blue-300 transition-colors">
+                          {receipt.url ? (
+                            <img src={receipt.url} alt={receipt.file_name} className="w-full h-32 object-cover" />
+                          ) : (
+                            <div className="w-full h-32 bg-gray-100 flex items-center justify-center"><Receipt className="w-8 h-8 text-gray-400" /></div>
+                          )}
+                          <div className="p-1.5"><p className="text-xs text-gray-500 truncate">{receipt.file_name}</p></div>
+                        </a>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* 承認を取り消す（会計・管理者）: 承認済み（決算前）の支出伺いを承認待ちに戻す */}
             {(isAccountant || isAdmin) && selectedExpense.status === 'settlement_pending' && !showSettlementForm && (
               <button
@@ -2424,6 +2364,27 @@ export function AccountingManagement({
                   <button onClick={() => { setShowSettlementForm(false); setReceiptFiles([]); setChangeAmount(''); }} className="text-gray-400 hover:text-gray-600">
                     <X className="w-4 h-4" />
                   </button>
+                </div>
+
+                {/* お釣り入力 */}
+                <div>
+                  <p className="text-gray-700 text-sm font-medium mb-1">お釣り（ある場合）</p>
+                  <div className="flex items-center gap-2">
+                    <span className="text-gray-500">¥</span>
+                    <input
+                      type="number"
+                      min="0"
+                      value={changeAmount}
+                      onChange={(e) => setChangeAmount(e.target.value)}
+                      placeholder="0"
+                      className="flex-1 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-200 focus:border-blue-400 outline-none"
+                    />
+                  </div>
+                  {changeAmount && Number(changeAmount) > 0 && (
+                    <p className="text-blue-700 text-xs mt-1">
+                      決算額: {formatCurrency(selectedExpense.amount - Number(changeAmount))}
+                    </p>
+                  )}
                 </div>
 
                 {/* 領収書アップロード */}
@@ -2474,27 +2435,6 @@ export function AccountingManagement({
                         </div>
                       ))}
                     </div>
-                  )}
-                </div>
-
-                {/* お釣り入力 */}
-                <div>
-                  <p className="text-gray-700 text-sm font-medium mb-1">お釣り（ある場合）</p>
-                  <div className="flex items-center gap-2">
-                    <span className="text-gray-500">¥</span>
-                    <input
-                      type="number"
-                      min="0"
-                      value={changeAmount}
-                      onChange={(e) => setChangeAmount(e.target.value)}
-                      placeholder="0"
-                      className="flex-1 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-200 focus:border-blue-400 outline-none"
-                    />
-                  </div>
-                  {changeAmount && Number(changeAmount) > 0 && (
-                    <p className="text-blue-700 text-xs mt-1">
-                      決算額: {formatCurrency(selectedExpense.amount - Number(changeAmount))}
-                    </p>
                   )}
                 </div>
 
