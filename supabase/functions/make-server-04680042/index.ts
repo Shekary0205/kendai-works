@@ -20227,6 +20227,76 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/s
   }
 });
 
+// 14b. POST /accounting/:organizationId/expenses/:expenseId/workflow-stage — 業務フロー段階の更新（会計・管理者）
+//   大学への提出〜入金の進捗（押印待ち→提出済み→お金降りた）を管理する。承認/決算のstatusとは独立。
+app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/workflow-stage', async (c) => {
+  const organizationId = c.req.param('organizationId');
+  const expenseId = c.req.param('expenseId');
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+
+  if (!accessToken) {
+    return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+  }
+
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+
+  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  if (authError || !user) {
+    return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+  }
+
+  const { data: membership } = await supabase
+    .from('organization_members')
+    .select('role')
+    .eq('user_id', user.id)
+    .eq('organization_id', organizationId)
+    .single();
+
+  if (!membership || (membership.role !== 'accountant' && membership.role !== 'admin')) {
+    return c.json({ error: '業務フローの更新は会計担当または管理者のみが行えます' }, 403);
+  }
+
+  try {
+    const { stage } = await c.req.json();
+    const validStages = ['awaiting_seal', 'submitted', 'disbursed'];
+    if (stage !== null && stage !== undefined && !validStages.includes(stage)) {
+      return c.json({ error: '無効な業務フローの段階です' }, 400);
+    }
+
+    const { data: expense } = await supabase
+      .from('expense_requests')
+      .select('id')
+      .eq('id', expenseId)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!expense) {
+      return c.json({ error: '支出伺いが見つかりません' }, 404);
+    }
+
+    const updaterName = user.user_metadata?.name || 'ユーザー';
+    const { error: updateError } = await supabase
+      .from('expense_requests')
+      .update({
+        workflow_stage: stage ?? null,
+        workflow_updated_at: new Date().toISOString(),
+        workflow_updated_by_name: updaterName,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', expenseId);
+
+    if (updateError) throw updateError;
+
+    return c.json({ success: true, workflow_stage: stage ?? null });
+  } catch (error) {
+    console.error('Workflow stage update error:', error);
+    return c.json({ error: '業務フローの更新に失敗しました' }, 500);
+  }
+});
+
 // 15. GET /accounting/:organizationId/expenses/:expenseId/receipts — 領収書一覧
 app.get('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/receipts', async (c) => {
   const organizationId = c.req.param('organizationId');

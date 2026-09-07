@@ -56,8 +56,24 @@ interface ExpenseRequest {
   settlement_approved_at?: string | null;
   receipts?: ReceiptFile[];
   payment_method?: 'cash' | 'transfer' | 'remittance' | null;
+  // 大学への提出〜入金の業務フロー段階（承認/決算とは独立して管理）
+  workflow_stage?: 'awaiting_seal' | 'submitted' | 'disbursed' | null;
+  workflow_updated_at?: string | null;
+  workflow_updated_by_name?: string | null;
   created_at: string;
 }
+
+// 支出伺いの業務フロー段階（押印待ち→提出済み→お金降りた）。順序付きで進捗を表す。
+const WORKFLOW_STAGES: { key: 'awaiting_seal' | 'submitted' | 'disbursed'; label: string }[] = [
+  { key: 'awaiting_seal', label: '押印待ち' },
+  { key: 'submitted', label: '提出済み' },
+  { key: 'disbursed', label: 'お金降りた' },
+];
+const workflowStageIndex = (stage?: string | null) => WORKFLOW_STAGES.findIndex(s => s.key === stage);
+const workflowStageLabel = (stage?: string | null) => {
+  const i = workflowStageIndex(stage);
+  return i >= 0 ? WORKFLOW_STAGES[i].label : '未設定';
+};
 
 interface AccountingManagementProps {
   organizationName: string;
@@ -151,6 +167,8 @@ export function AccountingManagement({
   };
 
   const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/accounting/${organizationId}`;
+  // 業務フロー段階の更新中フラグ
+  const [workflowUpdating, setWorkflowUpdating] = useState(false);
 
   // 予算項目一覧取得（キャッシュファースト）
   const fetchBudgetItems = async () => {
@@ -429,6 +447,37 @@ export function AccountingManagement({
     } catch (error) {
       console.error(`Expense ${action} error:`, error);
       alert('処理に失敗しました');
+    }
+  };
+
+  // 業務フロー段階の更新（会計・管理者）。押印待ち→提出済み→お金降りた を設定/解除する。
+  const handleWorkflowStage = async (expenseId: string, stage: 'awaiting_seal' | 'submitted' | 'disbursed' | null) => {
+    try {
+      setWorkflowUpdating(true);
+      const session = await getSession();
+      if (!session) return;
+      const response = await fetch(`${apiBase}/expenses/${expenseId}/workflow-stage`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stage }),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        alert(result.error || '業務フローの更新に失敗しました');
+        return;
+      }
+      const nowIso = new Date().toISOString();
+      const myName = currentUserName || null;
+      if (selectedExpense && selectedExpense.id === expenseId) {
+        setSelectedExpense({ ...selectedExpense, workflow_stage: stage, workflow_updated_at: nowIso, workflow_updated_by_name: myName });
+      }
+      // 一覧側にも即時反映
+      setDetailExpenses(prev => prev.map(e => e.id === expenseId ? { ...e, workflow_stage: stage, workflow_updated_at: nowIso, workflow_updated_by_name: myName } : e));
+    } catch (error) {
+      console.error('Workflow stage update error:', error);
+      alert('業務フローの更新に失敗しました');
+    } finally {
+      setWorkflowUpdating(false);
     }
   };
 
@@ -1716,6 +1765,11 @@ export function AccountingManagement({
                     <div className="flex items-center gap-2 mb-1">
                       <span className="text-gray-900 font-medium truncate">{expense.title}</span>
                       {statusBadge(expense.status)}
+                      {expense.workflow_stage && (
+                        <span className="inline-flex items-center" style={{ padding: '2px 8px', borderRadius: '4px', fontSize: '11px', whiteSpace: 'nowrap', backgroundColor: expense.workflow_stage === 'disbursed' ? '#dcfce7' : '#ffedd5', color: expense.workflow_stage === 'disbursed' ? '#15803d' : '#c2410c' }}>
+                          {workflowStageLabel(expense.workflow_stage)}
+                        </span>
+                      )}
                     </div>
                     <p className="text-gray-500 text-sm">
                       {expense.created_by_name} / {formatDate(expense.created_at)}
@@ -1945,6 +1999,63 @@ export function AccountingManagement({
               )}
 
             </div>
+
+            {/* 業務フロー（大学への提出〜入金）: 承認/決算とは別に、押印待ち→提出済み→お金降りた を管理 */}
+            {selectedExpense.status !== 'rejected' && selectedExpense.status !== 'delete_requested' && (
+              <div className="rounded-xl p-4" style={{ border: '1px solid #e5e7eb' }}>
+                <p className="text-gray-700 font-bold mb-3" style={{ fontSize: '13px' }}>業務フロー（大学への提出〜入金）</p>
+                {(() => {
+                  const curIdx = workflowStageIndex(selectedExpense.workflow_stage);
+                  return (
+                    <div className="flex items-center mb-3">
+                      {WORKFLOW_STAGES.map((s, i) => {
+                        const reached = curIdx >= i;
+                        return (
+                          <div key={s.key} className="flex items-center" style={{ flex: i < WORKFLOW_STAGES.length - 1 ? 1 : 'none' }}>
+                            <div className="flex flex-col items-center" style={{ width: '68px' }}>
+                              <div className="flex items-center justify-center" style={{ width: '28px', height: '28px', borderRadius: '9999px', backgroundColor: reached ? '#f97316' : '#e5e7eb', color: reached ? '#ffffff' : '#9ca3af', fontSize: '12px', fontWeight: 700 }}>
+                                {i + 1}
+                              </div>
+                              <span style={{ fontSize: '10px', marginTop: '4px', color: reached ? '#c2410c' : '#9ca3af', whiteSpace: 'nowrap' }}>{s.label}</span>
+                            </div>
+                            {i < WORKFLOW_STAGES.length - 1 && (
+                              <div style={{ flex: 1, height: '2px', margin: '0 4px 18px', backgroundColor: curIdx > i ? '#f97316' : '#e5e7eb' }} />
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+                <p className="text-gray-500 mb-3" style={{ fontSize: '12px' }}>
+                  現在: <span className="font-medium text-gray-800">{workflowStageLabel(selectedExpense.workflow_stage)}</span>
+                  {selectedExpense.workflow_stage && selectedExpense.workflow_updated_by_name && selectedExpense.workflow_updated_at && (
+                    <span className="text-gray-400">（{selectedExpense.workflow_updated_by_name} / {formatDate(selectedExpense.workflow_updated_at)}）</span>
+                  )}
+                </p>
+                {(isAccountant || isAdmin) && (
+                  <>
+                    <div className="flex gap-2">
+                      {WORKFLOW_STAGES.map((s) => {
+                        const active = selectedExpense.workflow_stage === s.key;
+                        return (
+                          <button
+                            key={s.key}
+                            onClick={() => handleWorkflowStage(selectedExpense.id, active ? null : s.key)}
+                            disabled={workflowUpdating}
+                            className="font-medium rounded-lg disabled:opacity-50"
+                            style={{ flex: 1, padding: '8px 4px', fontSize: '12px', ...(active ? { backgroundColor: '#f97316', color: '#ffffff', border: '1px solid #f97316' } : { backgroundColor: '#ffffff', color: '#c2410c', border: '1px solid #fed7aa' }) }}
+                          >
+                            {s.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="text-gray-400 mt-2" style={{ fontSize: '10px' }}>会計・管理者のみ設定できます。選択中の段階をもう一度押すと未設定に戻ります。</p>
+                  </>
+                )}
+              </div>
+            )}
 
             {/* 領収書セクション */}
             {(selectedExpense.receipts && selectedExpense.receipts.length > 0) || isAccountant || isAdmin || selectedExpense.created_by === currentUserId ? (
