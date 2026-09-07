@@ -33,6 +33,17 @@ interface ReceiptFile {
   url: string | null;
   uploaded_by_name: string | null;
   created_at: string;
+  purchase_id?: string | null; // 途中決算（買い出し回）に紐づく領収書は購入回IDを持つ
+}
+
+// 途中決算: 1回分の買い出し記録（使った金額＋メモ＋領収書）
+interface Purchase {
+  id: string;
+  amount: number;
+  note: string | null;
+  created_by: string;
+  created_by_name: string | null;
+  created_at: string;
 }
 
 interface ExpenseRequest {
@@ -55,6 +66,7 @@ interface ExpenseRequest {
   settlement_approved_by_name?: string | null;
   settlement_approved_at?: string | null;
   receipts?: ReceiptFile[];
+  purchases?: Purchase[]; // 途中決算の買い出し記録
   payment_method?: 'cash' | 'transfer' | 'remittance' | null;
   // 大学への提出〜入金の業務フロー段階（承認/決算とは独立して管理）
   workflow_stage?: 'awaiting_seal' | 'sealed' | 'submitted' | 'received' | null;
@@ -171,6 +183,15 @@ export function AccountingManagement({
   const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/accounting/${organizationId}`;
   // 業務フロー段階の更新中フラグ
   const [workflowUpdating, setWorkflowUpdating] = useState(false);
+  // 途中決算（買い出し記録）フォーム
+  const [showPurchaseForm, setShowPurchaseForm] = useState(false);
+  const [purchaseAmount, setPurchaseAmount] = useState('');
+  const [purchaseNote, setPurchaseNote] = useState('');
+  const [purchaseFiles, setPurchaseFiles] = useState<File[]>([]);
+  const [addingPurchase, setAddingPurchase] = useState(false);
+  const [deletingPurchaseId, setDeletingPurchaseId] = useState<string | null>(null);
+  const purchaseFileRef = useRef<HTMLInputElement>(null);
+  const purchaseCameraRef = useRef<HTMLInputElement>(null);
 
   // 予算項目一覧取得（キャッシュファースト）
   const fetchBudgetItems = async () => {
@@ -817,6 +838,84 @@ export function AccountingManagement({
     } finally {
       setAddingReceipt(false);
       e.target.value = '';
+    }
+  };
+
+  // 途中決算: 買い出し記録を追加（金額＋メモ＋領収書）
+  const handleAddPurchase = async () => {
+    if (!selectedExpense) return;
+    const amt = Number(purchaseAmount);
+    if (purchaseAmount === '' || isNaN(amt) || amt < 0) {
+      alert('使った金額を入力してください');
+      return;
+    }
+    setAddingPurchase(true);
+    try {
+      const session = await getSession();
+      if (!session) return;
+      const formData = new FormData();
+      formData.append('amount', String(amt));
+      if (purchaseNote.trim()) formData.append('note', purchaseNote.trim());
+      for (const file of purchaseFiles) formData.append('receipts', file);
+
+      const response = await fetch(`${apiBase}/expenses/${selectedExpense.id}/purchases`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+        body: formData,
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        alert(result.error || '買い出しの記録に失敗しました');
+        return;
+      }
+      const detailResponse = await fetch(`${apiBase}/expenses/${selectedExpense.id}`, {
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+      if (detailResponse.ok) {
+        const detailResult = await detailResponse.json();
+        setSelectedExpense(detailResult.expense);
+      }
+      setPurchaseAmount('');
+      setPurchaseNote('');
+      setPurchaseFiles([]);
+      setShowPurchaseForm(false);
+    } catch (error) {
+      console.error('Add purchase error:', error);
+      alert('買い出しの記録に失敗しました');
+    } finally {
+      setAddingPurchase(false);
+    }
+  };
+
+  // 途中決算: 買い出し記録を削除
+  const handleDeletePurchase = async (purchaseId: string) => {
+    if (!selectedExpense) return;
+    if (!confirm('この買い出し記録を削除しますか？（紐づく領収書も削除されます）')) return;
+    setDeletingPurchaseId(purchaseId);
+    try {
+      const session = await getSession();
+      if (!session) return;
+      const response = await fetch(`${apiBase}/expenses/${selectedExpense.id}/purchases/${purchaseId}`, {
+        method: 'DELETE',
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        alert(result.error || '買い出し記録の削除に失敗しました');
+        return;
+      }
+      const detailResponse = await fetch(`${apiBase}/expenses/${selectedExpense.id}`, {
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+      if (detailResponse.ok) {
+        const detailResult = await detailResponse.json();
+        setSelectedExpense(detailResult.expense);
+      }
+    } catch (error) {
+      console.error('Delete purchase error:', error);
+      alert('買い出し記録の削除に失敗しました');
+    } finally {
+      setDeletingPurchaseId(null);
     }
   };
 
@@ -1773,7 +1872,7 @@ export function AccountingManagement({
                       <span className="text-gray-900 font-medium truncate">{expense.title}</span>
                       {statusBadge(expense.status)}
                       {expense.workflow_stage && (
-                        <span className="inline-flex items-center" style={{ padding: '2px 8px', borderRadius: '4px', fontSize: '11px', whiteSpace: 'nowrap', backgroundColor: expense.workflow_stage === 'received' ? '#dcfce7' : '#ffedd5', color: expense.workflow_stage === 'received' ? '#15803d' : '#c2410c' }}>
+                        <span className="inline-flex items-center" style={{ padding: '2px 8px', borderRadius: '4px', fontSize: '11px', whiteSpace: 'nowrap', backgroundColor: expense.workflow_stage === 'received' ? '#dcfce7' : '#dbeafe', color: expense.workflow_stage === 'received' ? '#15803d' : '#1d4ed8' }}>
                           {workflowStageLabel(expense.workflow_stage)}
                         </span>
                       )}
@@ -1797,6 +1896,12 @@ export function AccountingManagement({
 
   // ===== ビュー: 支出伺い詳細 =====
   if (view === 'expenseDetail' && selectedExpense) {
+    // 途中決算: 買い出し記録の集計。領収書は買い出し回に紐づくもの(purchase_id有り)と支出伺い直下(無し)に分ける
+    const expenseReceipts = (selectedExpense.receipts || []).filter(r => !r.purchase_id);
+    const purchases = selectedExpense.purchases || [];
+    const purchaseTotal = purchases.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+    const purchaseRemaining = Number(selectedExpense.amount) - purchaseTotal;
+    const canEditPurchase = (isAccountant || isAdmin || selectedExpense.created_by === currentUserId) && selectedExpense.status === 'settlement_pending';
     return (
       <div ref={scrollMemoryRef} key="acc-expenseDetail" className="max-w-lg mx-auto animate-view-enter">
         <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
@@ -2012,7 +2117,7 @@ export function AccountingManagement({
               <div className="rounded-xl p-4" style={{ border: '1px solid #e5e7eb' }}>
                 <div className="mb-3">
                   <p className="text-gray-700 font-bold" style={{ fontSize: '13px' }}>業務フロー（大学への提出〜入金）</p>
-                  <p style={{ fontSize: '11px', fontWeight: 700, marginTop: '2px', color: selectedExpense.workflow_stage ? '#c2410c' : '#9ca3af' }}>現在: {workflowStageLabel(selectedExpense.workflow_stage)}</p>
+                  <p style={{ fontSize: '11px', fontWeight: 700, marginTop: '2px', color: selectedExpense.workflow_stage ? '#1d4ed8' : '#9ca3af' }}>現在: {workflowStageLabel(selectedExpense.workflow_stage)}</p>
                 </div>
                 {(() => {
                   const curIdx = workflowStageIndex(selectedExpense.workflow_stage);
@@ -2022,15 +2127,15 @@ export function AccountingManagement({
                       {WORKFLOW_STAGES.map((s, i) => {
                         const reached = curIdx >= i;
                         const current = curIdx === i;
-                        const rowStyle = { padding: '8px 10px', border: current ? '1px solid #f97316' : '1px solid #e5e7eb', backgroundColor: current ? '#fff7ed' : '#ffffff' } as const;
+                        const rowStyle = { padding: '8px 10px', border: current ? '1px solid #3b82f6' : '1px solid #e5e7eb', backgroundColor: current ? '#eff6ff' : '#ffffff' } as const;
                         const inner = (
                           <>
-                            <div className="flex items-center justify-center" style={{ width: '24px', height: '24px', borderRadius: '9999px', flexShrink: 0, backgroundColor: reached ? '#f97316' : '#e5e7eb', color: reached ? '#ffffff' : '#9ca3af', fontSize: '11px', fontWeight: 700 }}>{i + 1}</div>
+                            <div className="flex items-center justify-center" style={{ width: '24px', height: '24px', borderRadius: '9999px', flexShrink: 0, backgroundColor: reached ? '#3b82f6' : '#e5e7eb', color: reached ? '#ffffff' : '#9ca3af', fontSize: '11px', fontWeight: 700 }}>{i + 1}</div>
                             <span className="flex-1 text-left" style={{ fontSize: '13px', fontWeight: current ? 700 : 500, color: reached ? '#1f2937' : '#9ca3af' }}>{s.label}</span>
                             {current ? (
-                              <span style={{ fontSize: '10px', color: '#c2410c', fontWeight: 700 }}>現在</span>
+                              <span style={{ fontSize: '10px', color: '#1d4ed8', fontWeight: 700 }}>現在</span>
                             ) : reached ? (
-                              <CheckCircle2 className="w-4 h-4" style={{ color: '#f97316' }} />
+                              <CheckCircle2 className="w-4 h-4" style={{ color: '#3b82f6' }} />
                             ) : null}
                           </>
                         );
@@ -2067,24 +2172,120 @@ export function AccountingManagement({
               </div>
             )}
 
+            {/* 途中決算（買い出し記録）: 決算待ちの間、複数回の買い出しを記録して残金を把握する */}
+            {(selectedExpense.status === 'settlement_pending' || purchases.length > 0) && (
+              <div className="rounded-xl p-4" style={{ border: '1px solid #e5e7eb' }}>
+                <p className="text-gray-700 font-bold mb-1" style={{ fontSize: '13px' }}>買い出し記録（途中決算）</p>
+                <p className="text-gray-400 mb-3" style={{ fontSize: '10px' }}>買い出しが数回に分かれる場合、1回ごとに金額と領収書を記録できます。</p>
+                {/* 予定額 / 使用済み / 残金 */}
+                <div className="flex gap-2 mb-3">
+                  <div className="flex-1" style={{ backgroundColor: '#f9fafb', borderRadius: '8px', padding: '8px' }}>
+                    <p className="text-gray-500" style={{ fontSize: '10px' }}>予定額</p>
+                    <p className="text-gray-900 font-bold" style={{ fontSize: '14px' }}>{formatCurrency(selectedExpense.amount)}</p>
+                  </div>
+                  <div className="flex-1" style={{ backgroundColor: '#eff6ff', borderRadius: '8px', padding: '8px' }}>
+                    <p style={{ fontSize: '10px', color: '#1d4ed8' }}>使用済み</p>
+                    <p className="font-bold" style={{ fontSize: '14px', color: '#1d4ed8' }}>{formatCurrency(purchaseTotal)}</p>
+                  </div>
+                  <div className="flex-1" style={{ backgroundColor: purchaseRemaining < 0 ? '#fef2f2' : '#f0fdf4', borderRadius: '8px', padding: '8px' }}>
+                    <p style={{ fontSize: '10px', color: purchaseRemaining < 0 ? '#b91c1c' : '#15803d' }}>残金</p>
+                    <p className="font-bold" style={{ fontSize: '14px', color: purchaseRemaining < 0 ? '#b91c1c' : '#15803d' }}>{formatCurrency(purchaseRemaining)}</p>
+                  </div>
+                </div>
+                {/* 買い出し回リスト */}
+                {purchases.length > 0 ? (
+                  <div className="space-y-2 mb-3">
+                    {purchases.map((p, i) => {
+                      const pReceipts = (selectedExpense.receipts || []).filter(r => r.purchase_id === p.id);
+                      return (
+                        <div key={p.id} className="rounded-lg" style={{ border: '1px solid #e5e7eb', padding: '10px' }}>
+                          <div className="flex items-center justify-between">
+                            <div>
+                              <span className="text-gray-500" style={{ fontSize: '12px' }}>{i + 1}回目</span>
+                              <span className="text-gray-900 font-bold" style={{ fontSize: '15px', marginLeft: '8px' }}>{formatCurrency(p.amount)}</span>
+                            </div>
+                            {canEditPurchase && (
+                              <button onClick={() => handleDeletePurchase(p.id)} disabled={deletingPurchaseId === p.id} className="text-gray-400 hover:text-red-500" style={{ padding: '2px' }} title="削除">
+                                {deletingPurchaseId === p.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <X className="w-4 h-4" />}
+                              </button>
+                            )}
+                          </div>
+                          {p.note && <p className="text-gray-600 mt-1" style={{ fontSize: '12px' }}>{p.note}</p>}
+                          <p className="text-gray-400 mt-1" style={{ fontSize: '10px' }}>{p.created_by_name || '—'} / {formatDate(p.created_at)}</p>
+                          {pReceipts.length > 0 && (
+                            <div className="flex gap-2 mt-2" style={{ flexWrap: 'wrap' }}>
+                              {pReceipts.map(r => (
+                                <a key={r.id} href={r.url || '#'} target="_blank" rel="noopener noreferrer" style={{ display: 'block', width: '56px', height: '56px', borderRadius: '6px', overflow: 'hidden', border: '1px solid #e5e7eb' }}>
+                                  {r.url ? (
+                                    <img src={r.url} alt={r.file_name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                                  ) : (
+                                    <div className="flex items-center justify-center" style={{ width: '100%', height: '100%', background: '#f3f4f6' }}><Receipt className="w-4 h-4 text-gray-400" /></div>
+                                  )}
+                                </a>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="text-gray-400 mb-3" style={{ fontSize: '12px' }}>まだ買い出しの記録はありません。</p>
+                )}
+                {/* 追加フォーム（会計・管理者・作成者、決算待ちのみ） */}
+                {canEditPurchase && (
+                  showPurchaseForm ? (
+                    <div className="rounded-lg" style={{ border: '1px solid #bfdbfe', backgroundColor: '#eff6ff', padding: '12px' }}>
+                      <div className="flex items-center justify-between mb-2">
+                        <p className="font-bold" style={{ fontSize: '13px', color: '#1d4ed8' }}>買い出しを追加</p>
+                        <button onClick={() => { setShowPurchaseForm(false); setPurchaseAmount(''); setPurchaseNote(''); setPurchaseFiles([]); }} className="text-gray-400 hover:text-gray-600"><X className="w-4 h-4" /></button>
+                      </div>
+                      <label className="block text-gray-700" style={{ fontSize: '12px', marginBottom: '4px' }}>使った金額</label>
+                      <div className="flex items-center gap-2 mb-2">
+                        <span className="text-gray-500">¥</span>
+                        <input type="number" inputMode="numeric" value={purchaseAmount} onChange={e => setPurchaseAmount(e.target.value)} placeholder="0" min="0" className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none text-sm" />
+                      </div>
+                      <label className="block text-gray-700" style={{ fontSize: '12px', marginBottom: '4px' }}>メモ（任意）</label>
+                      <input type="text" value={purchaseNote} onChange={e => setPurchaseNote(e.target.value)} placeholder="例: 1回目 スーパーで購入" className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none text-sm mb-2" />
+                      <label className="block text-gray-700" style={{ fontSize: '12px', marginBottom: '4px' }}>領収書（任意・複数可）</label>
+                      <div className="flex gap-2 mb-2">
+                        <button type="button" onClick={() => purchaseFileRef.current?.click()} className="flex-1 py-2 bg-white border border-blue-300 text-blue-700 rounded-lg hover:bg-blue-50 transition-colors text-sm flex items-center justify-center gap-1"><ImagePlus className="w-4 h-4" />ライブラリ</button>
+                        <button type="button" onClick={() => purchaseCameraRef.current?.click()} className="flex-1 py-2 bg-white border border-blue-300 text-blue-700 rounded-lg hover:bg-blue-50 transition-colors text-sm flex items-center justify-center gap-1"><Camera className="w-4 h-4" />カメラ</button>
+                        <input ref={purchaseFileRef} type="file" accept="image/*" multiple onChange={e => { if (e.target.files) setPurchaseFiles(prev => [...prev, ...Array.from(e.target.files!)]); e.target.value = ''; }} className="hidden" />
+                        <input ref={purchaseCameraRef} type="file" accept="image/*" capture="environment" onChange={e => { if (e.target.files) setPurchaseFiles(prev => [...prev, ...Array.from(e.target.files!)]); e.target.value = ''; }} className="hidden" />
+                      </div>
+                      {purchaseFiles.length > 0 && (
+                        <p className="text-gray-600 mb-2" style={{ fontSize: '11px' }}>選択中の領収書: {purchaseFiles.length}件</p>
+                      )}
+                      <button onClick={handleAddPurchase} disabled={addingPurchase} className="w-full py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors text-sm font-medium disabled:opacity-50 flex items-center justify-center gap-2">
+                        {addingPurchase ? <><Loader2 className="w-4 h-4 animate-spin" />記録中...</> : '買い出しを記録'}
+                      </button>
+                    </div>
+                  ) : (
+                    <button onClick={() => setShowPurchaseForm(true)} className="w-full py-2 bg-white border-2 border-blue-300 text-blue-700 rounded-lg hover:bg-blue-50 transition-colors text-sm font-medium flex items-center justify-center gap-2"><Plus className="w-4 h-4" />買い出しを追加</button>
+                  )
+                )}
+              </div>
+            )}
+
             {/* 領収書セクション */}
-            {(selectedExpense.receipts && selectedExpense.receipts.length > 0) || isAccountant || isAdmin || selectedExpense.created_by === currentUserId ? (
+            {(expenseReceipts.length > 0) || isAccountant || isAdmin || selectedExpense.created_by === currentUserId ? (
               <div className="space-y-2">
                 <button
                   onClick={() => setShowReceipts(!showReceipts)}
                   className="w-full py-3 bg-white border-2 border-gray-200 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors font-medium flex items-center justify-center gap-2"
                 >
                   <Receipt className="w-4 h-4" />
-                  領収書{selectedExpense.receipts && selectedExpense.receipts.length > 0 ? `（${selectedExpense.receipts.length}件）` : ''}
+                  領収書{expenseReceipts.length > 0 ? `（${expenseReceipts.length}件）` : ''}
                   <ChevronRight className={`w-4 h-4 transition-transform ${showReceipts ? 'rotate-90' : ''}`} />
                 </button>
 
                 {showReceipts && (
                   <div className="space-y-2">
                     {/* 領収書一覧 */}
-                    {selectedExpense.receipts && selectedExpense.receipts.length > 0 && (
+                    {expenseReceipts.length > 0 && (
                       <div className="grid grid-cols-2 gap-2">
-                        {selectedExpense.receipts.map((receipt) => (
+                        {expenseReceipts.map((receipt) => (
                           <div key={receipt.id} className="relative border border-gray-200 rounded-lg overflow-hidden">
                             <a
                               href={receipt.url || '#'}

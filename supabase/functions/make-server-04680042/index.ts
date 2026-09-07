@@ -19329,6 +19329,13 @@ app.get('/make-server-04680042/accounting/:organizationId/expenses/:expenseId', 
       };
     }));
 
+    // 買い出し記録（途中決算）を取得
+    const { data: purchases } = await supabase
+      .from('expense_purchases')
+      .select('*')
+      .eq('expense_id', expenseId)
+      .order('created_at', { ascending: true });
+
     return c.json({
       expense: {
         ...expense,
@@ -19337,6 +19344,7 @@ app.get('/make-server-04680042/accounting/:organizationId/expenses/:expenseId', 
         settled_amount: expense.settled_amount ? Number(expense.settled_amount) : null,
         budget_item_name: budgetItem?.name || '不明',
         receipts: receiptsWithUrls,
+        purchases: (purchases || []).map((p: any) => ({ ...p, amount: Number(p.amount) })),
       },
     });
   } catch (error) {
@@ -20229,6 +20237,121 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/s
   } catch (error) {
     console.error('Settlement reject error:', error);
     return c.json({ error: '決算却下処理に失敗しました' }, 500);
+  }
+});
+
+// 14c. POST /accounting/:organizationId/expenses/:expenseId/purchases — 途中決算（買い出し1回分）を記録
+//   使った金額 + 領収書(任意・複数可)を登録。会計・管理者・作成者が、決算待ち(settlement_pending)の間に追加できる。
+app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/purchases', async (c) => {
+  const organizationId = c.req.param('organizationId');
+  const expenseId = c.req.param('expenseId');
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+  if (!accessToken) return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+
+  const supabase = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
+  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+
+  const { data: membership } = await supabase
+    .from('organization_members').select('role')
+    .eq('user_id', user.id).eq('organization_id', organizationId).single();
+  if (!membership) return c.json({ error: '権限がありません' }, 403);
+
+  try {
+    const { data: expense } = await supabase
+      .from('expense_requests').select('id, status, created_by')
+      .eq('id', expenseId).eq('organization_id', organizationId).single();
+    if (!expense) return c.json({ error: '支出伺いが見つかりません' }, 404);
+
+    if (membership.role !== 'accountant' && membership.role !== 'admin' && expense.created_by !== user.id) {
+      return c.json({ error: '買い出しの記録は会計担当・管理者・作成者のみが行えます' }, 403);
+    }
+    if (expense.status !== 'settlement_pending') {
+      return c.json({ error: '買い出しの記録は決算待ちの支出伺いのみで行えます' }, 400);
+    }
+
+    const contentType = c.req.header('Content-Type') || '';
+    if (!contentType.includes('multipart')) {
+      return c.json({ error: 'フォームデータが必要です' }, 400);
+    }
+    const formData = await c.req.formData();
+    const amountRaw = formData.get('amount');
+    const note = (formData.get('note') as string) || null;
+    const amount = Number(amountRaw);
+    if (amountRaw === null || isNaN(amount) || amount < 0) {
+      return c.json({ error: '使った金額を正しく入力してください' }, 400);
+    }
+
+    const userName = user.user_metadata?.name || 'ユーザー';
+    const { data: purchase, error: insertError } = await supabase
+      .from('expense_purchases')
+      .insert({ expense_id: expenseId, organization_id: organizationId, amount, note, created_by: user.id, created_by_name: userName })
+      .select().single();
+    if (insertError || !purchase) throw insertError || new Error('purchase insert failed');
+
+    // 領収書（任意・複数可）をこの買い出し回に紐付けてアップロード
+    for (const [key, value] of formData.entries()) {
+      if (key === 'receipts' && typeof value === 'object' && value !== null && 'arrayBuffer' in value) {
+        const file = value as any;
+        if ((file.size || 0) <= 0) continue;
+        const fileName0 = file.name || `receipt_${Date.now()}.jpg`;
+        const ext = fileName0.split('.').pop() || 'jpg';
+        const path = `${organizationId}/${expenseId}/${crypto.randomUUID()}.${ext}`;
+        const arrayBuffer = await file.arrayBuffer();
+        const { error: upErr } = await supabase.storage.from('receipts').upload(path, new Uint8Array(arrayBuffer), { cacheControl: '3600', upsert: false, contentType: file.type || 'image/jpeg' });
+        if (upErr) { console.error('purchase receipt upload error:', upErr); continue; }
+        await supabase.from('expense_receipts').insert({
+          expense_id: expenseId, organization_id: organizationId, purchase_id: purchase.id,
+          file_name: fileName0, file_path: path, file_size: file.size || 0, uploaded_by: user.id, uploaded_by_name: userName,
+        });
+      }
+    }
+
+    return c.json({ success: true, purchase: { ...purchase, amount: Number(purchase.amount) } });
+  } catch (error) {
+    console.error('Purchase create error:', error);
+    return c.json({ error: '買い出しの記録に失敗しました' }, 500);
+  }
+});
+
+// 14d. DELETE /accounting/:organizationId/expenses/:expenseId/purchases/:purchaseId — 買い出し記録を削除
+app.delete('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/purchases/:purchaseId', async (c) => {
+  const organizationId = c.req.param('organizationId');
+  const expenseId = c.req.param('expenseId');
+  const purchaseId = c.req.param('purchaseId');
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+  if (!accessToken) return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+
+  const supabase = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
+  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+
+  const { data: membership } = await supabase
+    .from('organization_members').select('role')
+    .eq('user_id', user.id).eq('organization_id', organizationId).single();
+  if (!membership) return c.json({ error: '権限がありません' }, 403);
+
+  try {
+    const { data: purchase } = await supabase
+      .from('expense_purchases').select('id, created_by')
+      .eq('id', purchaseId).eq('expense_id', expenseId).eq('organization_id', organizationId).single();
+    if (!purchase) return c.json({ error: '買い出し記録が見つかりません' }, 404);
+    if (membership.role !== 'accountant' && membership.role !== 'admin' && purchase.created_by !== user.id) {
+      return c.json({ error: '削除は会計担当・管理者・記録者のみが行えます' }, 403);
+    }
+
+    const { data: recs } = await supabase.from('expense_receipts').select('file_path').eq('purchase_id', purchaseId);
+    const paths = (recs || []).map((r: any) => r.file_path).filter(Boolean);
+    if (paths.length > 0) {
+      try { await supabase.storage.from('receipts').remove(paths); } catch (e) { console.error('receipt storage remove error:', e); }
+    }
+    await supabase.from('expense_receipts').delete().eq('purchase_id', purchaseId);
+    await supabase.from('expense_purchases').delete().eq('id', purchaseId);
+
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('Purchase delete error:', error);
+    return c.json({ error: '買い出し記録の削除に失敗しました' }, 500);
   }
 });
 
