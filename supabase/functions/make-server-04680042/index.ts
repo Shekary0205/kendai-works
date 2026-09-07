@@ -19392,14 +19392,19 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/a
 
     const approverName = user.user_metadata?.name || 'ユーザー';
 
+    const nowIso = new Date().toISOString();
     const { error: updateError } = await supabase
       .from('expense_requests')
       .update({
         status: 'settlement_pending',
         approved_by: user.id,
         approved_by_name: approverName,
-        approved_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
+        approved_at: nowIso,
+        updated_at: nowIso,
+        // 承認と同時に業務フローを自動的に「押印待ち」に設定する
+        workflow_stage: 'awaiting_seal',
+        workflow_updated_at: nowIso,
+        workflow_updated_by_name: approverName,
       })
       .eq('id', expenseId);
 
@@ -20261,7 +20266,7 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/w
 
   try {
     const { stage } = await c.req.json();
-    const validStages = ['awaiting_seal', 'sealed', 'submitted', 'awaiting_pickup', 'received'];
+    const validStages = ['awaiting_seal', 'sealed', 'submitted', 'received'];
     if (stage !== null && stage !== undefined && !validStages.includes(stage)) {
       return c.json({ error: '無効な業務フローの段階です' }, 400);
     }

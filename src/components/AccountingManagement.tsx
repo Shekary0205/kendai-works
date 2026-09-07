@@ -57,20 +57,19 @@ interface ExpenseRequest {
   receipts?: ReceiptFile[];
   payment_method?: 'cash' | 'transfer' | 'remittance' | null;
   // 大学への提出〜入金の業務フロー段階（承認/決算とは独立して管理）
-  workflow_stage?: 'awaiting_seal' | 'sealed' | 'submitted' | 'awaiting_pickup' | 'received' | null;
+  workflow_stage?: 'awaiting_seal' | 'sealed' | 'submitted' | 'received' | null;
   workflow_updated_at?: string | null;
   workflow_updated_by_name?: string | null;
   created_at: string;
 }
 
 // 支出伺いの業務フロー段階。順序付きで進捗を表す。
-// 押印待ち→押印済み→提出済み→受け取り待ち(大学からお金が降りた)→お金受け取り済み
-const WORKFLOW_STAGES: { key: 'awaiting_seal' | 'sealed' | 'submitted' | 'awaiting_pickup' | 'received'; label: string }[] = [
+// 押印待ち→押印済み→提出済み→受取済み（支出伺いの承認時に自動で「押印待ち」になる）
+const WORKFLOW_STAGES: { key: 'awaiting_seal' | 'sealed' | 'submitted' | 'received'; label: string }[] = [
   { key: 'awaiting_seal', label: '押印待ち' },
   { key: 'sealed', label: '押印済み' },
   { key: 'submitted', label: '提出済み' },
-  { key: 'awaiting_pickup', label: '受け取り待ち' },
-  { key: 'received', label: 'お金受け取り済み' },
+  { key: 'received', label: '受取済み' },
 ];
 const workflowStageIndex = (stage?: string | null) => WORKFLOW_STAGES.findIndex(s => s.key === stage);
 const workflowStageLabel = (stage?: string | null) => {
@@ -444,7 +443,12 @@ export function AccountingManagement({
         fetchBudgetDetail(selectedBudget.id);
       }
       if (selectedExpense) {
-        setSelectedExpense({ ...selectedExpense, status: action === 'approve' ? 'settlement_pending' : 'rejected' });
+        if (action === 'approve') {
+          // 承認したら業務フローを自動的に「押印待ち」にする（バックエンドでも設定）
+          setSelectedExpense({ ...selectedExpense, status: 'settlement_pending', workflow_stage: 'awaiting_seal', workflow_updated_at: new Date().toISOString(), workflow_updated_by_name: currentUserName || null });
+        } else {
+          setSelectedExpense({ ...selectedExpense, status: 'rejected' });
+        }
       }
       fetchBudgetItems();
     } catch (error) {
@@ -454,7 +458,7 @@ export function AccountingManagement({
   };
 
   // 業務フロー段階の更新（会計・管理者）。押印待ち→提出済み→お金降りた を設定/解除する。
-  const handleWorkflowStage = async (expenseId: string, stage: 'awaiting_seal' | 'sealed' | 'submitted' | 'awaiting_pickup' | 'received' | null) => {
+  const handleWorkflowStage = async (expenseId: string, stage: 'awaiting_seal' | 'sealed' | 'submitted' | 'received' | null) => {
     try {
       setWorkflowUpdating(true);
       const session = await getSession();
@@ -2033,7 +2037,7 @@ export function AccountingManagement({
                         return canEditWorkflow ? (
                           <button
                             key={s.key}
-                            onClick={() => handleWorkflowStage(selectedExpense.id, s.key)}
+                            onClick={() => handleWorkflowStage(selectedExpense.id, current ? (i > 0 ? WORKFLOW_STAGES[i - 1].key : null) : s.key)}
                             disabled={workflowUpdating}
                             className="w-full flex items-center gap-2 rounded-lg disabled:opacity-50"
                             style={rowStyle}
@@ -2051,7 +2055,7 @@ export function AccountingManagement({
                 })()}
                 {(isAccountant || isAdmin) && (
                   <div className="flex items-center justify-between mt-2">
-                    <p className="text-gray-400" style={{ fontSize: '10px' }}>会計・管理者のみ変更できます。段階をタップで設定。</p>
+                    <p className="text-gray-400" style={{ fontSize: '10px' }}>会計・管理者のみ変更可。段階をタップで設定／現在の段階を再タップで取り消し。</p>
                     {selectedExpense.workflow_stage && (
                       <button onClick={() => handleWorkflowStage(selectedExpense.id, null)} disabled={workflowUpdating} className="text-gray-500" style={{ fontSize: '11px', textDecoration: 'underline', whiteSpace: 'nowrap', flexShrink: 0, marginLeft: '8px' }}>未設定に戻す</button>
                     )}
