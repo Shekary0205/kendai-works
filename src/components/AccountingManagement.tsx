@@ -57,17 +57,20 @@ interface ExpenseRequest {
   receipts?: ReceiptFile[];
   payment_method?: 'cash' | 'transfer' | 'remittance' | null;
   // 大学への提出〜入金の業務フロー段階（承認/決算とは独立して管理）
-  workflow_stage?: 'awaiting_seal' | 'submitted' | 'disbursed' | null;
+  workflow_stage?: 'awaiting_seal' | 'sealed' | 'submitted' | 'awaiting_pickup' | 'received' | null;
   workflow_updated_at?: string | null;
   workflow_updated_by_name?: string | null;
   created_at: string;
 }
 
-// 支出伺いの業務フロー段階（押印待ち→提出済み→お金降りた）。順序付きで進捗を表す。
-const WORKFLOW_STAGES: { key: 'awaiting_seal' | 'submitted' | 'disbursed'; label: string }[] = [
+// 支出伺いの業務フロー段階。順序付きで進捗を表す。
+// 押印待ち→押印済み→提出済み→受け取り待ち(大学からお金が降りた)→お金受け取り済み
+const WORKFLOW_STAGES: { key: 'awaiting_seal' | 'sealed' | 'submitted' | 'awaiting_pickup' | 'received'; label: string }[] = [
   { key: 'awaiting_seal', label: '押印待ち' },
+  { key: 'sealed', label: '押印済み' },
   { key: 'submitted', label: '提出済み' },
-  { key: 'disbursed', label: 'お金降りた' },
+  { key: 'awaiting_pickup', label: '受け取り待ち' },
+  { key: 'received', label: 'お金受け取り済み' },
 ];
 const workflowStageIndex = (stage?: string | null) => WORKFLOW_STAGES.findIndex(s => s.key === stage);
 const workflowStageLabel = (stage?: string | null) => {
@@ -451,7 +454,7 @@ export function AccountingManagement({
   };
 
   // 業務フロー段階の更新（会計・管理者）。押印待ち→提出済み→お金降りた を設定/解除する。
-  const handleWorkflowStage = async (expenseId: string, stage: 'awaiting_seal' | 'submitted' | 'disbursed' | null) => {
+  const handleWorkflowStage = async (expenseId: string, stage: 'awaiting_seal' | 'sealed' | 'submitted' | 'awaiting_pickup' | 'received' | null) => {
     try {
       setWorkflowUpdating(true);
       const session = await getSession();
@@ -1766,7 +1769,7 @@ export function AccountingManagement({
                       <span className="text-gray-900 font-medium truncate">{expense.title}</span>
                       {statusBadge(expense.status)}
                       {expense.workflow_stage && (
-                        <span className="inline-flex items-center" style={{ padding: '2px 8px', borderRadius: '4px', fontSize: '11px', whiteSpace: 'nowrap', backgroundColor: expense.workflow_stage === 'disbursed' ? '#dcfce7' : '#ffedd5', color: expense.workflow_stage === 'disbursed' ? '#15803d' : '#c2410c' }}>
+                        <span className="inline-flex items-center" style={{ padding: '2px 8px', borderRadius: '4px', fontSize: '11px', whiteSpace: 'nowrap', backgroundColor: expense.workflow_stage === 'received' ? '#dcfce7' : '#ffedd5', color: expense.workflow_stage === 'received' ? '#15803d' : '#c2410c' }}>
                           {workflowStageLabel(expense.workflow_stage)}
                         </span>
                       )}
@@ -2000,59 +2003,62 @@ export function AccountingManagement({
 
             </div>
 
-            {/* 業務フロー（大学への提出〜入金）: 承認/決算とは別に、押印待ち→提出済み→お金降りた を管理 */}
+            {/* 業務フロー（大学への提出〜入金）: 承認/決算とは別に、押印待ち→押印済み→提出済み→受け取り待ち→お金受け取り済み を管理 */}
             {selectedExpense.status !== 'rejected' && selectedExpense.status !== 'delete_requested' && (
               <div className="rounded-xl p-4" style={{ border: '1px solid #e5e7eb' }}>
-                <p className="text-gray-700 font-bold mb-3" style={{ fontSize: '13px' }}>業務フロー（大学への提出〜入金）</p>
+                <div className="mb-3">
+                  <p className="text-gray-700 font-bold" style={{ fontSize: '13px' }}>業務フロー（大学への提出〜入金）</p>
+                  <p style={{ fontSize: '11px', fontWeight: 700, marginTop: '2px', color: selectedExpense.workflow_stage ? '#c2410c' : '#9ca3af' }}>現在: {workflowStageLabel(selectedExpense.workflow_stage)}</p>
+                </div>
                 {(() => {
                   const curIdx = workflowStageIndex(selectedExpense.workflow_stage);
+                  const canEditWorkflow = isAccountant || isAdmin;
                   return (
-                    <div className="flex items-center mb-3">
+                    <div className="space-y-2">
                       {WORKFLOW_STAGES.map((s, i) => {
                         const reached = curIdx >= i;
-                        return (
-                          <div key={s.key} className="flex items-center" style={{ flex: i < WORKFLOW_STAGES.length - 1 ? 1 : 'none' }}>
-                            <div className="flex flex-col items-center" style={{ width: '68px' }}>
-                              <div className="flex items-center justify-center" style={{ width: '28px', height: '28px', borderRadius: '9999px', backgroundColor: reached ? '#f97316' : '#e5e7eb', color: reached ? '#ffffff' : '#9ca3af', fontSize: '12px', fontWeight: 700 }}>
-                                {i + 1}
-                              </div>
-                              <span style={{ fontSize: '10px', marginTop: '4px', color: reached ? '#c2410c' : '#9ca3af', whiteSpace: 'nowrap' }}>{s.label}</span>
-                            </div>
-                            {i < WORKFLOW_STAGES.length - 1 && (
-                              <div style={{ flex: 1, height: '2px', margin: '0 4px 18px', backgroundColor: curIdx > i ? '#f97316' : '#e5e7eb' }} />
-                            )}
+                        const current = curIdx === i;
+                        const rowStyle = { padding: '8px 10px', border: current ? '1px solid #f97316' : '1px solid #e5e7eb', backgroundColor: current ? '#fff7ed' : '#ffffff' } as const;
+                        const inner = (
+                          <>
+                            <div className="flex items-center justify-center" style={{ width: '24px', height: '24px', borderRadius: '9999px', flexShrink: 0, backgroundColor: reached ? '#f97316' : '#e5e7eb', color: reached ? '#ffffff' : '#9ca3af', fontSize: '11px', fontWeight: 700 }}>{i + 1}</div>
+                            <span className="flex-1 text-left" style={{ fontSize: '13px', fontWeight: current ? 700 : 500, color: reached ? '#1f2937' : '#9ca3af' }}>{s.label}</span>
+                            {current ? (
+                              <span style={{ fontSize: '10px', color: '#c2410c', fontWeight: 700 }}>現在</span>
+                            ) : reached ? (
+                              <CheckCircle2 className="w-4 h-4" style={{ color: '#f97316' }} />
+                            ) : null}
+                          </>
+                        );
+                        return canEditWorkflow ? (
+                          <button
+                            key={s.key}
+                            onClick={() => handleWorkflowStage(selectedExpense.id, s.key)}
+                            disabled={workflowUpdating}
+                            className="w-full flex items-center gap-2 rounded-lg disabled:opacity-50"
+                            style={rowStyle}
+                          >
+                            {inner}
+                          </button>
+                        ) : (
+                          <div key={s.key} className="w-full flex items-center gap-2 rounded-lg" style={rowStyle}>
+                            {inner}
                           </div>
                         );
                       })}
                     </div>
                   );
                 })()}
-                <p className="text-gray-500 mb-3" style={{ fontSize: '12px' }}>
-                  現在: <span className="font-medium text-gray-800">{workflowStageLabel(selectedExpense.workflow_stage)}</span>
-                  {selectedExpense.workflow_stage && selectedExpense.workflow_updated_by_name && selectedExpense.workflow_updated_at && (
-                    <span className="text-gray-400">（{selectedExpense.workflow_updated_by_name} / {formatDate(selectedExpense.workflow_updated_at)}）</span>
-                  )}
-                </p>
                 {(isAccountant || isAdmin) && (
-                  <>
-                    <div className="flex gap-2">
-                      {WORKFLOW_STAGES.map((s) => {
-                        const active = selectedExpense.workflow_stage === s.key;
-                        return (
-                          <button
-                            key={s.key}
-                            onClick={() => handleWorkflowStage(selectedExpense.id, active ? null : s.key)}
-                            disabled={workflowUpdating}
-                            className="font-medium rounded-lg disabled:opacity-50"
-                            style={{ flex: 1, padding: '8px 4px', fontSize: '12px', ...(active ? { backgroundColor: '#f97316', color: '#ffffff', border: '1px solid #f97316' } : { backgroundColor: '#ffffff', color: '#c2410c', border: '1px solid #fed7aa' }) }}
-                          >
-                            {s.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <p className="text-gray-400 mt-2" style={{ fontSize: '10px' }}>会計・管理者のみ設定できます。選択中の段階をもう一度押すと未設定に戻ります。</p>
-                  </>
+                  <div className="flex items-center justify-between mt-2">
+                    <p className="text-gray-400" style={{ fontSize: '10px' }}>会計・管理者のみ変更できます。段階をタップで設定。</p>
+                    {selectedExpense.workflow_stage && (
+                      <button onClick={() => handleWorkflowStage(selectedExpense.id, null)} disabled={workflowUpdating} className="text-gray-500" style={{ fontSize: '11px', textDecoration: 'underline', whiteSpace: 'nowrap', flexShrink: 0, marginLeft: '8px' }}>未設定に戻す</button>
+                    )}
+                  </div>
+                )}
+                {selectedExpense.workflow_stage && selectedExpense.workflow_updated_by_name && selectedExpense.workflow_updated_at && (
+                  <p className="text-gray-400 mt-1" style={{ fontSize: '10px' }}>最終更新: {selectedExpense.workflow_updated_by_name} / {formatDate(selectedExpense.workflow_updated_at)}</p>
                 )}
               </div>
             )}

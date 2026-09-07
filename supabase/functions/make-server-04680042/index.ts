@@ -20261,7 +20261,7 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/w
 
   try {
     const { stage } = await c.req.json();
-    const validStages = ['awaiting_seal', 'submitted', 'disbursed'];
+    const validStages = ['awaiting_seal', 'sealed', 'submitted', 'awaiting_pickup', 'received'];
     if (stage !== null && stage !== undefined && !validStages.includes(stage)) {
       return c.json({ error: '無効な業務フローの段階です' }, 400);
     }
