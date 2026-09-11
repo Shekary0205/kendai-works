@@ -100,21 +100,25 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
   const supabase = createClient();
   const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/meeting-minutes/${organizationId}`;
   const categoryApiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/meeting-minute-categories/${organizationId}`;
-  // 下書きキー (CreateMinuteForm と一致させること)
-  const draftKey = `kw-minute-draft:${organizationId}:${currentUserId}`;
-
-  // 下書きの存在判定 (一覧表示時 / create→list に戻ったときに再評価)
-  const refreshHasDraft = useCallback(() => {
+  // 下書きの存在判定 (一覧表示時 / create→list に戻ったときに再評価)。
+  // 下書きはアカウント(サーバー)に保存されるため、サーバーに問い合わせる。
+  // これによりPCで書いた下書きをスマホから、またその逆から再開できる。
+  const refreshHasDraft = useCallback(async () => {
     try {
-      const raw = localStorage.getItem(draftKey);
-      if (!raw) { setHasDraft(false); return; }
-      const obj = JSON.parse(raw);
-      if (!obj || typeof obj !== 'object') { setHasDraft(false); return; }
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) { setHasDraft(false); return; }
+      const res = await fetch(`${apiBase}/draft`, { headers: { Authorization: `Bearer ${session.access_token}` } });
+      if (!res.ok) { setHasDraft(false); return; }
+      const r = await res.json();
+      const d = r?.draft;
+      if (!d) { setHasDraft(false); return; }
+      const payload = d.payload || {};
       const fields = ['location','title','todayContent','completedWork','inProgressWork','nextActions','announcements','questionsIdeas','freeText'];
-      const hasAny = fields.some(k => (obj[k] || '').trim().length > 0);
-      setHasDraft(hasAny);
+      const hasText = fields.some(k => (payload[k] || '').trim().length > 0);
+      const hasImages = Array.isArray(d.images) && d.images.length > 0;
+      setHasDraft(hasText || hasImages);
     } catch { setHasDraft(false); }
-  }, [draftKey]);
+  }, [apiBase, supabase]);
 
   // 一覧表示時 / view 切替時に下書き存在を再評価
   useEffect(() => {
@@ -736,8 +740,11 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
           message={'書きかけの下書きが自動保存されています。新規作成すると、この下書きは破棄されます。\n続きから書く場合は「キャンセル」を押して「途中から再開」を選んでください。'}
           confirmText="破棄して新規作成"
           cancelText="キャンセル"
-          onConfirm={() => {
-            try { localStorage.removeItem(draftKey); } catch { /* ignore */ }
+          onConfirm={async () => {
+            try {
+              const { data: { session } } = await supabase.auth.getSession();
+              if (session) await fetch(`${apiBase}/draft`, { method: 'DELETE', headers: { Authorization: `Bearer ${session.access_token}` } });
+            } catch { /* ignore */ }
             setHasDraft(false);
             setConfirmNewOverDraft(false);
             setResumeFromDraft(false);
@@ -1240,8 +1247,9 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
     vv.addEventListener('resize', onResize);
     return () => vv.removeEventListener('resize', onResize);
   }, [lockedHeight]);
-  // 下書きキー: 新規作成専用 (編集モードはサーバーが正本のためキャッシュしない)
-  const draftKey = `kw-minute-draft:${organizationId}:${currentUserId}`;
+  // 下書きAPI: 新規作成専用。下書きはアカウント(サーバー)に保存し、PC/スマホ等
+  // どの端末からでも同じ下書きを再開できる（本文はPC・写真添付はスマホ等の使い分けに対応）。
+  const draftApi = `${apiBase}/draft`;
   // カテゴリラベル
   const tabLabel = 'カテゴリ';
   const tabOptions = categories.map(c => c.name);
@@ -1264,24 +1272,9 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
     }
   };
 
-  // 下書き読み込み (新規作成モードかつ resumeFromDraft=true のときのみ)
-  // - 「下書きから開始」ボタン経由で来たときだけ復元する
-  // - 通常の「議事録を登録」では下書きを引き継がず、まっさらなフォームを開く
-  const initialDraft = (() => {
-    if (isEditing) return null;
-    if (!resumeFromDraft) return null;
-    try {
-      const raw = localStorage.getItem(draftKey);
-      if (!raw) return null;
-      const obj = JSON.parse(raw);
-      if (!obj || typeof obj !== 'object') return null;
-      // すべて空の下書きは無視
-      const fields = ['location','title','todayContent','completedWork','inProgressWork','nextActions','announcements','questionsIdeas','freeText'];
-      const hasAny = fields.some(k => (obj[k] || '').trim().length > 0);
-      if (!hasAny) return null;
-      return obj as Record<string, string> & { savedAt?: number };
-    } catch { return null; }
-  })();
+  // 下書きはサーバーから非同期で読み込む（初期値は空。resumeFromDraft のとき下の
+  // useEffect でサーバーの下書きを取得してフォームに反映する）。
+  const initialDraft: (Record<string, string> & { savedAt?: number }) | null = null;
 
   const [meetingDate, setMeetingDate] = useState(
     editingMinute
@@ -1326,9 +1319,15 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
     height: number;
     file?: File;
     existingPath?: string;
+    draftPath?: string; // サーバー下書きの画像パス（drafts/配下）。設定時は既にアップロード済み
   };
   const [images, setImages] = useState<AttachedImage[]>([]);
   const [loadingExistingImages, setLoadingExistingImages] = useState(!!editingMinute?.image_paths?.length);
+  // 下書き読込中フラグ・読込完了フラグ（サーバー下書きをフォームへ反映するまで自動保存を止める）
+  const [loadingDraft, setLoadingDraft] = useState(!isEditing && !!resumeFromDraft);
+  const [draftReady, setDraftReady] = useState(isEditing || !resumeFromDraft);
+  // 画像アップロード中フラグ（下書きへの写真アップロード）
+  const [uploadingImages, setUploadingImages] = useState(false);
 
   // 編集モードで既存画像をsigned URL→dataURLにロード
   useEffect(() => {
@@ -1382,6 +1381,62 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
     return () => { cancelled = true; };
   }, [editingMinute, supabase]);
 
+  // サーバーから下書きを読み込む（「途中から再開」経由の新規作成時のみ）。
+  // 本文フィールドを反映し、添付画像は署名URL→dataURLに変換してプレビュー表示する。
+  useEffect(() => {
+    if (isEditing || !resumeFromDraft) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session) return;
+        const res = await fetch(draftApi, { headers: { Authorization: `Bearer ${session.access_token}` } });
+        if (!res.ok) return;
+        const r = await res.json();
+        const d = r?.draft;
+        if (cancelled || !d) return;
+        const p = d.payload || {};
+        if (p.meetingDate) setMeetingDate(p.meetingDate);
+        if (typeof p.location === 'string') setLocation(p.location);
+        if (p.department && tabOptions.includes(p.department)) setDepartment(p.department);
+        if (typeof p.title === 'string') setTitle(p.title);
+        if (typeof p.todayContent === 'string') setTodayContent(p.todayContent);
+        if (typeof p.completedWork === 'string') setCompletedWork(p.completedWork);
+        if (typeof p.inProgressWork === 'string') setInProgressWork(p.inProgressWork);
+        if (typeof p.nextActions === 'string') setNextActions(p.nextActions);
+        if (typeof p.announcements === 'string') setAnnouncements(p.announcements);
+        if (typeof p.questionsIdeas === 'string') setQuestionsIdeas(p.questionsIdeas);
+        if (typeof p.freeText === 'string') setFreeText(p.freeText);
+        if (d.updatedAt) setLastSavedAt(new Date(d.updatedAt).getTime());
+        setDraftRestored(true);
+        // 画像: 署名URL → dataURL に変換して表示（PDF生成・プレビュー用）
+        const metas = Array.isArray(d.images) ? d.images : [];
+        const loaded: AttachedImage[] = [];
+        for (const m of metas) {
+          if (!m?.path || !m?.url) continue;
+          try {
+            const rr = await fetch(m.url);
+            const blob = await rr.blob();
+            const dataUrl = await new Promise<string>((resolve, reject) => {
+              const fr = new FileReader();
+              fr.onload = () => resolve(fr.result as string);
+              fr.onerror = () => reject(fr.error);
+              fr.readAsDataURL(blob);
+            });
+            loaded.push({ id: m.path, dataUrl, name: m.name || 'image', width: Number(m.width) || 0, height: Number(m.height) || 0, draftPath: m.path });
+          } catch (e) { console.warn('[Minutes] draft image load failed', m.path, e); }
+        }
+        if (!cancelled && loaded.length > 0) setImages(loaded);
+      } catch (e) {
+        console.warn('[Minutes] draft load error', e);
+      } finally {
+        if (!cancelled) { setLoadingDraft(false); setDraftReady(true); }
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isEditing, resumeFromDraft, draftApi, supabase]);
+
   // ファイル選択 → リサイズして dataURL + File を保持
   // 大きすぎる写真をそのままアップロードするとPDFが膨大になるため
   // 最大幅 1600px, JPEG 品質 0.85 にクライアント側で縮小する
@@ -1415,29 +1470,80 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
 
   const handlePickImages = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
-    const next: AttachedImage[] = [];
+    // まずクライアント側でリサイズ
+    const resized: { dataUrl: string; file: File; name: string; width: number; height: number }[] = [];
     for (const f of Array.from(files)) {
       if (!f.type.startsWith('image/')) continue;
       try {
         const { dataUrl, blob, width, height } = await resizeImage(f);
         const resizedFile = new File([blob], (f.name.replace(/\.[^.]+$/, '') || 'image') + '.jpg', { type: 'image/jpeg' });
-        next.push({
-          id: `new-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          dataUrl,
-          name: f.name,
-          width,
-          height,
-          file: resizedFile,
-        });
+        resized.push({ dataUrl, file: resizedFile, name: f.name, width, height });
       } catch (e) {
         console.warn('[Minutes] failed to attach image', f.name, e);
       }
     }
-    if (next.length > 0) setImages(prev => [...prev, ...next].slice(0, 20)); // max 20
+    if (resized.length === 0) return;
+
+    // 編集モードは従来どおり（送信時にまとめてアップロード）
+    if (isEditing) {
+      const next: AttachedImage[] = resized.map(r => ({
+        id: `new-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        dataUrl: r.dataUrl, name: r.name, width: r.width, height: r.height, file: r.file,
+      }));
+      setImages(prev => [...prev, ...next].slice(0, 20));
+      return;
+    }
+
+    // 新規作成モード: 下書き(サーバー)へ即アップロード。これにより、スマホで添付した
+    // 写真をPCの下書きからも開ける（端末間で共有される）。
+    setUploadingImages(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) { alert('未ログインのため画像を保存できませんでした'); return; }
+      const fd = new FormData();
+      resized.forEach((r, i) => fd.append(`image${i}`, r.file, r.name || `image${i}.jpg`));
+      fd.append('meta', JSON.stringify(resized.map(r => ({ name: r.name, width: r.width, height: r.height }))));
+      const res = await fetch(`${draftApi}/images`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${session.access_token}` },
+        body: fd,
+      });
+      const r = await res.json();
+      if (!res.ok || !r.success) { alert(r.error || '画像の保存に失敗しました'); return; }
+      const returned: any[] = Array.isArray(r.images) ? r.images : [];
+      const next: AttachedImage[] = returned.map((ri, i) => ({
+        id: ri.path,
+        dataUrl: resized[i]?.dataUrl || ri.url || '',
+        name: ri.name || resized[i]?.name || 'image',
+        width: Number(ri.width) || resized[i]?.width || 0,
+        height: Number(ri.height) || resized[i]?.height || 0,
+        draftPath: ri.path,
+      }));
+      setImages(prev => [...prev, ...next].slice(0, 20));
+    } catch (e) {
+      console.error('[Minutes] draft image upload error', e);
+      alert('画像の保存に失敗しました');
+    } finally {
+      setUploadingImages(false);
+    }
   };
 
-  const handleRemoveImage = (id: string) => {
+  const handleRemoveImage = async (id: string) => {
+    const target = images.find(im => im.id === id);
     setImages(prev => prev.filter(im => im.id !== id));
+    // 下書き(サーバー)の画像ならサーバーからも削除
+    if (target?.draftPath && !isEditing) {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (session) {
+          await fetch(`${draftApi}/images/remove`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path: target.draftPath }),
+          });
+        }
+      } catch (e) { console.warn('[Minutes] draft image remove error', e); }
+    }
   };
 
   const isValid = meetingDate && location.trim() && department && title.trim() && todayContent.trim();
@@ -1642,7 +1748,8 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
   };
 
   // 下書き本体を組み立てる (現在のフォーム値スナップショット)
-  const buildDraft = useCallback(() => ({
+  // 下書き本文(payload)を組み立てる
+  const buildPayload = useCallback(() => ({
     meetingDate,
     location,
     department,
@@ -1654,47 +1761,53 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
     announcements,
     questionsIdeas,
     freeText,
-    savedAt: Date.now(),
   }), [meetingDate, location, department, title, todayContent, completedWork, inProgressWork, nextActions, announcements, questionsIdeas, freeText]);
 
-  // 下書きが空かどうか (全フィールドが空文字)
+  // 本文が空かどうか (全テキストが空文字。画像のみの下書きは別途あり得る)
   const isDraftEmpty = useCallback(() => {
     return !location.trim() && !title.trim() && !todayContent.trim()
       && !completedWork.trim() && !inProgressWork.trim() && !nextActions.trim()
       && !announcements.trim() && !questionsIdeas.trim() && !freeText.trim();
   }, [location, title, todayContent, completedWork, inProgressWork, nextActions, announcements, questionsIdeas, freeText]);
 
-  // 自動保存: フォーム値が変化してから 1.5 秒で localStorage に書き込む。
-  // 新規作成では最初から常時有効(手動保存を待たない)。編集モード・空フォームは対象外。
+  // 下書き本文をサーバー(アカウント)へ保存する
+  const putDraft = useCallback(async (payload: any, keepalive = false) => {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) throw new Error('no session');
+    const res = await fetch(draftApi, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ payload }),
+      keepalive,
+    });
+    if (!res.ok) throw new Error('save failed');
+  }, [supabase, draftApi]);
+
+  // 自動保存: フォーム値が変化してから 2.5 秒でサーバーへ保存。
+  // 下書き読込完了後のみ(空で上書きしない)。編集モード・空本文は対象外。
   useEffect(() => {
     if (isEditing) return;
+    if (!draftReady) return;
     if (isDraftEmpty()) return;
     const timer = window.setTimeout(() => {
-      try {
-        const draft = buildDraft();
-        localStorage.setItem(draftKey, JSON.stringify(draft));
-        setLastSavedAt(draft.savedAt);
-      } catch (e) {
-        console.warn('[Minutes] auto-save draft error:', e);
-      }
-    }, 1500);
+      putDraft(buildPayload()).then(() => setLastSavedAt(Date.now())).catch(e => console.warn('[Minutes] auto-save error:', e));
+    }, 2500);
     return () => window.clearTimeout(timer);
-  }, [isEditing, draftKey, buildDraft, isDraftEmpty]);
+  }, [isEditing, draftReady, isDraftEmpty, buildPayload, putDraft]);
 
-  // 取りこぼし防止: アプリが背面化/閉じられる直前に即座に書き出す。
-  // (1.5秒デバウンスの発火前に閉じても内容が残るように。最新値は ref 経由で参照し、
-  //  キー入力ごとにリスナーを貼り直さない。)
-  const buildDraftRef = useRef(buildDraft);
-  buildDraftRef.current = buildDraft;
+  // 取りこぼし防止: 背面化/閉じる直前に keepalive でベストエフォート保存。
+  const buildPayloadRef = useRef(buildPayload);
+  buildPayloadRef.current = buildPayload;
   const isDraftEmptyRef = useRef(isDraftEmpty);
   isDraftEmptyRef.current = isDraftEmpty;
+  const draftReadyRef = useRef(draftReady);
+  draftReadyRef.current = draftReady;
   useEffect(() => {
     if (isEditing) return;
     const flush = () => {
-      try {
-        if (isDraftEmptyRef.current()) return;
-        localStorage.setItem(draftKey, JSON.stringify(buildDraftRef.current()));
-      } catch { /* ignore */ }
+      if (!draftReadyRef.current) return;
+      if (isDraftEmptyRef.current()) return;
+      putDraft(buildPayloadRef.current(), true).catch(() => { /* best-effort */ });
     };
     const onVisibility = () => { if (document.visibilityState === 'hidden') flush(); };
     document.addEventListener('visibilitychange', onVisibility);
@@ -1703,37 +1816,38 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pagehide', flush);
     };
-  }, [isEditing, draftKey]);
+  }, [isEditing, putDraft]);
 
-  // 手動保存: ボタンタップで即座に下書きを保存
-  const handleSaveDraft = useCallback(() => {
+  // 手動保存: ボタンタップで即座にサーバーへ下書き保存
+  const handleSaveDraft = useCallback(async () => {
     if (isEditing) return;
     if (savingDraft) return;
-    if (isDraftEmpty()) {
+    if (isDraftEmpty() && images.length === 0) {
       alert('入力内容がありません');
       return;
     }
     setSavingDraft(true);
     try {
-      const draft = buildDraft();
-      localStorage.setItem(draftKey, JSON.stringify(draft));
-      setLastSavedAt(draft.savedAt);
-      setDraftRestored(false); // 「復元しました」表示は手動保存後は隠す
-      // 一時的に「下書きを保存しました」トーストを表示 (3秒で消える)
+      await putDraft(buildPayload());
+      setLastSavedAt(Date.now());
+      setDraftRestored(false);
       setDraftSavedToast(true);
       window.setTimeout(() => setDraftSavedToast(false), 3000);
     } catch (e) {
       console.error('[Minutes] save draft error:', e);
-      alert('下書きの保存に失敗しました（ストレージ容量不足の可能性があります）');
+      alert('下書きの保存に失敗しました（通信環境をご確認ください）');
     } finally {
       setTimeout(() => setSavingDraft(false), 400);
     }
-  }, [isEditing, savingDraft, draftKey, buildDraft, isDraftEmpty]);
+  }, [isEditing, savingDraft, isDraftEmpty, images.length, putDraft, buildPayload]);
 
-  // 下書きを破棄 (フォームをリセット)
-  const handleDiscardDraft = useCallback(() => {
-    if (!confirm('下書きを破棄してフォームをリセットしますか？')) return;
-    try { localStorage.removeItem(draftKey); } catch { /* ignore */ }
+  // 下書きを破棄 (サーバーの下書きを削除してフォームをリセット)
+  const handleDiscardDraft = useCallback(async () => {
+    if (!confirm('下書きを破棄してフォームをリセットしますか？（他の端末の下書きも削除されます）')) return;
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (session) await fetch(draftApi, { method: 'DELETE', headers: { Authorization: `Bearer ${session.access_token}` } });
+    } catch (e) { console.warn('[Minutes] discard draft error', e); }
     setMeetingDate(isoLocal);
     setLocation('');
     setDepartment(defaultTab || tabOptions[0] || '');
@@ -1745,9 +1859,10 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
     setAnnouncements('');
     setQuestionsIdeas('');
     setFreeText('');
+    setImages([]);
     setLastSavedAt(null);
     setDraftRestored(false);
-  }, [draftKey, isoLocal, defaultTab, tabOptions]);
+  }, [supabase, draftApi, isoLocal, defaultTab, tabOptions]);
 
   // 下書き保存時刻のフォーマット
   const formatSavedAt = (ts: number): string => {
@@ -1793,11 +1908,29 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
         fd.append('pdf', pdfBlob, `${title.trim() || 'minute'}.pdf`);
       }
 
-      // 添付画像: 新規追加分のみ multipart に詰める (image0, image1, ...)
+      // dataURL → File 変換（下書きから読み込んだ画像を送信するため）
+      const dataUrlToFile = (dataUrl: string, filename: string): File | null => {
+        try {
+          const [head, b64] = dataUrl.split(',');
+          const mime = (head.match(/data:([^;]+)/)?.[1]) || 'image/jpeg';
+          const bin = atob(b64);
+          const arr = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+          return new File([arr], filename, { type: mime });
+        } catch { return null; }
+      };
+
+      // 添付画像を multipart に詰める (image0, image1, ...)
+      // - file 有り: そのまま送信
+      // - 新規作成で下書きから読み込んだ画像(file 無し・dataUrl 有り): dataURL を File 化して送信
       let imgIdx = 0;
       for (const im of images) {
-        if (im.file) {
-          fd.append(`image${imgIdx}`, im.file, im.name || `image${imgIdx}.jpg`);
+        let fileToSend: File | null = im.file || null;
+        if (!fileToSend && !isEditing && im.dataUrl && !im.existingPath) {
+          fileToSend = dataUrlToFile(im.dataUrl, im.name || `image${imgIdx}.jpg`);
+        }
+        if (fileToSend) {
+          fd.append(`image${imgIdx}`, fileToSend, im.name || `image${imgIdx}.jpg`);
           imgIdx++;
         }
       }
@@ -1829,9 +1962,9 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
             : `議事録を保存しましたが、PDFのアップロードに失敗しました:\n${r.pdfUploadError}`;
           alert(msg);
         }
-        // 新規作成成功時のみ下書きをクリア
+        // 新規作成成功時のみ、サーバーの下書きを削除
         if (!isEditing) {
-          try { localStorage.removeItem(draftKey); } catch { /* ignore */ }
+          try { await fetch(draftApi, { method: 'DELETE', headers: { Authorization: `Bearer ${session.access_token}` } }); } catch { /* ignore */ }
         }
         onCreated();
       } else {
@@ -1992,10 +2125,10 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
 
           {/* 添付画像 */}
           <Field label={`添付画像（${images.length}枚 / 最大20枚）`}>
-            {loadingExistingImages ? (
+            {(loadingExistingImages || loadingDraft) ? (
               <div className="flex items-center justify-center py-4 text-sm text-gray-500">
                 <Loader2 className="w-4 h-4 animate-spin mr-2" />
-                既存の画像を読み込み中...
+                {loadingDraft ? '下書きの画像を読み込み中...' : '既存の画像を読み込み中...'}
               </div>
             ) : (
               <>
@@ -2063,13 +2196,14 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
                   </div>
                 )}
                 {images.length < 20 && (
-                  <label className="flex items-center justify-center gap-2 px-4 py-3 border-2 border-dashed border-gray-300 hover:border-blue-400 hover:bg-blue-50 text-gray-600 hover:text-blue-700 rounded-lg cursor-pointer transition-colors text-sm font-medium">
-                    <ImagePlus className="w-4 h-4" />
-                    <span>画像を追加 (PNG/JPEG)</span>
+                  <label className={`flex items-center justify-center gap-2 px-4 py-3 border-2 border-dashed rounded-lg transition-colors text-sm font-medium ${uploadingImages ? 'border-gray-200 text-gray-400 cursor-wait' : 'border-gray-300 hover:border-blue-400 hover:bg-blue-50 text-gray-600 hover:text-blue-700 cursor-pointer'}`}>
+                    {uploadingImages ? <Loader2 className="w-4 h-4 animate-spin" /> : <ImagePlus className="w-4 h-4" />}
+                    <span>{uploadingImages ? '画像を保存中...' : '画像を追加 (PNG/JPEG)'}</span>
                     <input
                       type="file"
                       accept="image/*"
                       multiple
+                      disabled={uploadingImages}
                       className="hidden"
                       onChange={(e) => {
                         handlePickImages(e.target.files);
@@ -2079,7 +2213,7 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
                     />
                   </label>
                 )}
-                <p className="text-xs text-gray-500 mt-1">添付した画像はPDFの末尾に追加されます。撮った写真は自動的に縮小されます。</p>
+                <p className="text-xs text-gray-500 mt-1">{isEditing ? '添付した画像はPDFの末尾に追加されます。撮った写真は自動的に縮小されます。' : '添付した画像はPDFの末尾に追加されます。写真は下書きとしてアカウントに保存され、他の端末からも開けます。'}</p>
               </>
             )}
           </Field>

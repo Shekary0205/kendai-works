@@ -2718,6 +2718,183 @@ app.post("/make-server-04680042/meeting-minutes/:organizationId", async (c) => {
   }
 });
 
+// ===== 議事録の下書き（アカウント保存・端末間共有） =====
+// 1ユーザー・1団体につき1件。本文は payload(JSON)、画像は 'meeting-minutes' バケットの
+// <org>/drafts/<userId>/... に保存し、どの端末からでも同じ下書きを再開できる。
+// ※ Hono のルート一致順の都合上、これらは PUT/DELETE `:minuteId` より前に登録すること。
+
+// 下書き取得
+app.get("/make-server-04680042/meeting-minutes/:organizationId/draft", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    const supabase = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+    const { data: membership } = await supabase.from('organization_members').select('role').eq('user_id', user.id).eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const { data: draft } = await supabase.from('meeting_minute_drafts').select('*').eq('organization_id', organizationId).eq('user_id', user.id).maybeSingle();
+    if (!draft) return c.json({ draft: null });
+
+    const images = Array.isArray(draft.images) ? draft.images : [];
+    const paths = images.map((im: any) => im?.path).filter(Boolean);
+    const signedMap: Record<string, string> = {};
+    if (paths.length > 0) {
+      const { data: signed } = await supabase.storage.from('meeting-minutes').createSignedUrls(paths, 3600);
+      for (const s of signed || []) { if (s.path && s.signedUrl) signedMap[s.path] = s.signedUrl; }
+    }
+    const imagesWithUrl = images.map((im: any) => ({ ...im, url: signedMap[im.path] || null }));
+    return c.json({ draft: { payload: draft.payload || {}, images: imagesWithUrl, updatedAt: draft.updated_at } });
+  } catch (error) {
+    console.error('[Minutes] draft get error:', error);
+    return c.json({ error: '下書きの取得に失敗しました' }, 500);
+  }
+});
+
+// 下書き本文の保存（upsert・画像は保持）
+app.put("/make-server-04680042/meeting-minutes/:organizationId/draft", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    const supabase = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+    const { data: membership } = await supabase.from('organization_members').select('role').eq('user_id', user.id).eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const body = await c.req.json().catch(() => ({}));
+    const payload = body?.payload && typeof body.payload === 'object' ? body.payload : {};
+    const nowIso = new Date().toISOString();
+    const { data: existing } = await supabase.from('meeting_minute_drafts').select('organization_id').eq('organization_id', organizationId).eq('user_id', user.id).maybeSingle();
+    if (existing) {
+      const { error: e } = await supabase.from('meeting_minute_drafts').update({ payload, updated_at: nowIso }).eq('organization_id', organizationId).eq('user_id', user.id);
+      if (e) throw e;
+    } else {
+      const { error: e } = await supabase.from('meeting_minute_drafts').insert({ organization_id: organizationId, user_id: user.id, payload, images: [], updated_at: nowIso });
+      if (e) throw e;
+    }
+    return c.json({ success: true, updatedAt: nowIso });
+  } catch (error) {
+    console.error('[Minutes] draft put error:', error);
+    return c.json({ error: '下書きの保存に失敗しました' }, 500);
+  }
+});
+
+// 下書きへ画像を追加（multipart: image0.. + meta[JSON]）
+app.post("/make-server-04680042/meeting-minutes/:organizationId/draft/images", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    const supabase = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+    const { data: membership } = await supabase.from('organization_members').select('role').eq('user_id', user.id).eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const formData = await c.req.formData();
+    let meta: any[] = [];
+    try { const m = formData.get('meta') as string | null; meta = m ? JSON.parse(m) : []; } catch { meta = []; }
+
+    const added: any[] = [];
+    let idx = 0;
+    while (idx < 20) {
+      const f = formData.get(`image${idx}`) as File | null;
+      if (!f || !f.size) break;
+      const ext = (f.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '').substring(0, 5) || 'jpg';
+      const path = `${organizationId}/drafts/${user.id}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
+      try {
+        const ab = await f.arrayBuffer();
+        const { error: upErr } = await supabase.storage.from('meeting-minutes').upload(path, new Uint8Array(ab), { contentType: f.type || 'image/jpeg', upsert: false });
+        if (!upErr) {
+          const m = meta[idx] || {};
+          added.push({ path, name: m.name || f.name || 'image.jpg', width: Number(m.width) || 0, height: Number(m.height) || 0 });
+        } else console.error('[Minutes] draft image upload error:', upErr);
+      } catch (e) { console.error('[Minutes] draft image upload exception:', e); }
+      idx++;
+    }
+
+    const nowIso = new Date().toISOString();
+    const { data: existing } = await supabase.from('meeting_minute_drafts').select('images').eq('organization_id', organizationId).eq('user_id', user.id).maybeSingle();
+    const cur = existing && Array.isArray(existing.images) ? existing.images : [];
+    const nextImages = [...cur, ...added];
+    if (existing) {
+      await supabase.from('meeting_minute_drafts').update({ images: nextImages, updated_at: nowIso }).eq('organization_id', organizationId).eq('user_id', user.id);
+    } else {
+      await supabase.from('meeting_minute_drafts').insert({ organization_id: organizationId, user_id: user.id, payload: {}, images: nextImages, updated_at: nowIso });
+    }
+
+    // 署名URL付きで返す
+    const paths = added.map(a => a.path);
+    const signedMap: Record<string, string> = {};
+    if (paths.length > 0) {
+      const { data: signed } = await supabase.storage.from('meeting-minutes').createSignedUrls(paths, 3600);
+      for (const s of signed || []) { if (s.path && s.signedUrl) signedMap[s.path] = s.signedUrl; }
+    }
+    return c.json({ success: true, images: added.map(a => ({ ...a, url: signedMap[a.path] || null })) });
+  } catch (error) {
+    console.error('[Minutes] draft image add error:', error);
+    return c.json({ error: '画像の保存に失敗しました' }, 500);
+  }
+});
+
+// 下書きから画像を1件削除
+app.post("/make-server-04680042/meeting-minutes/:organizationId/draft/images/remove", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    const supabase = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+    const { data: membership } = await supabase.from('organization_members').select('role').eq('user_id', user.id).eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const body = await c.req.json().catch(() => ({}));
+    const path = body?.path as string | undefined;
+    if (!path) return c.json({ error: 'path が必要です' }, 400);
+    // 念のため自分の下書き配下のパスのみ許可
+    if (!path.startsWith(`${organizationId}/drafts/${user.id}/`)) return c.json({ error: '不正なパスです' }, 400);
+
+    const { data: existing } = await supabase.from('meeting_minute_drafts').select('images').eq('organization_id', organizationId).eq('user_id', user.id).maybeSingle();
+    if (existing) {
+      const next = (Array.isArray(existing.images) ? existing.images : []).filter((im: any) => im?.path !== path);
+      await supabase.from('meeting_minute_drafts').update({ images: next, updated_at: new Date().toISOString() }).eq('organization_id', organizationId).eq('user_id', user.id);
+    }
+    try { await supabase.storage.from('meeting-minutes').remove([path]); } catch (e) { console.error('[Minutes] draft image storage remove error:', e); }
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('[Minutes] draft image remove error:', error);
+    return c.json({ error: '画像の削除に失敗しました' }, 500);
+  }
+});
+
+// 下書きを丸ごと削除（送信完了・破棄時）
+app.delete("/make-server-04680042/meeting-minutes/:organizationId/draft", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    const supabase = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+    const { data: membership } = await supabase.from('organization_members').select('role').eq('user_id', user.id).eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const { data: existing } = await supabase.from('meeting_minute_drafts').select('images').eq('organization_id', organizationId).eq('user_id', user.id).maybeSingle();
+    const paths = (existing && Array.isArray(existing.images) ? existing.images : []).map((im: any) => im?.path).filter(Boolean);
+    if (paths.length > 0) { try { await supabase.storage.from('meeting-minutes').remove(paths); } catch (e) { console.error('[Minutes] draft delete storage error:', e); } }
+    await supabase.from('meeting_minute_drafts').delete().eq('organization_id', organizationId).eq('user_id', user.id);
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('[Minutes] draft delete error:', error);
+    return c.json({ error: '下書きの削除に失敗しました' }, 500);
+  }
+});
+
 // 議事録更新（再編集）
 // - 本文フィールドを更新
 // - PDF が同梱されていれば新しい Storage パスにアップロードして
