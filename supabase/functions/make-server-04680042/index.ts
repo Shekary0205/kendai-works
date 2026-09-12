@@ -20539,10 +20539,14 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/p
     }
     const formData = await c.req.formData();
     const amountRaw = formData.get('amount');
-    const note = (formData.get('note') as string) || null;
+    // note カラムには「購入場所」を保存する（必須）
+    const note = ((formData.get('note') as string) || '').trim() || null;
     const amount = Number(amountRaw);
     if (amountRaw === null || isNaN(amount) || amount < 0) {
       return c.json({ error: '使った金額を正しく入力してください' }, 400);
+    }
+    if (!note) {
+      return c.json({ error: '購入場所を入力してください' }, 400);
     }
 
     const userName = user.user_metadata?.name || 'ユーザー';

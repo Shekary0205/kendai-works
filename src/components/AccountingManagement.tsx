@@ -36,11 +36,11 @@ interface ReceiptFile {
   purchase_id?: string | null; // 途中決算（買い出し回）に紐づく領収書は購入回IDを持つ
 }
 
-// 途中決算: 1回分の買い出し記録（使った金額＋メモ＋領収書）
+// 途中決算: 1回分の買い出し記録（使った金額＋購入場所＋領収書）
 interface Purchase {
   id: string;
   amount: number;
-  note: string | null;
+  note: string | null; // 購入場所（DBカラム名は note のまま）
   created_by: string;
   created_by_name: string | null;
   created_at: string;
@@ -839,13 +839,17 @@ export function AccountingManagement({
       alert('使った金額を入力してください');
       return;
     }
+    if (!purchaseNote.trim()) {
+      alert('購入場所を入力してください');
+      return;
+    }
     setAddingPurchase(true);
     try {
       const session = await getSession();
       if (!session) return;
       const formData = new FormData();
       formData.append('amount', String(amt));
-      if (purchaseNote.trim()) formData.append('note', purchaseNote.trim());
+      formData.append('note', purchaseNote.trim()); // note カラムに購入場所を保存
       for (const file of purchaseFiles) formData.append('receipts', file);
 
       const response = await fetch(`${apiBase}/expenses/${selectedExpense.id}/purchases`, {
@@ -2305,7 +2309,7 @@ export function AccountingManagement({
             {(selectedExpense.status === 'settlement_pending' || purchases.length > 0) && (
               <div className="rounded-xl p-4" style={{ border: '1px solid #e5e7eb' }}>
                 <p className="text-gray-700 font-bold mb-1" style={{ fontSize: '13px' }}>買い出し記録（途中決算）</p>
-                <p className="text-gray-400 mb-3" style={{ fontSize: '10px' }}>買い出しごとに使った金額と領収書を記録してください。すべて記録し終えたら「決算終了」を押すと、残金がお釣りとして決算承認待ちになります。</p>
+                <p className="text-gray-400 mb-3" style={{ fontSize: '10px' }}>買い出しごとに使った金額・購入場所・領収書を記録してください。すべて記録し終えたら「決算終了」を押すと、残金がお釣りとして決算承認待ちになります。</p>
                 {/* 予定額 / 使用済み / 残金 */}
                 <div className="flex gap-2 mb-3">
                   <div className="flex-1" style={{ backgroundColor: '#f9fafb', borderRadius: '8px', padding: '8px' }}>
@@ -2339,7 +2343,7 @@ export function AccountingManagement({
                               </button>
                             )}
                           </div>
-                          {p.note && <p className="text-gray-600 mt-1" style={{ fontSize: '12px' }}>{p.note}</p>}
+                          {p.note && <p className="text-gray-600 mt-1" style={{ fontSize: '12px' }}><span className="text-gray-400" style={{ marginRight: '4px' }}>購入場所</span>{p.note}</p>}
                           <p className="text-gray-400 mt-1" style={{ fontSize: '10px' }}>{p.created_by_name || '—'} / {formatDate(p.created_at)}</p>
                           {pReceipts.length > 0 && (
                             <div className="flex gap-2 mt-2" style={{ flexWrap: 'wrap' }}>
@@ -2374,8 +2378,8 @@ export function AccountingManagement({
                         <span className="text-gray-500">¥</span>
                         <input type="number" inputMode="numeric" value={purchaseAmount} onChange={e => setPurchaseAmount(e.target.value)} placeholder="0" min="0" className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none text-sm" />
                       </div>
-                      <label className="block text-gray-700" style={{ fontSize: '12px', marginBottom: '4px' }}>メモ（任意）</label>
-                      <input type="text" value={purchaseNote} onChange={e => setPurchaseNote(e.target.value)} placeholder="例: 1回目 スーパーで購入" className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none text-sm mb-2" />
+                      <label className="block text-gray-700" style={{ fontSize: '12px', marginBottom: '4px' }}>購入場所 <span className="text-red-500">*</span></label>
+                      <input type="text" value={purchaseNote} onChange={e => setPurchaseNote(e.target.value)} placeholder="例: ○○スーパー 高崎店" className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none text-sm mb-2" />
                       <label className="block text-gray-700" style={{ fontSize: '12px', marginBottom: '4px' }}>領収書（任意・複数可）</label>
                       <div className="flex gap-2 mb-2">
                         <button type="button" onClick={() => purchaseFileRef.current?.click()} className="flex-1 py-2 bg-white border border-blue-300 text-blue-700 rounded-lg hover:bg-blue-50 transition-colors text-sm flex items-center justify-center gap-1"><ImagePlus className="w-4 h-4" />ライブラリ</button>
