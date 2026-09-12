@@ -3,3 +3,5 @@
 このFigma Makeファイルには、[Unsplash](https://unsplash.com)からの写真が含まれており、[ライセンス](https://unsplash.com/license)の下で使用されています。
 
 Windows 98 テーマの英数字フォント (public/fonts/ms_sans_serif*.woff2) は [98.css](https://github.com/jdan/98.css)([MITライセンス](https://github.com/jdan/98.css/blob/main/LICENSE))に同梱の "Pixelated MS Sans Serif" を使用しています。
+
+「キラキラ8bit★」テーマのフォントは、[DotGothic16](https://github.com/fontworks-fonts/DotGothic16)（Fontworks Inc.、[SIL Open Font License 1.1](https://github.com/fontworks-fonts/DotGothic16/blob/master/OFL.txt)）と [Press Start 2P](https://github.com/google/fonts/tree/main/ofl/pressstart2p)（CodeMan38、[SIL Open Font License 1.1](https://github.com/google/fonts/blob/main/ofl/pressstart2p/OFL.txt)）を public/fonts/ にセルフホストして使用しています（ライセンス全文は各フォルダの OFL.txt）。

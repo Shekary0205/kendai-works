@@ -14,7 +14,7 @@
 import { projectId } from './supabase/info';
 import { authedFetch } from './authedFetch';
 
-export type ThemeId = 'default' | 'forest' | 'sakura' | 'umi' | 'win98' | 'kpal' | 'touryu' | 'gakuyu';
+export type ThemeId = 'default' | 'forest' | 'sakura' | 'umi' | 'win98' | 'kira8bit' | 'kpal' | 'touryu' | 'gakuyu';
 
 export interface ThemeDefinition {
   id: ThemeId;
@@ -44,6 +44,13 @@ export interface ThemeDefinition {
   restrictedLabel?: string;
   /** カードのプレビューに表示する画像 (任意) */
   previewImage?: string;
+  /**
+   * テーマ適用時にだけ読み込む追加スタイルシート (フォント定義など)。
+   * バンドルに含めたくない大きな CSS (例: 123 分割の @font-face) を public/ に置き、
+   * <link> で遅延読み込みする。index.html の先頭スクリプトにも同じ URL を書くこと
+   * (起動直後のフォント切替ちらつき防止)。
+   */
+  stylesheets?: string[];
 }
 
 export const THEMES: ThemeDefinition[] = [
@@ -76,6 +83,16 @@ export const THEMES: ThemeDefinition[] = [
     name: 'Windows 98',
     colors: { primary: '#000080', secondary: '#1084d0', accent: '#008080', soft: '#c0c0c0' },
     themeColor: '#000080',
+  },
+  {
+    // NEEDY GIRL OVERDOSE 風の夢かわ 8bit。配色/装飾は themes.css、ピクセルフォントは
+    // public/fonts/pixel-fonts.css (テーマ適用時だけ <link> で読み込む。index.html の起動スクリプトも同じ URL)
+    id: 'kira8bit',
+    name: 'キラキラ8bit★',
+    colors: { primary: '#cc2d7c', secondary: '#7452f0', accent: '#1a94dc', soft: '#fceeff' },
+    themeColor: '#f8daf3',
+    previewImage: '/themes/kira8bit-preview.png',
+    stylesheets: ['/fonts/pixel-fonts.css'],
   },
   // ----- 団体専用テーマ -----
   // requiredOrganizationIds は organization_members.organization_id の値 (例: "org-004")。
@@ -253,6 +270,21 @@ function runWithThemeTransition(update: () => void) {
   }, THEME_TRANSITION_MS + 50);
 }
 
+/**
+ * テーマ専用の追加スタイルシートを <head> に一度だけ挿入する (index.html の先頭スクリプトが
+ * 既に同じ href を挿入済みなら何もしない)。
+ */
+function ensureThemeStylesheets(theme: ThemeDefinition) {
+  if (!theme.stylesheets || typeof document === 'undefined') return;
+  for (const href of theme.stylesheets) {
+    if (document.querySelector(`link[rel="stylesheet"][href="${href}"]`)) continue;
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = href;
+    document.head.appendChild(link);
+  }
+}
+
 export interface ApplyThemeOptions {
   /** true なら現在のテーマから滑らかにクロスフェードして切り替える (変化がなければ何もしない) */
   animate?: boolean;
@@ -265,6 +297,9 @@ export function applyTheme(id: ThemeId, options: ApplyThemeOptions = {}) {
   const theme = getThemeDefinition(id);
   storeTheme(theme.id);
   if (typeof document === 'undefined') return;
+
+  // テーマ専用の追加スタイルシート (フォント等) は、切り替えエフェクトの前に読み込みを始める
+  ensureThemeStylesheets(theme);
 
   const updateDom = () => {
     const root = document.documentElement;

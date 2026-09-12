@@ -537,3 +537,695 @@
 :root[data-theme="win98"] [class*="bg-black/50"] { background-color: rgba(0, 0, 0, 0.35) !important; }
 
 /* 起動スプラッシュ/ローディングのスピナー等の丸い枠線はそのまま */
+
+/* =====================================================================
+ * キラキラ8bit★ (全ユーザー選択可)
+ *
+ * NEEDY GIRL OVERDOSE 風の夢かわ 8bit デスクトップ。白いカードは「ピクセルウィンドウ」
+ * (4 方向オフセットのインク枠 = ノッチ角、上端 6px のピンクのタイトル帯、ラベンダーの硬い影)、
+ * ボタンは押すと沈み、モーダルの暗幕は市松ディザ、スピナーは 45° 刻み、ヘッダーではピクセル
+ * ハートが拍動する。空はピンク→ラベンダー→ベビーブルーの 3 段フラットバンドで、境目は
+ * 4px チェッカーのディザ (画像不要・ピクセル整列)。スキャンラインは入れない。
+ *
+ * フォント: DotGothic16 (日本語ドット絵ゴシック)。@font-face はここには書かない —
+ * public/fonts/pixel-fonts.css (123 分割の unicode-range 定義) が既にあり、index.html の起動
+ * スクリプトと theme.ts の THEMES[].stylesheets で注入される。ここでは family 名を参照するだけ。
+ * Press Start 2P は本文に使わない (日本語行の中で英数字だけ 8x8 グリッドになり混植が汚くなる)。
+ *
+ * スプライトは public/themes/kira8bit-<name>.svg (shape-rendering=crispEdges、整数倍のみ)。
+ * 生成スクリプトは gen_kira8bit.py (文字グリッド/path → crispEdges SVG)。ワークフローで作成・批評したスプライトを合成している。
+ *
+ * カスケード上の注意:
+ *   - themes.css は @layer 外なので index.css の @layer utilities (.shadow-* / .rounded-* 等) には
+ *     詳細度に関係なく勝つ。index.css 末尾の非レイヤー規則 (.bg-black\/50 の !important + blur) には
+ *     :root[data-theme="kira8bit"] を付けた同じ !important で詳細度勝ちする。
+ *   - カード規則の :not() 連鎖は :where() で包んで (0,3,0) に抑える (win98 は (0,4,0) のカード規則に
+ *     header 規則 (0,3,1) が負けている)。header / nav / ボトムシートの規則はその後に (0,4,x) で置く。
+ *   - ボタンは [class~="bg-blue-500"] の完全一致トークンで拾う。[class*="bg-"] の部分一致は
+ *     hover:bg-indigo-50 のゴーストアイコンボタンまで巻き込むので使わない。
+ *   - dashboard ルートは fixed inset-0 (= スタッキングコンテキスト) なので position を触らない。
+ *     auth ルートは static なので position:relative + isolation:isolate を付け、z-index:-1 の
+ *     疑似要素 (きらめき) が背景の裏に隠れないようにする。
+ * ===================================================================== */
+:root[data-theme="kira8bit"] {
+  /* --- テーマ固有トークン --- */
+  --k8-ink: #3a1f4f;                 /* 枠線・硬い影・太字のインク (深いプラム、白との比 14.1) */
+  --k8-lav: #c9b5ff;                 /* カード/セカンダリボタン/バーの落ち影 (ラベンダー) */
+  --k8-title: #ffd3ea;               /* カード上端 6px のタイトル帯 / モーダルのタイトルバー */
+  --k8-sky-a: #ffe9f4;               /* 空バンド 1 (上・ピンク)      0-236px */
+  --k8-sky-b: #f1e9ff;               /* 空バンド 2 (中・ラベンダー)  236-496px */
+  --k8-sky-c: #e4f2ff;               /* 空バンド 3 (下・ベビーブルー) 496px- */
+  --k8-star: #ffe14d;                /* 黄色の瞬き (暖色のワンポイント) */
+  --k8-heart: #ff72bb;               /* ピクセルハートの塗り (= blue-400) */
+  --k8-font: "DotGothic16", "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, system-ui, sans-serif;
+
+  /* 4 方向オフセットのインク枠。四隅が 2x2 欠ける = 本物のピクセルウィンドウのノッチ角 */
+  --k8-ring: 2px 0 0 0 var(--k8-ink), -2px 0 0 0 var(--k8-ink), 0 2px 0 0 var(--k8-ink), 0 -2px 0 0 var(--k8-ink);
+  --k8-ring-pink: 2px 0 0 0 var(--color-blue-500), -2px 0 0 0 var(--color-blue-500), 0 2px 0 0 var(--color-blue-500), 0 -2px 0 0 var(--color-blue-500);
+  --k8-ring-soft: 2px 0 0 0 var(--color-gray-300), -2px 0 0 0 var(--color-gray-300), 0 2px 0 0 var(--color-gray-300), 0 -2px 0 0 var(--color-gray-300);
+  --k8-band: inset 0 6px 0 0 var(--k8-title);
+
+  /* --- プライマリ: ハートピンク (ブランドグラデーションはピンク→バイオレット) --- */
+  --color-blue-50: #fceeff;          /* ラベンダー寄りにして red-50 と見分ける (ΔE 8.8) */
+  --color-blue-100: #f8daf3;         /* 同上 (ΔE 13 vs red-100) */
+  --color-blue-200: #ffbfe1;
+  --color-blue-300: #ff9ad0;
+  --color-blue-400: #ff72bb;
+  --color-blue-500: #cc2d7c;         /* 白文字 4.96:1 (AA)。hover の blue-600 は 5.56 */
+  --color-blue-600: #c02676;
+  --color-blue-700: #a01f62;         /* on blue-50 6.56 / on blue-100 5.69 */
+  --color-blue-800: #7f1750;
+  --color-blue-900: #5e0f3a;
+
+  /* --- セカンダリ: ドリームラベンダー (リンク・アクティブタブ・グラデ終端) --- */
+  --color-indigo-50: #f4f0ff;
+  --color-indigo-100: #e7dfff;
+  --color-indigo-300: #c2b0ff;
+  --color-indigo-500: #8c6aff;
+  --color-indigo-600: #7452f0;       /* 白 4.99 / active tab face 4.47 */
+  --color-indigo-700: #5d3fd0;
+
+  /* --- アクセント: ソーダブルー (ラベンダーと「紫が 2 種類」にならないように) --- */
+  --color-purple-50: #ecfaff;
+  --color-purple-100: #d2f1ff;
+  --color-purple-500: #1a94dc;
+  --color-purple-600: #1785cc;
+  --color-purple-700: #166fab;       /* on purple-100 4.56 */
+
+  /* --- グレーはプラム味に。13px のドット文字が読めるよう中間色を濃くする --- */
+  --color-gray-50: #fdf5fb;
+  --color-gray-100: #f8e8f4;
+  --color-gray-200: #eed2e7;
+  --color-gray-300: #dfb7d6;
+  --color-gray-400: #8b78a6;         /* 白 3.94 (非アクティブタブ・プレースホルダ) */
+  --color-gray-500: #6a5788;         /* 白 6.30 / gray-50 5.89 / blue-50 5.65 / タイトルバー 5.12 */
+  --color-gray-600: #52407a;         /* 白 8.85 */
+  --color-gray-700: #3f2f66;         /* 白 11.6 */
+  --color-gray-900: #2d1a3a;         /* 白 15.9 (見出しは黒でなくプラム) */
+
+  /* index.css のシェル変数もインクの系統に */
+  --foreground: #2d1a3a;
+  --border: #eed2e7;
+  --ring: #cc2d7c;
+
+  /* 角丸ゼロ (.rounded-lg / .rounded-xl / .rounded-2xl は変数経由) */
+  --radius: 0px;
+  --radius-2xl: 0px;
+
+  /* 文字サイズ: text-xs は 12→13px (12px では DotGothic16 の 16 ドット字形が潰れる)。行間も広げる */
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.4;
+  --text-sm--line-height: 1.5;
+
+  /* スピナーは 45° 刻み */
+  --animate-spin: spin 1s steps(8, end) infinite;
+
+  /* ダッシュボード背景 (上から): 翼付きハートの飾り, ✦とハートの散らし, 雲列, ディザ継ぎ目 2, ディザ継ぎ目 1, 3 段バンドの空 */
+  --theme-bg-image:
+    url("/themes/kira8bit-ornament.svg"),
+    url("/themes/kira8bit-scatter.svg"),
+    url("/themes/kira8bit-clouds.svg"),
+    repeating-conic-gradient(var(--k8-sky-b) 0 25%, var(--k8-sky-c) 0 50%),
+    repeating-conic-gradient(var(--k8-sky-a) 0 25%, var(--k8-sky-b) 0 50%),
+    linear-gradient(180deg, var(--k8-sky-a) 0 236px, var(--k8-sky-b) 236px 496px, var(--k8-sky-c) 496px 100%);
+  --theme-bg-repeat: no-repeat, repeat, repeat-x, repeat-x, repeat-x, no-repeat;
+  --theme-bg-size: 72px 56px, 240px 240px, 200px 28px, 8px 8px, 8px 8px, 100% 100%;
+  --theme-bg-position: right 16px bottom calc(72px + env(safe-area-inset-bottom, 0px)), 0 0, center bottom calc(64px + env(safe-area-inset-bottom, 0px)), 0 492px, 0 232px, 0 0;
+
+  /* 文字描画: 擬似ボールド禁止、カーニング無効 (グリッドからずれる)、グレースケール AA */
+  font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeSpeed;
+  font-feature-settings: "palt" 0, "kern" 0;
+  scrollbar-color: var(--k8-lav) var(--color-blue-100);
+}
+
+/* ---------- フォント ---------- */
+:root[data-theme="kira8bit"] body,
+:root[data-theme="kira8bit"] button,
+:root[data-theme="kira8bit"] input,
+:root[data-theme="kira8bit"] select,
+:root[data-theme="kira8bit"] textarea {
+  font-family: var(--k8-font);
+  letter-spacing: 0.01em;
+  font-kerning: none;
+}
+:root[data-theme="kira8bit"] [class~="text-xs"] { letter-spacing: 0.02em; }
+:root[data-theme="kira8bit"] [class~="text-sm"] { letter-spacing: 0.015em; }
+/* ビットマップ太字: Regular しか無いので 1px 右にコピーを重ねる (Famicom 期の太字と同じ手法)。
+   index.css に .font-bold は未収録で、実アプリの太字は inline fontWeight:700/600 が多いのでそれも拾う */
+:root[data-theme="kira8bit"] [class~="font-bold"],
+:root[data-theme="kira8bit"] [class~="font-semibold"],
+:root[data-theme="kira8bit"] [style*="font-weight: 700"],
+:root[data-theme="kira8bit"] [style*="font-weight:700"],
+:root[data-theme="kira8bit"] [style*="font-weight: 600"],
+:root[data-theme="kira8bit"] [style*="font-weight:600"],
+:root[data-theme="kira8bit"] [style*="font-weight: bold"],
+:root[data-theme="kira8bit"] b,
+:root[data-theme="kira8bit"] strong,
+:root[data-theme="kira8bit"] th,
+:root[data-theme="kira8bit"] h1,
+:root[data-theme="kira8bit"] h2,
+:root[data-theme="kira8bit"] h3 {
+  font-weight: 400;
+  text-shadow: 1px 0 0 currentColor;
+}
+/* 13px 以下は太字化しない (小さいドット字形に 1px 重ねると潰れる)。色は各要素のユーティリティに任せる */
+:root[data-theme="kira8bit"] [class~="text-xs"][class~="font-bold"],
+:root[data-theme="kira8bit"] [class~="text-xs"][class~="font-semibold"],
+:root[data-theme="kira8bit"] [class~="text-xs"] b,
+:root[data-theme="kira8bit"] [class~="text-xs"] strong,
+:root[data-theme="kira8bit"] [class*="text-[1"],
+:root[data-theme="kira8bit"] [style*="font-size: 8px"],
+:root[data-theme="kira8bit"] [style*="font-size: 9px"],
+:root[data-theme="kira8bit"] [style*="font-size: 10px"],
+:root[data-theme="kira8bit"] [style*="font-size: 11px"],
+:root[data-theme="kira8bit"] [style*="font-size: 12px"],
+:root[data-theme="kira8bit"] [style*="font-size:8px"],
+:root[data-theme="kira8bit"] [style*="font-size:9px"],
+:root[data-theme="kira8bit"] [style*="font-size:10px"],
+:root[data-theme="kira8bit"] [style*="font-size:11px"],
+:root[data-theme="kira8bit"] [style*="font-size:12px"] {
+  text-shadow: none;
+}
+:root[data-theme="kira8bit"] [class~="font-medium"] { font-weight: 400; }
+:root[data-theme="kira8bit"] ::selection { background: var(--color-blue-500); color: #fff; }
+:root[data-theme="kira8bit"] ::placeholder { color: var(--color-gray-400); opacity: 1; }
+
+/* ---------- 背景: 認証系画面 (ログイン / 登録 / 団体選択) ----------
+   上から: 左リボン, 右リボン, 月, 携帯ゲーム機, 翼付きハート, 雲の地平線, 密めの散らし, ディザ継ぎ目 2, 継ぎ目 1, 空。
+   共通ルールが末尾に Tailwind のグラデを 1 層足すが、空が不透明なので見えない (正しいフォールバック)。
+   position/isolation は ::before/::after (きらめき・昇るハート) を z-index:-1 で空の上に置くため。 */
+:root[data-theme="kira8bit"] [data-app-shell="auth"] {
+  position: relative;
+  isolation: isolate;
+  --theme-bg-image:
+    url("/themes/kira8bit-bow.svg"),
+    url("/themes/kira8bit-bow.svg"),
+    url("/themes/kira8bit-moon.svg"),
+    url("/themes/kira8bit-handheld.svg"),
+    url("/themes/kira8bit-ornament.svg"),
+    url("/themes/kira8bit-horizon.svg"),
+    url("/themes/kira8bit-scatter-auth.svg"),
+    repeating-conic-gradient(var(--k8-sky-b) 0 25%, var(--k8-sky-c) 0 50%),
+    repeating-conic-gradient(var(--k8-sky-a) 0 25%, var(--k8-sky-b) 0 50%),
+    linear-gradient(180deg, var(--k8-sky-a) 0 236px, var(--k8-sky-b) 236px 496px, var(--k8-sky-c) 496px 100%);
+  --theme-bg-repeat: no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, repeat-x, repeat, repeat-x, repeat-x, no-repeat;
+  --theme-bg-size: 57px 33px, 57px 33px, 45px 45px, 54px 72px, 72px 56px, 400px 76px, 320px 320px, 8px 8px, 8px 8px, 100% 100%;
+  --theme-bg-position: left 18px top 22px, right 18px top 22px, left 28px top 110px, left 22px bottom 150px, right 16px bottom 84px, left bottom, 0 0, 0 492px, 0 232px, 0 0;
+}
+@media (min-width: 768px) {
+  :root[data-theme="kira8bit"] [data-app-shell="auth"] {
+    --theme-bg-size: 76px 44px, 76px 44px, 60px 60px, 72px 96px, 72px 56px, 400px 76px, 320px 320px, 8px 8px, 8px 8px, 100% 100%;
+    --theme-bg-position: left 24px top 26px, right 24px top 26px, left 60px top 120px, left 56px bottom 160px, right 24px bottom 84px, left bottom, 0 0, 0 492px, 0 232px, 0 0;
+  }
+}
+/* 認証画面の見出し (空の上に直置き) はピンクの 2px ピクセル落ち影 */
+:root[data-theme="kira8bit"] [data-app-shell="auth"] > .w-full > .text-center > h1 {
+  font-family: "Press Start 2P", var(--k8-font);   /* 英字ロゴだけ 8x8 のゲームフォント */
+  font-size: 18px;
+  letter-spacing: 0.04em;
+  line-height: 1.6;
+  text-shadow: 3px 3px 0 var(--color-blue-200);
+}
+
+/* ---------- きらめき (アニメーションレイヤー) ----------
+   dashboard: ::before = フレーム A、::after = フレーム B (同じ座標で ✦ の大小だけ入れ替えたタイル)。
+   opacity を steps(1) で逆位相に切り替える = 同じ場所で「瞬く」。opacity だけなので合成スレッドで完結。 */
+:root[data-theme="kira8bit"] [data-app-shell]::before,
+:root[data-theme="kira8bit"] [data-app-shell]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-repeat: repeat;
+  background-size: 320px 320px;
+  background-position: 0 0;
+  image-rendering: pixelated;
+}
+:root[data-theme="kira8bit"] [data-app-shell="dashboard"]::before {
+  background-image: url("/themes/kira8bit-twinkle-a.svg");
+  animation: k8-twinkle 1.6s steps(1, end) infinite;
+}
+:root[data-theme="kira8bit"] [data-app-shell="dashboard"]::after {
+  background-image: url("/themes/kira8bit-twinkle-b.svg");
+  animation: k8-twinkle 1.6s steps(1, end) infinite;
+  animation-delay: -0.8s;
+}
+/* auth も同じ opacity 方式 (位置をずらして dashboard と別の場所で瞬かせる) */
+:root[data-theme="kira8bit"] [data-app-shell="auth"]::before {
+  background-image: url("/themes/kira8bit-twinkle-a.svg");
+  background-position: 96px 48px;
+  animation: k8-twinkle 1.6s steps(1, end) infinite;
+}
+:root[data-theme="kira8bit"] [data-app-shell="auth"]::after {
+  background-image: url("/themes/kira8bit-twinkle-b.svg");
+  background-position: 96px 48px;
+  animation: k8-twinkle 1.6s steps(1, end) infinite;
+  animation-delay: -0.8s;
+}
+@keyframes k8-twinkle {
+  0%, 49.9% { opacity: 1; }
+  50%, 100% { opacity: 0.15; }
+}
+
+/* ---------- 角丸ゼロ (アバター等の正円は維持) ---------- */
+:root[data-theme="kira8bit"] [class*="rounded"]:not([class*="rounded-full"]) { border-radius: 0 !important; }
+/* Settings のテーマカード等の inline 4/6/8px も直角に。9999px / 50% の正円は残す */
+:root[data-theme="kira8bit"] [style*="border-radius"]:not([style*="9999"]):not([style*="50%"]) { border-radius: 0 !important; }
+
+/* ---------- 影の階層をピクセル影に差し替え ----------
+   index.css の .shadow-* は box-shadow: var(--tw-inset-shadow), …, var(--tw-shadow) なので、
+   変数を差し替えるだけで sm/md/lg/xl の階層を保ったまま全要素をピクセル化できる (影を全消しする win98 より安全)。
+   正円 (トグルのつまみ・引っ張り更新のピル等) には 4 方向リングが円に見えないので除外 */
+:root[data-theme="kira8bit"] [class~="shadow-sm"]:not([class*="rounded-full"]) { --tw-shadow: var(--k8-ring), 2px 2px 0 0 var(--k8-lav); }
+:root[data-theme="kira8bit"] [class~="shadow-md"]:not([class*="rounded-full"]),
+:root[data-theme="kira8bit"] [class~="shadow-lg"]:not([class*="rounded-full"]) { --tw-shadow: var(--k8-ring), 4px 4px 0 0 var(--k8-lav); }
+:root[data-theme="kira8bit"] [class~="shadow-xl"]:not([class*="rounded-full"]),
+:root[data-theme="kira8bit"] [class~="shadow-2xl"]:not([class*="rounded-full"]) { --tw-shadow: var(--k8-ring), 6px 6px 0 0 var(--k8-lav); }
+:root[data-theme="kira8bit"] [class~="shadow-inner"] { --tw-shadow: inset 0 2px 0 0 var(--color-indigo-100); }
+:root[data-theme="kira8bit"] [class*="rounded-full"][class*="shadow"] { --tw-shadow: 0 0 0 2px var(--k8-ink); }
+
+/* ---------- 白いカード = ピクセルウィンドウ ----------
+   1) 影付きの白カード: 上端 6px のピンクのタイトル帯を inset スロットに足す (リング+落ち影は上の .shadow-* 側) */
+:root[data-theme="kira8bit"] [class~="bg-white"][class*="shadow"]:where(:not(button):not(input):not(select):not(textarea):not(header):not(nav):not([class*="rounded-full"]):not([class~="border-b"]):not([class~="border-t"]):not([class*="bg-opacity"])) {
+  --tw-inset-shadow: var(--k8-band);
+  border-color: transparent;
+}
+/* 2) 影なしの白カード (bg-white rounded-* / bg-white border …): リング + タイトル帯のみ (落ち影なし = 一段低い階層) */
+:root[data-theme="kira8bit"] [class~="bg-white"][class*="rounded"]:where(:not(button):not(input):not(select):not(textarea):not(header):not(nav):not([class*="shadow"]):not([class*="rounded-full"]):not([class~="border-b"]):not([class~="border-t"]):not([class*="bg-opacity"])),
+:root[data-theme="kira8bit"] [class~="bg-white"][class*="border"]:where(:not(button):not(input):not(select):not(textarea):not(header):not(nav):not([class*="shadow"]):not([class*="rounded-full"]):not([class~="border-b"]):not([class~="border-t"]):not([class*="bg-opacity"])) {
+  border-color: transparent;
+  box-shadow: var(--k8-band), var(--k8-ring);
+}
+/* 3) 白い帯 (sticky top-0 bg-white border-b = モーダルのタイトルバー) → ピンクのタイトルバー + インク下線 + 中央にリボン。
+   sticky / fixed / flex-shrink-0 を持つ「バー」だけが対象 (bg-white border-b のコンテンツ区画は対象外) */
+:root[data-theme="kira8bit"] [class~="bg-white"][class~="border-b"]:where([class~="sticky"], [class~="fixed"], [class~="flex-shrink-0"]):where(:not(button):not(header):not(nav)) {
+  background-color: var(--k8-title);
+  border-bottom-color: transparent;
+  box-shadow: inset 0 -2px 0 0 var(--k8-ink);
+}
+:root[data-theme="kira8bit"] [class~="bg-white"][class~="border-b"]:where([class~="sticky"], [class~="fixed"], [class~="flex-shrink-0"]):where(:not(button):not(header):not(nav))::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 19px;
+  height: 11px;
+  margin-left: -9px;
+  pointer-events: none;
+  background: url("/themes/kira8bit-bow.svg") no-repeat center / 19px 11px;
+  image-rendering: pixelated;
+}
+/* 帯の中央リボン (::after, absolute) の基準にするため、sticky/fixed/absolute でない帯にだけ relative を付ける
+   (sticky の帯に position:relative を上書きすると追従しなくなる) */
+:root[data-theme="kira8bit"] [class~="bg-white"][class~="border-b"]:where([class~="flex-shrink-0"]):where(:not(button):not(header):not(nav):not([class~="sticky"]):not([class~="fixed"]):not([class~="absolute"])) {
+  position: relative;
+}
+/* 白いフッター帯 (bg-white border-t) → 薄ピンク + インク上線 */
+:root[data-theme="kira8bit"] [class~="bg-white"][class~="border-t"]:where([class~="sticky"], [class~="fixed"], [class~="flex-shrink-0"]):where(:not(button):not(header):not(nav)) {
+  background-color: var(--color-blue-50);
+  border-top-color: transparent;
+  box-shadow: inset 0 2px 0 0 var(--k8-ink);
+}
+/* 4) 薄色パネル (bg-blue-50 border-blue-200 / bg-gray-50 border-gray-200) の 1px 枠は淡い 2px リングに統一 */
+:root[data-theme="kira8bit"] [class*="bg-blue-50"][class*="border-blue-200"],
+:root[data-theme="kira8bit"] [class*="bg-gray-50"][class*="border-gray-200"] {
+  border-color: transparent;
+  box-shadow: var(--k8-ring-soft);
+}
+/* 5) w-10 h-10 bg-gradient-to-r rounded-xl のアイコンタイルはアプリアイコン風にインクで縁取る */
+:root[data-theme="kira8bit"] div[class*="bg-gradient-to-r"][class*="rounded-xl"] { box-shadow: var(--k8-ring); }
+:root[data-theme="kira8bit"] div[class~="rounded-full"][class*="bg-gradient"] { box-shadow: 0 0 0 2px var(--k8-ink); }   /* 丸いグラデアバターもインクで縁取る */
+/* 6) 色付きバッジ / ピル (span) は 1px のインク枠で「同じ部品の色違い」に揃える (赤/緑/黄のステータス色はそのまま) */
+:root[data-theme="kira8bit"] span[class*="bg-purple-100"],
+:root[data-theme="kira8bit"] span[class*="bg-blue-100"],
+:root[data-theme="kira8bit"] span[class*="bg-indigo-100"],
+:root[data-theme="kira8bit"] span[class*="bg-green-100"],
+:root[data-theme="kira8bit"] span[class*="bg-red-100"],
+:root[data-theme="kira8bit"] span[class*="bg-amber-100"],
+:root[data-theme="kira8bit"] span[class*="bg-yellow-100"] { box-shadow: inset 0 0 0 1px var(--k8-ink); }
+/* 7) 進捗バー (h-2 bg-gray-100 rounded-full overflow-hidden) → 目盛り付きの HP バー */
+:root[data-theme="kira8bit"] [class*="bg-gray-100"][class*="rounded-full"][class*="overflow-hidden"] {
+  position: relative;
+  border-radius: 0;
+  background-color: var(--color-indigo-100);
+  box-shadow: var(--k8-ring);
+}
+:root[data-theme="kira8bit"] [class*="bg-gray-100"][class*="rounded-full"][class*="overflow-hidden"] > * { border-radius: 0; }
+:root[data-theme="kira8bit"] [class*="bg-gray-100"][class*="rounded-full"][class*="overflow-hidden"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(90deg, transparent 0 6px, #fff 6px 8px);
+}
+
+/* ---------- ヘッダー = ウィンドウのタイトルバー (カード規則 (0,3,0) より後に (0,4,1) で置いて勝たせる) ---------- */
+:root[data-theme="kira8bit"] header[class~="bg-white"][class*="shadow"]:not([class*="rounded-full"]) {
+  background-color: var(--color-blue-100);
+  background-image: linear-gradient(90deg, var(--color-blue-100) 0%, var(--color-indigo-100) 100%);
+  border-bottom: 2px solid var(--k8-ink);
+  box-shadow: 0 3px 0 0 var(--k8-lav);
+}
+:root[data-theme="kira8bit"] header h1 { color: var(--k8-ink); }
+/* 団体名の前で拍動するピクセルハート (h1 は truncate だが ::before は先頭に残る) */
+:root[data-theme="kira8bit"] header h1::before {
+  content: "";
+  display: inline-block;
+  width: 17px;
+  height: 15px;
+  margin-right: 6px;
+  vertical-align: -2px;
+  background: url("/themes/kira8bit-heart-m.svg") center / 15px 13px no-repeat;
+  image-rendering: pixelated;
+  animation: k8-heartbeat 1.4s steps(1, end) infinite;
+}
+@keyframes k8-heartbeat {
+  0%, 64% { background-image: url("/themes/kira8bit-heart-m.svg"); background-size: 15px 13px; }
+  65%, 100% { background-image: url("/themes/kira8bit-heart-l.svg"); background-size: 17px 15px; }
+}
+/* タイトルバー上のゴーストアイコンボタンの hover は白半透明 (indigo-50 だと帯に同化する) */
+:root[data-theme="kira8bit"] header button:hover { background-color: rgba(255, 255, 255, 0.55); }
+
+/* ---------- 下タブバー = タスクバー ---------- */
+:root[data-theme="kira8bit"] nav[class~="bg-white"][class~="border-t"]:not([class*="rounded-full"]) {
+  background-color: #fff;
+  border-top: 2px solid var(--k8-ink);
+  box-shadow: 0 -3px 0 0 var(--k8-lav);
+}
+:root[data-theme="kira8bit"] nav[class~="bg-white"] button { transition: none; }
+/* アクティブタブ: 薄ピンクの面 + 上辺 3px のピンクのインジケータ + ドット太字 (文字は indigo-600 = 4.47:1) */
+:root[data-theme="kira8bit"] nav[class~="bg-white"] button[class*="text-indigo-600"] {
+  background-color: var(--color-blue-50);
+  box-shadow: inset 0 3px 0 0 var(--color-blue-500);
+  color: #6a46e3;   /* blue-50 の面に 5.23:1 */
+}
+/* 非アクティブタブ (text-gray-400) は白の上で 5.44:1 になる濃さに */
+:root[data-theme="kira8bit"] nav[class~="bg-white"] button[class*="text-gray-400"] { color: #766092; }
+/* タブ文字: text-[5px] / leading-none は index.css 未収録で現状 16px を継承しており、
+   「スケジュール」「プロジェクト」(96px) が 78px のスロットから溢れる。このテーマでは 10px に明示 (6 文字 = 60px)。
+   9px だと「その他」の漢字が潰れるので 10px が下限 */
+:root[data-theme="kira8bit"] nav[class~="bg-white"] button > span[class*="text-[5px]"] {
+  font-size: 10px;
+  line-height: 1;
+  letter-spacing: 0;
+}
+
+/* ---------- ボタン ----------
+   即時反応 (transition なし)。塗りは常にブランドグラデ (ピンク→バイオレット) のまま = 単色ピンクにしない。
+   赤/緑のステータスボタンは色そのままで筐体だけ共通化。 */
+:root[data-theme="kira8bit"] button,
+:root[data-theme="kira8bit"] a[class*="bg-gradient"] { transition: none; }
+
+/* 塗りボタン: 2px インク枠 + 上端 2px の白いツヤ + 3px の黒い硬い影 + 白文字に 1px のインク影 */
+:root[data-theme="kira8bit"] button[class*="bg-gradient"],
+:root[data-theme="kira8bit"] a[class*="bg-gradient"],
+:root[data-theme="kira8bit"] [role="button"][class*="bg-gradient"],
+:root[data-theme="kira8bit"] button[class~="bg-blue-500"],
+:root[data-theme="kira8bit"] button[class~="bg-blue-600"],
+:root[data-theme="kira8bit"] button[class~="bg-blue-700"],
+:root[data-theme="kira8bit"] button[class~="bg-indigo-500"],
+:root[data-theme="kira8bit"] button[class~="bg-indigo-600"],
+:root[data-theme="kira8bit"] button[class~="bg-purple-500"],
+:root[data-theme="kira8bit"] button[class~="bg-purple-600"],
+:root[data-theme="kira8bit"] button[class~="bg-red-500"],
+:root[data-theme="kira8bit"] button[class~="bg-red-600"],
+:root[data-theme="kira8bit"] button[class~="bg-green-500"],
+:root[data-theme="kira8bit"] button[class~="bg-green-600"],
+:root[data-theme="kira8bit"] button[class~="bg-emerald-500"],
+:root[data-theme="kira8bit"] button[class~="bg-emerald-600"],
+:root[data-theme="kira8bit"] button[class~="bg-amber-500"],
+:root[data-theme="kira8bit"] button[class~="bg-orange-500"] {
+  border: 2px solid var(--k8-ink);
+  border-radius: 0;
+  box-shadow: inset 0 2px 0 0 rgba(255, 255, 255, 0.35), 3px 3px 0 0 var(--k8-ink);
+  text-shadow: 1px 1px 0 rgba(58, 31, 79, 0.55);
+  transform: translate(0, 0);
+  opacity: 1;
+}
+/* 押下: 影の分だけ右下へ沈み、影が消える (translate なので周囲のレイアウトは動かない) */
+:root[data-theme="kira8bit"] button[class*="bg-gradient"]:active,
+:root[data-theme="kira8bit"] a[class*="bg-gradient"]:active,
+:root[data-theme="kira8bit"] [role="button"][class*="bg-gradient"]:active,
+:root[data-theme="kira8bit"] button[class~="bg-blue-500"]:active,
+:root[data-theme="kira8bit"] button[class~="bg-blue-600"]:active,
+:root[data-theme="kira8bit"] button[class~="bg-blue-700"]:active,
+:root[data-theme="kira8bit"] button[class~="bg-indigo-500"]:active,
+:root[data-theme="kira8bit"] button[class~="bg-indigo-600"]:active,
+:root[data-theme="kira8bit"] button[class~="bg-purple-500"]:active,
+:root[data-theme="kira8bit"] button[class~="bg-purple-600"]:active,
+:root[data-theme="kira8bit"] button[class~="bg-red-500"]:active,
+:root[data-theme="kira8bit"] button[class~="bg-red-600"]:active,
+:root[data-theme="kira8bit"] button[class~="bg-green-500"]:active,
+:root[data-theme="kira8bit"] button[class~="bg-green-600"]:active,
+:root[data-theme="kira8bit"] button[class~="bg-emerald-500"]:active,
+:root[data-theme="kira8bit"] button[class~="bg-emerald-600"]:active,
+:root[data-theme="kira8bit"] button[class~="bg-amber-500"]:active,
+:root[data-theme="kira8bit"] button[class~="bg-orange-500"]:active {
+  transform: translate(3px, 3px);
+  box-shadow: inset 0 2px 0 0 rgba(0, 0, 0, 0.12);
+}
+/* 塗りボタン内の白アイコンはそのまま (色は継承) */
+:root[data-theme="kira8bit"] button[class*="bg-gradient"] svg { color: inherit; }
+
+/* セカンダリ / アウトライン / キャンセル (ConfirmDialog の border border-gray-300 等):
+   白かパステルの面 + 2px インク枠 + 3px ラベンダーの影。カード規則は :not(button) で除外済みなので border は素直に効く */
+:root[data-theme="kira8bit"] button[class~="border"],
+:root[data-theme="kira8bit"] button[class~="border-2"],
+:root[data-theme="kira8bit"] button[class~="bg-white"],
+:root[data-theme="kira8bit"] button[class~="bg-gray-50"],
+:root[data-theme="kira8bit"] button[class~="bg-gray-100"],
+:root[data-theme="kira8bit"] button[class~="bg-gray-200"],
+:root[data-theme="kira8bit"] button[class~="bg-blue-50"],
+:root[data-theme="kira8bit"] button[class~="bg-blue-100"],
+:root[data-theme="kira8bit"] button[class~="bg-indigo-50"],
+:root[data-theme="kira8bit"] button[class~="bg-indigo-100"],
+:root[data-theme="kira8bit"] button[class~="bg-purple-50"],
+:root[data-theme="kira8bit"] button[class~="bg-purple-100"],
+:root[data-theme="kira8bit"] button[class~="bg-red-50"],
+:root[data-theme="kira8bit"] button[class~="bg-red-100"],
+:root[data-theme="kira8bit"] button[class~="bg-green-50"],
+:root[data-theme="kira8bit"] button[class~="bg-green-100"] {
+  border: 2px solid var(--k8-ink);
+  border-radius: 0;
+  box-shadow: 3px 3px 0 0 var(--k8-lav);
+  transform: translate(0, 0);
+}
+:root[data-theme="kira8bit"] button[class~="border"]:active,
+:root[data-theme="kira8bit"] button[class~="border-2"]:active,
+:root[data-theme="kira8bit"] button[class~="bg-white"]:active,
+:root[data-theme="kira8bit"] button[class~="bg-gray-50"]:active,
+:root[data-theme="kira8bit"] button[class~="bg-gray-100"]:active,
+:root[data-theme="kira8bit"] button[class~="bg-gray-200"]:active,
+:root[data-theme="kira8bit"] button[class~="bg-blue-50"]:active,
+:root[data-theme="kira8bit"] button[class~="bg-blue-100"]:active,
+:root[data-theme="kira8bit"] button[class~="bg-indigo-50"]:active,
+:root[data-theme="kira8bit"] button[class~="bg-indigo-100"]:active,
+:root[data-theme="kira8bit"] button[class~="bg-purple-50"]:active,
+:root[data-theme="kira8bit"] button[class~="bg-purple-100"]:active,
+:root[data-theme="kira8bit"] button[class~="bg-red-50"]:active,
+:root[data-theme="kira8bit"] button[class~="bg-red-100"]:active,
+:root[data-theme="kira8bit"] button[class~="bg-green-50"]:active,
+:root[data-theme="kira8bit"] button[class~="bg-green-100"]:active {
+  transform: translate(3px, 3px);
+  box-shadow: none;
+}
+/* トグルスイッチ (w-12 h-6 rounded-full bg-blue-500|bg-gray-300): ボタン筐体ではなく角ばったピクセルスイッチに。
+   枠は inset で描いてサイズを変えない (つまみがはみ出さない)。押下でも沈まない */
+:root[data-theme="kira8bit"] button[class~="w-12"][class~="h-6"][class~="rounded-full"],
+:root[data-theme="kira8bit"] button[class~="w-12"][class~="h-6"][class~="rounded-full"]:active {
+  border: 0;
+  border-radius: 0 !important;
+  box-shadow: inset 0 0 0 2px var(--k8-ink);
+  transform: none;
+  text-shadow: none;
+  opacity: 1;
+}
+:root[data-theme="kira8bit"] button[class~="w-12"][class~="h-6"][class~="rounded-full"] > span { border-radius: 0 !important; box-shadow: 0 0 0 1px var(--k8-ink); }
+/* 丸いピル型ボタン (フィルタチップ等) は正円を保ち、インクの内枠だけ */
+:root[data-theme="kira8bit"] button[class~="rounded-full"]:not([class~="w-12"]),
+:root[data-theme="kira8bit"] button[class~="rounded-full"]:not([class~="w-12"]):active {
+  border-width: 0;
+  border-radius: 9999px;   /* 上の筐体規則が 0 にした半径を正円に戻す */
+  box-shadow: inset 0 0 0 2px var(--k8-ink);
+  transform: none;
+  text-shadow: none;
+}
+/* 選択中 (aria-pressed=true: Settings のテーマカード等) はピンクのリング。inline の boxShadow に勝つため !important */
+:root[data-theme="kira8bit"] button[aria-pressed="true"]:not([class~="rounded-full"]) { box-shadow: var(--k8-ring-pink), 3px 3px 0 0 var(--k8-lav) !important; }
+/* 無効 (筐体付きボタンのみ): 沈まない・ラベンダーの面・影と文字影なし。ゴースト/アイコンボタンは元の disabled:opacity-50 のまま */
+:root[data-theme="kira8bit"] button[class*="bg-gradient"]:disabled,
+:root[data-theme="kira8bit"] button[class^="bg-"]:disabled,
+:root[data-theme="kira8bit"] button[class*=" bg-"]:disabled,
+:root[data-theme="kira8bit"] button[class~="border"]:disabled,
+:root[data-theme="kira8bit"] button[class~="border-2"]:disabled {
+  transform: none;
+  background-image: none;
+  background-color: var(--color-gray-300);
+  color: var(--color-gray-600);
+  text-shadow: none;
+  box-shadow: none;
+  border-color: var(--color-gray-400);
+  opacity: 1;
+  cursor: not-allowed;
+}
+
+/* ---------- 入力欄: 沈んだダイアログフィールド ---------- */
+:root[data-theme="kira8bit"] input:where(:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]):not([class~="bg-transparent"])),
+:root[data-theme="kira8bit"] textarea,
+:root[data-theme="kira8bit"] select {
+  background-color: #fff;
+  background-image: none;
+  border: 2px solid var(--k8-ink);   /* 既存 1px → 2px (高さ +2px、許容) */
+  border-radius: 0;
+  box-shadow: inset 2px 2px 0 0 var(--color-indigo-100);   /* 左上のラベンダーで「沈んだ」フィールド */
+  color: var(--color-gray-900);
+  caret-color: var(--color-blue-500);
+  font-family: var(--k8-font);
+}
+:root[data-theme="kira8bit"] input:where(:not([type="checkbox"]):not([type="radio"]):not([class~="bg-transparent"])):focus,
+:root[data-theme="kira8bit"] textarea:focus,
+:root[data-theme="kira8bit"] select:focus {
+  outline: none;
+  border-color: var(--color-blue-500);
+  box-shadow: inset 2px 2px 0 0 var(--color-blue-100), 0 0 0 2px #fff, 0 0 0 4px var(--color-blue-500);   /* 白い隙間 + ピンクの二重リング */
+}
+/* バリデーション: border-red-* を持つ入力は赤い枠 + red-100 の沈み (ステータス色を保つ) */
+:root[data-theme="kira8bit"] input[class*="border-red"],
+:root[data-theme="kira8bit"] textarea[class*="border-red"],
+:root[data-theme="kira8bit"] select[class*="border-red"] {
+  border-color: #dc2626;
+  box-shadow: inset 2px 2px 0 0 #fee2e2;
+}
+:root[data-theme="kira8bit"] input[class*="border-red"]:focus,
+:root[data-theme="kira8bit"] textarea[class*="border-red"]:focus {
+  box-shadow: inset 2px 2px 0 0 #fee2e2, 0 0 0 2px #fff, 0 0 0 4px #dc2626;
+}
+:root[data-theme="kira8bit"] input[type="radio"] { accent-color: var(--color-blue-500); }
+/* チェックボックス: 角ばったピクセルボックス + ドットのチェック */
+:root[data-theme="kira8bit"] input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 18px;
+  height: 18px;
+  margin: 0 2px;
+  padding: 0;
+  border: 2px solid var(--k8-ink);
+  border-radius: 0;
+  background: #fff;
+  box-shadow: inset 2px 2px 0 0 var(--color-indigo-100);
+  vertical-align: middle;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+:root[data-theme="kira8bit"] input[type="checkbox"]:checked {
+  background: var(--color-blue-500) url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='8' viewBox='0 0 10 8' shape-rendering='crispEdges'><path d='M8 0h2v2H8zM7 2h2v2H7zM0 3h2v2H0zM1 4h2v2H1zM6 3h2v2H6zM5 4h2v2H5zM2 5h2v2H2zM4 5h2v2H4z' fill='%23ffffff'/></svg>") center / 10px 8px no-repeat;
+  box-shadow: none;
+}
+:root[data-theme="kira8bit"] input[type="checkbox"]:disabled { border-color: var(--color-gray-400); background-color: var(--color-gray-100); box-shadow: none; }
+:root[data-theme="kira8bit"] input:disabled,
+:root[data-theme="kira8bit"] textarea:disabled,
+:root[data-theme="kira8bit"] select:disabled {
+  background-color: var(--color-gray-100);
+  color: var(--color-gray-500);
+  box-shadow: none;
+}
+/* select はネイティブの矢印を残す (appearance を触らないので iOS のピッカーも無事) */
+
+/* ---------- フォーカス / スクロールバー / アイコン ---------- */
+:root[data-theme="kira8bit"] :focus-visible { outline: 2px solid var(--color-blue-500); outline-offset: 2px; }
+:root[data-theme="kira8bit"] ::-webkit-scrollbar { width: 12px; height: 12px; }
+:root[data-theme="kira8bit"] ::-webkit-scrollbar-track {
+  background: repeating-conic-gradient(#fff 0 25%, var(--color-blue-100) 0 50%) 0 0 / 4px 4px;
+}
+:root[data-theme="kira8bit"] ::-webkit-scrollbar-thumb {
+  background: var(--k8-lav);
+  box-shadow: inset 0 0 0 2px var(--k8-ink);
+  border-radius: 0;
+}
+:root[data-theme="kira8bit"] ::-webkit-scrollbar-thumb:hover { background: var(--color-indigo-300); }
+:root[data-theme="kira8bit"] ::-webkit-scrollbar-button { display: none; }
+/* Lucide アイコンを角ばらせて 8bit 寄りに (Retina のみ crispEdges: 1x だとギザギザが目立つ) */
+:root[data-theme="kira8bit"] svg.lucide { stroke-linecap: square; stroke-linejoin: miter; }
+@media (min-resolution: 2dppx) {
+  :root[data-theme="kira8bit"] svg.lucide { shape-rendering: crispEdges; }
+}
+
+/* ---------- モーダル ---------- */
+/* 暗幕 = 市松ディザ (NEEDY の画面暗転)。index.css 末尾の統一ルール (!important + blur 8px) に詳細度で勝つ。
+   ぼかしを外すのは 8bit の純度と描画コスト (backdrop-filter は低スペック端末で最も重い) の両方のため */
+:root[data-theme="kira8bit"] .bg-black\/50,
+:root[data-theme="kira8bit"] .bg-black.bg-opacity-50,
+:root[data-theme="kira8bit"] .bg-black.opacity-50 {
+  background-color: rgba(58, 31, 79, 0.22) !important;
+  background-image: repeating-conic-gradient(rgba(58, 31, 79, 0.42) 0 25%, transparent 0 50%);
+  background-size: 4px 4px;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+/* 1x ディスプレイでは市松がスクロール時にモアレを出すのでベタ塗りに落とす */
+@media (max-resolution: 1.4dppx) {
+  :root[data-theme="kira8bit"] .bg-black\/50,
+  :root[data-theme="kira8bit"] .bg-black.bg-opacity-50,
+  :root[data-theme="kira8bit"] .bg-black.opacity-50 {
+    background-image: none;
+    background-color: rgba(58, 31, 79, 0.45) !important;
+  }
+}
+/* ボトムシート (rounded-t-2xl、画面下端に接する) は下向きの影を消してタイトル帯 + 上辺のインクだけに */
+:root[data-theme="kira8bit"] [class~="bg-white"][class*="rounded-t-2xl"]:not([class*="rounded-full"]):not([class~="border-b"]) {
+  box-shadow: var(--k8-band), 0 -2px 0 0 var(--k8-ink), 2px 0 0 0 var(--k8-ink), -2px 0 0 0 var(--k8-ink);
+}
+@media (min-width: 640px) {
+  /* sm:rounded-2xl で中央ダイアログになったら全周リング + 6px の落ち影 */
+  :root[data-theme="kira8bit"] [class~="bg-white"][class*="rounded-t-2xl"]:not([class*="rounded-full"]):not([class~="border-b"]) {
+    box-shadow: var(--k8-band), var(--k8-ring), 6px 6px 0 0 var(--k8-lav);
+  }
+}
+
+/* ---------- 既存アニメーションのコマ送り化 (新しい keyframes は不要) ---------- */
+:root[data-theme="kira8bit"] .animate-modal-slide-up,
+:root[data-theme="kira8bit"] .animate-modal-slide-down { animation-timing-function: steps(5, end); }
+:root[data-theme="kira8bit"] .animate-modal-fade-in,
+:root[data-theme="kira8bit"] .animate-modal-fade-out { animation-timing-function: steps(3, end); }
+:root[data-theme="kira8bit"] .animate-view-fade,
+:root[data-theme="kira8bit"] .animate-view-enter { animation-timing-function: steps(3, end); }
+:root[data-theme="kira8bit"] .animate-pin-pulse,
+:root[data-theme="kira8bit"] .animate-complete-pulse { animation-timing-function: steps(4, end); }
+
+/* ---------- 動きを減らす設定 ---------- */
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme="kira8bit"] { --animate-spin: spin 1s linear infinite; }   /* スピナーは進捗表示なので回すが滑らかに戻す */
+  :root[data-theme="kira8bit"] [data-app-shell]::before,
+  :root[data-theme="kira8bit"] [data-app-shell]::after { animation: none; opacity: 0.6; }   /* 両フレームとも静止表示 */
+  :root[data-theme="kira8bit"] header h1::before { animation: none; }
+  :root[data-theme="kira8bit"] .animate-modal-slide-up,
+  :root[data-theme="kira8bit"] .animate-modal-slide-down,
+  :root[data-theme="kira8bit"] .animate-modal-fade-in,
+  :root[data-theme="kira8bit"] .animate-modal-fade-out,
+  :root[data-theme="kira8bit"] .animate-view-fade,
+  :root[data-theme="kira8bit"] .animate-view-enter { animation-duration: 1ms; }
+}
+
+/* ---------- 印刷時は空・ディザ・きらめきを描かず、box-shadow で描いていた枠を実線に戻す ---------- */
+@media print {
+  :root[data-theme="kira8bit"] [data-app-shell] { background-image: none; }
+  :root[data-theme="kira8bit"] [data-app-shell]::before,
+  :root[data-theme="kira8bit"] [data-app-shell]::after { content: none; }
+  :root[data-theme="kira8bit"] [class~="bg-white"][class*="shadow"],
+  :root[data-theme="kira8bit"] [class~="bg-white"][class*="rounded"],
+  :root[data-theme="kira8bit"] [class~="bg-white"][class*="border"],
+  :root[data-theme="kira8bit"] [class*="bg-blue-50"][class*="border-blue-200"],
+  :root[data-theme="kira8bit"] [class*="bg-gray-50"][class*="border-gray-200"] {
+    border: 1px solid var(--k8-ink);
+    box-shadow: none;
+    --tw-shadow: 0 0 #0000;
+    --tw-inset-shadow: 0 0 #0000;
+  }
+}
+
+/* ---------- テーマ選択カードのプレビュー画像 (他テーマ表示中でもドットを滲ませない、スコープ無し) ---------- */
+img[src*="/themes/kira8bit-"] { image-rendering: pixelated; }

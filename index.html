@@ -29,8 +29,16 @@
       (function () {
         try {
           var t = localStorage.getItem('kendai-theme');
-          if (t === 'forest' || t === 'sakura' || t === 'umi' || t === 'win98' || t === 'kpal' || t === 'touryu' || t === 'gakuyu') {
+          if (t === 'forest' || t === 'sakura' || t === 'umi' || t === 'win98' || t === 'kira8bit' || t === 'kpal' || t === 'touryu' || t === 'gakuyu') {
             document.documentElement.setAttribute('data-theme', t);
+          }
+          // テーマ専用の追加スタイルシート (ピクセルフォント) を JS 読み込み前から取得開始
+          // (src/utils/theme.ts の THEMES[].stylesheets と同じ URL にすること)
+          if (t === 'kira8bit') {
+            var l = document.createElement('link');
+            l.rel = 'stylesheet';
+            l.href = '/fonts/pixel-fonts.css';
+            document.head.appendChild(l);
           }
         } catch (e) {}
       })();
@@ -85,6 +93,29 @@
         --splash-logo-bg: #c0c0c0;
         --splash-logo-fg: #000080;
         --splash-accent: 0, 0, 128;
+      }
+      :root[data-theme="kira8bit"] {
+        --splash-bg: linear-gradient(135deg, #ffe9f4 0%, #f1e9ff 50%, #e4f2ff 100%);
+        --splash-logo-bg: #f8daf3;
+        --splash-logo-fg: #5e0f3a;
+        --splash-accent: 204, 45, 124;
+      }
+      /* キラキラ8bit★: スプラッシュも角ばったピクセル窓 + ドットフォント (フォント CSS は上の起動スクリプトが先に挿入済み) */
+      :root[data-theme="kira8bit"] #initial-splash .splash-logo {
+        border-radius: 0;
+        box-shadow: 0 0 0 2px #3a1f4f, 6px 6px 0 0 #c9b5ff;
+        font-family: "Press Start 2P", "DotGothic16", monospace;
+        font-size: 40px;
+      }
+      :root[data-theme="kira8bit"] #initial-splash .splash-title {
+        font-family: "DotGothic16", system-ui, sans-serif;
+        color: #2d1a3a;
+        letter-spacing: 0.08em;
+      }
+      :root[data-theme="kira8bit"] #initial-splash .splash-spinner {
+        border-radius: 0;
+        border-width: 4px;
+        animation-timing-function: steps(8, end);
       }
       html, body {
         margin: 0;
