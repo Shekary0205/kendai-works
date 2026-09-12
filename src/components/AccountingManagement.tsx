@@ -1299,6 +1299,20 @@ export function AccountingManagement({
             pageTotal += item.amount;
           });
 
+          // 印刷設定: テンプレートは H〜U 列にも書式付きの空セルがあり、印刷範囲を指定しないと
+          // Excel がそこまで印刷対象とみなして横に 3 ページに分割してしまう。
+          // A1:G37（表題〜承認欄）を印刷範囲にし、A4 縦 1 ページに収める。
+          sheet.pageSetup = {
+            ...(sheet.pageSetup || {}),
+            paperSize: 9,
+            orientation: 'portrait',
+            printArea: 'A1:G37',
+            fitToPage: true,
+            fitToWidth: 1,
+            fitToHeight: 1,
+            horizontalCentered: true,
+          };
+
           // 合計 (F28): テンプレートの SUM 式を維持しつつ、キャッシュ値も正しい合計にしておく
           const lastRow = KPAL_ITEM_FIRST_ROW + KPAL_ITEMS_PER_PAGE - 1;
           sheet.getCell('F28').value = { formula: `SUM(F${KPAL_ITEM_FIRST_ROW}:F${lastRow})`, result: pageTotal };
