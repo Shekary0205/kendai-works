@@ -137,7 +137,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
   const [showEventDetail, setShowEventDetail] = useState(false);
   // 日付タップで開く「その日のイベント一覧」モーダル
   const [showDayEvents, setShowDayEvents] = useState(false);
-  // タイムラインの1列の最小幅(px)。描画と「次の列/前の列」ボタンの移動量で共有する
+  // タイムラインの1列の最小幅(px)。列数×この幅が収まらないときはイベント領域を横スクロールする
   const DAY_MINCOL = 120;
   // タイムラインのイベント領域(横スクロール)の状態。端のフェード表示と◀▶ボタンに使う。
   // left: 左にスクロール済みの分がある / right: まだ右に隠れている列がある
@@ -150,12 +150,6 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
     setDayHScroll(prev => (prev.left === left && prev.right === right) ? prev : { left, right });
   }, []);
-  // ◀▶ボタン: 1列ぶん横にスクロールする
-  const scrollDayHBy = (dir: -1 | 1) => {
-    const el = dayHScrollRef.current;
-    if (!el) return;
-    el.scrollBy({ left: dir * DAY_MINCOL, behavior: 'smooth' });
-  };
 
   // スケジュール詳細・編集モーダルが開いている間は親 (Dashboard) の
   // タブバーを非表示にしてもらうため、状態変化を通知
@@ -1470,30 +1464,6 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                       )}
                       </div>
                     </div>
-                    {/* 横スクロール操作: 実際にはみ出しているときだけ表示。◀▶で1列ずつ移動できる */}
-                    {(dayHScroll.left || dayHScroll.right) && (
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginTop: '6px' }}>
-                        <button
-                          type="button"
-                          onClick={() => scrollDayHBy(-1)}
-                          disabled={!dayHScroll.left}
-                          className="rounded-lg"
-                          style={{ display: 'flex', alignItems: 'center', gap: '2px', padding: '5px 9px', fontSize: '11px', fontWeight: 600, border: '1px solid #bfdbfe', color: dayHScroll.left ? '#1d4ed8' : '#9ca3af', background: dayHScroll.left ? '#eff6ff' : '#f9fafb', opacity: dayHScroll.left ? 1 : 0.6 }}
-                        >
-                          <ChevronLeft style={{ width: '14px', height: '14px' }} />前の列
-                        </button>
-                        <span style={{ fontSize: '10px', color: '#6b7280', textAlign: 'center', flex: 1 }}>横にスクロールで他の予定を表示</span>
-                        <button
-                          type="button"
-                          onClick={() => scrollDayHBy(1)}
-                          disabled={!dayHScroll.right}
-                          className="rounded-lg"
-                          style={{ display: 'flex', alignItems: 'center', gap: '2px', padding: '5px 9px', fontSize: '11px', fontWeight: 600, border: '1px solid #bfdbfe', color: dayHScroll.right ? '#1d4ed8' : '#9ca3af', background: dayHScroll.right ? '#eff6ff' : '#f9fafb', opacity: dayHScroll.right ? 1 : 0.6 }}
-                        >
-                          次の列<ChevronRight style={{ width: '14px', height: '14px' }} />
-                        </button>
-                      </div>
-                    )}
                   </div>
                 );
               })()}
