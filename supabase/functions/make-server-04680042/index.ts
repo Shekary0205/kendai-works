@@ -19381,7 +19381,29 @@ app.get('/make-server-04680042/accounting/:organizationId/expenses', async (c) =
     const budgetNameMap: Record<string, string> = {};
     (budgetItems || []).forEach((b: any) => { budgetNameMap[b.id] = b.name; });
 
-    return c.json({ expenses: (expenses || []).map((e: any) => ({ ...e, amount: Number(e.amount), budget_item_name: budgetNameMap[e.budget_item_id] || '不明' })) });
+    // 買い出し記録（途中決算）の合計を支出伺いごとに集計し、一覧で「現在の残金」を出せるようにする
+    const expenseIds = (expenses || []).map((e: any) => e.id);
+    const purchaseTotalMap: Record<string, number> = {};
+    if (expenseIds.length > 0) {
+      const { data: purchaseRows } = await supabase
+        .from('expense_purchases')
+        .select('expense_id, amount')
+        .in('expense_id', expenseIds);
+      (purchaseRows || []).forEach((p: any) => {
+        purchaseTotalMap[p.expense_id] = (purchaseTotalMap[p.expense_id] || 0) + Number(p.amount || 0);
+      });
+    }
+
+    return c.json({
+      expenses: (expenses || []).map((e: any) => ({
+        ...e,
+        amount: Number(e.amount),
+        change_amount: Number(e.change_amount || 0),
+        settled_amount: e.settled_amount != null ? Number(e.settled_amount) : null,
+        purchase_total: purchaseTotalMap[e.id] || 0,
+        budget_item_name: budgetNameMap[e.budget_item_id] || '不明',
+      })),
+    });
   } catch (error) {
     console.error('Expenses fetch error:', error);
     return c.json({ error: '支出伺いの取得に失敗しました' }, 500);
@@ -19636,8 +19658,8 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/a
         approved_by_name: approverName,
         approved_at: nowIso,
         updated_at: nowIso,
-        // 承認と同時に業務フローを自動的に「押印待ち」に設定する
-        workflow_stage: 'awaiting_seal',
+        // 承認と同時に業務フローを自動的に「印刷待ち」に設定する（印刷待ち→押印待ち→押印済み→提出済み→受取済み）
+        workflow_stage: 'awaiting_print',
         workflow_updated_at: nowIso,
         workflow_updated_by_name: approverName,
       })
@@ -20197,15 +20219,29 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/s
       return c.json({ error: '決算処理は管理者、会計担当、または作成者のみが行えます' }, 403);
     }
 
-    if (changeAmount < 0) {
-      return c.json({ error: 'お釣りは0以上で入力してください' }, 400);
-    }
+    // 「決算終了」: 買い出し記録（途中決算）があればその合計を決算額とし、
+    // お釣り = 予定額 − 買い出し合計（使い過ぎの場合は 0）として自動算出する。
+    // 買い出し記録が無い場合のみ、従来どおりリクエストの changeAmount を使う。
+    const { data: purchaseRows } = await supabase
+      .from('expense_purchases')
+      .select('amount')
+      .eq('expense_id', expenseId);
+    const purchaseCount = (purchaseRows || []).length;
+    const purchaseTotal = (purchaseRows || []).reduce((sum: number, p: any) => sum + Number(p.amount || 0), 0);
 
-    if (changeAmount > Number(expense.amount)) {
-      return c.json({ error: 'お釣りが支出金額を超えています' }, 400);
+    let settledAmount: number;
+    if (purchaseCount > 0) {
+      settledAmount = purchaseTotal;
+      changeAmount = Math.max(0, Number(expense.amount) - purchaseTotal);
+    } else {
+      if (changeAmount < 0) {
+        return c.json({ error: 'お釣りは0以上で入力してください' }, 400);
+      }
+      if (changeAmount > Number(expense.amount)) {
+        return c.json({ error: 'お釣りが支出金額を超えています' }, 400);
+      }
+      settledAmount = Number(expense.amount) - changeAmount;
     }
-
-    const settledAmount = Number(expense.amount) - changeAmount;
     const settlerName = user.user_metadata?.name || 'ユーザー';
 
     // レシート画像のアップロード
@@ -20616,7 +20652,7 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/w
 
   try {
     const { stage } = await c.req.json();
-    const validStages = ['awaiting_seal', 'sealed', 'submitted', 'received'];
+    const validStages = ['awaiting_print', 'awaiting_seal', 'sealed', 'submitted', 'received'];
     if (stage !== null && stage !== undefined && !validStages.includes(stage)) {
       return c.json({ error: '無効な業務フローの段階です' }, 400);
     }
