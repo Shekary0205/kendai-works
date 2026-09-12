@@ -954,6 +954,45 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     setShowEventDetail(true);
   };
 
+  // "HH:MM" → その日の分。未設定/不正は 0。
+  const parseHM = (hm?: string): number => {
+    if (!hm || typeof hm !== 'string') return 0;
+    const parts = hm.split(':');
+    const h = Number(parts[0]); const m = Number(parts[1]);
+    return (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0);
+  };
+
+  // Googleカレンダー風の重なりレイアウト。時間が重なるイベントを列に振り分け、
+  // 各イベントに { 開始分, 終了分, 列番号 col, その塊の総列数 cols } を付与する。
+  const layoutDayColumns = (evs: Event[]) => {
+    const items = evs.map(ev => {
+      const s = parseHM(ev.startTime);
+      let e = parseHM(ev.endTime);
+      if (e <= s) e = s + 30; // 終了≦開始（未設定含む）は30分とみなす
+      return { ev, startMin: s, endMin: e };
+    }).sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin);
+
+    const out: { ev: Event; startMin: number; endMin: number; col: number; cols: number }[] = [];
+    let cluster: { ev: Event; startMin: number; endMin: number; col: number }[] = [];
+    let clusterMaxEnd = -1;
+    let colEnds: number[] = [];
+    const flush = () => {
+      const cols = cluster.reduce((mx, c) => Math.max(mx, c.col + 1), 1);
+      for (const c of cluster) out.push({ ...c, cols });
+      cluster = []; colEnds = []; clusterMaxEnd = -1;
+    };
+    for (const it of items) {
+      if (cluster.length > 0 && it.startMin >= clusterMaxEnd) flush();
+      let col = colEnds.findIndex(end => end <= it.startMin);
+      if (col === -1) col = colEnds.length;
+      colEnds[col] = it.endMin;
+      cluster.push({ ev: it.ev, startMin: it.startMin, endMin: it.endMin, col });
+      clusterMaxEnd = Math.max(clusterMaxEnd, it.endMin);
+    }
+    if (cluster.length > 0) flush();
+    return out;
+  };
+
   const handleEventClick = (event: Event, e: React.MouseEvent) => {
     e.stopPropagation();
     setSelectedEvent(event);
@@ -1267,37 +1306,81 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
               </button>
             </div>
 
-            {/* イベント一覧 */}
-            <div className="flex-1 overflow-y-auto p-3 space-y-2" style={{ overscrollBehavior: 'contain' }}>
+            {/* イベント: 時間軸のタイムライン表示（Googleカレンダー風）。
+                時間が重なるイベントは横に並べて、重なりが視覚的に分かるようにする。 */}
+            <div className="flex-1 overflow-y-auto px-3 py-2" style={{ overscrollBehavior: 'contain' }}>
               {(() => {
                 const evs = getEventsForDate(selectedDate);
                 if (evs.length === 0) {
                   return <p className="text-center text-gray-400 text-sm py-10">この日のイベントはありません</p>;
                 }
-                return evs.map((ev) => {
-                  const isParticipant = ev.participants.some(p => p.id === currentUserId);
-                  return (
-                    <button
-                      key={ev.id}
-                      onClick={() => handleSelectFromDayList(ev)}
-                      className="w-full text-left rounded-xl border border-gray-200 p-3 hover:bg-gray-50 active:bg-gray-100 transition-colors flex items-start gap-3"
-                    >
-                      <span className={`${ev.color} flex-shrink-0 rounded-full`} style={{ width: '12px', height: '12px', marginTop: '5px' }} />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-gray-900 font-medium text-sm break-words flex items-center gap-1">
-                          {isParticipant && <User className="w-3.5 h-3.5 text-blue-500 flex-shrink-0" />}
-                          <span className="break-words">{ev.title}{ev.fromOrganizationName ? `（${ev.fromOrganizationName}）` : ''}</span>
-                        </p>
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 12px', marginTop: '4px' }}>
-                          <span className="inline-flex items-center gap-1 text-xs text-gray-500"><Clock className="w-3 h-3" />{ev.startTime}〜{ev.endTime}</span>
-                          {ev.location && <span className="inline-flex items-center gap-1 text-xs text-gray-500"><MapPin className="w-3 h-3" />{ev.location}</span>}
-                          {ev.participants.length > 0 && <span className="inline-flex items-center gap-1 text-xs text-gray-500"><UsersIcon className="w-3 h-3" />{ev.participants.length}名</span>}
+                const layout = layoutDayColumns(evs);
+                const minStart = Math.min(...layout.map(l => l.startMin));
+                const maxEnd = Math.max(...layout.map(l => l.endMin));
+                const PXH = 60;              // 1時間の高さ(px)
+                const GUTTER = 46;           // 左の時刻ラベル幅(px)
+                const startHour = Math.floor(minStart / 60);
+                let endHour = Math.ceil(maxEnd / 60);
+                if (endHour <= startHour) endHour = startHour + 1;
+                const rangeStartMin = startHour * 60;
+                const H = ((endHour * 60 - rangeStartMin) / 60) * PXH;
+                const hours: number[] = [];
+                for (let h = startHour; h <= endHour; h++) hours.push(h);
+                return (
+                  <div style={{ position: 'relative', height: `${H}px`, margin: '2px 0 6px' }}>
+                    {/* 時刻の目盛り線 + ラベル */}
+                    {hours.map(h => {
+                      const top = ((h * 60 - rangeStartMin) / 60) * PXH;
+                      return (
+                        <div key={`hl-${h}`}>
+                          <div style={{ position: 'absolute', top: `${top}px`, left: `${GUTTER}px`, right: 0, borderTop: '1px solid #f1f5f9' }} />
+                          <div style={{ position: 'absolute', top: `${top - 6}px`, left: 0, width: `${GUTTER - 6}px`, textAlign: 'right', fontSize: '10px', color: '#9ca3af', lineHeight: 1 }}>
+                            {String(h).padStart(2, '0')}:00
+                          </div>
                         </div>
-                      </div>
-                      <ChevronRight className="w-4 h-4 text-gray-300 flex-shrink-0" style={{ marginTop: '4px' }} />
-                    </button>
-                  );
-                });
+                      );
+                    })}
+                    {/* イベントブロック（重なりは列で分割して横並び） */}
+                    <div style={{ position: 'absolute', top: 0, bottom: 0, left: `${GUTTER}px`, right: '2px' }}>
+                      {layout.map(({ ev, startMin, endMin, col, cols }) => {
+                        const top = ((startMin - rangeStartMin) / 60) * PXH;
+                        const height = Math.max(((endMin - startMin) / 60) * PXH - 2, 20);
+                        const isParticipant = ev.participants.some(p => p.id === currentUserId);
+                        const tall = height >= 40;
+                        return (
+                          <button
+                            key={ev.id}
+                            onClick={() => handleSelectFromDayList(ev)}
+                            className={`${ev.color} text-white text-left rounded-md`}
+                            style={{
+                              position: 'absolute',
+                              top: `${top}px`,
+                              height: `${height}px`,
+                              left: `calc(${(col / cols) * 100}% + 1px)`,
+                              width: `calc(${(1 / cols) * 100}% - 3px)`,
+                              padding: '2px 5px',
+                              overflow: 'hidden',
+                              boxShadow: '0 1px 2px rgba(0,0,0,0.18)',
+                              border: ev.fromOrganizationId ? '1.5px solid rgba(255,255,255,0.85)' : (ev.isShared ? '1px dashed rgba(255,255,255,0.75)' : 'none'),
+                              display: 'flex', flexDirection: 'column', gap: '1px',
+                            }}
+                            title={`${ev.startTime}〜${ev.endTime} ${ev.title}`}
+                          >
+                            <span style={{ fontSize: '11px', fontWeight: 600, lineHeight: 1.15, display: 'flex', alignItems: 'center', gap: '2px', overflow: 'hidden', minWidth: 0 }}>
+                              {isParticipant && <User style={{ width: '10px', height: '10px', flexShrink: 0 }} />}
+                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: tall ? 'normal' : 'nowrap', minWidth: 0 }}>{ev.title}</span>
+                            </span>
+                            {tall && (
+                              <span style={{ fontSize: '9px', opacity: 0.92, lineHeight: 1.1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                {ev.startTime}〜{ev.endTime}{ev.location ? ` ・ ${ev.location}` : ''}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
               })()}
             </div>
 
@@ -2497,15 +2580,15 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
   return (
     <div
       className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/50 ${animModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
-      style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)', backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
+      style={{ backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
       onClick={handleAnimatedClose}
     >
       <div
-        className={`bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-2xl max-h-[90vh] sm:max-h-[90vh] overflow-y-auto overscroll-contain relative z-10 ${animModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
+        className={`bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-2xl max-h-[90vh] sm:max-h-[90vh] flex flex-col overflow-hidden relative z-10 ${animModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* ヘッダー（イベントカラー） */}
-        <div className={`${event.color} px-4 sm:px-6 py-4 sm:py-6 rounded-t-2xl`}>
+        {/* ヘッダー（イベントカラー・固定） */}
+        <div className={`${event.color} px-4 sm:px-6 py-4 sm:py-6 rounded-t-2xl flex-shrink-0`}>
           <div className="flex items-start justify-between">
             <div className="flex-1 min-w-0">
               <h3 className="text-white text-lg sm:text-xl font-bold truncate">{event.title}</h3>
@@ -2534,8 +2617,8 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
         </div>
 
         <div
-          className="p-4 sm:p-6 space-y-4 sm:space-y-5"
-          style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))' }}
+          className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 sm:space-y-5"
+          style={{ overscrollBehavior: 'contain' }}
         >
           {/* 日時 */}
           <div className="flex items-start gap-3">
@@ -2677,8 +2760,16 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
             />
           )}
 
-          {/* アクションボタン */}
-          <div className="flex gap-3 pt-2">
+        </div>
+
+        {/* フッター（固定）: iOSでスクロール領域内だと最下部(padding-bottom)まで
+            スクロールできず途切れるため、ボタンはスクロール外に固定し safe-area 分の
+            下余白を確保する（一覧モーダルと同じ構造） */}
+        <div
+          className="flex-shrink-0 border-t border-gray-200 p-4 sm:px-6"
+          style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))' }}
+        >
+          <div className="flex gap-3">
             {canEdit && (
               <>
                 <button
