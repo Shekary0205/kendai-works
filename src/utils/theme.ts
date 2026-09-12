@@ -34,6 +34,12 @@ export interface ThemeDefinition {
    * Edge Function 側 (RESTRICTED_THEME_ORGS) と必ず一致させること。
    */
   requiredOrganizationIds?: string[];
+  /**
+   * 団体専用テーマの別判定: プロフィール設定「所属団体 > 団体を追加」で入力した団体名
+   * (externalOrganizations) がここに挙げた名称のいずれかと一致 (空白・大文字小文字を無視) しても選択可。
+   * Edge Function 側 (RESTRICTED_THEME_ORG_NAMES) と必ず一致させること。
+   */
+  requiredOrganizationNames?: string[];
   /** 団体専用テーマのカードに表示するラベル (例: "KPAL限定") */
   restrictedLabel?: string;
   /** カードのプレビューに表示する画像 (任意) */
@@ -80,6 +86,7 @@ export const THEMES: ThemeDefinition[] = [
     colors: { primary: '#d95fcc', secondary: '#a0479d', accent: '#4fae52', soft: '#fdf3fc' },
     themeColor: '#d95fcc',
     requiredOrganizationIds: ['org-004'],
+    requiredOrganizationNames: ['KPAL', 'ケーパル'],
     restrictedLabel: 'KPAL限定',
     previewImage: '/themes/kpal-elly.png',
   },
@@ -89,6 +96,7 @@ export const THEMES: ThemeDefinition[] = [
     colors: { primary: '#3a8f4d', secondary: '#7550a8', accent: '#a9559a', soft: '#f5f8f4' },
     themeColor: '#3a8f4d',
     requiredOrganizationIds: ['org-002'],
+    requiredOrganizationNames: ['藤龍祭実行委員会', '藤龍祭', '藤龍祭実行委員'],
     restrictedLabel: '藤龍祭限定',
     previewImage: '/themes/touryu-ryuryu.png',
   },
@@ -98,6 +106,7 @@ export const THEMES: ThemeDefinition[] = [
     colors: { primary: '#1a1a1a', secondary: '#3a3a3a', accent: '#a8262d', soft: '#f1f1f0' },
     themeColor: '#111111',
     requiredOrganizationIds: ['org-001'],
+    requiredOrganizationNames: ['学友会執行部', '学友会'],
     restrictedLabel: '学友会限定',
     previewImage: '/themes/gakuyu-oni.png',
   },
@@ -105,15 +114,37 @@ export const THEMES: ThemeDefinition[] = [
 
 export const DEFAULT_THEME: ThemeId = 'default';
 
-/** そのテーマを選択できるか (団体専用テーマは所属団体IDのいずれかが一致する場合のみ) */
-export function isThemeAvailable(theme: ThemeDefinition, memberOrganizationIds: string[]): boolean {
-  if (!theme.requiredOrganizationIds || theme.requiredOrganizationIds.length === 0) return true;
-  return theme.requiredOrganizationIds.some(id => memberOrganizationIds.includes(id));
+/** 団体名の比較用正規化 (前後/内部の空白を除去、全角英数を半角に、小文字化) */
+export function normalizeOrganizationName(name: string): string {
+  return String(name ?? '')
+    .replace(/[\uFF01-\uFF5E]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+    .replace(/[\s\u3000]+/g, '')
+    .toLowerCase();
 }
 
-/** ユーザーが選択できるテーマ一覧 (所属団体IDで団体専用テーマを絞り込む) */
-export function getAvailableThemes(memberOrganizationIds: string[]): ThemeDefinition[] {
-  return THEMES.filter(t => isThemeAvailable(t, memberOrganizationIds));
+/**
+ * そのテーマを選択できるか。団体専用テーマは次のいずれかで選択可:
+ *  - アプリ内で所属している団体ID (organization_members) が requiredOrganizationIds に含まれる
+ *  - プロフィール設定「団体を追加」で登録した団体名 (externalOrganizations) が requiredOrganizationNames に一致
+ */
+export function isThemeAvailable(
+  theme: ThemeDefinition,
+  memberOrganizationIds: string[],
+  externalOrganizationNames: string[] = [],
+): boolean {
+  const restricted = (theme.requiredOrganizationIds?.length ?? 0) > 0 || (theme.requiredOrganizationNames?.length ?? 0) > 0;
+  if (!restricted) return true;
+  if (theme.requiredOrganizationIds?.some(id => memberOrganizationIds.includes(id))) return true;
+  if (theme.requiredOrganizationNames && theme.requiredOrganizationNames.length > 0) {
+    const wanted = new Set(theme.requiredOrganizationNames.map(normalizeOrganizationName));
+    if (externalOrganizationNames.some(n => wanted.has(normalizeOrganizationName(n)))) return true;
+  }
+  return false;
+}
+
+/** ユーザーが選択できるテーマ一覧 (所属団体ID + プロフィールの外部団体名で団体専用テーマを絞り込む) */
+export function getAvailableThemes(memberOrganizationIds: string[], externalOrganizationNames: string[] = []): ThemeDefinition[] {
+  return THEMES.filter(t => isThemeAvailable(t, memberOrganizationIds, externalOrganizationNames));
 }
 
 /** localStorage のキー (index.html の先頭スクリプトと必ず一致させること) */

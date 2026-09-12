@@ -73,6 +73,8 @@ export function Settings({
   const [course, setCourse] = useState<string>('');
   const [grade, setGrade] = useState<string>('');
   const [livingSituation, setLivingSituation] = useState<string>('');
+  // 誕生日 (YYYY-MM-DD。任意。メンバー詳細画面に表示される)
+  const [birthday, setBirthday] = useState<string>('');
   const [busynessLevel, setBusynessLevel] = useState(3);
 
   // 学部・学科データ
@@ -429,6 +431,7 @@ export function Settings({
           setCourse(result.course || '');
           setGrade(result.grade || '');
           setLivingSituation(result.livingSituation || '');
+          setBirthday(result.birthday || '');
           setExternalOrganizations(result.externalOrganizations || []);
           setGoals(result.goals || '');
           setTimetable(result.timetable || {});
@@ -604,6 +607,7 @@ export function Settings({
       formData.append('course', course.trim());
       formData.append('grade', grade);
       formData.append('livingSituation', livingSituation);
+      formData.append('birthday', birthday);
       if (profileImageFile) {
         formData.append('profileImage', profileImageFile);
       }
@@ -1550,6 +1554,18 @@ export function Settings({
                 <option value="寮生活">寮生活</option>
               </select>
             </div>
+
+            <div>
+              <label className="block text-gray-700 mb-2">誕生日（任意）</label>
+              <input
+                type="date"
+                value={birthday}
+                onChange={(e) => setBirthday(e.target.value)}
+                max="9999-12-31"
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              />
+              <p className="text-gray-500 text-xs mt-1">団体のメンバー詳細画面に表示されます</p>
+            </div>
           </div>
 
           <button
@@ -1582,8 +1598,9 @@ export function Settings({
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: '12px' }}>
-          {/* 団体専用テーマは、所属団体 (全団体) のいずれかが条件を満たす場合のみ表示 */}
-          {getAvailableThemes(userOrganizations.map(o => o.id)).map((t) => {
+          {/* 団体専用テーマは、所属団体 (全団体) のいずれかが条件を満たす場合、
+              またはプロフィール設定「団体を追加」で該当団体名を登録している場合のみ表示 */}
+          {getAvailableThemes(userOrganizations.map(o => o.id), externalOrganizations).map((t) => {
             const active = t.id === selectedTheme;
             const saving = savingTheme === t.id;
             return (

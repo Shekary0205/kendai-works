@@ -11,6 +11,13 @@ interface UserProfileProps {
   onBack: () => void;
 }
 
+/** 誕生日 "YYYY-MM-DD" を "YYYY年M月D日" に整形 (形式が違えばそのまま表示) */
+function formatBirthday(value: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!m) return value;
+  return `${Number(m[1])}年${Number(m[2])}月${Number(m[3])}日`;
+}
+
 interface UserProfileData {
   id: string;
   name: string;
@@ -22,6 +29,8 @@ interface UserProfileData {
   course?: string;
   grade?: string;
   livingSituation?: string;
+  /** 誕生日 (YYYY-MM-DD) */
+  birthday?: string;
   goals?: string;
   externalOrganizations?: string[];
   organizations?: { id: string; name: string; position?: string }[];
@@ -215,7 +224,7 @@ export function UserProfile({ userId, userName, departments = [], onBack }: User
         {/* 詳細情報 */}
         <div className="space-y-6">
           {/* 学部・学科・コース・学年 */}
-          {(profile.faculty || profile.department || profile.course || profile.grade || profile.livingSituation) && (
+          {(profile.faculty || profile.department || profile.course || profile.grade || profile.livingSituation || profile.birthday) && (
             <div className="border-t border-gray-200 pt-6">
               <div className="flex items-center gap-2 mb-4">
                 <GraduationCap className="w-5 h-5 text-blue-500" />
@@ -250,6 +259,12 @@ export function UserProfile({ userId, userName, departments = [], onBack }: User
                   <div className="bg-gray-50 rounded-lg p-4">
                     <p className="text-xs text-gray-500 mb-1">生活状況</p>
                     <p className="text-gray-900">{profile.livingSituation}</p>
+                  </div>
+                )}
+                {profile.birthday && (
+                  <div className="bg-gray-50 rounded-lg p-4">
+                    <p className="text-xs text-gray-500 mb-1">誕生日</p>
+                    <p className="text-gray-900">{formatBirthday(profile.birthday)}</p>
                   </div>
                 )}
               </div>

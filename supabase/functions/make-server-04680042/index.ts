@@ -12846,6 +12846,7 @@ app.put("/make-server-04680042/users/profile", async (c) => {
     let course: string | undefined;
     let grade: string | undefined;
     let livingSituation: string | undefined;
+    let birthday: string | undefined;
 
     if (contentType.includes('multipart/form-data')) {
       const formData = await c.req.formData();
@@ -12856,6 +12857,7 @@ app.put("/make-server-04680042/users/profile", async (c) => {
       course = formData.get('course') as string | undefined;
       grade = formData.get('grade') as string | undefined;
       livingSituation = formData.get('livingSituation') as string | undefined;
+      birthday = formData.get('birthday') as string | undefined;
     } else {
       const body = await c.req.json();
       name = body.name;
@@ -12864,6 +12866,15 @@ app.put("/make-server-04680042/users/profile", async (c) => {
       course = body.course;
       grade = body.grade;
       livingSituation = body.livingSituation;
+      birthday = body.birthday;
+    }
+
+    // 誕生日は "YYYY-MM-DD" か空文字 (未設定) のみ受け付ける
+    if (birthday !== undefined && birthday !== null) {
+      birthday = String(birthday).trim();
+      if (birthday !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(birthday)) {
+        return c.json({ error: '誕生日の形式が不正です (YYYY-MM-DD)' }, 400);
+      }
     }
 
     // プロフィール画像をアップロード
@@ -12914,6 +12925,7 @@ app.put("/make-server-04680042/users/profile", async (c) => {
     if (course !== undefined) updateData.course = course;
     if (grade !== undefined) updateData.grade = grade;
     if (livingSituation !== undefined) updateData.livingSituation = livingSituation;
+    if (birthday !== undefined && birthday !== null) updateData.birthday = birthday;
 
     const { error: updateError } = await supabase.auth.admin.updateUserById(user.id, {
       user_metadata: {
@@ -12988,6 +13000,7 @@ app.get("/make-server-04680042/users/profile", async (c) => {
       course: user.user_metadata?.course || '',
       grade: user.user_metadata?.grade || '',
       livingSituation: user.user_metadata?.livingSituation || '',
+      birthday: user.user_metadata?.birthday || '',
       externalOrganizations: user.user_metadata?.externalOrganizations || [],
       goals: user.user_metadata?.goals || '',
       timetable: user.user_metadata?.timetable || {},
@@ -13284,6 +13297,7 @@ app.get("/make-server-04680042/users/:userId/profile", async (c) => {
         course: targetUser.user_metadata?.course || '',
         grade: targetUser.user_metadata?.grade || '',
         livingSituation: targetUser.user_metadata?.livingSituation || '',
+        birthday: targetUser.user_metadata?.birthday || '',
         goals: targetUser.user_metadata?.goals || '',
         externalOrganizations: targetUser.user_metadata?.externalOrganizations || [],
         organizations,
@@ -14816,14 +14830,43 @@ const RESTRICTED_THEME_ORGS: Record<string, string[]> = {
   gakuyu: ['org-001'], // 学友会執行部
 };
 
-// 団体専用テーマを使えるか (所属団体のいずれかが条件を満たすか)
-async function canUseTheme(supabase: any, userId: string, theme: string): Promise<boolean> {
-  const requiredOrgIds = RESTRICTED_THEME_ORGS[theme];
-  if (!requiredOrgIds || requiredOrgIds.length === 0) return true;
+// 団体専用テーマの別判定: プロフィール設定「所属団体 > 団体を追加」で登録した団体名
+// (user_metadata.externalOrganizations) がこの名称のいずれかと一致しても選択可。
+// フロントの src/utils/theme.ts の requiredOrganizationNames と一致させること
+const RESTRICTED_THEME_ORG_NAMES: Record<string, string[]> = {
+  kpal: ['KPAL', 'ケーパル'],
+  touryu: ['藤龍祭実行委員会', '藤龍祭', '藤龍祭実行委員'],
+  gakuyu: ['学友会執行部', '学友会'],
+};
+
+// 団体名の比較用正規化 (空白除去・全角英数→半角・小文字化)。フロント側と同じロジック
+function normalizeOrganizationName(name: unknown): string {
+  return String(name ?? '')
+    .replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+    .replace(/[\s\u3000]+/g, '')
+    .toLowerCase();
+}
+
+// 団体専用テーマを使えるか (所属団体のいずれかが条件を満たす、または
+// プロフィールの外部団体名が該当団体名と一致する)
+async function canUseTheme(supabase: any, user: { id: string; user_metadata?: any }, theme: string): Promise<boolean> {
+  const requiredOrgIds = RESTRICTED_THEME_ORGS[theme] ?? [];
+  const requiredOrgNames = RESTRICTED_THEME_ORG_NAMES[theme] ?? [];
+  if (requiredOrgIds.length === 0 && requiredOrgNames.length === 0) return true;
+
+  if (requiredOrgNames.length > 0) {
+    const wanted = new Set(requiredOrgNames.map(normalizeOrganizationName));
+    const external: unknown[] = Array.isArray(user.user_metadata?.externalOrganizations)
+      ? user.user_metadata.externalOrganizations
+      : [];
+    if (external.some((n) => wanted.has(normalizeOrganizationName(n)))) return true;
+  }
+
+  if (requiredOrgIds.length === 0) return false;
   const { data: memberships, error } = await supabase
     .from('organization_members')
     .select('organization_id')
-    .eq('user_id', userId)
+    .eq('user_id', user.id)
     .in('organization_id', requiredOrgIds)
     .limit(1);
   if (error) throw error;
@@ -14845,7 +14888,7 @@ app.get("/make-server-04680042/user-theme", async (c) => {
     const stored = await kv.get(`user_theme:${user.id}`);
     let theme = USER_THEME_IDS.includes(stored?.theme) ? stored.theme : 'default';
     // 団体専用テーマは、その団体を抜けた後は標準に戻す
-    if (theme !== 'default' && !(await canUseTheme(supabase, user.id, theme))) {
+    if (theme !== 'default' && !(await canUseTheme(supabase, user, theme))) {
       theme = 'default';
     }
     return c.json({ success: true, theme });
@@ -14872,7 +14915,7 @@ app.put("/make-server-04680042/user-theme", async (c) => {
     if (!USER_THEME_IDS.includes(theme)) {
       return c.json({ error: '不正なテーマです' }, 400);
     }
-    if (!(await canUseTheme(supabase, user.id, theme))) {
+    if (!(await canUseTheme(supabase, user, theme))) {
       return c.json({ error: 'このテーマは対象の団体に所属しているメンバーのみ選択できます' }, 403);
     }
     await kv.set(`user_theme:${user.id}`, { theme, updatedAt: new Date().toISOString() });
