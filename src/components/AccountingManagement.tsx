@@ -200,6 +200,11 @@ export function AccountingManagement({
   const [deletingPurchaseId, setDeletingPurchaseId] = useState<string | null>(null);
   const purchaseFileRef = useRef<HTMLInputElement>(null);
   const purchaseCameraRef = useRef<HTMLInputElement>(null);
+  // 登録済み買い出し記録への領収書追加/削除（処理中の買い出しID）と、追加先の買い出しIDを保持する隠しinput
+  const [purchaseReceiptBusyId, setPurchaseReceiptBusyId] = useState<string | null>(null);
+  const purchaseReceiptTargetRef = useRef<string | null>(null);
+  const purchaseReceiptFileRef = useRef<HTMLInputElement>(null);
+  const purchaseReceiptCameraRef = useRef<HTMLInputElement>(null);
 
   // 予算項目一覧取得（キャッシュファースト）
   const fetchBudgetItems = async () => {
@@ -878,6 +883,76 @@ export function AccountingManagement({
       alert('買い出しの記録に失敗しました');
     } finally {
       setAddingPurchase(false);
+    }
+  };
+
+  // 登録済みの買い出し記録の領収書を編集できるか: 管理者、その買い出しを記録した人、決算終了を行った人
+  const canEditPurchaseReceipts = (p: Purchase, expense: ExpenseRequest) =>
+    isAdmin || p.created_by === currentUserId || (!!expense.settled_by && expense.settled_by === currentUserId);
+
+  // 登録済みの買い出し記録に領収書を追加
+  const handleAddPurchaseReceipts = async (purchaseId: string, files: File[]) => {
+    if (!selectedExpense || files.length === 0) return;
+    setPurchaseReceiptBusyId(purchaseId);
+    try {
+      const session = await getSession();
+      if (!session) return;
+      const formData = new FormData();
+      for (const file of files) formData.append('receipts', file);
+      const response = await fetch(`${apiBase}/expenses/${selectedExpense.id}/purchases/${purchaseId}/receipts`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+        body: formData,
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        alert(result.error || '領収書の追加に失敗しました');
+        return;
+      }
+      const detailResponse = await fetch(`${apiBase}/expenses/${selectedExpense.id}`, {
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+      if (detailResponse.ok) {
+        const detailResult = await detailResponse.json();
+        applyExpenseDetail(detailResult.expense);
+      }
+    } catch (error) {
+      console.error('Add purchase receipt error:', error);
+      alert('領収書の追加に失敗しました');
+    } finally {
+      setPurchaseReceiptBusyId(null);
+    }
+  };
+
+  // 登録済みの買い出し記録の領収書を削除
+  const handleDeletePurchaseReceipt = async (purchaseId: string, receiptId: string) => {
+    if (!selectedExpense) return;
+    if (!confirm('この領収書を削除しますか？')) return;
+    setPurchaseReceiptBusyId(purchaseId);
+    try {
+      const session = await getSession();
+      if (!session) return;
+      const response = await fetch(`${apiBase}/expenses/${selectedExpense.id}/purchases/${purchaseId}/receipts/${receiptId}`, {
+        method: 'DELETE',
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        alert(result.error || '領収書の削除に失敗しました');
+        return;
+      }
+      const detailResponse = await fetch(`${apiBase}/expenses/${selectedExpense.id}`, {
+        headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+      if (detailResponse.ok) {
+        const detailResult = await detailResponse.json();
+        applyExpenseDetail(detailResult.expense);
+      }
+    } catch (error) {
+      console.error('Delete purchase receipt error:', error);
+      alert('領収書の削除に失敗しました');
+    } finally {
+      setPurchaseReceiptBusyId(null);
     }
   };
 
@@ -2325,6 +2400,33 @@ export function AccountingManagement({
                     <p className="font-bold" style={{ fontSize: '14px', color: purchaseRemaining < 0 ? '#b91c1c' : '#15803d' }}>{formatCurrency(purchaseRemaining)}</p>
                   </div>
                 </div>
+                {/* 登録済み買い出し記録への領収書追加用の隠しinput（追加先は purchaseReceiptTargetRef で指定） */}
+                <input
+                  ref={purchaseReceiptFileRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  className="hidden"
+                  onChange={e => {
+                    const files = Array.from(e.target.files || []) as File[];
+                    const target = purchaseReceiptTargetRef.current;
+                    e.target.value = '';
+                    if (target && files.length > 0) handleAddPurchaseReceipts(target, files);
+                  }}
+                />
+                <input
+                  ref={purchaseReceiptCameraRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  className="hidden"
+                  onChange={e => {
+                    const files = Array.from(e.target.files || []) as File[];
+                    const target = purchaseReceiptTargetRef.current;
+                    e.target.value = '';
+                    if (target && files.length > 0) handleAddPurchaseReceipts(target, files);
+                  }}
+                />
                 {/* 買い出し回リスト */}
                 {purchases.length > 0 ? (
                   <div className="space-y-2 mb-3">
@@ -2345,19 +2447,63 @@ export function AccountingManagement({
                           </div>
                           {p.note && <p className="text-gray-600 mt-1" style={{ fontSize: '12px' }}><span className="text-gray-400" style={{ marginRight: '4px' }}>購入場所</span>{p.note}</p>}
                           <p className="text-gray-400 mt-1" style={{ fontSize: '10px' }}>{p.created_by_name || '—'} / {formatDate(p.created_at)}</p>
-                          {pReceipts.length > 0 && (
-                            <div className="flex gap-2 mt-2" style={{ flexWrap: 'wrap' }}>
-                              {pReceipts.map(r => (
-                                <a key={r.id} href={r.url || '#'} target="_blank" rel="noopener noreferrer" style={{ display: 'block', width: '56px', height: '56px', borderRadius: '6px', overflow: 'hidden', border: '1px solid #e5e7eb' }}>
-                                  {r.url ? (
-                                    <img src={r.url} alt={r.file_name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                                  ) : (
-                                    <div className="flex items-center justify-center" style={{ width: '100%', height: '100%', background: '#f3f4f6' }}><Receipt className="w-4 h-4 text-gray-400" /></div>
-                                  )}
-                                </a>
-                              ))}
-                            </div>
-                          )}
+                          {(() => {
+                            const editable = canEditPurchaseReceipts(p, selectedExpense);
+                            const busy = purchaseReceiptBusyId === p.id;
+                            return (
+                              <>
+                                {pReceipts.length > 0 && (
+                                  <div className="flex gap-2 mt-2" style={{ flexWrap: 'wrap' }}>
+                                    {pReceipts.map(r => (
+                                      <div key={r.id} style={{ position: 'relative', width: '56px', height: '56px' }}>
+                                        <a href={r.url || '#'} target="_blank" rel="noopener noreferrer" style={{ display: 'block', width: '56px', height: '56px', borderRadius: '6px', overflow: 'hidden', border: '1px solid #e5e7eb' }}>
+                                          {r.url ? (
+                                            <img src={r.url} alt={r.file_name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                                          ) : (
+                                            <div className="flex items-center justify-center" style={{ width: '100%', height: '100%', background: '#f3f4f6' }}><Receipt className="w-4 h-4 text-gray-400" /></div>
+                                          )}
+                                        </a>
+                                        {editable && (
+                                          <button
+                                            type="button"
+                                            onClick={() => handleDeletePurchaseReceipt(p.id, r.id)}
+                                            disabled={busy}
+                                            title="この領収書を削除"
+                                            className="flex items-center justify-center disabled:opacity-50"
+                                            style={{ position: 'absolute', top: '-6px', right: '-6px', width: '20px', height: '20px', borderRadius: '9999px', backgroundColor: '#ef4444', color: '#ffffff', border: '2px solid #ffffff' }}
+                                          >
+                                            <X className="w-3 h-3" />
+                                          </button>
+                                        )}
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                                {editable && (
+                                  <div className="flex gap-2 mt-2">
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => { purchaseReceiptTargetRef.current = p.id; purchaseReceiptFileRef.current?.click(); }}
+                                      className="flex-1 py-1.5 bg-white border border-blue-300 text-blue-700 rounded-lg hover:bg-blue-50 transition-colors flex items-center justify-center gap-1 disabled:opacity-50"
+                                      style={{ fontSize: '12px' }}
+                                    >
+                                      {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ImagePlus className="w-3.5 h-3.5" />}領収書を追加
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => { purchaseReceiptTargetRef.current = p.id; purchaseReceiptCameraRef.current?.click(); }}
+                                      className="flex-1 py-1.5 bg-white border border-blue-300 text-blue-700 rounded-lg hover:bg-blue-50 transition-colors flex items-center justify-center gap-1 disabled:opacity-50"
+                                      style={{ fontSize: '12px' }}
+                                    >
+                                      <Camera className="w-3.5 h-3.5" />カメラ
+                                    </button>
+                                  </div>
+                                )}
+                              </>
+                            );
+                          })()}
                         </div>
                       );
                     })}
@@ -2384,8 +2530,9 @@ export function AccountingManagement({
                       <div className="flex gap-2 mb-2">
                         <button type="button" onClick={() => purchaseFileRef.current?.click()} className="flex-1 py-2 bg-white border border-blue-300 text-blue-700 rounded-lg hover:bg-blue-50 transition-colors text-sm flex items-center justify-center gap-1"><ImagePlus className="w-4 h-4" />ライブラリ</button>
                         <button type="button" onClick={() => purchaseCameraRef.current?.click()} className="flex-1 py-2 bg-white border border-blue-300 text-blue-700 rounded-lg hover:bg-blue-50 transition-colors text-sm flex items-center justify-center gap-1"><Camera className="w-4 h-4" />カメラ</button>
-                        <input ref={purchaseFileRef} type="file" accept="image/*" multiple onChange={e => { if (e.target.files) setPurchaseFiles(prev => [...prev, ...Array.from(e.target.files!)]); e.target.value = ''; }} className="hidden" />
-                        <input ref={purchaseCameraRef} type="file" accept="image/*" capture="environment" onChange={e => { if (e.target.files) setPurchaseFiles(prev => [...prev, ...Array.from(e.target.files!)]); e.target.value = ''; }} className="hidden" />
+                        {/* FileList は value='' でクリアされるため、先に配列へコピーしてから state に入れる（遅延評価だと空になる） */}
+                        <input ref={purchaseFileRef} type="file" accept="image/*" multiple onChange={e => { const files = Array.from(e.target.files || []) as File[]; if (files.length > 0) setPurchaseFiles(prev => [...prev, ...files]); e.target.value = ''; }} className="hidden" />
+                        <input ref={purchaseCameraRef} type="file" accept="image/*" capture="environment" onChange={e => { const files = Array.from(e.target.files || []) as File[]; if (files.length > 0) setPurchaseFiles(prev => [...prev, ...files]); e.target.value = ''; }} className="hidden" />
                       </div>
                       {purchaseFiles.length > 0 && (
                         <p className="text-gray-600 mb-2" style={{ fontSize: '11px' }}>選択中の領収書: {purchaseFiles.length}件</p>

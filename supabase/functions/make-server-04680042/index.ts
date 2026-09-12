@@ -20622,6 +20622,130 @@ app.delete('/make-server-04680042/accounting/:organizationId/expenses/:expenseId
   }
 });
 
+// 買い出し記録の領収書を編集できるか: 管理者、その買い出しを記録した人（途中決算者）、決算終了を行った人（settled_by）
+const canEditPurchaseReceipts = (role: string, userId: string, purchase: any, expense: any) =>
+  role === 'admin' || purchase.created_by === userId || (expense.settled_by && expense.settled_by === userId);
+
+// 14e. POST /accounting/:organizationId/expenses/:expenseId/purchases/:purchaseId/receipts — 買い出し記録に領収書を追加
+app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/purchases/:purchaseId/receipts', async (c) => {
+  const organizationId = c.req.param('organizationId');
+  const expenseId = c.req.param('expenseId');
+  const purchaseId = c.req.param('purchaseId');
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+  if (!accessToken) return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+
+  const supabase = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
+  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+
+  const { data: membership } = await supabase
+    .from('organization_members').select('role')
+    .eq('user_id', user.id).eq('organization_id', organizationId).single();
+  if (!membership) return c.json({ error: '権限がありません' }, 403);
+
+  try {
+    const { data: expense } = await supabase
+      .from('expense_requests').select('id, settled_by')
+      .eq('id', expenseId).eq('organization_id', organizationId).single();
+    if (!expense) return c.json({ error: '支出伺いが見つかりません' }, 404);
+    const { data: purchase } = await supabase
+      .from('expense_purchases').select('id, created_by')
+      .eq('id', purchaseId).eq('expense_id', expenseId).eq('organization_id', organizationId).single();
+    if (!purchase) return c.json({ error: '買い出し記録が見つかりません' }, 404);
+    if (!canEditPurchaseReceipts(membership.role, user.id, purchase, expense)) {
+      return c.json({ error: '領収書の編集は決算を行った人または管理者のみが行えます' }, 403);
+    }
+
+    const contentType = c.req.header('Content-Type') || '';
+    if (!contentType.includes('multipart')) {
+      return c.json({ error: '領収書ファイルが必要です' }, 400);
+    }
+    const formData = await c.req.formData();
+    const userName = user.user_metadata?.name || 'ユーザー';
+    let uploaded = 0;
+    const uploadErrors: string[] = [];
+    for (const [key, value] of formData.entries()) {
+      if (key === 'receipts' && typeof value === 'object' && value !== null && 'arrayBuffer' in value) {
+        const file = value as any;
+        if ((file.size || 0) <= 0) continue;
+        const fileName0 = file.name || `receipt_${Date.now()}.jpg`;
+        const ext = fileName0.split('.').pop() || 'jpg';
+        const path = `${organizationId}/${expenseId}/${crypto.randomUUID()}.${ext}`;
+        try {
+          const arrayBuffer = await file.arrayBuffer();
+          const { error: upErr } = await supabase.storage.from('receipts').upload(path, new Uint8Array(arrayBuffer), { cacheControl: '3600', upsert: false, contentType: file.type || 'image/jpeg' });
+          if (upErr) { console.error('purchase receipt upload error:', upErr); uploadErrors.push(`${fileName0}: ${upErr.message}`); continue; }
+          await supabase.from('expense_receipts').insert({
+            expense_id: expenseId, organization_id: organizationId, purchase_id: purchaseId,
+            file_name: fileName0, file_path: path, file_size: file.size || 0, uploaded_by: user.id, uploaded_by_name: userName,
+          });
+          uploaded++;
+        } catch (fileError) {
+          console.error('purchase receipt processing error:', fileError);
+          uploadErrors.push(`${fileName0}: ファイル処理エラー`);
+        }
+      }
+    }
+    if (uploaded === 0) {
+      return c.json({ error: uploadErrors.length > 0 ? '領収書のアップロードに失敗しました' : '領収書ファイルが選択されていません', details: uploadErrors }, uploadErrors.length > 0 ? 500 : 400);
+    }
+    return c.json({ success: true, uploaded, errors: uploadErrors });
+  } catch (error) {
+    console.error('Purchase receipt add error:', error);
+    return c.json({ error: '領収書の追加に失敗しました' }, 500);
+  }
+});
+
+// 14f. DELETE /accounting/:organizationId/expenses/:expenseId/purchases/:purchaseId/receipts/:receiptId — 買い出し記録の領収書を削除
+app.delete('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/purchases/:purchaseId/receipts/:receiptId', async (c) => {
+  const organizationId = c.req.param('organizationId');
+  const expenseId = c.req.param('expenseId');
+  const purchaseId = c.req.param('purchaseId');
+  const receiptId = c.req.param('receiptId');
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+  if (!accessToken) return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+
+  const supabase = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
+  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+
+  const { data: membership } = await supabase
+    .from('organization_members').select('role')
+    .eq('user_id', user.id).eq('organization_id', organizationId).single();
+  if (!membership) return c.json({ error: '権限がありません' }, 403);
+
+  try {
+    const { data: expense } = await supabase
+      .from('expense_requests').select('id, settled_by')
+      .eq('id', expenseId).eq('organization_id', organizationId).single();
+    if (!expense) return c.json({ error: '支出伺いが見つかりません' }, 404);
+    const { data: purchase } = await supabase
+      .from('expense_purchases').select('id, created_by')
+      .eq('id', purchaseId).eq('expense_id', expenseId).eq('organization_id', organizationId).single();
+    if (!purchase) return c.json({ error: '買い出し記録が見つかりません' }, 404);
+    if (!canEditPurchaseReceipts(membership.role, user.id, purchase, expense)) {
+      return c.json({ error: '領収書の編集は決算を行った人または管理者のみが行えます' }, 403);
+    }
+
+    const { data: receipt } = await supabase
+      .from('expense_receipts').select('id, file_path')
+      .eq('id', receiptId).eq('expense_id', expenseId).eq('purchase_id', purchaseId).eq('organization_id', organizationId).single();
+    if (!receipt) return c.json({ error: '領収書が見つかりません' }, 404);
+
+    if (receipt.file_path) {
+      const { error: storageError } = await supabase.storage.from('receipts').remove([receipt.file_path]);
+      if (storageError) console.error('Purchase receipt storage delete error:', storageError);
+    }
+    const { error: deleteError } = await supabase.from('expense_receipts').delete().eq('id', receiptId);
+    if (deleteError) throw deleteError;
+
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('Purchase receipt delete error:', error);
+    return c.json({ error: '領収書の削除に失敗しました' }, 500);
+  }
+});
+
 // 14b. POST /accounting/:organizationId/expenses/:expenseId/workflow-stage — 業務フロー段階の更新（会計・管理者）
 //   大学への提出〜入金の進捗（押印待ち→提出済み→お金降りた）を管理する。承認/決算のstatusとは独立。
 app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/workflow-stage', async (c) => {
