@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useMemberFilter } from './MemberFilterBar';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
@@ -137,6 +137,31 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
   const [showEventDetail, setShowEventDetail] = useState(false);
   // 日付タップで開く「その日のイベント一覧」モーダル
   const [showDayEvents, setShowDayEvents] = useState(false);
+  // タイムラインの1列の最小幅(px)。描画と「次の列/前の列」ボタンの移動量で共有する
+  const DAY_MINCOL = 120;
+  // タイムラインのイベント領域(横スクロール)の状態。端のフェード表示と◀▶ボタンに使う。
+  // left: 左にスクロール済みの分がある / right: まだ右に隠れている列がある
+  const dayHScrollRef = useRef<HTMLDivElement>(null);
+  const [dayHScroll, setDayHScroll] = useState<{ left: boolean; right: boolean }>({ left: false, right: false });
+  const updateDayHScroll = useCallback(() => {
+    const el = dayHScrollRef.current;
+    if (!el) { setDayHScroll(prev => (prev.left || prev.right) ? { left: false, right: false } : prev); return; }
+    const left = el.scrollLeft > 2;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+    setDayHScroll(prev => (prev.left === left && prev.right === right) ? prev : { left, right });
+  }, []);
+  // モーダルを開いた/日付が変わった直後に、はみ出しの有無を実測する（描画前に判定して
+  // ちらつかせない）
+  useLayoutEffect(() => {
+    if (!showDayEvents) return;
+    updateDayHScroll();
+  }, [showDayEvents, selectedDate, updateDayHScroll]);
+  // ◀▶ボタン: 1列ぶん横にスクロールする
+  const scrollDayHBy = (dir: -1 | 1) => {
+    const el = dayHScrollRef.current;
+    if (!el) return;
+    el.scrollBy({ left: dir * DAY_MINCOL, behavior: 'smooth' });
+  };
 
   // スケジュール詳細・編集モーダルが開いている間は親 (Dashboard) の
   // タブバーを非表示にしてもらうため、状態変化を通知
@@ -1352,7 +1377,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                 const maxCols = layout.reduce((m, l) => Math.max(m, l.cols), 1);
                 const PXH = 60;              // 1時間の高さ(px)
                 const GUTTER = 46;           // 左の時刻ラベル幅(px)
-                const MINCOL = 120;          // 1列の最小幅(px)。列が多いときは横スクロールして読めるようにする
+                const MINCOL = DAY_MINCOL;   // 1列の最小幅(px)。列が多いときは横スクロールして読めるようにする
                 // 表示範囲: 最初のイベント開始の2時間前 〜 最後のイベント終了の2時間後
                 // （0時〜24時にクランプ）。イベントが無い場合は 8時〜20時 を仮の範囲にする。
                 let startHour = 8;
@@ -1380,8 +1405,10 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                           </div>
                         ))}
                       </div>
-                      {/* 右: イベント領域。列数×最小幅が収まらない場合は横スクロール */}
-                      <div style={{ flex: 1, minWidth: 0, overflowX: 'auto', overflowY: 'hidden', WebkitOverflowScrolling: 'touch', overscrollBehaviorX: 'contain' } as React.CSSProperties}>
+                      {/* 右: イベント領域。列数×最小幅が収まらない場合は横スクロール。
+                          端のフェード＋矢印で「まだ右/左に予定がある」ことを示す */}
+                      <div style={{ flex: 1, minWidth: 0, position: 'relative' }}>
+                      <div ref={dayHScrollRef} onScroll={updateDayHScroll} className="calendar-day-hscroll" style={{ overflowX: 'auto', overflowY: 'hidden', height: '100%', WebkitOverflowScrolling: 'touch', overscrollBehaviorX: 'contain' } as React.CSSProperties}>
                         <div style={{ position: 'relative', height: `${H}px`, width: '100%', minWidth: `${maxCols * MINCOL}px` }}>
                           {/* 時刻の目盛り線 */}
                           {hours.map(h => (
@@ -1426,9 +1453,43 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                           })}
                         </div>
                       </div>
+                      {/* 右端フェード＋矢印: まだ右に隠れている列があるとき */}
+                      {dayHScroll.right && (
+                        <div style={{ position: 'absolute', top: 0, bottom: 0, right: 0, width: '36px', pointerEvents: 'none', background: 'linear-gradient(to left, rgba(255,255,255,0.97), rgba(255,255,255,0))', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', paddingRight: '2px' }}>
+                          <ChevronRight style={{ width: '20px', height: '20px', color: '#2563eb' }} />
+                        </div>
+                      )}
+                      {/* 左端フェード＋矢印: 左にスクロール済みの分があるとき */}
+                      {dayHScroll.left && (
+                        <div style={{ position: 'absolute', top: 0, bottom: 0, left: 0, width: '36px', pointerEvents: 'none', background: 'linear-gradient(to right, rgba(255,255,255,0.97), rgba(255,255,255,0))', display: 'flex', alignItems: 'center', justifyContent: 'flex-start', paddingLeft: '2px' }}>
+                          <ChevronLeft style={{ width: '20px', height: '20px', color: '#2563eb' }} />
+                        </div>
+                      )}
+                      </div>
                     </div>
-                    {maxCols >= 3 && (
-                      <p style={{ fontSize: '10px', color: '#9ca3af', textAlign: 'right', marginTop: '2px' }}>← 横にスクロールできます →</p>
+                    {/* 横スクロール操作: 実際にはみ出しているときだけ表示。◀▶で1列ずつ移動できる */}
+                    {(dayHScroll.left || dayHScroll.right) && (
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginTop: '6px' }}>
+                        <button
+                          type="button"
+                          onClick={() => scrollDayHBy(-1)}
+                          disabled={!dayHScroll.left}
+                          className="rounded-lg"
+                          style={{ display: 'flex', alignItems: 'center', gap: '2px', padding: '5px 9px', fontSize: '11px', fontWeight: 600, border: '1px solid #bfdbfe', color: dayHScroll.left ? '#1d4ed8' : '#9ca3af', background: dayHScroll.left ? '#eff6ff' : '#f9fafb', opacity: dayHScroll.left ? 1 : 0.6 }}
+                        >
+                          <ChevronLeft style={{ width: '14px', height: '14px' }} />前の列
+                        </button>
+                        <span style={{ fontSize: '10px', color: '#6b7280', textAlign: 'center', flex: 1 }}>横にスクロールで他の予定を表示</span>
+                        <button
+                          type="button"
+                          onClick={() => scrollDayHBy(1)}
+                          disabled={!dayHScroll.right}
+                          className="rounded-lg"
+                          style={{ display: 'flex', alignItems: 'center', gap: '2px', padding: '5px 9px', fontSize: '11px', fontWeight: 600, border: '1px solid #bfdbfe', color: dayHScroll.right ? '#1d4ed8' : '#9ca3af', background: dayHScroll.right ? '#eff6ff' : '#f9fafb', opacity: dayHScroll.right ? 1 : 0.6 }}
+                        >
+                          次の列<ChevronRight style={{ width: '14px', height: '14px' }} />
+                        </button>
+                      </div>
                     )}
                   </div>
                 );

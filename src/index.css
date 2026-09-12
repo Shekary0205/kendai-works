@@ -2858,6 +2858,28 @@ html {
   background-color: rgba(99, 102, 241, 0.5);
 }
 
+/* タイムライン(その日のイベント一覧)のイベント領域の横スクロール。
+   iOS では通常スクロールバーが隠れて「横に続きがある」ことに気付きにくいため、
+   常時見える太め(8px)の青いバーにする。端のフェード＋矢印・◀▶ボタンと併用。 */
+.calendar-day-hscroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(37, 99, 235, 0.55) rgba(37, 99, 235, 0.08);
+}
+.calendar-day-hscroll::-webkit-scrollbar {
+  height: 8px;
+}
+.calendar-day-hscroll::-webkit-scrollbar-track {
+  background: rgba(37, 99, 235, 0.08);
+  border-radius: 4px;
+}
+.calendar-day-hscroll::-webkit-scrollbar-thumb {
+  background-color: rgba(37, 99, 235, 0.55);
+  border-radius: 4px;
+}
+.calendar-day-hscroll::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(37, 99, 235, 0.8);
+}
+
 /* ===========================================================
    Drive ブラウザ内の階層移動アニメーション
    - forward (深く入る): 右からスライドイン
