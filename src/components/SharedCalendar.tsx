@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo, useRef, useLayoutEffect } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useMemberFilter } from './MemberFilterBar';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
@@ -137,9 +137,6 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
   const [showEventDetail, setShowEventDetail] = useState(false);
   // 日付タップで開く「その日のイベント一覧」モーダル
   const [showDayEvents, setShowDayEvents] = useState(false);
-  // その日のイベント一覧(24時間タイムライン)の縦スクロール要素。開いた時に
-  // 最初のイベント開始時刻へスクロール位置を合わせるために参照する。
-  const dayScrollRef = useRef<HTMLDivElement>(null);
 
   // スケジュール詳細・編集モーダルが開いている間は親 (Dashboard) の
   // タブバーを非表示にしてもらうため、状態変化を通知
@@ -584,7 +581,24 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
   // 当該月のイベント取得（state 更新）
   const fetchEvents = useCallback(async () => {
     try {
-      const { eventsRaw, sharedEventsRaw } = await loadMonthDataRaw(currentDate);
+      // 当月に加えて前月・翌月も読み込む。カレンダーの6週グリッドに薄く表示される
+      // 隣接月の日付(例: 9月表示中の10月1日)にも、その日のイベントを薄く表示するため。
+      // 隣接月の読込失敗は当月表示に影響させない(空として扱う)。
+      const prevDate = new Date(currentDate.getFullYear(), currentDate.getMonth() - 1, 1);
+      const nextDate = new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 1);
+      const empty = { eventsRaw: [] as any[], sharedEventsRaw: [] as any[] };
+      const [cur, prevM, nextM] = await Promise.all([
+        loadMonthDataRaw(currentDate),
+        loadMonthDataRaw(prevDate).catch(() => empty),
+        loadMonthDataRaw(nextDate).catch(() => empty),
+      ]);
+      // id で重複排除しつつ3か月分を結合
+      const dedupe = (rows: any[]) => {
+        const seen = new Set<string>();
+        return rows.filter(r => { if (!r?.id || seen.has(r.id)) return false; seen.add(r.id); return true; });
+      };
+      const eventsRaw = dedupe([...cur.eventsRaw, ...prevM.eventsRaw, ...nextM.eventsRaw]);
+      const sharedEventsRaw = dedupe([...cur.sharedEventsRaw, ...prevM.sharedEventsRaw, ...nextM.sharedEventsRaw]);
 
       const buildEvent = (e: any, isShared: boolean): Event => ({
         id: e.id,
@@ -932,8 +946,13 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     return date.getMonth() === currentDate.getMonth();
   };
 
-  // 日付タップ: その日のイベント一覧モーダルを開く（直接作成/詳細は開かない）
+  // 日付タップ: その日にイベントがあれば一覧(タイムライン)モーダルを開く。
+  // イベントが1件も無い日は一覧を出さず、そのままイベント追加モーダルを開く。
   const handleDateClick = (date: Date) => {
+    if (getEventsForDate(date).length === 0) {
+      handleOpenCreate(date);
+      return;
+    }
     setSelectedDate(date);
     setSelectedEvent(null);
     setShowEventDetail(false);
@@ -1008,24 +1027,6 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     return out;
   };
 
-  // 一覧モーダルを開いたとき、0時ではなく「その日の最初のイベント開始時刻」が一番上に
-  // 来るよう縦スクロール位置を合わせる（24時間表示のため）。イベントが無い日は8時。
-  // 依存は開閉と日付のみ（getEventsForDate は毎描画で変わるため含めない＝ユーザーの
-  // スクロール中に位置を戻さない）。
-  useLayoutEffect(() => {
-    if (!showDayEvents || !selectedDate) return;
-    const el = dayScrollRef.current;
-    if (!el) return;
-    const evs = getEventsForDate(selectedDate);
-    const PXH = 60; // 描画側の PXH(60) と合わせること
-    let hour = 8;
-    if (evs.length > 0) {
-      const minStart = Math.min(...evs.map(ev => parseHM(ev.startTime)));
-      hour = Math.floor(minStart / 60);
-    }
-    el.scrollTop = Math.max(0, hour * PXH);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showDayEvents, selectedDate]);
 
   const handleEventClick = (event: Event, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -1186,7 +1187,8 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                           className={`${event.color} text-white px-1 py-0.5 rounded leading-tight hover:opacity-80 transition-opacity flex items-center gap-0.5 ${
                             event.isShared ? 'border border-dashed border-white/50' : ''
                           } ${event.fromOrganizationId ? 'border-2 border-white/70' : ''}`}
-                          style={{ fontSize: '8px' }}
+                          // 当月外(前後の月)の日付セルでは、日付と同様にイベントも薄く表示する
+                          style={{ fontSize: '8px', opacity: isCurrentMonthDay ? 1 : 0.45 }}
                           title={
                             event.fromOrganizationName
                               ? `${event.title} (${event.fromOrganizationName})`
@@ -1218,7 +1220,8 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                           // 完了済みの他団体タスクは薄いグレー背景なので枠線を濃いグレーにして視認性を確保
                           borderColor: task.completed && task.fromOrganizationId ? '#9ca3af' : undefined,
                           textDecoration: task.completed ? 'line-through' : 'none',
-                          opacity: task.completed ? 0.85 : 1
+                          // 完了の薄さに加え、当月外の日付セルではさらに薄く表示する
+                          opacity: (task.completed ? 0.85 : 1) * (isCurrentMonthDay ? 1 : 0.45)
                         }}
                         title={
                           task.fromOrganizationName
@@ -1342,19 +1345,25 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
 
             {/* イベント: 時間軸のタイムライン表示（Googleカレンダー風）。
                 時間が重なるイベントは横に並べて、重なりが視覚的に分かるようにする。 */}
-            <div ref={dayScrollRef} className="flex-1 overflow-y-auto px-3 py-2" style={{ overscrollBehavior: 'contain' }}>
+            <div className="flex-1 overflow-y-auto px-3 py-2" style={{ overscrollBehavior: 'contain' }}>
               {(() => {
                 const evs = getEventsForDate(selectedDate);
-                // イベントが無い日も24時間のグリッドを描画する（下の追加ボタンから登録できる）
                 const layout = layoutDayColumns(evs);
                 const maxCols = layout.reduce((m, l) => Math.max(m, l.cols), 1);
-                const PXH = 60;              // 1時間の高さ(px)。上の useLayoutEffect の 60 と合わせること
+                const PXH = 60;              // 1時間の高さ(px)
                 const GUTTER = 46;           // 左の時刻ラベル幅(px)
                 const MINCOL = 120;          // 1列の最小幅(px)。列が多いときは横スクロールして読めるようにする
-                // 常に0時〜24時の24時間を描画し、縦スクロールで閲覧する。開いた時の位置は
-                // useLayoutEffect で最初のイベント開始時刻に合わせる。
-                const startHour = 0;
-                const endHour = 24;
+                // 表示範囲: 最初のイベント開始の2時間前 〜 最後のイベント終了の2時間後
+                // （0時〜24時にクランプ）。イベントが無い場合は 8時〜20時 を仮の範囲にする。
+                let startHour = 8;
+                let endHour = 20;
+                if (layout.length > 0) {
+                  const minStart = Math.min(...layout.map(l => l.startMin));
+                  const maxEnd = Math.max(...layout.map(l => l.endMin));
+                  startHour = Math.max(0, Math.floor(minStart / 60) - 2);
+                  endHour = Math.min(24, Math.ceil(maxEnd / 60) + 2);
+                  if (endHour <= startHour) endHour = Math.min(24, startHour + 1);
+                }
                 const rangeStartMin = startHour * 60;
                 const H = ((endHour * 60 - rangeStartMin) / 60) * PXH;
                 const hours: number[] = [];
@@ -1418,6 +1427,9 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                         </div>
                       </div>
                     </div>
+                    {maxCols >= 3 && (
+                      <p style={{ fontSize: '10px', color: '#9ca3af', textAlign: 'right', marginTop: '2px' }}>← 横にスクロールできます →</p>
+                    )}
                   </div>
                 );
               })()}
