@@ -1301,15 +1301,18 @@ export function AccountingManagement({
 
           // 印刷設定: テンプレートは H〜U 列にも書式付きの空セルがあり、印刷範囲を指定しないと
           // Excel がそこまで印刷対象とみなして横に 3 ページに分割してしまう。
-          // A1:G37（表題〜承認欄）を印刷範囲にし、A4 縦 1 ページに収める。
+          // A1:G37（表題〜承認欄）を印刷範囲にし、A4 縦・縮小 95% で 1 ページに収める。
+          // ※ fitToPage（1ページに収める）は使わない: ExcelJS が sheetPr 内の要素を
+          //    規格と逆順 (pageSetUpPr → outlinePr) で書くため、Excel が「内容に問題」と判定して開けなくなる。
           sheet.pageSetup = {
             ...(sheet.pageSetup || {}),
             paperSize: 9,
             orientation: 'portrait',
-            printArea: 'A1:G37',
-            fitToPage: true,
-            fitToWidth: 1,
-            fitToHeight: 1,
+            // ExcelJS は列側にだけ $ を付けて 'A1:G37' → $A1:$G37 と書くので、
+            // 行側の $ を自分で付けて Excel 標準の $A$1:$G$37 形式にする
+            printArea: 'A$1:G$37',
+            fitToPage: false,
+            scale: 95,
             horizontalCentered: true,
           };
 
