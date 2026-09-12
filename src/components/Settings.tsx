@@ -1557,12 +1557,14 @@ export function Settings({
 
             <div>
               <label className="block text-gray-700 mb-2">誕生日（任意）</label>
+              {/* 日付入力は iOS Safari で大きく描画されがちなので、高さ・幅を明示して他の入力欄と揃える */}
               <input
                 type="date"
                 value={birthday}
                 onChange={(e) => setBirthday(e.target.value)}
                 max="9999-12-31"
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                className="block px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                style={{ width: '100%', maxWidth: '190px', height: '40px', minHeight: 0, lineHeight: '1.25', WebkitAppearance: 'none', appearance: 'none', boxSizing: 'border-box' }}
               />
               <p className="text-gray-500 text-xs mt-1">団体のメンバー詳細画面に表示されます</p>
             </div>
