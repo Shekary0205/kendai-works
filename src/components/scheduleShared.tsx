@@ -212,7 +212,7 @@ export function ScheduleResponseForm({
           onClick={submit}
           disabled={submitting || !name.trim()}
           className="flex-1 py-3 text-white rounded-xl text-sm font-bold disabled:opacity-50"
-          style={{ backgroundColor: '#4f46e5' }}
+          style={{ backgroundColor: 'var(--color-indigo-600)' }}
         >
           {submitting ? '送信中...' : submitLabel}
         </button>

@@ -15,6 +15,7 @@ import { projectId, publicAnonKey } from './utils/supabase/info';
 import { useIOSPWA } from './hooks/useIOSPWA';
 import { prefetchDashboardData } from './utils/dataCache';
 import { setNativePushUserId } from './utils/nativePushNotification';
+import { applyTheme, fetchUserTheme, DEFAULT_THEME } from './utils/theme';
 
 type ScreenType = 'login' | 'register' | 'inviteLanding' | 'passwordReset' | 'updatePassword' | 'organizationSelector' | 'dashboard' | 'scheduleResponse' | 'surveyResponse';
 
@@ -95,6 +96,23 @@ export default function App() {
       try { localStorage.removeItem(CACHED_USER_DATA_KEY); } catch {}
     }
   }, []);
+
+  // 着せ替えテーマ: ログインユーザーが決まったらサーバー保存値を取り込み、
+  // ログアウト (userData が null) したら標準テーマに戻す。
+  // テーマはユーザー単位の設定で、団体のメンバーには影響しない。
+  useEffect(() => {
+    let cancelled = false;
+    if (!userData?.id) {
+      applyTheme(DEFAULT_THEME);
+      return;
+    }
+    (async () => {
+      const serverTheme = await fetchUserTheme();
+      // サーバー未対応/通信失敗 (null) の場合は端末キャッシュの表示を維持する
+      if (!cancelled && serverTheme) applyTheme(serverTheme);
+    })();
+    return () => { cancelled = true; };
+  }, [userData?.id]);
 
   // 画面変更時にブラウザ履歴を更新（ログイン前の画面のみ）
   const setCurrentScreen = (screen: ScreenType, addToHistory = true) => {

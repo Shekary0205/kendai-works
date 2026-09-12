@@ -40,7 +40,7 @@ export function InviteLanding({ organizationName, onLogin, onRegister }: InviteL
             type="button"
             onClick={onLogin}
             className="w-full flex items-center justify-center gap-2 py-3 rounded-lg font-bold text-white"
-            style={{ background: 'linear-gradient(to right, #3b82f6, #4f46e5)' }}
+            style={{ background: 'linear-gradient(to right, var(--color-blue-500), var(--color-indigo-600))' }}
           >
             <LogIn className="w-5 h-5" />
             ログインして参加

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X, Target, Calendar, Trash2, AlertTriangle, Link } from 'lucide-react';
+import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X, Target, Calendar, Trash2, AlertTriangle, Link, Palette, Check } from 'lucide-react';
+import { THEMES, ThemeId, applyTheme, getAppliedTheme, saveUserTheme } from '../utils/theme';
 import {
   isPushNotificationSupported,
   getNotificationPermission,
@@ -115,6 +116,25 @@ export function Settings({
     () => Object.fromEntries(['board', 'schedule', 'task', 'project', 'accounting', 'manual', 'member', 'survey'].map(k => [k, true]))
   );
   const [savingNotifKey, setSavingNotifKey] = useState<string | null>(null);
+
+  // 着せ替えテーマ (ユーザー本人の表示だけが変わる。団体メンバーには影響しない)
+  const [selectedTheme, setSelectedTheme] = useState<ThemeId>(() => getAppliedTheme());
+  const [savingTheme, setSavingTheme] = useState<ThemeId | null>(null);
+  const [themeMessage, setThemeMessage] = useState<{ type: 'ok' | 'warn'; text: string } | null>(null);
+
+  const handleSelectTheme = async (id: ThemeId) => {
+    if (id === selectedTheme || savingTheme) return;
+    // 即座に画面へ反映 (端末キャッシュにも保存) → サーバーへ保存
+    applyTheme(id);
+    setSelectedTheme(id);
+    setSavingTheme(id);
+    setThemeMessage(null);
+    const ok = await saveUserTheme(id);
+    setSavingTheme(null);
+    setThemeMessage(ok
+      ? { type: 'ok', text: 'テーマを保存しました。他の端末でも同じテーマが適用されます。' }
+      : { type: 'warn', text: 'この端末には反映しましたが、サーバーへの保存に失敗しました。通信環境を確認して再度お試しください。' });
+  };
 
   // アカウント削除
   const [showDeleteAccountModal, setShowDeleteAccountModal] = useState(false);
@@ -1547,6 +1567,92 @@ export function Settings({
             )}
           </button>
         </div>
+      </div>
+
+      {/* テーマ・外観 (着せ替え) */}
+      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+        <div className="flex items-center gap-3 mb-4">
+          <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
+            <Palette className="w-5 h-5 text-white" />
+          </div>
+          <div>
+            <h3 className="text-gray-900">テーマ・外観</h3>
+            <p className="text-gray-600 text-sm mt-1">アプリ全体の配色を着せ替えできます</p>
+          </div>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: '12px' }}>
+          {THEMES.map((t) => {
+            const active = t.id === selectedTheme;
+            const saving = savingTheme === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => handleSelectTheme(t.id)}
+                disabled={!!savingTheme}
+                aria-pressed={active}
+                className="relative text-left rounded-xl overflow-hidden transition-all"
+                style={{
+                  padding: 0,
+                  background: '#ffffff',
+                  border: `2px solid ${active ? t.colors.primary : '#e5e7eb'}`,
+                  boxShadow: active ? `0 0 0 3px ${t.colors.primary}33` : 'none',
+                  cursor: savingTheme ? 'default' : 'pointer',
+                }}
+              >
+                {/* 配色プレビュー */}
+                <div style={{ padding: '10px', background: `linear-gradient(135deg, ${t.colors.soft} 0%, #ffffff 100%)` }}>
+                  <div style={{ height: '14px', borderRadius: '6px', marginBottom: '8px', background: `linear-gradient(to right, ${t.colors.primary}, ${t.colors.secondary})` }} />
+                  <div style={{ display: 'flex', gap: '6px' }}>
+                    <span style={{ width: '22px', height: '22px', borderRadius: '6px', background: t.colors.primary }} />
+                    <span style={{ width: '22px', height: '22px', borderRadius: '6px', background: t.colors.secondary }} />
+                    <span style={{ width: '22px', height: '22px', borderRadius: '6px', background: t.colors.accent }} />
+                    <span style={{ flex: 1, height: '22px', borderRadius: '6px', background: t.colors.soft, border: `1px solid ${t.colors.primary}33` }} />
+                  </div>
+                </div>
+                <div style={{ padding: '8px 10px 10px' }}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-gray-900 text-sm" style={{ fontWeight: 700 }}>{t.name}</span>
+                    {active && (
+                      saving ? (
+                        <Loader2 className="w-4 h-4 animate-spin" style={{ color: t.colors.primary }} />
+                      ) : (
+                        <span
+                          className="flex items-center justify-center rounded-full flex-shrink-0"
+                          style={{ width: '18px', height: '18px', background: t.colors.primary }}
+                        >
+                          <Check className="w-3 h-3 text-white" />
+                        </span>
+                      )
+                    )}
+                  </div>
+                  <p className="text-gray-500" style={{ fontSize: '11px', marginTop: '2px', lineHeight: 1.4 }}>{t.description}</p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {themeMessage && (
+          <p
+            style={{
+              marginTop: '12px',
+              padding: '8px 12px',
+              borderRadius: '8px',
+              fontSize: '12px',
+              background: themeMessage.type === 'ok' ? 'var(--color-blue-50)' : '#fffbeb',
+              color: themeMessage.type === 'ok' ? 'var(--color-blue-800)' : '#b45309',
+              border: `1px solid ${themeMessage.type === 'ok' ? 'var(--color-blue-200)' : '#fde68a'}`,
+            }}
+          >
+            {themeMessage.text}
+          </p>
+        )}
+
+        <p className="text-gray-500" style={{ fontSize: '12px', marginTop: '12px' }}>
+          テーマはアカウントごとの設定です。変更しても、団体の他のメンバーの画面には影響しません。
+        </p>
       </div>
 
       {/* 時間割設定 */}

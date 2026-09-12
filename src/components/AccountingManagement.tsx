@@ -1390,7 +1390,7 @@ export function AccountingManagement({
               <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
                 <div
                   className="h-full rounded-full"
-                  style={{ width: `${Math.min(100, orgUsageRate)}%`, backgroundColor: orgTotalSpent > orgTotalBudget ? '#dc2626' : '#3b82f6' }}
+                  style={{ width: `${Math.min(100, orgUsageRate)}%`, backgroundColor: orgTotalSpent > orgTotalBudget ? '#dc2626' : 'var(--color-blue-500)' }}
                 />
               </div>
               <p className="text-gray-400 text-xs mt-1 text-right">使用率 {orgUsageRate}%</p>
@@ -1886,7 +1886,7 @@ export function AccountingManagement({
                       <span className="text-gray-900 font-medium truncate">{expense.title}</span>
                       {statusBadge(expense.status)}
                       {expense.workflow_stage && (
-                        <span className="inline-flex items-center" style={{ padding: '2px 8px', borderRadius: '4px', fontSize: '11px', whiteSpace: 'nowrap', backgroundColor: expense.workflow_stage === 'received' ? '#dcfce7' : '#dbeafe', color: expense.workflow_stage === 'received' ? '#15803d' : '#1d4ed8' }}>
+                        <span className="inline-flex items-center" style={{ padding: '2px 8px', borderRadius: '4px', fontSize: '11px', whiteSpace: 'nowrap', backgroundColor: expense.workflow_stage === 'received' ? '#dcfce7' : 'var(--color-blue-100)', color: expense.workflow_stage === 'received' ? '#15803d' : 'var(--color-blue-700)' }}>
                           {workflowStageLabel(expense.workflow_stage)}
                         </span>
                       )}
@@ -2131,7 +2131,7 @@ export function AccountingManagement({
               <div className="rounded-xl p-4" style={{ border: '1px solid #e5e7eb' }}>
                 <div className="mb-3">
                   <p className="text-gray-700 font-bold" style={{ fontSize: '13px' }}>業務フロー（大学への提出〜入金）</p>
-                  <p style={{ fontSize: '11px', fontWeight: 700, marginTop: '2px', color: selectedExpense.workflow_stage ? '#1d4ed8' : '#9ca3af' }}>現在: {workflowStageLabel(selectedExpense.workflow_stage)}</p>
+                  <p style={{ fontSize: '11px', fontWeight: 700, marginTop: '2px', color: selectedExpense.workflow_stage ? 'var(--color-blue-700)' : '#9ca3af' }}>現在: {workflowStageLabel(selectedExpense.workflow_stage)}</p>
                 </div>
                 {(() => {
                   const curIdx = workflowStageIndex(selectedExpense.workflow_stage);
@@ -2141,15 +2141,15 @@ export function AccountingManagement({
                       {WORKFLOW_STAGES.map((s, i) => {
                         const reached = curIdx >= i;
                         const current = curIdx === i;
-                        const rowStyle = { padding: '8px 10px', border: current ? '1px solid #3b82f6' : '1px solid #e5e7eb', backgroundColor: current ? '#eff6ff' : '#ffffff' } as const;
+                        const rowStyle = { padding: '8px 10px', border: current ? '1px solid var(--color-blue-500)' : '1px solid #e5e7eb', backgroundColor: current ? 'var(--color-blue-50)' : '#ffffff' } as const;
                         const inner = (
                           <>
-                            <div className="flex items-center justify-center" style={{ width: '24px', height: '24px', borderRadius: '9999px', flexShrink: 0, backgroundColor: reached ? '#3b82f6' : '#e5e7eb', color: reached ? '#ffffff' : '#9ca3af', fontSize: '11px', fontWeight: 700 }}>{i + 1}</div>
+                            <div className="flex items-center justify-center" style={{ width: '24px', height: '24px', borderRadius: '9999px', flexShrink: 0, backgroundColor: reached ? 'var(--color-blue-500)' : '#e5e7eb', color: reached ? '#ffffff' : '#9ca3af', fontSize: '11px', fontWeight: 700 }}>{i + 1}</div>
                             <span className="flex-1 text-left" style={{ fontSize: '13px', fontWeight: current ? 700 : 500, color: reached ? '#1f2937' : '#9ca3af' }}>{s.label}</span>
                             {current ? (
-                              <span style={{ fontSize: '10px', color: '#1d4ed8', fontWeight: 700 }}>現在</span>
+                              <span style={{ fontSize: '10px', color: 'var(--color-blue-700)', fontWeight: 700 }}>現在</span>
                             ) : reached ? (
-                              <CheckCircle2 className="w-4 h-4" style={{ color: '#3b82f6' }} />
+                              <CheckCircle2 className="w-4 h-4" style={{ color: 'var(--color-blue-500)' }} />
                             ) : null}
                           </>
                         );
@@ -2192,9 +2192,9 @@ export function AccountingManagement({
                     <p className="text-gray-500" style={{ fontSize: '10px' }}>予定額</p>
                     <p className="text-gray-900 font-bold" style={{ fontSize: '14px' }}>{formatCurrency(selectedExpense.amount)}</p>
                   </div>
-                  <div className="flex-1" style={{ backgroundColor: '#eff6ff', borderRadius: '8px', padding: '8px' }}>
-                    <p style={{ fontSize: '10px', color: '#1d4ed8' }}>使用済み</p>
-                    <p className="font-bold" style={{ fontSize: '14px', color: '#1d4ed8' }}>{formatCurrency(purchaseTotal)}</p>
+                  <div className="flex-1" style={{ backgroundColor: 'var(--color-blue-50)', borderRadius: '8px', padding: '8px' }}>
+                    <p style={{ fontSize: '10px', color: 'var(--color-blue-700)' }}>使用済み</p>
+                    <p className="font-bold" style={{ fontSize: '14px', color: 'var(--color-blue-700)' }}>{formatCurrency(purchaseTotal)}</p>
                   </div>
                   <div className="flex-1" style={{ backgroundColor: purchaseRemaining < 0 ? '#fef2f2' : '#f0fdf4', borderRadius: '8px', padding: '8px' }}>
                     <p style={{ fontSize: '10px', color: purchaseRemaining < 0 ? '#b91c1c' : '#15803d' }}>残金</p>
@@ -2244,9 +2244,9 @@ export function AccountingManagement({
                 {/* 追加フォーム（会計・管理者・作成者、決算待ちのみ） */}
                 {canEditPurchase && (
                   showPurchaseForm ? (
-                    <div className="rounded-lg" style={{ border: '1px solid #bfdbfe', backgroundColor: '#eff6ff', padding: '12px' }}>
+                    <div className="rounded-lg" style={{ border: '1px solid var(--color-blue-200)', backgroundColor: 'var(--color-blue-50)', padding: '12px' }}>
                       <div className="flex items-center justify-between mb-2">
-                        <p className="font-bold" style={{ fontSize: '13px', color: '#1d4ed8' }}>買い出しを追加</p>
+                        <p className="font-bold" style={{ fontSize: '13px', color: 'var(--color-blue-700)' }}>買い出しを追加</p>
                         <button onClick={() => { setShowPurchaseForm(false); setPurchaseAmount(''); setPurchaseNote(''); setPurchaseFiles([]); }} className="text-gray-400 hover:text-gray-600"><X className="w-4 h-4" /></button>
                       </div>
                       <label className="block text-gray-700" style={{ fontSize: '12px', marginBottom: '4px' }}>使った金額</label>

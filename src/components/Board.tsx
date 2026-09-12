@@ -669,15 +669,15 @@ export function Board({
                         disabled={busy}
                         className="flex flex-col items-center justify-center gap-1 rounded-2xl py-3"
                         style={{
-                          border: mine ? '2px solid #2563eb' : '2px solid #e5e7eb',
-                          backgroundColor: mine ? '#eff6ff' : '#ffffff',
+                          border: mine ? '2px solid var(--color-blue-600)' : '2px solid #e5e7eb',
+                          backgroundColor: mine ? 'var(--color-blue-50)' : '#ffffff',
                           opacity: busy ? 0.6 : 1,
                           transition: 'background-color 0.15s ease, border-color 0.15s ease',
                         }}
                         aria-pressed={mine}
                       >
                         <span style={{ fontSize: '30px', lineHeight: 1 }}>{emoji}</span>
-                        <span className="text-sm font-bold" style={{ color: mine ? '#2563eb' : '#6b7280' }}>{count}</span>
+                        <span className="text-sm font-bold" style={{ color: mine ? 'var(--color-blue-600)' : '#6b7280' }}>{count}</span>
                       </button>
                     );
                   })}
@@ -866,8 +866,8 @@ export function Board({
                           onClick={() => setMemberDeptFilter(key)}
                           className="flex-shrink-0 px-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap"
                           style={{
-                            border: active ? '1px solid #7c3aed' : '1px solid #e5e7eb',
-                            backgroundColor: active ? '#7c3aed' : '#f3f4f6',
+                            border: active ? '1px solid var(--color-purple-600)' : '1px solid #e5e7eb',
+                            backgroundColor: active ? 'var(--color-purple-600)' : '#f3f4f6',
                             color: active ? '#ffffff' : '#374151',
                           }}
                         >
@@ -899,7 +899,7 @@ export function Board({
                             className={`flex items-center gap-1.5 px-2 py-2 text-sm font-medium rounded-lg border-2 text-left ${selected ? 'bg-purple-50 text-purple-700 border-purple-400' : 'bg-gray-50 text-gray-700 border-gray-200'}`}
                             style={{ transition: 'background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease' }}
                           >
-                            <span className="flex-shrink-0 w-6 h-6 rounded-full flex items-center justify-center text-white text-[11px] font-bold" style={{ backgroundColor: selected ? '#7c3aed' : '#9ca3af' }}>
+                            <span className="flex-shrink-0 w-6 h-6 rounded-full flex items-center justify-center text-white text-[11px] font-bold" style={{ backgroundColor: selected ? 'var(--color-purple-600)' : '#9ca3af' }}>
                               {(m.name || 'メ').charAt(0)}
                             </span>
                             <span className="truncate">{m.name}</span>
@@ -957,7 +957,7 @@ export function Board({
                     type="button"
                     onClick={() => setFormNotify(v => !v)}
                     className="relative w-12 h-6 rounded-full flex-shrink-0 transition-colors"
-                    style={{ backgroundColor: formNotify ? '#2563eb' : '#d1d5db' }}
+                    style={{ backgroundColor: formNotify ? 'var(--color-blue-600)' : '#d1d5db' }}
                     aria-pressed={formNotify}
                   >
                     <span
@@ -1014,7 +1014,7 @@ export function Board({
           <button
             onClick={openCreate}
             className="flex items-center gap-1.5 px-3 py-2 bg-blue-600 text-white rounded-lg text-sm font-bold hover:bg-blue-700 flex-shrink-0"
-            style={{ backgroundColor: '#2563eb' }}
+            style={{ backgroundColor: 'var(--color-blue-600)' }}
           >
             <Plus className="w-4 h-4" />投稿
           </button>
@@ -1032,8 +1032,8 @@ export function Board({
                   onClick={() => setDeptFilter(opt.key)}
                   className="flex-shrink-0 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap"
                   style={{
-                    border: active ? '1px solid #2563eb' : '1px solid #e5e7eb',
-                    backgroundColor: active ? '#2563eb' : '#f3f4f6',
+                    border: active ? '1px solid var(--color-blue-600)' : '1px solid #e5e7eb',
+                    backgroundColor: active ? 'var(--color-blue-600)' : '#f3f4f6',
                     color: active ? '#ffffff' : '#374151',
                     transition: 'background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease',
                   }}

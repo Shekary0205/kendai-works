@@ -23,12 +23,49 @@
     <link rel="apple-touch-icon" href="/icon-192x192.png" />
     <meta name="mobile-web-app-capable" content="yes" />
 
+    <!-- 着せ替えテーマ: 端末に保存されたテーマを JS 読み込み前に <html data-theme> へ反映
+         (ちらつき防止)。キー名は src/utils/theme.ts の THEME_STORAGE_KEY と一致させること -->
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem('kendai-theme');
+          if (t === 'fujiryu' || t === 'sakura' || t === 'umi') {
+            document.documentElement.setAttribute('data-theme', t);
+          }
+        } catch (e) {}
+      })();
+    </script>
+
     <!-- インラインスプラッシュ: JSが読み込まれる前から即座に表示される -->
     <style>
+      :root {
+        --splash-bg: linear-gradient(135deg, #eff6ff 0%, #eef2ff 50%, #faf5ff 100%);
+        --splash-logo-bg: #dbeafe;
+        --splash-logo-fg: #1e3a8a;
+        --splash-accent: 59, 130, 246;
+      }
+      :root[data-theme="fujiryu"] {
+        --splash-bg: linear-gradient(135deg, #f1f8f2 0%, #eef6f1 50%, #f7f3fc 100%);
+        --splash-logo-bg: #dcefdf;
+        --splash-logo-fg: #1d4a2b;
+        --splash-accent: 58, 143, 77;
+      }
+      :root[data-theme="sakura"] {
+        --splash-bg: linear-gradient(135deg, #fff2f6 0%, #fdf2f9 50%, #fdf4ff 100%);
+        --splash-logo-bg: #ffe1ea;
+        --splash-logo-fg: #99264f;
+        --splash-accent: 239, 90, 140;
+      }
+      :root[data-theme="umi"] {
+        --splash-bg: linear-gradient(135deg, #effaf8 0%, #eef6fb 50%, #fff4ee 100%);
+        --splash-logo-bg: #d5f2ed;
+        --splash-logo-fg: #14504e;
+        --splash-accent: 31, 154, 145;
+      }
       html, body {
         margin: 0;
         padding: 0;
-        background: linear-gradient(135deg, #eff6ff 0%, #eef2ff 50%, #faf5ff 100%);
+        background: var(--splash-bg);
       }
       #initial-splash {
         position: fixed;
@@ -38,22 +75,22 @@
         align-items: center;
         justify-content: center;
         z-index: 9999;
-        background: linear-gradient(135deg, #eff6ff 0%, #eef2ff 50%, #faf5ff 100%);
+        background: var(--splash-bg);
         animation: splashFadeIn 0.15s ease-out;
       }
       #initial-splash .splash-logo {
         width: 88px;
         height: 88px;
         border-radius: 22px;
-        background: #dbeafe;
+        background: var(--splash-logo-bg);
         display: flex;
         align-items: center;
         justify-content: center;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
         font-weight: 700;
         font-size: 56px;
-        color: #1e3a8a;
-        box-shadow: 0 8px 24px rgba(59, 130, 246, 0.18);
+        color: var(--splash-logo-fg);
+        box-shadow: 0 8px 24px rgba(var(--splash-accent), 0.18);
         margin-bottom: 16px;
       }
       #initial-splash .splash-title {
@@ -67,8 +104,8 @@
       #initial-splash .splash-spinner {
         width: 36px;
         height: 36px;
-        border: 3px solid rgba(59, 130, 246, 0.18);
-        border-top-color: #3b82f6;
+        border: 3px solid rgba(var(--splash-accent), 0.18);
+        border-top-color: rgb(var(--splash-accent));
         border-radius: 50%;
         animation: splashSpin 0.8s linear infinite;
       }

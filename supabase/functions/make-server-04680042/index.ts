@@ -14803,6 +14803,56 @@ app.put("/make-server-04680042/notification-preferences", async (c) => {
   }
 });
 
+// 着せ替えテーマ (ユーザー単位の設定。団体メンバー全員には影響しない)
+// フロントの src/utils/theme.ts の ThemeId と一致させること
+const USER_THEME_IDS = ['default', 'fujiryu', 'sakura', 'umi'];
+
+// 着せ替えテーマ: 取得
+app.get("/make-server-04680042/user-theme", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    if (!accessToken) return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+
+    const stored = await kv.get(`user_theme:${user.id}`);
+    const theme = USER_THEME_IDS.includes(stored?.theme) ? stored.theme : 'default';
+    return c.json({ success: true, theme });
+  } catch (error) {
+    console.error('Get user theme error:', error);
+    return c.json({ error: 'テーマ設定の取得に失敗しました' }, 500);
+  }
+});
+
+// 着せ替えテーマ: 更新
+app.put("/make-server-04680042/user-theme", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    if (!accessToken) return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+
+    const body = await c.req.json();
+    const theme = body?.theme;
+    if (!USER_THEME_IDS.includes(theme)) {
+      return c.json({ error: '不正なテーマです' }, 400);
+    }
+    await kv.set(`user_theme:${user.id}`, { theme, updatedAt: new Date().toISOString() });
+    return c.json({ success: true, theme });
+  } catch (error) {
+    console.error('Update user theme error:', error);
+    return c.json({ error: 'テーマ設定の更新に失敗しました' }, 500);
+  }
+});
+
 // アカウント削除（本人のみ）
 app.post("/make-server-04680042/users/account/delete", async (c) => {
   try {

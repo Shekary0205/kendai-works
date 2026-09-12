@@ -5,8 +5,15 @@ import "./index.css";
 import "./ios-zoom-fix.css";
 // pull-to-refresh(引っ張って更新)による再読込フリーズを全画面で無効化
 import "./global-scroll-fix.css";
+// 着せ替えテーマ (data-theme 属性で Tailwind の色トークンを上書き)
+import "./themes.css";
 import { initSupabaseStorage } from "./utils/supabase/client";
 import { setupNativePushListeners } from "./utils/nativePushNotification";
+import { applyTheme, getStoredTheme } from "./utils/theme";
+
+// 端末に保存されたテーマを React レンダー前に適用 (index.html の先頭スクリプトと同じ判定。
+// ここでは theme-color メタタグの更新も行う)
+applyTheme(getStoredTheme());
 
 // ネイティブ環境では Capacitor Preferences から localStorage へトークンを復元
 // Reactレンダー前に完了させて、最初のセッション読み取りで確実にトークンを返せるようにする

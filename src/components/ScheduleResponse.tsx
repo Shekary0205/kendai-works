@@ -109,7 +109,7 @@ export function ScheduleResponse({ token, onExit }: ScheduleResponseProps) {
         <Calendar className="w-14 h-14 text-gray-300 mx-auto mb-3" />
         <p className="text-gray-700 font-bold mb-1">日程調整を開けませんでした</p>
         <p className="text-gray-500 text-sm">{error || '無効なリンクです'}</p>
-        {onExit && <button onClick={onExit} className="mt-4 px-4 py-2 text-white rounded-lg text-sm" style={{ backgroundColor: '#4f46e5' }}>アプリを開く</button>}
+        {onExit && <button onClick={onExit} className="mt-4 px-4 py-2 text-white rounded-lg text-sm" style={{ backgroundColor: 'var(--color-indigo-600)' }}>アプリを開く</button>}
       </div>
     );
   }
@@ -121,8 +121,8 @@ export function ScheduleResponse({ token, onExit }: ScheduleResponseProps) {
       {/* ヘッダー */}
       <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
         <div className="flex items-center gap-2 mb-2">
-          <div className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0" style={{ backgroundColor: '#eef2ff' }}>
-            <Calendar className="w-5 h-5" style={{ color: '#4f46e5' }} />
+          <div className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0" style={{ backgroundColor: 'var(--color-indigo-50)' }}>
+            <Calendar className="w-5 h-5" style={{ color: 'var(--color-indigo-600)' }} />
           </div>
           <div className="min-w-0">
             <h1 className="text-gray-900 font-bold truncate">{poll.title}</h1>

@@ -1453,13 +1453,13 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                       {/* 右端フェード＋矢印: まだ右に隠れている列があるとき */}
                       {dayHScroll.right && (
                         <div style={{ position: 'absolute', top: 0, bottom: 0, right: 0, width: '36px', pointerEvents: 'none', background: 'linear-gradient(to left, rgba(255,255,255,0.97), rgba(255,255,255,0))', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', paddingRight: '2px' }}>
-                          <ChevronRight style={{ width: '20px', height: '20px', color: '#2563eb' }} />
+                          <ChevronRight style={{ width: '20px', height: '20px', color: 'var(--color-blue-600)' }} />
                         </div>
                       )}
                       {/* 左端フェード＋矢印: 左にスクロール済みの分があるとき */}
                       {dayHScroll.left && (
                         <div style={{ position: 'absolute', top: 0, bottom: 0, left: 0, width: '36px', pointerEvents: 'none', background: 'linear-gradient(to right, rgba(255,255,255,0.97), rgba(255,255,255,0))', display: 'flex', alignItems: 'center', justifyContent: 'flex-start', paddingLeft: '2px' }}>
-                          <ChevronLeft style={{ width: '20px', height: '20px', color: '#2563eb' }} />
+                          <ChevronLeft style={{ width: '20px', height: '20px', color: 'var(--color-blue-600)' }} />
                         </div>
                       )}
                       </div>
@@ -2538,7 +2538,7 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
                     onClick={() => setHopefulDeptFilter('all')}
                     className="px-2.5 py-1 text-xs rounded-full border transition-colors"
                     style={hopefulDeptFilter === 'all'
-                      ? { backgroundColor: '#dbeafe', color: '#1e40af', borderColor: '#60a5fa', fontWeight: 700 }
+                      ? { backgroundColor: 'var(--color-blue-100)', color: 'var(--color-blue-800)', borderColor: 'var(--color-blue-400)', fontWeight: 700 }
                       : { backgroundColor: '#fff', color: '#374151', borderColor: '#d1d5db' }}
                   >
                     すべて

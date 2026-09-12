@@ -1,0 +1,107 @@
+/*
+ * アプリ全体の着せ替えテーマ
+ *
+ * index.css (ビルド済み Tailwind) の各ユーティリティは `var(--color-blue-500)` の
+ * ように色トークンを参照しているため、<html data-theme="..."> でトークンを
+ * 上書きするだけでアプリ全体の配色を差し替えられる。
+ *
+ *   blue-*   … プライマリ (ボタン・アクティブ状態・アイコン背景など)
+ *   indigo-* … セカンダリ (ブランドグラデーションの終端・リンクなど)
+ *   purple-* … アクセント (バッジ・一部アイコン)
+ *   gray-50  … ページ背景などの極薄グレー (テーマごとに僅かに色味を付ける)
+ *
+ * テーマの一覧・表示名は src/utils/theme.ts で管理する。
+ * data-theme 未指定 (= "default") は従来どおりのブルー配色。
+ */
+
+/* index.css に無いトークンの既定値 (インライン style から参照するため) */
+:root {
+  --color-blue-900: #1e3a8a;
+}
+
+/* ===== 藤龍祭 (とうりゅうさい): 竹林の緑 × 藤の紫 ===== */
+:root[data-theme="fujiryu"] {
+  --color-blue-50: #f1f8f2;
+  --color-blue-100: #dcefdf;
+  --color-blue-200: #bfe0c5;
+  --color-blue-300: #8ec89a;
+  --color-blue-400: #5cab6d;
+  --color-blue-500: #3a8f4d;
+  --color-blue-600: #2d7440;
+  --color-blue-700: #245c34;
+  --color-blue-800: #1d4a2b;
+  --color-blue-900: #163b22;
+
+  --color-indigo-50: #eef6f1;
+  --color-indigo-100: #d9ebe0;
+  --color-indigo-300: #9dc9b0;
+  --color-indigo-500: #3f8a63;
+  --color-indigo-600: #2f6f4f;
+  --color-indigo-700: #265a40;
+
+  --color-purple-50: #f7f3fc;
+  --color-purple-100: #ece3f7;
+  --color-purple-500: #9370c9;
+  --color-purple-600: #7d57b6;
+  --color-purple-700: #66459a;
+
+  --color-gray-50: #f6f8f6;
+}
+
+/* ===== さくら: ピンクを基調にした可愛らしい配色 ===== */
+:root[data-theme="sakura"] {
+  --color-blue-50: #fff2f6;
+  --color-blue-100: #ffe1ea;
+  --color-blue-200: #ffc8d8;
+  --color-blue-300: #fda3bd;
+  --color-blue-400: #f97ba1;
+  --color-blue-500: #ef5a8c;
+  --color-blue-600: #dc4178;
+  --color-blue-700: #bb2f62;
+  --color-blue-800: #99264f;
+  --color-blue-900: #7a1e40;
+
+  --color-indigo-50: #fdf2f9;
+  --color-indigo-100: #fbe3f2;
+  --color-indigo-300: #f2a9d4;
+  --color-indigo-500: #df5da6;
+  --color-indigo-600: #c8458f;
+  --color-indigo-700: #a83576;
+
+  --color-purple-50: #fdf4ff;
+  --color-purple-100: #f9e6fc;
+  --color-purple-500: #cf6fdc;
+  --color-purple-600: #b955c7;
+  --color-purple-700: #9a41a7;
+
+  --color-gray-50: #fdf8fa;
+}
+
+/* ===== 海 (うみ): ティール × 潮の青、夕日のコーラルをアクセントに ===== */
+:root[data-theme="umi"] {
+  --color-blue-50: #effaf8;
+  --color-blue-100: #d5f2ed;
+  --color-blue-200: #ade4dc;
+  --color-blue-300: #74cfc5;
+  --color-blue-400: #3fb5ab;
+  --color-blue-500: #1f9a91;
+  --color-blue-600: #177d77;
+  --color-blue-700: #156460;
+  --color-blue-800: #14504e;
+  --color-blue-900: #113f3e;
+
+  --color-indigo-50: #eef6fb;
+  --color-indigo-100: #d8eaf5;
+  --color-indigo-300: #93c4e2;
+  --color-indigo-500: #3a8dc0;
+  --color-indigo-600: #2c73a3;
+  --color-indigo-700: #245c84;
+
+  --color-purple-50: #fff4ee;
+  --color-purple-100: #ffe4d6;
+  --color-purple-500: #f2805a;
+  --color-purple-600: #dd6642;
+  --color-purple-700: #b85035;
+
+  --color-gray-50: #f5f9fa;
+}

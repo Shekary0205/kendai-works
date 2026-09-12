@@ -209,7 +209,7 @@ export function OrganizationSelector({
               <div
                 className="w-20 h-20 rounded-full border-4 border-blue-200"
                 style={{
-                  borderTopColor: '#3b82f6',
+                  borderTopColor: 'var(--color-blue-500)',
                   animation: 'spin 1s linear infinite',
                 }}
               />
