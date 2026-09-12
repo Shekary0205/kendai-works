@@ -1218,6 +1218,14 @@ export function AccountingManagement({
     return target;
   };
 
+  // KPAL は大学共通の「支出伺票」ではなく、独自様式「KPAL予算案報告書」を使う。
+  // 団体名に KPAL を含む場合はそちらのテンプレート (public/expense_template_kpal.xlsx) で出力する。
+  const isKpalExcelFormat = /kpal/i.test(organizationName.replace(/[\s\u3000]/g, ''));
+
+  // KPAL様式: 明細行は B8〜G27 の 20 行（B:購入物 / D:単価 / E:個数 / F:金額 / G:備考）、F28 が合計
+  const KPAL_ITEMS_PER_PAGE = 20;
+  const KPAL_ITEM_FIRST_ROW = 8;
+
   const handleExportExcel = async (expense: ExpenseRequest) => {
     try {
       // 動的インポート: ExcelJSは初回ロード時には読み込まず、Excel出力時にのみ取得
@@ -1225,7 +1233,7 @@ export function AccountingManagement({
       const ExcelJS = ExcelJSModule.default;
 
       // テンプレートを取得
-      const response = await fetch('/expense_template.xlsx');
+      const response = await fetch(isKpalExcelFormat ? '/expense_template_kpal.xlsx' : '/expense_template.xlsx');
       const arrayBuffer = await response.arrayBuffer();
 
       const wb = new ExcelJS.Workbook();
@@ -1234,7 +1242,8 @@ export function AccountingManagement({
 
       // 内訳データを解析
       const parsedItems = parseExpenseItems(expense.items);
-      const totalPages = Math.max(1, Math.ceil(parsedItems.length / ITEMS_PER_EXCEL_PAGE));
+      const itemsPerPage = isKpalExcelFormat ? KPAL_ITEMS_PER_PAGE : ITEMS_PER_EXCEL_PAGE;
+      const totalPages = Math.max(1, Math.ceil(parsedItems.length / itemsPerPage));
 
       // 2 ページ目以降のシートは、テンプレートシートの中身を変更する「前」に
       // 複製しておく。複製後に各シートへ書き込む。
@@ -1253,10 +1262,54 @@ export function AccountingManagement({
       sheets.forEach((sheet, idx) => {
         const pageNum = idx + 1;
         const pageItems = parsedItems.slice(
-          (pageNum - 1) * ITEMS_PER_EXCEL_PAGE,
-          pageNum * ITEMS_PER_EXCEL_PAGE,
+          (pageNum - 1) * itemsPerPage,
+          pageNum * itemsPerPage,
         );
 
+        if (isKpalExcelFormat) {
+          // ===== KPAL予算案報告書 様式 =====
+          // 表題 (B1, B1:G1 merged)
+          sheet.getCell('B1').value = `${organizationName}予算案報告書`;
+
+          // 予算案詳細 = 支出事由 (C3, C3:G3 merged) — 複数ページ時はページ番号を付加
+          sheet.getCell('C3').value = totalPages > 1
+            ? `${expense.title}（${toFullWidthDigits(pageNum)}）`
+            : expense.title;
+
+          // 日付 (B5, B5:C5 merged) 例: 令和 8 年度　3月　13日
+          sheet.getCell('B5').value = `令和 ${year} 年度\u3000${month}月\u3000${day}日`;
+
+          // 担当者名 (G5)
+          sheet.getCell('G5').value = expense.created_by_name || '';
+
+          // 明細行 (B8〜G27): 購入物 / 単価 / 個数 / 金額 / 備考
+          let pageTotal = 0;
+          pageItems.forEach((item, index) => {
+            const rowNum = KPAL_ITEM_FIRST_ROW + index;
+            sheet.getCell(`B${rowNum}`).value = item.name;
+            if (item.unitPrice > 0) sheet.getCell(`D${rowNum}`).value = item.unitPrice;
+            if (item.quantity > 0) sheet.getCell(`E${rowNum}`).value = item.quantity;
+            sheet.getCell(`F${rowNum}`).value = item.amount;
+            pageTotal += item.amount;
+          });
+
+          // 合計 (F28): テンプレートの SUM 式を維持しつつ、キャッシュ値も正しい合計にしておく
+          const lastRow = KPAL_ITEM_FIRST_ROW + KPAL_ITEMS_PER_PAGE - 1;
+          sheet.getCell('F28').value = { formula: `SUM(F${KPAL_ITEM_FIRST_ROW}:F${lastRow})`, result: pageTotal };
+
+          // 複数ページ時の注意書き（表の下・行29 は空き行）＋シートタブ名
+          if (totalPages > 1) {
+            const noteCell = sheet.getCell('B29');
+            noteCell.value = `※明細が多いため全${toFullWidthDigits(totalPages)}枚に分かれています（${toFullWidthDigits(pageNum)}枚目）。他のページ（画面下のシートタブ）も必ずご確認ください。`;
+            // ExcelJS ではテンプレートから読み込んだセルのスタイルが同一書式のセル間で共有されるため、
+            // noteCell.font = ... と直接代入すると他セル(B28等)の書式まで変わる。style を丸ごと差し替える。
+            noteCell.style = { ...noteCell.style, font: { name: 'BIZ UDPゴシック', bold: true, size: 10, color: { argb: 'FFDC2626' } } };
+            try { sheet.name = `${pageNum}枚目(全${totalPages}枚)`; } catch { /* シート名衝突等は無視 */ }
+          }
+          return;
+        }
+
+        // ===== 大学共通の支出伺票 様式 =====
         // 団体名 (A1: 団体名, A6: 団体名先頭3文字+支出伺票)
         sheet.getCell('A1').value = organizationName;
         sheet.getCell('A6').value = organizationName.slice(0, 3) + '支出伺票';
@@ -1288,7 +1341,8 @@ export function AccountingManagement({
         if (totalPages > 1) {
           const noteCell = sheet.getCell('A23');
           noteCell.value = `※明細が多いため全${toFullWidthDigits(totalPages)}枚に分かれています（${toFullWidthDigits(pageNum)}枚目）。他のページ（画面下のシートタブ）も必ずご確認ください。`;
-          noteCell.font = { bold: true, size: 11, color: { argb: 'FFDC2626' } };
+          // 共有スタイルの巻き込み防止のため style ごと差し替える (KPAL 側のコメント参照)
+          noteCell.style = { ...noteCell.style, font: { bold: true, size: 11, color: { argb: 'FFDC2626' } } };
           try { sheet.name = `${pageNum}枚目(全${totalPages}枚)`; } catch { /* シート名衝突等は無視 */ }
         }
       });
@@ -1299,7 +1353,10 @@ export function AccountingManagement({
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `支出伺い票_${expense.title}_${expenseDate.getFullYear()}${String(month).padStart(2, '0')}${String(day).padStart(2, '0')}.xlsx`;
+      const dateStamp = `${expenseDate.getFullYear()}${String(month).padStart(2, '0')}${String(day).padStart(2, '0')}`;
+      a.download = isKpalExcelFormat
+        ? `${organizationName}予算案報告書_${expense.title}_${dateStamp}.xlsx`
+        : `支出伺い票_${expense.title}_${dateStamp}.xlsx`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
