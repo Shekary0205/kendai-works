@@ -20541,6 +20541,8 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/p
     const amountRaw = formData.get('amount');
     // note カラムには「購入場所」を保存する（必須）
     const note = ((formData.get('note') as string) || '').trim() || null;
+    // 備考（任意メモ）
+    const memo = ((formData.get('memo') as string) || '').trim() || null;
     const amount = Number(amountRaw);
     if (amountRaw === null || isNaN(amount) || amount < 0) {
       return c.json({ error: '使った金額を正しく入力してください' }, 400);
@@ -20552,7 +20554,7 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/p
     const userName = user.user_metadata?.name || 'ユーザー';
     const { data: purchase, error: insertError } = await supabase
       .from('expense_purchases')
-      .insert({ expense_id: expenseId, organization_id: organizationId, amount, note, created_by: user.id, created_by_name: userName })
+      .insert({ expense_id: expenseId, organization_id: organizationId, amount, note, memo, created_by: user.id, created_by_name: userName })
       .select().single();
     if (insertError || !purchase) throw insertError || new Error('purchase insert failed');
 

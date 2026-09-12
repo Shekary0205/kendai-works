@@ -41,6 +41,7 @@ interface Purchase {
   id: string;
   amount: number;
   note: string | null; // 購入場所（DBカラム名は note のまま）
+  memo?: string | null; // 備考（任意メモ）
   created_by: string;
   created_by_name: string | null;
   created_at: string;
@@ -194,7 +195,8 @@ export function AccountingManagement({
   // 途中決算（買い出し記録）フォーム
   const [showPurchaseForm, setShowPurchaseForm] = useState(false);
   const [purchaseAmount, setPurchaseAmount] = useState('');
-  const [purchaseNote, setPurchaseNote] = useState('');
+  const [purchaseNote, setPurchaseNote] = useState(''); // 購入場所（必須）
+  const [purchaseMemo, setPurchaseMemo] = useState(''); // 備考（任意）
   const [purchaseFiles, setPurchaseFiles] = useState<File[]>([]);
   const [addingPurchase, setAddingPurchase] = useState(false);
   const [deletingPurchaseId, setDeletingPurchaseId] = useState<string | null>(null);
@@ -855,6 +857,7 @@ export function AccountingManagement({
       const formData = new FormData();
       formData.append('amount', String(amt));
       formData.append('note', purchaseNote.trim()); // note カラムに購入場所を保存
+      if (purchaseMemo.trim()) formData.append('memo', purchaseMemo.trim());
       for (const file of purchaseFiles) formData.append('receipts', file);
 
       const response = await fetch(`${apiBase}/expenses/${selectedExpense.id}/purchases`, {
@@ -875,7 +878,7 @@ export function AccountingManagement({
         applyExpenseDetail(detailResult.expense);
       }
       setPurchaseAmount('');
-      setPurchaseNote('');
+      setPurchaseNote(''); setPurchaseMemo('');
       setPurchaseFiles([]);
       setShowPurchaseForm(false);
     } catch (error) {
@@ -2555,6 +2558,7 @@ export function AccountingManagement({
                             )}
                           </div>
                           {p.note && <p className="text-gray-600 mt-1" style={{ fontSize: '12px' }}><span className="text-gray-400" style={{ marginRight: '4px' }}>購入場所</span>{p.note}</p>}
+                          {p.memo && <p className="text-gray-600 mt-1" style={{ fontSize: '12px', whiteSpace: 'pre-wrap' }}><span className="text-gray-400" style={{ marginRight: '4px' }}>備考</span>{p.memo}</p>}
                           <p className="text-gray-400 mt-1" style={{ fontSize: '10px' }}>{p.created_by_name || '—'} / {formatDate(p.created_at)}</p>
                           {(() => {
                             const editable = canEditPurchaseReceipts(p, selectedExpense);
@@ -2626,7 +2630,7 @@ export function AccountingManagement({
                     <div className="rounded-lg" style={{ border: '1px solid var(--color-blue-200)', backgroundColor: 'var(--color-blue-50)', padding: '12px' }}>
                       <div className="flex items-center justify-between mb-2">
                         <p className="font-bold" style={{ fontSize: '13px', color: 'var(--color-blue-700)' }}>買い出しを追加</p>
-                        <button onClick={() => { setShowPurchaseForm(false); setPurchaseAmount(''); setPurchaseNote(''); setPurchaseFiles([]); }} className="text-gray-400 hover:text-gray-600"><X className="w-4 h-4" /></button>
+                        <button onClick={() => { setShowPurchaseForm(false); setPurchaseAmount(''); setPurchaseNote(''); setPurchaseMemo(''); setPurchaseFiles([]); }} className="text-gray-400 hover:text-gray-600"><X className="w-4 h-4" /></button>
                       </div>
                       <label className="block text-gray-700" style={{ fontSize: '12px', marginBottom: '4px' }}>使った金額</label>
                       <div className="flex items-center gap-2 mb-2">
@@ -2635,6 +2639,8 @@ export function AccountingManagement({
                       </div>
                       <label className="block text-gray-700" style={{ fontSize: '12px', marginBottom: '4px' }}>購入場所 <span className="text-red-500">*</span></label>
                       <input type="text" value={purchaseNote} onChange={e => setPurchaseNote(e.target.value)} placeholder="例: ○○スーパー 高崎店" className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none text-sm mb-2" />
+                      <label className="block text-gray-700" style={{ fontSize: '12px', marginBottom: '4px' }}>備考（任意）</label>
+                      <input type="text" value={purchaseMemo} onChange={e => setPurchaseMemo(e.target.value)} placeholder="例: 飲み物は別会計、ポイント利用あり" className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none text-sm mb-2" />
                       <label className="block text-gray-700" style={{ fontSize: '12px', marginBottom: '4px' }}>領収書（任意・複数可）</label>
                       <div className="flex gap-2 mb-2">
                         <button type="button" onClick={() => purchaseFileRef.current?.click()} className="flex-1 py-2 bg-white border border-blue-300 text-blue-700 rounded-lg hover:bg-blue-50 transition-colors text-sm flex items-center justify-center gap-1"><ImagePlus className="w-4 h-4" />ライブラリ</button>
