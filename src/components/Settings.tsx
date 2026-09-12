@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X, Target, Calendar, Trash2, AlertTriangle, Link, Palette, Check } from 'lucide-react';
-import { THEMES, ThemeId, applyTheme, getAppliedTheme, saveUserTheme } from '../utils/theme';
+import { ThemeId, applyTheme, getAppliedTheme, saveUserTheme, getAvailableThemes } from '../utils/theme';
 import {
   isPushNotificationSupported,
   getNotificationPermission,
@@ -1582,7 +1582,8 @@ export function Settings({
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: '12px' }}>
-          {THEMES.map((t) => {
+          {/* 団体専用テーマは、所属団体 (全団体) のいずれかが条件を満たす場合のみ表示 */}
+          {getAvailableThemes(userOrganizations.map(o => o.id)).map((t) => {
             const active = t.id === selectedTheme;
             const saving = savingTheme === t.id;
             return (
@@ -1602,7 +1603,7 @@ export function Settings({
                 }}
               >
                 {/* 配色プレビュー */}
-                <div style={{ padding: '10px', background: `linear-gradient(135deg, ${t.colors.soft} 0%, #ffffff 100%)` }}>
+                <div className="relative" style={{ padding: '10px', background: `linear-gradient(135deg, ${t.colors.soft} 0%, #ffffff 100%)` }}>
                   <div style={{ height: '14px', borderRadius: '6px', marginBottom: '8px', background: `linear-gradient(to right, ${t.colors.primary}, ${t.colors.secondary})` }} />
                   <div style={{ display: 'flex', gap: '6px' }}>
                     <span style={{ width: '22px', height: '22px', borderRadius: '6px', background: t.colors.primary }} />
@@ -1610,10 +1611,28 @@ export function Settings({
                     <span style={{ width: '22px', height: '22px', borderRadius: '6px', background: t.colors.accent }} />
                     <span style={{ flex: 1, height: '22px', borderRadius: '6px', background: t.colors.soft, border: `1px solid ${t.colors.primary}33` }} />
                   </div>
+                  {t.previewImage && (
+                    <img
+                      src={t.previewImage}
+                      alt=""
+                      aria-hidden="true"
+                      style={{ position: 'absolute', right: '6px', bottom: '2px', height: '44px', width: 'auto', pointerEvents: 'none' }}
+                    />
+                  )}
                 </div>
                 <div style={{ padding: '8px 10px 10px' }}>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-gray-900 text-sm" style={{ fontWeight: 700 }}>{t.name}</span>
+                    <span className="flex items-center gap-2 min-w-0">
+                      <span className="text-gray-900 text-sm" style={{ fontWeight: 700 }}>{t.name}</span>
+                      {t.restrictedLabel && (
+                        <span
+                          className="rounded-full flex-shrink-0"
+                          style={{ fontSize: '10px', fontWeight: 700, padding: '1px 7px', background: t.colors.soft, color: t.colors.secondary, border: `1px solid ${t.colors.primary}55` }}
+                        >
+                          {t.restrictedLabel}
+                        </span>
+                      )}
+                    </span>
                     {active && (
                       saving ? (
                         <Loader2 className="w-4 h-4 animate-spin" style={{ color: t.colors.primary }} />
@@ -1650,7 +1669,7 @@ export function Settings({
         )}
 
         <p className="text-gray-500" style={{ fontSize: '12px', marginTop: '12px' }}>
-          テーマはアカウントごとの設定です。変更しても、団体の他のメンバーの画面には影響しません。
+          テーマはアカウントごとの設定です。変更しても、団体の他のメンバーの画面には影響しません。団体専用テーマは、その団体に所属している場合のみ表示されます。
         </p>
       </div>
 

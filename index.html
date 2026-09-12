@@ -29,7 +29,7 @@
       (function () {
         try {
           var t = localStorage.getItem('kendai-theme');
-          if (t === 'forest' || t === 'sakura' || t === 'umi') {
+          if (t === 'forest' || t === 'sakura' || t === 'umi' || t === 'kpal') {
             document.documentElement.setAttribute('data-theme', t);
           }
         } catch (e) {}
@@ -61,6 +61,12 @@
         --splash-logo-bg: #d5f2ed;
         --splash-logo-fg: #14504e;
         --splash-accent: 31, 154, 145;
+      }
+      :root[data-theme="kpal"] {
+        --splash-bg: linear-gradient(135deg, #fdf3fc 0%, #fbf2fb 50%, #f2fbf1 100%);
+        --splash-logo-bg: #fae4f8;
+        --splash-logo-fg: #832b7a;
+        --splash-accent: 217, 95, 204;
       }
       html, body {
         margin: 0;

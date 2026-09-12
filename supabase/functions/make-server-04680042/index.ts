@@ -14805,7 +14805,27 @@ app.put("/make-server-04680042/notification-preferences", async (c) => {
 
 // 着せ替えテーマ (ユーザー単位の設定。団体メンバー全員には影響しない)
 // フロントの src/utils/theme.ts の ThemeId と一致させること
-const USER_THEME_IDS = ['default', 'forest', 'sakura', 'umi'];
+const USER_THEME_IDS = ['default', 'forest', 'sakura', 'umi', 'kpal'];
+
+// 団体専用テーマ: テーマID → 選択に必要な団体ID (いずれかに所属していればOK)
+// フロントの src/utils/theme.ts の requiredOrganizationIds と一致させること
+const RESTRICTED_THEME_ORGS: Record<string, string[]> = {
+  kpal: ['dd9348f3-78de-413e-be92-49c423fb6332'], // KPAL
+};
+
+// 団体専用テーマを使えるか (所属団体のいずれかが条件を満たすか)
+async function canUseTheme(supabase: any, userId: string, theme: string): Promise<boolean> {
+  const requiredOrgIds = RESTRICTED_THEME_ORGS[theme];
+  if (!requiredOrgIds || requiredOrgIds.length === 0) return true;
+  const { data: memberships, error } = await supabase
+    .from('organization_members')
+    .select('organization_id')
+    .eq('user_id', userId)
+    .in('organization_id', requiredOrgIds)
+    .limit(1);
+  if (error) throw error;
+  return !!memberships && memberships.length > 0;
+}
 
 // 着せ替えテーマ: 取得
 app.get("/make-server-04680042/user-theme", async (c) => {
@@ -14820,7 +14840,11 @@ app.get("/make-server-04680042/user-theme", async (c) => {
     if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
 
     const stored = await kv.get(`user_theme:${user.id}`);
-    const theme = USER_THEME_IDS.includes(stored?.theme) ? stored.theme : 'default';
+    let theme = USER_THEME_IDS.includes(stored?.theme) ? stored.theme : 'default';
+    // 団体専用テーマは、その団体を抜けた後は標準に戻す
+    if (theme !== 'default' && !(await canUseTheme(supabase, user.id, theme))) {
+      theme = 'default';
+    }
     return c.json({ success: true, theme });
   } catch (error) {
     console.error('Get user theme error:', error);
@@ -14844,6 +14868,9 @@ app.put("/make-server-04680042/user-theme", async (c) => {
     const theme = body?.theme;
     if (!USER_THEME_IDS.includes(theme)) {
       return c.json({ error: '不正なテーマです' }, 400);
+    }
+    if (!(await canUseTheme(supabase, user.id, theme))) {
+      return c.json({ error: 'このテーマは対象の団体に所属しているメンバーのみ選択できます' }, 403);
     }
     await kv.set(`user_theme:${user.id}`, { theme, updatedAt: new Date().toISOString() });
     return c.json({ success: true, theme });

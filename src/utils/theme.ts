@@ -9,7 +9,7 @@
 import { projectId } from './supabase/info';
 import { authedFetch } from './authedFetch';
 
-export type ThemeId = 'default' | 'forest' | 'sakura' | 'umi';
+export type ThemeId = 'default' | 'forest' | 'sakura' | 'umi' | 'kpal';
 
 export interface ThemeDefinition {
   id: ThemeId;
@@ -23,6 +23,16 @@ export interface ThemeDefinition {
   };
   /** <meta name="theme-color"> に設定する色 (ブラウザUI・PWAのステータスバー) */
   themeColor: string;
+  /**
+   * 団体専用テーマ: ここに挙げた団体のいずれかに所属しているユーザーだけが選択できる
+   * (所属していれば、他の団体を開いている時でも選択可)。
+   * Edge Function 側 (RESTRICTED_THEME_ORGS) と必ず一致させること。
+   */
+  requiredOrganizationIds?: string[];
+  /** 団体専用テーマのカードに表示するラベル (例: "KPAL限定") */
+  restrictedLabel?: string;
+  /** カードのプレビューに表示する画像 (任意) */
+  previewImage?: string;
 }
 
 export const THEMES: ThemeDefinition[] = [
@@ -50,9 +60,30 @@ export const THEMES: ThemeDefinition[] = [
     colors: { primary: '#1f9a91', secondary: '#2c73a3', accent: '#dd6642', soft: '#effaf8' },
     themeColor: '#1f9a91',
   },
+  // ----- 団体専用テーマ -----
+  {
+    id: 'kpal',
+    name: 'KPAL',
+    colors: { primary: '#d95fcc', secondary: '#a0479d', accent: '#4fae52', soft: '#fdf3fc' },
+    themeColor: '#d95fcc',
+    requiredOrganizationIds: ['dd9348f3-78de-413e-be92-49c423fb6332'],
+    restrictedLabel: 'KPAL限定',
+    previewImage: '/themes/kpal-elly.png',
+  },
 ];
 
 export const DEFAULT_THEME: ThemeId = 'default';
+
+/** そのテーマを選択できるか (団体専用テーマは所属団体IDのいずれかが一致する場合のみ) */
+export function isThemeAvailable(theme: ThemeDefinition, memberOrganizationIds: string[]): boolean {
+  if (!theme.requiredOrganizationIds || theme.requiredOrganizationIds.length === 0) return true;
+  return theme.requiredOrganizationIds.some(id => memberOrganizationIds.includes(id));
+}
+
+/** ユーザーが選択できるテーマ一覧 (所属団体IDで団体専用テーマを絞り込む) */
+export function getAvailableThemes(memberOrganizationIds: string[]): ThemeDefinition[] {
+  return THEMES.filter(t => isThemeAvailable(t, memberOrganizationIds));
+}
 
 /** localStorage のキー (index.html の先頭スクリプトと必ず一致させること) */
 export const THEME_STORAGE_KEY = 'kendai-theme';

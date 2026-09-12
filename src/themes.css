@@ -121,9 +121,14 @@
   background-size: var(--theme-bg-size);
   background-position: var(--theme-bg-position);
 }
-/* 認証系画面は Tailwind の from-/via-/to- グラデーションの上にイラストを重ねる */
+/* 認証系画面は Tailwind の from-/via-/to- グラデーションの上にイラストを重ねる。
+   グラデーション層の repeat/size/position も明示する (省略すると先頭の値が
+   使い回され、グラデーションがタイルサイズの矩形として描かれてしまう) */
 :root[data-theme] [data-app-shell="auth"] {
   background-image: var(--theme-bg-image), linear-gradient(var(--tw-gradient-stops));
+  background-repeat: var(--theme-bg-repeat), no-repeat;
+  background-size: var(--theme-bg-size), auto;
+  background-position: var(--theme-bg-position), 0 0;
 }
 
 /* --- 森林: 針葉樹と丘のシルエット + 葉と藤の花の散らし --- */
@@ -155,4 +160,46 @@
   --theme-bg-repeat: repeat, no-repeat, no-repeat;
   --theme-bg-size: 320px 320px, 160px 160px, 100% 220px;
   --theme-bg-position: 0 0, right 12px top 12px, center bottom;
+}
+
+/* =====================================================================
+ * 団体専用テーマ (該当団体に所属しているユーザーのみ選択可。判定は theme.ts / Edge)
+ * ===================================================================== */
+
+/* --- KPAL: 公式キャラクター「エリーちゃん」のオーキッドピンク × 新芽のグリーン --- */
+:root[data-theme="kpal"] {
+  --color-blue-50: #fdf3fc;
+  --color-blue-100: #fae4f8;
+  --color-blue-200: #f5c9f1;
+  --color-blue-300: #eda6e8;
+  --color-blue-400: #e483dc;
+  --color-blue-500: #d95fcc;
+  --color-blue-600: #c246b4;
+  --color-blue-700: #a13595;
+  --color-blue-800: #832b7a;
+  --color-blue-900: #67215f;
+
+  --color-indigo-50: #fbf2fb;
+  --color-indigo-100: #f5e1f5;
+  --color-indigo-300: #dfa8de;
+  --color-indigo-500: #b95bb6;
+  --color-indigo-600: #a0479d;
+  --color-indigo-700: #83397f;
+
+  /* アクセント: エリーちゃんの頭の新芽 */
+  --color-purple-50: #f2fbf1;
+  --color-purple-100: #e0f5de;
+  --color-purple-500: #4fae52;
+  --color-purple-600: #3f9442;
+  --color-purple-700: #327836;
+
+  --color-gray-50: #fdf6fc;
+
+  /* 背景: 右下にエリーちゃん (半透明化済み PNG) + 桜の花びらの散らし */
+  --theme-bg-image:
+    url("/themes/kpal-elly-bg.png"),
+    url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='300' height='300' viewBox='0 0 300 300'><defs><g id='f'><ellipse cy='-9' rx='5' ry='9'/><ellipse cy='-9' rx='5' ry='9' transform='rotate(72)'/><ellipse cy='-9' rx='5' ry='9' transform='rotate(144)'/><ellipse cy='-9' rx='5' ry='9' transform='rotate(216)'/><ellipse cy='-9' rx='5' ry='9' transform='rotate(288)'/></g><path id='p' d='M0 0c6-8 14-8 16 0-4 8-12 10-16 0z'/></defs><g fill='%23d95fcc' fill-opacity='0.11'><use xlink:href='%23f' transform='translate(60 70) scale(1.3)'/><use xlink:href='%23f' transform='translate(220 50)'/><use xlink:href='%23f' transform='translate(150 190) scale(1.5)'/><use xlink:href='%23f' transform='translate(260 230) scale(0.9)'/><use xlink:href='%23f' transform='translate(40 250) scale(1.1)'/><use xlink:href='%23p' transform='translate(120 30) rotate(30)'/><use xlink:href='%23p' transform='translate(200 130) rotate(-40)'/><use xlink:href='%23p' transform='translate(90 150) rotate(70)'/><use xlink:href='%23p' transform='translate(280 140) rotate(10)'/><use xlink:href='%23p' transform='translate(180 270) rotate(-70)'/><use xlink:href='%23p' transform='translate(20 120) rotate(-20)'/></g><g fill='%23ffffff' fill-opacity='0.6'><circle cx='60' cy='70' r='2.5'/><circle cx='220' cy='50' r='2'/><circle cx='150' cy='190' r='3'/><circle cx='260' cy='230' r='2'/><circle cx='40' cy='250' r='2.2'/></g></svg>");
+  --theme-bg-repeat: no-repeat, repeat;
+  --theme-bg-size: min(260px, 44vw) auto, 300px 300px;
+  --theme-bg-position: right 12px bottom 72px, 0 0;
 }
