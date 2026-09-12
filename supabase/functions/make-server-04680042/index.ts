@@ -14805,7 +14805,7 @@ app.put("/make-server-04680042/notification-preferences", async (c) => {
 
 // 着せ替えテーマ (ユーザー単位の設定。団体メンバー全員には影響しない)
 // フロントの src/utils/theme.ts の ThemeId と一致させること
-const USER_THEME_IDS = ['default', 'fujiryu', 'sakura', 'umi'];
+const USER_THEME_IDS = ['default', 'forest', 'sakura', 'umi'];
 
 // 着せ替えテーマ: 取得
 app.get("/make-server-04680042/user-theme", async (c) => {

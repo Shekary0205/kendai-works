@@ -1627,7 +1627,6 @@ export function Settings({
                       )
                     )}
                   </div>
-                  <p className="text-gray-500" style={{ fontSize: '11px', marginTop: '2px', lineHeight: 1.4 }}>{t.description}</p>
                 </div>
               </button>
             );

@@ -951,7 +951,7 @@ export function Dashboard({
   };
 
   return (
-    <div className="fixed inset-0 flex flex-col bg-gray-50" style={{ height: isMobile ? `${layoutHeight}px` : '100dvh' }}>
+    <div data-app-shell="dashboard" className="fixed inset-0 flex flex-col bg-gray-50" style={{ height: isMobile ? `${layoutHeight}px` : '100dvh' }}>
       {/* 共通ヘッダー */}
       {(
         <header className="bg-white shadow-sm flex-shrink-0">

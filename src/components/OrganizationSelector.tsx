@@ -189,7 +189,7 @@ export function OrganizationSelector({
 
   return (
     <div
-      className="bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex items-center justify-center p-4 relative"
+      data-app-shell="auth" className="bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex items-center justify-center p-4 relative"
       style={{ minHeight: isIOSPWA ? `${viewportHeight}px` : '100vh' }}
     >
       {/* 団体遷移時のロードオーバーレイ */}

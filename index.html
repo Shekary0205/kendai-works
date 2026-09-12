@@ -29,7 +29,7 @@
       (function () {
         try {
           var t = localStorage.getItem('kendai-theme');
-          if (t === 'fujiryu' || t === 'sakura' || t === 'umi') {
+          if (t === 'forest' || t === 'sakura' || t === 'umi') {
             document.documentElement.setAttribute('data-theme', t);
           }
         } catch (e) {}
@@ -44,7 +44,7 @@
         --splash-logo-fg: #1e3a8a;
         --splash-accent: 59, 130, 246;
       }
-      :root[data-theme="fujiryu"] {
+      :root[data-theme="forest"] {
         --splash-bg: linear-gradient(135deg, #f1f8f2 0%, #eef6f1 50%, #f7f3fc 100%);
         --splash-logo-bg: #dcefdf;
         --splash-logo-fg: #1d4a2b;

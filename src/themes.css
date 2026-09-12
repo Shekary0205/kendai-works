@@ -19,8 +19,8 @@
   --color-blue-900: #1e3a8a;
 }
 
-/* ===== 藤龍祭 (とうりゅうさい): 竹林の緑 × 藤の紫 ===== */
-:root[data-theme="fujiryu"] {
+/* ===== 森林: 木々の緑 × 藤の紫 ===== */
+:root[data-theme="forest"] {
   --color-blue-50: #f1f8f2;
   --color-blue-100: #dcefdf;
   --color-blue-200: #bfe0c5;
@@ -104,4 +104,55 @@
   --color-purple-700: #b85035;
 
   --color-gray-50: #f5f9fa;
+}
+
+/* =====================================================================
+ * 背景イラスト (テーマごとにうっすら表示)
+ *
+ * ページの土台となる要素に data-app-shell 属性を付けてある:
+ *   "dashboard" … Dashboard のルート (fixed inset-0 bg-gray-50)
+ *   "auth"      … ログイン/登録/団体選択などのグラデーション背景
+ * 各テーマは --theme-bg-* 変数でレイヤーを定義し、下の共通ルールで描画する。
+ * 標準テーマ (data-theme なし) には何も描画しない。
+ * ===================================================================== */
+:root[data-theme] [data-app-shell] {
+  background-image: var(--theme-bg-image);
+  background-repeat: var(--theme-bg-repeat);
+  background-size: var(--theme-bg-size);
+  background-position: var(--theme-bg-position);
+}
+/* 認証系画面は Tailwind の from-/via-/to- グラデーションの上にイラストを重ねる */
+:root[data-theme] [data-app-shell="auth"] {
+  background-image: var(--theme-bg-image), linear-gradient(var(--tw-gradient-stops));
+}
+
+/* --- 森林: 針葉樹と丘のシルエット + 葉と藤の花の散らし --- */
+:root[data-theme="forest"] {
+  --theme-bg-image:
+    url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='320' height='320' viewBox='0 0 320 320'><g fill='%233a8f4d' fill-opacity='0.11'><path transform='translate(40 70) rotate(-30)' d='M0 0Q28-22 56 0Q28 22 0 0Z'/><path transform='translate(210 40) rotate(20)' d='M0 0Q28-22 56 0Q28 22 0 0Z'/><path transform='translate(120 230) rotate(-10)' d='M0 0Q24-18 48 0Q24 18 0 0Z'/><path transform='translate(250 250) rotate(40)' d='M0 0Q24-18 48 0Q24 18 0 0Z'/><path transform='translate(20 180) rotate(60)' d='M0 0Q20-15 40 0Q20 15 0 0Z'/></g><g fill='%237d57b6' fill-opacity='0.13'><circle cx='150' cy='120' r='4.5'/><circle cx='158' cy='131' r='4'/><circle cx='145' cy='134' r='3.5'/><circle cx='153' cy='144' r='3'/><circle cx='149' cy='154' r='2.5'/><circle cx='290' cy='140' r='4.5'/><circle cx='298' cy='151' r='4'/><circle cx='285' cy='154' r='3.5'/><circle cx='293' cy='164' r='3'/><circle cx='80' cy='280' r='4'/><circle cx='88' cy='290' r='3.5'/><circle cx='76' cy='293' r='3'/><circle cx='84' cy='302' r='2.5'/></g></svg>"),
+    url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='1400' height='260' viewBox='0 0 1400 260' preserveAspectRatio='xMidYMax slice'><g fill='%232d7440' fill-opacity='0.07'><ellipse cx='120' cy='300' rx='560' ry='110'/><ellipse cx='1300' cy='310' rx='640' ry='120'/></g><g fill='%233a8f4d' fill-opacity='0.12'><path d='M90 60l46 80h-92z'/><path d='M90 105l58 95h-116z'/><rect x='84' y='196' width='12' height='64'/><path d='M190 110l34 60h-68z'/><path d='M190 145l42 70h-84z'/><rect x='185' y='212' width='10' height='48'/><path d='M30 130l30 55h-60z'/><path d='M30 162l36 62h-72z'/><rect x='26' y='222' width='8' height='38'/><circle cx='290' cy='190' r='34'/><rect x='285' y='215' width='10' height='45'/><path d='M1310 50l48 84h-96z'/><path d='M1310 98l60 100h-120z'/><rect x='1304' y='194' width='12' height='66'/><path d='M1210 105l36 62h-72z'/><path d='M1210 142l44 72h-88z'/><rect x='1205' y='210' width='10' height='50'/><circle cx='1120' cy='195' r='32'/><rect x='1115' y='220' width='10' height='40'/><path d='M1380 140l28 50h-56z'/><path d='M1380 170l34 58h-68z'/><rect x='1376' y='226' width='8' height='34'/></g></svg>");
+  --theme-bg-repeat: repeat, no-repeat;
+  --theme-bg-size: 320px 320px, 100% auto;
+  --theme-bg-position: 0 0, center bottom;
+}
+
+/* --- さくら: 桜の花と花びらの散らし + 左上の枝 --- */
+:root[data-theme="sakura"] {
+  --theme-bg-image:
+    url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='300' height='300' viewBox='0 0 300 300'><defs><g id='f'><ellipse cy='-9' rx='5' ry='9'/><ellipse cy='-9' rx='5' ry='9' transform='rotate(72)'/><ellipse cy='-9' rx='5' ry='9' transform='rotate(144)'/><ellipse cy='-9' rx='5' ry='9' transform='rotate(216)'/><ellipse cy='-9' rx='5' ry='9' transform='rotate(288)'/></g><path id='p' d='M0 0c6-8 14-8 16 0-4 8-12 10-16 0z'/></defs><g fill='%23ef5a8c' fill-opacity='0.12'><use xlink:href='%23f' transform='translate(60 70) scale(1.3)'/><use xlink:href='%23f' transform='translate(220 50)'/><use xlink:href='%23f' transform='translate(150 190) scale(1.5)'/><use xlink:href='%23f' transform='translate(260 230) scale(0.9)'/><use xlink:href='%23f' transform='translate(40 250) scale(1.1)'/><use xlink:href='%23p' transform='translate(120 30) rotate(30)'/><use xlink:href='%23p' transform='translate(200 130) rotate(-40)'/><use xlink:href='%23p' transform='translate(90 150) rotate(70)'/><use xlink:href='%23p' transform='translate(280 140) rotate(10)'/><use xlink:href='%23p' transform='translate(180 270) rotate(-70)'/><use xlink:href='%23p' transform='translate(20 120) rotate(-20)'/></g><g fill='%23ffffff' fill-opacity='0.5'><circle cx='60' cy='70' r='2.5'/><circle cx='220' cy='50' r='2'/><circle cx='150' cy='190' r='3'/><circle cx='260' cy='230' r='2'/><circle cx='40' cy='250' r='2.2'/></g></svg>"),
+    url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='560' height='300' viewBox='0 0 560 300'><defs><g id='f'><ellipse cy='-9' rx='5' ry='9'/><ellipse cy='-9' rx='5' ry='9' transform='rotate(72)'/><ellipse cy='-9' rx='5' ry='9' transform='rotate(144)'/><ellipse cy='-9' rx='5' ry='9' transform='rotate(216)'/><ellipse cy='-9' rx='5' ry='9' transform='rotate(288)'/></g></defs><g fill='none' stroke='%23a8496e' stroke-opacity='0.16' stroke-linecap='round'><path d='M-20 30C80 40 160 90 250 130S420 200 540 190' stroke-width='6'/><path d='M120 68C150 50 190 40 230 46' stroke-width='3.5'/><path d='M250 130C270 100 300 90 340 92' stroke-width='3.5'/><path d='M330 172C350 150 380 140 420 150' stroke-width='3'/><path d='M170 92C180 110 190 120 210 130' stroke-width='2.5'/></g><g fill='%23ef5a8c' fill-opacity='0.16'><use xlink:href='%23f' transform='translate(230 46) scale(1.3)'/><use xlink:href='%23f' transform='translate(190 42)'/><use xlink:href='%23f' transform='translate(340 92) scale(1.4)'/><use xlink:href='%23f' transform='translate(300 92) scale(1.1)'/><use xlink:href='%23f' transform='translate(420 150) scale(1.3)'/><use xlink:href='%23f' transform='translate(380 142)'/><use xlink:href='%23f' transform='translate(210 130) scale(1.2)'/><use xlink:href='%23f' transform='translate(470 178)'/><use xlink:href='%23f' transform='translate(120 68) scale(1.1)'/><use xlink:href='%23f' transform='translate(60 40) scale(0.9)'/></g></svg>");
+  --theme-bg-repeat: repeat, no-repeat;
+  --theme-bg-size: 300px 300px, 560px auto;
+  --theme-bg-position: 0 0, left top;
+}
+
+/* --- 海: 波と泡、右上の太陽 --- */
+:root[data-theme="umi"] {
+  --theme-bg-image:
+    url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='320' height='320' viewBox='0 0 320 320'><g fill='none' stroke='%231f9a91' stroke-opacity='0.14' stroke-width='2'><circle cx='60' cy='80' r='10'/><circle cx='80' cy='50' r='5'/><circle cx='230' cy='120' r='13'/><circle cx='255' cy='95' r='6'/><circle cx='140' cy='230' r='8'/><circle cx='160' cy='205' r='4'/><circle cx='280' cy='270' r='11'/><circle cx='40' cy='250' r='6'/></g><g fill='%232c73a3' fill-opacity='0.12'><path d='M190 40c14-10 30-10 40 0-10 10-26 10-40 0zm40 0l12-8v16z'/><path d='M60 160c12-9 26-9 34 0-8 9-22 9-34 0zm34 0l10-7v14z'/><path d='M230 210c-14-10-30-10-40 0 10 10 26 10 40 0zm-40 0l-12-8v16z'/></g></svg>"),
+    url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'><circle cx='80' cy='80' r='46' fill='%23dd6642' fill-opacity='0.13'/><circle cx='80' cy='80' r='62' fill='none' stroke='%23dd6642' stroke-opacity='0.08' stroke-width='6'/></svg>"),
+    url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='1400' height='220' viewBox='0 0 1400 220' preserveAspectRatio='none'><path fill='%231f9a91' fill-opacity='0.08' d='M0 120C120 80 240 80 350 120S580 160 700 120 940 80 1050 120 1290 160 1400 120V220H0z'/><path fill='%232c73a3' fill-opacity='0.10' d='M0 165C110 135 230 135 350 165S580 195 700 165 940 135 1050 165 1290 195 1400 165V220H0z'/><path fill='%231f9a91' fill-opacity='0.12' d='M0 200C120 182 240 182 350 200S580 218 700 200 940 182 1050 200 1290 218 1400 200V220H0z'/></svg>");
+  --theme-bg-repeat: repeat, no-repeat, no-repeat;
+  --theme-bg-size: 320px 320px, 160px 160px, 100% 220px;
+  --theme-bg-position: 0 0, right 12px top 12px, center bottom;
 }

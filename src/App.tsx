@@ -915,7 +915,7 @@ export default function App() {
   if (loading) {
     return (
       <div
-        className="bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex items-center justify-center"
+        data-app-shell="auth" className="bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex items-center justify-center"
         style={{ minHeight: isIOSPWA ? `${viewportHeight}px` : '100vh' }}
       >
         <div className="text-center">
@@ -950,7 +950,7 @@ export default function App() {
   if (!userData || currentScreen === 'updatePassword') {
     return (
       <div
-        className="bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex items-center justify-center p-4"
+        data-app-shell="auth" className="bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex items-center justify-center p-4"
         style={{ minHeight: isIOSPWA ? `${viewportHeight}px` : '100vh' }}
       >
         <div className="w-full max-w-md">

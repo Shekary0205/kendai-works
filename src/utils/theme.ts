@@ -9,12 +9,11 @@
 import { projectId } from './supabase/info';
 import { authedFetch } from './authedFetch';
 
-export type ThemeId = 'default' | 'fujiryu' | 'sakura' | 'umi';
+export type ThemeId = 'default' | 'forest' | 'sakura' | 'umi';
 
 export interface ThemeDefinition {
   id: ThemeId;
   name: string;
-  description: string;
   /** プレビュー用の代表色 (プライマリ / セカンダリ / アクセント / 薄い背景) */
   colors: {
     primary: string;
@@ -30,28 +29,24 @@ export const THEMES: ThemeDefinition[] = [
   {
     id: 'default',
     name: '標準',
-    description: 'ブルーを基調にした従来の配色',
     colors: { primary: '#3b82f6', secondary: '#4f46e5', accent: '#9333ea', soft: '#eff6ff' },
     themeColor: '#3b82f6',
   },
   {
-    id: 'fujiryu',
-    name: '藤龍祭',
-    description: '竹林の緑を基調に、藤の花の紫をアクセントに',
+    id: 'forest',
+    name: '森林',
     colors: { primary: '#3a8f4d', secondary: '#2f6f4f', accent: '#7d57b6', soft: '#f1f8f2' },
     themeColor: '#3a8f4d',
   },
   {
     id: 'sakura',
     name: 'さくら',
-    description: 'ピンクでまとめた可愛らしい配色',
     colors: { primary: '#ef5a8c', secondary: '#c8458f', accent: '#b955c7', soft: '#fff2f6' },
     themeColor: '#ef5a8c',
   },
   {
     id: 'umi',
     name: '海',
-    description: 'ティールと潮の青、夕日のコーラルが差し色',
     colors: { primary: '#1f9a91', secondary: '#2c73a3', accent: '#dd6642', soft: '#effaf8' },
     themeColor: '#1f9a91',
   },
