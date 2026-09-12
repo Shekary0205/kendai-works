@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useMemberFilter } from './MemberFilterBar';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
@@ -137,6 +137,9 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
   const [showEventDetail, setShowEventDetail] = useState(false);
   // 日付タップで開く「その日のイベント一覧」モーダル
   const [showDayEvents, setShowDayEvents] = useState(false);
+  // その日のイベント一覧(24時間タイムライン)の縦スクロール要素。開いた時に
+  // 最初のイベント開始時刻へスクロール位置を合わせるために参照する。
+  const dayScrollRef = useRef<HTMLDivElement>(null);
 
   // スケジュール詳細・編集モーダルが開いている間は親 (Dashboard) の
   // タブバーを非表示にしてもらうため、状態変化を通知
@@ -1005,6 +1008,25 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     return out;
   };
 
+  // 一覧モーダルを開いたとき、0時ではなく「その日の最初のイベント開始時刻」が一番上に
+  // 来るよう縦スクロール位置を合わせる（24時間表示のため）。イベントが無い日は8時。
+  // 依存は開閉と日付のみ（getEventsForDate は毎描画で変わるため含めない＝ユーザーの
+  // スクロール中に位置を戻さない）。
+  useLayoutEffect(() => {
+    if (!showDayEvents || !selectedDate) return;
+    const el = dayScrollRef.current;
+    if (!el) return;
+    const evs = getEventsForDate(selectedDate);
+    const PXH = 60; // 描画側の PXH(60) と合わせること
+    let hour = 8;
+    if (evs.length > 0) {
+      const minStart = Math.min(...evs.map(ev => parseHM(ev.startTime)));
+      hour = Math.floor(minStart / 60);
+    }
+    el.scrollTop = Math.max(0, hour * PXH);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showDayEvents, selectedDate]);
+
   const handleEventClick = (event: Event, e: React.MouseEvent) => {
     e.stopPropagation();
     setSelectedEvent(event);
@@ -1320,22 +1342,19 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
 
             {/* イベント: 時間軸のタイムライン表示（Googleカレンダー風）。
                 時間が重なるイベントは横に並べて、重なりが視覚的に分かるようにする。 */}
-            <div className="flex-1 overflow-y-auto px-3 py-2" style={{ overscrollBehavior: 'contain' }}>
+            <div ref={dayScrollRef} className="flex-1 overflow-y-auto px-3 py-2" style={{ overscrollBehavior: 'contain' }}>
               {(() => {
                 const evs = getEventsForDate(selectedDate);
-                if (evs.length === 0) {
-                  return <p className="text-center text-gray-400 text-sm py-10">この日のイベントはありません</p>;
-                }
+                // イベントが無い日も24時間のグリッドを描画する（下の追加ボタンから登録できる）
                 const layout = layoutDayColumns(evs);
-                const minStart = Math.min(...layout.map(l => l.startMin));
-                const maxEnd = Math.max(...layout.map(l => l.endMin));
                 const maxCols = layout.reduce((m, l) => Math.max(m, l.cols), 1);
-                const PXH = 60;              // 1時間の高さ(px)
+                const PXH = 60;              // 1時間の高さ(px)。上の useLayoutEffect の 60 と合わせること
                 const GUTTER = 46;           // 左の時刻ラベル幅(px)
                 const MINCOL = 120;          // 1列の最小幅(px)。列が多いときは横スクロールして読めるようにする
-                const startHour = Math.floor(minStart / 60);
-                let endHour = Math.ceil(maxEnd / 60);
-                if (endHour <= startHour) endHour = startHour + 1;
+                // 常に0時〜24時の24時間を描画し、縦スクロールで閲覧する。開いた時の位置は
+                // useLayoutEffect で最初のイベント開始時刻に合わせる。
+                const startHour = 0;
+                const endHour = 24;
                 const rangeStartMin = startHour * 60;
                 const H = ((endHour * 60 - rangeStartMin) / 60) * PXH;
                 const hours: number[] = [];
@@ -1399,9 +1418,6 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                         </div>
                       </div>
                     </div>
-                    {maxCols >= 3 && (
-                      <p style={{ fontSize: '10px', color: '#9ca3af', textAlign: 'right', marginTop: '2px' }}>← 横にスクロールできます →</p>
-                    )}
                   </div>
                 );
               })()}
