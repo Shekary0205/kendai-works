@@ -150,12 +150,6 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
     setDayHScroll(prev => (prev.left === left && prev.right === right) ? prev : { left, right });
   }, []);
-  // モーダルを開いた/日付が変わった直後に、はみ出しの有無を実測する（描画前に判定して
-  // ちらつかせない）
-  useLayoutEffect(() => {
-    if (!showDayEvents) return;
-    updateDayHScroll();
-  }, [showDayEvents, selectedDate, updateDayHScroll]);
   // ◀▶ボタン: 1列ぶん横にスクロールする
   const scrollDayHBy = (dir: -1 | 1) => {
     const el = dayHScrollRef.current;
@@ -175,6 +169,15 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
   }, [onModalOpenChange]);
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<Event | null>(null);
+  // タイムラインのモーダルを開いた/日付が変わった直後に、横のはみ出しの有無を実測する
+  // （描画前に判定してちらつかせない）。
+  // ※ 依存配列で selectedDate を参照するため、必ず selectedDate の宣言より後に置くこと。
+  //    宣言より前に置くと const の TDZ で ReferenceError となり、Dashboard 全体が
+  //    描画時にクラッシュ（団体選択直後にホワイトアウト）する。
+  useLayoutEffect(() => {
+    if (!showDayEvents) return;
+    updateDayHScroll();
+  }, [showDayEvents, selectedDate, updateDayHScroll]);
   // 他団体表示用
   const [userOrganizations, setUserOrganizations] = useState<UserOrganization[]>([]);
   const [selectedOtherOrgs, setSelectedOtherOrgs] = useState<Set<string>>(new Set());
