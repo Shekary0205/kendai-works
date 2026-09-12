@@ -132,7 +132,8 @@ export function AccountingManagement({
   // 支出伺いフォーム（表形式内訳）
   const [expenseTitle, setExpenseTitle] = useState('');
   const [expenseBudgetItemId, setExpenseBudgetItemId] = useState('');
-  const [expenseItems, setExpenseItems] = useState<{ name: string; unitPrice: string; quantity: string }[]>([{ name: '', unitPrice: '', quantity: '1' }]);
+  // note: 摘要（藤龍祭支出伺票）/ 備考（KPAL予算案報告書）。Excel出力時に各明細行の摘要・備考列へ転記する
+  const [expenseItems, setExpenseItems] = useState<{ name: string; unitPrice: string; quantity: string; note: string }[]>([{ name: '', unitPrice: '', quantity: '1', note: '' }]);
   const [expensePaymentMethod, setExpensePaymentMethod] = useState<'cash' | 'transfer' | 'remittance'>('cash');
 
   // 詳細表示
@@ -391,6 +392,7 @@ export function AccountingManagement({
             unitPrice: Number(item.unitPrice),
             quantity: Number(item.quantity),
             amount: Number(item.unitPrice) * Number(item.quantity),
+            note: (item.note || '').trim(),
           })),
         }),
       });
@@ -404,7 +406,7 @@ export function AccountingManagement({
       alert('支出伺いを提出しました。会計担当の承認をお待ちください。');
       setExpenseTitle('');
       setExpenseBudgetItemId('');
-      setExpenseItems([{ name: '', unitPrice: '', quantity: '1' }]);
+      setExpenseItems([{ name: '', unitPrice: '', quantity: '1', note: '' }]);
       setExpensePaymentMethod('cash');
       setView('list');
       fetchBudgetItems();
@@ -1110,7 +1112,7 @@ export function AccountingManagement({
   };
 
   // 内訳データを解析
-  const parseExpenseItems = (items: string): { name: string; unitPrice: number; quantity: number; amount: number }[] => {
+  const parseExpenseItems = (items: string): { name: string; unitPrice: number; quantity: number; amount: number; note: string }[] => {
     try {
       const parsed = JSON.parse(items);
       if (Array.isArray(parsed)) {
@@ -1119,16 +1121,17 @@ export function AccountingManagement({
           unitPrice: Number(item.unitPrice) || 0,
           quantity: Number(item.quantity) || 0,
           amount: Number(item.amount) || 0,
+          note: typeof item.note === 'string' ? item.note : '',
         }));
       }
     } catch {
       // 旧データ（テキスト形式）の場合はそのまま1行で返す
     }
-    return [{ name: items, unitPrice: 0, quantity: 0, amount: 0 }];
+    return [{ name: items, unitPrice: 0, quantity: 0, amount: 0, note: '' }];
   };
 
   // 内訳行の更新
-  const updateExpenseItem = (index: number, field: 'name' | 'unitPrice' | 'quantity', value: string) => {
+  const updateExpenseItem = (index: number, field: 'name' | 'unitPrice' | 'quantity' | 'note', value: string) => {
     const newItems = [...expenseItems];
     newItems[index] = { ...newItems[index], [field]: value };
     setExpenseItems(newItems);
@@ -1139,7 +1142,7 @@ export function AccountingManagement({
   };
 
   const addExpenseItem = () => {
-    setExpenseItems([...expenseItems, { name: '', unitPrice: '', quantity: '1' }]);
+    setExpenseItems([...expenseItems, { name: '', unitPrice: '', quantity: '1', note: '' }]);
   };
 
   const removeExpenseItem = (index: number) => {
@@ -1221,6 +1224,8 @@ export function AccountingManagement({
   // KPAL は大学共通の「支出伺票」ではなく、独自様式「KPAL予算案報告書」を使う。
   // 団体名に KPAL を含む場合はそちらのテンプレート (public/expense_template_kpal.xlsx) で出力する。
   const isKpalExcelFormat = /kpal/i.test(organizationName.replace(/[\s\u3000]/g, ''));
+  // 明細行の補足欄の呼び名: 藤龍祭支出伺票では「摘要」、KPAL予算案報告書では「備考」
+  const itemNoteLabel = isKpalExcelFormat ? '備考' : '摘要';
 
   // KPAL様式: 明細行は B8〜G27 の 20 行（B:購入物 / D:単価 / E:個数 / F:金額 / G:備考）、F28 が合計
   const KPAL_ITEMS_PER_PAGE = 20;
@@ -1290,6 +1295,7 @@ export function AccountingManagement({
             if (item.unitPrice > 0) sheet.getCell(`D${rowNum}`).value = item.unitPrice;
             if (item.quantity > 0) sheet.getCell(`E${rowNum}`).value = item.quantity;
             sheet.getCell(`F${rowNum}`).value = item.amount;
+            if (item.note) sheet.getCell(`G${rowNum}`).value = item.note;
             pageTotal += item.amount;
           });
 
@@ -1328,6 +1334,8 @@ export function AccountingManagement({
             sheet.getCell(`G${rowNum}`).value = item.quantity;
           }
           sheet.getCell(`I${rowNum}`).value = item.amount;
+          // 摘要 (M列, M:P merged)
+          if (item.note) sheet.getCell(`M${rowNum}`).value = item.note;
         });
 
         // 支出事由 (C21, C21:P21 merged) — 複数ページ時はページ番号を付加
@@ -1793,7 +1801,8 @@ export function AccountingManagement({
                 </div>
                 {/* テーブル行 */}
                 {expenseItems.map((item, index) => (
-                  <div key={index} className="flex items-center border-b border-gray-100 last:border-b-0">
+                  <div key={index} className="border-b border-gray-100 last:border-b-0">
+                  <div className="flex items-center">
                     <div className="flex-1 min-w-0 px-2 py-1.5">
                       <input
                         type="text"
@@ -1836,6 +1845,21 @@ export function AccountingManagement({
                         <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
+                  </div>
+                  {/* 摘要 / 備考（購入品目〜金額の列の下に配置。Excelの各明細行の摘要・備考列へ転記される） */}
+                  <div className="flex items-center" style={{ paddingBottom: 6 }}>
+                    <div className="flex-1 min-w-0 px-2 flex items-center gap-2">
+                      <span className="text-gray-500 text-xs flex-shrink-0">{itemNoteLabel}</span>
+                      <input
+                        type="text"
+                        value={item.note}
+                        onChange={(e) => updateExpenseItem(index, 'note', e.target.value)}
+                        className="w-full px-2 py-1.5 border border-gray-200 rounded focus:border-blue-500 focus:outline-none text-sm"
+                        placeholder={isKpalExcelFormat ? '例: 景品用（任意）' : '例: 装飾用（任意）'}
+                      />
+                    </div>
+                    <div className="w-10 flex-shrink-0"></div>
+                  </div>
                   </div>
                 ))}
                 {/* 行追加ボタン + 合計 */}
@@ -2019,6 +2043,11 @@ export function AccountingManagement({
                       {parsedItems.map((item, i) => (
                         <div key={i} className="px-3 py-3.5">
                           <div className="text-gray-900 text-sm font-medium mb-1.5">{item.name}</div>
+                          {item.note && (
+                            <div className="text-gray-600 text-xs mb-1">
+                              <span className="text-gray-400 mr-1">{itemNoteLabel}</span>{item.note}
+                            </div>
+                          )}
                           {hasAmounts && (
                             <div className="flex items-center gap-4">
                               {hasUnitPrice && item.unitPrice > 0 && (
