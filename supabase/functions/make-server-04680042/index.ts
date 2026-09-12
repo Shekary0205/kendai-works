@@ -14810,7 +14810,7 @@ const USER_THEME_IDS = ['default', 'forest', 'sakura', 'umi', 'kpal'];
 // 団体専用テーマ: テーマID → 選択に必要な団体ID (いずれかに所属していればOK)
 // フロントの src/utils/theme.ts の requiredOrganizationIds と一致させること
 const RESTRICTED_THEME_ORGS: Record<string, string[]> = {
-  kpal: ['dd9348f3-78de-413e-be92-49c423fb6332'], // KPAL
+  kpal: ['org-004'], // KPAL (organization_members.organization_id の値。organizations テーブルの UUID ではない)
 };
 
 // 団体専用テーマを使えるか (所属団体のいずれかが条件を満たすか)

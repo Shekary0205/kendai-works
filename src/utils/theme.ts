@@ -71,7 +71,7 @@ export const THEMES: ThemeDefinition[] = [
     name: 'KPAL',
     colors: { primary: '#d95fcc', secondary: '#a0479d', accent: '#4fae52', soft: '#fdf3fc' },
     themeColor: '#d95fcc',
-    requiredOrganizationIds: ['dd9348f3-78de-413e-be92-49c423fb6332'],
+    requiredOrganizationIds: ['org-004'],
     restrictedLabel: 'KPAL限定',
     previewImage: '/themes/kpal-elly.png',
   },
