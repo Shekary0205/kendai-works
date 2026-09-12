@@ -1085,6 +1085,11 @@
   color: var(--color-gray-900);
   caret-color: var(--color-blue-500);
   font-family: var(--k8-font);
+  /* DotGothic16 は平均文字幅がほぼ全角 (xAvgCharWidth 966/1000) のため、<input>/<textarea> の
+     固有幅 (既定 20 文字ぶん ≒ 310px+) が膨らみ、flex 行 (入力欄 + 「追加」ボタン等) で隣のボタンを
+     カードの外へ押し出す。固有幅を最小幅・最大幅として使わせない */
+  min-width: 0;
+  max-width: 100%;
 }
 :root[data-theme="kira8bit"] input:where(:not([type="checkbox"]):not([type="radio"]):not([class~="bg-transparent"])):focus,
 :root[data-theme="kira8bit"] textarea:focus,
