@@ -1484,11 +1484,15 @@ export function AccountingManagement({
     }
   };
 
-  // KPAL決算報告書 (public/settlement_template_kpal.xlsx) を出力する。
+  // 決算報告書 (public/settlement_template_kpal.xlsx) を出力する。テンプレートは KPAL / 藤龍祭 で共通。
+  //   KPAL   : 表題「KPAL決算報告書」、承認印はテンプレートのまま（リーダー / 副リーダー / 会計）
+  //   藤龍祭 : 表題「藤龍祭決算報告書」、承認印を 実行委員長 / 副委員長 / 会計 に差し替え
   // 買い出し記録（途中決算）を 1 行 1 買い出しで表にする: B:購入場所（note カラム） / H:金額 / I:備考（空欄）。
   // 明細行は B8〜I27 の 20 行、H28 が合計。20 行を超える場合はシートを複製して複数ページにする。
   const KPAL_SETTLEMENT_ITEMS_PER_PAGE = 20;
   const KPAL_SETTLEMENT_FIRST_ROW = 8;
+  // 決算報告書の表題（ファイル名にも使用）
+  const settlementReportTitle = isKpalExcelFormat ? `${organizationName}決算報告書` : '藤龍祭決算報告書';
 
   const handleExportSettlementExcel = async (expense: ExpenseRequest) => {
     try {
@@ -1527,7 +1531,16 @@ export function AccountingManagement({
         );
 
         // 表題 (B1, B1:I1 merged)
-        sheet.getCell('B1').value = `${organizationName}決算報告書`;
+        sheet.getCell('B1').value = settlementReportTitle;
+        // 承認印ラベル (C30 / D30 / E30): 藤龍祭は 実行委員長 / 副委員長 / 会計。KPAL はテンプレートのまま
+        if (!isKpalExcelFormat) {
+          ([['C30', '実行委員長'], ['D30', '副委員長'], ['E30', '会計']] as const).forEach(([addr, label]) => {
+            const cell = sheet.getCell(addr);
+            cell.value = label;
+            // 「実行委員長」は列幅に対して長いため、はみ出さないよう縮小表示にする
+            cell.alignment = { ...(cell.alignment || {}), horizontal: 'center', vertical: 'middle', shrinkToFit: true };
+          });
+        }
         // 決算詳細 = 支出事由 (C3, C3:I3 merged)
         sheet.getCell('C3').value = totalPages > 1
           ? `${expense.title}（${toFullWidthDigits(pageNum)}）`
@@ -1578,7 +1591,7 @@ export function AccountingManagement({
       const a = document.createElement('a');
       a.href = url;
       const dateStamp = `${reportDate.getFullYear()}${String(month).padStart(2, '0')}${String(day).padStart(2, '0')}`;
-      a.download = `${organizationName}決算報告書_${expense.title}_${dateStamp}.xlsx`;
+      a.download = `${settlementReportTitle}_${expense.title}_${dateStamp}.xlsx`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -2663,8 +2676,8 @@ export function AccountingManagement({
               </div>
             )}
 
-            {/* KPAL: 決算承認後（決算済み）に決算報告書（KPAL決算報告書 様式）を出力 */}
-            {isKpalExcelFormat && selectedExpense.status === 'settled' && (
+            {/* 決算承認後（決算済み）に決算報告書を出力（KPAL: KPAL決算報告書 / それ以外: 藤龍祭決算報告書） */}
+            {selectedExpense.status === 'settled' && (
               <button
                 onClick={() => handleExportSettlementExcel(selectedExpense)}
                 className="w-full py-3 text-white rounded-lg transition-all font-medium flex items-center justify-center gap-2"
