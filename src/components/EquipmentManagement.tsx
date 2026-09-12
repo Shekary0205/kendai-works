@@ -1244,6 +1244,7 @@ export function EquipmentManagement({
       {showAddModal && (
         <EquipmentModal
           title="備品を登録"
+          categories={categories}
           formData={formData}
           setFormData={setFormData}
           onSubmit={handleAdd}
@@ -1268,6 +1269,7 @@ export function EquipmentManagement({
       {showEditModal && (
         <EquipmentModal
           title="備品を編集"
+          categories={categories}
           formData={formData}
           setFormData={setFormData}
           onSubmit={handleEdit}
@@ -1645,6 +1647,10 @@ function DetailModal({ equipment, onClose, onEdit, onHistory, formatDate, format
 // 備品フォームモーダル
 interface EquipmentModalProps {
   title: string;
+  // カテゴリ名一覧（親の管理カテゴリから渡す）。
+  // ※ 以前はモジュール定数を直接参照していたが、カテゴリを管理者管理制(親のstate)に
+  //    変更した際に受け渡しが漏れ、モーダル描画時に ReferenceError → ホワイトアウトしていた。
+  categories: string[];
   formData: {
     name: string;
     category: string;
@@ -1657,7 +1663,7 @@ interface EquipmentModalProps {
     purchasePrice: string;
     notes: string;
   };
-  setFormData: React.Dispatch<React.SetStateAction<typeof formData>>;
+  setFormData: React.Dispatch<React.SetStateAction<EquipmentModalProps['formData']>>;
   onSubmit: () => void;
   onClose: () => void;
   isSubmitting: boolean;
@@ -1673,6 +1679,7 @@ interface EquipmentModalProps {
 
 function EquipmentModal({
   title,
+  categories,
   formData,
   setFormData,
   onSubmit,
