@@ -1603,7 +1603,8 @@ export function Settings({
                 }}
               >
                 {/* 配色プレビュー */}
-                <div className="relative" style={{ padding: '10px', background: `linear-gradient(135deg, ${t.colors.soft} 0%, #ffffff 100%)` }}>
+                {/* キャラクター画像付きのテーマは下側に余白を足し、画像がバー/色見本に被らず「床」に立つように見せる */}
+                <div className="relative" style={{ padding: t.previewImage ? '10px 10px 24px' : '10px', background: `linear-gradient(135deg, ${t.colors.soft} 0%, #ffffff 100%)` }}>
                   <div style={{ height: '14px', borderRadius: '6px', marginBottom: '8px', background: `linear-gradient(to right, ${t.colors.primary}, ${t.colors.secondary})` }} />
                   <div style={{ display: 'flex', gap: '6px' }}>
                     <span style={{ width: '22px', height: '22px', borderRadius: '6px', background: t.colors.primary }} />
@@ -1616,7 +1617,7 @@ export function Settings({
                       src={t.previewImage}
                       alt=""
                       aria-hidden="true"
-                      style={{ position: 'absolute', right: '6px', bottom: '2px', height: '44px', width: 'auto', pointerEvents: 'none' }}
+                      style={{ position: 'absolute', right: '8px', bottom: '0px', height: '50px', width: 'auto', pointerEvents: 'none' }}
                     />
                   )}
                 </div>

@@ -14805,12 +14805,15 @@ app.put("/make-server-04680042/notification-preferences", async (c) => {
 
 // 着せ替えテーマ (ユーザー単位の設定。団体メンバー全員には影響しない)
 // フロントの src/utils/theme.ts の ThemeId と一致させること
-const USER_THEME_IDS = ['default', 'forest', 'sakura', 'umi', 'kpal'];
+const USER_THEME_IDS = ['default', 'forest', 'sakura', 'umi', 'win98', 'kpal', 'touryu', 'gakuyu'];
 
 // 団体専用テーマ: テーマID → 選択に必要な団体ID (いずれかに所属していればOK)
 // フロントの src/utils/theme.ts の requiredOrganizationIds と一致させること
+// ※ organization_members.organization_id の値 ("org-xxx" 形式)。organizations テーブルの UUID ではない
 const RESTRICTED_THEME_ORGS: Record<string, string[]> = {
-  kpal: ['org-004'], // KPAL (organization_members.organization_id の値。organizations テーブルの UUID ではない)
+  kpal: ['org-004'],   // KPAL
+  touryu: ['org-002'], // 藤龍祭実行委員会
+  gakuyu: ['org-001'], // 学友会執行部
 };
 
 // 団体専用テーマを使えるか (所属団体のいずれかが条件を満たすか)

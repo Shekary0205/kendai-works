@@ -247,3 +247,293 @@
   --theme-bg-size: min(260px, 44vw) auto, 300px 300px;
   --theme-bg-position: right 12px bottom 72px, 0 0;
 }
+
+/* --- 藤龍祭: 森林ベースの緑 × 藤 (ふじ) の紫。公式キャラクター「龍龍くん」を背景に --- */
+:root[data-theme="touryu"] {
+  --color-blue-50: #f1f8f2;
+  --color-blue-100: #dcefdf;
+  --color-blue-200: #bfe0c5;
+  --color-blue-300: #8ec89a;
+  --color-blue-400: #5cab6d;
+  --color-blue-500: #3a8f4d;
+  --color-blue-600: #2d7440;
+  --color-blue-700: #245c34;
+  --color-blue-800: #1d4a2b;
+  --color-blue-900: #163b22;
+
+  /* セカンダリ: 藤の花の紫 (ブランドグラデーションが緑→紫になる) */
+  --color-indigo-50: #f4f0fa;
+  --color-indigo-100: #e6ddf3;
+  --color-indigo-300: #bda6dd;
+  --color-indigo-500: #8a63bd;
+  --color-indigo-600: #7550a8;
+  --color-indigo-700: #5f3f8a;
+
+  /* アクセント: 藤の花の淡い赤紫 */
+  --color-purple-50: #fbf2f9;
+  --color-purple-100: #f5e1f0;
+  --color-purple-500: #c46bb3;
+  --color-purple-600: #a9559a;
+  --color-purple-700: #8b437e;
+
+  --color-gray-50: #f5f8f4;
+
+  /* 背景: 右下に龍龍くん (半透明化済み PNG) + 藤の花房の散らし + 下端の丘と針葉樹 */
+  --theme-bg-image:
+    url("/themes/touryu-ryuryu-bg.png"),
+    url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='340' height='340' viewBox='0 0 340 340'><defs><g id='w'><path d='M0 0v58' stroke='%237550a8' stroke-opacity='0.35' stroke-width='1.6' fill='none'/><g fill='%238a63bd' fill-opacity='0.16'><circle cx='-6' cy='8' r='5'/><circle cx='6' cy='11' r='5'/><circle cx='-5' cy='20' r='4.6'/><circle cx='5' cy='24' r='4.4'/><circle cx='-4' cy='32' r='4'/><circle cx='4' cy='36' r='3.8'/><circle cx='-3' cy='43' r='3.4'/><circle cx='3' cy='47' r='3.1'/><circle cx='-1' cy='54' r='2.6'/><circle cx='1' cy='60' r='2'/></g><g fill='%23c46bb3' fill-opacity='0.14'><circle cx='0' cy='15' r='3'/><circle cx='1' cy='28' r='2.6'/><circle cx='-1' cy='40' r='2.2'/></g></g><g id='l' fill='%233a8f4d' fill-opacity='0.13'><path d='M0 0Q14-11 28 0Q14 11 0 0Z'/></g></defs><use xlink:href='%23w' transform='translate(60 30)'/><use xlink:href='%23w' transform='translate(250 20) scale(0.85)'/><use xlink:href='%23w' transform='translate(160 190) scale(1.1)'/><use xlink:href='%23w' transform='translate(300 210) scale(0.8)'/><use xlink:href='%23w' transform='translate(30 230) scale(0.9)'/><use xlink:href='%23l' transform='translate(100 120) rotate(-25)'/><use xlink:href='%23l' transform='translate(210 100) rotate(30)'/><use xlink:href='%23l' transform='translate(120 300) rotate(-10)'/><use xlink:href='%23l' transform='translate(260 300) rotate(50)'/><use xlink:href='%23l' transform='translate(20 150) rotate(70) scale(0.8)'/></svg>"),
+    url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='1400' height='260' viewBox='0 0 1400 260' preserveAspectRatio='xMidYMax slice'><g fill='%232d7440' fill-opacity='0.07'><ellipse cx='120' cy='300' rx='560' ry='110'/><ellipse cx='1300' cy='310' rx='640' ry='120'/></g><g fill='%233a8f4d' fill-opacity='0.12'><path d='M90 60l46 80h-92z'/><path d='M90 105l58 95h-116z'/><rect x='84' y='196' width='12' height='64'/><path d='M190 110l34 60h-68z'/><path d='M190 145l42 70h-84z'/><rect x='185' y='212' width='10' height='48'/><path d='M30 130l30 55h-60z'/><path d='M30 162l36 62h-72z'/><rect x='26' y='222' width='8' height='38'/><circle cx='290' cy='190' r='34'/><rect x='285' y='215' width='10' height='45'/></g></svg>");
+  --theme-bg-repeat: no-repeat, repeat, no-repeat;
+  --theme-bg-size: min(230px, 40vw) auto, 340px 340px, 100% auto;
+  --theme-bg-position: right 10px bottom 64px, 0 0, left bottom;
+}
+
+/* --- 学友会執行部: 黒を基調としたシックな配色。学友会の「鬼」をシンボルに --- */
+:root[data-theme="gakuyu"] {
+  /* プライマリ: 漆黒〜チャコール (ボタン・アクティブ状態・ブランドグラデーションが黒になる) */
+  --color-blue-50: #f3f3f2;
+  --color-blue-100: #e6e6e4;
+  --color-blue-200: #cfcfcc;
+  --color-blue-300: #a6a6a2;
+  --color-blue-400: #5e5e5b;
+  --color-blue-500: #2b2b2a;
+  --color-blue-600: #1a1a1a;
+  --color-blue-700: #111111;
+  --color-blue-800: #0a0a0a;
+  --color-blue-900: #000000;
+
+  /* セカンダリ: グラファイト */
+  --color-indigo-50: #f2f2f1;
+  --color-indigo-100: #e2e2e0;
+  --color-indigo-300: #b3b3b0;
+  --color-indigo-500: #4d4d4b;
+  --color-indigo-600: #3a3a3a;
+  --color-indigo-700: #262626;
+
+  /* アクセント: 鬼の朱 (深紅) */
+  --color-purple-50: #fdf2f2;
+  --color-purple-100: #f8dcdd;
+  --color-purple-500: #c8323a;
+  --color-purple-600: #a8262d;
+  --color-purple-700: #871d23;
+
+  --color-gray-50: #f1f1f0;
+
+  /* ダッシュボード背景: 右下に鬼の紋 (黒・極薄) */
+  --theme-bg-image: url("/themes/gakuyu-oni-bg.png");
+  --theme-bg-repeat: no-repeat;
+  --theme-bg-size: min(220px, 38vw) auto;
+  --theme-bg-position: right 10px bottom 70px;
+}
+/* 認証系画面 (ログイン/団体選択) は黒のグラデーションに白い鬼の紋を重ねる */
+:root[data-theme="gakuyu"] [data-app-shell="auth"] {
+  background-image:
+    url("/themes/gakuyu-oni-bg-dark.png"),
+    radial-gradient(120% 90% at 50% 0%, #2c2c2c 0%, #161616 55%, #050505 100%);
+  background-repeat: no-repeat, no-repeat;
+  background-size: min(280px, 46vw) auto, cover;
+  background-position: right 12px bottom 36px, center;
+}
+/* 黒背景に直接置かれるロゴ・タイトル・説明文を白系にする (カード内のテキストには影響しない) */
+:root[data-theme="gakuyu"] [data-app-shell="auth"] > .w-full > .text-center > div > img { filter: brightness(0) invert(1); }
+:root[data-theme="gakuyu"] [data-app-shell="auth"] > .w-full > .text-center > h1 { color: #f5f5f5; }
+:root[data-theme="gakuyu"] [data-app-shell="auth"] > .w-full > .text-center > p { color: #b8b8b8; }
+:root[data-theme="gakuyu"] [data-app-shell="auth"] > .text-center > p { color: #cfcfcf; }
+
+/* =====================================================================
+ * Windows 98 (全ユーザー選択可)
+ *
+ * 配色トークンの差し替えに加えて、ボタン/入力欄/カードを 98 風の立体ベベル、
+ * 角丸なし、ピクセルフォント (Pixelated MS Sans Serif / 98.css より) に切り替える。
+ * ===================================================================== */
+@font-face {
+  font-family: "Pixelated MS Sans Serif";
+  src: url("/fonts/ms_sans_serif.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Pixelated MS Sans Serif";
+  src: url("/fonts/ms_sans_serif_bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root[data-theme="win98"] {
+  /* Win98 のベベル配色 */
+  --w98-face: #c0c0c0;
+  --w98-light: #ffffff;
+  --w98-hilite: #dfdfdf;
+  --w98-shadow: #808080;
+  --w98-dark: #0a0a0a;
+  --w98-navy: #000080;
+  --w98-desktop: #008080;
+  --w98-raised: inset -1px -1px var(--w98-dark), inset 1px 1px var(--w98-light), inset -2px -2px var(--w98-shadow), inset 2px 2px var(--w98-hilite);
+  --w98-sunken: inset -1px -1px var(--w98-light), inset 1px 1px var(--w98-shadow), inset -2px -2px var(--w98-hilite), inset 2px 2px var(--w98-dark);
+  --w98-window: inset -1px -1px var(--w98-dark), inset 1px 1px var(--w98-hilite), inset -2px -2px var(--w98-shadow), inset 2px 2px var(--w98-light);
+  --w98-font: "Pixelated MS Sans Serif", "MS Sans Serif", Tahoma, "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, sans-serif;
+
+  /* プライマリ: ネイビー (タイトルバー / 選択色)。ブランドグラデーションは 98 のタイトルバー (紺→水色) になる */
+  --color-blue-50: #e4e4e4;
+  --color-blue-100: #d4d4d4;
+  --color-blue-200: #b0b0c8;
+  --color-blue-300: #7a7ab8;
+  --color-blue-400: #3c3ca8;
+  --color-blue-500: #0000a8;
+  --color-blue-600: #000080;
+  --color-blue-700: #000070;
+  --color-blue-800: #000060;
+  --color-blue-900: #000050;
+
+  --color-indigo-50: #e0e8f0;
+  --color-indigo-100: #cddbe8;
+  --color-indigo-300: #7fb4dc;
+  --color-indigo-500: #1084d0;
+  --color-indigo-600: #1084d0;
+  --color-indigo-700: #0b6cab;
+
+  /* アクセント: ティール (デスクトップ色) */
+  --color-purple-50: #dcecec;
+  --color-purple-100: #c4e0e0;
+  --color-purple-500: #008080;
+  --color-purple-600: #006c6c;
+  --color-purple-700: #005858;
+
+  /* 面のグレー。グレー面上でも読めるよう中間グレーの文字色を濃くする */
+  --color-gray-50: #c0c0c0;
+  --color-gray-100: #d6d6d6;
+  --color-gray-200: #bdbdbd;
+  --color-gray-300: #9a9a9a;
+  --color-gray-400: #4a4a4a;
+  --color-gray-500: #333333;
+  --color-gray-600: #222222;
+
+  --theme-bg-image: none;
+  --theme-bg-repeat: no-repeat;
+  --theme-bg-size: auto;
+  --theme-bg-position: 0 0;
+}
+
+/* フォント (英数字はピクセルフォント、日本語はシステムのゴシック) */
+:root[data-theme="win98"] body,
+:root[data-theme="win98"] button,
+:root[data-theme="win98"] input,
+:root[data-theme="win98"] select,
+:root[data-theme="win98"] textarea {
+  font-family: var(--w98-font);
+}
+:root[data-theme="win98"] ::selection { background: var(--w98-navy); color: #fff; }
+
+/* デスクトップ (ページ土台) はティール一色 */
+:root[data-theme="win98"] [data-app-shell="dashboard"],
+:root[data-theme="win98"] [data-app-shell="auth"] {
+  background-image: none;
+  background-color: var(--w98-desktop);
+}
+
+/* 角丸を廃止 (アバター等の正円は維持)。ぼかし影も廃止 */
+:root[data-theme="win98"] [class*="rounded"]:not([class*="rounded-full"]) { border-radius: 0 !important; }
+:root[data-theme="win98"] [class*="shadow-"]:not(button):not(input):not(textarea):not(select) { box-shadow: none; }
+
+/* ウィンドウ/ダイアログ: 白いカード (影 or 枠線付き) をグレー面 + 立体ベベルに */
+:root[data-theme="win98"] [class*="bg-white"][class*="shadow"],
+:root[data-theme="win98"] [class*="bg-white"][class*="border"],
+:root[data-theme="win98"] [class*="bg-white"][class*="rounded"] {
+  background-color: var(--w98-face);
+  border-color: transparent;
+  box-shadow: var(--w98-window);
+}
+/* ヘッダー/ナビゲーションバー (白 + 薄い影) もグレー面に */
+:root[data-theme="win98"] header[class*="bg-white"],
+:root[data-theme="win98"] nav[class*="bg-white"] {
+  background-color: var(--w98-face);
+  box-shadow: var(--w98-raised);
+}
+/* 薄色の面 (bg-gray-50/100, bg-blue-50 等) は枠線を消して面に馴染ませる */
+:root[data-theme="win98"] [class*="bg-gray-50"],
+:root[data-theme="win98"] [class*="bg-gray-100"] { border-color: var(--w98-shadow); }
+
+/* ボタン: グレーの立体ボタン。押下で沈む */
+:root[data-theme="win98"] button[class*="bg-"],
+:root[data-theme="win98"] button[class*="border"],
+:root[data-theme="win98"] a[class*="bg-gradient"],
+:root[data-theme="win98"] [role="button"][class*="bg-"] {
+  background-image: none !important;
+  background-color: var(--w98-face) !important;
+  color: #000 !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: var(--w98-raised) !important;
+  text-shadow: none;
+  opacity: 1;
+  transition: none;
+}
+:root[data-theme="win98"] button[class*="bg-"]:hover,
+:root[data-theme="win98"] button[class*="border"]:hover { background-color: var(--w98-face) !important; }
+:root[data-theme="win98"] button[class*="bg-"]:active,
+:root[data-theme="win98"] button[class*="border"]:active,
+:root[data-theme="win98"] button[aria-pressed="true"][class*="bg-"] {
+  box-shadow: var(--w98-sunken) !important;
+  padding-top: 1px;
+}
+:root[data-theme="win98"] button[class*="bg-"]:disabled,
+:root[data-theme="win98"] button[class*="border"]:disabled {
+  color: var(--w98-shadow) !important;
+  text-shadow: 1px 1px 0 var(--w98-light);
+  opacity: 1;
+}
+/* ボタン内の白アイコン (SVG) も黒に */
+:root[data-theme="win98"] button[class*="bg-"] svg,
+:root[data-theme="win98"] button[class*="border"] svg { color: inherit; }
+/* 色付きバッジ/ピル (button ではない span 等) は角を落とすだけで配色はトークン任せ */
+
+/* 入力欄: 白の沈み込みフィールド */
+:root[data-theme="win98"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+:root[data-theme="win98"] textarea,
+:root[data-theme="win98"] select {
+  background-color: #fff !important;
+  background-image: none;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: var(--w98-sunken) !important;
+  color: #000;
+}
+:root[data-theme="win98"] input:not([type="checkbox"]):not([type="radio"]):focus,
+:root[data-theme="win98"] textarea:focus,
+:root[data-theme="win98"] select:focus {
+  outline: none;
+  box-shadow: var(--w98-sunken) !important;
+}
+:root[data-theme="win98"] input[type="checkbox"],
+:root[data-theme="win98"] input[type="radio"] { accent-color: var(--w98-navy); }
+:root[data-theme="win98"] input:disabled,
+:root[data-theme="win98"] textarea:disabled,
+:root[data-theme="win98"] select:disabled { background-color: var(--w98-face) !important; color: var(--w98-shadow); }
+
+/* フォーカスリング: 98 の点線 */
+:root[data-theme="win98"] :focus-visible { outline: 1px dotted #000; outline-offset: -3px; }
+
+/* スクロールバー: 市松模様のトラック + 立体つまみ */
+:root[data-theme="win98"] ::-webkit-scrollbar { width: 16px; height: 16px; }
+:root[data-theme="win98"] ::-webkit-scrollbar-track {
+  background: repeating-conic-gradient(var(--w98-face) 0 25%, var(--w98-light) 0 50%) 0 0 / 2px 2px;
+}
+:root[data-theme="win98"] ::-webkit-scrollbar-thumb {
+  background: var(--w98-face);
+  box-shadow: var(--w98-raised);
+  border-radius: 0;
+}
+:root[data-theme="win98"] ::-webkit-scrollbar-button:single-button {
+  background: var(--w98-face);
+  box-shadow: var(--w98-raised);
+  height: 16px;
+  width: 16px;
+}
+
+/* モーダルの暗幕は薄めに (98 風の軽さ) */
+:root[data-theme="win98"] [class*="bg-black"][class*="bg-opacity-50"],
+:root[data-theme="win98"] [class*="bg-black/50"] { background-color: rgba(0, 0, 0, 0.35) !important; }
+
+/* 起動スプラッシュ/ローディングのスピナー等の丸い枠線はそのまま */

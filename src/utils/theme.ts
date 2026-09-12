@@ -14,7 +14,7 @@
 import { projectId } from './supabase/info';
 import { authedFetch } from './authedFetch';
 
-export type ThemeId = 'default' | 'forest' | 'sakura' | 'umi' | 'kpal';
+export type ThemeId = 'default' | 'forest' | 'sakura' | 'umi' | 'win98' | 'kpal' | 'touryu' | 'gakuyu';
 
 export interface ThemeDefinition {
   id: ThemeId;
@@ -65,7 +65,15 @@ export const THEMES: ThemeDefinition[] = [
     colors: { primary: '#1f9a91', secondary: '#2c73a3', accent: '#dd6642', soft: '#effaf8' },
     themeColor: '#1f9a91',
   },
+  {
+    id: 'win98',
+    name: 'Windows 98',
+    colors: { primary: '#000080', secondary: '#1084d0', accent: '#008080', soft: '#c0c0c0' },
+    themeColor: '#000080',
+  },
   // ----- 団体専用テーマ -----
+  // requiredOrganizationIds は organization_members.organization_id の値 (例: "org-004")。
+  // organizations テーブルの UUID ではないので注意 (所属判定は Edge 側も同じ値で行う)。
   {
     id: 'kpal',
     name: 'KPAL',
@@ -74,6 +82,24 @@ export const THEMES: ThemeDefinition[] = [
     requiredOrganizationIds: ['org-004'],
     restrictedLabel: 'KPAL限定',
     previewImage: '/themes/kpal-elly.png',
+  },
+  {
+    id: 'touryu',
+    name: '藤龍祭',
+    colors: { primary: '#3a8f4d', secondary: '#7550a8', accent: '#a9559a', soft: '#f5f8f4' },
+    themeColor: '#3a8f4d',
+    requiredOrganizationIds: ['org-002'],
+    restrictedLabel: '藤龍祭限定',
+    previewImage: '/themes/touryu-ryuryu.png',
+  },
+  {
+    id: 'gakuyu',
+    name: '学友会執行部',
+    colors: { primary: '#1a1a1a', secondary: '#3a3a3a', accent: '#a8262d', soft: '#f1f1f0' },
+    themeColor: '#111111',
+    requiredOrganizationIds: ['org-001'],
+    restrictedLabel: '学友会限定',
+    previewImage: '/themes/gakuyu-oni.png',
   },
 ];
 
