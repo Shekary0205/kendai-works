@@ -1481,6 +1481,115 @@ export function AccountingManagement({
     }
   };
 
+  // KPAL決算報告書 (public/settlement_template_kpal.xlsx) を出力する。
+  // 買い出し記録（途中決算）を 1 行 1 買い出しで表にする: B:購入場所（note カラム） / H:金額 / I:備考（空欄）。
+  // 明細行は B8〜I27 の 20 行、H28 が合計。20 行を超える場合はシートを複製して複数ページにする。
+  const KPAL_SETTLEMENT_ITEMS_PER_PAGE = 20;
+  const KPAL_SETTLEMENT_FIRST_ROW = 8;
+
+  const handleExportSettlementExcel = async (expense: ExpenseRequest) => {
+    try {
+      const ExcelJSModule = await import('exceljs');
+      const ExcelJS = ExcelJSModule.default;
+
+      const response = await fetch('/settlement_template_kpal.xlsx');
+      const arrayBuffer = await response.arrayBuffer();
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.load(arrayBuffer);
+      const ws = wb.worksheets[0];
+
+      // 明細 = 買い出し記録（登録順）。記録が無い場合は決算額 1 行のみ
+      const settledAmount = Number(expense.settled_amount ?? expense.amount) || 0;
+      const rows: { store: string; amount: number; note: string }[] = (expense.purchases || []).length > 0
+        ? (expense.purchases || []).map(p => ({ store: p.note || '', amount: Number(p.amount) || 0, note: '' }))
+        : [{ store: '', amount: settledAmount, note: '買い出し記録なし' }];
+      const totalPages = Math.max(1, Math.ceil(rows.length / KPAL_SETTLEMENT_ITEMS_PER_PAGE));
+
+      const sheets: any[] = [ws];
+      for (let p = 2; p <= totalPages; p++) {
+        sheets.push(cloneWorksheet(wb, ws, `Sheet${p}`));
+      }
+
+      // 日付は決算承認日（無ければ決算報告日、作成日）
+      const reportDate = new Date(expense.settlement_approved_at || expense.settled_at || expense.created_at);
+      const year = reportDate.getFullYear() - 2018; // 令和年
+      const month = reportDate.getMonth() + 1;
+      const day = reportDate.getDate();
+
+      sheets.forEach((sheet, idx) => {
+        const pageNum = idx + 1;
+        const pageRows = rows.slice(
+          (pageNum - 1) * KPAL_SETTLEMENT_ITEMS_PER_PAGE,
+          pageNum * KPAL_SETTLEMENT_ITEMS_PER_PAGE,
+        );
+
+        // 表題 (B1, B1:I1 merged)
+        sheet.getCell('B1').value = `${organizationName}決算報告書`;
+        // 決算詳細 = 支出事由 (C3, C3:I3 merged)
+        sheet.getCell('C3').value = totalPages > 1
+          ? `${expense.title}（${toFullWidthDigits(pageNum)}）`
+          : expense.title;
+        // 年度 (B5) と 月日 (C5)
+        sheet.getCell('B5').value = `令和${year}年度`;
+        sheet.getCell('C5').value = `${month}月\u3000${day}日`;
+
+        // 明細行 (B8〜I27)
+        let pageTotal = 0;
+        pageRows.forEach((row, index) => {
+          const rowNum = KPAL_SETTLEMENT_FIRST_ROW + index;
+          sheet.getCell(`B${rowNum}`).value = row.store;
+          sheet.getCell(`H${rowNum}`).value = row.amount;
+          if (row.note) sheet.getCell(`I${rowNum}`).value = row.note;
+          pageTotal += row.amount;
+        });
+
+        // 合計 (H28)
+        const lastRow = KPAL_SETTLEMENT_FIRST_ROW + KPAL_SETTLEMENT_ITEMS_PER_PAGE - 1;
+        sheet.getCell('H28').value = { formula: `SUM(H${KPAL_SETTLEMENT_FIRST_ROW}:H${lastRow})`, result: pageTotal };
+
+        // 担当者名 (D36): 決算報告者（無ければ申請者）
+        sheet.getCell('D36').value = expense.settled_by_name || expense.created_by_name || '';
+
+        // 印刷設定（fitToPage は ExcelJS のバグで破損するため使わない。KPAL予算案報告書と同じ方針）
+        sheet.pageSetup = {
+          ...(sheet.pageSetup || {}),
+          paperSize: 9,
+          orientation: 'portrait',
+          printArea: 'A$1:I$38',
+          fitToPage: false,
+          scale: 85,
+          horizontalCentered: true,
+        };
+
+        if (totalPages > 1) {
+          const noteCell = sheet.getCell('B29');
+          noteCell.value = `※買い出しが多いため全${toFullWidthDigits(totalPages)}枚に分かれています（${toFullWidthDigits(pageNum)}枚目）。他のページ（画面下のシートタブ）も必ずご確認ください。`;
+          noteCell.style = { ...noteCell.style, font: { name: '游ゴシック', bold: true, size: 10, color: { argb: 'FFDC2626' } } };
+          try { sheet.name = `${pageNum}枚目(全${totalPages}枚)`; } catch { /* シート名衝突等は無視 */ }
+        }
+      });
+
+      const buffer = await wb.xlsx.writeBuffer();
+      const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const dateStamp = `${reportDate.getFullYear()}${String(month).padStart(2, '0')}${String(day).padStart(2, '0')}`;
+      a.download = `${organizationName}決算報告書_${expense.title}_${dateStamp}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+
+      if (totalPages > 1) {
+        alert(`買い出し記録が多いため、Excelは全${totalPages}枚（シート）に分かれています。\n2枚目以降も忘れずにご確認・印刷してください。`);
+      }
+    } catch (error) {
+      console.error('Settlement excel export error:', error);
+      alert('決算報告書の出力に失敗しました');
+    }
+  };
+
   // 団体全体の予算サマリー（承認済み予算項目の合計）
   const approvedBudgetItems = budgetItems.filter(i => i.status === 'approved');
   const orgTotalBudget = approvedBudgetItems.reduce((s, i) => s + (Number(i.budget_amount) || 0), 0);
@@ -2546,6 +2655,18 @@ export function AccountingManagement({
                   )
                 )}
               </div>
+            )}
+
+            {/* KPAL: 決算承認後（決算済み）に決算報告書（KPAL決算報告書 様式）を出力 */}
+            {isKpalExcelFormat && selectedExpense.status === 'settled' && (
+              <button
+                onClick={() => handleExportSettlementExcel(selectedExpense)}
+                className="w-full py-3 text-white rounded-lg transition-all font-medium flex items-center justify-center gap-2"
+                style={{ background: 'linear-gradient(to right, #10b981, #0d9488)' }}
+              >
+                <Download className="w-4 h-4" />
+                決算報告書を出力
+              </button>
             )}
 
             {/* エクセル出力ボタン */}
