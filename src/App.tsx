@@ -15,7 +15,7 @@ import { projectId, publicAnonKey } from './utils/supabase/info';
 import { useIOSPWA } from './hooks/useIOSPWA';
 import { prefetchDashboardData } from './utils/dataCache';
 import { setNativePushUserId } from './utils/nativePushNotification';
-import { applyTheme, fetchUserTheme, DEFAULT_THEME } from './utils/theme';
+import { applyTheme, bindThemeUser, fetchUserTheme, getCachedUserTheme, DEFAULT_THEME } from './utils/theme';
 
 type ScreenType = 'login' | 'register' | 'inviteLanding' | 'passwordReset' | 'updatePassword' | 'organizationSelector' | 'dashboard' | 'scheduleResponse' | 'surveyResponse';
 
@@ -100,16 +100,24 @@ export default function App() {
   // 着せ替えテーマ: ログインユーザーが決まったらサーバー保存値を取り込み、
   // ログアウト (userData が null) したら標準テーマに戻す。
   // テーマはユーザー単位の設定で、団体のメンバーには影響しない。
+  // 切り替えはクロスフェードのエフェクト付きで行い (animate)、ログイン画面 (標準配色) から
+  // 団体選択画面へ進んだ直後に色が突然変わる違和感をなくす。
+  // 同じ端末で以前ログインしたユーザーなら、サーバー応答 (約1秒) を待たずに
+  // ユーザー別キャッシュのテーマを先に適用し、サーバー値が異なる場合だけ後から補正する。
   useEffect(() => {
     let cancelled = false;
     if (!userData?.id) {
-      applyTheme(DEFAULT_THEME);
+      bindThemeUser(null);
+      applyTheme(DEFAULT_THEME, { animate: true });
       return;
     }
+    bindThemeUser(userData.id);
+    const cachedTheme = getCachedUserTheme(userData.id);
+    if (cachedTheme) applyTheme(cachedTheme, { animate: true });
     (async () => {
       const serverTheme = await fetchUserTheme();
       // サーバー未対応/通信失敗 (null) の場合は端末キャッシュの表示を維持する
-      if (!cancelled && serverTheme) applyTheme(serverTheme);
+      if (!cancelled && serverTheme) applyTheme(serverTheme, { animate: true });
     })();
     return () => { cancelled = true; };
   }, [userData?.id]);

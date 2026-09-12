@@ -19,6 +19,50 @@
   --color-blue-900: #1e3a8a;
 }
 
+/* =====================================================================
+ * テーマ切り替えエフェクト (src/utils/theme.ts の applyTheme(id, { animate: true }))
+ *
+ * ログイン直後にサーバー保存のテーマを取り込む際など、標準配色から別テーマへ
+ * 一瞬で色が変わると不自然に見えるため、クロスフェードで滑らかに切り替える。
+ * 時間は theme.ts の THEME_TRANSITION_MS (550ms) と揃えること。
+ * ===================================================================== */
+
+/* View Transitions API 対応ブラウザ (Chrome/Edge 111+, Safari 18+):
+   切り替え前後の画面全体をクロスフェード (グラデーション背景・背景イラストも含む) */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 0.55s;
+  animation-timing-function: ease-in-out;
+}
+
+/* 非対応ブラウザ向けフォールバック: 切り替え中だけ全要素の色関連プロパティをトランジション
+   (グラデーション等の background-image はトランジションできないため即時切替) */
+:root[data-theme-transition] *,
+:root[data-theme-transition] *::before,
+:root[data-theme-transition] *::after {
+  transition:
+    background-color 0.55s ease-in-out,
+    border-color 0.55s ease-in-out,
+    color 0.55s ease-in-out,
+    fill 0.55s ease-in-out,
+    stroke 0.55s ease-in-out,
+    box-shadow 0.55s ease-in-out,
+    outline-color 0.55s ease-in-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+  :root[data-theme-transition] *,
+  :root[data-theme-transition] *::before,
+  :root[data-theme-transition] *::after {
+    transition: none;
+  }
+}
+
 /* ===== 森林: 木々の緑 × 藤の紫 ===== */
 :root[data-theme="forest"] {
   --color-blue-50: #f1f8f2;

@@ -124,8 +124,8 @@ export function Settings({
 
   const handleSelectTheme = async (id: ThemeId) => {
     if (id === selectedTheme || savingTheme) return;
-    // 即座に画面へ反映 (端末キャッシュにも保存) → サーバーへ保存
-    applyTheme(id);
+    // 即座に画面へ反映 (クロスフェード付き。端末キャッシュにも保存) → サーバーへ保存
+    applyTheme(id, { animate: true });
     setSelectedTheme(id);
     setSavingTheme(id);
     setThemeMessage(null);

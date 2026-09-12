@@ -4,7 +4,12 @@
  * - 適用: <html data-theme="..."> を切り替える (配色は src/themes.css)
  * - 保存先: サーバー (Edge Function `/user-theme`, ユーザーごと) + localStorage
  *   (起動直後のちらつき防止用キャッシュ。index.html の先頭スクリプトも同じキーを読む)
+ *   + ユーザーIDごとの localStorage キャッシュ (ログアウト→再ログイン時に、サーバー
+ *   応答を待たずに前回のテーマを即座に復元するため)
  * - 団体メンバー全員に反映されるものではなく、設定したユーザー本人の端末表示だけが変わる
+ * - 切り替え時は applyTheme(id, { animate: true }) でクロスフェードのエフェクトを付けられる
+ *   (View Transitions API 対応ブラウザは画面全体をクロスフェード、非対応ブラウザは
+ *   色プロパティの CSS トランジションで代替。配色/エフェクトの CSS は src/themes.css)
  */
 import { projectId } from './supabase/info';
 import { authedFetch } from './authedFetch';
@@ -106,10 +111,35 @@ export function getStoredTheme(): ThemeId {
   }
 }
 
+/** ユーザーIDごとのテーマキャッシュのキー接頭辞 (`kendai-theme:user:<userId>`) */
+const USER_THEME_KEY_PREFIX = 'kendai-theme:user:';
+
+/**
+ * 現在ログイン中のユーザーID。applyTheme で保存する際に、このユーザー用の
+ * キャッシュにも書き込む (ログアウト時は null にしてから標準テーマへ戻すこと)。
+ */
+let boundUserId: string | null = null;
+
+/** テーマ保存先となるログインユーザーを関連付ける (ログアウト時は null) */
+export function bindThemeUser(userId: string | null) {
+  boundUserId = userId;
+}
+
+/** ユーザーIDごとに端末へキャッシュされたテーマ (未保存なら null) */
+export function getCachedUserTheme(userId: string): ThemeId | null {
+  try {
+    const raw = localStorage.getItem(USER_THEME_KEY_PREFIX + userId);
+    return isThemeId(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
 function storeTheme(id: ThemeId) {
   try {
     if (id === DEFAULT_THEME) localStorage.removeItem(THEME_STORAGE_KEY);
     else localStorage.setItem(THEME_STORAGE_KEY, id);
+    if (boundUserId) localStorage.setItem(USER_THEME_KEY_PREFIX + boundUserId, id);
   } catch {}
 }
 
@@ -120,20 +150,79 @@ export function getAppliedTheme(): ThemeId {
   return isThemeId(current) ? current : DEFAULT_THEME;
 }
 
+/** 切り替えエフェクトの長さ (ms)。themes.css のトランジション時間と揃えること */
+const THEME_TRANSITION_MS = 550;
+/** 非対応ブラウザ向けフォールバック用: data-theme-transition 属性を外すタイマー */
+let fallbackTransitionTimer: number | undefined;
+
+type DocumentWithViewTransition = Document & {
+  startViewTransition?: (update: () => void | Promise<void>) => unknown;
+};
+
+/**
+ * DOM の更新をテーマ切り替えエフェクト付きで実行する。
+ * - View Transitions API 対応ブラウザ: 画面全体をクロスフェード (グラデーション背景や
+ *   背景イラストも含めて滑らかに切り替わる)
+ * - 非対応ブラウザ: <html data-theme-transition> を一時的に付け、色関連プロパティの
+ *   CSS トランジションで代替する
+ * - OS の「視差効果を減らす」設定が有効な場合はエフェクトなしで即時切り替え
+ */
+function runWithThemeTransition(update: () => void) {
+  const reduceMotion = typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduceMotion) {
+    update();
+    return;
+  }
+
+  const doc = document as DocumentWithViewTransition;
+  if (typeof doc.startViewTransition === 'function') {
+    try {
+      doc.startViewTransition(update);
+      return;
+    } catch {
+      // 対応ブラウザでも例外になった場合は CSS トランジションで代替
+    }
+  }
+
+  const root = document.documentElement;
+  root.setAttribute('data-theme-transition', '');
+  // 属性追加によるスタイルを確定させてから色を変えることで、現在の色からトランジションを開始させる
+  void root.offsetWidth;
+  update();
+  window.clearTimeout(fallbackTransitionTimer);
+  fallbackTransitionTimer = window.setTimeout(() => {
+    root.removeAttribute('data-theme-transition');
+  }, THEME_TRANSITION_MS + 50);
+}
+
+export interface ApplyThemeOptions {
+  /** true なら現在のテーマから滑らかにクロスフェードして切り替える (変化がなければ何もしない) */
+  animate?: boolean;
+}
+
 /**
  * テーマを DOM に適用し、端末キャッシュにも保存する (サーバーには保存しない)。
  */
-export function applyTheme(id: ThemeId) {
+export function applyTheme(id: ThemeId, options: ApplyThemeOptions = {}) {
   const theme = getThemeDefinition(id);
-  if (typeof document !== 'undefined') {
+  storeTheme(theme.id);
+  if (typeof document === 'undefined') return;
+
+  const updateDom = () => {
     const root = document.documentElement;
     if (theme.id === DEFAULT_THEME) root.removeAttribute('data-theme');
     else root.setAttribute('data-theme', theme.id);
 
     const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if (meta) meta.content = theme.themeColor;
+  };
+
+  if (options.animate && getAppliedTheme() !== theme.id) {
+    runWithThemeTransition(updateDom);
+  } else {
+    updateDom();
   }
-  storeTheme(theme.id);
 }
 
 const API_BASE = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
