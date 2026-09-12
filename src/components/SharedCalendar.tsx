@@ -3184,16 +3184,20 @@ function EventModal({ date, event, organizationId, organizationName, organizatio
                   </p>
                 </div>
               </div>
-              {/* トグルスイッチ（横長ピル + 白丸ノブ） */}
+              {/* トグルスイッチ（横長ピル + 白丸ノブ）
+                  寸法・位置は inline style で固定する。静的ビルド済みの Tailwind には
+                  top-1 等の位置クラスが無く、白丸がトラック上端にずれて見えていたため。
+                  トラック 48×28px / ノブ 20px / 上下左右 4px で正確に中央に来る。 */}
               <div
-                className={`relative h-7 w-12 rounded-full transition-colors duration-200 flex-shrink-0 ${
+                className={`relative rounded-full transition-colors duration-200 flex-shrink-0 ${
                   participantsOnly ? 'bg-blue-600' : 'bg-gray-300'
                 }`}
+                style={{ width: '48px', height: '28px' }}
                 aria-hidden="true"
               >
                 <span
-                  className="absolute top-1 left-1 h-5 w-5 rounded-full bg-white shadow-md transition-transform duration-200"
-                  style={{ transform: participantsOnly ? 'translateX(20px)' : 'translateX(0)' }}
+                  className="rounded-full bg-white shadow-md transition-transform duration-200"
+                  style={{ position: 'absolute', top: '4px', left: '4px', width: '20px', height: '20px', transform: participantsOnly ? 'translateX(20px)' : 'translateX(0)' }}
                 />
               </div>
             </button>
@@ -3228,16 +3232,18 @@ function EventModal({ date, event, organizationId, organizationName, organizatio
                     </p>
                   </div>
                 </div>
-                {/* トグルスイッチ（横長ピル + 白丸ノブ） */}
+                {/* トグルスイッチ（横長ピル + 白丸ノブ）
+                    寸法・位置は inline style で固定（上のトグルと同じ理由）。 */}
                 <div
-                  className={`relative h-7 w-12 rounded-full transition-colors duration-200 flex-shrink-0 ${
+                  className={`relative rounded-full transition-colors duration-200 flex-shrink-0 ${
                     sendNotification ? 'bg-blue-600' : 'bg-gray-300'
                   }`}
+                  style={{ width: '48px', height: '28px' }}
                   aria-hidden="true"
                 >
                   <span
-                    className="absolute top-1 left-1 h-5 w-5 rounded-full bg-white shadow-md transition-transform duration-200"
-                    style={{ transform: sendNotification ? 'translateX(20px)' : 'translateX(0)' }}
+                    className="rounded-full bg-white shadow-md transition-transform duration-200"
+                    style={{ position: 'absolute', top: '4px', left: '4px', width: '20px', height: '20px', transform: sendNotification ? 'translateX(20px)' : 'translateX(0)' }}
                   />
                 </div>
               </button>
