@@ -86,6 +86,14 @@ export function ScheduleResponse({ token, onExit }: ScheduleResponseProps) {
 
   useEffect(() => { load(); }, [load]);
 
+  // ブラウザのタブ/履歴でも日程調整だと分かるタイトルにする
+  useEffect(() => {
+    if (!poll) return;
+    const prev = document.title;
+    document.title = `【日程調整】${poll.title}`;
+    return () => { document.title = prev; };
+  }, [poll?.title]);
+
   // 自分の回答か（ログインユーザー一致 or 端末に編集トークンあり）
   const isMine = useCallback((r: PollResponse) => !!r.isMine || !!myTokens[r.id], [myTokens]);
   const myResponses = responses.filter(isMine);

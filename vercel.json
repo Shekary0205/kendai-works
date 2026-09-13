@@ -1,13 +1,26 @@
 {
   "rewrites": [
-    { "source": "/((?!api|assets|icon-|manifest\\.json|sw\\.js|\\.well-known).*)", "destination": "/index.html" }
+    {
+      "source": "/s/:token",
+      "destination": "/api/schedule-link?token=:token"
+    },
+    {
+      "source": "/((?!api|assets|icon-|manifest\\.json|sw\\.js|\\.well-known).*)",
+      "destination": "/index.html"
+    }
   ],
   "headers": [
     {
       "source": "/.well-known/assetlinks.json",
       "headers": [
-        { "key": "Content-Type", "value": "application/json" },
-        { "key": "Access-Control-Allow-Origin", "value": "*" }
+        {
+          "key": "Content-Type",
+          "value": "application/json"
+        },
+        {
+          "key": "Access-Control-Allow-Origin",
+          "value": "*"
+        }
       ]
     }
   ]

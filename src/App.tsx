@@ -314,10 +314,15 @@ export default function App() {
       }
 
       // 日程調整（調整さん風）公開回答リンクの検出。ログイン不要で回答ページを表示する。
-      const schedToken = params.get('schedule');
+      // 共有リンクは /s/<token>（OGP付き。Vercel の api/schedule-link が /?schedule= へ転送）だが、
+      // Service Worker のタイムアウト時にキャッシュ済み index.html がそのパスで返る場合に備えて
+      // パスからも検出する。
+      const schedPathMatch = window.location.pathname.match(/^\/s\/([0-9a-fA-F-]{36})\/?$/);
+      const schedToken = params.get('schedule') || (schedPathMatch ? schedPathMatch[1] : null);
       if (schedToken) {
         const cleanUrl = new URL(window.location.href);
         cleanUrl.searchParams.delete('schedule');
+        if (schedPathMatch) cleanUrl.pathname = '/';
         window.history.replaceState(null, '', cleanUrl.toString());
         setScheduleToken(schedToken);
         setCurrentScreenState('scheduleResponse');

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Plus, X, Trash2, Link2, Calendar, ArrowLeft, Loader2, Clock, Lock, Unlock, ChevronLeft, ChevronRight, Pencil, AlertCircle } from 'lucide-react';
+import { Plus, X, Trash2, Link2, Calendar, ArrowLeft, Loader2, Clock, Lock, Unlock, ChevronLeft, ChevronRight, Pencil, AlertCircle, CheckCircle, Share2 } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId, publicAnonKey } from '../utils/supabase/info';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
@@ -37,7 +37,10 @@ interface Poll {
 type DraftCandidate = Candidate & { date: string; time: string };
 
 const base = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
-const shareUrl = (token: string) => `${window.location.origin}${window.location.pathname}?schedule=${token}`;
+// 共有リンク: /s/<token>（Vercel の api/schedule-link が OGP を付与し /?schedule=<token> へ転送する。
+// LINE 等のプレビューで「日程調整」のリンクだと分かる）
+const shareUrl = (token: string) => `${window.location.origin}/s/${token}`;
+const canNativeShare = typeof navigator !== 'undefined' && typeof (navigator as any).share === 'function';
 
 // 編集・削除の小さなテキストボタン（タップ領域を40px確保）
 const rowButtonStyle: React.CSSProperties = { minHeight: '40px', textDecoration: 'underline' };
@@ -151,6 +154,10 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
   const [timeText, setTimeText] = useState('');
   const [calMonth, setCalMonth] = useState<Date>(() => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), 1); });
   const [creating, setCreating] = useState(false);
+  // 作成完了モーダル（共有URLを見やすく表示）
+  const [createdPoll, setCreatedPoll] = useState<Poll | null>(null);
+  const doneModal = useAnimatedModal(!!createdPoll, () => setCreatedPoll(null));
+  const [doneCopied, setDoneCopied] = useState(false);
 
   // 結果
   const [selected, setSelected] = useState<Poll | null>(null);
@@ -281,12 +288,15 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
       if (res.ok && r.success) {
         setShowCreate(false);
         resetCreate();
-        await fetchPolls();
-        // 作成直後にリンクをコピー
+        // 作成完了: 共有URLを見やすく表示（コピーも試みる）
         if (r.poll?.public_token) {
           const ok = await copyText(shareUrl(r.poll.public_token));
-          alert(ok ? '日程調整を作成し、リンクをコピーしました！' : '日程調整を作成しました。');
+          setDoneCopied(ok);
+          setCreatedPoll(r.poll);
+        } else {
+          alert('日程調整を作成しました。');
         }
+        await fetchPolls();
       } else {
         alert(r.error || '作成に失敗しました');
       }
@@ -298,6 +308,16 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
     const ok = await copyText(shareUrl(poll.public_token));
     if (ok) { setCopiedId(poll.id); setTimeout(() => setCopiedId(null), 2000); }
     else alert('コピーに失敗しました。リンク: ' + shareUrl(poll.public_token));
+  };
+
+  const shareLink = async (poll: Poll) => {
+    try {
+      await (navigator as any).share({
+        title: `【日程調整】${poll.title}`,
+        text: `「${poll.title}」の日程調整です。候補日時の参加可否を回答してください。`,
+        url: shareUrl(poll.public_token),
+      });
+    } catch { /* ユーザーがキャンセル */ }
   };
 
   const handleToggleStatus = async (poll: Poll) => {
@@ -428,6 +448,24 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
                   <Trash2 className="w-4 h-4" />削除
                 </button>
               </>
+            )}
+          </div>
+          {/* 共有URL（タップで全選択） */}
+          <div className="flex items-center gap-2 rounded-lg px-3 py-2" style={{ marginTop: '12px', backgroundColor: '#f9fafb', border: '1px solid #e5e7eb' }}>
+            <Link2 className="w-4 h-4 flex-shrink-0" style={{ color: '#9ca3af' }} />
+            <input
+              readOnly
+              value={shareUrl(selected.public_token)}
+              onFocus={(e) => e.currentTarget.select()}
+              onClick={(e) => e.currentTarget.select()}
+              aria-label="共有リンク"
+              className="w-full text-xs text-gray-700"
+              style={{ background: 'transparent', outline: 'none', border: 'none', minWidth: 0, fontSize: '16px' }}
+            />
+            {canNativeShare && (
+              <button onClick={() => shareLink(selected)} aria-label="共有" className="flex-shrink-0 rounded-lg flex items-center justify-center text-gray-600" style={{ width: '36px', height: '36px' }}>
+                <Share2 className="w-4 h-4" />
+              </button>
             )}
           </div>
         </div>
@@ -623,6 +661,68 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
               <button onClick={handleCreate} disabled={creating || !title.trim() || draftCandidates.length === 0} className="flex-1 py-2 text-white rounded-lg text-sm font-bold disabled:opacity-50 flex items-center justify-center gap-2" style={{ backgroundColor: 'var(--color-indigo-600)' }}>
                 {creating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}作成する
               </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* 作成完了モーダル: 共有URLを見やすく表示 */}
+      {doneModal.render && createdPoll && createPortal(
+        <div
+          className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/50 ${doneModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
+          style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)', backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
+          onClick={() => doneModal.requestClose()}
+        >
+          <div
+            className={`bg-white w-full sm:rounded-2xl rounded-t-2xl overflow-hidden ${doneModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
+            style={{ maxWidth: '480px' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4">
+              <div className="flex items-center gap-2 mb-3">
+                <div className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0" style={{ backgroundColor: '#dcfce7' }}>
+                  <CheckCircle className="w-5 h-5" style={{ color: '#16a34a' }} />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="font-bold text-gray-900">日程調整を作成しました</h3>
+                  <p className="text-xs text-gray-500 truncate">{createdPoll.title}</p>
+                </div>
+              </div>
+              <p className="text-sm text-gray-700 mb-2">このリンクを共有して参加可否を集めてください</p>
+              <div className="rounded-xl border border-gray-300 px-3 py-2" style={{ backgroundColor: '#f9fafb' }}>
+                <input
+                  readOnly
+                  value={shareUrl(createdPoll.public_token)}
+                  onFocus={(e) => e.currentTarget.select()}
+                  onClick={(e) => e.currentTarget.select()}
+                  aria-label="共有リンク"
+                  className="w-full text-sm text-gray-900"
+                  style={{ background: 'transparent', outline: 'none', border: 'none', fontSize: '16px' }}
+                />
+              </div>
+              <p className="text-xs mt-1" style={{ color: doneCopied ? '#16a34a' : '#9ca3af', minHeight: '16px' }}>
+                {doneCopied ? 'リンクをコピーしました' : 'URLをタップすると全選択できます'}
+              </p>
+              <div className="flex gap-2 mt-4">
+                <button
+                  onClick={async () => {
+                    const ok = await copyText(shareUrl(createdPoll.public_token));
+                    setDoneCopied(ok);
+                    if (!ok) alert('コピーに失敗しました。URLを長押しして選択・コピーしてください');
+                  }}
+                  className="flex-1 py-3 text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2"
+                  style={{ backgroundColor: 'var(--color-indigo-600)' }}
+                >
+                  <Link2 className="w-4 h-4" />リンクをコピー
+                </button>
+                {canNativeShare && (
+                  <button onClick={() => shareLink(createdPoll)} className="flex-1 py-3 rounded-xl text-sm font-bold border border-gray-300 text-gray-700 flex items-center justify-center gap-2">
+                    <Share2 className="w-4 h-4" />共有
+                  </button>
+                )}
+              </div>
+              <button onClick={() => doneModal.requestClose()} className="w-full mt-2 py-3 text-sm text-gray-600" style={{ minHeight: '44px' }}>閉じる</button>
             </div>
           </div>
         </div>,
