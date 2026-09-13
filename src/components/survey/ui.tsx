@@ -217,8 +217,8 @@ export function SelectInput({ error, className, style, children, ...rest }: Reac
 export function InlineInput({ className, style, ...rest }: React.InputHTMLAttributes<HTMLInputElement>) {
   return (
     <input
-      className={cx('bg-transparent border-b border-gray-200 focus:border-indigo-500 focus:outline-none px-1 py-1 flex-1 min-w-0 text-gray-900 w-full', className)}
-      style={{ fontSize: 16, minHeight: 40, ...(style || {}) }}
+      className={cx('bg-transparent border-b border-gray-200 focus:border-indigo-500 focus:outline-none flex-1 min-w-0 text-gray-900 w-full', className)}
+      style={{ fontSize: 16, minHeight: 40, padding: '4px 4px', ...(style || {}) }}
       {...rest}
     />
   );
@@ -230,7 +230,7 @@ export function Field({ label, hint, error, required, children, className }: { l
       {label && (
         <label className="block text-sm text-gray-700" style={{ fontWeight: 600 }}>
           {label}
-          {required && <span className="ml-1" style={{ color: COLORS.danger }}>*</span>}
+          {required && <span style={{ color: COLORS.danger, marginLeft: 4 }}>*</span>}
         </label>
       )}
       {children}
