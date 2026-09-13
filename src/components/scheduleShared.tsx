@@ -16,6 +16,7 @@ export interface PollResponse {
   comment?: string;
   marks: Record<string, Mark>;
   createdAt?: string;
+  isMine?: boolean; // サーバーがログインユーザー(user_id)一致で付与
 }
 
 export const MARKS: { key: Mark; symbol: string; color: string; bg: string }[] = [
@@ -26,6 +27,137 @@ export const MARKS: { key: Mark; symbol: string; color: string; bg: string }[] =
 
 export const markSymbol = (m?: Mark) =>
   m === 'maru' ? '○' : m === 'sankaku' ? '△' : m === 'batsu' ? '×' : '';
+
+// ---------------------------------------------------------------
+// 自分の回答の編集トークン（端末ローカル保存）
+// 回答作成時にサーバーが発行する秘密トークンを { [responseId]: editToken } で保持する。
+// これを持つ回答だけが「自分の回答」として編集・削除できる（ログイン中は user_id 一致でも可）。
+// 保存できない環境（プライベートモード等）でも、呼び出し側の現在のマップとマージして返すので
+// 同一セッション内の他のトークンを失わない。
+// ---------------------------------------------------------------
+const editTokenStorageKey = (pollToken: string) => `schedule_resp_tokens:${pollToken}`;
+// 旧形式（この更新より前）: responseId だけを保存していたキー。本人確認には使えないが、
+// 「この端末から回答したが編集できない」案内のために読み取る。
+const legacyResponseIdKey = (pollToken: string) => `schedule_resp:${pollToken}`;
+
+function sanitizeTokenMap(parsed: unknown): Record<string, string> {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+    if (typeof k === 'string' && typeof v === 'string' && k && v) out[k] = v;
+  }
+  return out;
+}
+
+export function loadMyEditTokens(pollToken: string): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(editTokenStorageKey(pollToken));
+    if (!raw) return {};
+    return sanitizeTokenMap(JSON.parse(raw));
+  } catch {
+    return {};
+  }
+}
+
+function persistTokenMap(pollToken: string, map: Record<string, string>) {
+  try {
+    if (Object.keys(map).length === 0) localStorage.removeItem(editTokenStorageKey(pollToken));
+    else localStorage.setItem(editTokenStorageKey(pollToken), JSON.stringify(map));
+  } catch {}
+}
+
+export function saveMyEditToken(pollToken: string, current: Record<string, string>, responseId: string, editToken: string): Record<string, string> {
+  const next = { ...loadMyEditTokens(pollToken), ...current, [responseId]: editToken };
+  persistTokenMap(pollToken, next);
+  return next;
+}
+
+export function removeMyEditToken(pollToken: string, current: Record<string, string>, responseId: string): Record<string, string> {
+  const next = { ...loadMyEditTokens(pollToken), ...current };
+  delete next[responseId];
+  persistTokenMap(pollToken, next);
+  return next;
+}
+
+export function loadLegacyResponseId(pollToken: string): string | null {
+  try { return localStorage.getItem(legacyResponseIdKey(pollToken)) || null; } catch { return null; }
+}
+
+export function clearLegacyResponseId(pollToken: string) {
+  try { localStorage.removeItem(legacyResponseIdKey(pollToken)); } catch {}
+}
+
+// ---------------------------------------------------------------
+// 候補日時の生成（調整さん風: 「時間帯」テキスト + カレンダーの日付タップ）
+// ---------------------------------------------------------------
+export const WEEKDAY_JA = ['日', '月', '火', '水', '木', '金', '土'];
+
+// ローカル日付を YYYY-MM-DD に
+export function toDateKey(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+// 時間帯テキストの正規化: 全角数字/コロン→半角、範囲の区切り（- ~ ～ － 等）→「〜」、余分な空白除去。
+// 長音「ー」は「19時ー21時」のように時刻の間にある場合だけ区切りとみなす（「ミーティング」等は壊さない）。
+// ※ iOS 16.3以前の Safari では後読み(?<=)が使えないため、キャプチャで代替している。
+export function normalizeTimeText(input: string): string {
+  let s = (input || '')
+    .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+    .replace(/：/g, ':')
+    .replace(/[〜～~\-−–—－]/g, '〜')
+    .replace(/([\d時分半])\s*[ーｰ]\s*(?=[\d午前後〜]|$)/g, '$1〜')
+    .replace(/\s*〜\s*/g, '〜')
+    .replace(/〜{2,}/g, '〜')
+    .replace(/\s+/g, ' ')
+    .trim();
+  // 「19:00〜」のような末尾の〜は許容（〜のみは空扱い）
+  if (s === '〜') s = '';
+  return s;
+}
+
+// 時間帯テキストから並び替え用の HH:MM を抽出（無ければ 00:00）
+// 「19:00〜21:00」「19時半〜」「午後7時」「9:30-10:30」などに対応
+export function timeSortKey(timeText: string): string {
+  const t = timeText || '';
+  let h: number | null = null;
+  let mi = 0;
+  let m = /(\d{1,2}):(\d{2})/.exec(t);
+  if (m) {
+    h = parseInt(m[1], 10); mi = parseInt(m[2], 10);
+  } else {
+    m = /(\d{1,2})\s*時(?:\s*(\d{1,2})\s*分|\s*(半))?/.exec(t);
+    if (m) {
+      h = parseInt(m[1], 10);
+      mi = m[2] ? parseInt(m[2], 10) : (m[3] ? 30 : 0);
+    }
+  }
+  if (h === null || Number.isNaN(h)) return '00:00';
+  if (Number.isNaN(mi)) mi = 0;
+  if (/午後|PM|pm|ＰＭ/.test(t) && h < 12) h += 12;
+  h = Math.min(23, Math.max(0, h));
+  mi = Math.min(59, Math.max(0, mi));
+  return `${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`;
+}
+
+// 日付キー(YYYY-MM-DD) + 時間帯テキスト → 候補
+export function buildCandidate(dateKey: string, timeText: string, id?: string): Candidate & { date: string; time: string } {
+  const [y, m, d] = dateKey.split('-').map((v) => parseInt(v, 10));
+  const dt = new Date(y, (m || 1) - 1, d || 1);
+  const md = `${dt.getMonth() + 1}/${dt.getDate()}(${WEEKDAY_JA[dt.getDay()]})`;
+  const time = normalizeTimeText(timeText);
+  const label = time ? `${md}\n${time}` : md;
+  const sortKey = `${dateKey}T${timeSortKey(time)} ${time}`;
+  return {
+    id: id || `c-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+    label,
+    sortKey,
+    date: dateKey,
+    time,
+  };
+}
 
 export function tallyCandidate(candidateId: string, responses: PollResponse[]) {
   let maru = 0, sankaku = 0, batsu = 0;
@@ -52,7 +184,8 @@ export function bestCandidateId(candidates: Candidate[], responses: PollResponse
 }
 
 // 結果マトリクス（横スクロール・名前列は固定）
-export function ScheduleResultsMatrix({ candidates, responses }: { candidates: Candidate[]; responses: PollResponse[] }) {
+// mineIds に含まれる回答は「自分の回答」として行を強調表示する
+export function ScheduleResultsMatrix({ candidates, responses, mineIds }: { candidates: Candidate[]; responses: PollResponse[]; mineIds?: Set<string> }) {
   const bestId = bestCandidateId(candidates, responses);
   const stickyName: React.CSSProperties = { position: 'sticky', left: 0, zIndex: 1 };
 
@@ -67,11 +200,11 @@ export function ScheduleResultsMatrix({ candidates, responses }: { candidates: C
             {candidates.map(cand => (
               <th key={cand.id} className="px-3 py-3 text-center border border-gray-200 align-bottom"
                 style={{ minWidth: '78px', backgroundColor: bestId === cand.id ? '#ecfdf5' : '#f9fafb' }}>
-                <div className="text-[11px] text-gray-700 whitespace-pre-line leading-tight">{cand.label}</div>
+                <div className="text-gray-700" style={{ whiteSpace: 'pre-line', fontSize: '11px', lineHeight: 1.25 }}>{cand.label}</div>
                 {(() => {
                   const t = tallyCandidate(cand.id, responses);
                   return (
-                    <div className="mt-1 text-[10px] leading-tight">
+                    <div className="mt-1" style={{ fontSize: '10px', lineHeight: 1.25 }}>
                       <div style={{ color: '#16a34a', fontWeight: 700 }}>○{t.maru}</div>
                       <div style={{ color: '#ca8a04' }}>△{t.sankaku}</div>
                       <div style={{ color: '#9ca3af' }}>×{t.batsu}</div>
@@ -89,24 +222,28 @@ export function ScheduleResultsMatrix({ candidates, responses }: { candidates: C
                 まだ回答がありません
               </td>
             </tr>
-          ) : responses.map(r => (
-            <tr key={r.id}>
-              <td className="px-3 py-3 text-gray-800 border border-gray-200 truncate"
-                style={{ ...stickyName, backgroundColor: '#fff', maxWidth: '160px' }}
-                title={r.comment ? `${r.name}\n${r.comment}` : r.name}>
-                {r.name}
-              </td>
-              {candidates.map(cand => {
-                const m = r.marks?.[cand.id];
-                return (
-                  <td key={cand.id} className="px-3 py-3 text-center border border-gray-200"
-                    style={{ color: m === 'maru' ? '#16a34a' : m === 'sankaku' ? '#ca8a04' : '#9ca3af', fontWeight: m === 'maru' ? 700 : 400 }}>
-                    {markSymbol(m) || '・'}
-                  </td>
-                );
-              })}
-            </tr>
-          ))}
+          ) : responses.map(r => {
+            const mine = !!mineIds?.has(r.id);
+            return (
+              <tr key={r.id}>
+                <td className="px-3 py-3 text-gray-800 border border-gray-200 truncate"
+                  style={{ ...stickyName, backgroundColor: mine ? '#eef2ff' : '#fff', maxWidth: '160px', fontWeight: mine ? 700 : 400 }}
+                  title={r.comment ? `${r.name}\n${r.comment}` : r.name}>
+                  {r.name}
+                  {mine && <span style={{ fontSize: '10px', marginLeft: '4px', color: '#4f46e5', fontWeight: 400 }}>(あなた)</span>}
+                </td>
+                {candidates.map(cand => {
+                  const m = r.marks?.[cand.id];
+                  return (
+                    <td key={cand.id} className="px-3 py-3 text-center border border-gray-200"
+                      style={{ backgroundColor: mine ? '#f5f7ff' : undefined, color: m === 'maru' ? '#16a34a' : m === 'sankaku' ? '#ca8a04' : '#9ca3af', fontWeight: m === 'maru' ? 700 : 400 }}>
+                      {markSymbol(m) || '・'}
+                    </td>
+                  );
+                })}
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>
@@ -164,7 +301,7 @@ export function ScheduleResponseForm({
       <div className="space-y-3">
         {candidates.map(cand => (
           <div key={cand.id} className="flex items-center justify-between gap-3 p-3 border border-gray-200 rounded-xl">
-            <span className="text-sm text-gray-800 flex-1 whitespace-pre-line leading-tight">{cand.label}</span>
+            <span className="text-sm text-gray-800 flex-1" style={{ whiteSpace: 'pre-line', lineHeight: 1.25 }}>{cand.label}</span>
             <div className="flex gap-2 flex-shrink-0">
               {MARKS.map(mk => {
                 const active = marks[cand.id] === mk.key;
