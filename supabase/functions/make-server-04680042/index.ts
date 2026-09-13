@@ -21808,6 +21808,8 @@ async function canManageSchedulePoll(
   return membership.role === 'admin' || membership.role === 'attendance_manager';
 }
 
+const SCHEDULE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 // 回答が本人のものか（editToken 一致、またはログインユーザー一致）
 function isOwnScheduleResponse(
   row: { user_id: string | null; edit_token: string | null },
@@ -21924,6 +21926,7 @@ app.post("/make-server-04680042/schedule-polls/by-token/:token/respond", async (
     const viewer = await getOptionalPollUser(c, supabase);
 
     if (responseId) {
+      if (!SCHEDULE_UUID_RE.test(responseId)) return c.json({ error: '対象の回答が見つかりません' }, 404);
       const { data: existing, error: exErr } = await supabase
         .from('schedule_poll_responses')
         .select('id, user_id, edit_token')
@@ -21977,6 +21980,7 @@ app.delete("/make-server-04680042/schedule-polls/by-token/:token/responses/:resp
     const { data: poll } = await supabase
       .from('schedule_polls').select('id, organization_id, created_by, status').eq('public_token', token).maybeSingle();
     if (!poll) return c.json({ error: '無効なリンクです' }, 404);
+    if (!SCHEDULE_UUID_RE.test(responseId || '')) return c.json({ error: '対象の回答が見つかりません' }, 404);
 
     const { data: existing, error: exErr } = await supabase
       .from('schedule_poll_responses')

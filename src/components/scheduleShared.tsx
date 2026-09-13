@@ -100,15 +100,17 @@ export function toDateKey(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-// 時間帯テキストの正規化: 全角数字/コロン→半角、範囲の区切り（- ~ ～ － 等）→「〜」、余分な空白除去。
-// 長音「ー」は「19時ー21時」のように時刻の間にある場合だけ区切りとみなす（「ミーティング」等は壊さない）。
+// 時間帯テキストの正規化: 全角数字/コロン→半角、時刻の間の区切り（- ~ ー 等）→「〜」、余分な空白除去。
+// 区切り記号は「19:00-21:00」「19時ー21時」のように時刻トークンの間にある場合だけ変換し、
+// 「Zoom-A」「ミーティング」のような語中の記号は壊さない。
 // ※ iOS 16.3以前の Safari では後読み(?<=)が使えないため、キャプチャで代替している。
 export function normalizeTimeText(input: string): string {
   let s = (input || '')
     .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
     .replace(/：/g, ':')
-    .replace(/[〜～~\-−–—－]/g, '〜')
-    .replace(/([\d時分半])\s*[ーｰ]\s*(?=[\d午前後〜]|$)/g, '$1〜')
+    .replace(/[〜～]/g, '〜')
+    .replace(/([\d時分半])\s*[~\-−–—－ーｰ]\s*(?=[\d午前後〜]|$)/g, '$1〜')
+    .replace(/^\s*[~\-−–—－]\s*(?=\d|$)/, '〜')
     .replace(/\s*〜\s*/g, '〜')
     .replace(/〜{2,}/g, '〜')
     .replace(/\s+/g, ' ')
@@ -119,24 +121,25 @@ export function normalizeTimeText(input: string): string {
 }
 
 // 時間帯テキストから並び替え用の HH:MM を抽出（無ければ 00:00）
-// 「19:00〜21:00」「19時半〜」「午後7時」「9:30-10:30」などに対応
+// 開始側（最初の「〜」より前）に現れる最初の時刻を採用し、「午後/PM」は開始側にある場合だけ反映する。
+// 「19:00〜21:00」「19時半〜」「午後7時〜9時」「10時〜12:30」などに対応
 export function timeSortKey(timeText: string): string {
-  const t = timeText || '';
-  let h: number | null = null;
-  let mi = 0;
-  let m = /(\d{1,2}):(\d{2})/.exec(t);
-  if (m) {
-    h = parseInt(m[1], 10); mi = parseInt(m[2], 10);
-  } else {
-    m = /(\d{1,2})\s*時(?:\s*(\d{1,2})\s*分|\s*(半))?/.exec(t);
-    if (m) {
-      h = parseInt(m[1], 10);
-      mi = m[2] ? parseInt(m[2], 10) : (m[3] ? 30 : 0);
-    }
-  }
-  if (h === null || Number.isNaN(h)) return '00:00';
+  const head = (timeText || '').split('〜')[0];
+  const hm = /(\d{1,2}):(\d{2})/.exec(head);
+  const hj = /(\d{1,2})\s*時(?:\s*(\d{1,2})\s*分|\s*(半))?/.exec(head);
+  let m: RegExpExecArray | null = null;
+  let jp = false;
+  if (hm && hj) { if (hj.index < hm.index) { m = hj; jp = true; } else { m = hm; } }
+  else if (hm) { m = hm; }
+  else if (hj) { m = hj; jp = true; }
+  if (!m) return '00:00';
+  let h = parseInt(m[1], 10);
+  let mi = jp ? (m[2] ? parseInt(m[2], 10) : (m[3] ? 30 : 0)) : parseInt(m[2], 10);
+  if (Number.isNaN(h)) return '00:00';
   if (Number.isNaN(mi)) mi = 0;
-  if (/午後|PM|pm|ＰＭ/.test(t) && h < 12) h += 12;
+  const before = head.slice(0, m.index + m[0].length);
+  if (/午後|PM|pm|ＰＭ/.test(before) && h < 12) h += 12;
+  if (/午前|AM|am|ＡＭ/.test(before) && h === 12) h = 0;
   h = Math.min(23, Math.max(0, h));
   mi = Math.min(59, Math.max(0, mi));
   return `${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`;

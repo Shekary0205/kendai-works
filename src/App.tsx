@@ -828,6 +828,16 @@ export default function App() {
   };
 
   const handleLogout = async () => {
+    // 日程調整の回答編集トークン（端末ローカル）はログアウト時に破棄する。
+    // 共用端末で次にログインした人が前の人の回答を編集できないようにするため。
+    try {
+      const keys: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && (k.startsWith('schedule_resp_tokens:') || k.startsWith('schedule_resp:'))) keys.push(k);
+      }
+      keys.forEach(k => localStorage.removeItem(k));
+    } catch {}
     await supabase.auth.signOut();
     // サインアウト後の処理はonAuthStateChangeで処理される
   };

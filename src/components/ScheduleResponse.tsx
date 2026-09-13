@@ -102,12 +102,13 @@ export function ScheduleResponse({ token, onExit }: ScheduleResponseProps) {
   // 旧形式で記録された回答: 既に無い／自分の回答として確認できたなら記録を消す
   const legacyResponse = legacyResponseId ? (responses.find(r => r.id === legacyResponseId) || null) : null;
   useEffect(() => {
-    if (!legacyResponseId || loading) return;
+    // 読み込みに成功した後だけ判定する（初回読み込み失敗時に記録を消さない）
+    if (!legacyResponseId || loading || !poll) return;
     if (!legacyResponse || isMine(legacyResponse)) {
       clearLegacyResponseId(token);
       setLegacyResponseId(null);
     }
-  }, [legacyResponseId, legacyResponse, isMine, loading, token]);
+  }, [legacyResponseId, legacyResponse, isMine, loading, poll, token]);
 
   // 現在フォームで編集中の自分の回答（無ければ新規入力）
   const editing: PollResponse | null =
@@ -134,6 +135,11 @@ export function ScheduleResponse({ token, onExit }: ScheduleResponseProps) {
       if (res.ok && r.success) {
         if (r.responseId) {
           if (r.editToken) setMyTokens(prev => saveMyEditToken(token, prev, r.responseId, r.editToken));
+          // 再取得に失敗しても「自分の回答」として扱えるよう、送信内容をローカルにも反映しておく
+          const wasEditing = editing;
+          setResponses(prev => wasEditing
+            ? prev.map(x => x.id === r.responseId ? { ...x, name: data.name, comment: data.comment, marks: data.marks } : x)
+            : [...prev.filter(x => x.id !== r.responseId), { id: r.responseId, name: data.name, comment: data.comment, marks: data.marks }]);
           setMode(r.responseId);
         }
         setJustSubmitted(true);
@@ -253,7 +259,7 @@ export function ScheduleResponse({ token, onExit }: ScheduleResponseProps) {
       {!closed && (
         <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
           <div className="flex items-center justify-between mb-3">
-            <h2 className="font-bold text-gray-900">{editing ? 'あなたの回答を編集' : '参加可否を入力'}</h2>
+            <h2 className="text-gray-900" style={{ fontWeight: 700 }}>{editing ? 'あなたの回答を編集' : '参加可否を入力'}</h2>
             {justSubmitted && (
               <span className="inline-flex items-center gap-1 text-sm" style={{ color: '#16a34a' }}>
                 <CheckCircle className="w-4 h-4" />送信しました
@@ -284,11 +290,11 @@ export function ScheduleResponse({ token, onExit }: ScheduleResponseProps) {
 
       {/* 集計結果 */}
       <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <h2 className="font-bold text-gray-900 mb-3">みんなの回答（{responses.length}人）</h2>
+        <h2 className="text-gray-900 mb-3" style={{ fontWeight: 700 }}>みんなの回答（{responses.length}人）</h2>
         {reloadError && (
           <div className="mb-3 flex items-center justify-between gap-2 text-xs rounded-lg px-3 py-2" style={{ backgroundColor: '#fef2f2', color: '#b91c1c' }}>
             <span>{reloadError}</span>
-            <button onClick={() => load()} className="flex-shrink-0" style={{ textDecoration: 'underline' }}>再読み込み</button>
+            <button onClick={() => load()} className="flex-shrink-0 px-2" style={rowButtonStyle}>再読み込み</button>
           </div>
         )}
         <ScheduleResultsMatrix candidates={poll.candidates} responses={responses} mineIds={mineIds} />

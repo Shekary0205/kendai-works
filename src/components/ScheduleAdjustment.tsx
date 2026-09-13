@@ -116,10 +116,10 @@ function CandidateCalendar({
               onClick={() => onPick(key)}
               className="h-10 rounded-lg text-sm relative transition-colors"
               style={{
-                backgroundColor: matchesCurrent ? 'var(--color-indigo-600)' : hasOther ? '#e0e7ff' : '#fff',
-                color: matchesCurrent ? '#fff' : hasOther ? '#3730a3' : isPast ? '#9ca3af' : dow === 0 ? '#dc2626' : dow === 6 ? '#2563eb' : '#1f2937',
+                backgroundColor: matchesCurrent ? 'var(--color-indigo-600)' : hasOther ? 'var(--color-indigo-50, #e0e7ff)' : '#fff',
+                color: matchesCurrent ? '#fff' : hasOther ? 'var(--color-indigo-700, #3730a3)' : isPast ? '#9ca3af' : dow === 0 ? '#dc2626' : dow === 6 ? '#2563eb' : '#1f2937',
                 fontWeight: count > 0 || isToday ? 700 : 400,
-                border: matchesCurrent ? '1px solid var(--color-indigo-600)' : hasOther ? '1px solid #a5b4fc' : isToday ? '2px solid var(--color-indigo-500, #6366f1)' : '1px solid #e5e7eb',
+                border: matchesCurrent ? '1px solid var(--color-indigo-600)' : hasOther ? '1px solid var(--color-indigo-300, #a5b4fc)' : isToday ? '2px solid var(--color-indigo-500, #6366f1)' : '1px solid #e5e7eb',
                 WebkitTapHighlightColor: 'transparent',
               }}
               aria-pressed={matchesCurrent}
@@ -209,6 +209,7 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
   }, [showRespond, editingResponse?.id]);
 
   const loadResults = useCallback(async (poll: Poll) => {
+    if (activePollIdRef.current !== poll.id) return; // 既に別の日程調整へ移動していたら何もしない
     setResultsLoading(true);
     try {
       // ログイントークンで取得すると、各回答に isMine（自分の回答か）が付く
@@ -333,6 +334,8 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
       if (res.ok && r.success) {
         setPolls(prev => prev.map(p => p.id === poll.id ? { ...p, status: next } : p));
         setSelected(prev => (prev && prev.id === poll.id) ? { ...prev, status: next } : prev);
+        // 締め切ったら開いている回答フォームは閉じる
+        if (next === 'closed' && activePollIdRef.current === poll.id) { setShowRespond(false); setEditingResponse(null); }
       } else alert(r.error || '更新に失敗しました');
     } catch (e) { console.error('[Schedule] status error', e); alert('更新に失敗しました'); }
   };
@@ -371,7 +374,12 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
       });
       const r = await res.json();
       if (res.ok && r.success) {
-        if (r.responseId && r.editToken) setMyTokens(prev => saveMyEditToken(poll.public_token, prev, r.responseId, r.editToken));
+        const stillHere = activePollIdRef.current === poll.id;
+        if (r.responseId && r.editToken) {
+          if (stillHere) setMyTokens(prev => saveMyEditToken(poll.public_token, prev, r.responseId, r.editToken));
+          else saveMyEditToken(poll.public_token, {}, r.responseId, r.editToken); // 別の日程調整へ移動済み: 保存のみ
+        }
+        if (!stillHere) { await fetchPolls(); return; }
         setShowRespond(false); setEditingResponse(null);
         await loadResults(poll);
         await fetchPolls();
@@ -392,8 +400,11 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
       const res = await fetch(url, { method: 'DELETE', headers: { Authorization: `Bearer ${t || publicAnonKey}` } });
       const r = await res.json();
       if (res.ok && r.success) {
-        setMyTokens(prev => removeMyEditToken(poll.public_token, prev, resp.id));
-        if (legacyResponseId === resp.id) { clearLegacyResponseId(poll.public_token); setLegacyResponseId(null); }
+        const stillHere = activePollIdRef.current === poll.id;
+        if (stillHere) setMyTokens(prev => removeMyEditToken(poll.public_token, prev, resp.id));
+        else removeMyEditToken(poll.public_token, {}, resp.id); // 別の日程調整へ移動済み: 保存のみ
+        if (legacyResponseId === resp.id) { clearLegacyResponseId(poll.public_token); if (stillHere) setLegacyResponseId(null); }
+        if (!stillHere) { await fetchPolls(); return; }
         if (editingResponse?.id === resp.id) { setShowRespond(false); setEditingResponse(null); }
         await loadResults(poll); await fetchPolls();
       }
@@ -436,7 +447,7 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
             <button onClick={() => handleCopy(selected)} className="flex items-center gap-2 px-3 py-1.5 text-xs font-bold rounded-lg text-white" style={{ backgroundColor: 'var(--color-indigo-600)' }}>
               <Link2 className="w-4 h-4" />{copiedId === selected.id ? 'コピー済み' : 'リンクをコピー'}
             </button>
-            <button onClick={openMyResponse} disabled={closed} className="flex items-center gap-2 px-3 py-1.5 text-xs font-bold rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+            <button onClick={openMyResponse} disabled={closed} className="flex items-center gap-2 px-3 py-1.5 text-xs rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-50" style={{ fontWeight: 700 }}>
               {myResponses.length > 0 ? <><Pencil className="w-4 h-4" />自分の回答を編集</> : <><Plus className="w-4 h-4" />自分の回答を追加</>}
             </button>
             {canManage && (
@@ -480,7 +491,7 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
 
         {showRespond && (
           <div ref={respondFormRef} className="bg-white rounded-2xl shadow-lg p-4 sm:p-6" style={{ scrollMarginTop: '12px' }}>
-            <h3 className="font-bold text-gray-900 mb-3">{editingResponse ? '自分の回答を編集' : '回答を追加'}</h3>
+            <h3 className="text-gray-900 mb-3" style={{ fontWeight: 700 }}>{editingResponse ? '自分の回答を編集' : '回答を追加'}</h3>
             <ScheduleResponseForm
               key={editingResponse?.id || 'new'}
               candidates={selected.candidates}
@@ -681,11 +692,11 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
           >
             <div className="p-4">
               <div className="flex items-center gap-2 mb-3">
-                <div className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0" style={{ backgroundColor: '#dcfce7' }}>
+                <div className="rounded-xl flex items-center justify-center flex-shrink-0" style={{ width: '36px', height: '36px', backgroundColor: '#dcfce7' }}>
                   <CheckCircle className="w-5 h-5" style={{ color: '#16a34a' }} />
                 </div>
                 <div className="min-w-0">
-                  <h3 className="font-bold text-gray-900">日程調整を作成しました</h3>
+                  <h3 className="text-gray-900" style={{ fontWeight: 700 }}>日程調整を作成しました</h3>
                   <p className="text-xs text-gray-500 truncate">{createdPoll.title}</p>
                 </div>
               </div>
@@ -711,13 +722,13 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
                     setDoneCopied(ok);
                     if (!ok) alert('コピーに失敗しました。URLを長押しして選択・コピーしてください');
                   }}
-                  className="flex-1 py-3 text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2"
-                  style={{ backgroundColor: 'var(--color-indigo-600)' }}
+                  className="flex-1 py-3 text-white rounded-xl text-sm flex items-center justify-center gap-2"
+                  style={{ backgroundColor: 'var(--color-indigo-600)', fontWeight: 700 }}
                 >
                   <Link2 className="w-4 h-4" />リンクをコピー
                 </button>
                 {canNativeShare && (
-                  <button onClick={() => shareLink(createdPoll)} className="flex-1 py-3 rounded-xl text-sm font-bold border border-gray-300 text-gray-700 flex items-center justify-center gap-2">
+                  <button onClick={() => shareLink(createdPoll)} className="flex-1 py-3 rounded-xl text-sm border border-gray-300 text-gray-700 flex items-center justify-center gap-2" style={{ fontWeight: 700 }}>
                     <Share2 className="w-4 h-4" />共有
                   </button>
                 )}
