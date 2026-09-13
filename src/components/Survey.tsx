@@ -1429,6 +1429,15 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
             </div>
           ))}
 
+          {/* セクション追加ボタン */}
+          <button
+            onClick={addSection}
+            className="w-full px-6 py-3 border-2 border-dashed border-gray-300 text-gray-600 rounded-xl hover:border-blue-500 hover:text-blue-500 transition-colors flex items-center justify-center gap-2"
+          >
+            <Plus className="w-5 h-5" />
+            セクションを追加
+          </button>
+
           {/* 回答方法・表示先 */}
           <div className="bg-white rounded-xl border border-gray-200 p-4 space-y-4">
             <div className="flex items-center justify-between">
@@ -1493,17 +1502,8 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
             </div>
           </div>
 
-          {/* セクション追加・作成ボタン */}
+          {/* 作成ボタン */}
           <div className="flex flex-col gap-3">
-            <div className="flex flex-col sm:flex-row gap-3">
-              <button
-                onClick={addSection}
-                className="flex-1 px-6 py-3 border-2 border-dashed border-gray-300 text-gray-600 rounded-xl hover:border-blue-500 hover:text-blue-500 transition-colors flex items-center justify-center gap-2"
-              >
-                <Plus className="w-5 h-5" />
-                セクションを追加
-              </button>
-            </div>
             <button
               onClick={handleCreateSurvey}
               disabled={isCreating || !newSurveyTitle.trim() || newSurveySections.length === 0}
