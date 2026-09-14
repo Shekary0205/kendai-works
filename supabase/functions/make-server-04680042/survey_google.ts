@@ -922,6 +922,26 @@ export function stripGoogleUserSegment(url: string): string {
 // §5 プレビュー
 // ============================================================
 
+/**
+ * Forms API 由来のスキーマに column_overrides を適用する。
+ * Forms 経路のアイテムは gf.header を持たないので、キーは
+ * gf.forms_question_id → gf.forms_item_id → item.id の順で照合する。
+ * 設問の種類・選択肢は Google 側が正なので hidden（表示しない）だけを尊重する。
+ */
+export function applyFormsOverrides(schema: SurveySchema, overrides: Record<string, ColumnOverride>): void {
+  const keys = Object.keys(overrides || {});
+  if (!keys.length) return;
+  for (const sec of schema.sections || []) {
+    sec.items = (sec.items || []).filter((it) => {
+      const cands = [it.gf?.forms_question_id, it.gf?.forms_item_id, it.id].filter(Boolean) as string[];
+      for (const k of cands) {
+        if (overrides[k]?.hidden) return false;
+      }
+      return true;
+    });
+  }
+}
+
 export async function previewGoogleForm(deps: GoogleApiDeps, input: PreviewInput): Promise<PreviewResult | GoogleErr> {
   const warnings: string[] = [];
   const overrides = input.columnOverrides || {};
@@ -960,6 +980,10 @@ export async function previewGoogleForm(deps: GoogleApiDeps, input: PreviewInput
       const built = formsSchemaFromForm(res.data);
       warnings.push(...built.warnings);
       link.mode = 'forms_api';
+      // Forms API 由来の設問は gf.header を持たないため、上書きは
+      // gf.forms_question_id / gf.forms_item_id をキーに引く。
+      // 設問定義は Google 側が正なので、尊重するのは「表示しない」だけ。
+      applyFormsOverrides(built.schema, overrides);
       return {
         ok: true,
         title: built.title,

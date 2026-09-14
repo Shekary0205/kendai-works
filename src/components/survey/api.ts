@@ -80,7 +80,7 @@ export const updateSurvey = (organizationId: string, surveyId: string, body: Upd
   request<{ success: true; survey: Survey; updated_at: string }>(`/surveys/${organizationId}/${surveyId}`, { method: 'PUT', body: JSON.stringify(body), keepalive });
 
 export const publishSurvey = (organizationId: string, surveyId: string) =>
-  request<{ success: true; survey: Survey }>(`/surveys/${organizationId}/${surveyId}/publish`, { method: 'POST' });
+  request<{ success: true; survey: Survey; notified: number }>(`/surveys/${organizationId}/${surveyId}/publish`, { method: 'POST' });
 export const closeSurvey = (organizationId: string, surveyId: string) =>
   request<{ success: true; survey: Survey }>(`/surveys/${organizationId}/${surveyId}/close`, { method: 'POST' });
 export const reopenSurvey = (organizationId: string, surveyId: string) =>
@@ -176,7 +176,7 @@ export const previewGoogleForm = (organizationId: string, body: { formUrl: strin
 
 export interface SyncResult { imported: number; total: number; syncedAt?: string; warnings: string[] }
 export const registerGoogleForm = (organizationId: string, body: { title?: string; description?: string; formUrl: string; spreadsheetUrl?: string; columnOverrides?: Record<string, ColumnOverride>; settings?: Partial<SurveySettings> }) =>
-  request<{ success: true; survey: Survey; sync: SyncResult }>(`/surveys/${organizationId}/google-form`, { method: 'POST', body: JSON.stringify(body) });
+  request<{ success: true; survey: Survey; sync: SyncResult; notified: number }>(`/surveys/${organizationId}/google-form`, { method: 'POST', body: JSON.stringify(body) });
 export const updateGoogleForm = (organizationId: string, surveyId: string, body: { formUrl?: string; spreadsheetUrl?: string; columnOverrides?: Record<string, ColumnOverride> }) =>
   request<{ success: true; survey: Survey }>(`/surveys/${organizationId}/${surveyId}/google-form`, { method: 'PUT', body: JSON.stringify(body) });
 export const syncGoogleForm = (organizationId: string, surveyId: string) =>

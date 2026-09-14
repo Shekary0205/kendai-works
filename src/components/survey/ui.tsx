@@ -150,8 +150,8 @@ export function Chip({ selected, children, className, style, ...rest }: React.Bu
     <button
       type="button"
       aria-pressed={!!selected}
-      className={cx('inline-flex items-center gap-1 rounded-full border transition-colors', selected ? 'bg-blue-500 text-white border-blue-500' : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50', className)}
-      style={{ minHeight: 36, padding: '0 12px', fontSize: 13, fontWeight: 600, ...(style || {}) }}
+      className={cx('inline-flex items-center gap-1 rounded-full border transition-colors whitespace-nowrap flex-shrink-0', selected ? 'bg-blue-500 text-white border-blue-500' : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50', className)}
+      style={{ minHeight: 40, padding: '0 12px', fontSize: 13, fontWeight: 600, ...(style || {}) }}
       {...rest}
     >
       {selected && <Check className="w-3 h-3" />}
@@ -461,7 +461,8 @@ export function FullScreenView({ header, children, footer, keepFooterOnKeyboard,
 export function ViewHeader({ onBack, backLabel = '戻る', title, subtitle, right }: { onBack: () => void; backLabel?: string; title: React.ReactNode; subtitle?: React.ReactNode; right?: React.ReactNode }) {
   return (
     <div className="flex items-center gap-2 px-2 py-2" style={{ minHeight: 56 }}>
-      <Button variant="ghost" size="sm" onClick={onBack} icon={<ChevronLeftIcon />} aria-label={backLabel}>
+      {/* ハードウェア戻るが使えない iOS PWA では唯一の離脱導線。タップ領域は 44px 以上を維持する */}
+      <Button variant="ghost" size="md" onClick={onBack} icon={<ChevronLeftIcon />} aria-label={backLabel} style={{ minHeight: 44, padding: '0 10px' }}>
         <span className="text-sm">{backLabel}</span>
       </Button>
       <div className="flex-1 min-w-0 text-center">

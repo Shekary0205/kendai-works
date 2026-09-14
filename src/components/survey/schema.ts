@@ -244,6 +244,8 @@ export interface SurveySettings {
   show_summary_to_respondents: boolean;
   /** 新着回答を作成者・閲覧者に通知 */
   notify_on_response: boolean;
+  /** 公開時（Google フォーム登録時を含む）に送信先へ通知する。既定 true */
+  notify_on_publish: boolean;
 }
 
 export const DEFAULT_CONFIRMATION_MESSAGE = '回答を送信しました。ありがとうございました。';
@@ -266,6 +268,7 @@ export function defaultSettings(partial?: Partial<SurveySettings>): SurveySettin
     anonymous_results: false,
     show_summary_to_respondents: false,
     notify_on_response: false,
+    notify_on_publish: true,
     ...(partial || {}),
   };
 }
@@ -446,6 +449,23 @@ export function emptySchema(): SurveySchema {
 // ============================================================
 // 走査ヘルパー
 // ============================================================
+
+/**
+ * legacy_schedule の暗黙の列（○△×）。
+ * 旧 KV からの移行以外の経路で作られた legacy_schedule は columns を持たないことがあるため、
+ * グリッド系の描画・集計・書き出しは必ず effectiveColumns() を通す。
+ */
+export const SCHEDULE_COLUMNS: GridColumn[] = [
+  { id: '○', label: '○' },
+  { id: '△', label: '△' },
+  { id: '×', label: '×' },
+];
+
+/** グリッド系設問の実効列（legacy_schedule で columns が空なら ○△× を補う） */
+export function effectiveColumns(item: SurveyItem): GridColumn[] {
+  if (item.columns && item.columns.length) return item.columns;
+  return item.type === 'legacy_schedule' ? SCHEDULE_COLUMNS : [];
+}
 
 export function allItems(schema: SurveySchema): SurveyItem[] {
   const out: SurveyItem[] = [];
@@ -901,9 +921,10 @@ export function summarizeQuestion(item: SurveyItem, responses: { answers: Answer
     case 'grid_multiple':
     case 'legacy_schedule': {
       const grid: Record<string, Record<string, number>> = {};
+      const cols = effectiveColumns(item);
       for (const r of item.rows || []) {
         grid[r.id] = {};
-        for (const c of item.columns || []) grid[r.id][c.label] = 0;
+        for (const c of cols) grid[r.id][c.label] = 0;
       }
       for (const v of values) {
         const rec = v as Record<string, string | string[]>;

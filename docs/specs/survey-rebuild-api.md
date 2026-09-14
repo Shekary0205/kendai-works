@@ -68,8 +68,8 @@ index.ts 側の編集は 3 箇所のみ:
 
 ### POST `/surveys/:organizationId/:surveyId/publish`
 - can_edit。`status: 'active'`, `published_at`（初回のみ）。バリデーション: タイトル必須、設問 1 つ以上、選択系の選択肢 1 つ以上（空ラベルは除去）、グリッドは行・列 1 つ以上。
-- 通知（§6）: 初回公開時のみ。
-- 返却 `{ success, survey }`。
+- 通知（§6）: 初回公開時のみ。`settings.notify_on_publish === false` なら送らない。
+- 返却 `{ success, survey, notified }`（`notified` は通知を送った人数）。
 
 ### POST `/surveys/:organizationId/:surveyId/close` / `/reopen`
 - can_edit。close: `status:'closed'`, `closed_at`, `settings.accepting_responses=false`。関連通知 `type in ('survey')` を既読化（自分以外も。既存挙動踏襲）。reopen: `status:'active'`, `accepting_responses=true`, `closed_at=null`。
@@ -177,7 +177,7 @@ index.ts 側の編集は 3 箇所のみ:
 
 ### POST `/surveys/:organizationId/google-form`
 - メンバー。body `{ title?, description?, formUrl, spreadsheetUrl?, columnOverrides?, settings? }`。preview と同じ処理で `survey_forms` を `source_type:'google_form'`, `status:'active'`（登録＝公開）, `google_form: link`, `schema` で作成。`settings.allow_app_response=false`, `allow_public_response=false`（回答は Google 側）。その後 **即時 sync**（§5.3）を 1 回実行し結果を返す。通知（§6 公開）。
-- 返却 `{ success, survey, sync: { imported, total, warnings } }`。
+- 返却 `{ success, survey, sync: { imported, total, warnings }, notified }`。
 
 ### PUT `/surveys/:organizationId/:surveyId/google-form`
 - can_edit。body `{ formUrl?, spreadsheetUrl?, columnOverrides? }`。URL が変わるか overrides が変わったら preview を再実行して `schema`/`google_form` を更新（既存回答の `answers` は設問 ID が `gf` の header/questionId ベースで安定するため保持される）。
@@ -225,7 +225,7 @@ index.ts 側の編集は 3 箇所のみ:
 
 | イベント | 対象 | type | title / message | link |
 |---|---|---|---|---|
-| 公開（publish / Google 登録） | `target_type==='members'` → target_members − 作成者、それ以外 → 団体全メンバー − 作成者 | `survey` | `新しいアンケート` / `「{title}」が公開されました` | `survey:<id>` |
+| 公開（publish / Google 登録） | `target_type==='members'` → target_members − 作成者、それ以外 → 団体全メンバー − 作成者。**`settings.notify_on_publish === false` なら送らない** | `survey` | `新しいアンケート` / `「{title}」が公開されました` | `survey:<id>` |
 | 新着回答（`notify_on_response`） | 作成者 ∪ result_viewers − 回答者 | `survey_response` | `新しい回答` / `「{title}」に回答がありました（{n}件）` | `survey-results:<id>` |
 
 - `related_id = surveyId`。

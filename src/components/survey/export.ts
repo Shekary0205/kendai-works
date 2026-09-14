@@ -6,7 +6,24 @@
  */
 import { isNativeApp } from '../../utils/nativeHttp';
 import { buildTableRows } from './aggregate';
+import { effectiveColumns } from './schema';
 import type { Survey, SurveyResponse } from './schema';
+
+/** 書き出しに含める内容。既定は「匿名アンケートなら名前を出さない」 */
+export interface ExportOptions {
+  /** 回答者名・メールアドレスを含める（匿名アンケートでは無視され常に除外） */
+  includeNames?: boolean;
+  /** Excel のみ: 集計シートを付ける（既定 true） */
+  includeSummarySheet?: boolean;
+  /** Excel のみ: 未回答者シートを付ける（nonRespondents を渡したときのみ） */
+  nonRespondents?: { id: string; name: string }[] | null;
+}
+
+/** 匿名アンケートでは呼び出し側の指定に関わらず名前を落とす */
+function resolveAnonymous(survey: Survey, opts?: ExportOptions): boolean {
+  if (survey.settings?.anonymous_results) return true;
+  return opts?.includeNames === false;
+}
 
 const sanitizeFilename = (s: string) => s.replace(/[\\/:*?"<>|]/g, '_').slice(0, 60) || 'survey';
 
@@ -62,42 +79,54 @@ function csvEscape(v: string): string {
   return v;
 }
 
-export function buildCsv(survey: Survey, responses: SurveyResponse[]): string {
-  const { questions, rows } = buildTableRows(survey.schema, responses, !!survey.settings?.anonymous_results && false);
-  const header = ['送信日時', '回答者', 'メールアドレス', '経路', ...questions.map((q) => q.title || '(無題)')];
+export function buildCsv(survey: Survey, responses: SurveyResponse[], opts?: ExportOptions): string {
+  const anonymous = resolveAnonymous(survey, opts);
+  const { questions, rows } = buildTableRows(survey.schema, responses, anonymous);
+  const idCols = anonymous ? ['回答 #'] : ['回答者', 'メールアドレス'];
+  const header = ['送信日時', ...idCols, '経路', ...questions.map((q) => q.title || '(無題)')];
   const lines = [header.map(csvEscape).join(',')];
-  for (const r of rows) {
-    lines.push([formatDateTime(r.submittedAt), r.respondent, r.email, CHANNEL_LABEL[r.channel] || r.channel, ...r.cells].map(csvEscape).join(','));
-  }
+  rows.forEach((r, i) => {
+    const idCells = anonymous ? [`回答 ${i + 1}`] : [r.respondent, r.email];
+    lines.push([formatDateTime(r.submittedAt), ...idCells, CHANNEL_LABEL[r.channel] || r.channel, ...r.cells].map(csvEscape).join(','));
+  });
   return '﻿' + lines.join('\r\n');
 }
 
-export async function exportCsv(survey: Survey, responses: SurveyResponse[]): Promise<void> {
-  const csv = buildCsv(survey, responses);
+export async function exportCsv(survey: Survey, responses: SurveyResponse[], opts?: ExportOptions): Promise<void> {
+  const csv = buildCsv(survey, responses, opts);
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
   const filename = `アンケート_${sanitizeFilename(survey.title)}_${datePart()}.csv`;
   await saveBlob(blob, filename, `${survey.title} の回答（CSV）`);
 }
 
-export async function exportXlsx(survey: Survey, responses: SurveyResponse[]): Promise<void> {
+export async function exportXlsx(survey: Survey, responses: SurveyResponse[], opts?: ExportOptions): Promise<void> {
+  const anonymous = resolveAnonymous(survey, opts);
   const ExcelJSModule: any = await import('exceljs');
   const ExcelJS: any = ExcelJSModule.default || ExcelJSModule;
   const wb = new ExcelJS.Workbook();
   wb.creator = 'KENDAI WORKS';
   const ws = wb.addWorksheet('回答');
-  const { questions, rows } = buildTableRows(survey.schema, responses);
-  const header = ['送信日時', '回答者', 'メールアドレス', '経路', ...questions.map((q) => q.title || '(無題)')];
+  const { questions, rows } = buildTableRows(survey.schema, responses, anonymous);
+  const idCols = anonymous ? ['回答 #'] : ['回答者', 'メールアドレス'];
+  const lead = idCols.length + 2; // 送信日時 + 識別列 + 経路
+  const header = ['送信日時', ...idCols, '経路', ...questions.map((q) => q.title || '(無題)')];
   ws.addRow(header);
   ws.getRow(1).font = { bold: true };
   ws.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEFF6FF' } };
-  for (const r of rows) {
-    ws.addRow([formatDateTime(r.submittedAt), r.respondent, r.email, CHANNEL_LABEL[r.channel] || r.channel, ...r.cells]);
-  }
+  rows.forEach((r, i) => {
+    const idCells = anonymous ? [`回答 ${i + 1}`] : [r.respondent, r.email];
+    ws.addRow([formatDateTime(r.submittedAt), ...idCells, CHANNEL_LABEL[r.channel] || r.channel, ...r.cells]);
+  });
   ws.columns.forEach((col: any, i: number) => {
-    const maxLen = Math.min(60, Math.max(10, ...[header[i] || '', ...rows.map((r) => (i < 4 ? '' : (r.cells[i - 4] || '')))].map((s) => String(s).length * 1.6)));
+    const maxLen = Math.min(60, Math.max(10, ...[header[i] || '', ...rows.map((r) => (i < lead ? '' : (r.cells[i - lead] || '')))].map((s) => String(s).length * 1.6)));
     col.width = maxLen;
   });
   ws.views = [{ state: 'frozen', xSplit: 2, ySplit: 1 }];
+
+  if (opts?.includeSummarySheet === false) {
+    if (opts?.nonRespondents && opts.nonRespondents.length) addNonRespondentSheet(wb, opts.nonRespondents);
+    return await finishWorkbook(wb, survey);
+  }
 
   // 集計シート（選択系の件数）
   const sum = wb.addWorksheet('集計');
@@ -114,8 +143,9 @@ export async function exportXlsx(survey: Survey, responses: SurveyResponse[]): P
       for (const d of s.distribution) sum.addRow([title, String(d.value), d.count]);
       sum.addRow([title, '平均', s.average ?? '']);
     } else if (s.grid && q) {
+      // legacy_schedule は columns を持たないことがあるので ○△× を補う
       for (const row of q.rows || []) {
-        for (const col of q.columns || []) sum.addRow([title, `${row.label} / ${col.label}`, s.grid[row.id]?.[col.label] || 0]);
+        for (const col of effectiveColumns(q)) sum.addRow([title, `${row.label} / ${col.label}`, s.grid[row.id]?.[col.label] || 0]);
       }
     } else {
       sum.addRow([title, '回答数', s.answered]);
@@ -123,6 +153,19 @@ export async function exportXlsx(survey: Survey, responses: SurveyResponse[]): P
   }
   sum.columns = [{ width: 40 }, { width: 30 }, { width: 10 }];
 
+  if (opts?.nonRespondents && opts.nonRespondents.length) addNonRespondentSheet(wb, opts.nonRespondents);
+  await finishWorkbook(wb, survey);
+}
+
+function addNonRespondentSheet(wb: any, nonRespondents: { id: string; name: string }[]): void {
+  const ws = wb.addWorksheet('未回答者');
+  ws.addRow(['氏名']);
+  ws.getRow(1).font = { bold: true };
+  for (const m of nonRespondents) ws.addRow([m.name]);
+  ws.columns = [{ width: 30 }];
+}
+
+async function finishWorkbook(wb: any, survey: Survey): Promise<void> {
   const buffer = await wb.xlsx.writeBuffer();
   const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   const filename = `アンケート_${sanitizeFilename(survey.title)}_${datePart()}.xlsx`;

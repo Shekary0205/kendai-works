@@ -728,6 +728,7 @@ function sanitizeSettings(raw: any, base: StoredSettings | null): StoredSettings
     anonymous_results: bool(merged.anonymous_results, d.anonymous_results),
     show_summary_to_respondents: bool(merged.show_summary_to_respondents, d.show_summary_to_respondents),
     notify_on_response: bool(merged.notify_on_response, d.notify_on_response),
+    notify_on_publish: bool(merged.notify_on_publish, d.notify_on_publish),
   };
   const reminded = isoOrNull(merged.last_reminded_at);
   if (reminded) out.last_reminded_at = reminded;
@@ -1234,6 +1235,8 @@ async function notifyPublished(
   actor: { id?: string; name?: string },
 ): Promise<number> {
   try {
+    // 既に周知済みの Google フォームを登録する場合など、通知を止めたいことがある
+    if (settings.notify_on_publish === false) return 0;
     const targets = await resolveNotifyTargets(supabase, row, settings);
     if (targets.length === 0) return 0;
     const title = '新しいアンケート';
@@ -2204,8 +2207,8 @@ export function registerSurveyRoutes(app: Hono, deps: SurveyDeps): void {
         ? { imported: sync.imported, total: sync.total, syncedAt: sync.syncedAt, warnings: sync.warnings }
         : { imported: 0, total: 0, warnings: [sync.error] };
 
-      // 公開通知
-      await notifyPublished(supabase, deps, created, settings, {
+      // 公開通知（settings.notify_on_publish が false なら 0 件）
+      const notified = await notifyPublished(supabase, deps, created, settings, {
         id: user.id,
         name: user.user_metadata?.name || user.email || '',
       });
@@ -2213,6 +2216,7 @@ export function registerSurveyRoutes(app: Hono, deps: SurveyDeps): void {
       const fresh = (await loadSurvey(supabase, created.id)) || created;
       return c.json({
         success: true,
+        notified,
         survey: decorate(fresh, { userId: user.id, role: membership.role, includeSchema: true }),
         sync: syncPayload,
       });
@@ -2516,8 +2520,9 @@ export function registerSurveyRoutes(app: Hono, deps: SurveyDeps): void {
         return c.json({ error: 'アンケートの公開に失敗しました' }, 500);
       }
 
+      let notified = 0;
       if (isFirstPublish) {
-        await notifyPublished(supabase, deps, updated, readSettings(updated.settings), {
+        notified = await notifyPublished(supabase, deps, updated, readSettings(updated.settings), {
           id: user.id,
           name: user.user_metadata?.name || user.email || '',
         });
@@ -2525,6 +2530,7 @@ export function registerSurveyRoutes(app: Hono, deps: SurveyDeps): void {
 
       return c.json({
         success: true,
+        notified,
         survey: decorate(updated, { userId: user.id, role: membership?.role || null, includeSchema: true }),
       });
     } catch (error) {
