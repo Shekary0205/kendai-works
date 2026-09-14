@@ -229,11 +229,14 @@ export function ScheduleResultsMatrix({ candidates, responses, mineIds }: { cand
             const mine = !!mineIds?.has(r.id);
             return (
               <tr key={r.id}>
-                <td className="px-3 py-3 text-gray-800 border border-gray-200 truncate"
+                <td className="px-3 py-3 text-gray-800 border border-gray-200"
                   style={{ ...stickyName, backgroundColor: mine ? '#eef2ff' : '#fff', maxWidth: '160px', fontWeight: mine ? 700 : 400 }}
                   title={r.comment ? `${r.name}\n${r.comment}` : r.name}>
-                  {r.name}
-                  {mine && <span style={{ fontSize: '10px', marginLeft: '4px', color: '#4f46e5', fontWeight: 400 }}>(あなた)</span>}
+                  {/* 名前が長くても「(あなた)」が切れないよう、省略は名前側だけに掛ける */}
+                  <span className="flex items-center" style={{ minWidth: 0 }}>
+                    <span className="truncate" style={{ minWidth: 0 }}>{r.name}</span>
+                    {mine && <span className="flex-shrink-0" style={{ fontSize: '10px', marginLeft: '4px', color: '#4f46e5', fontWeight: 400 }}>(あなた)</span>}
+                  </span>
                 </td>
                 {candidates.map(cand => {
                   const m = r.marks?.[cand.id];
