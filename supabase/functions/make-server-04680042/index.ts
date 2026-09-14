@@ -21828,6 +21828,8 @@ app.get("/make-server-04680042/schedule-polls/by-token/:token", async (c) => {
   try {
     const token = c.req.param('token');
     if (!token) return c.json({ valid: false, error: 'トークンが必要です' }, 400);
+    // UUID でないトークン（リンクが途中で切れた等）は DB に投げると 22P02 で 500 になるため先に弾く
+    if (!SCHEDULE_UUID_RE.test(token)) return c.json({ valid: false, error: '無効なリンクです' }, 404);
 
     const supabase = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
@@ -21912,6 +21914,7 @@ app.post("/make-server-04680042/schedule-polls/by-token/:token/respond", async (
     const responseId = body.responseId ? body.responseId.toString() : null;
     const editToken = body.editToken ? body.editToken.toString() : null;
     if (!token) return c.json({ error: 'トークンが必要です' }, 400);
+    if (!SCHEDULE_UUID_RE.test(token)) return c.json({ error: '無効なリンクです' }, 404);
     if (!name) return c.json({ error: '名前を入力してください' }, 400);
 
     const supabase = createClient(
@@ -21973,6 +21976,7 @@ app.delete("/make-server-04680042/schedule-polls/by-token/:token/responses/:resp
     const token = c.req.param('token');
     const responseId = c.req.param('responseId');
     const editToken = (c.req.query('editToken') || '').toString() || null;
+    if (!SCHEDULE_UUID_RE.test(token || '')) return c.json({ error: '無効なリンクです' }, 404);
     const supabase = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
