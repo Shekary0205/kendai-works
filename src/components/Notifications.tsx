@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import { Bell, X, MessageSquare, Calendar, Users, CheckCircle, Trash2 } from 'lucide-react';
+import { Bell, X, MessageSquare, Calendar, Users, CheckCircle, Trash2, ClipboardList } from 'lucide-react';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
 
 export interface Notification {
   id: string;
-  type: 'chat_message' | 'task_assigned' | 'task_comment' | 'message' | 'comment' | 'schedule' | 'member' | 'task' | 'survey' | 'mention';
+  type: 'chat_message' | 'task_assigned' | 'task_comment' | 'message' | 'comment' | 'schedule' | 'member' | 'task' | 'survey' | 'survey_response' | 'mention';
   title: string;
   description: string;
   timestamp: Date;
@@ -42,6 +42,9 @@ export function Notifications({ notifications, onMarkAsRead, onMarkAllAsRead, on
         return <Calendar className="w-5 h-5 text-purple-600" />;
       case 'member':
         return <Users className="w-5 h-5 text-orange-600" />;
+      case 'survey':
+      case 'survey_response':
+        return <ClipboardList className="w-5 h-5 text-red-600" />;
       default:
         return <Bell className="w-5 h-5 text-gray-600" />;
     }

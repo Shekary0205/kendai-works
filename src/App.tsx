@@ -187,6 +187,9 @@ export default function App() {
   // userDataの現在の値を参照するためのref（onAuthStateChange内で使用）
   const userDataRef = useRef<UserData | null>(null);
   userDataRef.current = userData;
+  // 公開回答ページ（アンケート / 日程調整）を開いている間は SIGNED_IN で画面遷移しない
+  const currentScreenRef = useRef<ScreenType>(currentScreen);
+  currentScreenRef.current = currentScreen;
 
   useEffect(() => {
     // URLからエラーパラメータを検出（期限切れリンクなど）
@@ -647,6 +650,12 @@ export default function App() {
       }
 
       if (event === 'SIGNED_IN' && session?.user) {
+        // 公開回答ページ（?survey= / ?schedule= のリンク）を開いている最中は、
+        // ログイン済みでも回答画面から離脱させない
+        if (currentScreenRef.current === 'surveyResponse' || currentScreenRef.current === 'scheduleResponse') {
+          return;
+        }
+
         // 既にユーザーデータがある場合（バックグラウンドから復帰時など）はスキップ
         // これにより、ダッシュボード表示中に団体選択画面に戻されることを防ぐ
         if (userDataRef.current) {
@@ -981,7 +990,7 @@ export default function App() {
     return (
       <SurveyResponse
         token={surveyToken}
-        onExit={() => { window.location.href = window.location.pathname; }}
+        onExit={() => { window.location.href = '/'; }}
       />
     );
   }
