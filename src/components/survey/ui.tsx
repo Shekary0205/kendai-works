@@ -495,7 +495,8 @@ export function toast(message: string, opts: { tone?: ToastTone; actionLabel?: s
   window.dispatchEvent(new CustomEvent(TOAST_EVENT, { detail: ev }));
 }
 
-export function ToastHost({ bottom = 24 }: { bottom?: number }) {
+/** 全画面ビューのフッター（約 68px）に被らないよう既定は 84px 上に出す */
+export function ToastHost({ bottom = 84 }: { bottom?: number }) {
   const [items, setItems] = useState<ToastEvent[]>([]);
   const timers = useRef<Map<number, number>>(new Map());
   useEffect(() => {

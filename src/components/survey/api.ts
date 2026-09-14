@@ -94,6 +94,14 @@ export const updateViewers = (organizationId: string, surveyId: string, viewerId
 export const getShareLink = (organizationId: string, surveyId: string) =>
   request<{ success: true; token: string }>(`/surveys/${organizationId}/${surveyId}/share-link`, { method: 'POST' });
 
+/** 未回答者へリマインド通知（作成者/管理者。24 時間に 1 回） */
+export const remindNonRespondents = (organizationId: string, surveyId: string) =>
+  request<{ success: true; notified: number; nextAllowedAt: string }>(`/surveys/${organizationId}/${surveyId}/remind`, { method: 'POST' });
+
+/** 未回答者一覧（送信先メンバー − 回答者。Google フォームはメール突合） */
+export const listNonRespondents = (organizationId: string, surveyId: string) =>
+  request<{ success: true; targets: number; nonRespondents: { id: string; name: string }[]; lastRemindedAt: string | null }>(`/surveys/${organizationId}/${surveyId}/non-respondents`);
+
 export const uploadSurveyMedia = (organizationId: string, surveyId: string, file: File) => {
   const fd = new FormData();
   fd.append('file', file);

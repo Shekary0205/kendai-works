@@ -83,6 +83,17 @@ index.ts 側の編集は 3 箇所のみ:
 ### POST `/surveys/:organizationId/:surveyId/share-link`
 - メンバー。`{ success, token: public_token, url: null }`（URL はフロントが `${origin}${pathname}?survey=${token}` で組む）。
 
+### GET `/surveys/:organizationId/:surveyId/non-respondents`
+- can_view_results。送信先（`target_type==='members'` なら target_members、それ以外は団体全メンバー）から回答者（`user_id` 一致、Google 型は `respondent_email` とユーザーの email の突合も）を除いた一覧。
+- 返却 `{ success, targets: number, nonRespondents: [{ id, name }], lastRemindedAt: string | null }`（`lastRemindedAt` は `settings.last_reminded_at`）。
+
+### POST `/surveys/:organizationId/:surveyId/remind`
+- can_edit。未回答者へ通知（type `survey`, title `回答のお願い`, message `「{title}」がまだ未回答です`, link `survey:<id>`）。前回から 24 時間未満なら 429 `{ error: 'リマインドは 24 時間に 1 回までです', nextAllowedAt }`。締切済み/下書きは 400。
+- 成功時 `settings.last_reminded_at` を更新。返却 `{ success, notified, nextAllowedAt }`。
+
+### 一覧の `has_responded`（Google フォーム型）
+- `source_type==='google_form'` は `survey_form_responses.respondent_email` がユーザーの email（大文字小文字無視）と一致する回答があれば `has_responded=true`。
+
 ### POST `/surveys/:organizationId/:surveyId/media`
 - can_edit。multipart `file`（画像のみ、10MB）。保存先 `survey-files/<org>/<surveyId>/media/<uuid>.<ext>`。返却 `{ success, path, url }`。
 
