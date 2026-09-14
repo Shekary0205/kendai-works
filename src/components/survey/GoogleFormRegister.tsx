@@ -35,13 +35,65 @@ import { useBackButtonClose } from '../../hooks/useBackButtonClose';
 // ============================================================
 
 const AUTO_VALUE = '__auto__';
-const TIMESTAMP_RE = /^(タイムスタンプ|timestamp)$/i;
-const EMAIL_RE = /^(メール\s?アドレス|email\s?address)$/i;
+// サーバー（survey_google.ts）の検出と同じ判定にする。ここがずれると
+// 「回答者（メール）」バッジと回答済み判定の説明文が実態と食い違う。
+const TIMESTAMP_RE = /^(タイムスタンプ|timestamp|送信日時|回答日時|受付日時)$/i;
+const EMAIL_RE = /^(メールアドレス|メール\s*アドレス|メール|email\s*address|e-?mail|email)$/i;
+const GRID_HEADER_RE = /^(.*?\S)\s*(?:\[([^[\]]+)\]|［([^［］]+)］|（([^（）]+)）)\s*$/;
 const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
 
 /** columnOverrides のキー。シート由来はヘッダー、Forms API 由来は questionId で安定させる */
 function overrideKeyOf(item: SurveyItem): string {
   return item.gf?.header || item.gf?.forms_question_id || item.gf?.forms_item_id || item.id;
+}
+
+/** 「{設問} [{行}]」形式の見出しから接頭辞（グリッドの上書きキー）を取り出す */
+function gridPrefixOf(header: string): string | null {
+  const m = header.match(GRID_HEADER_RE);
+  if (!m) return null;
+  const prefix = (m[1] || '').trim();
+  const row = (m[2] || m[3] || m[4] || '').trim();
+  return prefix && row ? prefix : null;
+}
+
+/**
+ * 今のプレビューで意味を持つ上書きキー。
+ * サーバーは「表示しない」設問を Forms API 経路・シート経路のどちらでもスキーマから外すので、
+ * シート取り込みではヘッダー行（gf_headers）とグリッド接頭辞も照合先に入れる。
+ * 取り込み方が変わるとキー体系（見出し ↔ questionId）ごと変わり、古いキーはここに現れなくなる。
+ */
+function resolvableOverrideKeys(preview: GooglePreview | null): Set<string> {
+  const keys = new Set<string>();
+  if (!preview) return keys;
+  const add = (v: string | null | undefined) => {
+    if (!v) return;
+    keys.add(v);
+    const t = v.trim();
+    if (t) keys.add(t);
+  };
+  for (const section of preview.schema.sections) {
+    for (const item of section.items) {
+      add(item.id);
+      add(item.gf?.header);
+      add(item.gf?.forms_question_id);
+      add(item.gf?.forms_item_id);
+      for (const h of Object.values(item.gf?.row_headers || {})) {
+        add(h);
+        add(gridPrefixOf(h.trim()));
+      }
+    }
+  }
+  for (const h of preview.schema.gf_headers || []) {
+    add(h);
+    add(gridPrefixOf(h.trim()));
+  }
+  return keys;
+}
+
+/** プレビューの取り込み対象。ここが変わると上書きキーの体系も変わる */
+function previewIdentity(preview: GooglePreview): string {
+  const l = preview.link;
+  return [preview.mode, l.form_id || '', l.spreadsheet_id || '', l.sheet_id ?? ''].join('|');
 }
 
 /** 推定根拠・サンプル（preview の schema から読み取れる範囲で出す） */
@@ -115,6 +167,40 @@ function countQuestions(preview: GooglePreview | null): number {
 // ============================================================
 // マッピング行
 // ============================================================
+
+/** 「表示しない」にすると rows から消えるため、行の見た目に必要な情報だけ覚えておく */
+interface RowMemo {
+  label: string;
+  type: QuestionType;
+  /** Forms API から取れた設問（種類は変更不可） */
+  fromForms: boolean;
+}
+
+/** 非表示にした設問の名前を、保存済みのスキーマから拾えるだけ拾う（編集モードの初期値） */
+function memoFromSurvey(survey: Survey | null | undefined): Record<string, RowMemo> {
+  const out: Record<string, RowMemo> = {};
+  if (!survey) return out;
+  for (const section of survey.schema?.sections || []) {
+    for (const item of section.items || []) {
+      if (!isQuestionType(item.type)) continue;
+      out[overrideKeyOf(item)] = {
+        label: item.title || item.gf?.header || '（無題の設問）',
+        type: item.type,
+        fromForms: !!item.gf?.forms_question_id || !!item.gf?.forms_item_id,
+      };
+    }
+  }
+  // 非表示にした設問はスキーマから外れているので、保存済みの上書き設定に残した名前を使う
+  for (const [key, ov] of Object.entries(survey.google_form?.column_overrides || {})) {
+    if (!ov?.hidden || out[key]) continue;
+    out[key] = {
+      label: ov.label || '（名前を取得できない設問）',
+      type: ov.type || 'short_text',
+      fromForms: false,
+    };
+  }
+  return out;
+}
 
 interface MapRow {
   key: string;
@@ -273,12 +359,20 @@ export function GoogleFormRegister({
   const [viewers, setViewers] = useState<string[]>(existing?.settings.result_viewers || []);
   const [anonymous, setAnonymous] = useState(!!existing?.settings.anonymous_results);
   const [notify, setNotify] = useState(existing ? !!existing.settings.notify_on_response : true);
+  const [notifyOnPublish, setNotifyOnPublish] = useState(existing ? existing.settings.notify_on_publish !== false : true);
 
   // ---- UI 状態 ---------------------------------------------
   const [mapExpanded, setMapExpanded] = useState(false);
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const [draft, setDraft] = useState<ColumnOverride>({});
   const [picker, setPicker] = useState<null | 'target' | 'viewers'>(null);
+  /**
+   * 「表示しない」にした設問の記憶。
+   * サーバーは hidden の設問をスキーマから外す（Forms API 経路では gf_headers も返さない）ので、
+   * 画面を開き直すと名前も種類も分からなくなる。隠した時点でここに控え、編集モードでは
+   * 保存済みスキーマからも復元する。
+   */
+  const [hiddenInfo, setHiddenInfo] = useState<Record<string, RowMemo>>(() => memoFromSurvey(existing));
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -290,7 +384,10 @@ export function GoogleFormRegister({
   const titleTouched = useRef(isEdit);
   const descTouched = useRef(isEdit);
   const didInitial = useRef(false);
-  const labelMemo = useRef<Record<string, string>>({});
+  /** 今のプレビューで見えている行の記憶（同じセッション内で「表示しない」にしても名前を出せる） */
+  const rowMemo = useRef<Record<string, RowMemo>>({});
+  /** 直近のプレビューの取り込み対象（変わったら古い上書きキーを捨てる） */
+  const identityRef = useRef<string | null>(null);
   /** 直近で成功したプレビューの入力内容（同じ内容なら投げ直さない） */
   const lastOkSig = useRef<string | null>(null);
   /** 実行中のプレビューの入力内容（同じ内容の二重送信を防ぐ） */
@@ -450,8 +547,43 @@ export function GoogleFormRegister({
     return list;
   }, [preview, overrides]);
 
+  /**
+   * 取り込み方（Forms API / シート）や対象が変わったら、もう解決できない上書きキーを捨てる。
+   * 見出しキーと questionId キーは体系が違うので、残すとサーバーに無視されたまま
+   * 「表示しない」の幽霊行として残り続ける（同じ設問が生きた行と 2 回出る）。
+   * ラベルの記憶も作り直す。※ rows のラベル記憶より先に実行されるよう、この順で宣言する。
+   */
   useEffect(() => {
-    for (const r of rows) labelMemo.current[r.key] = r.label;
+    if (!preview) return;
+    const id = previewIdentity(preview);
+    const switched = identityRef.current !== null && identityRef.current !== id;
+    identityRef.current = id;
+    if (!switched) return;
+    rowMemo.current = {};
+    const keys = resolvableOverrideKeys(preview);
+    setOverrides((prev) => {
+      const next: Record<string, ColumnOverride> = {};
+      let dropped = 0;
+      for (const [k, v] of Object.entries(prev)) {
+        if (keys.has(k)) next[k] = v;
+        else dropped += 1;
+      }
+      return dropped > 0 ? next : prev;
+    });
+    // 捨てた上書きキーの記憶も一緒に落とす（別の取り込み方の幽霊行にしない）
+    setHiddenInfo((prev) => {
+      const next: Record<string, RowMemo> = {};
+      let dropped = 0;
+      for (const [k, v] of Object.entries(prev)) {
+        if (keys.has(k)) next[k] = v;
+        else dropped += 1;
+      }
+      return dropped > 0 ? next : prev;
+    });
+  }, [preview]);
+
+  useEffect(() => {
+    for (const r of rows) rowMemo.current[r.key] = { label: r.label, type: r.type, fromForms: r.fromForms };
   }, [rows]);
 
   /** 固定列（タイムスタンプ / メール）。シート取り込みのときだけ出す */
@@ -476,22 +608,42 @@ export function GoogleFormRegister({
 
   /**
    * 「表示しない」にした設問。
-   * サーバーが実際にプレビューから外したものだけを出す（rows に残っている＝まだ効いていない
-   * ので、二重表示にしない。Forms API 由来はキー体系が違って上書きが効かないことがある）
+   * サーバーは hidden の設問をスキーマから外すので、ここに出さないと **二度と戻せなくなる**。
+   * そのため解決できるキーかどうかでは絞らず、hidden の上書きは必ず 1 行出す
+   * （rows に残っているものはまだ効いていないだけなので、そちらを優先して二重表示を避ける）。
+   * 取り込み方が変わって意味を失ったキーは、上の identity 切替の effect が捨てる。
+   * 名前は「今の行 → 隠したときの記憶 → 保存済みスキーマ」の順に拾い、どれも無ければ総称で出す。
    */
-  const hiddenRows = useMemo(
-    () => Object.entries(overrides)
-      .filter(([, v]) => v.hidden)
-      .map(([key]) => ({ key, label: labelMemo.current[key] || key }))
-      .filter((h) => !rows.some((r) => r.key === h.key)),
-    [overrides, rows],
-  );
+  const hiddenRows = useMemo(() => {
+    if (!preview) return [];
+    return Object.entries(overrides)
+      .filter(([, v]) => !!v.hidden)
+      .map(([key]) => {
+        const memo = rowMemo.current[key] || hiddenInfo[key] || null;
+        return {
+          key,
+          label: memo ? memo.label : '（名前を取得できない設問）',
+          type: memo ? memo.type : null,
+          fromForms: memo ? memo.fromForms : preview.mode === 'forms_api',
+          unknown: !memo,
+        };
+      })
+      .filter((h) => !rows.some((r) => r.key === h.key));
+  }, [overrides, rows, preview, hiddenInfo]);
 
   const hasEmailColumn = fixedHeaders.some((h) => h.kind === 'email');
   const hasMultiple = rows.some((r) => r.type === 'multiple');
   const editingRow = editingKey ? rows.find((r) => r.key === editingKey) || null : null;
   const editingHidden = editingKey ? !!overrides[editingKey]?.hidden : false;
-  const editingLabel = editingRow?.label || (editingKey ? labelMemo.current[editingKey] || editingKey : '');
+  /**
+   * 「表示しない」にした設問は rows に居ないので editingRow が null になる。
+   * そのまま描くと Forms API 由来でも種類 select が有効になり、サーバーが捨てる上書きを
+   * 受け付けてしまう（applyFormsOverrides は hidden 以外を見ない）。記憶から補う。
+   */
+  const editingMemo = editingKey ? (rowMemo.current[editingKey] || hiddenInfo[editingKey] || null) : null;
+  const editingFromForms = editingRow ? editingRow.fromForms : (editingMemo ? editingMemo.fromForms : preview?.mode === 'forms_api');
+  const editingType: QuestionType | null = editingRow ? editingRow.type : (editingMemo ? editingMemo.type : null);
+  const editingLabel = editingRow?.label || editingMemo?.label || (editingKey ? '（名前を取得できない設問）' : '');
 
   const memberName = useCallback((id: string) => {
     const m = members.find((x) => x.id === id);
@@ -547,13 +699,27 @@ export function GoogleFormRegister({
 
   const applyDraft = () => {
     if (!editingKey) return;
+    const key = editingKey;
     const next: Record<string, ColumnOverride> = { ...overrides };
     const clean: ColumnOverride = {};
     if (draft.type) clean.type = draft.type;
     if (draft.hidden) clean.hidden = true;
     if (draft.options && draft.options.length) clean.options = draft.options;
-    if (!clean.type && !clean.hidden && !clean.options) delete next[editingKey];
-    else next[editingKey] = clean;
+    if (!clean.type && !clean.hidden && !clean.options) delete next[key];
+    else next[key] = clean;
+    // 隠すとサーバーがスキーマから外すので、名前と種類は隠す前にここへ控える
+    if (clean.hidden) {
+      const memo: RowMemo = rowMemo.current[key] || hiddenInfo[key] || {
+        label: editingLabel,
+        type: editingType || 'short_text',
+        fromForms: !!editingFromForms,
+      };
+      setHiddenInfo((prev) => ({ ...prev, [key]: memo }));
+      // 端末をまたいでも名前を出せるよう、上書き設定そのものにも保存する
+      // （Edge の sanitizeColumnOverrides が label を通す）
+      if (memo.label && memo.label !== '（名前を取得できない設問）') clean.label = memo.label;
+      next[key] = clean;
+    }
     setOverrides(next);
     setEditingKey(null);
     schedulePreview(500, { overrides: next, silent: true });
@@ -566,6 +732,7 @@ export function GoogleFormRegister({
     result_viewers: viewers,
     anonymous_results: anonymous,
     notify_on_response: notify,
+    notify_on_publish: notifyOnPublish,
   });
 
   const handleSubmit = async () => {
@@ -591,7 +758,8 @@ export function GoogleFormRegister({
           !sameIds(settings.target_members || [], existing.settings.target_members || []) ||
           !sameIds(settings.result_viewers || [], existing.settings.result_viewers || []) ||
           settings.anonymous_results !== existing.settings.anonymous_results ||
-          settings.notify_on_response !== existing.settings.notify_on_response;
+          settings.notify_on_response !== existing.settings.notify_on_response ||
+          settings.notify_on_publish !== existing.settings.notify_on_publish;
         if (changed) {
           const up = await updateSurvey(organizationId, existing.id, { title: title.trim(), description, settings });
           latestSurvey = { ...latestSurvey, ...up.survey };
@@ -607,8 +775,11 @@ export function GoogleFormRegister({
           columnOverrides: Object.keys(overrides).length ? overrides : undefined,
           settings: buildSettings(),
         });
+        // UX §5.5 / §9.1: 通知した人数はサーバーが返す（通知 OFF・対象なしなら 0）
+        const notified = res.notified ?? 0;
         const imported = res.sync?.imported ?? 0;
-        toast(imported > 0 ? `登録しました。回答を ${imported} 件取り込みました` : '登録しました');
+        const head = notified > 0 ? `登録しました。送信先 ${notified} 人に通知を送りました` : '登録しました';
+        toast(imported > 0 ? `${head}（回答 ${imported} 件を取り込みました）` : head);
         onDone(res.survey, res.sync);
       }
     } catch (e) {
@@ -624,7 +795,27 @@ export function GoogleFormRegister({
     ? <Badge tone="green" icon={<CheckCircle2 className="w-3 h-3" />}>Forms API</Badge>
     : <Badge tone="amber" icon={<AlertTriangle className="w-3 h-3" />}>シート推定</Badge>;
 
-  const visibleRows = rows.length >= 5 && !mapExpanded ? [] : rows;
+  // 折りたたみは非表示行も一緒に畳む（グレーの 1 行だけが残って「設問が 1 件」に見えないように）
+  const mapRowCount = rows.length + hiddenRows.length;
+  const mapCollapsed = mapRowCount >= 5 && !mapExpanded;
+  const visibleRows = mapCollapsed ? [] : rows;
+  const visibleHiddenRows = mapCollapsed ? [] : hiddenRows;
+
+  // 番号は固定する。検証中は「取り込み結果」をプレースホルダ（または前回の結果）で出し続け、
+  // 3 → 4 → 5 が数百ミリ秒だけ 3 → 4 に詰まる（＝番号が動く）ことを防ぐ。
+  const showResultCard = !!preview;
+  const showResultPlaceholder = !preview;
+  let stepN = 0;
+  const stepUrl = (stepN += 1);
+  const stepShare = (stepN += 1);
+  const stepResult = (stepN += 1);
+  const stepMapping = (stepN += 1);
+  const stepApp = (stepN += 1);
+
+  // 回答済み判定は Edge が「回答のメールアドレス ↔ メンバーのメール」で自動判定する（UX §9.1）。
+  // Forms API 経路はプレビューにメール列が出ないため、断定できる（＝メール列が無いと分かる）
+  // シート取り込みのときだけ「収集していない」と言い切る。
+  const emailMatching = !!preview && (hasEmailColumn || preview.mode === 'forms_api');
 
   return (
     <>
@@ -649,7 +840,7 @@ export function GoogleFormRegister({
         {/* 1 URL */}
         <Card>
           <SectionTitle sub="フォームの URL を貼り付けると、設問と回答を読み込みます">
-            1. Google フォームを登録
+            {stepUrl}. Google フォームを登録
           </SectionTitle>
           <div className="space-y-3">
             <Field
@@ -748,7 +939,7 @@ export function GoogleFormRegister({
         {/* 2 サービスアカウントに共有 */}
         <Card>
           <SectionTitle sub="このアドレスに共有しないと、設問と回答を読み込めません">
-            2. サービスアカウントに共有
+            {stepShare}. サービスアカウントに共有
           </SectionTitle>
           {config && !config.configured ? (
             <Banner tone="error">Google 連携が設定されていません。管理者に連絡してください。</Banner>
@@ -774,9 +965,9 @@ export function GoogleFormRegister({
         </Card>
 
         {/* 3 取り込み結果（未検証のときも番号を飛ばさないようプレースホルダを出す） */}
-        {!offline && !verifying && !previewError && !preview && (
+        {showResultPlaceholder && (
           <Card className="opacity-50">
-            <SectionTitle sub="URL を確認すると、結果がここに出ます。">3. 取り込み結果</SectionTitle>
+            <SectionTitle sub="URL を確認すると、結果がここに出ます。">{stepResult}. 取り込み結果</SectionTitle>
           </Card>
         )}
 
@@ -808,7 +999,7 @@ export function GoogleFormRegister({
         )}
 
         {/* 3 取り込み結果 */}
-        {preview && !verifying && (
+        {showResultCard && preview && (
           <Card>
             <SectionTitle
               sub={preview.mode === 'forms_api'
@@ -816,7 +1007,7 @@ export function GoogleFormRegister({
                 : '回答スプレッドシートから読み込みました。設問の種類は推定です'}
               right={modeBadge}
             >
-              3. 取り込み結果
+              {stepResult}. 取り込み結果
             </SectionTitle>
             <div className="space-y-3">
               <p className="text-xs text-gray-500">
@@ -875,10 +1066,10 @@ export function GoogleFormRegister({
 
         {/* 4 設問の確認 */}
         <Card className={dimmed}>
-          <SectionTitle sub="種類をタップすると、取り込み方を変えられます">4. 設問の確認</SectionTitle>
+          <SectionTitle sub="種類をタップすると、取り込み方を変えられます">{stepMapping}. 設問の確認</SectionTitle>
 
-          {rows.length === 0 && !preview && <p className="text-sm text-gray-500">URL を確認すると、設問の一覧がここに出ます。</p>}
-          {rows.length === 0 && !!preview && <p className="text-sm text-gray-500">設問が見つかりませんでした。回答スプレッドシートの URL も入力してみてください。</p>}
+          {mapRowCount === 0 && !preview && <p className="text-sm text-gray-500">URL を確認すると、設問の一覧がここに出ます。</p>}
+          {mapRowCount === 0 && !!preview && <p className="text-sm text-gray-500">設問が見つかりませんでした。回答スプレッドシートの URL も入力してみてください。</p>}
 
           {fixedHeaders.map((h) => (
             <div key={h.header} className="flex items-start gap-2 py-2" style={{ borderBottom: '1px solid var(--color-gray-100)' }}>
@@ -891,9 +1082,9 @@ export function GoogleFormRegister({
             <p className="text-xs text-gray-500 py-2">メールアドレスの列がないため、回答者は「回答 #n」と表示されます</p>
           )}
 
-          {rows.length >= 5 && !mapExpanded && (
+          {mapCollapsed && (
             <button type="button" className="text-sm text-blue-600 flex items-center gap-1" style={{ minHeight: 44, fontWeight: 600 }} onClick={() => setMapExpanded(true)}>
-              {rows.length} 件の設問を確認
+              {mapRowCount} 件の設問を確認
               <ChevronDown className="w-4 h-4" />
             </button>
           )}
@@ -922,7 +1113,7 @@ export function GoogleFormRegister({
             </div>
           ))}
 
-          {hiddenRows.map((h) => (
+          {visibleHiddenRows.map((h) => (
             <div
               key={h.key}
               role="button"
@@ -932,9 +1123,12 @@ export function GoogleFormRegister({
               onClick={() => openRowEditor(h.key)}
               onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openRowEditor(h.key); } }}
             >
-              <span className="text-sm truncate flex-1 min-w-0 text-gray-500">{h.label}</span>
+              <div className="flex-1 min-w-0">
+                <p className="text-sm truncate text-gray-500">{h.label}</p>
+                {h.unknown && <p className="text-xs text-gray-400">タップすると、もう一度取り込めます</p>}
+              </div>
               <Badge tone="gray">表示しない</Badge>
-              <ChevronRight className="w-4 h-4 text-gray-400" />
+              <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
             </div>
           ))}
 
@@ -947,7 +1141,7 @@ export function GoogleFormRegister({
 
         {/* 5 アプリでの扱い */}
         <Card className={dimmed}>
-          <SectionTitle sub="アプリの一覧・集計での見せ方を決めます">5. アプリでの扱い</SectionTitle>
+          <SectionTitle sub="アプリの一覧・集計での見せ方を決めます">{stepApp}. アプリでの扱い</SectionTitle>
           <div className="space-y-4">
             <Field label="締切（表示用）" hint="Google フォーム側の受付は自動では止まりません">
               <div className="flex items-center gap-2">
@@ -1004,6 +1198,15 @@ export function GoogleFormRegister({
               </div>
             </Field>
 
+            {/* 回答済み判定（UX §9.1: 選択式は廃止。メール一致で自動判定する旨だけを出す） */}
+            {!!preview && (
+              <p className="text-xs text-gray-500 break-words">
+                {emailMatching
+                  ? '回答したメールアドレスと一致するメンバーを自動で「回答済み」にします'
+                  : 'このフォームはメールアドレスを収集していないため、誰が回答したかは判別できません（未回答バッジは表示されません）'}
+              </p>
+            )}
+
             <Toggle
               on={anonymous}
               onChange={setAnonymous}
@@ -1017,6 +1220,15 @@ export function GoogleFormRegister({
               label={<span className="flex items-center gap-1"><Bell className="w-4 h-4 text-gray-400" />新着回答を通知</span>}
               hint="同期で回答が増えたときに、作成者と閲覧者に通知します"
             />
+
+            {!isEdit && (
+              <Toggle
+                on={notifyOnPublish}
+                onChange={setNotifyOnPublish}
+                label="登録時に送信先へ通知する"
+                hint="オフにすると、すでに周知済みのフォームを静かに追加できます"
+              />
+            )}
           </div>
         </Card>
 
@@ -1040,20 +1252,24 @@ export function GoogleFormRegister({
         <div className="space-y-4">
           <Field
             label="種類"
-            hint={editingRow?.fromForms
+            hint={editingFromForms
               ? 'Forms API から取得した設問です。種類は変更できません（非表示にはできます）'
               : '「自動」のままにすると、列の値から推定します'}
           >
             <SelectInput
-              value={editingRow?.fromForms ? editingRow.type : (draft.type || AUTO_VALUE)}
-              disabled={!!editingRow?.fromForms}
-              className={editingRow?.fromForms ? 'text-gray-500' : undefined}
+              value={editingFromForms ? (editingType || AUTO_VALUE) : (draft.type || AUTO_VALUE)}
+              disabled={!!editingFromForms}
+              className={editingFromForms ? 'text-gray-500' : undefined}
               onChange={(e) => {
                 const v = e.target.value;
                 setDraft((d) => ({ ...d, type: v === AUTO_VALUE ? undefined : (v as QuestionType) }));
               }}
             >
-              <option value={AUTO_VALUE}>自動{editingRow && !editingRow.fromForms ? `（今: ${ITEM_TYPE_META[editingRow.type].label}）` : ''}</option>
+              <option value={AUTO_VALUE}>
+                {editingFromForms
+                  ? 'Google フォームの設定のまま'
+                  : `自動${editingType ? `（今: ${ITEM_TYPE_META[editingType].label}）` : ''}`}
+              </option>
               {CREATABLE_QUESTION_TYPES.map((t) => (
                 <option key={t} value={t}>{ITEM_TYPE_META[t].label}</option>
               ))}
@@ -1067,9 +1283,9 @@ export function GoogleFormRegister({
             hint="集計・表・出力から外します（すでに取り込んだ回答は残ります）"
           />
 
-          {!editingRow?.fromForms
+          {!editingFromForms
             && (draft.type === 'single' || draft.type === 'multiple' || draft.type === 'dropdown'
-              || (!draft.type && (editingRow?.type === 'single' || editingRow?.type === 'multiple' || editingRow?.type === 'dropdown'))) && (
+              || (!draft.type && (editingType === 'single' || editingType === 'multiple' || editingType === 'dropdown'))) && (
             <Field
               label="選択肢（1 行に 1 つ）"
               hint="選択肢そのものに「, 」が含まれる場合は、ここに入力すると正しく分割できます"

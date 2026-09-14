@@ -687,6 +687,9 @@ function sanitizeColumnOverrides(raw: any): Record<string, ColumnOverride> | und
     const type = String(src.type || '');
     if (isQuestionType(type)) ov.type = type as ColumnOverride['type'];
     if (src.hidden === true) ov.hidden = true;
+    // 非表示にした設問を編集画面で復元表示するためのラベル
+    const label = str(src.label, MAX_SHORT_STR);
+    if (label) ov.label = label;
     if (Array.isArray(src.options)) {
       const options: string[] = [];
       const seen = new Set<string>();

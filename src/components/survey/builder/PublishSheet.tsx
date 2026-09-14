@@ -9,8 +9,8 @@
  */
 import React, { useEffect, useState } from 'react';
 import { AlertCircle, ChevronRight } from 'lucide-react';
-import { Banner, BottomSheet, Button, COLORS, deadlineLabel, formatDateTimeJa } from '../ui';
-import { allQuestions, type Survey } from '../schema';
+import { Banner, BottomSheet, Button, COLORS, deadlineLabel, formatDateTimeJa, Toggle } from '../ui';
+import { allQuestions, type Survey, type SurveySettings } from '../schema';
 
 export type SettingsFocusGroup = 'accepting' | 'method' | 'respondent' | 'display' | 'results' | 'notify';
 
@@ -31,6 +31,8 @@ export interface PublishSheetProps {
   onPublishAndCopy?: () => Promise<void>;
   /** 任意（契約への追加）: 「変更 →」で設定シートへ切り替える */
   onOpenSettings?: (group: SettingsFocusGroup) => void;
+  /** 任意（契約への追加）: 公開直前に「送信先に通知を送る」を切り替える（UX §2.11） */
+  onChangeSettings?: (next: SurveySettings) => void;
 }
 
 function InfoRow({ label, value, onChange, changeLabel = '変更' }: { label: string; value: string; onChange?: () => void; changeLabel?: string }) {
@@ -49,7 +51,7 @@ function InfoRow({ label, value, onChange, changeLabel = '変更' }: { label: st
 }
 
 export function PublishSheet({
-  open, onClose, survey, issues, publishing, onPublish, onJumpToIssue, onPublishAndCopy, onOpenSettings,
+  open, onClose, survey, issues, publishing, onPublish, onJumpToIssue, onPublishAndCopy, onOpenSettings, onChangeSettings,
 }: PublishSheetProps) {
   const [error, setError] = useState<string | null>(null);
   const [lastCopy, setLastCopy] = useState(false);
@@ -148,6 +150,22 @@ export function PublishSheet({
           <InfoRow label="結果" value={viewerText} onChange={onOpenSettings ? () => onOpenSettings('results') : undefined} />
           <InfoRow label="回答方法" value={methodText} onChange={onOpenSettings ? () => onOpenSettings('method') : undefined} />
         </div>
+
+        {/* 公開の直前に通知の有無を確認・変更できるようにする（UX §2.11 / §9.1 notify_on_publish） */}
+        {onChangeSettings ? (
+          <Toggle
+            on={settings.notify_on_publish !== false}
+            onChange={(v) => onChangeSettings({ ...settings, notify_on_publish: v })}
+            label="送信先に通知を送る"
+            hint="公開と同時に、送信先のメンバーへお知らせを送ります"
+          />
+        ) : (
+          <InfoRow
+            label="通知"
+            value={settings.notify_on_publish !== false ? '送信先に通知を送る' : '通知しない'}
+            onChange={onOpenSettings ? () => onOpenSettings('notify') : undefined}
+          />
+        )}
 
         {warnings.length > 0 && (
           <Banner tone="warning">

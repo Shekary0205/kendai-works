@@ -319,6 +319,12 @@ export function SettingsSheet({
         <div className="space-y-2" ref={(el) => { groupRefs.current.notify = el; }}>
           <GroupTitle>通知</GroupTitle>
           <Toggle
+            label="公開時に送信先へ通知する"
+            hint="初回公開のときだけ送ります。オフにすると、すでに周知済みのフォームを静かに公開できます"
+            on={settings.notify_on_publish !== false}
+            onChange={(v) => set('notify_on_publish', v)}
+          />
+          <Toggle
             label="新着回答を通知"
             hint="作成者と閲覧者に通知します（1 時間に 1 回にまとめます）"
             on={settings.notify_on_response}

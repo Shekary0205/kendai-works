@@ -275,7 +275,8 @@ export function Histogram({ distribution, average, median, minLabel, maxLabel, o
   return (
     <div>
       <div className="grid grid-cols-3 gap-2">
-        <Stat label="平均" value={average === null || average === undefined ? '—' : String(average)} />
+        {/* 平均は小数 1 桁に揃える（UX §4.1「平均 4.2 / 5」。schema 側は 2 桁丸めなので 3.14 と 3.2 が混ざる） */}
+        <Stat label="平均" value={average === null || average === undefined ? '—' : average.toFixed(1)} />
         <Stat label="中央値" value={med === null || med === undefined ? '—' : String(med)} />
         <Stat label="回答" value={String(answered)} />
       </div>

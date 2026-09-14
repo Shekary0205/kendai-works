@@ -114,7 +114,7 @@ export function IconButton({ tone = 'gray', label, className, style, children, .
     : tone === 'green' ? 'text-green-600 hover:bg-gray-100'
     : 'text-gray-500 hover:text-gray-900 hover:bg-gray-100';
   return (
-    <button type="button" title={label} aria-label={label} className={cx('inline-flex items-center justify-center rounded-lg transition-colors disabled:opacity-50 flex-shrink-0', toneCls, className)} style={{ width: 40, height: 40, ...(style || {}) }} {...rest}>
+    <button type="button" title={label} aria-label={label} className={cx('inline-flex items-center justify-center rounded-lg transition-colors disabled:opacity-50 flex-shrink-0', toneCls, className)} style={{ width: 44, height: 44, ...(style || {}) }} {...rest}>
       {children}
     </button>
   );
@@ -151,7 +151,7 @@ export function Chip({ selected, children, className, style, ...rest }: React.Bu
       type="button"
       aria-pressed={!!selected}
       className={cx('inline-flex items-center gap-1 rounded-full border transition-colors whitespace-nowrap flex-shrink-0', selected ? 'bg-blue-500 text-white border-blue-500' : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50', className)}
-      style={{ minHeight: 40, padding: '0 12px', fontSize: 13, fontWeight: 600, ...(style || {}) }}
+      style={{ minHeight: 44, padding: '0 12px', fontSize: 13, fontWeight: 600, ...(style || {}) }}
       {...rest}
     >
       {selected && <Check className="w-3 h-3" />}
@@ -163,6 +163,14 @@ export function Chip({ selected, children, className, style, ...rest }: React.Bu
 // ============================================================
 // トグル
 // ============================================================
+/**
+ * スイッチ。
+ * ON/OFF の色は **inline style** で塗る（`bg-blue-500` / `bg-gray-300` のクラスは使わない）。
+ * themes.css の win98 は `button[class*="bg-"]` の背景を面色で `!important` 上書きするため、
+ * クラスで塗ると ON と OFF が同じ灰色になり区別できなくなる。トークン参照なので配色はテーマに追従する。
+ * つまみも同じ理由で `bg-white` を使わない（`[class*="bg-white"][class*="rounded"]` に拾われる）。
+ * 筐体のクラス `w-12 h-6 rounded-full` はテーマ側のセレクタが見ているので変えないこと。
+ */
 export function Toggle({ on, onChange, label, hint, disabled }: { on: boolean; onChange: (v: boolean) => void; label?: React.ReactNode; hint?: React.ReactNode; disabled?: boolean }) {
   const control = (
     <button
@@ -171,9 +179,10 @@ export function Toggle({ on, onChange, label, hint, disabled }: { on: boolean; o
       aria-checked={on}
       disabled={disabled}
       onClick={() => onChange(!on)}
-      className={cx('relative w-12 h-6 rounded-full transition-colors flex-shrink-0 disabled:opacity-50', on ? 'bg-blue-500' : 'bg-gray-300')}
+      className="relative w-12 h-6 rounded-full transition-colors flex-shrink-0 disabled:opacity-50"
+      style={{ backgroundColor: on ? 'var(--color-blue-500)' : 'var(--color-gray-300)' }}
     >
-      <div className="absolute bg-white rounded-full transition-transform" style={{ top: 2, left: 2, width: 20, height: 20, transform: on ? 'translateX(24px)' : 'translateX(0)' }} />
+      <span className="absolute rounded-full transition-transform" style={{ top: 2, left: 2, width: 20, height: 20, backgroundColor: 'var(--color-white)', transform: on ? 'translateX(24px)' : 'translateX(0)' }} />
     </button>
   );
   if (!label) return control;

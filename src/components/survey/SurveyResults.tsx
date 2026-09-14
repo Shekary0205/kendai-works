@@ -50,12 +50,20 @@ import {
 } from 'lucide-react';
 import { ConfirmDialog } from '../ConfirmDialog';
 import {
+  ATTR_PREFIX,
+  EMPTY_VALUE,
   applyFilters,
   applyFiltersExcept,
+  attributeFilterGroups,
+  channelLabel,
   dailyCounts,
+  filterChoicesForItem,
   isFilterValid,
+  makeAttrFilter,
   pct,
   searchResponses,
+  type FilterChoice,
+  type ResponseAttr,
   type ResponseFilter,
 } from './aggregate';
 import {
@@ -71,11 +79,12 @@ import {
   syncGoogleForm,
   updateSurvey,
 } from './api';
-import { exportCsv, exportXlsx } from './export';
+import { exportCsv, exportXlsx, type ExportOptions } from './export';
 import {
   ITEM_TYPE_META,
   allQuestions,
   defaultSettings,
+  effectiveColumns,
   formatAnswer,
   formatDateAnswer,
   isAnswerEmpty,
@@ -115,7 +124,6 @@ import {
   toast,
 } from './ui';
 import { BarList, ColumnHistogram, DailyTrend, FileList, GridHeatmap, Histogram, LinkButton, TextAnswers } from './results/Charts';
-import { SCHEDULE_COLUMNS } from './QuestionInput';
 import { RespondentView } from './results/RespondentView';
 import { TableView } from './results/TableView';
 
@@ -189,15 +197,60 @@ function filterKey(itemId: string, value: string | number): string {
 }
 
 /**
+ * サブ行の「最も多い日」は UX §4.3 のとおり `M/D`。
+ * `formatDateAnswer` は値に年があると `YYYY/M/D` を返すので、ここで年だけ落とす
+ * （サブ行は 1 行 truncate なので、年の分だけ後ろの情報が押し出されてしまう）。
+ */
+function shortDateAnswer(item: SurveyItem, v: string): string {
+  return formatDateAnswer(item, v).replace(/^\d{4}\//, '');
+}
+
+/**
  * 条件チップに出す値の表示名。
  * グリッドの値は `${rowId}::${列ラベル}` なので、行 ID を行ラベルに解決する（UX §4.2）。
  */
 function filterValueLabel(item: SurveyItem | undefined, value: string | number): string {
   const raw = String(value);
+  if (raw === EMPTY_VALUE) return '未回答';
+  if (item && item.type === 'date') return formatDateAnswer(item, raw);
   if (raw.indexOf('::') < 0) return raw;
   const [rowId, col] = raw.split('::');
   const row = item ? (item.rows || []).find((r) => r.id === rowId) : undefined;
   return `${row ? row.label : rowId} ${col}`.trim();
+}
+
+/** 回答者属性の見出し（aggregate 側の候補が消えたときの控え） */
+const ATTR_NAME: Record<ResponseAttr, string> = {
+  channel: '回答経路',
+  organization: '所属団体',
+  date: '回答日',
+};
+
+/** `__attr:<attr>` なら属性、設問 ID なら null */
+function attrOfKey(itemId: string): ResponseAttr | null {
+  if (itemId.indexOf(ATTR_PREFIX) !== 0) return null;
+  const attr = itemId.slice(ATTR_PREFIX.length) as ResponseAttr;
+  return ATTR_NAME[attr] ? attr : null;
+}
+
+/** 属性値の表示名（attributeFilterGroups と同じ整形。候補が消えていても読めるように） */
+function attrValueLabel(attr: ResponseAttr, value: string | number): string {
+  const raw = String(value);
+  if (attr === 'channel') return channelLabel(raw as SurveyResponse['channel']);
+  if (attr === 'date') {
+    const [, m, d] = raw.split('-');
+    return m && d ? `${Number(m)}/${Number(d)}` : raw;
+  }
+  return raw;
+}
+
+/** 絞り込みシート 1 段目の 1 行（回答者属性 または 設問） */
+interface FilterGroup {
+  /** フィルタの itemId（設問 ID または `__attr:<attr>`） */
+  key: string;
+  name: string;
+  attr?: ResponseAttr;
+  choices: FilterChoice[];
 }
 
 /** 選択系の回答がそのラベルを含むか */
@@ -278,42 +331,6 @@ function valueCounts(item: SurveyItem, rows: SurveyResponse[]): { counts: Choice
     return { label, count: map.get(raw) || 0 };
   });
   return { counts, rawOf };
-}
-
-/** 絞り込みシートに出せる設問（値で一致判定できるもの。file とブロックは除く） */
-function isFilterableQuestion(item: SurveyItem): boolean {
-  return item.type !== 'file';
-}
-
-interface FilterOption {
-  value: string | number;
-  label: string;
-  count: number;
-}
-
-/** 絞り込みシート 2 段目の値一覧（件数付き。UX §4.2） */
-function filterOptionsFor(item: SurveyItem, rows: SurveyResponse[]): FilterOption[] {
-  const s = summarizeQuestion(item, rows, false);
-  if (s.counts) return s.counts.map((c) => ({ value: c.label, label: c.label, count: c.count }));
-  if (s.distribution) return s.distribution.map((d) => ({ value: d.value, label: String(d.value), count: d.count }));
-  if (s.grid) {
-    const columns = (item.columns && item.columns.length)
-      ? item.columns
-      : (item.type === 'legacy_schedule' ? SCHEDULE_COLUMNS : []);
-    const out: FilterOption[] = [];
-    for (const r of item.rows || []) {
-      for (const c of columns) {
-        out.push({
-          value: `${r.id}::${c.label}`,
-          label: `${r.label} ${c.label}`,
-          count: (s.grid[r.id] || {})[c.label] || 0,
-        });
-      }
-    }
-    return out;
-  }
-  const vc = valueCounts(item, rows);
-  return vc.counts.map((c) => ({ value: vc.rawOf[c.label] !== undefined ? vc.rawOf[c.label] : c.label, label: c.label, count: c.count }));
 }
 
 /** Google フォームでメール列（回答者の突合に使う列）が対応付いているか（UX §4.5） */
@@ -611,10 +628,7 @@ function QuestionCard({
   // ---- グリッド（legacy_schedule は列を持たないので ○/△/× を補う）
   const isGrid = item.type === 'grid_single' || item.type === 'grid_multiple' || item.type === 'legacy_schedule';
   const isMultiGrid = item.type === 'grid_multiple' || item.type === 'legacy_schedule';
-  const gridColumns = useMemo<GridColumn[]>(() => {
-    if (item.columns && item.columns.length) return item.columns;
-    return item.type === 'legacy_schedule' ? SCHEDULE_COLUMNS : [];
-  }, [item]);
+  const gridColumns = useMemo<GridColumn[]>(() => effectiveColumns(item), [item]);
 
   /** 行ごとの「回答した人数」（複数選択グリッドの % 分母。UX §4.3） */
   const gridRespondentsByRow = useMemo<Record<string, number>>(() => {
@@ -846,7 +860,7 @@ function QuestionCard({
           <p className="text-xs text-gray-500 mt-1">
             回答 {answered} · 未回答 {skipped} · {meta.label}
             {dateStats && dateStats.topCount > 0
-              ? ` · 最も多い日: ${formatDateAnswer(item, dateStats.topDay)}（${dateStats.topCount}）`
+              ? ` · 最も多い日: ${shortDateAnswer(item, dateStats.topDay)}（${dateStats.topCount}）`
               : ''}
           </p>
           {hasOwnFilter && <p className="text-xs text-gray-400">（この設問の条件は除いて表示）</p>}
@@ -961,6 +975,10 @@ export function SurveyResults({
   const [exportFailed, setExportFailed] = useState(false);
   /** 出力に回答者名・メールを含める（匿名フォームでは常に false。UX §4.8） */
   const [includeNamesPref, setIncludeNamesPref] = useState(true);
+  /** Excel に集計シートを付ける（UX §4.8） */
+  const [includeSummarySheetPref, setIncludeSummarySheetPref] = useState(true);
+  /** Excel に未回答者シートを付ける（未回答者を取得できているときだけ選べる。UX §4.8） */
+  const [includeNonRespSheetPref, setIncludeNonRespSheetPref] = useState(true);
   const [targets, setTargets] = useState<number | null>(null);
   const [nonRespondents, setNonRespondents] = useState<{ id: string; name: string }[]>([]);
   const [lastRemindedAt, setLastRemindedAt] = useState<string | null>(null);
@@ -970,8 +988,10 @@ export function SurveyResults({
 
   // ---- 絞り込みシート（UX §4.2）/ その他の操作シート（UX §4.1）
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
-  const [filterSheetItemId, setFilterSheetItemId] = useState<string | null>(null);
-  const [draftFilters, setDraftFilters] = useState<ResponseFilter[]>([]);
+  /** 2 段目で編集中のグループ（設問 ID または `__attr:<attr>`）。null なら 1 段目 */
+  const [filterGroupKey, setFilterGroupKey] = useState<string | null>(null);
+  /** 2 段目のチェック状態（「適用」を押すまで結果には反映しない） */
+  const [draftValues, setDraftValues] = useState<(string | number)[]>([]);
   const [moreOpen, setMoreOpen] = useState(false);
   const [summaryBusy, setSummaryBusy] = useState(false);
 
@@ -1088,30 +1108,50 @@ export function SurveyResults({
     setFilters(next);
   }, []);
 
-  // ---- 絞り込みシート（UX §4.2）
+  // ---- 絞り込みシート（UX §4.2）: 1 段目＝条件の一覧 / 2 段目＝値のチェックリスト
   const openFilterSheet = useCallback(() => {
-    setDraftFilters(filtersRef.current);
-    setFilterSheetItemId(null);
+    setFilterGroupKey(null);
+    setDraftValues([]);
     setFilterSheetOpen(true);
   }, []);
 
   const closeFilterSheet = useCallback(() => {
     setFilterSheetOpen(false);
-    setFilterSheetItemId(null);
+    setFilterGroupKey(null);
+    setDraftValues([]);
   }, []);
 
-  const toggleDraftFilter = useCallback((itemId: string, value: string | number) => {
-    const key = filterKey(itemId, value);
-    setDraftFilters((prev) => (prev.some((f) => filterKey(f.itemId, f.value) === key)
-      ? prev.filter((f) => filterKey(f.itemId, f.value) !== key)
-      : [...prev, { itemId, value }]));
+  /** 2 段目へ。今の条件をチェック済みとして持ち込む */
+  const openFilterGroup = useCallback((key: string) => {
+    setDraftValues(filtersRef.current.filter((f) => f.itemId === key).map((f) => f.value));
+    setFilterGroupKey(key);
   }, []);
 
-  const applyDraftFilters = useCallback(() => {
-    filtersRef.current = draftFilters;
-    setFilters(draftFilters);
+  /** 1 段目へ戻る（編集中のチェックは捨てる） */
+  const backToFilterList = useCallback(() => {
+    setFilterGroupKey(null);
+    setDraftValues([]);
+  }, []);
+
+  const toggleDraftValue = useCallback((value: string | number) => {
+    setDraftValues((prev) => (prev.some((v) => String(v) === String(value))
+      ? prev.filter((v) => String(v) !== String(value))
+      : [...prev, value]));
+  }, []);
+
+  /** そのグループの条件だけを置き換える（他の設問の条件はそのまま） */
+  const applyFilterGroup = useCallback(() => {
+    const key = filterGroupKey;
+    if (!key) return;
+    const attr = attrOfKey(key);
+    const next: ResponseFilter[] = [
+      ...filtersRef.current.filter((f) => f.itemId !== key),
+      ...draftValues.map((v) => (attr ? makeAttrFilter(attr, String(v)) : { itemId: key, value: v })),
+    ];
+    filtersRef.current = next;
+    setFilters(next);
     closeFilterSheet();
-  }, [draftFilters, closeFilterSheet]);
+  }, [filterGroupKey, draftValues, closeFilterSheet]);
 
   // 各カードの母集団（自設問の条件は除く）
   const cardRows = useMemo(() => {
@@ -1142,17 +1182,68 @@ export function SurveyResults({
   const axisItem = useMemo(() => axisCandidates.find((q) => q.id === axisId) || null, [axisCandidates, axisId]);
 
   // ---- 絞り込みシートの中身
-  const filterableQuestions = useMemo(() => questions.filter(isFilterableQuestion), [questions]);
-  const filterSheetItem = useMemo(
-    () => (filterSheetItemId ? filterableQuestions.find((q) => q.id === filterSheetItemId) || null : null),
-    [filterSheetItemId, filterableQuestions],
+  /** 回答者属性（回答経路 / 所属団体 / 回答日）。チップの表示名にも使うので常に計算する */
+  const attrGroups = useMemo(() => attributeFilterGroups(responses), [responses]);
+
+  /**
+   * 1 段目の行: 属性グループ → 値を持つ設問。
+   * 設問側は総当たりで数えるため、シートを開いている間だけ計算する。
+   */
+  const filterGroups = useMemo<FilterGroup[]>(() => {
+    const groups: FilterGroup[] = attrGroups.map((g) => ({
+      key: `${ATTR_PREFIX}${g.attr}`,
+      name: g.label,
+      attr: g.attr,
+      choices: g.choices,
+    }));
+    if (!filterSheetOpen) return groups;
+    for (const q of questions) {
+      let choices = filterChoicesForItem(q, responses);
+      if (q.type === 'date') {
+        // 日付の候補は表示用に整形された値なので、そのままでは回答と一致しない。生値に置き換える
+        const vc = valueCounts(q, responses);
+        const empty = choices.filter((c) => c.value === EMPTY_VALUE);
+        choices = [
+          ...vc.counts.map((c) => ({ value: vc.rawOf[c.label], label: c.label, count: c.count })),
+          ...empty,
+        ];
+      } else if (q.type === 'file') {
+        // ファイルは値で一致判定できない（絞り込めるのは「未回答」だけ）
+        choices = choices.filter((c) => c.value === EMPTY_VALUE);
+      }
+      if (!choices.length) continue;
+      groups.push({
+        key: q.id,
+        name: `${numbers[q.id] ? `Q${numbers[q.id]} ` : ''}${q.title || '(無題の設問)'}`,
+        choices,
+      });
+    }
+    return groups;
+  }, [attrGroups, filterSheetOpen, questions, responses, numbers]);
+
+  const filterGroup = useMemo(
+    () => (filterGroupKey ? filterGroups.find((g) => g.key === filterGroupKey) || null : null),
+    [filterGroupKey, filterGroups],
   );
-  const filterSheetOptions = useMemo(() => {
-    if (!filterSheetItem) return [];
-    // その設問自身の条件は除いた母集団で件数を出す（カードと同じ見え方にする）
-    const base = applyFiltersExcept(schema, responses, draftFilters, filterSheetItem.id);
-    return filterOptionsFor(filterSheetItem, base);
-  }, [filterSheetItem, schema, responses, draftFilters]);
+
+  /** 条件チップの表示名（「{設問名} = {値} 他{n}件」。属性は「回答経路 = アプリ」） */
+  const chipLabelFor = useCallback((itemId: string, values: (string | number)[]): string => {
+    const attr = attrOfKey(itemId);
+    let name = '';
+    let head = '';
+    if (attr) {
+      const g = attrGroups.find((x) => x.attr === attr);
+      name = g ? g.label : ATTR_NAME[attr];
+      const choice = g ? g.choices.find((c) => String(c.value) === String(values[0])) : undefined;
+      head = choice ? choice.label : attrValueLabel(attr, values[0]);
+    } else {
+      const q = questions.find((x) => x.id === itemId);
+      name = q ? q.title : '';
+      head = filterValueLabel(q, values[0]);
+    }
+    const base = `${shortText(name, 10)} = ${shortText(head, 10)}`;
+    return values.length > 1 ? `${base} 他${values.length - 1}件` : base;
+  }, [attrGroups, questions]);
 
   const trend = useMemo(() => dailyCounts(searched), [searched]);
   const hasForeign = useMemo(
@@ -1293,17 +1384,27 @@ export function SurveyResults({
   const anonymousForm = !!(survey.settings && survey.settings.anonymous_results);
   const includeNames = includeNamesPref && !anonymousForm;
 
+  /**
+   * 未回答者シートを付けられるか（UX §4.8）。
+   * 表示条件は「回答者ごと」の未回答セクション（§4.5）と揃える:
+   * 非匿名 かつ 受付中 かつ 未回答者を取得できている とき だけ。
+   * 匿名アンケートで未回答者名簿を出すと、送信先の補集合から回答者が特定できてしまう。
+   */
+  const canExportNonRespondents = nonRespLoaded && nonRespondents.length > 0 && !anonymousForm && !closed;
+
   const runExport = useCallback(async () => {
     setExporting(true);
     setExportFailed(false);
     try {
-      const base = exportScope === 'filtered' ? searched : responses;
-      // 匿名フォーム、または「回答者名・メール」を外したときは、渡す前に落とす（UX §4.8）
-      const rows = includeNames
-        ? base
-        : base.map((r) => ({ ...r, respondent_name: '', respondent_email: null, respondent_avatar_url: null }));
-      if (exportFormat === 'csv') await exportCsv(survey, rows);
-      else await exportXlsx(survey, rows);
+      const rows = exportScope === 'filtered' ? searched : responses;
+      // 匿名フォーム／「回答者名・メール」を外したときの氏名の扱いは export.ts が受け持つ（UX §4.8）
+      const opts: ExportOptions = {
+        includeNames,
+        includeSummarySheet: includeSummarySheetPref,
+        nonRespondents: (canExportNonRespondents && includeNonRespSheetPref) ? nonRespondents : null,
+      };
+      if (exportFormat === 'csv') await exportCsv(survey, rows, opts);
+      else await exportXlsx(survey, rows, opts);
       if (!mountedRef.current) return;
       setExportOpen(false);
       toast('ファイルを書き出しました', { tone: 'success' });
@@ -1312,7 +1413,10 @@ export function SurveyResults({
     } finally {
       if (mountedRef.current) setExporting(false);
     }
-  }, [exportScope, exportFormat, includeNames, searched, responses, survey]);
+  }, [
+    exportScope, exportFormat, includeNames, includeSummarySheetPref, includeNonRespSheetPref,
+    canExportNonRespondents, nonRespondents, searched, responses, survey,
+  ]);
 
   const removeResponse = useCallback(async (r: SurveyResponse) => {
     try {
@@ -1501,32 +1605,25 @@ export function SurveyResults({
       )}
 
       {/* ============ 条件チップ（先頭に「＋ 絞り込み」を常設） ============ */}
-      {mode === 'summary' || activeFilters.length > 0 ? (
+      {responses.length > 0 || activeFilters.length > 0 ? (
         <div className="flex items-center gap-2">
           <div className="flex gap-2 overflow-x-auto flex-1 min-w-0">
-            <Chip className="whitespace-nowrap flex-shrink-0" onClick={openFilterSheet}>＋ 絞り込み</Chip>
-            {Object.keys(selectedByItem).map((itemId) => {
-              const q = questions.find((x) => x.id === itemId);
-              const values = selectedByItem[itemId];
-              // グリッドの値は `${rowId}::${列ラベル}`。行 ID のままでは読めないのでラベルに直す
-              const head = filterValueLabel(q, values[0]);
-              const label = `${shortText(q ? q.title : '', 10)} = ${shortText(head, 10)}${values.length > 1 ? ` +${values.length - 1}` : ''}`;
-              return (
-                <Chip key={itemId} selected className="whitespace-nowrap flex-shrink-0" onClick={() => clearItemFilter(itemId)}>
-                  {label}
-                  <X className="w-3 h-3" />
-                </Chip>
-              );
-            })}
+            <Chip onClick={openFilterSheet}>＋ 絞り込み</Chip>
+            {Object.keys(selectedByItem).map((itemId) => (
+              <Chip key={itemId} selected onClick={() => clearItemFilter(itemId)}>
+                {chipLabelFor(itemId, selectedByItem[itemId])}
+                <X className="w-3 h-3" />
+              </Chip>
+            ))}
             {axisItem && (
-              <Chip selected className="whitespace-nowrap flex-shrink-0" onClick={() => setAxisId('')}>
+              <Chip selected onClick={() => setAxisId('')}>
                 比較: {shortText(axisItem.title, 10)}
                 <X className="w-3 h-3" />
               </Chip>
             )}
           </div>
           {(activeFilters.length > 0 || axisItem) && (
-            <button type="button" className="text-xs text-gray-500 flex-shrink-0" style={{ minHeight: 44, padding: '0 4px' }} onClick={clearFilters}>
+            <button type="button" className="text-xs text-gray-500 flex-shrink-0" style={{ minHeight: 44, minWidth: 44, padding: '0 8px' }} onClick={clearFilters}>
               解除
             </button>
           )}
@@ -1762,60 +1859,74 @@ export function SurveyResults({
       <BottomSheet
         open={filterSheetOpen}
         onClose={closeFilterSheet}
-        title={filterSheetItem ? shortText(filterSheetItem.title, 24) : '絞り込み'}
-        subtitle={filterSheetItem ? '当てはまる値をすべて選べます（同じ設問内は「または」）' : undefined}
-        footer={(
-          <div className="flex gap-2">
-            {filterSheetItem && (
-              <Button variant="secondary" className="flex-shrink-0" onClick={() => setFilterSheetItemId(null)}>設問一覧へ</Button>
-            )}
-            <Button variant="primary" className="flex-1" onClick={applyDraftFilters}>適用</Button>
-          </div>
-        )}
+        title="絞り込み"
+        subtitle={filterGroup ? shortText(filterGroup.name, 20) : undefined}
+        footer={filterGroup ? (
+          <Button variant="primary" full onClick={applyFilterGroup}>適用</Button>
+        ) : undefined}
       >
-        {filterSheetItem ? (
+        {filterGroup ? (
           <div className="space-y-1">
-            {filterSheetOptions.length === 0 && <p className="text-sm text-gray-400 px-4 py-3">選べる値がありません</p>}
-            {filterSheetOptions.map((o) => {
-              const on = draftFilters.some((f) => filterKey(f.itemId, f.value) === filterKey(filterSheetItem.id, o.value));
+            <div
+              role="button"
+              tabIndex={0}
+              className="w-full flex items-center gap-2 px-2 py-2 text-left rounded-lg hover:bg-gray-50 transition-colors cursor-pointer"
+              style={{ minHeight: 44 }}
+              onClick={backToFilterList}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); backToFilterList(); } }}
+            >
+              <ChevronLeft className="w-4 h-4 text-gray-500 flex-shrink-0" />
+              <span className="text-sm text-gray-700">戻る</span>
+            </div>
+
+            {/* subtitle は 1 行 truncate で切れるため、複数選択できることは本体に出す */}
+            <p className="text-xs text-gray-500 px-2">当てはまる値をすべて選べます</p>
+
+            <div className="flex gap-3 px-2">
+              <LinkButton onClick={() => setDraftValues(filterGroup.choices.map((c) => c.value))}>すべて選択</LinkButton>
+              <LinkButton onClick={() => setDraftValues([])}>クリア</LinkButton>
+            </div>
+
+            {filterGroup.choices.length === 0 && <p className="text-sm text-gray-400 px-2 py-3">選べる値がありません</p>}
+            {filterGroup.choices.map((o) => {
+              const on = draftValues.some((v) => String(v) === String(o.value));
               return (
                 <div
                   key={`${o.value}`}
                   role="button"
                   tabIndex={0}
                   aria-pressed={on}
-                  className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-gray-50 transition-colors cursor-pointer"
+                  className="w-full flex items-center gap-3 px-2 py-2 text-left rounded-lg hover:bg-gray-50 transition-colors cursor-pointer"
                   style={{ minHeight: 44 }}
-                  onClick={() => toggleDraftFilter(filterSheetItem.id, o.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleDraftFilter(filterSheetItem.id, o.value); } }}
+                  onClick={() => toggleDraftValue(o.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleDraftValue(o.value); } }}
                 >
                   <span className={cx('flex items-center justify-center rounded border flex-shrink-0', on ? 'bg-blue-500 border-blue-500' : 'bg-white border-gray-300')} style={{ width: 20, height: 20 }}>
                     {on && <Check className="w-3 h-3 text-white" />}
                   </span>
                   <span className="text-sm text-gray-900 flex-1 min-w-0 break-words">{o.label}</span>
-                  <span className="text-xs text-gray-500 whitespace-nowrap flex-shrink-0">{o.count} 件</span>
+                  <span className="text-sm text-gray-500 whitespace-nowrap flex-shrink-0">{o.count}</span>
                 </div>
               );
             })}
           </div>
         ) : (
           <div className="space-y-1">
-            {filterableQuestions.length === 0 && <p className="text-sm text-gray-400 px-4 py-3">絞り込める設問がありません</p>}
-            {filterableQuestions.map((q) => {
-              const k = draftFilters.filter((f) => f.itemId === q.id).length;
+            <p className="text-xs text-gray-500 px-2">条件を選ぶと、質問ごと・回答者ごと・表のすべてに効きます</p>
+            {filterGroups.length === 0 && <p className="text-sm text-gray-400 px-2 py-3">絞り込める条件がありません</p>}
+            {filterGroups.map((g) => {
+              const k = activeFilters.filter((f) => f.itemId === g.key).length;
               return (
                 <div
-                  key={q.id}
+                  key={g.key}
                   role="button"
                   tabIndex={0}
-                  className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-gray-50 transition-colors cursor-pointer"
+                  className="w-full flex items-center gap-3 px-2 py-2 text-left rounded-lg hover:bg-gray-50 transition-colors cursor-pointer"
                   style={{ minHeight: 44 }}
-                  onClick={() => setFilterSheetItemId(q.id)}
-                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setFilterSheetItemId(q.id); } }}
+                  onClick={() => openFilterGroup(g.key)}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openFilterGroup(g.key); } }}
                 >
-                  <span className="text-sm text-gray-900 flex-1 min-w-0 break-words">
-                    {numbers[q.id] ? `Q${numbers[q.id]} ` : ''}{shortText(q.title, 24)}
-                  </span>
+                  <span className="text-sm text-gray-900 flex-1 min-w-0 break-words">{shortText(g.name, 24)}</span>
                   {k > 0 && <Badge tone="blue">{k} 件選択</Badge>}
                   <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
                 </div>
@@ -1823,7 +1934,7 @@ export function SurveyResults({
             })}
 
             {axisCandidates.length > 0 && (
-              <div className="px-4 py-3">
+              <div className="px-2 py-3 border-t border-gray-200" style={{ marginTop: 12 }}>
                 <p className="text-xs text-gray-500 mb-1">比較軸（バーを選択肢別に色分け）</p>
                 <SelectInput value={axisId} onChange={(e) => setAxisId(e.target.value)}>
                   <option value="">なし（色分けしない）</option>
@@ -1892,28 +2003,46 @@ export function SurveyResults({
           </div>
           <div>
             <p className="text-xs text-gray-500 mb-1">対象</p>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <Chip selected={exportScope === 'all'} onClick={() => setExportScope('all')}>すべての回答（{responses.length} 件）</Chip>
               {narrowed && (
                 <Chip selected={exportScope === 'filtered'} onClick={() => setExportScope('filtered')}>絞り込み結果のみ（{searched.length} 件）</Chip>
               )}
             </div>
           </div>
-          {/* 含める（匿名フォームでは回答者名・メールを出さないので、トグル自体を出さない。UX §4.8） */}
-          {!anonymousForm && (
-            <div>
-              <p className="text-xs text-gray-500 mb-1">含める</p>
+          {/* 含める（匿名フォームでは回答者名のトグル自体を出さない。UX §4.8） */}
+          <div>
+            <p className="text-xs text-gray-500 mb-1">含める</p>
+            <div className="space-y-1">
+              {!anonymousForm && (
+                <Toggle
+                  on={includeNamesPref}
+                  onChange={setIncludeNamesPref}
+                  label="回答者名・メール"
+                  hint="外すと「回答 1」「回答 2」として書き出します"
+                />
+              )}
               <Toggle
-                on={includeNamesPref}
-                onChange={setIncludeNamesPref}
-                label="回答者名・メール"
-                hint="外すと、回答者の列を空にして書き出します"
+                on={includeSummarySheetPref}
+                onChange={setIncludeSummarySheetPref}
+                disabled={exportFormat !== 'xlsx'}
+                label="集計シート（Excel のみ）"
+                hint="設問ごとの件数を別のシートにまとめます"
               />
+              {canExportNonRespondents && (
+                <Toggle
+                  on={includeNonRespSheetPref}
+                  onChange={setIncludeNonRespSheetPref}
+                  disabled={exportFormat !== 'xlsx'}
+                  label="未回答者シート（Excel のみ）"
+                  hint={`未回答の ${nonRespondents.length} 人を別のシートに出します`}
+                />
+              )}
             </div>
-          )}
-          {anonymousForm && (
-            <p className="text-xs text-gray-500">匿名で集計するアンケートのため、回答者名・メールは出力に含めません</p>
-          )}
+            {anonymousForm && (
+              <p className="text-xs text-gray-500 mt-1">匿名のアンケートのため、回答者名と未回答者シートは出力されません</p>
+            )}
+          </div>
           {exportFailed && (
             <Banner tone="error" action={<Button size="sm" variant="secondary" onClick={() => { void runExport(); }}>再試行</Button>}>
               ファイルを作成できませんでした

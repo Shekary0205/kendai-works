@@ -1197,6 +1197,7 @@ export function SurveyBuilder({
         onPublishAndCopy={() => runPublish(true)}
         onJumpToIssue={jumpToIssue}
         onOpenSettings={openSettingsGroup}
+        onChangeSettings={patchSettings}
       />
 
       {/* 共有 */}
