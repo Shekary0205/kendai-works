@@ -22,6 +22,17 @@ const TOKEN_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[
 const BOT_RE = /bot|crawler|spider|preview|facebookexternalhit|line-poker|twitterbot|slackbot|discordbot|telegrambot|whatsapp|linkedinbot|applebot|iframely|embedly|skypeuripreview|pinterest|vkshare|mastodon|bluesky|notion/i;
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// <script> 内に文字列を埋め込む用（</script> で要素が閉じられるのを防ぐ）
+const jsStr = (s) => JSON.stringify(String(s)).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
+
+// OGP の絶対URLに使うホスト名。Host ヘッダーはクライアントが自由に送れるため、
+// 形式が不正なものは既定のホストにフォールバックする（HTMLへの注入を防ぐ）。
+const DEFAULT_HOST = process.env.VERCEL_PROJECT_PRODUCTION_URL || 'kendai-works.vercel.app';
+const HOST_RE = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d{1,5})?$/i;
+function safeHost(raw) {
+  const h = String(raw || '').split(',')[0].trim();
+  return HOST_RE.test(h) ? h : DEFAULT_HOST;
+}
 
 async function fetchPoll(token) {
   const ctrl = new AbortController();
@@ -63,7 +74,7 @@ function buildHtml({ ogTitle, description, image, url, target }) {
 <meta name="twitter:description" content="${esc(description)}">
 <meta name="twitter:image" content="${esc(image)}">
 <meta http-equiv="refresh" content="0;url=${esc(target)}">
-<script>location.replace(${JSON.stringify(target)});</script>
+<script>location.replace(${jsStr(target)});</script>
 </head>
 <body style="font-family:sans-serif;padding:24px;color:#374151">
 <p>${esc(ogTitle)}</p>
@@ -75,10 +86,10 @@ function buildHtml({ ogTitle, description, image, url, target }) {
 module.exports = async (req, res) => {
   const token = String((req.query && req.query.token) || '').trim();
   const valid = TOKEN_RE.test(token);
-  const proto = String(req.headers['x-forwarded-proto'] || 'https').split(',')[0].trim();
-  const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'kendai-works.vercel.app').split(',')[0].trim();
-  const origin = `${proto}://${host}`;
-  const target = valid ? `${origin}/?schedule=${encodeURIComponent(token)}` : `${origin}/`;
+  const host = safeHost(req.headers['x-forwarded-host'] || req.headers.host);
+  const origin = `https://${host}`;
+  // 遷移先は相対パス（Host ヘッダーに依存させない）
+  const target = valid ? `/?schedule=${encodeURIComponent(token)}` : '/';
   const ua = String(req.headers['user-agent'] || '');
   const isBot = valid && BOT_RE.test(ua);
 
