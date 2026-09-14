@@ -84,12 +84,16 @@ function buildHtml({ ogTitle, description, image, url, target }) {
 }
 
 module.exports = async (req, res) => {
-  const token = String((req.query && req.query.token) || '').trim();
+  // rewrite の値はクエリに追記されるため、?token= が既に付いていると配列で届く。末尾が本来のトークン。
+  const rawToken = req.query && req.query.token;
+  const token = String((Array.isArray(rawToken) ? rawToken[rawToken.length - 1] : rawToken) || '').trim();
   const valid = TOKEN_RE.test(token);
   const host = safeHost(req.headers['x-forwarded-host'] || req.headers.host);
   const origin = `https://${host}`;
-  // 遷移先は相対パス（Host ヘッダーに依存させない）
-  const target = valid ? `/?schedule=${encodeURIComponent(token)}` : '/';
+  // 遷移先は相対パス（Host ヘッダーに依存させない）。
+  // 形式が不正なトークンもそのままアプリへ渡し、「無効なリンクです」を表示させる
+  // （黙ってログイン画面に飛ばすと、リンクが壊れていることに気づけない）。
+  const target = token ? `/?schedule=${encodeURIComponent(token)}` : '/';
   const ua = String(req.headers['user-agent'] || '');
   const isBot = valid && BOT_RE.test(ua);
 
@@ -98,7 +102,7 @@ module.exports = async (req, res) => {
   const title = poll && poll.title ? poll.title : '日程調整';
   const org = poll && poll.organizationName ? poll.organizationName : '';
   const closed = !!(poll && poll.status === 'closed');
-  const ogTitle = poll ? `【日程調整】${title}` : '【日程調整】KENDAI WORKS';
+  const ogTitle = poll ? `【日程調整】${title}` : '日程調整';
   const description = closed
     ? `${org ? org + 'の' : ''}日程調整（締め切り済み）。回答状況を確認できます。`
     : `${org ? org + 'の' : ''}日程調整です。候補日時の参加可否（○△×）を回答してください。`;

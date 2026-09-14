@@ -45,6 +45,32 @@ const canNativeShare = typeof navigator !== 'undefined' && typeof (navigator as 
 // 編集・削除の小さなテキストボタン（タップ領域を40px確保）
 const rowButtonStyle: React.CSSProperties = { minHeight: '40px', textDecoration: 'underline' };
 
+// 共有URLの表示。1行の input だとスマホで末尾が切れて読めないため、折り返して全体を見せる。
+// タップで全選択できるようにして、コピーしやすくする。
+function ShareUrlText({ url, size = '13px' }: { url: string; size?: string }) {
+  const selectAll = (el: HTMLElement) => {
+    try {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+    } catch {}
+  };
+  return (
+    <div
+      onClick={(e) => selectAll(e.currentTarget)}
+      className="text-gray-900"
+      style={{
+        wordBreak: 'break-all', lineHeight: 1.5, fontSize: size,
+        userSelect: 'all', WebkitUserSelect: 'all', cursor: 'text', minWidth: 0,
+      }}
+    >
+      {url}
+    </div>
+  );
+}
+
 async function copyText(text: string): Promise<boolean> {
   try { await navigator.clipboard.writeText(text); return true; } catch {}
   try {
@@ -464,15 +490,9 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
           {/* 共有URL（タップで全選択） */}
           <div className="flex items-center gap-2 rounded-lg px-3 py-2" style={{ marginTop: '12px', backgroundColor: '#f9fafb', border: '1px solid #e5e7eb' }}>
             <Link2 className="w-4 h-4 flex-shrink-0" style={{ color: '#9ca3af' }} />
-            <input
-              readOnly
-              value={shareUrl(selected.public_token)}
-              onFocus={(e) => e.currentTarget.select()}
-              onClick={(e) => e.currentTarget.select()}
-              aria-label="共有リンク"
-              className="w-full text-xs text-gray-700"
-              style={{ background: 'transparent', outline: 'none', border: 'none', minWidth: 0, fontSize: '16px' }}
-            />
+            <div className="w-full" style={{ minWidth: 0 }}>
+              <ShareUrlText url={shareUrl(selected.public_token)} size="12px" />
+            </div>
             {canNativeShare && (
               <button onClick={() => shareLink(selected)} aria-label="共有" className="flex-shrink-0 rounded-lg flex items-center justify-center text-gray-600" style={{ width: '36px', height: '36px' }}>
                 <Share2 className="w-4 h-4" />
@@ -702,15 +722,7 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
               </div>
               <p className="text-sm text-gray-700 mb-2">このリンクを共有して参加可否を集めてください</p>
               <div className="rounded-xl border border-gray-300 px-3 py-2" style={{ backgroundColor: '#f9fafb' }}>
-                <input
-                  readOnly
-                  value={shareUrl(createdPoll.public_token)}
-                  onFocus={(e) => e.currentTarget.select()}
-                  onClick={(e) => e.currentTarget.select()}
-                  aria-label="共有リンク"
-                  className="w-full text-sm text-gray-900"
-                  style={{ background: 'transparent', outline: 'none', border: 'none', fontSize: '16px' }}
-                />
+                <ShareUrlText url={shareUrl(createdPoll.public_token)} />
               </div>
               <p className="text-xs mt-1" style={{ color: doneCopied ? '#16a34a' : '#9ca3af', minHeight: '16px' }}>
                 {doneCopied ? 'リンクをコピーしました' : 'URLをタップすると全選択できます'}
