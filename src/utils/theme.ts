@@ -1,11 +1,16 @@
 /**
- * アプリの着せ替えテーマ (ユーザー単位の設定)
+ * アプリの着せ替えテーマ (ユーザー × 団体ごとの設定)
  *
  * - 適用: <html data-theme="..."> を切り替える (配色は src/themes.css)
- * - 保存先: サーバー (Edge Function `/user-theme`, ユーザーごと) + localStorage
- *   (起動直後のちらつき防止用キャッシュ。index.html の先頭スクリプトも同じキーを読む)
- *   + ユーザーIDごとの localStorage キャッシュ (ログアウト→再ログイン時に、サーバー
- *   応答を待たずに前回のテーマを即座に復元するため)
+ * - 設定の単位: 「ログインユーザー」と「開いている団体」の組み合わせ。
+ *   例) ユーザーAは藤龍祭ではテーマA、KPALではテーマB、というように団体ごとに変えられる。
+ *   団体を開いていない画面 (ログイン/団体選択) では、直前に適用していたテーマを維持する。
+ * - 保存先: サーバー (Edge Function `/user-theme?organizationId=...`, ユーザー×団体ごと)
+ *   + localStorage
+ *   ・`kendai-theme` … 最後に適用したテーマ (起動直後のちらつき防止用。index.html の
+ *     先頭スクリプトも同じキーを読む)
+ *   ・`kendai-theme:user:<userId>:org:<organizationId>` … ユーザー×団体ごとのキャッシュ
+ *     (団体を開いた直後に、サーバー応答を待たずに前回のテーマを即座に復元するため)
  * - 団体メンバー全員に反映されるものではなく、設定したユーザー本人の端末表示だけが変わる
  * - 切り替え時は applyTheme(id, { animate: true }) でクロスフェードのエフェクトを付けられる
  *   (View Transitions API 対応ブラウザは画面全体をクロスフェード、非対応ブラウザは
@@ -175,7 +180,10 @@ export function getThemeDefinition(id: ThemeId): ThemeDefinition {
   return THEMES.find(t => t.id === id) ?? THEMES[0];
 }
 
-/** 端末に保存されているテーマ (未保存なら default) */
+/**
+ * 端末に最後に適用されたテーマ (未保存なら default)。
+ * 起動直後のちらつき防止用で、団体ごとのテーマは App がログイン後に適用する。
+ */
 export function getStoredTheme(): ThemeId {
   try {
     const raw = localStorage.getItem(THEME_STORAGE_KEY);
@@ -185,25 +193,47 @@ export function getStoredTheme(): ThemeId {
   }
 }
 
-/** ユーザーIDごとのテーマキャッシュのキー接頭辞 (`kendai-theme:user:<userId>`) */
+/** テーマキャッシュのキー接頭辞 (`kendai-theme:user:<userId>:org:<organizationId>`) */
 const USER_THEME_KEY_PREFIX = 'kendai-theme:user:';
 
-/**
- * 現在ログイン中のユーザーID。applyTheme で保存する際に、このユーザー用の
- * キャッシュにも書き込む (ログアウト時は null にしてから標準テーマへ戻すこと)。
- */
-let boundUserId: string | null = null;
-
-/** テーマ保存先となるログインユーザーを関連付ける (ログアウト時は null) */
-export function bindThemeUser(userId: string | null) {
-  boundUserId = userId;
+/** ユーザー×団体ごとのキャッシュキー */
+function userThemeKey(userId: string, organizationId: string): string {
+  return `${USER_THEME_KEY_PREFIX}${userId}:org:${organizationId}`;
 }
 
-/** ユーザーIDごとに端末へキャッシュされたテーマ (未保存なら null) */
-export function getCachedUserTheme(userId: string): ThemeId | null {
+/**
+ * 旧バージョン (アカウント単位) のキャッシュキー。
+ * 団体ごとの設定がまだ無い団体では、この値を初期値として引き継ぐ (サーバー側も同じ移行ルール)。
+ * 書き込みはもう行わない (読み取り専用)。
+ */
+function legacyUserThemeKey(userId: string): string {
+  return USER_THEME_KEY_PREFIX + userId;
+}
+
+/**
+ * 現在テーマを保存する対象 (ログイン中のユーザーID / 開いている団体ID)。
+ * applyTheme はこの組み合わせのキャッシュにも書き込む。
+ * ログアウト時は (null, null)、団体選択画面など団体を開いていない間は organizationId を null にする。
+ */
+let boundUserId: string | null = null;
+let boundOrganizationId: string | null = null;
+
+/** テーマの保存先 (ログインユーザー × 開いている団体) を関連付ける */
+export function bindThemeScope(userId: string | null, organizationId: string | null) {
+  boundUserId = userId;
+  boundOrganizationId = userId ? organizationId : null;
+}
+
+/**
+ * ユーザー×団体ごとに端末へキャッシュされたテーマ (未保存なら null)。
+ * その団体の設定がまだ無ければ、旧アカウント単位のキャッシュを引き継ぐ。
+ */
+export function getCachedUserTheme(userId: string, organizationId: string): ThemeId | null {
   try {
-    const raw = localStorage.getItem(USER_THEME_KEY_PREFIX + userId);
-    return isThemeId(raw) ? raw : null;
+    const raw = localStorage.getItem(userThemeKey(userId, organizationId));
+    if (isThemeId(raw)) return raw;
+    const legacy = localStorage.getItem(legacyUserThemeKey(userId));
+    return isThemeId(legacy) ? legacy : null;
   } catch {
     return null;
   }
@@ -213,8 +243,39 @@ function storeTheme(id: ThemeId) {
   try {
     if (id === DEFAULT_THEME) localStorage.removeItem(THEME_STORAGE_KEY);
     else localStorage.setItem(THEME_STORAGE_KEY, id);
-    if (boundUserId) localStorage.setItem(USER_THEME_KEY_PREFIX + boundUserId, id);
+    // 団体を開いている間だけ、その団体のキャッシュを更新する。
+    // 「標準」も明示的に保存する (旧アカウント単位の設定へ意図せず戻らないようにするため)
+    if (boundUserId && boundOrganizationId) {
+      localStorage.setItem(userThemeKey(boundUserId, boundOrganizationId), id);
+    }
   } catch {}
+}
+
+/**
+ * ユーザーがテーマを選んだ回数。
+ * 団体を開いた直後のサーバー取得 (約1秒) が遅れて返ってきたときに、その間にユーザーが
+ * 選び直したテーマを上書きしないよう、取得開始時の値と比較するために使う。
+ */
+let themeChoiceSeq = 0;
+
+/** ユーザーが自分でテーマを選んだことを記録する (設定画面から呼ぶ) */
+export function markThemeChosen(): void {
+  themeChoiceSeq += 1;
+}
+
+/** 現在の選択シーケンス番号 (サーバー応答を適用してよいかの判定用) */
+export function getThemeChoiceSeq(): number {
+  return themeChoiceSeq;
+}
+
+/** 適用中テーマの変更を購読する (設定画面のチェック表示を実際の画面と同期させるため) */
+type ThemeListener = (id: ThemeId) => void;
+const themeListeners = new Set<ThemeListener>();
+
+/** テーマ変更の購読を開始する。戻り値を呼ぶと解除 */
+export function subscribeTheme(listener: ThemeListener): () => void {
+  themeListeners.add(listener);
+  return () => { themeListeners.delete(listener); };
 }
 
 /** 現在 DOM に適用されているテーマ */
@@ -315,17 +376,21 @@ export function applyTheme(id: ThemeId, options: ApplyThemeOptions = {}) {
   } else {
     updateDom();
   }
+
+  for (const listener of themeListeners) {
+    try { listener(theme.id); } catch {}
+  }
 }
 
 const API_BASE = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
 
 /**
- * サーバーに保存されたユーザーのテーマを取得する。
+ * サーバーに保存された「この団体でのテーマ」を取得する。
  * 未ログイン・通信失敗・サーバー未対応 (404) の場合は null を返す。
  */
-export async function fetchUserTheme(): Promise<ThemeId | null> {
+export async function fetchUserTheme(organizationId: string): Promise<ThemeId | null> {
   try {
-    const res = await authedFetch(`${API_BASE}/user-theme`);
+    const res = await authedFetch(`${API_BASE}/user-theme?organizationId=${encodeURIComponent(organizationId)}`);
     if (!res.ok) return null;
     const json = await res.json();
     return isThemeId(json?.theme) ? json.theme : DEFAULT_THEME;
@@ -334,16 +399,29 @@ export async function fetchUserTheme(): Promise<ThemeId | null> {
   }
 }
 
-/** サーバーにユーザーのテーマを保存する。成功したら true。 */
-export async function saveUserTheme(id: ThemeId): Promise<boolean> {
+export interface SaveThemeResult {
+  ok: boolean;
+  /** サーバーが拒否した場合の理由 (通信自体に失敗した場合は undefined) */
+  error?: string;
+}
+
+/** サーバーに「この団体でのテーマ」を保存する。 */
+export async function saveUserTheme(id: ThemeId, organizationId: string): Promise<SaveThemeResult> {
   try {
     const res = await authedFetch(`${API_BASE}/user-theme`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ theme: id }),
+      body: JSON.stringify({ theme: id, organizationId }),
     });
-    return res.ok;
+    if (res.ok) return { ok: true };
+    // 所属していない団体・選択できないテーマなど、サーバーが理由を返した場合はそれを伝える
+    let error: string | undefined;
+    try {
+      const json = await res.json();
+      if (typeof json?.error === 'string' && json.error) error = json.error;
+    } catch {}
+    return { ok: false, error };
   } catch {
-    return false;
+    return { ok: false };
   }
 }

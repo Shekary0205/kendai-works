@@ -23,8 +23,10 @@
     <link rel="apple-touch-icon" href="/icon-192x192.png" />
     <meta name="mobile-web-app-capable" content="yes" />
 
-    <!-- 着せ替えテーマ: 端末に保存されたテーマを JS 読み込み前に <html data-theme> へ反映
-         (ちらつき防止)。キー名は src/utils/theme.ts の THEME_STORAGE_KEY と一致させること -->
+    <!-- 着せ替えテーマ: 端末に最後に適用したテーマを JS 読み込み前に <html data-theme> へ反映
+         (ちらつき防止)。テーマ自体は「ユーザー×団体」ごとの設定で、団体が確定した後に
+         App.tsx がその団体のテーマへ切り替える。キー名は src/utils/theme.ts の
+         THEME_STORAGE_KEY と一致させること -->
     <script>
       (function () {
         try {

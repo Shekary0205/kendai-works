@@ -15,7 +15,7 @@ import { projectId, publicAnonKey } from './utils/supabase/info';
 import { useIOSPWA } from './hooks/useIOSPWA';
 import { prefetchDashboardData } from './utils/dataCache';
 import { setNativePushUserId } from './utils/nativePushNotification';
-import { applyTheme, bindThemeUser, fetchUserTheme, getCachedUserTheme, DEFAULT_THEME } from './utils/theme';
+import { applyTheme, bindThemeScope, fetchUserTheme, getCachedUserTheme, getThemeChoiceSeq, DEFAULT_THEME } from './utils/theme';
 
 type ScreenType = 'login' | 'register' | 'inviteLanding' | 'passwordReset' | 'updatePassword' | 'organizationSelector' | 'dashboard' | 'scheduleResponse' | 'surveyResponse';
 
@@ -97,30 +97,47 @@ export default function App() {
     }
   }, []);
 
-  // 着せ替えテーマ: ログインユーザーが決まったらサーバー保存値を取り込み、
-  // ログアウト (userData が null) したら標準テーマに戻す。
-  // テーマはユーザー単位の設定で、団体のメンバーには影響しない。
-  // 切り替えはクロスフェードのエフェクト付きで行い (animate)、ログイン画面 (標準配色) から
-  // 団体選択画面へ進んだ直後に色が突然変わる違和感をなくす。
-  // 同じ端末で以前ログインしたユーザーなら、サーバー応答 (約1秒) を待たずに
-  // ユーザー別キャッシュのテーマを先に適用し、サーバー値が異なる場合だけ後から補正する。
+  // 着せ替えテーマ: 「ログインユーザー × 開いている団体」ごとの設定を適用する。
+  // (例: 同じユーザーでも藤龍祭とKPALで別のテーマにできる)
+  // テーマは本人の画面だけに適用される設定で、団体の他のメンバーには影響しない。
+  //  - ログアウト (userData が null) → 標準テーマに戻す
+  //  - 団体選択画面 (selectedOrganization が null) → どの団体のテーマでもないので、
+  //    直前に適用していたテーマをそのまま維持する (団体を選ぶ度に標準色を挟むとちらつくため)
+  //  - 団体を開いた / 切り替えた → その団体のテーマへ切り替える
+  // 切り替えはクロスフェードのエフェクト付きで行い (animate)、色が突然変わる違和感をなくす。
+  // 同じ端末で以前開いたことのある団体なら、サーバー応答 (約1秒) を待たずに
+  // 団体別キャッシュのテーマを先に適用し、サーバー値が異なる場合だけ後から補正する。
   useEffect(() => {
     let cancelled = false;
-    if (!userData?.id) {
-      bindThemeUser(null);
+    const themeUserId = userData?.id;
+    const themeOrgId = selectedOrganization?.id;
+    if (!themeUserId) {
+      bindThemeScope(null, null);
       applyTheme(DEFAULT_THEME, { animate: true });
       return;
     }
-    bindThemeUser(userData.id);
-    const cachedTheme = getCachedUserTheme(userData.id);
-    if (cachedTheme) applyTheme(cachedTheme, { animate: true });
+    if (!themeOrgId) {
+      // 団体未選択の間は保存先が定まらないので、適用中のテーマを維持したまま待つ
+      bindThemeScope(themeUserId, null);
+      return;
+    }
+    bindThemeScope(themeUserId, themeOrgId);
+    // キャッシュが無い団体 (この端末で初めて開く団体) は、前の団体のテーマが残らないように
+    // いったん標準へ戻す。サーバーに設定があれば直後の応答で上書きされる
+    const cachedTheme = getCachedUserTheme(themeUserId, themeOrgId);
+    applyTheme(cachedTheme ?? DEFAULT_THEME, { animate: true });
+    const choiceSeqAtStart = getThemeChoiceSeq();
     (async () => {
-      const serverTheme = await fetchUserTheme();
+      const serverTheme = await fetchUserTheme(themeOrgId);
       // サーバー未対応/通信失敗 (null) の場合は端末キャッシュの表示を維持する
-      if (!cancelled && serverTheme) applyTheme(serverTheme, { animate: true });
+      // (団体を素早く切り替えた場合は cancelled で、取得中にユーザーが設定画面で
+      //  選び直した場合は選択シーケンスの変化で、古い応答を捨てる)
+      if (cancelled || !serverTheme) return;
+      if (getThemeChoiceSeq() !== choiceSeqAtStart) return;
+      applyTheme(serverTheme, { animate: true });
     })();
     return () => { cancelled = true; };
-  }, [userData?.id]);
+  }, [userData?.id, selectedOrganization?.id]);
 
   // 画面変更時にブラウザ履歴を更新（ログイン前の画面のみ）
   const setCurrentScreen = (screen: ScreenType, addToHistory = true) => {

@@ -197,7 +197,8 @@ export function OrganizationSelector({
         <div
           className="fixed inset-0 z-50 flex items-center justify-center"
           style={{
-            background: 'linear-gradient(135deg, rgba(239, 246, 255, 0.95) 0%, rgba(238, 242, 255, 0.95) 50%, rgba(250, 245, 255, 0.95) 100%)',
+            // 着せ替えテーマに追従させる (団体ごとにテーマが変わるため、ここで既定の青が挟まると浮く)
+            background: 'linear-gradient(135deg, var(--color-blue-50) 0%, var(--color-indigo-50) 50%, var(--color-purple-50) 100%)',
             backdropFilter: 'blur(8px)',
             WebkitBackdropFilter: 'blur(8px)',
             animation: 'fadeIn 0.2s ease-out',

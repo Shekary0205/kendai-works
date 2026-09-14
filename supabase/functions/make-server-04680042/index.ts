@@ -14817,7 +14817,8 @@ app.put("/make-server-04680042/notification-preferences", async (c) => {
   }
 });
 
-// 着せ替えテーマ (ユーザー単位の設定。団体メンバー全員には影響しない)
+// 着せ替えテーマ (ユーザー × 団体ごとの設定。団体メンバー全員には影響しない)
+// 例) 同じユーザーでも「藤龍祭」と「KPAL」で別々のテーマを選べる。
 // フロントの src/utils/theme.ts の ThemeId と一致させること
 const USER_THEME_IDS = ['default', 'forest', 'sakura', 'umi', 'win98', 'kira8bit', 'kpal', 'touryu', 'gakuyu'];
 
@@ -14873,7 +14874,18 @@ async function canUseTheme(supabase: any, user: { id: string; user_metadata?: an
   return !!memberships && memberships.length > 0;
 }
 
-// 着せ替えテーマ: 取得
+// テーマの保存キー: ユーザー × 団体ごと (`user_theme:<userId>:<organizationId>`)
+function userThemeKey(userId: string, organizationId: string): string {
+  return `user_theme:${userId}:${organizationId}`;
+}
+
+// 旧バージョン (アカウント単位) の保存キー。団体ごとの設定がまだ無い団体では
+// この値を初期値として引き継ぐ (フロントの localStorage キャッシュも同じ移行ルール)。
+function legacyUserThemeKey(userId: string): string {
+  return `user_theme:${userId}`;
+}
+
+// 着せ替えテーマ: 取得 (?organizationId=org-xxx。未指定の場合は旧アカウント単位の値)
 app.get("/make-server-04680042/user-theme", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
@@ -14885,20 +14897,29 @@ app.get("/make-server-04680042/user-theme", async (c) => {
     const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
     if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
 
-    const stored = await kv.get(`user_theme:${user.id}`);
+    const organizationId = (c.req.query('organizationId') ?? '').trim();
+    // その団体の設定がまだ「無い」ときだけ、旧アカウント単位の設定を引き継ぐ。
+    // (記録はあるが値が不正な場合に旧設定を復活させないよう、値の妥当性ではなく有無で判定する)
+    let stored = organizationId ? await kv.get(userThemeKey(user.id, organizationId)) : null;
+    if (stored === undefined || stored === null) {
+      stored = await kv.get(legacyUserThemeKey(user.id));
+    }
     let theme = USER_THEME_IDS.includes(stored?.theme) ? stored.theme : 'default';
     // 団体専用テーマは、その団体を抜けた後は標準に戻す
     if (theme !== 'default' && !(await canUseTheme(supabase, user, theme))) {
       theme = 'default';
     }
-    return c.json({ success: true, theme });
+    return c.json({ success: true, theme, organizationId: organizationId || null });
   } catch (error) {
     console.error('Get user theme error:', error);
     return c.json({ error: 'テーマ設定の取得に失敗しました' }, 500);
   }
 });
 
-// 着せ替えテーマ: 更新
+// 着せ替えテーマ: 更新 (body: { theme, organizationId })
+// organizationId は必須。旧クライアント (団体IDを送らない) からの保存を受け付けると
+// アカウント単位の旧キーが動き続け、まだ設定していない団体のテーマまで変わってしまうため。
+// 旧キーは「団体ごとの設定がまだ無い団体の初期値」として読み取り専用で使う。
 app.put("/make-server-04680042/user-theme", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
@@ -14915,11 +14936,29 @@ app.put("/make-server-04680042/user-theme", async (c) => {
     if (!USER_THEME_IDS.includes(theme)) {
       return c.json({ error: '不正なテーマです' }, 400);
     }
+    const organizationId = typeof body?.organizationId === 'string' ? body.organizationId.trim() : '';
+    if (!organizationId) {
+      return c.json({ error: '団体が指定されていません。アプリを再読み込みしてからお試しください' }, 400);
+    }
+    // 自分が所属している団体の設定だけを保存できる
+    // (重複行があっても 500 にならないよう single ではなく limit(1) で判定する)
+    const { data: memberships, error: memberError } = await supabase
+      .from('organization_members')
+      .select('id')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .limit(1);
+    if (memberError) throw memberError;
+    if (!memberships || memberships.length === 0) {
+      return c.json({ error: 'この団体に所属していません' }, 403);
+    }
     if (!(await canUseTheme(supabase, user, theme))) {
       return c.json({ error: 'このテーマは対象の団体に所属しているメンバーのみ選択できます' }, 403);
     }
-    await kv.set(`user_theme:${user.id}`, { theme, updatedAt: new Date().toISOString() });
-    return c.json({ success: true, theme });
+    // 団体を抜けてもこの設定は消さない (再加入したときに以前のテーマがそのまま戻る)。
+    // アカウント削除時だけ /users/account/delete でまとめて削除する。
+    await kv.set(userThemeKey(user.id, organizationId), { theme, organizationId, updatedAt: new Date().toISOString() });
+    return c.json({ success: true, theme, organizationId });
   } catch (error) {
     console.error('Update user theme error:', error);
     return c.json({ error: 'テーマ設定の更新に失敗しました' }, 500);
@@ -14973,6 +15012,11 @@ app.post("/make-server-04680042/users/account/delete", async (c) => {
     try { await kv.del(`busyness:${userId}`); } catch (e) {}
     try { await kv.del(`fcm_token:${userId}`); } catch (e) {}
     try { await kv.del(`notification_prefs:${userId}`); } catch (e) {}
+    // 着せ替えテーマ (旧アカウント単位 + 団体ごと。所属団体は上で取得済みの myMemberships を使う)
+    try { await kv.del(legacyUserThemeKey(userId)); } catch (e) {}
+    for (const m of (myMemberships || [])) {
+      try { await kv.del(userThemeKey(userId, (m as any).organization_id)); } catch (e) {}
+    }
 
     // プロフィール画像を削除（chat-files バケットの profiles/{userId}/...）
     try {

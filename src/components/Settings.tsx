@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X, Target, Calendar, Trash2, AlertTriangle, Link, Palette, Check } from 'lucide-react';
-import { ThemeId, applyTheme, getAppliedTheme, saveUserTheme, getAvailableThemes } from '../utils/theme';
+import { ThemeId, applyTheme, getAppliedTheme, saveUserTheme, getAvailableThemes, subscribeTheme, markThemeChosen } from '../utils/theme';
 import {
   isPushNotificationSupported,
   getNotificationPermission,
@@ -119,23 +119,51 @@ export function Settings({
   );
   const [savingNotifKey, setSavingNotifKey] = useState<string | null>(null);
 
-  // 着せ替えテーマ (ユーザー本人の表示だけが変わる。団体メンバーには影響しない)
+  // 着せ替えテーマ (この団体を開いているときの、ユーザー本人の表示だけが変わる。
+  // 団体ごとに別のテーマを選べる設定で、団体の他のメンバーには影響しない)
   const [selectedTheme, setSelectedTheme] = useState<ThemeId>(() => getAppliedTheme());
   const [savingTheme, setSavingTheme] = useState<ThemeId | null>(null);
   const [themeMessage, setThemeMessage] = useState<{ type: 'ok' | 'warn'; text: string } | null>(null);
 
+  // 設定画面を開いた直後に App 側がサーバー保存値を適用した場合など、
+  // 画面に適用中のテーマとチェック表示がずれないように同期する
+  useEffect(() => subscribeTheme(setSelectedTheme), []);
+
+  // 設定画面を開いたまま団体が切り替わった場合 (通知のディープリンク等) に、
+  // 前の団体名が入った保存メッセージが残らないようにする。
+  // ref には最新の団体IDを持たせる (保存完了時のクロージャは古い値を見るため)
+  const organizationIdRef = useRef(organizationId);
+  useEffect(() => {
+    organizationIdRef.current = organizationId;
+    setThemeMessage(null);
+    setSavingTheme(null);
+  }, [organizationId]);
+
   const handleSelectTheme = async (id: ThemeId) => {
     if (id === selectedTheme || savingTheme) return;
-    // 即座に画面へ反映 (クロスフェード付き。端末キャッシュにも保存) → サーバーへ保存
+    // 即座に画面へ反映 (クロスフェード付き。この団体の端末キャッシュにも保存) → サーバーへ保存
+    // markThemeChosen: 取得中だったサーバー値が後から届いても、この選択を上書きしないようにする
+    markThemeChosen();
     applyTheme(id, { animate: true });
     setSelectedTheme(id);
     setSavingTheme(id);
     setThemeMessage(null);
-    const ok = await saveUserTheme(id);
+    const orgAtStart = organizationId;
+    const result = await saveUserTheme(id, orgAtStart);
     setSavingTheme(null);
-    setThemeMessage(ok
-      ? { type: 'ok', text: 'テーマを保存しました。他の端末でも同じテーマが適用されます。' }
-      : { type: 'warn', text: 'この端末には反映しましたが、サーバーへの保存に失敗しました。通信環境を確認して再度お試しください。' });
+    // 保存中に団体が切り替わった場合 (通知のディープリンク等) は、前の団体のメッセージを出さない
+    if (orgAtStart !== organizationIdRef.current) return;
+    if (result.ok) {
+      setThemeMessage({ type: 'ok', text: `「${organizationName}」のテーマを保存しました。他の端末でも、この団体を開くと同じテーマになります。` });
+    } else {
+      // サーバーが理由を返した場合 (所属していない団体・選択できないテーマ) はそのまま伝える
+      setThemeMessage({
+        type: 'warn',
+        text: result.error
+          ? `${result.error}（この端末の表示だけ変更しました）`
+          : 'この端末には反映しましたが、サーバーへの保存に失敗しました。通信環境を確認して再度お試しください。',
+      });
+    }
   };
 
   // アカウント削除
@@ -1590,12 +1618,13 @@ export function Settings({
       {/* テーマ・外観 (着せ替え) */}
       <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
         <div className="flex items-center gap-3 mb-4">
-          <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
+          <div className="w-10 h-10 flex-shrink-0 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
             <Palette className="w-5 h-5 text-white" />
           </div>
-          <div>
+          <div className="min-w-0">
             <h3 className="text-gray-900">テーマ・外観</h3>
-            <p className="text-gray-600 text-sm mt-1">アプリ全体の配色を着せ替えできます</p>
+            {/* プロフィール設定の「全ての団体で共通の設定です」と対になる、適用範囲の一行説明 */}
+            <p className="text-gray-600 text-sm mt-1 break-words">「{organizationName}」だけの設定です（あなたの画面のみ）</p>
           </div>
         </div>
 
@@ -1674,6 +1703,7 @@ export function Settings({
 
         {themeMessage && (
           <p
+            className="break-words"
             style={{
               marginTop: '12px',
               padding: '8px 12px',
@@ -1688,8 +1718,8 @@ export function Settings({
           </p>
         )}
 
-        <p className="text-gray-500" style={{ fontSize: '12px', marginTop: '12px' }}>
-          テーマはアカウントごとの設定です。変更しても、団体の他のメンバーの画面には影響しません。団体専用テーマは、その団体に所属している場合のみ表示されます。
+        <p className="text-gray-500 break-words" style={{ fontSize: '12px', marginTop: '12px' }}>
+          ここで選んだテーマはあなたの画面だけに適用され、団体の他のメンバーには影響しません。団体ごとに別のテーマを選べます（団体を選ぶ画面には、最後に開いた団体のテーマが表示されます）。「KPAL限定」などの団体専用テーマは、その団体に所属していれば、どの団体を開いているときでも選べます。
         </p>
       </div>
 

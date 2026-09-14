@@ -11,8 +11,10 @@ import { initSupabaseStorage } from "./utils/supabase/client";
 import { setupNativePushListeners } from "./utils/nativePushNotification";
 import { applyTheme, getStoredTheme } from "./utils/theme";
 
-// 端末に保存されたテーマを React レンダー前に適用 (index.html の先頭スクリプトと同じ判定。
-// ここでは theme-color メタタグの更新も行う)
+// 端末に最後に適用したテーマを React レンダー前に適用 (index.html の先頭スクリプトと同じ判定。
+// ここでは theme-color メタタグの更新も行う)。
+// テーマは「ユーザー×団体」ごとの設定なので、ログイン中の団体が確定した後に
+// App.tsx がその団体のテーマへ切り替える
 applyTheme(getStoredTheme());
 
 // ネイティブ環境では Capacitor Preferences から localStorage へトークンを復元
