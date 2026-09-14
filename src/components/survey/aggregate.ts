@@ -52,13 +52,37 @@ function answerMatches(item: SurveyItem, value: Answers[string] | undefined, f: 
   }
 }
 
+/**
+ * 絞り込み。**同一設問内の条件は OR、設問をまたぐ条件は AND**
+ * （「学年=1年 または 2年」かつ「満足度=5」のように Google フォームより細かく絞れる）。
+ */
 export function applyFilters(schema: SurveySchema, responses: SurveyResponse[], filters: ResponseFilter[]): SurveyResponse[] {
   if (!filters.length) return responses;
   const byId = new Map(allQuestions(schema).map((q) => [q.id, q] as const));
-  return responses.filter((r) => filters.every((f) => {
-    const item = byId.get(f.itemId);
-    return item ? answerMatches(item, r.answers[f.itemId], f) : true;
+  // 設問ごとにグループ化
+  const groups = new Map<string, ResponseFilter[]>();
+  for (const f of filters) {
+    const g = groups.get(f.itemId);
+    if (g) g.push(f);
+    else groups.set(f.itemId, [f]);
+  }
+  const entries = Array.from(groups.entries());
+  return responses.filter((r) => entries.every(([itemId, fs]) => {
+    const item = byId.get(itemId);
+    if (!item) return true; // 削除された設問の条件は無視
+    const value = r.answers[itemId];
+    return fs.some((f) => answerMatches(item, value, f));
   }));
+}
+
+/** 指定設問の条件を除いた絞り込み（その設問自身のカードは常にフル分布を出すため） */
+export function applyFiltersExcept(schema: SurveySchema, responses: SurveyResponse[], filters: ResponseFilter[], exceptItemId: string): SurveyResponse[] {
+  return applyFilters(schema, responses, filters.filter((f) => f.itemId !== exceptItemId));
+}
+
+/** 条件が有効か（削除済み設問を指していないか） */
+export function isFilterValid(schema: SurveySchema, f: ResponseFilter): boolean {
+  return allQuestions(schema).some((q) => q.id === f.itemId);
 }
 
 /** 回答者名・メール・自由記述の全文検索（部分一致、大文字小文字無視） */
