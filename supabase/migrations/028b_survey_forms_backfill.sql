@@ -1,4 +1,5 @@
 -- 028b_survey_forms_backfill.sql
+-- 適用済み: 2026-09-14 本番 (アンケート 8 件・回答 39 件を移行。public_token 5 件は値を維持)
 -- 旧 KV（surveys:{org} / survey_responses:{id}）から survey_forms / survey_form_responses へ一度きりの移行。
 -- 冪等（ON CONFLICT DO NOTHING）。適用前にバックアップ:
 --   create table if not exists kv_store_04680042_survey_bak as

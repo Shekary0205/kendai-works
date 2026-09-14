@@ -1,4 +1,5 @@
 -- 028_survey_forms.sql
+-- 適用済み: 2026-09-14 本番 (survey_forms / survey_form_responses / bucket survey-files を作成)
 -- アンケート機能（Google フォーム上位互換）のテーブル。
 -- 旧実装は KV (kv_store_04680042 の surveys:{org} / survey_responses:{id} / survey_token:{token}) に
 -- 配列を丸ごと read-modify-write しており同時回答で消失するため、行単位のテーブルへ移行する。
