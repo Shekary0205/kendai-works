@@ -106,6 +106,8 @@ module.exports = async (req, res) => {
   const url = valid ? `${origin}/s/${token}` : `${origin}/`;
 
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  res.setHeader('Cache-Control', isBot ? 'public, max-age=60, s-maxage=300' : 'no-store');
+  // クローラーと人間で内容が変わる（タイトル取得の有無）ため CDN キャッシュはしない。
+  // 同じ URL でキャッシュを共有すると、先に来たクローラー向け HTML が人間にも返ってしまう。
+  res.setHeader('Cache-Control', 'no-store');
   res.status(200).send(buildHtml({ ogTitle, description, image, url, target }));
 };
