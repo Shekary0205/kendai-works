@@ -997,9 +997,9 @@ export function parseGoogleFormUrl(input: string): ParsedFormUrl | null {
   if (!raw) return null;
   let m = raw.match(/^https?:\/\/forms\.gle\/([A-Za-z0-9_-]+)/);
   if (m) return { form_url: `https://forms.gle/${m[1]}`, form_id: null };
-  m = raw.match(/^https?:\/\/docs\.google\.com\/forms\/d\/e\/([A-Za-z0-9_-]+)\/(viewform|formResponse)/);
+  m = raw.match(/^https?:\/\/docs\.google\.com\/forms\/(?:u\/\d+\/)?d\/e\/([A-Za-z0-9_-]+)\/(viewform|formResponse)/);
   if (m) return { form_url: `https://docs.google.com/forms/d/e/${m[1]}/viewform`, form_id: null };
-  m = raw.match(/^https?:\/\/docs\.google\.com\/forms\/d\/(?!e\/)([A-Za-z0-9_-]+)(?:\/(edit|viewform|prefill))?/);
+  m = raw.match(/^https?:\/\/docs\.google\.com\/forms\/(?:u\/\d+\/)?d\/(?!e\/)([A-Za-z0-9_-]+)(?:\/(edit|viewform|prefill))?/);
   if (m) return { form_url: `https://docs.google.com/forms/d/${m[1]}/viewform`, form_id: m[1] };
   return null;
 }
@@ -1009,7 +1009,7 @@ export interface ParsedSheetUrl { spreadsheet_id: string; sheet_id: number | nul
 export function parseSpreadsheetUrl(input: string): ParsedSheetUrl | null {
   const raw = (input || '').trim();
   if (!raw) return null;
-  const m = raw.match(/^https?:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)/);
+  const m = raw.match(/^https?:\/\/docs\.google\.com\/spreadsheets\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]+)/);
   if (!m) {
     // ID 単体
     if (/^[A-Za-z0-9_-]{20,}$/.test(raw)) return { spreadsheet_id: raw, sheet_id: null };
