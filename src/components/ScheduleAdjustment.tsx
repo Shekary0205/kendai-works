@@ -448,7 +448,7 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
     const manageableResponses = responses.filter(r => canManage || (isMine(r) && !closed));
     const legacyResponse = legacyResponseId ? (responses.find(r => r.id === legacyResponseId) || null) : null;
     const manageHint = manageableResponses.length > 0
-      ? (canManage ? '回答の編集・削除（編集は本人のみ。作成者/管理者は削除のみ可）' : '自分の回答の編集・削除')
+      ? (canManage ? '' : '自分の回答の編集・削除')
       : closed
         ? '締め切られたため回答の編集・削除はできません'
         : '回答の編集・削除は、回答した本人のみ行えます';
@@ -537,7 +537,7 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
               <ScheduleResultsMatrix candidates={selected.candidates} responses={responses} mineIds={mineIds} />
               {responses.length > 0 && (
                 <div className="mt-4" style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  <p className="text-xs text-gray-400">{manageHint}</p>
+                  {manageHint && <p className="text-xs text-gray-400">{manageHint}</p>}
                   {manageableResponses.map(r => {
                     const mine = isMine(r);
                     return (

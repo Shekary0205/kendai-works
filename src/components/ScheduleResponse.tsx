@@ -221,7 +221,7 @@ export function ScheduleResponse({ token, onExit }: ScheduleResponseProps) {
   // 編集・削除ボタンを表示する回答: 自分の回答（受付中のみ）、または作成者/管理者なら全回答（削除のみ）
   const manageableResponses = responses.filter(r => viewerCanManage || (isMine(r) && !closed));
   const manageHint = manageableResponses.length > 0
-    ? (viewerCanManage ? '回答の編集・削除（編集は本人のみ。作成者/管理者は削除のみ可）' : '自分の回答の編集・削除')
+    ? (viewerCanManage ? '' : '自分の回答の編集・削除')
     : closed
       ? '締め切られたため回答の編集・削除はできません'
       : '回答の編集・削除は、回答した本人のみ行えます';
@@ -300,7 +300,7 @@ export function ScheduleResponse({ token, onExit }: ScheduleResponseProps) {
         <ScheduleResultsMatrix candidates={poll.candidates} responses={responses} mineIds={mineIds} />
         {responses.length > 0 && (
           <div className="mt-4" style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            <p className="text-xs text-gray-400">{manageHint}</p>
+            {manageHint && <p className="text-xs text-gray-400">{manageHint}</p>}
             {manageableResponses.map(r => {
               const mine = isMine(r);
               return (
