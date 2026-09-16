@@ -133,6 +133,8 @@ export function useDashboardRealtime({
 
       // announcement_reads / announcement_reactions (既読・リアクション)
       // RLS が Realtime にも効くので、既読行は自分の行 or admin が見る団体の行だけが届く。
+      // リアクションは匿名化（自分の行のみ SELECT 可）のため他人の分は届かない。
+      // 他メンバーのリアクション件数は詳細を開いたとき / 更新ボタンで取り直す。
       for (const table of ['announcement_reads', 'announcement_reactions']) {
         channel.on(
           'postgres_changes' as any,

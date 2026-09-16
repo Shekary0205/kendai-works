@@ -15556,8 +15556,10 @@ app.delete("/make-server-04680042/announcements/:organizationId/:announcementId/
 // DDL: supabase/migrations/029_announcement_reads_and_reactions.sql
 //  - announcement_reads(announcement_id, user_id, organization_id, user_name, read_at)
 //    RLS: 自分の行 + 同一団体 admin は全行 SELECT 可。書き込みは service_role のみ（このルート経由）。
-//  - announcement_reactions(announcement_id, user_id, organization_id, user_name, emoji, created_at)
-//    RLS: 同一団体メンバーは SELECT 可（記名リアクション）。書き込みは service_role のみ。
+//  - announcement_reactions(announcement_id, user_id, organization_id, emoji, created_at)
+//    RLS: SELECT は自分の行のみ（匿名リアクション。ボードの board_reactions と同じ方式）。
+//    件数は SECURITY DEFINER の RPC announcement_reaction_counts で emoji ごとの集計のみ返す。
+//    書き込みは service_role のみ（この /react 経由）。
 
 // 全体通知の既読を記録（複数まとめて可）
 // body: { announcementIds: string[] }
@@ -15707,7 +15709,7 @@ app.get("/make-server-04680042/announcements/:organizationId/:announcementId/rea
   }
 });
 
-// 全体通知の絵文字リアクション（記名・トグル）
+// 全体通知の絵文字リアクション（匿名・トグル）
 // body: { emoji: string, reacted: boolean }
 // フロント（Dashboard.tsx）の ANNOUNCEMENT_REACTION_EMOJIS と必ず揃えること
 const ANNOUNCEMENT_REACTION_EMOJIS = ['👍', '❤️', '😆', '😮', '🎉', '🙏'];
@@ -15749,11 +15751,11 @@ app.post("/make-server-04680042/announcements/:organizationId/:announcementId/re
     if (!canReact) return c.json({ error: 'この通知にリアクションする権限がありません' }, 403);
 
     if (reacted) {
-      const userName = user.user_metadata?.name || user.email || '';
+      // 匿名リアクション: 名前は保存しない（user_id はトグル/重複防止のためだけに保持）
       const { error: upsertError } = await supabase
         .from('announcement_reactions')
         .upsert(
-          { announcement_id: announcementId, user_id: user.id, organization_id: organizationId, user_name: userName, emoji },
+          { announcement_id: announcementId, user_id: user.id, organization_id: organizationId, emoji },
           { onConflict: 'announcement_id,user_id,emoji' },
         );
       if (upsertError) {

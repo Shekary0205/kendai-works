@@ -627,9 +627,6 @@ export function Dashboard({
     id: string; title: string; description: string; color: string;
     created_by: string; created_by_name: string; is_approved: boolean; created_at: string;
   }
-  interface AnnouncementReaction {
-    announcement_id: string; user_id: string; user_name: string | null; emoji: string;
-  }
   interface AnnouncementReadStatus {
     announcementId: string;
     totalMembers: number;
@@ -669,7 +666,11 @@ export function Dashboard({
   const syncedReadIdsRef = useRef<Set<string>>(new Set());
   // 既読行。管理者は団体全員分、一般メンバーは自分の分だけが RLS で返る。
   const [announcementReadRows, setAnnouncementReadRows] = useState<{ announcement_id: string; user_id: string }[]>([]);
-  const [announcementReactions, setAnnouncementReactions] = useState<AnnouncementReaction[]>([]);
+  // リアクションは匿名。件数は集計 RPC から、自分が押したかは自分の行だけを取得して判定する。
+  // announcementId ごとの { emoji: 件数 }
+  const [reactionCounts, setReactionCounts] = useState<Record<string, Record<string, number>>>({});
+  // 自分が押したリアクション（`${announcementId}:${emoji}` の集合）
+  const [myReactionKeys, setMyReactionKeys] = useState<Set<string>>(new Set());
   // 「＋」を押してリアクション絵文字パレットを開いている通知 ID
   const [reactionPickerFor, setReactionPickerFor] = useState<string | null>(null);
   const [reactingKey, setReactingKey] = useState<string | null>(null);
@@ -797,20 +798,25 @@ export function Dashboard({
   const fetchAnnouncementMeta = useCallback(async () => {
     const ids = announcementIdsKey ? announcementIdsKey.split(',') : [];
     if (ids.length === 0) {
-      setAnnouncementReactions([]);
+      setReactionCounts({});
+      setMyReactionKeys(new Set());
       setAnnouncementReadRows([]);
       return;
     }
     try {
       const supabase = createClient();
-      const [readsRes, reactionsRes] = await Promise.all([
+      const [readsRes, countsRes, mineRes] = await Promise.all([
         supabase.from('announcement_reads')
           .select('announcement_id, user_id')
           .eq('organization_id', organizationId)
           .in('announcement_id', ids),
+        // 件数だけを返す SECURITY DEFINER RPC（誰が押したかは返らない）
+        supabase.rpc('announcement_reaction_counts', { p_announcement_ids: ids }),
+        // 自分が押した分だけ（RLS でも自分の行しか見えない）
         supabase.from('announcement_reactions')
-          .select('announcement_id, user_id, user_name, emoji')
+          .select('announcement_id, emoji')
           .eq('organization_id', organizationId)
+          .eq('user_id', userId)
           .in('announcement_id', ids),
       ]);
 
@@ -843,10 +849,23 @@ export function Dashboard({
         }
       }
 
-      if (reactionsRes.error) {
-        console.error('Failed to fetch announcement reactions:', reactionsRes.error);
+      if (countsRes.error) {
+        console.error('Failed to fetch announcement reaction counts:', countsRes.error);
       } else {
-        setAnnouncementReactions((reactionsRes.data || []) as AnnouncementReaction[]);
+        const counts: Record<string, Record<string, number>> = {};
+        (countsRes.data || []).forEach((row: { announcement_id: string; emoji: string; cnt: number }) => {
+          if (!counts[row.announcement_id]) counts[row.announcement_id] = {};
+          counts[row.announcement_id][row.emoji] = Number(row.cnt);
+        });
+        setReactionCounts(counts);
+      }
+
+      if (mineRes.error) {
+        console.error('Failed to fetch my announcement reactions:', mineRes.error);
+      } else {
+        setMyReactionKeys(new Set(
+          (mineRes.data || []).map((row: { announcement_id: string; emoji: string }) => `${row.announcement_id}:${row.emoji}`),
+        ));
       }
     } catch (error) {
       console.error('Failed to fetch announcement meta:', error);
@@ -881,46 +900,39 @@ export function Dashboard({
     if (metaRefreshTimerRef.current) clearTimeout(metaRefreshTimerRef.current);
   }, []);
 
-  // 通知ID → 絵文字ごとの集計（件数 / 自分が押したか / 押した人の名前）
-  const reactionSummary = useMemo(() => {
-    const map = new Map<string, Map<string, { count: number; mine: boolean; names: string[] }>>();
-    announcementReactions.forEach(r => {
-      if (!ANNOUNCEMENT_REACTION_EMOJIS.includes(r.emoji)) return;
-      let byEmoji = map.get(r.announcement_id);
-      if (!byEmoji) { byEmoji = new Map(); map.set(r.announcement_id, byEmoji); }
-      const entry = byEmoji.get(r.emoji) || { count: 0, mine: false, names: [] };
-      entry.count += 1;
-      if (r.user_id === userId) entry.mine = true;
-      entry.names.push(r.user_id === userId ? `${userName}（自分）` : (r.user_name || 'メンバー'));
-      byEmoji.set(r.emoji, entry);
-    });
-    return map;
-  }, [announcementReactions, userId, userName]);
+  // 通知ID+絵文字 → 件数 / 自分が押したか（誰が押したかは持たない = 匿名）
+  const getReactionEntry = useCallback((announcementId: string, emoji: string) => ({
+    count: reactionCounts[announcementId]?.[emoji] || 0,
+    mine: myReactionKeys.has(`${announcementId}:${emoji}`),
+  }), [reactionCounts, myReactionKeys]);
 
   // 押された絵文字だけを ANNOUNCEMENT_REACTION_EMOJIS の順で返す（押すたびに並びが動かないように）
-  const getReactionChips = useCallback((announcementId: string) => {
-    const byEmoji = reactionSummary.get(announcementId);
-    if (!byEmoji) return [] as { emoji: string; count: number; mine: boolean; names: string[] }[];
-    return ANNOUNCEMENT_REACTION_EMOJIS
-      .map(emoji => ({ emoji, entry: byEmoji.get(emoji) }))
-      .filter((x): x is { emoji: string; entry: { count: number; mine: boolean; names: string[] } } => !!x.entry && x.entry.count > 0)
-      .map(x => ({ emoji: x.emoji, count: x.entry.count, mine: x.entry.mine, names: x.entry.names }));
-  }, [reactionSummary]);
+  const getReactionChips = useCallback((announcementId: string) => (
+    ANNOUNCEMENT_REACTION_EMOJIS
+      .map(emoji => ({ emoji, ...getReactionEntry(announcementId, emoji) }))
+      .filter(x => x.count > 0)
+  ), [getReactionEntry]);
+
+  // 件数の楽観的更新（delta は +1 / -1）
+  const bumpReactionCount = useCallback((announcementId: string, emoji: string, delta: number) => {
+    setReactionCounts(prev => ({
+      ...prev,
+      [announcementId]: { ...(prev[announcementId] || {}), [emoji]: Math.max(0, (prev[announcementId]?.[emoji] || 0) + delta) },
+    }));
+  }, []);
 
   const toggleAnnouncementReaction = async (announcementId: string, emoji: string) => {
     if (reactingKey) return;
-    const willReact = !announcementReactions.some(
-      r => r.announcement_id === announcementId && r.emoji === emoji && r.user_id === userId,
-    );
-    setReactingKey(`${announcementId}:${emoji}`);
-    const optimisticRow: AnnouncementReaction = {
-      announcement_id: announcementId, user_id: userId, user_name: userName, emoji,
-    };
-    const withoutMine = (rows: AnnouncementReaction[]) => rows.filter(
-      r => !(r.announcement_id === announcementId && r.emoji === emoji && r.user_id === userId),
-    );
+    const key = `${announcementId}:${emoji}`;
+    const willReact = !myReactionKeys.has(key);
+    setReactingKey(key);
     // 楽観的更新
-    setAnnouncementReactions(prev => (willReact ? [...withoutMine(prev), optimisticRow] : withoutMine(prev)));
+    setMyReactionKeys(prev => {
+      const next = new Set(prev);
+      if (willReact) next.add(key); else next.delete(key);
+      return next;
+    });
+    bumpReactionCount(announcementId, emoji, willReact ? 1 : -1);
     try {
       const supabase = createClient();
       const { data: { session } } = await supabase.auth.getSession();
@@ -939,7 +951,12 @@ export function Dashboard({
       }
     } catch (error: any) {
       // ロールバック
-      setAnnouncementReactions(prev => (willReact ? withoutMine(prev) : [...withoutMine(prev), optimisticRow]));
+      setMyReactionKeys(prev => {
+        const next = new Set(prev);
+        if (willReact) next.delete(key); else next.add(key);
+        return next;
+      });
+      bumpReactionCount(announcementId, emoji, willReact ? -1 : 1);
       alert(error?.message || 'リアクションに失敗しました');
     } finally {
       setReactingKey(null);
@@ -1086,6 +1103,8 @@ export function Dashboard({
     setShowAnnouncementDetail(announcement);
     setReactionPickerFor(null);
     setReadStatusTab('read');
+    // 匿名リアクションは他人の行が Realtime で届かないので、詳細を開くたびに件数を取り直す
+    fetchAnnouncementMetaRef.current();
     if (!readAnnouncementIds.has(announcement.id)) {
       const newSet = new Set(readAnnouncementIds);
       newSet.add(announcement.id);
@@ -1639,7 +1658,6 @@ export function Dashboard({
                                   key={chip.emoji}
                                   onClick={() => toggleAnnouncementReaction(announcement.id, chip.emoji)}
                                   disabled={!!reactingKey}
-                                  title={chip.names.join('、')}
                                   aria-pressed={chip.mine}
                                   className="flex items-center rounded-full"
                                   style={{
@@ -1938,15 +1956,13 @@ export function Dashboard({
               <div className="mb-4"><p className="text-gray-500 text-sm mb-1">投稿日時</p><p className="text-gray-900">{new Date(showAnnouncementDetail.created_at).toLocaleString('ja-JP', { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</p></div>
               {showAnnouncementDetail.description && <div><p className="text-gray-500 text-sm mb-1">説明</p><p className="text-gray-900 whitespace-pre-wrap break-words">{showAnnouncementDetail.description}</p></div>}
 
-              {/* 絵文字リアクション（記名）— 承認済みの通知のみ */}
+              {/* 絵文字リアクション（匿名）— 承認済みの通知のみ */}
               {showAnnouncementDetail.is_approved && (
               <div className="mt-4 pt-4" style={{ borderTop: '1px solid #e5e7eb' }}>
-                <p className="text-gray-500 text-sm mb-2">リアクション</p>
+                <p className="text-gray-500 text-sm mb-2">リアクション<span className="text-gray-400 ml-2">（匿名）</span></p>
                 <div className="flex items-center flex-wrap" style={{ gap: '8px' }}>
                   {ANNOUNCEMENT_REACTION_EMOJIS.map(emoji => {
-                    const entry = reactionSummary.get(showAnnouncementDetail.id)?.get(emoji);
-                    const count = entry?.count || 0;
-                    const mine = entry?.mine === true;
+                    const { count, mine } = getReactionEntry(showAnnouncementDetail.id, emoji);
                     return (
                       <button
                         key={emoji}
@@ -1969,15 +1985,9 @@ export function Dashboard({
                     );
                   })}
                 </div>
-                {getReactionChips(showAnnouncementDetail.id).length > 0 && (
-                  <div className="mt-2 space-y-1">
-                    {getReactionChips(showAnnouncementDetail.id).map(chip => (
-                      <p key={chip.emoji} className="text-gray-500 break-words" style={{ fontSize: '12px', lineHeight: 1.6 }}>
-                        <span style={{ fontSize: '14px' }}>{chip.emoji}</span> {chip.names.join('、')}
-                      </p>
-                    ))}
-                  </div>
-                )}
+                <p className="text-gray-400 mt-2" style={{ fontSize: '12px', lineHeight: 1.6 }}>
+                  タップしてリアクションできます。誰が押したかは表示されません。
+                </p>
               </div>
               )}
 
