@@ -1234,3 +1234,274 @@
 
 /* ---------- テーマ選択カードのプレビュー画像 (他テーマ表示中でもドットを滲ませない、スコープ無し) ---------- */
 img[src*="/themes/kira8bit-"] { image-rendering: pixelated; }
+
+/* =====================================================================
+ * 廃神社 (全ユーザー選択可)
+ *
+ * 杉木立に呑まれた朽ちた社。退色した朱の鳥居、苔むした石、和紙のような卓、
+ * 足元を流れる霧。配色トークンの差し替えに加えて、明朝体・角の立った建具・
+ * 温かみのある紙の影・朱の水引線で「古社」の空気をつくる。
+ *
+ * フォント: Shippori Mincho (しっぽり明朝)。@font-face はここには書かない —
+ * public/fonts/mincho-fonts.css (unicode-range 分割) を index.html の起動スクリプトと
+ * theme.ts の THEMES[].stylesheets が注入する。ここでは family 名を参照するだけ。
+ *
+ * 背景の絵はすべて public/themes/haijinja-*.svg (手描きのパス、ラスタ画像なし)。
+ *
+ * カスケード上の注意:
+ *   - .bg-white / .text-white は index.css で var(--color-white) を参照する 2 つの
+ *     ユーティリティだけなので、--color-white を和紙色に差し替えるだけで全カードが
+ *     和紙になる (広いセレクタで白カードを狙い撃ちする必要がない = 誤爆しない)。
+ *   - themes.css は @layer 外なので index.css の @layer utilities には詳細度に関係なく勝つ。
+ *   - dashboard ルートは fixed inset-0 (= スタッキングコンテキスト) なので position を触らない。
+ *     auth ルートは static なので position:relative + isolation:isolate を付け、z-index:-1 の
+ *     霧の疑似要素が背景の裏に隠れないようにする。
+ * ===================================================================== */
+:root[data-theme="haijinja"] {
+  /* --- テーマ固有トークン --- */
+  --hj-verm: #a3452c;          /* 朱 (退色した鳥居) */
+  --hj-wood: #6d5c48;          /* 塗りが剥げた古木 */
+  --hj-moss: #5b7150;          /* 苔 */
+  --hj-line: #ddd7c6;          /* 罫 (古びた紙の縁) */
+  --hj-beam: #f7f4ea;          /* 梁 (ヘッダー/タブバーの面) */
+  --hj-font: "Shippori Mincho", "Hiragino Mincho ProN", "Yu Mincho", YuMincho,
+             "Noto Serif JP", "Hiragino Kaku Gothic ProN", serif;
+
+  /* --- プライマリ: 退色した朱 (ボタン・アクティブ・ブランドグラデーションの始点) --- */
+  --color-blue-50: #fbf3ef;
+  --color-blue-100: #f4e2d9;
+  --color-blue-200: #e6c5b5;
+  --color-blue-300: #d29c85;
+  --color-blue-400: #bc7157;
+  --color-blue-500: #a3452c;   /* 和紙色の文字で 5.89:1 */
+  --color-blue-600: #8a3722;   /* 7.92:1 */
+  --color-blue-700: #702d1c;   /* 朱-50 の上で 9.21:1 */
+  --color-blue-800: #5a2416;
+  --color-blue-900: #451b11;
+
+  /* --- セカンダリ: 杉苔 (グラデーションの終点・リンク・アクティブタブ) --- */
+  --color-indigo-50: #f1f4ee;
+  --color-indigo-100: #dde5d8;
+  --color-indigo-300: #a4b599;
+  --color-indigo-500: #5b7150;
+  --color-indigo-600: #485c3f;  /* 7.05:1 */
+  --color-indigo-700: #394a33;
+
+  /* --- アクセント: 銀杏と真鍮 --- */
+  --color-purple-50: #fbf5e7;
+  --color-purple-100: #f3e9cd;
+  --color-purple-500: #9c7c28;
+  --color-purple-600: #836720;
+  --color-purple-700: #6a531a;  /* 金-100 の上で 6.06:1 */
+
+  /* --- グレーは古色 (セピア)。明朝の細い画でも読めるよう中間色を濃くする --- */
+  --color-gray-50: #f4f2ea;
+  --color-gray-100: #eae7db;
+  --color-gray-200: #dcd7c6;
+  --color-gray-300: #c2bca6;
+  --color-gray-400: #766e5d;    /* 和紙の上で 4.88:1 (プレースホルダ・非アクティブタブ) */
+  --color-gray-500: #675f4e;    /* 6.10:1 */
+  --color-gray-600: #514a3c;
+  --color-gray-700: #3e3830;
+  --color-gray-900: #2a251e;    /* 墨 (見出し・本文) */
+
+  /* 白 = 和紙。index.css で var(--color-white) を使うのは .bg-white と .text-white だけ */
+  --color-white: #fdfbf4;
+
+  /* index.css のシェル変数も古色に */
+  --foreground: #2a251e;
+  --border: #ddd7c6;
+  --ring: #a3452c;
+
+  /* 角は控えめに立てて、建具のような直線的な佇まいにする */
+  --radius: 0.25rem;
+  --radius-2xl: 0.5rem;
+
+  /* --- ダッシュボード背景 (上から): 鳥居, 石灯籠, 落ち葉, 杉木立, 地の色 --- */
+  --theme-bg-image:
+    url("/themes/haijinja-torii.svg"),
+    url("/themes/haijinja-lantern.svg"),
+    url("/themes/haijinja-scatter.svg"),
+    url("/themes/haijinja-grove.svg"),
+    linear-gradient(180deg, #faf8f2 0%, #f5f2e8 46%, #ece8d9 100%);
+  --theme-bg-repeat: no-repeat, no-repeat, repeat, repeat-x, no-repeat;
+  --theme-bg-size: min(200px, 44vw) auto, 52px auto, 400px 400px, 420px 140px, 100% 100%;
+  --theme-bg-position:
+    right 12px bottom calc(58px + env(safe-area-inset-bottom, 0px)),
+    left 14px bottom calc(48px + env(safe-area-inset-bottom, 0px)),
+    0 0,
+    center bottom calc(34px + env(safe-area-inset-bottom, 0px)),
+    0 0;
+}
+
+/* ---------- 明朝体 ---------- */
+:root[data-theme="haijinja"] body,
+:root[data-theme="haijinja"] button,
+:root[data-theme="haijinja"] input,
+:root[data-theme="haijinja"] select,
+:root[data-theme="haijinja"] textarea {
+  font-family: var(--hj-font);
+  letter-spacing: 0.02em;
+}
+/* 見出しは字間を広げて扁額のような佇まいに */
+:root[data-theme="haijinja"] h1,
+:root[data-theme="haijinja"] h2,
+:root[data-theme="haijinja"] h3 { letter-spacing: 0.07em; }
+:root[data-theme="haijinja"] ::selection { background: var(--hj-verm); color: #fdfbf4; }
+:root[data-theme="haijinja"] ::placeholder { color: var(--color-gray-400); opacity: 1; }
+
+/* ---------- 影: 墨がにじんだような温かい影 + 紙の縁の細い罫 ---------- */
+:root[data-theme="haijinja"] [class~="shadow-sm"] {
+  --tw-shadow: 0 1px 2px 0 rgba(58, 48, 32, 0.05), 0 0 0 1px rgba(109, 92, 72, 0.10);
+}
+:root[data-theme="haijinja"] [class~="shadow-md"],
+:root[data-theme="haijinja"] [class~="shadow-lg"] {
+  --tw-shadow: 0 6px 18px -6px rgba(58, 48, 32, 0.14), 0 0 0 1px rgba(109, 92, 72, 0.11);
+}
+:root[data-theme="haijinja"] [class~="shadow-xl"],
+:root[data-theme="haijinja"] [class~="shadow-2xl"] {
+  --tw-shadow: 0 18px 40px -12px rgba(30, 25, 16, 0.28), 0 0 0 1px rgba(109, 92, 72, 0.13);
+}
+/* 見出しを載せた大きな卓 (bg-white rounded-2xl shadow-lg) の上端に朱の水引線を一本 */
+:root[data-theme="haijinja"] [class~="rounded-2xl"][class~="shadow-lg"]:not(button):not([class*="rounded-full"]) {
+  --tw-inset-shadow: inset 0 2px 0 0 rgba(163, 69, 44, 0.30);
+}
+/* 機能アイコンの札 (w-10 h-10 bg-gradient-to-r rounded-xl) は漆塗りの扁額のように縁取る */
+:root[data-theme="haijinja"] div[class*="bg-gradient-to-r"][class~="rounded-xl"] {
+  box-shadow: 0 0 0 1px rgba(60, 42, 28, 0.35), 0 1px 3px rgba(58, 48, 32, 0.18);
+}
+
+/* ---------- ヘッダー = 社殿の梁。下端に朱の細い線 ---------- */
+:root[data-theme="haijinja"] header[class~="bg-white"] {
+  background-color: var(--hj-beam);
+  background-image: linear-gradient(180deg, #faf8f0 0%, #f2eee1 100%);
+  border-bottom: 1px solid var(--hj-line);
+  box-shadow: 0 1px 0 0 rgba(163, 69, 44, 0.42), 0 6px 14px -8px rgba(58, 48, 32, 0.22);
+}
+
+/* ---------- 下タブバー = 石段。上端に朱の細い線 ---------- */
+:root[data-theme="haijinja"] nav[class~="bg-white"][class~="border-t"] {
+  background-color: var(--hj-beam);
+  border-top-color: var(--hj-line);
+  box-shadow: inset 0 1px 0 0 rgba(163, 69, 44, 0.32);
+}
+/* タブ文字: text-[5px] / leading-none は index.css 未収録で現状 16px を継承しており、
+   明朝は字幅が広いぶん「スケジュール」「プロジェクト」がタブ幅 (約78px) から溢れる。
+   このテーマでは 11px に明示する (6 文字で約 66px) */
+:root[data-theme="haijinja"] nav[class~="bg-white"] button > span[class*="text-[5px]"] {
+  font-size: 11px;
+  line-height: 1;
+  letter-spacing: 0;
+}
+
+/* ---------- 霧: 足元をゆっくり流れる (transform だけなので合成スレッドで完結) ---------- */
+:root[data-theme="haijinja"] [data-app-shell]::before,
+:root[data-theme="haijinja"] [data-app-shell="auth"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  width: calc(100% + 1200px);   /* 1 タイル分ずらしても右端が空かない幅 */
+  z-index: -1;
+  pointer-events: none;
+  background-image: url("/themes/haijinja-mist.svg");
+  background-repeat: repeat-x;
+}
+:root[data-theme="haijinja"] [data-app-shell="dashboard"]::before {
+  bottom: 0;
+  height: 190px;
+  background-size: 1200px 160px;
+  opacity: 0.5;
+  animation: hj-drift 120s linear infinite;
+}
+:root[data-theme="haijinja"] [data-app-shell="auth"]::before {
+  bottom: 0;
+  height: 230px;
+  background-size: 1200px 190px;
+  opacity: 0.16;
+  animation: hj-drift 100s linear infinite;
+}
+/* 奥の霧: 反対方向にもっと遅く流して奥行きを出す */
+:root[data-theme="haijinja"] [data-app-shell="auth"]::after {
+  bottom: 150px;
+  height: 180px;
+  background-size: 1200px 150px;
+  opacity: 0.09;
+  animation: hj-drift-rev 170s linear infinite;
+}
+@keyframes hj-drift {
+  from { transform: translate3d(0, 0, 0); }
+  to   { transform: translate3d(-1200px, 0, 0); }
+}
+@keyframes hj-drift-rev {
+  from { transform: translate3d(-1200px, 0, 0); }
+  to   { transform: translate3d(0, 0, 0); }
+}
+
+/* ---------- 背景: 認証系画面 (ログイン / 登録 / 団体選択) ----------
+   日暮れの杉木立。上端の注連縄、参道の石灯籠、浮かび上がる朱の鳥居。
+   position/isolation は霧の疑似要素 (z-index:-1) を背景の上に置くため。 */
+:root[data-theme="haijinja"] [data-app-shell="auth"] {
+  position: relative;
+  isolation: isolate;
+  --theme-bg-image:
+    url("/themes/haijinja-shimenawa-dark.svg"),
+    url("/themes/haijinja-torii-glow.svg"),
+    url("/themes/haijinja-lantern-dark.svg"),
+    url("/themes/haijinja-scatter-dark.svg"),   /* 落ち葉は地面の帯として下端に敷く */
+    url("/themes/haijinja-grove-dark.svg"),
+    radial-gradient(125% 95% at 50% 4%, #3b3b2f 0%, #24271e 46%, #0d0f0b 100%);
+  --theme-bg-repeat: repeat-x, no-repeat, no-repeat, repeat-x, repeat-x, no-repeat;
+  --theme-bg-size: 300px 94px, min(180px, 42vw) auto, 58px auto, 340px 260px, 540px 180px, 100% 100%;
+  --theme-bg-position:
+    left top, center bottom 30px, left 12px bottom 44px, left bottom, center bottom, 0 0;
+}
+@media (min-width: 768px) {
+  :root[data-theme="haijinja"] [data-app-shell="auth"] {
+    --theme-bg-size: 360px 112px, 320px auto, 82px auto, 400px 300px, 600px 200px, 100% 100%;
+    --theme-bg-position:
+      left top, center bottom 60px, left 40px bottom 58px, left bottom, center bottom, 0 0;
+  }
+}
+/* 夕闇に直接置かれるロゴ・タイトル・説明文を淡い生成り色にする (カード内の文字には影響しない) */
+:root[data-theme="haijinja"] [data-app-shell="auth"] > .w-full > .text-center > div > img {
+  filter: brightness(0) invert(1);
+  opacity: 0.82;
+}
+:root[data-theme="haijinja"] [data-app-shell="auth"] > .w-full > .text-center > h1 {
+  color: #ece7d8;
+  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.55);
+}
+:root[data-theme="haijinja"] [data-app-shell="auth"] > .w-full > .text-center > p { color: #b3ab96; }
+:root[data-theme="haijinja"] [data-app-shell="auth"] > .text-center > p { color: #c6bfaa; }
+
+/* ---------- フォーカス / スクロールバー ---------- */
+:root[data-theme="haijinja"] :focus-visible {
+  outline: 2px solid var(--hj-verm);
+  outline-offset: 2px;
+}
+:root[data-theme="haijinja"] ::-webkit-scrollbar { width: 11px; height: 11px; }
+:root[data-theme="haijinja"] ::-webkit-scrollbar-track { background: var(--color-gray-100); }
+:root[data-theme="haijinja"] ::-webkit-scrollbar-thumb {
+  background: var(--color-gray-300);
+  border: 3px solid var(--color-gray-100);
+  border-radius: 6px;
+}
+:root[data-theme="haijinja"] ::-webkit-scrollbar-thumb:hover { background: var(--hj-wood); }
+
+/* ---------- 動きを減らす設定 ---------- */
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme="haijinja"] [data-app-shell]::before,
+  :root[data-theme="haijinja"] [data-app-shell="auth"]::after { animation: none; }
+}
+
+/* ---------- 印刷時は背景の絵と霧を描かず、影で描いていた罫を実線に戻す ---------- */
+@media print {
+  :root[data-theme="haijinja"] [data-app-shell] { background-image: none; }
+  :root[data-theme="haijinja"] [data-app-shell]::before,
+  :root[data-theme="haijinja"] [data-app-shell="auth"]::after { content: none; }
+  :root[data-theme="haijinja"] [class*="shadow"] {
+    --tw-shadow: 0 0 #0000;
+    --tw-inset-shadow: 0 0 #0000;
+    border: 1px solid var(--color-gray-300);
+  }
+}

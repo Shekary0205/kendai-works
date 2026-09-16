@@ -19,7 +19,7 @@
 import { projectId } from './supabase/info';
 import { authedFetch } from './authedFetch';
 
-export type ThemeId = 'default' | 'forest' | 'sakura' | 'umi' | 'win98' | 'kira8bit' | 'kpal' | 'touryu' | 'gakuyu';
+export type ThemeId = 'default' | 'forest' | 'sakura' | 'umi' | 'win98' | 'kira8bit' | 'haijinja' | 'kpal' | 'touryu' | 'gakuyu';
 
 export interface ThemeDefinition {
   id: ThemeId;
@@ -98,6 +98,16 @@ export const THEMES: ThemeDefinition[] = [
     themeColor: '#f8daf3',
     previewImage: '/themes/kira8bit-preview.png',
     stylesheets: ['/fonts/pixel-fonts.css'],
+  },
+  {
+    // 杉木立に呑まれた朽ちた社。配色/装飾は themes.css、明朝体は
+    // public/fonts/mincho-fonts.css (テーマ適用時だけ <link> で読み込む。index.html の起動スクリプトも同じ URL)
+    id: 'haijinja',
+    name: '廃神社',
+    colors: { primary: '#a3452c', secondary: '#485c3f', accent: '#9c7c28', soft: '#f4f2ea' },
+    themeColor: '#f7f4ea',
+    previewImage: '/themes/haijinja-preview.svg',
+    stylesheets: ['/fonts/mincho-fonts.css'],
   },
   // ----- 団体専用テーマ -----
   // requiredOrganizationIds は organization_members.organization_id の値 (例: "org-004")。

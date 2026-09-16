@@ -31,15 +31,17 @@
       (function () {
         try {
           var t = localStorage.getItem('kendai-theme');
-          if (t === 'forest' || t === 'sakura' || t === 'umi' || t === 'win98' || t === 'kira8bit' || t === 'kpal' || t === 'touryu' || t === 'gakuyu') {
+          if (t === 'forest' || t === 'sakura' || t === 'umi' || t === 'win98' || t === 'kira8bit' || t === 'haijinja' || t === 'kpal' || t === 'touryu' || t === 'gakuyu') {
             document.documentElement.setAttribute('data-theme', t);
           }
-          // テーマ専用の追加スタイルシート (ピクセルフォント) を JS 読み込み前から取得開始
+          // テーマ専用の追加スタイルシート (ピクセルフォント / 明朝体) を JS 読み込み前から取得開始
           // (src/utils/theme.ts の THEMES[].stylesheets と同じ URL にすること)
-          if (t === 'kira8bit') {
+          var sheet = t === 'kira8bit' ? '/fonts/pixel-fonts.css'
+                    : t === 'haijinja' ? '/fonts/mincho-fonts.css' : null;
+          if (sheet) {
             var l = document.createElement('link');
             l.rel = 'stylesheet';
-            l.href = '/fonts/pixel-fonts.css';
+            l.href = sheet;
             document.head.appendChild(l);
           }
         } catch (e) {}
@@ -118,6 +120,23 @@
         border-radius: 0;
         border-width: 4px;
         animation-timing-function: steps(8, end);
+      }
+      :root[data-theme="haijinja"] {
+        --splash-bg: linear-gradient(180deg, #faf8f2 0%, #f3f0e5 55%, #e7e3d3 100%);
+        --splash-logo-bg: #f4e2d9;
+        --splash-logo-fg: #5a2416;
+        --splash-accent: 163, 69, 44;
+      }
+      /* 廃神社: スプラッシュも和紙と明朝体で (フォント CSS は上の起動スクリプトが先に挿入済み) */
+      :root[data-theme="haijinja"] #initial-splash .splash-logo {
+        border-radius: 3px;
+        box-shadow: 0 0 0 1px rgba(163, 69, 44, 0.35), 0 10px 26px -10px rgba(58, 48, 32, 0.4);
+        font-family: "Shippori Mincho", "Hiragino Mincho ProN", "Yu Mincho", serif;
+      }
+      :root[data-theme="haijinja"] #initial-splash .splash-title {
+        font-family: "Shippori Mincho", "Hiragino Mincho ProN", "Yu Mincho", serif;
+        color: #2a251e;
+        letter-spacing: 0.14em;
       }
       html, body {
         margin: 0;
