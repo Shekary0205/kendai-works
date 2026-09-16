@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { Calendar, Newspaper, Users, Settings, LogOut, ArrowLeft, Plus, Folder, BookOpen, Megaphone, X, Check, Trash2, Clock, Loader2, Package, ClipboardList, Building2, Wallet, Home, Menu, FileText, RefreshCw, HardDrive, Mail, ShieldCheck, Eye, SmilePlus } from 'lucide-react';
+import { Calendar, Newspaper, Users, Settings, LogOut, ArrowLeft, Plus, Folder, BookOpen, Megaphone, X, Check, Trash2, Clock, Loader2, Package, ClipboardList, Building2, Wallet, Home, Menu, FileText, RefreshCw, HardDrive, Mail, ShieldCheck, Eye } from 'lucide-react';
 import { ConfirmDialog } from './ConfirmDialog';
 import { SharedCalendar } from './SharedCalendar';
 import { Settings as SettingsComponent } from './Settings';
@@ -671,8 +671,7 @@ export function Dashboard({
   const [reactionCounts, setReactionCounts] = useState<Record<string, Record<string, number>>>({});
   // 自分が押したリアクション（`${announcementId}:${emoji}` の集合）
   const [myReactionKeys, setMyReactionKeys] = useState<Set<string>>(new Set());
-  // 「＋」を押してリアクション絵文字パレットを開いている通知 ID
-  const [reactionPickerFor, setReactionPickerFor] = useState<string | null>(null);
+  const [reactionsLoading, setReactionsLoading] = useState(false);
   const [reactingKey, setReactingKey] = useState<string | null>(null);
   // 管理者向け既読状況（詳細モーダル内）
   const [readStatus, setReadStatus] = useState<AnnouncementReadStatus | null>(null);
@@ -795,30 +794,19 @@ export function Dashboard({
   // 既読行とリアクション行をまとめて取得する。
   // announcement_reads の RLS により、管理者は団体全員分・一般メンバーは自分の行だけが返るので
   // 同じクエリで「未読ドット」と「管理者向けの既読人数」の両方をまかなえる。
-  const fetchAnnouncementMeta = useCallback(async () => {
+  // リアクションはホーム一覧に出さないので、ここでは取得しない（詳細を開いたときだけ取る）。
+  const fetchAnnouncementReads = useCallback(async () => {
     const ids = announcementIdsKey ? announcementIdsKey.split(',') : [];
     if (ids.length === 0) {
-      setReactionCounts({});
-      setMyReactionKeys(new Set());
       setAnnouncementReadRows([]);
       return;
     }
     try {
       const supabase = createClient();
-      const [readsRes, countsRes, mineRes] = await Promise.all([
-        supabase.from('announcement_reads')
-          .select('announcement_id, user_id')
-          .eq('organization_id', organizationId)
-          .in('announcement_id', ids),
-        // 件数だけを返す SECURITY DEFINER RPC（誰が押したかは返らない）
-        supabase.rpc('announcement_reaction_counts', { p_announcement_ids: ids }),
-        // 自分が押した分だけ（RLS でも自分の行しか見えない）
-        supabase.from('announcement_reactions')
-          .select('announcement_id, emoji')
-          .eq('organization_id', organizationId)
-          .eq('user_id', userId)
-          .in('announcement_id', ids),
-      ]);
+      const readsRes = await supabase.from('announcement_reads')
+        .select('announcement_id, user_id')
+        .eq('organization_id', organizationId)
+        .in('announcement_id', ids);
 
       if (readsRes.error) {
         console.error('Failed to fetch announcement reads:', readsRes.error);
@@ -849,30 +837,54 @@ export function Dashboard({
         }
       }
 
+    } catch (error) {
+      console.error('Failed to fetch announcement reads:', error);
+    }
+  }, [announcementIdsKey, organizationId, userId, markAnnouncementsReadOnServer]);
+
+  useEffect(() => { fetchAnnouncementReads(); }, [fetchAnnouncementReads]);
+
+  // 詳細モーダル用のリアクション取得。件数は集計 RPC、自分が押したかは自分の行から判定する。
+  const fetchAnnouncementReactions = useCallback(async (announcementId: string) => {
+    setReactionsLoading(true);
+    try {
+      const supabase = createClient();
+      const [countsRes, mineRes] = await Promise.all([
+        // 件数だけを返す SECURITY DEFINER RPC（誰が押したかは返らない）
+        supabase.rpc('announcement_reaction_counts', { p_announcement_ids: [announcementId] }),
+        // 自分が押した分だけ（RLS でも自分の行しか見えない）
+        supabase.from('announcement_reactions')
+          .select('emoji')
+          .eq('announcement_id', announcementId)
+          .eq('user_id', userId),
+      ]);
+
       if (countsRes.error) {
         console.error('Failed to fetch announcement reaction counts:', countsRes.error);
       } else {
-        const counts: Record<string, Record<string, number>> = {};
-        (countsRes.data || []).forEach((row: { announcement_id: string; emoji: string; cnt: number }) => {
-          if (!counts[row.announcement_id]) counts[row.announcement_id] = {};
-          counts[row.announcement_id][row.emoji] = Number(row.cnt);
+        const byEmoji: Record<string, number> = {};
+        (countsRes.data || []).forEach((row: { emoji: string; cnt: number }) => {
+          byEmoji[row.emoji] = Number(row.cnt);
         });
-        setReactionCounts(counts);
+        setReactionCounts(prev => ({ ...prev, [announcementId]: byEmoji }));
       }
 
       if (mineRes.error) {
         console.error('Failed to fetch my announcement reactions:', mineRes.error);
       } else {
-        setMyReactionKeys(new Set(
-          (mineRes.data || []).map((row: { announcement_id: string; emoji: string }) => `${row.announcement_id}:${row.emoji}`),
-        ));
+        const mine = new Set((mineRes.data || []).map((row: { emoji: string }) => row.emoji));
+        setMyReactionKeys(prev => {
+          const next = new Set([...prev].filter(k => !k.startsWith(`${announcementId}:`)));
+          mine.forEach(emoji => next.add(`${announcementId}:${emoji}`));
+          return next;
+        });
       }
     } catch (error) {
-      console.error('Failed to fetch announcement meta:', error);
+      console.error('Failed to fetch announcement reactions:', error);
+    } finally {
+      setReactionsLoading(false);
     }
-  }, [announcementIdsKey, organizationId, userId, markAnnouncementsReadOnServer]);
-
-  useEffect(() => { fetchAnnouncementMeta(); }, [fetchAnnouncementMeta]);
+  }, [userId]);
 
   // 通知ID → 既読人数。Edge の既読状況と数字を揃えるため、現メンバー以外の既読行は数えない。
   // (members 未取得のうちはフィルタせずそのまま数える)
@@ -885,15 +897,15 @@ export function Dashboard({
     });
     return counts;
   }, [announcementReadRows, members]);
-  const fetchAnnouncementMetaRef = useRef(fetchAnnouncementMeta);
-  fetchAnnouncementMetaRef.current = fetchAnnouncementMeta;
+  const fetchAnnouncementReadsRef = useRef(fetchAnnouncementReads);
+  fetchAnnouncementReadsRef.current = fetchAnnouncementReads;
   // Realtime からの再取得はデバウンスする（自分の楽観的更新を巻き戻さないための猶予も兼ねる）
   const metaRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const scheduleAnnouncementMetaRefresh = useCallback(() => {
+  const scheduleAnnouncementReadsRefresh = useCallback(() => {
     if (metaRefreshTimerRef.current) clearTimeout(metaRefreshTimerRef.current);
     metaRefreshTimerRef.current = setTimeout(() => {
       metaRefreshTimerRef.current = null;
-      fetchAnnouncementMetaRef.current();
+      fetchAnnouncementReadsRef.current();
     }, 600);
   }, []);
   useEffect(() => () => {
@@ -905,13 +917,6 @@ export function Dashboard({
     count: reactionCounts[announcementId]?.[emoji] || 0,
     mine: myReactionKeys.has(`${announcementId}:${emoji}`),
   }), [reactionCounts, myReactionKeys]);
-
-  // 押された絵文字だけを ANNOUNCEMENT_REACTION_EMOJIS の順で返す（押すたびに並びが動かないように）
-  const getReactionChips = useCallback((announcementId: string) => (
-    ANNOUNCEMENT_REACTION_EMOJIS
-      .map(emoji => ({ emoji, ...getReactionEntry(announcementId, emoji) }))
-      .filter(x => x.count > 0)
-  ), [getReactionEntry]);
 
   // 件数の楽観的更新（delta は +1 / -1）
   const bumpReactionCount = useCallback((announcementId: string, emoji: string, delta: number) => {
@@ -999,7 +1004,7 @@ export function Dashboard({
     const onRefresh = () => {
       fetchNotifications();
       fetchAnnouncements(currentUserRole === 'admin');
-      fetchAnnouncementMetaRef.current();
+      fetchAnnouncementReadsRef.current();
       fetchDrivePins();
       fetchTodayInbox();
     };
@@ -1095,16 +1100,15 @@ export function Dashboard({
     onAnnouncementMetaChange: () => {
       // 他メンバーのリアクション/既読を反映（RLS が効くので届く行だけが対象）。
       // 連打や複数人の同時操作でクエリが飽和しないよう少しまとめてから取りに行く。
-      scheduleAnnouncementMetaRefresh();
+      scheduleAnnouncementReadsRefresh();
     },
   });
 
   const handleOpenAnnouncementDetail = (announcement: Announcement) => {
     setShowAnnouncementDetail(announcement);
-    setReactionPickerFor(null);
     setReadStatusTab('read');
-    // 匿名リアクションは他人の行が Realtime で届かないので、詳細を開くたびに件数を取り直す
-    fetchAnnouncementMetaRef.current();
+    // リアクションは詳細でしか使わないので、開いたときに取得する
+    if (announcement.is_approved) fetchAnnouncementReactions(announcement.id);
     if (!readAnnouncementIds.has(announcement.id)) {
       const newSet = new Set(readAnnouncementIds);
       newSet.add(announcement.id);
@@ -1636,96 +1640,26 @@ export function Dashboard({
                       </div>
                     ) : (
                       announcements.filter(a => a.is_approved).map(announcement => {
-                        const chips = getReactionChips(announcement.id);
-                        const picking = reactionPickerFor === announcement.id;
                         const readCount = announcementReadCounts[announcement.id] || 0;
                         return (
-                          <div key={announcement.id} className="bg-gray-50 rounded-lg overflow-hidden">
-                            <div onClick={() => handleOpenAnnouncementDetail(announcement)} className="flex items-center px-4 py-3 hover:bg-gray-100 cursor-pointer transition-colors">
-                              {/* 通知の色バー。index.css に .w-1 が無く幅0になってしまうので幅はインラインで指定する */}
-                              <div className={`h-5 ${getColorClass(announcement.color)} rounded-full mr-3 flex-shrink-0`} style={{ width: '4px' }}></div>
-                              {!readAnnouncementIds.has(announcement.id) && (
-                                <span className="w-2 h-2 bg-red-500 rounded-full mr-2 flex-shrink-0"></span>
-                              )}
-                              <p className="text-gray-900 text-sm flex-1 truncate">{announcement.title}</p>
-                              <span className="ml-auto text-gray-400 text-xs flex-shrink-0">{formatAnnouncementTime(announcement.created_at)}</span>
-                            </div>
-
-                            {/* 絵文字リアクション（小さめ） */}
-                            <div className="flex items-center flex-wrap px-4" style={{ gap: '6px', paddingBottom: '10px' }}>
-                              {chips.map(chip => (
-                                <button
-                                  key={chip.emoji}
-                                  onClick={() => toggleAnnouncementReaction(announcement.id, chip.emoji)}
-                                  disabled={!!reactingKey}
-                                  aria-pressed={chip.mine}
-                                  className="flex items-center rounded-full"
-                                  style={{
-                                    gap: '3px',
-                                    padding: '2px 8px',
-                                    border: chip.mine ? '1px solid var(--color-blue-500)' : '1px solid #e5e7eb',
-                                    backgroundColor: chip.mine ? 'var(--color-blue-50)' : '#ffffff',
-                                    opacity: reactingKey ? 0.6 : 1,
-                                    transition: 'background-color 0.15s ease, border-color 0.15s ease',
-                                  }}
-                                >
-                                  <span style={{ fontSize: '13px', lineHeight: 1.4 }}>{chip.emoji}</span>
-                                  <span style={{ fontSize: '11px', lineHeight: 1.4, fontWeight: 700, color: chip.mine ? 'var(--color-blue-600)' : '#6b7280' }}>{chip.count}</span>
-                                </button>
-                              ))}
-                              <button
-                                onClick={() => setReactionPickerFor(picking ? null : announcement.id)}
-                                aria-label="リアクションを追加"
-                                aria-expanded={picking}
-                                className="flex items-center justify-center rounded-full"
-                                style={{
-                                  padding: '2px 8px',
-                                  minHeight: '22px',
-                                  border: picking ? '1px solid var(--color-blue-500)' : '1px solid #e5e7eb',
-                                  backgroundColor: picking ? 'var(--color-blue-50)' : '#ffffff',
-                                }}
-                              >
-                                <SmilePlus className="w-4 h-4" style={{ color: picking ? 'var(--color-blue-600)' : '#9ca3af' }} />
-                              </button>
-                              {currentUserRole === 'admin' && (
-                                <button
-                                  onClick={() => handleOpenAnnouncementDetail(announcement)}
-                                  className="flex items-center ml-auto rounded-full"
-                                  style={{ gap: '4px', padding: '2px 8px', backgroundColor: '#f3f4f6', color: '#6b7280' }}
-                                >
-                                  <Eye className="w-3 h-3" />
-                                  <span style={{ fontSize: '11px', lineHeight: 1.4 }}>既読 {readCount}</span>
-                                </button>
-                              )}
-                            </div>
-
-                            {/* 絵文字パレット */}
-                            {picking && (
-                              <div className="flex items-center flex-wrap px-4" style={{ gap: '6px', paddingBottom: '10px' }}>
-                                {ANNOUNCEMENT_REACTION_EMOJIS.map(emoji => {
-                                  const mine = chips.find(c => c.emoji === emoji)?.mine === true;
-                                  return (
-                                    <button
-                                      key={emoji}
-                                      onClick={() => { toggleAnnouncementReaction(announcement.id, emoji); setReactionPickerFor(null); }}
-                                      disabled={!!reactingKey}
-                                      aria-pressed={mine}
-                                      className="rounded-full"
-                                      style={{
-                                        padding: '3px 9px',
-                                        border: mine ? '1px solid var(--color-blue-500)' : '1px solid #e5e7eb',
-                                        backgroundColor: mine ? 'var(--color-blue-50)' : '#ffffff',
-                                        fontSize: '16px',
-                                        lineHeight: 1.3,
-                                        opacity: reactingKey ? 0.6 : 1,
-                                      }}
-                                    >
-                                      {emoji}
-                                    </button>
-                                  );
-                                })}
-                              </div>
+                          <div key={announcement.id} onClick={() => handleOpenAnnouncementDetail(announcement)} className="flex items-center px-4 py-3 bg-gray-50 rounded-lg hover:bg-gray-100 cursor-pointer transition-colors">
+                            {/* 通知の色バー。index.css に .w-1 が無く幅0になってしまうので幅はインラインで指定する */}
+                            <div className={`h-5 ${getColorClass(announcement.color)} rounded-full mr-3 flex-shrink-0`} style={{ width: '4px' }}></div>
+                            {!readAnnouncementIds.has(announcement.id) && (
+                              <span className="w-2 h-2 bg-red-500 rounded-full mr-2 flex-shrink-0"></span>
                             )}
+                            <p className="text-gray-900 text-sm flex-1 truncate">{announcement.title}</p>
+                            {/* 既読人数（管理者のみ）。タップすると詳細モーダルで既読メンバーを確認できる */}
+                            {currentUserRole === 'admin' && (
+                              <span
+                                className="flex items-center ml-2 rounded-full flex-shrink-0"
+                                style={{ gap: '4px', padding: '2px 8px', backgroundColor: '#f3f4f6', color: '#6b7280' }}
+                              >
+                                <Eye className="w-3 h-3" />
+                                <span style={{ fontSize: '11px', lineHeight: 1.4 }}>{readCount}</span>
+                              </span>
+                            )}
+                            <span className="ml-2 text-gray-400 text-xs flex-shrink-0">{formatAnnouncementTime(announcement.created_at)}</span>
                           </div>
                         );
                       })
@@ -1960,6 +1894,9 @@ export function Dashboard({
               {showAnnouncementDetail.is_approved && (
               <div className="mt-4 pt-4" style={{ borderTop: '1px solid #e5e7eb' }}>
                 <p className="text-gray-500 text-sm mb-2">リアクション<span className="text-gray-400 ml-2">（匿名）</span></p>
+                {reactionsLoading && !reactionCounts[showAnnouncementDetail.id] ? (
+                  <div className="flex items-center justify-center py-4"><Loader2 className="w-5 h-5 animate-spin text-blue-500" /></div>
+                ) : (
                 <div className="flex items-center flex-wrap" style={{ gap: '8px' }}>
                   {ANNOUNCEMENT_REACTION_EMOJIS.map(emoji => {
                     const { count, mine } = getReactionEntry(showAnnouncementDetail.id, emoji);
@@ -1985,9 +1922,7 @@ export function Dashboard({
                     );
                   })}
                 </div>
-                <p className="text-gray-400 mt-2" style={{ fontSize: '12px', lineHeight: 1.6 }}>
-                  タップしてリアクションできます。誰が押したかは表示されません。
-                </p>
+                )}
               </div>
               )}
 

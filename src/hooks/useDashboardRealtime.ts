@@ -3,7 +3,7 @@
  *
  * 対象:
  *  - organization_announcements: 全体通知の即時反映
- *  - announcement_reads / announcement_reactions: 全体通知の既読・絵文字リアクション
+ *  - announcement_reads: 全体通知の既読
  *  - events: イベント追加・編集・削除
  *  - event_participants: 参加者変更
  *  - event_attendance: 出席状況のライブ更新
@@ -131,29 +131,26 @@ export function useDashboardRealtime({
         },
       );
 
-      // announcement_reads / announcement_reactions (既読・リアクション)
-      // RLS が Realtime にも効くので、既読行は自分の行 or admin が見る団体の行だけが届く。
-      // リアクションは匿名化（自分の行のみ SELECT 可）のため他人の分は届かない。
-      // 他メンバーのリアクション件数は詳細を開いたとき / 更新ボタンで取り直す。
-      for (const table of ['announcement_reads', 'announcement_reactions']) {
-        channel.on(
-          'postgres_changes' as any,
-          {
-            event: '*',
-            schema: 'public',
-            table,
-            filter: `organization_id=eq.${organizationId}`,
-          },
-          (payload: any) => {
-            try {
-              const row = (payload.new || payload.old) as AnnouncementMetaRow;
-              handlersRef.current.onAnnouncementMetaChange?.(row, payload.eventType);
-            } catch (e) {
-              console.error('[DashboardRealtime] announcement meta handler error:', e);
-            }
-          },
-        );
-      }
+      // announcement_reads (全体通知の既読)
+      // RLS が Realtime にも効くので、自分の行 or admin が見る団体の行だけが届く。
+      // リアクションは匿名（自分の行しか SELECT 不可）かつ詳細モーダルでしか使わないので購読しない。
+      channel.on(
+        'postgres_changes' as any,
+        {
+          event: '*',
+          schema: 'public',
+          table: 'announcement_reads',
+          filter: `organization_id=eq.${organizationId}`,
+        },
+        (payload: any) => {
+          try {
+            const row = (payload.new || payload.old) as AnnouncementMetaRow;
+            handlersRef.current.onAnnouncementMetaChange?.(row, payload.eventType);
+          } catch (e) {
+            console.error('[DashboardRealtime] announcement read handler error:', e);
+          }
+        },
+      );
 
       // events (RLS により所属組織のもののみ届くが、念のため client でも org フィルタ)
       channel.on(
