@@ -50,6 +50,13 @@ export interface ThemeDefinition {
   /** カードのプレビューに表示する画像 (任意) */
   previewImage?: string;
   /**
+   * true の間は設定画面のテーマ一覧に出さない (公開前の下書き)。
+   * テーマID自体は有効なまま (CSS・Edge の USER_THEME_IDS も残す) なので、
+   * すでにそのテーマを選んでいるユーザーの画面はそのまま保たれ、
+   * この 1 行を消すだけで公開できる。
+   */
+  hidden?: boolean;
+  /**
    * テーマ適用時にだけ読み込む追加スタイルシート (フォント定義など)。
    * バンドルに含めたくない大きな CSS (例: 123 分割の @font-face) を public/ に置き、
    * <link> で遅延読み込みする。index.html の先頭スクリプトにも同じ URL を書くこと
@@ -108,6 +115,7 @@ export const THEMES: ThemeDefinition[] = [
     themeColor: '#f7f4ea',
     previewImage: '/themes/haijinja-preview.svg',
     stylesheets: ['/fonts/mincho-fonts.css'],
+    hidden: true,   // 公開保留中。公開するときはこの 1 行を消す
   },
   // ----- 団体専用テーマ -----
   // requiredOrganizationIds は organization_members.organization_id の値 (例: "org-004")。
@@ -174,9 +182,20 @@ export function isThemeAvailable(
   return false;
 }
 
-/** ユーザーが選択できるテーマ一覧 (所属団体ID + プロフィールの外部団体名で団体専用テーマを絞り込む) */
-export function getAvailableThemes(memberOrganizationIds: string[], externalOrganizationNames: string[] = []): ThemeDefinition[] {
-  return THEMES.filter(t => isThemeAvailable(t, memberOrganizationIds, externalOrganizationNames));
+/**
+ * 設定画面に並べるテーマ一覧。
+ *  - 団体専用テーマは所属団体ID + プロフィールの外部団体名で絞り込む
+ *  - hidden (公開保留) のテーマは出さない。ただし今まさに適用中のテーマだけは、
+ *    どれが選ばれているか分からなくなるのを避けるために残す
+ */
+export function getAvailableThemes(
+  memberOrganizationIds: string[],
+  externalOrganizationNames: string[] = [],
+  currentThemeId?: ThemeId,
+): ThemeDefinition[] {
+  return THEMES.filter(t =>
+    (!t.hidden || t.id === currentThemeId)
+    && isThemeAvailable(t, memberOrganizationIds, externalOrganizationNames));
 }
 
 /** localStorage のキー (index.html の先頭スクリプトと必ず一致させること) */

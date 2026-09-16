@@ -1630,8 +1630,9 @@ export function Settings({
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: '12px' }}>
           {/* 団体専用テーマは、所属団体 (全団体) のいずれかが条件を満たす場合、
-              またはプロフィール設定「団体を追加」で該当団体名を登録している場合のみ表示 */}
-          {getAvailableThemes(userOrganizations.map(o => o.id), externalOrganizations).map((t) => {
+              またはプロフィール設定「団体を追加」で該当団体名を登録している場合のみ表示。
+              公開保留 (hidden) のテーマは出さないが、適用中のものだけは選択状態が分かるよう残す */}
+          {getAvailableThemes(userOrganizations.map(o => o.id), externalOrganizations, selectedTheme).map((t) => {
             const active = t.id === selectedTheme;
             const saving = savingTheme === t.id;
             return (
