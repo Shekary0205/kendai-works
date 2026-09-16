@@ -15552,6 +15552,231 @@ app.delete("/make-server-04680042/announcements/:organizationId/:announcementId/
   }
 });
 
+// ===== 全体通知の既読・リアクション API =====
+// DDL: supabase/migrations/029_announcement_reads_and_reactions.sql
+//  - announcement_reads(announcement_id, user_id, organization_id, user_name, read_at)
+//    RLS: 自分の行 + 同一団体 admin は全行 SELECT 可。書き込みは service_role のみ（このルート経由）。
+//  - announcement_reactions(announcement_id, user_id, organization_id, user_name, emoji, created_at)
+//    RLS: 同一団体メンバーは SELECT 可（記名リアクション）。書き込みは service_role のみ。
+
+// 全体通知の既読を記録（複数まとめて可）
+// body: { announcementIds: string[] }
+app.post("/make-server-04680042/announcements/:organizationId/reads", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    if (!accessToken) return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const body = await c.req.json().catch(() => ({}));
+    const rawIds = Array.isArray(body?.announcementIds) ? body.announcementIds : [];
+    const ids = Array.from(new Set(rawIds.filter((v: unknown) => typeof v === 'string' && v.length > 0))) as string[];
+    if (ids.length === 0) return c.json({ success: true, marked: 0 });
+    if (ids.length > 200) return c.json({ error: '一度に既読にできるのは200件までです' }, 400);
+
+    // 指定 ID のうち、この団体に実在する承認済み通知だけを既読にする
+    const { data: valid, error: validError } = await supabase
+      .from('organization_announcements')
+      .select('id')
+      .eq('organization_id', organizationId)
+      .in('id', ids);
+    if (validError) {
+      console.error('Announcement reads validation error:', validError);
+      return c.json({ error: '既読の記録に失敗しました' }, 500);
+    }
+    const validIds = (valid || []).map((r: { id: string }) => r.id);
+    if (validIds.length === 0) return c.json({ success: true, marked: 0 });
+
+    const userName = user.user_metadata?.name || user.email || '';
+    const rows = validIds.map((announcementId: string) => ({
+      announcement_id: announcementId,
+      user_id: user.id,
+      organization_id: organizationId,
+      user_name: userName,
+    }));
+
+    // 初回の既読時刻を保持したいので、既存行は上書きしない
+    const { error: upsertError } = await supabase
+      .from('announcement_reads')
+      .upsert(rows, { onConflict: 'announcement_id,user_id', ignoreDuplicates: true });
+    if (upsertError) {
+      console.error('Announcement reads upsert error:', upsertError);
+      return c.json({ error: `既読の記録に失敗しました: ${upsertError.message}` }, 500);
+    }
+
+    return c.json({ success: true, marked: validIds.length });
+  } catch (error: any) {
+    console.error('Mark announcement read error:', error);
+    return c.json({ error: `既読の記録中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// 全体通知の既読状況を取得（管理者のみ）— 既読メンバーと未読メンバーを返す
+app.get("/make-server-04680042/announcements/:organizationId/:announcementId/reads", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const announcementId = c.req.param('announcementId');
+    if (!accessToken) return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    if (membership.role !== 'admin') return c.json({ error: '管理者のみ既読状況を確認できます' }, 403);
+
+    const { data: announcement } = await supabase
+      .from('organization_announcements')
+      .select('id')
+      .eq('id', announcementId)
+      .eq('organization_id', organizationId)
+      .maybeSingle();
+    if (!announcement) return c.json({ error: '通知が見つかりません' }, 404);
+
+    const [membersRes, readsRes] = await Promise.all([
+      supabase.from('organization_members').select('user_id').eq('organization_id', organizationId),
+      supabase.from('announcement_reads').select('user_id, user_name, read_at').eq('announcement_id', announcementId),
+    ]);
+    if (membersRes.error) {
+      console.error('Announcement reads members error:', membersRes.error);
+      return c.json({ error: 'メンバーの取得に失敗しました' }, 500);
+    }
+    if (readsRes.error) {
+      console.error('Announcement reads fetch error:', readsRes.error);
+      return c.json({ error: '既読状況の取得に失敗しました' }, 500);
+    }
+
+    const memberIds = Array.from(new Set((membersRes.data || []).map((m: { user_id: string }) => m.user_id)));
+    const readRows = (readsRes.data || []) as Array<{ user_id: string; user_name: string | null; read_at: string }>;
+    const readAtById = new Map(readRows.map((r) => [r.user_id, r]));
+
+    // 名前は public_user_profiles から一括解決（未設定なら既読時のスナップショットで補完）
+    const nameById = new Map<string, string>();
+    const idsForNames = Array.from(new Set([...memberIds, ...readRows.map((r) => r.user_id)]));
+    for (let i = 0; i < idsForNames.length; i += 1000) {
+      const chunk = idsForNames.slice(i, i + 1000);
+      const { data: profiles } = await supabase
+        .from('public_user_profiles').select('id, name').in('id', chunk);
+      for (const p of (profiles || []) as Array<{ id: string; name: string }>) {
+        if (p.name) nameById.set(p.id, p.name);
+      }
+    }
+    const resolveName = (id: string) => nameById.get(id) || readAtById.get(id)?.user_name || 'Unknown';
+
+    // 既読/未読はどちらも「現在の団体メンバー」を基準にする。
+    // 退会済みユーザーの既読行は件数にも一覧にも含めない（既読数と一覧の食い違いを防ぐ）。
+    const memberIdSet = new Set(memberIds);
+    const readers = readRows
+      .filter((r) => memberIdSet.has(r.user_id))
+      .map((r) => ({ userId: r.user_id, name: resolveName(r.user_id), readAt: r.read_at }))
+      .sort((a, b) => new Date(b.readAt).getTime() - new Date(a.readAt).getTime());
+
+    const unread = memberIds
+      .filter((id) => !readAtById.has(id))
+      .map((id) => ({ userId: id, name: resolveName(id) }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'ja'));
+
+    return c.json({
+      success: true,
+      totalMembers: memberIds.length,
+      readCount: readers.length,
+      readers,
+      unread,
+    });
+  } catch (error: any) {
+    console.error('Get announcement reads error:', error);
+    return c.json({ error: `既読状況の取得中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// 全体通知の絵文字リアクション（記名・トグル）
+// body: { emoji: string, reacted: boolean }
+// フロント（Dashboard.tsx）の ANNOUNCEMENT_REACTION_EMOJIS と必ず揃えること
+const ANNOUNCEMENT_REACTION_EMOJIS = ['👍', '❤️', '😆', '😮', '🎉', '🙏'];
+app.post("/make-server-04680042/announcements/:organizationId/:announcementId/react", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const announcementId = c.req.param('announcementId');
+    if (!accessToken) return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const body = await c.req.json().catch(() => ({}));
+    const emoji = String(body?.emoji ?? '');
+    const reacted = body?.reacted === true;
+    if (!ANNOUNCEMENT_REACTION_EMOJIS.includes(emoji)) return c.json({ error: '不正なリアクションです' }, 400);
+
+    // 承認待ちの通知は一般メンバーに見えないのでリアクションもさせない
+    const { data: announcement } = await supabase
+      .from('organization_announcements')
+      .select('id, is_approved, created_by')
+      .eq('id', announcementId)
+      .eq('organization_id', organizationId)
+      .maybeSingle();
+    if (!announcement) return c.json({ error: '通知が見つかりません' }, 404);
+    const canReact = announcement.is_approved === true
+      || membership.role === 'admin'
+      || announcement.created_by === user.id;
+    if (!canReact) return c.json({ error: 'この通知にリアクションする権限がありません' }, 403);
+
+    if (reacted) {
+      const userName = user.user_metadata?.name || user.email || '';
+      const { error: upsertError } = await supabase
+        .from('announcement_reactions')
+        .upsert(
+          { announcement_id: announcementId, user_id: user.id, organization_id: organizationId, user_name: userName, emoji },
+          { onConflict: 'announcement_id,user_id,emoji' },
+        );
+      if (upsertError) {
+        console.error('Announcement reaction upsert error:', upsertError);
+        return c.json({ error: `リアクションに失敗しました: ${upsertError.message}` }, 500);
+      }
+    } else {
+      const { error: deleteError } = await supabase
+        .from('announcement_reactions').delete()
+        .eq('announcement_id', announcementId).eq('user_id', user.id).eq('emoji', emoji);
+      if (deleteError) {
+        console.error('Announcement reaction delete error:', deleteError);
+        return c.json({ error: `リアクションの解除に失敗しました: ${deleteError.message}` }, 500);
+      }
+    }
+
+    return c.json({ success: true });
+  } catch (error: any) {
+    console.error('Announcement reaction error:', error);
+    return c.json({ error: `リアクション中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
 // ===== 備品管理API =====
 
 // 備品一覧取得

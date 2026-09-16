@@ -3,6 +3,7 @@
  *
  * 対象:
  *  - organization_announcements: 全体通知の即時反映
+ *  - announcement_reads / announcement_reactions: 全体通知の既読・絵文字リアクション
  *  - events: イベント追加・編集・削除
  *  - event_participants: 参加者変更
  *  - event_attendance: 出席状況のライブ更新
@@ -31,6 +32,11 @@ type AnnouncementRow = {
   organization_id: string;
   [k: string]: any;
 };
+type AnnouncementMetaRow = {
+  announcement_id: string;
+  organization_id: string;
+  [k: string]: any;
+};
 type EventRow = {
   id: string;
   organization_id: string;
@@ -53,6 +59,7 @@ interface Params {
   userId: string | null | undefined;
   organizationId: string;
   onAnnouncementChange?: (row: AnnouncementRow, eventType: 'INSERT' | 'UPDATE' | 'DELETE') => void;
+  onAnnouncementMetaChange?: (row: AnnouncementMetaRow, eventType: 'INSERT' | 'UPDATE' | 'DELETE') => void;
   onEventChange?: (row: EventRow, eventType: 'INSERT' | 'UPDATE' | 'DELETE') => void;
   onParticipantChange?: (row: EventParticipantRow, eventType: 'INSERT' | 'UPDATE' | 'DELETE') => void;
   onAttendanceChange?: (row: EventAttendanceRow, eventType: 'INSERT' | 'UPDATE' | 'DELETE') => void;
@@ -63,6 +70,7 @@ export function useDashboardRealtime({
   userId,
   organizationId,
   onAnnouncementChange,
+  onAnnouncementMetaChange,
   onEventChange,
   onParticipantChange,
   onAttendanceChange,
@@ -70,12 +78,14 @@ export function useDashboardRealtime({
   // ハンドラーは ref で受けて毎レンダー再購読を回避
   const handlersRef = useRef({
     onAnnouncementChange,
+    onAnnouncementMetaChange,
     onEventChange,
     onParticipantChange,
     onAttendanceChange,
   });
   handlersRef.current = {
     onAnnouncementChange,
+    onAnnouncementMetaChange,
     onEventChange,
     onParticipantChange,
     onAttendanceChange,
@@ -120,6 +130,28 @@ export function useDashboardRealtime({
           }
         },
       );
+
+      // announcement_reads / announcement_reactions (既読・リアクション)
+      // RLS が Realtime にも効くので、既読行は自分の行 or admin が見る団体の行だけが届く。
+      for (const table of ['announcement_reads', 'announcement_reactions']) {
+        channel.on(
+          'postgres_changes' as any,
+          {
+            event: '*',
+            schema: 'public',
+            table,
+            filter: `organization_id=eq.${organizationId}`,
+          },
+          (payload: any) => {
+            try {
+              const row = (payload.new || payload.old) as AnnouncementMetaRow;
+              handlersRef.current.onAnnouncementMetaChange?.(row, payload.eventType);
+            } catch (e) {
+              console.error('[DashboardRealtime] announcement meta handler error:', e);
+            }
+          },
+        );
+      }
 
       // events (RLS により所属組織のもののみ届くが、念のため client でも org フィルタ)
       channel.on(
