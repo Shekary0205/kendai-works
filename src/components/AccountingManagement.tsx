@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { ArrowLeft, Plus, Loader2, Wallet, CheckCircle2, XCircle, Clock, ChevronRight, FileText, Trash2, Download, Camera, ImagePlus, X, Receipt, RotateCcw } from 'lucide-react';
+import { ArrowLeft, Plus, Loader2, Wallet, CheckCircle2, XCircle, Clock, ChevronRight, FileText, Trash2, Download, Camera, ImagePlus, X, Receipt, RotateCcw, AlertTriangle } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { fetchSWR, getCached } from '../utils/dataCache';
@@ -106,6 +106,43 @@ interface AccountingManagementProps {
 }
 
 type ViewType = 'list' | 'addBudget' | 'addExpense' | 'budgetDetail' | 'expenseDetail';
+
+// Excel出力の明細行数と1枚あたりの行数から、何枚（シート）に分かれるかを求める。
+// 出力処理 (handleExportExcel 等) と詳細画面の案内 (ExcelPagesNotice) で同じ式を使い、枚数のずれを防ぐ。
+const getExcelPageCount = (rowCount: number, rowsPerPage: number) =>
+  Math.max(1, Math.ceil(rowCount / rowsPerPage));
+
+// Excel出力が複数枚（シート）に分かれる場合の案内。1枚に収まる場合は何も表示しない。
+// 以前は出力後の alert と Excel 内の赤文字で案内していたが、出力前に支出伺い詳細画面で分かるようにした。
+// ※ index.css は静的ビルド済みで amber 系や font-bold が無いため、色・太さはインライン style で指定する
+function ExcelPagesNotice({ docLabel, rowLabel, rowCount, rowsPerPage }: {
+  docLabel: string;
+  rowLabel: string;
+  rowCount: number;
+  rowsPerPage: number;
+}) {
+  const pages = getExcelPageCount(rowCount, rowsPerPage);
+  if (pages <= 1) return null;
+  const breakdown = Array.from({ length: pages }, (_, i) => {
+    const start = i * rowsPerPage + 1;
+    const end = Math.min((i + 1) * rowsPerPage, rowCount);
+    return `${i + 1}枚目: ${start}〜${end}件目`;
+  }).join(' ／ ');
+  return (
+    <div className="rounded-lg flex items-start gap-2" style={{ backgroundColor: '#fffbeb', border: '1px solid #fcd34d', padding: '12px' }}>
+      <AlertTriangle className="w-4 h-4 flex-shrink-0" style={{ color: '#d97706', marginTop: '2px' }} />
+      <div className="min-w-0">
+        <p style={{ fontSize: '13px', fontWeight: 700, color: '#92400e' }}>
+          {docLabel}は全{pages}枚（シート）に分かれます
+        </p>
+        <p className="break-words" style={{ fontSize: '12px', color: '#78350f', marginTop: '4px', lineHeight: 1.6 }}>
+          {rowLabel}が{rowCount}件あり、1枚に入る{rowsPerPage}件を超えるため、Excelファイルは{pages}枚のシートに分かれて出力されます。2枚目以降のシートも忘れずにご確認・印刷してください。
+        </p>
+        <p className="break-words" style={{ fontSize: '11px', color: '#92400e', marginTop: '4px' }}>{breakdown}</p>
+      </div>
+    </div>
+  );
+}
 
 export function AccountingManagement({
   organizationName,
@@ -1352,7 +1389,7 @@ export function AccountingManagement({
       // 内訳データを解析
       const parsedItems = parseExpenseItems(expense.items);
       const itemsPerPage = isKpalExcelFormat ? KPAL_ITEMS_PER_PAGE : ITEMS_PER_EXCEL_PAGE;
-      const totalPages = Math.max(1, Math.ceil(parsedItems.length / itemsPerPage));
+      const totalPages = getExcelPageCount(parsedItems.length, itemsPerPage);
 
       // 2 ページ目以降のシートは、テンプレートシートの中身を変更する「前」に
       // 複製しておく。複製後に各シートへ書き込む。
@@ -1424,13 +1461,9 @@ export function AccountingManagement({
           const lastRow = KPAL_ITEM_FIRST_ROW + KPAL_ITEMS_PER_PAGE - 1;
           sheet.getCell('F28').value = { formula: `SUM(F${KPAL_ITEM_FIRST_ROW}:F${lastRow})`, result: pageTotal };
 
-          // 複数ページ時の注意書き（表の下・行29 は空き行）＋シートタブ名
+          // 複数ページ時はシートタブ名を「N枚目(全M枚)」にして、他ページの存在を分かりやすくする
+          // （分割の案内は Excel 内の注意書きではなく、支出伺い詳細画面 (ExcelPagesNotice) に表示する）
           if (totalPages > 1) {
-            const noteCell = sheet.getCell('B29');
-            noteCell.value = `※明細が多いため全${toFullWidthDigits(totalPages)}枚に分かれています（${toFullWidthDigits(pageNum)}枚目）。他のページ（画面下のシートタブ）も必ずご確認ください。`;
-            // ExcelJS ではテンプレートから読み込んだセルのスタイルが同一書式のセル間で共有されるため、
-            // noteCell.font = ... と直接代入すると他セル(B28等)の書式まで変わる。style を丸ごと差し替える。
-            noteCell.style = { ...noteCell.style, font: { name: 'BIZ UDPゴシック', bold: true, size: 10, color: { argb: 'FFDC2626' } } };
             try { sheet.name = `${pageNum}枚目(全${totalPages}枚)`; } catch { /* シート名衝突等は無視 */ }
           }
           return;
@@ -1465,13 +1498,9 @@ export function AccountingManagement({
           : expense.title;
         sheet.getCell('C21').value = title;
 
-        // 複数ページに分かれる場合は「見落とし防止」の注意書きを記載（フォーム下・行23、結合なしの空き行）
-        // ＋シートタブ名も「N枚目(全M枚)」にして、他ページの存在を分かりやすくする。
+        // 複数ページに分かれる場合はシートタブ名を「N枚目(全M枚)」にして、他ページの存在を分かりやすくする
+        // （分割の案内は Excel 内の注意書きではなく、支出伺い詳細画面 (ExcelPagesNotice) に表示する）
         if (totalPages > 1) {
-          const noteCell = sheet.getCell('A23');
-          noteCell.value = `※明細が多いため全${toFullWidthDigits(totalPages)}枚に分かれています（${toFullWidthDigits(pageNum)}枚目）。他のページ（画面下のシートタブ）も必ずご確認ください。`;
-          // 共有スタイルの巻き込み防止のため style ごと差し替える (KPAL 側のコメント参照)
-          noteCell.style = { ...noteCell.style, font: { bold: true, size: 11, color: { argb: 'FFDC2626' } } };
           try { sheet.name = `${pageNum}枚目(全${totalPages}枚)`; } catch { /* シート名衝突等は無視 */ }
         }
       });
@@ -1490,11 +1519,6 @@ export function AccountingManagement({
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-
-      // 明細が多く複数ページに分かれる場合は、見落とし防止のため出力時にも注意喚起する
-      if (totalPages > 1) {
-        alert(`明細が多いため、Excelは全${totalPages}枚（シート）に分かれています。\n2枚目以降も忘れずにご確認・印刷してください。`);
-      }
     } catch (error) {
       console.error('Excel export error:', error);
       alert('Excel出力に失敗しました');
@@ -1527,7 +1551,7 @@ export function AccountingManagement({
       const rows: { store: string; amount: number; note: string }[] = (expense.purchases || []).length > 0
         ? (expense.purchases || []).map(p => ({ store: p.note || '', amount: Number(p.amount) || 0, note: '' }))
         : [{ store: '', amount: settledAmount, note: '買い出し記録なし' }];
-      const totalPages = Math.max(1, Math.ceil(rows.length / KPAL_SETTLEMENT_ITEMS_PER_PAGE));
+      const totalPages = getExcelPageCount(rows.length, KPAL_SETTLEMENT_ITEMS_PER_PAGE);
 
       const sheets: any[] = [ws];
       for (let p = 2; p <= totalPages; p++) {
@@ -1594,10 +1618,8 @@ export function AccountingManagement({
           horizontalCentered: true,
         };
 
+        // 複数ページ時はシートタブ名を「N枚目(全M枚)」にする（分割の案内は支出伺い詳細画面に表示する）
         if (totalPages > 1) {
-          const noteCell = sheet.getCell('B29');
-          noteCell.value = `※買い出しが多いため全${toFullWidthDigits(totalPages)}枚に分かれています（${toFullWidthDigits(pageNum)}枚目）。他のページ（画面下のシートタブ）も必ずご確認ください。`;
-          noteCell.style = { ...noteCell.style, font: { name: '游ゴシック', bold: true, size: 10, color: { argb: 'FFDC2626' } } };
           try { sheet.name = `${pageNum}枚目(全${totalPages}枚)`; } catch { /* シート名衝突等は無視 */ }
         }
       });
@@ -1613,10 +1635,6 @@ export function AccountingManagement({
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-
-      if (totalPages > 1) {
-        alert(`買い出し記録が多いため、Excelは全${totalPages}枚（シート）に分かれています。\n2枚目以降も忘れずにご確認・印刷してください。`);
-      }
     } catch (error) {
       console.error('Settlement excel export error:', error);
       alert('決算報告書の出力に失敗しました');
@@ -2693,26 +2711,43 @@ export function AccountingManagement({
               </div>
             )}
 
-            {/* 決算承認後（決算済み）に決算報告書を出力（KPAL: KPAL決算報告書 / それ以外: 藤龍祭決算報告書） */}
+            {/* 決算承認後（決算済み）に決算報告書を出力（KPAL: KPAL決算報告書 / それ以外: 藤龍祭決算報告書）
+                買い出し記録が 1 枚 (20 件) を超える場合は、ボタンの直上に何枚に分かれるかを案内する */}
             {selectedExpense.status === 'settled' && (
-              <button
-                onClick={() => handleExportSettlementExcel(selectedExpense)}
-                className="w-full py-3 text-white rounded-lg transition-all font-medium flex items-center justify-center gap-2"
-                style={{ background: 'linear-gradient(to right, #10b981, #0d9488)' }}
-              >
-                <Download className="w-4 h-4" />
-                決算報告書を出力
-              </button>
+              <div className="space-y-2">
+                <ExcelPagesNotice
+                  docLabel="決算報告書"
+                  rowLabel="買い出し記録"
+                  rowCount={Math.max(1, purchases.length)}
+                  rowsPerPage={KPAL_SETTLEMENT_ITEMS_PER_PAGE}
+                />
+                <button
+                  onClick={() => handleExportSettlementExcel(selectedExpense)}
+                  className="w-full py-3 text-white rounded-lg transition-all font-medium flex items-center justify-center gap-2"
+                  style={{ background: 'linear-gradient(to right, #10b981, #0d9488)' }}
+                >
+                  <Download className="w-4 h-4" />
+                  決算報告書を出力
+                </button>
+              </div>
             )}
 
-            {/* エクセル出力ボタン */}
-            <button
-              onClick={() => handleExportExcel(selectedExpense)}
-              className="w-full py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all font-medium flex items-center justify-center gap-2"
-            >
-              <Download className="w-4 h-4" />
-              エクセルで出力
-            </button>
+            {/* エクセル出力ボタン（明細が 1 枚に収まらない場合は、ボタンの直上に何枚に分かれるかを案内する） */}
+            <div className="space-y-2">
+              <ExcelPagesNotice
+                docLabel={isKpalExcelFormat ? '予算案報告書' : '支出伺票'}
+                rowLabel="内訳"
+                rowCount={parseExpenseItems(selectedExpense.items).length}
+                rowsPerPage={isKpalExcelFormat ? KPAL_ITEMS_PER_PAGE : ITEMS_PER_EXCEL_PAGE}
+              />
+              <button
+                onClick={() => handleExportExcel(selectedExpense)}
+                className="w-full py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all font-medium flex items-center justify-center gap-2"
+              >
+                <Download className="w-4 h-4" />
+                エクセルで出力
+              </button>
+            </div>
 
             {/* 会計担当・管理者の承認/却下ボタン */}
             {(isAccountant || isAdmin) && selectedExpense.status === 'pending' && (
