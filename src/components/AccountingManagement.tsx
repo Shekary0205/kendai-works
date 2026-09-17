@@ -1250,10 +1250,18 @@ export function AccountingManagement({
     String(n).replace(/[0-9]/g, (d) => String.fromCharCode(0xff10 + Number(d)));
 
   // ExcelJS の worksheet を同じ workbook 内に複製する。
-  // ExcelJS には組み込みの clone API が無いので、列幅・行高・値・スタイル・
-  // 結合を手動でコピーする。テンプレートは小規模 (〜25 行) なのでコストは無視できる。
+  // ExcelJS には組み込みの clone API が無いので、シート設定・列幅・行高・値・スタイル・
+  // 結合を手動でコピーする。テンプレートは小規模 (〜40 行) なのでコストは無視できる。
   const cloneWorksheet = (workbook: any, source: any, name: string) => {
     const target = workbook.addWorksheet(name);
+    const deepCopy = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
+
+    // シート単位の設定: 既定の行高/列幅 (properties)・画面表示 (views)・
+    // 印刷設定 (pageSetup: 用紙/余白/縮小率/印刷範囲)・ヘッダーフッター
+    if (source.properties) target.properties = { ...target.properties, ...deepCopy(source.properties) };
+    if (Array.isArray(source.views) && source.views.length > 0) target.views = deepCopy(source.views);
+    if (source.pageSetup) target.pageSetup = deepCopy(source.pageSetup);
+    if (source.headerFooter) target.headerFooter = deepCopy(source.headerFooter);
 
     // 列幅 / 列スタイル
     if (Array.isArray(source.columns)) {
@@ -1262,18 +1270,22 @@ export function AccountingManagement({
         const col = target.getColumn(idx + 1);
         if (srcCol.width != null) col.width = srcCol.width;
         if (srcCol.hidden != null) col.hidden = srcCol.hidden;
-        if (srcCol.style) col.style = JSON.parse(JSON.stringify(srcCol.style));
+        if (srcCol.outlineLevel) col.outlineLevel = srcCol.outlineLevel;
+        if (srcCol.style) col.style = deepCopy(srcCol.style);
       });
     }
 
-    // 行とセル
+    // 行とセル (行スタイル・行高・非表示も含めてコピー)
     source.eachRow({ includeEmpty: true }, (row: any, rowNumber: number) => {
       const newRow = target.getRow(rowNumber);
       if (row.height != null) newRow.height = row.height;
+      if (row.hidden) newRow.hidden = true;
+      if (row.outlineLevel) newRow.outlineLevel = row.outlineLevel;
+      if (row.style && Object.keys(row.style).length > 0) newRow.style = deepCopy(row.style);
       row.eachCell({ includeEmpty: true }, (cell: any, colNumber: number) => {
         const newCell = newRow.getCell(colNumber);
         newCell.value = cell.value;
-        if (cell.style) newCell.style = JSON.parse(JSON.stringify(cell.style));
+        if (cell.style) newCell.style = deepCopy(cell.style);
       });
     });
 
@@ -1298,12 +1310,17 @@ export function AccountingManagement({
         }
       }
       for (const range of ranges) {
-        try { target.mergeCells(range); } catch { /* 既に結合済みなど */ }
+        // ※ mergeCells() ではなく mergeCellsWithoutStyle() を使う。
+        //    mergeCells() は結合範囲内の全セルの style を左上セルの style で上書きするため、
+        //    テンプレートで「右端セルだけ右罫線」「最下段セルだけ下罫線」のように個別に引かれた
+        //    罫線が消え、2 枚目以降で表の外枠や承認印欄の枠線が欠けてレイアウトが崩れていた。
+        //    (ExcelJS 自身もテンプレート読込時は WithoutStyle 版で結合している)
+        try {
+          if (typeof target.mergeCellsWithoutStyle === 'function') target.mergeCellsWithoutStyle(range);
+          else target.mergeCells(range);
+        } catch { /* 既に結合済みなど */ }
       }
     }
-
-    // ページ設定 (印刷時の用紙設定など)
-    if (source.pageSetup) target.pageSetup = { ...source.pageSetup };
 
     return target;
   };
