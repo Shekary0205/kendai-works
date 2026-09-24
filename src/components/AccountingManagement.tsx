@@ -79,14 +79,15 @@ interface ExpenseRequest {
 
 type WorkflowStageKey = 'awaiting_print' | 'awaiting_seal' | 'sealed' | 'submitted' | 'received';
 
-// 支出伺いの業務フロー段階。順序付きで進捗を表す。
+// 支出伺いの業務フロー段階。順序付きで進捗を表す。承認後の支出伺いのステータスとしてそのまま表示する。
 // 印刷待ち→押印待ち→押印済み→提出済み→受取済み（支出伺いの承認時に自動で「印刷待ち」になる）
+// 受取済みになるとステータス表示は「買い出し中」になり、決算終了で決算承認待ち→決算済みへ進む。
 const WORKFLOW_STAGES: { key: WorkflowStageKey; label: string }[] = [
   { key: 'awaiting_print', label: '印刷待ち' },
   { key: 'awaiting_seal', label: '押印待ち' },
   { key: 'sealed', label: '押印済み' },
   { key: 'submitted', label: '提出済み' },
-  { key: 'received', label: '受取済み' },
+  { key: 'received', label: '受取済み（買い出し中）' },
 ];
 const workflowStageIndex = (stage?: string | null) => WORKFLOW_STAGES.findIndex(s => s.key === stage);
 const workflowStageLabel = (stage?: string | null) => {
@@ -791,7 +792,7 @@ export function AccountingManagement({
 
   // 決算承認 / 却下（決算報告をした本人以外の管理者・会計）
   const handleSettlementReview = async (expenseId: string, action: 'approve' | 'reject') => {
-    if (action === 'reject' && !window.confirm('この決算を取り消しますか？取り消すと「決算待ち」に戻り、買い出し記録を修正してもう一度「決算終了」を行う必要があります。')) {
+    if (action === 'reject' && !window.confirm('この決算を取り消しますか？取り消すと「買い出し中」に戻り、買い出し記録を修正してもう一度「決算終了」を行う必要があります。')) {
       return;
     }
     setSettling(true);
@@ -1205,6 +1206,20 @@ export function AccountingManagement({
       default:
         return <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-yellow-100 text-yellow-700"><Clock className="w-3 h-3" />承認待ち</span>;
     }
+  };
+
+  // 支出伺いの統一ステータス表示（一覧・詳細ヘッダー共通）。
+  // 承認後は業務フロー段階をそのままステータスとして扱う:
+  //   印刷待ち → 押印待ち → 押印済み → 提出済み → 買い出し中（受取済み）
+  // その後「決算終了」で 決算承認待ち → 決算済み。承認前は 承認待ち / 却下 / 削除待ち。
+  const expenseStatusBadge = (expense: ExpenseRequest) => {
+    if (expense.status !== 'settlement_pending') return statusBadge(expense.status);
+    if (expense.workflow_stage === 'received') {
+      return <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-green-100 text-green-700"><Receipt className="w-3 h-3" />買い出し中</span>;
+    }
+    // 段階未設定（旧データ）はフローの先頭「印刷待ち」として扱う
+    const label = workflowStageIndex(expense.workflow_stage) >= 0 ? WORKFLOW_STAGES[workflowStageIndex(expense.workflow_stage)].label : '印刷待ち';
+    return <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-blue-100 text-blue-700"><Clock className="w-3 h-3" />{label}</span>;
   };
 
   // 予算項目の支出伺い件数バッジ
@@ -2226,12 +2241,8 @@ export function AccountingManagement({
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 mb-1">
                       <span className="text-gray-900 font-medium truncate">{expense.title}</span>
-                      {statusBadge(expense.status)}
-                      {expense.workflow_stage && (
-                        <span className="inline-flex items-center" style={{ padding: '2px 8px', borderRadius: '4px', fontSize: '11px', whiteSpace: 'nowrap', backgroundColor: expense.workflow_stage === 'received' ? '#dcfce7' : 'var(--color-blue-100)', color: expense.workflow_stage === 'received' ? '#15803d' : 'var(--color-blue-700)' }}>
-                          {workflowStageLabel(expense.workflow_stage)}
-                        </span>
-                      )}
+                      {/* ステータスは業務フロー段階と統合した1つのバッジで表示 */}
+                      {expenseStatusBadge(expense)}
                     </div>
                     <p className="text-gray-500 text-sm">
                       {expense.created_by_name} / {formatDate(expense.created_at)}
@@ -2289,7 +2300,7 @@ export function AccountingManagement({
           <div className="space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-gray-900 font-bold text-lg">{selectedExpense.title}</h3>
-              {statusBadge(selectedExpense.status)}
+              {expenseStatusBadge(selectedExpense)}
             </div>
 
             <div className="grid grid-cols-1 gap-3 p-4 bg-gray-50 rounded-lg">
@@ -2485,7 +2496,7 @@ export function AccountingManagement({
 
             </div>
 
-            {/* 業務フロー（大学への提出〜入金）: 承認/決算とは別に、押印待ち→押印済み→提出済み→受け取り待ち→お金受け取り済み を管理 */}
+            {/* 業務フロー（大学への提出〜入金）: 印刷待ち→押印待ち→押印済み→提出済み→受取済み（買い出し中）。ここで設定した段階が支出伺いのステータスとして表示される */}
             {selectedExpense.status !== 'rejected' && selectedExpense.status !== 'delete_requested' && (
               <div className="rounded-xl p-4" style={{ border: '1px solid #e5e7eb' }}>
                 <div className="mb-3">
@@ -2733,21 +2744,45 @@ export function AccountingManagement({
             )}
 
             {/* エクセル出力ボタン（明細が 1 枚に収まらない場合は、ボタンの直上に何枚に分かれるかを案内する） */}
-            <div className="space-y-2">
-              <ExcelPagesNotice
-                docLabel={isKpalExcelFormat ? '予算案報告書' : '支出伺票'}
-                rowLabel="内訳"
-                rowCount={parseExpenseItems(selectedExpense.items).length}
-                rowsPerPage={isKpalExcelFormat ? KPAL_ITEMS_PER_PAGE : ITEMS_PER_EXCEL_PAGE}
-              />
-              <button
-                onClick={() => handleExportExcel(selectedExpense)}
-                className="w-full py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all font-medium flex items-center justify-center gap-2"
-              >
-                <Download className="w-4 h-4" />
-                エクセルで出力
-              </button>
-            </div>
+            {/* エクセル出力は支出伺いが承認された後のみ可能（承認待ちは無効表示、却下・未承認の削除待ちは非表示） */}
+            {(() => {
+              const excelAvailable =
+                ['settlement_pending', 'settlement_review', 'settled'].includes(selectedExpense.status) ||
+                (selectedExpense.status === 'delete_requested' && !!selectedExpense.approved_at);
+              if (excelAvailable) {
+                return (
+                  <div className="space-y-2">
+                    <ExcelPagesNotice
+                      docLabel={isKpalExcelFormat ? '予算案報告書' : '支出伺票'}
+                      rowLabel="内訳"
+                      rowCount={parseExpenseItems(selectedExpense.items).length}
+                      rowsPerPage={isKpalExcelFormat ? KPAL_ITEMS_PER_PAGE : ITEMS_PER_EXCEL_PAGE}
+                    />
+                    <button
+                      onClick={() => handleExportExcel(selectedExpense)}
+                      className="w-full py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all font-medium flex items-center justify-center gap-2"
+                    >
+                      <Download className="w-4 h-4" />
+                      エクセルで出力
+                    </button>
+                  </div>
+                );
+              }
+              if (selectedExpense.status === 'pending') {
+                return (
+                  <button
+                    disabled
+                    className="w-full py-3 rounded-lg font-medium flex items-center justify-center gap-2"
+                    style={{ backgroundColor: '#e5e7eb', color: '#9ca3af', cursor: 'not-allowed' }}
+                    title="支出伺いが承認されるとエクセルで出力できます"
+                  >
+                    <Download className="w-4 h-4" />
+                    エクセル出力は承認後に可能です
+                  </button>
+                );
+              }
+              return null;
+            })()}
 
             {/* 会計担当・管理者の承認/却下ボタン */}
             {(isAccountant || isAdmin) && selectedExpense.status === 'pending' && (
@@ -2888,7 +2923,7 @@ export function AccountingManagement({
               ) : (
                 <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 space-y-3">
                   <p className="text-amber-900 font-bold text-sm">この決算報告を承認しますか？</p>
-                  <p className="text-amber-700 text-xs">承認すると決算済みとして反映されます。取り消すと「決算待ち」に戻り、買い出し記録を修正してもう一度「決算終了」を行う必要があります。</p>
+                  <p className="text-amber-700 text-xs">承認すると決算済みとして反映されます。取り消すと「買い出し中」に戻り、買い出し記録を修正してもう一度「決算終了」を行う必要があります。</p>
                   <div className="flex gap-3">
                     <button
                       onClick={() => handleSettlementReview(selectedExpense.id, 'approve')}
