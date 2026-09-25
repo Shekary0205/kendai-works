@@ -223,10 +223,17 @@ GRANT EXECUTE ON FUNCTION public.event_organization_id(uuid) TO authenticated, s
 
 -- Realtime: どの画面も購読していないテーブルを配信対象から外す (変更内容の漏えい防止 + WAL 処理の削減)
 -- 購読中: organization_announcements / announcement_reads / events / event_participants / event_attendance
-ALTER PUBLICATION supabase_realtime DROP TABLE
-  public.announcement_reactions,
-  public.chat_group_messages,
-  public.chat_messages;
+-- (再実行しても失敗しないよう、publication に残っているものだけ外す)
+DO $$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['announcement_reactions', 'chat_group_messages', 'chat_messages'] LOOP
+    IF EXISTS (SELECT 1 FROM pg_publication_tables
+               WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = t) THEN
+      EXECUTE format('ALTER PUBLICATION supabase_realtime DROP TABLE public.%I', t);
+    END IF;
+  END LOOP;
+END $$;
 
 -- ---------------------------------------------------------------------
 -- (C) ストレージ: ブラウザが直接使うのは meeting-minutes の署名 URL 発行のみ
