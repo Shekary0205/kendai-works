@@ -33,6 +33,226 @@ function createClient(_url?: string, _key?: string, _options?: unknown) {
   return _supabaseAdminSingleton;
 }
 
+// =====================================================
+// アクセストークンのローカル検証（Auth サーバーへの往復を削減）
+// -----------------------------------------------------
+// 以前は全ルートが毎リクエスト supabase.auth.getUser(token) で Auth サーバー (GoTrue) に
+// 問い合わせており、同時アクセス時に Auth の待ち行列が全 API を巻き込んで止めていた
+// (2026-09-24 13:00 の障害)。このプロジェクトのアクセストークンは ES256 の JWT Signing Keys で
+// 署名されているので、公開鍵で署名と有効期限を Edge 内で検証すれば Auth への往復は要らない。
+//
+//  - singleton の auth.getUser(jwt) をここで差し替えるので、既存の呼び出しは書き換え不要。
+//  - 署名不正・期限切れ・ユーザー以外 (anon / service_role) のトークンは Auth に聞かずにエラーを返す
+//    (各ルートは従来どおり 401 を返し、フロントの authedFetch がトークンを更新して再送する)。
+//  - 検証できない形式 (旧 HS256 のユーザートークン / JWKS に無い kid) だけ Auth サーバーに問い合わせる。
+//  - 公開鍵一覧 (JWKS) は supabase-js の getClaims と同じく 10 分以内に取り直し、Supabase 側で失効
+//    (revoke) された鍵は使わなくなる。
+//  - 注意: ローカル検証で得られる user_metadata / email はトークン発行時点の値 (最大 1 時間古い)。
+//    ログアウト済みのトークンも有効期限までは通る (getClaims と同じ扱い)。
+//    **本人の user_metadata を読む・書き戻すルートと、団体削除・役割変更などの重大操作は
+//    getAuthUserFresh(token) を使うこと** (Auth サーバーでセッションの有効性まで確認する)。
+// =====================================================
+// >>> local-jwt-verify (tests extract the code between these markers)
+const SUPABASE_JWKS_EMBEDDED: Array<Record<string, string>> = [
+  // https://kbqsdmladecqxgejlriq.supabase.co/auth/v1/.well-known/jwks.json (2026-09-26 時点の公開鍵)。
+  // JWKS を取得できないときの初期値としてだけ使う。
+  {
+    kty: 'EC',
+    crv: 'P-256',
+    alg: 'ES256',
+    kid: '96a77ba6-95fe-497b-84a9-ad79c13077c6',
+    x: 'LFNNUGciBRRgQYQkea8qMiqiBiydG0JMXt8es0KKSik',
+    y: 'gLBsnE5VjFTWq2ossIY0aqGeL06sbZSB--3vh04PT8E',
+  },
+];
+// JWKS は CDN (Cloudflare, max-age=600) でキャッシュされていて Auth サーバーには届かない。
+// Edge はほぼ 1 リクエストごとに起動し直すため、起動後最初の検証で取り直す (失敗したら手持ちの鍵で続ける)。
+const JWKS_TTL_MS = 10 * 60 * 1000;
+const JWKS_FETCH_TIMEOUT_MS = 1500;
+const JWKS_RETRY_MS = 60 * 1000; // 取得失敗・未知の kid による取り直しの最短間隔
+let _jwks = new Map<string, Record<string, string>>(SUPABASE_JWKS_EMBEDDED.map((k) => [k.kid, k]));
+let _jwksConfirmedAt = 0;
+let _jwksLastAttemptAt = 0;
+let _jwksInflight: Promise<void> | null = null;
+const _jwtVerifyKeys = new Map<string, Promise<CryptoKey | null>>();
+
+function _base64UrlToBytes(input: string): Uint8Array {
+  const b64 = input.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (input.length % 4)) % 4);
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function _importEs256Key(jwk: Record<string, string>): Promise<CryptoKey | null> {
+  return crypto.subtle
+    .importKey(
+      'jwk',
+      { kty: 'EC', crv: 'P-256', x: jwk.x, y: jwk.y, ext: true },
+      { name: 'ECDSA', namedCurve: 'P-256' },
+      false,
+      ['verify'],
+    )
+    .catch((e: Error) => {
+      console.error('[auth] JWK import failed:', jwk.kid, e?.message);
+      return null;
+    });
+}
+
+function _refreshJwks(): Promise<void> {
+  if (_jwksInflight) return _jwksInflight;
+  _jwksLastAttemptAt = Date.now();
+  _jwksInflight = (async () => {
+    try {
+      const res = await fetch(`${_SUPABASE_URL_ENV}/auth/v1/.well-known/jwks.json`, {
+        signal: AbortSignal.timeout(JWKS_FETCH_TIMEOUT_MS),
+      });
+      if (!res.ok) {
+        console.warn('[auth] JWKS fetch failed: HTTP', res.status);
+        return;
+      }
+      const body = await res.json();
+      const keys = Array.isArray(body?.keys) ? body.keys.filter((k: any) => k && typeof k.kid === 'string' && k.kid) : [];
+      if (keys.length === 0) return; // 空の応答では手持ちの鍵を捨てない
+      const next = new Map<string, Record<string, string>>(keys.map((k: any) => [k.kid, k]));
+      // JWKS から消えた (失効した) 鍵は以後使わない
+      for (const kid of [..._jwtVerifyKeys.keys()]) if (!next.has(kid)) _jwtVerifyKeys.delete(kid);
+      _jwks = next;
+      _jwksConfirmedAt = Date.now();
+    } catch (e) {
+      console.warn('[auth] JWKS fetch failed:', (e as Error)?.message);
+    } finally {
+      _jwksInflight = null;
+    }
+  })();
+  return _jwksInflight;
+}
+
+async function _getJwtVerifyKey(kid: string): Promise<CryptoKey | null> {
+  const now = Date.now();
+  const stale = now - _jwksConfirmedAt > JWKS_TTL_MS;
+  const canRetry = now - _jwksLastAttemptAt > JWKS_RETRY_MS;
+  if (_jwksInflight || ((stale || !_jwks.has(kid)) && canRetry)) await _refreshJwks();
+  const jwk = _jwks.get(kid);
+  if (!jwk || jwk.kty !== 'EC' || jwk.crv !== 'P-256' || !jwk.x || !jwk.y) return null;
+  if (!_jwtVerifyKeys.has(kid)) _jwtVerifyKeys.set(kid, _importEs256Key(jwk));
+  return await _jwtVerifyKeys.get(kid)!;
+}
+
+// 戻り値: { user } = 有効なユーザーのトークン / { error } = 不正・期限切れ (401 相当) /
+//         null = この形式はローカルで検証できない (Auth サーバーに任せる)
+type LocalJwtResult = { user: Record<string, unknown> } | { error: string } | null;
+
+async function verifyAccessTokenLocally(token: string): Promise<LocalJwtResult> {
+  const parts = token.split('.');
+  if (parts.length !== 3) return { error: 'invalid JWT: malformed token' };
+  let header: any;
+  let payload: any;
+  try {
+    header = JSON.parse(new TextDecoder().decode(_base64UrlToBytes(parts[0])));
+    payload = JSON.parse(new TextDecoder().decode(_base64UrlToBytes(parts[1])));
+  } catch {
+    return { error: 'invalid JWT: malformed token' };
+  }
+  if (!header || typeof header !== 'object' || !payload || typeof payload !== 'object') {
+    return { error: 'invalid JWT: malformed token' };
+  }
+  // 期限切れと、ユーザーのセッションでないトークン (anon / service_role キー) は署名に関係なく拒否できる
+  // (拒否は権限を与えないので安全。Auth の getUser も同じトークンを拒否する)
+  const now = Math.floor(Date.now() / 1000);
+  if (typeof payload.exp !== 'number' || payload.exp <= now) return { error: 'invalid JWT: token is expired' };
+  if (payload.role !== 'authenticated' || typeof payload.sub !== 'string' || !payload.sub) {
+    return { error: 'invalid JWT: not a user session token' };
+  }
+  // ES256 以外 (旧 HS256 の共有鍵方式など) や kid の無いトークンはローカル検証せず Auth サーバーに任せる
+  if (header.alg !== 'ES256' || typeof header.kid !== 'string' || !header.kid) return null;
+  const key = await _getJwtVerifyKey(header.kid);
+  if (!key) return null;
+
+  let signature: Uint8Array;
+  try {
+    signature = _base64UrlToBytes(parts[2]);
+  } catch {
+    return { error: 'invalid JWT: bad signature' };
+  }
+  // JWS の ES256 署名は r||s の 64 バイト (WebCrypto の ECDSA と同じ形式)
+  if (signature.length !== 64) return { error: 'invalid JWT: bad signature' };
+  const valid = await crypto.subtle.verify(
+    { name: 'ECDSA', hash: 'SHA-256' },
+    key,
+    signature as unknown as BufferSource,
+    new TextEncoder().encode(`${parts[0]}.${parts[1]}`),
+  );
+  if (!valid) return { error: 'invalid JWT: bad signature' };
+
+  if (typeof payload.nbf === 'number' && payload.nbf > now + 60) return { error: 'invalid JWT: token is not valid yet' };
+  if (typeof payload.iss === 'string' && !payload.iss.endsWith('/auth/v1')) return { error: 'invalid JWT: unexpected issuer' };
+  return {
+    user: {
+      id: payload.sub,
+      aud: payload.aud,
+      role: payload.role,
+      email: payload.email ?? '',
+      phone: payload.phone ?? '',
+      app_metadata: payload.app_metadata ?? {},
+      user_metadata: payload.user_metadata ?? {},
+      is_anonymous: payload.is_anonymous === true,
+      session_id: payload.session_id,
+    },
+  };
+}
+// <<< local-jwt-verify
+
+// Auth サーバーでの検証 (従来の getUser)。本人の最新の user_metadata や、セッションが
+// 失効していないことまで確認したいルート用。
+const _getUserFromAuthServer = _supabaseAdminSingleton.auth.getUser.bind(_supabaseAdminSingleton.auth);
+const AUTH_SERVER_TIMEOUT_MS = 10000;
+
+// Auth サーバーの過負荷・障害 (5xx / 429 / 接続失敗) を「認証失敗」と区別する
+function _isAuthServerUnavailable(error: any): boolean {
+  const status = typeof error?.status === 'number' ? error.status : 0;
+  return status >= 500 || status === 429 || error?.name === 'AuthRetryableFetchError' || error?.name === 'AuthUnknownError';
+}
+
+async function getAuthUserFresh(jwt?: string) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('認証サーバーの応答がありません (timeout)')), AUTH_SERVER_TIMEOUT_MS);
+  });
+  let result: any;
+  try {
+    result = await Promise.race([_getUserFromAuthServer(jwt), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+  if (result?.error && _isAuthServerUnavailable(result.error)) {
+    // 以前は Auth の過負荷もルート側で「401 認証に失敗しました」になり、フロントがトークン更新と
+    // 再送を繰り返して Auth の負荷をさらに上げていた。障害は例外にして 500 系で返す。
+    throw new Error(`認証サーバーに一時的に接続できません (${result.error.status || result.error.name})`);
+  }
+  return result;
+}
+
+(_supabaseAdminSingleton.auth as any).getUser = async (jwt?: string) => {
+  if (typeof jwt === 'string' && jwt.length > 0) {
+    let local: LocalJwtResult = null;
+    try {
+      local = await verifyAccessTokenLocally(jwt);
+    } catch (e) {
+      console.warn('[auth] local JWT verification error:', (e as Error)?.message);
+    }
+    if (local && 'user' in local) return { data: { user: local.user }, error: null };
+    if (local && 'error' in local) {
+      return { data: { user: null }, error: Object.assign(new Error(local.error), { name: 'AuthApiError', status: 401 }) };
+    }
+    // 通常は起きない (旧形式のトークンか、JWKS に無い kid)。多発するならローカル検証が効いていない
+    console.warn('[auth] token not verifiable locally; asking Auth server');
+  }
+  return getAuthUserFresh(jwt);
+};
+// surveys.ts など、singleton を受け取る別モジュールから最新の本人情報を取るための入口
+(_supabaseAdminSingleton.auth as any).getUserFromAuthServer = getAuthUserFresh;
+
 /*
  * 必要なテーブル作成SQL（chat_group_message_reads - グループメッセージ既読管理）:
  *
@@ -565,6 +785,96 @@ async function fetchProfilesMap(supabase: any, ids: (string | null | undefined)[
   return map;
 }
 
+// >>> member-directory (tests extract the code between these markers)
+// メンバー一覧用: 名前・メール・忙しさ・プロフィール画像の署名 URL を、メンバー数に関係なく数往復でまとめて取得する。
+// 以前はメンバーごとに auth.admin.getUserById・kv.get・createSignedUrl を並列に投げており、
+// 1 回の呼び出しで約 220 件 (org-002 は 104 人) のリクエストが Auth と PostgREST に殺到していた
+// (2026-09-24 13:00 の全 API 停止の引き金)。
+// 取得に失敗したら例外にする (全員 'Unknown' の結果を返すとクライアントのキャッシュを上書きしてしまうため)。
+const AVATAR_SIGNED_URL_MARKER = '/storage/v1/object/sign/chat-files/';
+const MEMBER_DIRECTORY_CHUNK = 100; // .in() の URL が長くなりすぎないよう分割
+
+async function fetchMemberDirectory(
+  supabase: any,
+  userIds: (string | null | undefined)[],
+): Promise<Map<string, { name: string; email: string; profileImageUrl: string; busynessLevel: number | null }>> {
+  const ids = Array.from(new Set((userIds || []).filter(Boolean))) as string[];
+  const directory = new Map<string, { name: string; email: string; profileImageUrl: string; busynessLevel: number | null }>();
+  if (ids.length === 0) return directory;
+
+  // プロフィール (public_user_profiles ビュー) と忙しさ (KV の busyness:<userId>) を並列に取得
+  const profileQueries = [];
+  const busynessQueries = [];
+  for (let i = 0; i < ids.length; i += MEMBER_DIRECTORY_CHUNK) {
+    const chunk = ids.slice(i, i + MEMBER_DIRECTORY_CHUNK);
+    profileQueries.push(supabase.from('public_user_profiles').select('id, name, email, profile_image_url').in('id', chunk));
+    busynessQueries.push(
+      supabase.from('kv_store_04680042').select('key, value').in('key', chunk.map((id) => `busyness:${id}`)),
+    );
+  }
+  const [profileResults, busynessResults] = await Promise.all([Promise.all(profileQueries), Promise.all(busynessQueries)]);
+
+  const busynessByUser = new Map<string, number>();
+  for (const result of busynessResults) {
+    if (result.error) throw new Error(`忙しさの取得に失敗しました: ${result.error.message}`);
+    for (const row of result.data || []) {
+      const level = row?.value?.level;
+      if (level) busynessByUser.set(String(row.key).slice('busyness:'.length), level);
+    }
+  }
+
+  // プロフィール画像: アップロード時に user_metadata に保存した署名 URL (…/object/sign/chat-files/<path>?token=…)
+  // から path を取り出し、1 時間の署名 URL をまとめて発行し直す (以前の実装と同じく profileImagePath の
+  // 1 時間署名 URL を返す)。user_metadata は本人が書き換えられるので、アップロード処理が使う
+  // profiles/<本人の id>/avatar.<拡張子> 以外のパスには署名しない (他人のファイルの署名 URL を作らせない)。
+  const avatarPathByUser = new Map<string, string>();
+  for (const result of profileResults) {
+    if (result.error) throw new Error(`プロフィールの取得に失敗しました: ${result.error.message}`);
+    for (const p of result.data || []) {
+      directory.set(p.id, {
+        name: p.name || '',
+        email: p.email || '',
+        profileImageUrl: '',
+        busynessLevel: busynessByUser.get(p.id) ?? null,
+      });
+      const storedUrl: string = p.profile_image_url || '';
+      const at = storedUrl.indexOf(AVATAR_SIGNED_URL_MARKER);
+      if (at < 0) continue;
+      let path = '';
+      try {
+        path = decodeURIComponent(storedUrl.slice(at + AVATAR_SIGNED_URL_MARKER.length).split('?')[0]);
+      } catch {
+        continue; // 不正なエンコード
+      }
+      const expectedPrefix = `profiles/${p.id}/`;
+      const fileName = path.slice(expectedPrefix.length);
+      if (path.startsWith(expectedPrefix) && /^avatar\.[A-Za-z0-9]+$/.test(fileName)) {
+        avatarPathByUser.set(p.id, path);
+      }
+    }
+  }
+
+  const paths = Array.from(new Set(avatarPathByUser.values()));
+  if (paths.length > 0) {
+    const { data: signed, error: signError } = await supabase.storage.from('chat-files').createSignedUrls(paths, 3600);
+    if (signError) {
+      // 署名できなかった場合は以前の実装 (createSignedUrl の失敗) と同じく画像なしで返す
+      console.error('fetchMemberDirectory: createSignedUrls error:', signError);
+    } else {
+      const signedUrlByPath = new Map<string, string>();
+      for (const s of signed || []) {
+        if (s?.path && s?.signedUrl && !s?.error) signedUrlByPath.set(s.path, s.signedUrl);
+      }
+      for (const [userId, path] of avatarPathByUser) {
+        const entry = directory.get(userId);
+        if (entry) entry.profileImageUrl = signedUrlByPath.get(path) || '';
+      }
+    }
+  }
+  return directory;
+}
+// <<< member-directory
+
 // Health check endpoint
 app.get("/make-server-04680042/health", (c) => {
   return c.json({ status: "ok" });
@@ -767,7 +1077,8 @@ app.post("/make-server-04680042/invite-codes/generate", async (c) => {
     );
 
     // ユーザー認証確認
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
 
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
@@ -923,7 +1234,8 @@ app.post("/make-server-04680042/invite-codes/set-permanent", async (c) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -1070,7 +1382,7 @@ app.post("/make-server-04680042/organizations/join", async (c) => {
     );
 
     // ユーザー認証確認
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
 
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
@@ -1209,7 +1521,7 @@ app.post("/make-server-04680042/organizations/create", async (c) => {
     );
 
     // ユーザー認証確認
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
 
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
@@ -1291,7 +1603,8 @@ app.post("/make-server-04680042/organizations/:organizationId/delete-request", a
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -1466,7 +1779,8 @@ app.post("/make-server-04680042/organizations/:organizationId/delete-approve", a
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -1545,7 +1859,8 @@ app.delete("/make-server-04680042/organizations/:organizationId/delete-request",
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -1591,7 +1906,8 @@ app.post("/make-server-04680042/organizations/:organizationId/delete-execute", a
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -1749,6 +2065,7 @@ app.post("/make-server-04680042/organizations/:organizationId/delete-execute", a
 });
 
 // 団体メンバー一覧取得エンドポイント
+// メンバーの詳細はメンバー数に関係なく数往復で取得する (fetchMemberDirectory)
 app.get("/make-server-04680042/organizations/:organizationId/members", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
@@ -1770,19 +2087,7 @@ app.get("/make-server-04680042/organizations/:organizationId/members", async (c)
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
 
-    // リクエスト者がこの団体のメンバーか確認
-    const { data: membership, error: membershipError } = await supabase
-      .from('organization_members')
-      .select('role')
-      .eq('user_id', user.id)
-      .eq('organization_id', organizationId)
-      .single();
-
-    if (membershipError || !membership) {
-      return c.json({ error: 'この団体のメンバーではありません' }, 403);
-    }
-
-    // メンバー一覧を取得
+    // メンバー一覧を取得 (リクエスト者の行があればこの団体のメンバー)
     const { data: members, error: membersError } = await supabase
       .from('organization_members')
       .select('id, user_id, role, joined_at, position')
@@ -1793,37 +2098,26 @@ app.get("/make-server-04680042/organizations/:organizationId/members", async (c)
       return c.json({ error: 'メンバー取得エラー' }, 500);
     }
 
-    // 各メンバーのユーザー情報を取得
-    const memberDetails = await Promise.all(
-      members.map(async (member: { id: string; user_id: string; role: string; joined_at: string; position?: string }) => {
-        const { data: userData } = await supabase.auth.admin.getUserById(member.user_id);
+    const membership = (members || []).find((m: { user_id: string }) => m.user_id === user.id);
+    if (!membership) {
+      return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    }
 
-        // プロフィール画像の署名付きURLを取得
-        let profileImageUrl = '';
-        const profileImagePath = userData?.user?.user_metadata?.profileImagePath;
-        if (profileImagePath) {
-          const { data: signedUrlData } = await supabase.storage
-            .from('chat-files')
-            .createSignedUrl(profileImagePath, 3600);
-          if (signedUrlData?.signedUrl) {
-            profileImageUrl = signedUrlData.signedUrl;
-          }
-        }
-
-        // 忙しさレベルをKVから取得
-        const busynessData = await kv.get(`busyness:${member.user_id}`);
-
+    const directory = await fetchMemberDirectory(supabase, members.map((m: { user_id: string }) => m.user_id));
+    const memberDetails = members.map(
+      (member: { id: string; user_id: string; role: string; joined_at: string; position?: string }) => {
+        const profile = directory.get(member.user_id);
         return {
           id: member.user_id,
-          name: userData?.user?.user_metadata?.name || 'Unknown',
-          email: userData?.user?.email || '',
+          name: profile?.name || 'Unknown',
+          email: profile?.email || '',
           role: member.role,
           joinedDate: member.joined_at,
-          busynessLevel: busynessData?.level || 3,
-          profileImageUrl,
+          busynessLevel: profile?.busynessLevel || 3,
+          profileImageUrl: profile?.profileImageUrl || '',
           position: member.position || '',
         };
-      })
+      },
     );
 
     return c.json({
@@ -3974,7 +4268,8 @@ app.put("/make-server-04680042/organizations/:organizationId/members/:userId", a
     );
 
     // ユーザー認証確認
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
 
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
@@ -4063,7 +4358,8 @@ app.delete("/make-server-04680042/organizations/:organizationId/members/:userId"
     );
 
     // ユーザー認証確認
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
 
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
@@ -4146,7 +4442,8 @@ app.put("/make-server-04680042/organizations/:organizationId/members/:userId/pos
     );
 
     // ユーザー認証確認
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
 
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
@@ -6465,7 +6762,7 @@ app.post("/make-server-04680042/projects/:organizationId", async (c) => {
     );
 
     // ユーザー認証確認
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -6606,7 +6903,8 @@ app.post("/make-server-04680042/organizations/:organizationId/drive-settings", a
     if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
 
     const supabase = createClient();
-    const { data: { user } } = await supabase.auth.getUser(accessToken);
+    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+    const { data: { user } } = await getAuthUserFresh(accessToken);
     if (!user) return c.json({ error: 'Unauthorized' }, 401);
 
     const { data: membership } = await supabase
@@ -6698,7 +6996,8 @@ app.delete("/make-server-04680042/organizations/:organizationId/drive-settings",
     const organizationId = c.req.param('organizationId');
     if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
     const supabase = createClient();
-    const { data: { user } } = await supabase.auth.getUser(accessToken);
+    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+    const { data: { user } } = await getAuthUserFresh(accessToken);
     if (!user) return c.json({ error: 'Unauthorized' }, 401);
     const { data: membership } = await supabase
       .from('organization_members').select('role').eq('user_id', user.id)
@@ -7293,7 +7592,8 @@ app.post("/make-server-04680042/organizations/:organizationId/gmail/connect", as
     const organizationId = c.req.param('organizationId');
     if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
     const supabase = createClient();
-    const { data: { user } } = await supabase.auth.getUser(accessToken);
+    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+    const { data: { user } } = await getAuthUserFresh(accessToken);
     if (!user) return c.json({ error: 'Unauthorized' }, 401);
     const { data: membership } = await supabase
       .from('organization_members').select('role').eq('user_id', user.id)
@@ -7343,7 +7643,8 @@ app.post("/make-server-04680042/organizations/:organizationId/gmail/disconnect",
     const organizationId = c.req.param('organizationId');
     if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
     const supabase = createClient();
-    const { data: { user } } = await supabase.auth.getUser(accessToken);
+    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+    const { data: { user } } = await getAuthUserFresh(accessToken);
     if (!user) return c.json({ error: 'Unauthorized' }, 401);
     const { data: membership } = await supabase
       .from('organization_members').select('role').eq('user_id', user.id)
@@ -7769,7 +8070,8 @@ app.post("/make-server-04680042/organizations/:organizationId/gmail/drafts/appro
     const organizationId = c.req.param('organizationId');
     if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
     const supabase = createClient();
-    const { data: { user } } = await supabase.auth.getUser(accessToken);
+    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+    const { data: { user } } = await getAuthUserFresh(accessToken);
     if (!user) return c.json({ error: 'Unauthorized' }, 401);
     const { data: membership } = await supabase
       .from('organization_members').select('role').eq('user_id', user.id)
@@ -7838,7 +8140,8 @@ app.post("/make-server-04680042/organizations/:organizationId/gmail/drafts/send"
     const organizationId = c.req.param('organizationId');
     if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
     const supabase = createClient();
-    const { data: { user } } = await supabase.auth.getUser(accessToken);
+    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+    const { data: { user } } = await getAuthUserFresh(accessToken);
     if (!user) return c.json({ error: 'Unauthorized' }, 401);
     const body = await c.req.json().catch(() => ({}));
     const draftId = (body.draftId || '').toString().trim();
@@ -8281,7 +8584,7 @@ app.post("/make-server-04680042/projects/:organizationId/:projectId/tasks", asyn
     );
 
     // ユーザー認証確認
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -8469,7 +8772,7 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId
     );
 
     // ユーザー認証確認
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -9215,7 +9518,7 @@ app.post("/make-server-04680042/projects/:organizationId/:projectId/notes", asyn
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -9479,7 +9782,7 @@ app.post("/make-server-04680042/projects/:organizationId/:projectId/notes/:noteI
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -10020,7 +10323,7 @@ app.post("/make-server-04680042/todos/:organizationId", async (c) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -10182,7 +10485,7 @@ app.put("/make-server-04680042/todos/:organizationId/:todoId", async (c) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -11359,7 +11662,7 @@ app.post("/make-server-04680042/manuals/:organizationId", async (c) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -12168,7 +12471,7 @@ app.post("/make-server-04680042/chats/:organizationId/:partnerId/messages", asyn
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -12832,7 +13135,7 @@ app.put("/make-server-04680042/users/profile", async (c) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -12963,7 +13266,7 @@ app.get("/make-server-04680042/users/profile", async (c) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -13083,7 +13386,7 @@ app.put("/make-server-04680042/users/external-organizations", async (c) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -13131,7 +13434,7 @@ app.put("/make-server-04680042/users/goals", async (c) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -13179,7 +13482,7 @@ app.put("/make-server-04680042/users/timetable", async (c) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -13324,7 +13627,8 @@ app.post("/make-server-04680042/auth/password-reset", async (c) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -14047,7 +14351,7 @@ app.post("/make-server-04680042/chats/:organizationId/groups/:groupId/messages",
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -14799,7 +15103,7 @@ app.put("/make-server-04680042/notification-preferences", async (c) => {
       Deno.env.get('SUPABASE_URL') ?? '',
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
 
     const body = await c.req.json();
@@ -14850,6 +15154,8 @@ function normalizeOrganizationName(name: unknown): string {
 
 // 団体専用テーマを使えるか (所属団体のいずれかが条件を満たす、または
 // プロフィールの外部団体名が該当団体名と一致する)
+// user はローカル検証のユーザー (GET /user-theme は起動のたびに呼ばれるため Auth に問い合わせない)。
+// user_metadata の外部団体名はトークン発行時点の値 (最大 1 時間古い) だが、見た目のテーマ判定なので許容する。
 async function canUseTheme(supabase: any, user: { id: string; user_metadata?: any }, theme: string): Promise<boolean> {
   const requiredOrgIds = RESTRICTED_THEME_ORGS[theme] ?? [];
   const requiredOrgNames = RESTRICTED_THEME_ORG_NAMES[theme] ?? [];
@@ -14974,7 +15280,7 @@ app.post("/make-server-04680042/users/account/delete", async (c) => {
       Deno.env.get('SUPABASE_URL') ?? '',
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     const userId = user.id;
 
@@ -15313,7 +15619,7 @@ app.post("/make-server-04680042/announcements/:organizationId", async (c) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -15384,7 +15690,8 @@ app.put("/make-server-04680042/announcements/:organizationId/:announcementId/app
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -15444,7 +15751,8 @@ app.delete("/make-server-04680042/announcements/:organizationId/:announcementId"
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -15511,7 +15819,8 @@ app.delete("/make-server-04680042/announcements/:organizationId/:announcementId/
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -15573,7 +15882,7 @@ app.post("/make-server-04680042/announcements/:organizationId/reads", async (c) 
       Deno.env.get('SUPABASE_URL') ?? '',
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
 
     const { data: membership } = await supabase
@@ -15928,7 +16237,7 @@ app.put("/make-server-04680042/equipment/:organizationId/:equipmentId", async (c
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -16084,7 +16393,7 @@ app.patch("/make-server-04680042/equipment/:organizationId/:equipmentId/status",
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -16999,7 +17308,8 @@ app.post("/make-server-04680042/organizations/:organizationId/connection-code", 
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -17101,7 +17411,8 @@ app.post("/make-server-04680042/organizations/:organizationId/connect", async (c
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -17275,7 +17586,8 @@ app.delete("/make-server-04680042/organizations/:organizationId/connections/:tar
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -17345,8 +17657,23 @@ app.get("/make-server-04680042/organizations/:organizationId/connections/:target
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
 
-    // 接続確認
-    const connectionData = await kv.get(`org_connection:${organizationId}:${targetOrgId}`);
+    // 呼び出し元がこの団体のメンバーか確認 (以前は未確認で、接続さえあれば無関係なユーザーでも
+    // 接続先団体のメンバー一覧を取得できた) と、接続の確認を並列に行う
+    const [{ data: myMemberships, error: myMembershipError }, connectionData] = await Promise.all([
+      supabase
+        .from('organization_members')
+        .select('id')
+        .eq('user_id', user.id)
+        .eq('organization_id', organizationId)
+        .limit(1),
+      kv.get(`org_connection:${organizationId}:${targetOrgId}`),
+    ]);
+    if (myMembershipError) {
+      throw myMembershipError;
+    }
+    if (!myMemberships || myMemberships.length === 0) {
+      return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    }
     if (!connectionData) {
       return c.json({ error: 'この団体とは接続されていません' }, 403);
     }
@@ -17361,31 +17688,18 @@ app.get("/make-server-04680042/organizations/:organizationId/connections/:target
       throw membersError;
     }
 
-    // 各メンバーの詳細情報を取得
+    // 各メンバーの詳細情報をまとめて取得 (以前は 1 人ずつ直列に getUserById / kv.get / 署名 URL 発行)。
+    // Auth に存在しないユーザー (= プロフィールが無い) は以前と同じく一覧から除く
+    const directory = await fetchMemberDirectory(supabase, (members || []).map((m: { user_id: string }) => m.user_id));
     const memberDetails = [];
     for (const member of members || []) {
-      const { data: userData } = await supabase.auth.admin.getUserById(member.user_id);
-      if (userData?.user) {
-        // 忙しさレベルを取得
-        const busynessData = await kv.get(`busyness:${member.user_id}`);
-
-        // プロフィール画像のURLを取得
-        let profileImageUrl = '';
-        const profileImagePath = userData.user.user_metadata?.profileImagePath;
-        if (profileImagePath) {
-          const { data: signedUrlData } = await supabase.storage
-            .from('chat-files')
-            .createSignedUrl(profileImagePath, 3600);
-          if (signedUrlData?.signedUrl) {
-            profileImageUrl = signedUrlData.signedUrl;
-          }
-        }
-
+      const profile = directory.get(member.user_id);
+      if (profile) {
         memberDetails.push({
           id: member.user_id,
-          name: userData.user.user_metadata?.name || userData.user.email,
-          busynessLevel: busynessData?.level || 3,
-          profileImageUrl: profileImageUrl,
+          name: profile.name || profile.email,
+          busynessLevel: profile.busynessLevel || 3,
+          profileImageUrl: profile.profileImageUrl,
           organizationId: targetOrgId,
           organizationName: connectionData.targetOrganizationName,
         });
@@ -17472,7 +17786,7 @@ app.post("/make-server-04680042/cross-org-chats/:organizationId/:partnerId/messa
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -17621,7 +17935,7 @@ app.post("/make-server-04680042/cross-org-chats/:organizationId/:partnerId/messa
       Deno.env.get('SUPABASE_URL') ?? '',
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -17814,7 +18128,8 @@ app.post("/make-server-04680042/invite-links/generate", async (c) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -17884,7 +18199,8 @@ app.post("/make-server-04680042/invite-links/generate-permanent", async (c) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -17990,7 +18306,7 @@ app.post("/make-server-04680042/invite-links/join", async (c) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
@@ -18466,7 +18782,7 @@ app.post('/make-server-04680042/accounting/:organizationId/budget-items', async 
     Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
   );
 
-  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
   if (authError || !user) {
     return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
   }
@@ -18537,7 +18853,8 @@ app.put('/make-server-04680042/accounting/:organizationId/budget-items/:itemId',
     Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
   );
 
-  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
   if (authError || !user) {
     return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
   }
@@ -18609,7 +18926,7 @@ app.post('/make-server-04680042/accounting/:organizationId/budget-items/:itemId/
     Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
   );
 
-  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
   if (authError || !user) {
     return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
   }
@@ -18677,7 +18994,7 @@ app.post('/make-server-04680042/accounting/:organizationId/budget-items/:itemId/
     Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
   );
 
-  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
   if (authError || !user) {
     return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
   }
@@ -18744,7 +19061,7 @@ app.post('/make-server-04680042/accounting/:organizationId/budget-items/:itemId/
     Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
   );
 
-  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
   if (authError || !user) {
     return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
   }
@@ -18819,7 +19136,7 @@ app.post('/make-server-04680042/accounting/:organizationId/budget-items/:itemId/
     Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
   );
 
-  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
   if (authError || !user) {
     return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
   }
@@ -18897,7 +19214,7 @@ app.post('/make-server-04680042/accounting/:organizationId/budget-items/:itemId/
     Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
   );
 
-  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
   if (authError || !user) {
     return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
   }
@@ -19113,7 +19430,7 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses', async (c) 
     Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
   );
 
-  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
   if (authError || !user) {
     return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
   }
@@ -19306,7 +19623,7 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/a
     Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
   );
 
-  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
   if (authError || !user) {
     return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
   }
@@ -19386,7 +19703,7 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/r
     Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
   );
 
-  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
   if (authError || !user) {
     return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
   }
@@ -19460,7 +19777,7 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/c
     Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
   );
 
-  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
   if (authError || !user) {
     return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
   }
@@ -19536,7 +19853,8 @@ app.delete('/make-server-04680042/accounting/:organizationId/expenses/:expenseId
     Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
   );
 
-  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
   if (authError || !user) {
     return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
   }
@@ -19604,7 +19922,7 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/r
     Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
   );
 
-  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
   if (authError || !user) {
     return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
   }
@@ -19686,7 +20004,7 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/a
     Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
   );
 
-  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
   if (authError || !user) {
     return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
   }
@@ -19765,7 +20083,7 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/r
     Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
   );
 
-  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
   if (authError || !user) {
     return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
   }
@@ -19844,7 +20162,7 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/s
     Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
   );
 
-  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
   if (authError || !user) {
     return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
   }
@@ -20031,7 +20349,7 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/s
     Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
   );
 
-  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
   if (authError || !user) {
     return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
   }
@@ -20119,7 +20437,7 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/s
     Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
   );
 
-  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
   if (authError || !user) {
     return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
   }
@@ -20201,7 +20519,7 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/p
   if (!accessToken) return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
 
   const supabase = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
-  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
   if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
 
   const { data: membership } = await supabase
@@ -20281,7 +20599,8 @@ app.delete('/make-server-04680042/accounting/:organizationId/expenses/:expenseId
   if (!accessToken) return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
 
   const supabase = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
-  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
   if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
 
   const { data: membership } = await supabase
@@ -20326,7 +20645,7 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/p
   if (!accessToken) return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
 
   const supabase = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
-  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
   if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
 
   const { data: membership } = await supabase
@@ -20397,7 +20716,8 @@ app.delete('/make-server-04680042/accounting/:organizationId/expenses/:expenseId
   if (!accessToken) return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
 
   const supabase = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
-  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
   if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
 
   const { data: membership } = await supabase
@@ -20453,7 +20773,7 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/w
     Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
   );
 
-  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
   if (authError || !user) {
     return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
   }
@@ -20582,7 +20902,7 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/r
     Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
   );
 
-  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
   if (authError || !user) {
     return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
   }
@@ -20720,7 +21040,8 @@ app.delete('/make-server-04680042/accounting/:organizationId/expenses/:expenseId
     Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
   );
 
-  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
   if (authError || !user) {
     return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
   }
@@ -20806,7 +21127,8 @@ app.patch('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/
     Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
   );
 
-  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
   if (authError || !user) {
     return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
   }
@@ -20912,7 +21234,7 @@ app.post("/make-server-04680042/chat-notes/:organizationId/comments/:noteId", as
     if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
 
     const supabase = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
 
     const { organizationId, noteId } = c.req.param();
@@ -21091,7 +21413,7 @@ app.post("/make-server-04680042/chat-notes/:organizationId/:chatTargetType/:chat
     if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
 
     const supabase = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
 
     const { organizationId, chatTargetType, chatTargetId } = c.req.param();
@@ -21308,7 +21630,7 @@ app.post("/make-server-04680042/organizations/:organizationId/schedule-polls", a
       Deno.env.get('SUPABASE_URL') ?? '',
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
 
     const { data: membership } = await supabase

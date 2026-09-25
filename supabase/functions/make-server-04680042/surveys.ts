@@ -321,7 +321,11 @@ function safeExt(name: string, fallback = 'bin'): string {
 // 認証 / 認可
 // ============================================================
 
-/** Authorization: Bearer <token> からユーザーを解決。匿名キーや無効トークンなら null */
+/**
+ * Authorization: Bearer <token> からユーザーを解決。匿名キーや無効トークンなら null。
+ * index.ts の singleton は getUser をトークンのローカル検証に差し替えている (Auth サーバーに往復しない)。
+ * そのため user_metadata はトークン発行時点の値 (最大 1 時間古い)。本人の名前などを記録するルートは getUserFresh を使う。
+ */
 async function getUser(c: Ctx, supabase: any): Promise<any | null> {
   try {
     const raw = c.req.header('Authorization') || '';
@@ -333,6 +337,22 @@ async function getUser(c: Ctx, supabase: any): Promise<any | null> {
   } catch {
     return null;
   }
+}
+
+/**
+ * getUser と同じだが、Auth サーバーに問い合わせて最新の user_metadata (名前など) を得る。
+ * Auth サーバーの障害 (5xx / timeout) は例外のまま呼び出し元に投げる (ルートの catch で 500 になる)。
+ * null (= 401 や匿名扱い) にすると、フロントがトークン更新と再送を繰り返したり、
+ * ログイン中のメンバーの回答が匿名回答として保存されたりするため。
+ */
+async function getUserFresh(c: Ctx, supabase: any): Promise<any | null> {
+  const raw = c.req.header('Authorization') || '';
+  const token = raw.split(' ')[1];
+  if (!token) return null;
+  const lookup = supabase.auth.getUserFromAuthServer ?? supabase.auth.getUser.bind(supabase.auth);
+  const { data, error } = await lookup(token);
+  if (error || !data?.user) return null;
+  return data.user;
 }
 
 /** 団体メンバーシップ（role / organization_name）。メンバーでなければ null */
@@ -2147,7 +2167,7 @@ export function registerSurveyRoutes(app: Hono, deps: SurveyDeps): void {
     try {
       const supabase = deps.createClient();
       const organizationId = c.req.param('organizationId');
-      const user = await getUser(c, supabase);
+      const user = await getUserFresh(c, supabase);
       if (!user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
       const membership = await getMembership(supabase, user.id, organizationId);
       if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
@@ -2269,7 +2289,7 @@ export function registerSurveyRoutes(app: Hono, deps: SurveyDeps): void {
     try {
       const supabase = deps.createClient();
       const organizationId = c.req.param('organizationId');
-      const user = await getUser(c, supabase);
+      const user = await getUserFresh(c, supabase);
       if (!user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
       const membership = await getMembership(supabase, user.id, organizationId);
       if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
@@ -2486,7 +2506,7 @@ export function registerSurveyRoutes(app: Hono, deps: SurveyDeps): void {
     try {
       const supabase = deps.createClient();
       const surveyId = c.req.param('surveyId');
-      const user = await getUser(c, supabase);
+      const user = await getUserFresh(c, supabase);
       if (!user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
 
       const row = await loadSurvey(supabase, surveyId);
@@ -2646,7 +2666,7 @@ export function registerSurveyRoutes(app: Hono, deps: SurveyDeps): void {
       const supabase = deps.createClient();
       const organizationId = c.req.param('organizationId');
       const surveyId = c.req.param('surveyId');
-      const user = await getUser(c, supabase);
+      const user = await getUserFresh(c, supabase);
       if (!user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
       const membership = await getMembership(supabase, user.id, organizationId);
       if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
@@ -2826,7 +2846,7 @@ export function registerSurveyRoutes(app: Hono, deps: SurveyDeps): void {
     try {
       const supabase = deps.createClient();
       const surveyId = c.req.param('surveyId');
-      const user = await getUser(c, supabase);
+      const user = await getUserFresh(c, supabase);
       if (!user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
 
       const row = await loadSurvey(supabase, surveyId);
@@ -2934,7 +2954,7 @@ export function registerSurveyRoutes(app: Hono, deps: SurveyDeps): void {
       const supabase = deps.createClient();
       const organizationId = c.req.param('organizationId');
       const surveyId = c.req.param('surveyId');
-      const user = await getUser(c, supabase);
+      const user = await getUserFresh(c, supabase);
       if (!user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
 
       const row = await loadSurvey(supabase, surveyId);
@@ -3473,7 +3493,7 @@ export function registerSurveyRoutes(app: Hono, deps: SurveyDeps): void {
         return c.json({ error: 'このアンケートは締め切られています' }, 400);
       }
 
-      const user = await getUser(c, supabase);
+      const user = await getUserFresh(c, supabase);
       const membership = user ? await getMembership(supabase, user.id, row.organization_id) : null;
       const asApp = !!(user && membership);
 
