@@ -94,23 +94,24 @@
         --splash-accent: 200, 50, 58;
       }
       :root[data-theme="aero"] {
-        --splash-bg: linear-gradient(180deg, #1b7fd6 0%, #4fb3f2 35%, #a8e2ff 70%, #e9f8ff 100%);
-        --splash-logo-bg: #e6f6ff;
-        --splash-logo-fg: #0b4a8f;
-        --splash-accent: 31, 143, 230;
+        --splash-bg: linear-gradient(180deg, #1f7fd8 0%, #4aaef0 40%, #a9dcf9 75%, #e9f8ff 100%);
+        --splash-logo-bg: #f4faff;
+        --splash-logo-fg: #0c4f95;
+        --splash-accent: 18, 119, 207;
       }
-      /* Frutiger Aero: スプラッシュのロゴもガラスの光沢に (フォント CSS は上の起動スクリプトが先に挿入済み) */
+      /* Frutiger Aero: スプラッシュのロゴはガラスの光沢、タイトルは Aero の白い発光 (フォント CSS は上の起動スクリプトが先に挿入済み) */
       :root[data-theme="aero"] #initial-splash .splash-logo {
-        background-image: linear-gradient(180deg, rgba(255,255,255,0.95) 0%, rgba(255,255,255,0.55) 48%, rgba(220,240,255,0.35) 52%, rgba(255,255,255,0.75) 100%);
-        border: 1px solid rgba(255,255,255,0.9);
-        box-shadow: 0 12px 30px rgba(0, 60, 130, 0.28), inset 0 1px 0 #fff;
-        font-family: "Segoe UI", "Hind", "Meiryo", system-ui, sans-serif;
+        background-image: linear-gradient(180deg, rgba(255,255,255,.95) 0%, rgba(255,255,255,.55) 49%, rgba(200,230,255,.35) 50%, rgba(255,255,255,.7) 100%);
+        border: 1px solid rgba(255,255,255,.9);
+        box-shadow: 0 0 0 1px rgba(20,90,160,.3), 0 12px 30px rgba(0,60,140,.28), inset 0 1px 0 #fff;
+        font-family: "Segoe UI", "Hind", "Meiryo", sans-serif;
       }
       :root[data-theme="aero"] #initial-splash .splash-title {
-        color: #ffffff;
-        text-shadow: 0 1px 2px rgba(0, 50, 110, 0.45);
-        font-family: "Segoe UI", "Hind", "Meiryo", system-ui, sans-serif;
+        color: #0b2a4a;
+        text-shadow: 0 0 12px #fff, 0 0 8px #fff, 0 0 4px #fff, 0 0 2px #fff;
+        font-family: "Segoe UI", "Hind", "Meiryo", sans-serif;
       }
+      :root[data-theme="aero"] #initial-splash .splash-spinner { border-color: rgba(255,255,255,.45); border-top-color: #fff; }
       :root[data-theme="win98"] {
         --splash-bg: #008080;
         --splash-logo-bg: #c0c0c0;

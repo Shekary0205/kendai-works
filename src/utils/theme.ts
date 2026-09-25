@@ -96,8 +96,8 @@ export const THEMES: ThemeDefinition[] = [
     // (テーマ適用時だけ <link> で読み込む。index.html の起動スクリプトも同じ URL)
     id: 'aero',
     name: 'Frutiger Aero',
-    colors: { primary: '#1a84dc', secondary: '#0b5cc2', accent: '#6cc02a', soft: '#e6f6ff' },
-    themeColor: '#2a9df4',
+    colors: { primary: '#1277cf', secondary: '#0d5fbe', accent: '#6db823', soft: '#e4f2ff' },
+    themeColor: '#4ca0ec',   // Win7 Sky ガラスを空の上端に重ねた実効色 (ステータスバーがタイトルバーの色になる)
     previewImage: '/themes/aero-preview.png',
     stylesheets: ['/fonts/aero-fonts.css'],
   },

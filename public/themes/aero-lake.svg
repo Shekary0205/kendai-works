@@ -1,0 +1,10 @@
+<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 800 200' preserveAspectRatio='none'>
+<defs>
+<linearGradient id='w' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#a6e6ff'/><stop offset='.45' stop-color='#3aaeee'/><stop offset='1' stop-color='#0c6db0'/></linearGradient>
+<linearGradient id='s' x1='0' y1='0' x2='1' y2='0'><stop offset='0' stop-color='#fff' stop-opacity='0'/><stop offset='.5' stop-color='#fff' stop-opacity='.95'/><stop offset='1' stop-color='#fff' stop-opacity='0'/></linearGradient>
+<filter id='f'><feGaussianBlur stdDeviation='1'/></filter>
+</defs>
+<rect width='800' height='200' fill='url(#w)'/>
+<rect width='800' height='3' fill='#fff' fill-opacity='.55'/>
+<g fill='url(#s)' filter='url(#f)'><rect x='180' y='12' width='440' height='3.5' opacity='.9'/><rect x='250' y='28' width='300' height='2.5' opacity='.7'/><rect x='130' y='48' width='540' height='2.5' opacity='.55'/><rect x='290' y='70' width='220' height='2' opacity='.5'/><rect x='80' y='102' width='640' height='2' opacity='.35'/><rect x='220' y='138' width='360' height='1.5' opacity='.3'/><rect x='300' y='174' width='200' height='1.5' opacity='.2'/></g>
+</svg>
