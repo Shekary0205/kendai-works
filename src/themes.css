@@ -1604,6 +1604,11 @@ img[src*="/themes/kira8bit-"] { image-rendering: pixelated; }
     --theme-bg-position: center bottom, center bottom 18vh, 0 6%, right top, 0 0;
   }
 }
+/* inline の min-height:100vh は iOS Safari / Android Chrome のブラウザモードでは URL バー収納時の大きい方が基準なので、
+   初期表示で下端 (湖面 18vh) がバーの裏に隠れる。svh 対応ブラウザだけ小さい方に合わせる (iOS PWA は JS で px 指定なので対象外) */
+@supports (min-height: 100svh) {
+  :root[data-theme="aero"] [data-app-shell="auth"][style*="100vh"] { min-height: 100svh !important; }
+}
 /* 団体遷移オーバーレイだけ (inline の淡色グラデ + blur)。団体作成/加入モーダルの wrapper は p-4 を持つので除外 */
 :root[data-theme="aero"] [data-app-shell="auth"] > .fixed.inset-0.z-50:not(.p-4) {
   background-image: none !important;
@@ -1669,10 +1674,11 @@ img[src*="/themes/kira8bit-"] { image-rendering: pixelated; }
   background: radial-gradient(360px 300px at 100% 0%, rgba(255,255,255,.5) 0%, rgba(255,255,255,.15) 40%, rgba(255,255,255,0) 100%);
   animation: aero-shimmer 9s ease-in-out infinite;
 }
-/* モーダル (暗幕) 表示中は泡を止める (動く背景の上で暗幕と header/nav の backdrop-filter が毎フレーム再ぼかしされるのを避ける。:has 非対応環境では無視される) */
-:root[data-theme="aero"] body:has(.bg-black\/50, .bg-black.bg-opacity-50, .bg-black.opacity-50) [data-app-shell]::before,
-:root[data-theme="aero"] body:has(.bg-black\/50, .bg-black.bg-opacity-50, .bg-black.opacity-50) [data-app-shell]::after,
-:root[data-theme="aero"] body:has(.bg-black\/50, .bg-black.bg-opacity-50, .bg-black.opacity-50) [data-app-shell="dashboard"] > header + div::before { animation-play-state: paused; }
+/* モーダル (暗幕) や不透明な全画面パネル (fixed inset-0 bg-gray-50 / bg-white: Dashboard のサブ画面、Board ポータル、議事録、案件等) の表示中は
+   動く層を 3 つとも止める (見えない層の合成と header/nav の backdrop-filter の再ぼかしを避ける)。animation-play-state なので閉じた時は同じ位相から再開。:has 非対応環境では無視される */
+:root[data-theme="aero"] body:has(.bg-black\/50, .bg-black.bg-opacity-50, .bg-black.opacity-50, .fixed.inset-0.bg-gray-50:not([data-app-shell]), .fixed.inset-0.bg-white:not([data-app-shell])) [data-app-shell]::before,
+:root[data-theme="aero"] body:has(.bg-black\/50, .bg-black.bg-opacity-50, .bg-black.opacity-50, .fixed.inset-0.bg-gray-50:not([data-app-shell]), .fixed.inset-0.bg-white:not([data-app-shell])) [data-app-shell]::after,
+:root[data-theme="aero"] body:has(.bg-black\/50, .bg-black.bg-opacity-50, .bg-black.opacity-50, .fixed.inset-0.bg-gray-50:not([data-app-shell]), .fixed.inset-0.bg-white:not([data-app-shell])) [data-app-shell="dashboard"] > header + div::before { animation-play-state: paused; }
 @keyframes aero-rise    { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(0, -960px, 0); } }
 @keyframes aero-shimmer { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
 @keyframes aero-default-pulse { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
@@ -1812,10 +1818,10 @@ img[src*="/themes/kira8bit-"] { image-rendering: pixelated; }
   box-shadow: inset 0 1px 0 rgba(255,255,255,.9), 0 -1px 0 rgba(var(--aero-sh), .2), 0 -6px 20px -6px rgba(var(--aero-sh), .3);
 }
 :root[data-theme="aero"] nav[class~="bg-white"] button { transition: background-color .12s, box-shadow .12s, color .12s; }
-:root[data-theme="aero"] nav[class~="bg-white"] button[class*="text-gray-400"] { color: #24486e; text-shadow: 0 1px 0 rgba(255,255,255,.7); }
+:root[data-theme="aero"] nav[class~="bg-white"] button[class*="text-gray-400"] { color: var(--aero-ink); text-shadow: 0 1px 0 rgba(255,255,255,.7); }   /* 丘の上の Sky ガラス下半分でも 6:1 以上 */
 /* アクティブ = 点灯したガラスの区画 (h-full なので margin を使わず inset の影で枠を描く) */
 :root[data-theme="aero"] nav[class~="bg-white"] button[class*="text-indigo-600"] {
-  color: var(--color-indigo-700);
+  color: var(--color-blue-900);
   text-shadow: 0 1px 0 rgba(255,255,255,.9);
   background-image: radial-gradient(60% 55% at 50% 0%, rgba(255,255,255,.8) 0%, rgba(255,255,255,0) 100%);
   box-shadow: inset 0 0 0 1px rgba(255,255,255,.55), inset 0 0 18px rgba(255,255,255,.45);
