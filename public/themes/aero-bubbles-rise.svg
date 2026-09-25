@@ -1,0 +1,7 @@
+<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='360' height='720' viewBox='0 0 360 720'>
+<defs>
+<radialGradient id='b' cx='0.5' cy='0.5' r='0.5'><stop offset='0.7' stop-color='#fff' stop-opacity='0'/><stop offset='0.95' stop-color='#fff' stop-opacity='0.5'/><stop offset='1' stop-color='#fff' stop-opacity='0.1'/></radialGradient>
+<g id='s'><circle r='14' fill='url(#b)'/><circle r='13.5' fill='none' stroke='#fff' stroke-opacity='0.5' stroke-width='1'/><ellipse cx='-5' cy='-6' rx='4' ry='2.2' transform='rotate(-35 -5 -6)' fill='#fff' fill-opacity='0.85'/></g>
+</defs>
+<use xlink:href='#s' transform='translate(40 60)'/><use xlink:href='#s' transform='translate(300 150) scale(0.7)'/><use xlink:href='#s' transform='translate(120 260) scale(0.5)'/><use xlink:href='#s' transform='translate(240 330) scale(1.2)'/><use xlink:href='#s' transform='translate(70 450) scale(0.6)'/><use xlink:href='#s' transform='translate(320 520) scale(0.45)'/><use xlink:href='#s' transform='translate(180 610) scale(0.85)'/><use xlink:href='#s' transform='translate(30 690) scale(0.4)'/>
+</svg>

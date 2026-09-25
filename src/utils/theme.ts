@@ -19,7 +19,7 @@
 import { projectId } from './supabase/info';
 import { authedFetch } from './authedFetch';
 
-export type ThemeId = 'default' | 'forest' | 'sakura' | 'umi' | 'win98' | 'kira8bit' | 'haijinja' | 'kpal' | 'touryu' | 'gakuyu';
+export type ThemeId = 'default' | 'forest' | 'sakura' | 'umi' | 'aero' | 'win98' | 'kira8bit' | 'haijinja' | 'kpal' | 'touryu' | 'gakuyu';
 
 export interface ThemeDefinition {
   id: ThemeId;
@@ -89,6 +89,17 @@ export const THEMES: ThemeDefinition[] = [
     name: '海',
     colors: { primary: '#1f9a91', secondary: '#2c73a3', accent: '#dd6642', soft: '#effaf8' },
     themeColor: '#1f9a91',
+  },
+  {
+    // Frutiger Aero (2004〜2013 年頃の Windows Vista/7 Aero Glass・初期 iOS のガラスと光沢、空と緑の自然モチーフ)。
+    // 配色/装飾は themes.css、欧文フォント Hind は public/fonts/aero-fonts.css
+    // (テーマ適用時だけ <link> で読み込む。index.html の起動スクリプトも同じ URL)
+    id: 'aero',
+    name: 'Frutiger Aero',
+    colors: { primary: '#1f8fe6', secondary: '#0b5cc2', accent: '#6cc02a', soft: '#e6f6ff' },
+    themeColor: '#2a9df4',
+    previewImage: '/themes/aero-preview.png',
+    stylesheets: ['/fonts/aero-fonts.css'],
   },
   {
     id: 'win98',

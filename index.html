@@ -31,13 +31,14 @@
       (function () {
         try {
           var t = localStorage.getItem('kendai-theme');
-          if (t === 'forest' || t === 'sakura' || t === 'umi' || t === 'win98' || t === 'kira8bit' || t === 'haijinja' || t === 'kpal' || t === 'touryu' || t === 'gakuyu') {
+          if (t === 'forest' || t === 'sakura' || t === 'umi' || t === 'aero' || t === 'win98' || t === 'kira8bit' || t === 'haijinja' || t === 'kpal' || t === 'touryu' || t === 'gakuyu') {
             document.documentElement.setAttribute('data-theme', t);
           }
           // テーマ専用の追加スタイルシート (ピクセルフォント / 明朝体) を JS 読み込み前から取得開始
           // (src/utils/theme.ts の THEMES[].stylesheets と同じ URL にすること)
           var sheet = t === 'kira8bit' ? '/fonts/pixel-fonts.css'
-                    : t === 'haijinja' ? '/fonts/mincho-fonts.css' : null;
+                    : t === 'haijinja' ? '/fonts/mincho-fonts.css'
+                    : t === 'aero' ? '/fonts/aero-fonts.css' : null;
           if (sheet) {
             var l = document.createElement('link');
             l.rel = 'stylesheet';
@@ -91,6 +92,24 @@
         --splash-logo-bg: #2a2a2a;
         --splash-logo-fg: #f5f5f5;
         --splash-accent: 200, 50, 58;
+      }
+      :root[data-theme="aero"] {
+        --splash-bg: linear-gradient(180deg, #1b7fd6 0%, #4fb3f2 35%, #a8e2ff 70%, #e9f8ff 100%);
+        --splash-logo-bg: #e6f6ff;
+        --splash-logo-fg: #0b4a8f;
+        --splash-accent: 31, 143, 230;
+      }
+      /* Frutiger Aero: スプラッシュのロゴもガラスの光沢に (フォント CSS は上の起動スクリプトが先に挿入済み) */
+      :root[data-theme="aero"] #initial-splash .splash-logo {
+        background-image: linear-gradient(180deg, rgba(255,255,255,0.95) 0%, rgba(255,255,255,0.55) 48%, rgba(220,240,255,0.35) 52%, rgba(255,255,255,0.75) 100%);
+        border: 1px solid rgba(255,255,255,0.9);
+        box-shadow: 0 12px 30px rgba(0, 60, 130, 0.28), inset 0 1px 0 #fff;
+        font-family: "Segoe UI", "Hind", "Meiryo", system-ui, sans-serif;
+      }
+      :root[data-theme="aero"] #initial-splash .splash-title {
+        color: #ffffff;
+        text-shadow: 0 1px 2px rgba(0, 50, 110, 0.45);
+        font-family: "Segoe UI", "Hind", "Meiryo", system-ui, sans-serif;
       }
       :root[data-theme="win98"] {
         --splash-bg: #008080;

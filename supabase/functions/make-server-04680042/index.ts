@@ -14820,7 +14820,7 @@ app.put("/make-server-04680042/notification-preferences", async (c) => {
 // 着せ替えテーマ (ユーザー × 団体ごとの設定。団体メンバー全員には影響しない)
 // 例) 同じユーザーでも「藤龍祭」と「KPAL」で別々のテーマを選べる。
 // フロントの src/utils/theme.ts の ThemeId と一致させること
-const USER_THEME_IDS = ['default', 'forest', 'sakura', 'umi', 'win98', 'kira8bit', 'haijinja', 'kpal', 'touryu', 'gakuyu'];
+const USER_THEME_IDS = ['default', 'forest', 'sakura', 'umi', 'aero', 'win98', 'kira8bit', 'haijinja', 'kpal', 'touryu', 'gakuyu'];
 
 // 団体専用テーマ: テーマID → 選択に必要な団体ID (いずれかに所属していればOK)
 // フロントの src/utils/theme.ts の requiredOrganizationIds と一致させること
