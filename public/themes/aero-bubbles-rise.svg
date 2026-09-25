@@ -1,7 +1,20 @@
-<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='360' height='720' viewBox='0 0 360 720'>
+<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='480' height='960' viewBox='0 0 480 960'>
 <defs>
-<radialGradient id='b' cx='0.5' cy='0.5' r='0.5'><stop offset='0.7' stop-color='#fff' stop-opacity='0'/><stop offset='0.95' stop-color='#fff' stop-opacity='0.5'/><stop offset='1' stop-color='#fff' stop-opacity='0.1'/></radialGradient>
-<g id='s'><circle r='14' fill='url(#b)'/><circle r='13.5' fill='none' stroke='#fff' stroke-opacity='0.5' stroke-width='1'/><ellipse cx='-5' cy='-6' rx='4' ry='2.2' transform='rotate(-35 -5 -6)' fill='#fff' fill-opacity='0.85'/></g>
+<radialGradient id='b' cx='0.5' cy='0.5' r='0.5'><stop offset='0' stop-color='#fff' stop-opacity='0'/><stop offset='.7' stop-color='#fff' stop-opacity='.04'/><stop offset='.9' stop-color='#cff1ff' stop-opacity='.35'/><stop offset='1' stop-color='#fff' stop-opacity='.8'/></radialGradient>
+<radialGradient id='r' cx='0.5' cy='0.5' r='0.5'><stop offset='0' stop-color='#fff' stop-opacity='.95'/><stop offset='1' stop-color='#fff' stop-opacity='0'/></radialGradient>
+<linearGradient id='rim' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='#fff' stop-opacity='.95'/><stop offset='.5' stop-color='#b5e9ff' stop-opacity='.35'/><stop offset='1' stop-color='#fff' stop-opacity='.85'/></linearGradient>
+<g id='s'>
+<circle r='48' fill='url(#b)'/>
+<circle r='48' fill='none' stroke='url(#rim)' stroke-width='1.6'/>
+<ellipse cx='-16' cy='-20' rx='17' ry='10' transform='rotate(-35 -16 -20)' fill='url(#r)'/>
+<path d='M12 36A38 38 0 0 0 36 12' fill='none' stroke='#fff' stroke-opacity='.75' stroke-width='3' stroke-linecap='round'/>
+<ellipse cx='0' cy='28' rx='24' ry='8' fill='#9be07a' opacity='.16'/>
+</g>
 </defs>
-<use xlink:href='#s' transform='translate(40 60)'/><use xlink:href='#s' transform='translate(300 150) scale(0.7)'/><use xlink:href='#s' transform='translate(120 260) scale(0.5)'/><use xlink:href='#s' transform='translate(240 330) scale(1.2)'/><use xlink:href='#s' transform='translate(70 450) scale(0.6)'/><use xlink:href='#s' transform='translate(320 520) scale(0.45)'/><use xlink:href='#s' transform='translate(180 610) scale(0.85)'/><use xlink:href='#s' transform='translate(30 690) scale(0.4)'/>
+<use xlink:href='#s' transform='translate(70 90) scale(.9)'/>
+<use xlink:href='#s' transform='translate(400 210) scale(.55)'/>
+<use xlink:href='#s' transform='translate(210 390) scale(1.15)'/>
+<use xlink:href='#s' transform='translate(60 600) scale(.5)'/>
+<use xlink:href='#s' transform='translate(420 700) scale(.75)'/>
+<use xlink:href='#s' transform='translate(240 890) scale(.4)'/>
 </svg>
