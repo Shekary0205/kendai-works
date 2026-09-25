@@ -709,17 +709,21 @@ export function Dashboard({
     return found ? found.bg : 'bg-blue-500';
   };
 
-  const fetchAnnouncements = async (includePending = false) => {
+  // silent: Realtime 起因の裏更新。表示中の一覧をスピナーや古いキャッシュで置き換えず、
+  //         取得結果だけを差し替える (通知が動くたびに一覧が点滅しないようにする)。
+  const fetchAnnouncements = async (includePending = false, opts?: { silent?: boolean }) => {
     try {
-      // キャッシュ即表示で長いロードを回避
-      const cachedUrl = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/announcements/${organizationId}`;
-      const cached = getCached<any>(cachedUrl);
-      if (cached?.data?.announcements) {
-        setAnnouncements(cached.data.announcements);
-        setPendingCount(cached.data.pendingCount || 0);
-        setAnnouncementsLoading(false);
-      } else {
-        setAnnouncementsLoading(true);
+      if (!opts?.silent) {
+        // キャッシュ即表示で長いロードを回避
+        const cachedUrl = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/announcements/${organizationId}`;
+        const cached = getCached<any>(cachedUrl);
+        if (cached?.data?.announcements) {
+          setAnnouncements(cached.data.announcements);
+          setPendingCount(cached.data.pendingCount || 0);
+          setAnnouncementsLoading(false);
+        } else {
+          setAnnouncementsLoading(true);
+        }
       }
 
       // Direct Supabase access (Edge Function 経由を回避して高速化)
@@ -908,8 +912,22 @@ export function Dashboard({
       fetchAnnouncementReadsRef.current();
     }, 600);
   }, []);
+  // 全体通知本体の Realtime 再取得も少し散らす。Realtime チャンネルが正しく動くように
+  // なった (useDashboardRealtime のチャンネル名衝突修正) ため、通知の投稿/承認時に
+  // 団体全員が同時に /announcements を叩いて Edge Function を詰まらせないようにする。
+  const fetchAnnouncementsRef = useRef(fetchAnnouncements);
+  fetchAnnouncementsRef.current = fetchAnnouncements;
+  const announcementsRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleAnnouncementsRefresh = useCallback((includePending: boolean) => {
+    if (announcementsRefreshTimerRef.current) return; // 予約済み
+    announcementsRefreshTimerRef.current = setTimeout(() => {
+      announcementsRefreshTimerRef.current = null;
+      fetchAnnouncementsRef.current(includePending, { silent: true });
+    }, 300 + Math.random() * 1500);
+  }, []);
   useEffect(() => () => {
     if (metaRefreshTimerRef.current) clearTimeout(metaRefreshTimerRef.current);
+    if (announcementsRefreshTimerRef.current) clearTimeout(announcementsRefreshTimerRef.current);
   }, []);
 
   // 通知ID+絵文字 → 件数 / 自分が押したか（誰が押したかは持たない = 匿名）
@@ -1095,7 +1113,7 @@ export function Dashboard({
     userId,
     organizationId,
     onAnnouncementChange: () => {
-      fetchAnnouncements(currentUserRole === 'admin');
+      scheduleAnnouncementsRefresh(currentUserRole === 'admin');
     },
     onAnnouncementMetaChange: () => {
       // 他メンバーのリアクション/既読を反映（RLS が効くので届く行だけが対象）。

@@ -21,11 +21,27 @@
  * Realtime auth は内部で setAuth() している。RLS は events / event_participants 側で
  * 効くため、組織メンバーのみが該当行のイベントを受信する。
  * organization_announcements は authenticated_all なので組織IDで client filter する。
- * event_attendance は RLS なしで全行配信されるため、参加対象イベントのみ通知する
- * 判定を呼び出し側で行う。
+ * event_attendance は RLS 有効だが SELECT ポリシーが authenticated 全行許可なので
+ * 全団体の行が届く。参加対象イベントかどうかの判定は呼び出し側で行う。
+ * また DELETE の payload (old) は主キー id しか含まない (REPLICA IDENTITY DEFAULT) ので、
+ * 誰のどのイベントの行が消えたかは分からない → 呼び出し側でサーバーと再同期すること。
+ *
+ * ★ハンドラを渡したテーブルだけ購読する (購読の有無はマウント時に決まる)。
+ *   Dashboard は全体通知系のみ、AttendanceSection はイベント系のみを購読するため、
+ *   Realtime のファンアウト (変更数 × 購読数) と RLS 判定を無駄に倍増させない。
+ *
+ * ★チャンネル名は購読ごとに一意にする (下の channelSeq)。
+ *   realtime-js の channel(topic) は同名 topic なら既存インスタンスを返すため、
+ *   Dashboard と AttendanceSection が同名で購読すると 2 回目の subscribe() が
+ *   「mismatch between server and client bindings for postgres changes」で
+ *   CHANNEL_ERROR になり、ダッシュボード全体の Realtime が止まる
+ *   (2026-09-24 本番で再現: 別端末で出席しても「出席済み」に変わらなかった原因)。
  */
 import { useEffect, useRef } from 'react';
 import { createClient } from '../utils/supabase/client';
+
+// 購読ごとに一意なチャンネル名を作るための連番 (同名衝突の防止。上記コメント参照)
+let channelSeq = 0;
 
 type AnnouncementRow = {
   id: string;
@@ -110,10 +126,15 @@ export function useDashboardRealtime({
         }
       }
 
-      channel = supabase.channel(`dashboard-rt-${organizationId}-${userId}`);
+      // 同名 topic の共有を避けるため購読ごとに連番を付ける
+      channelSeq += 1;
+      channel = supabase.channel(`dashboard-rt-${organizationId}-${userId}-${channelSeq}`);
+
+      // どのテーブルを購読するかはマウント時のハンドラ有無で決める
+      const h = handlersRef.current;
 
       // organization_announcements (org filter)
-      channel.on(
+      if (h.onAnnouncementChange) channel.on(
         'postgres_changes' as any,
         {
           event: '*',
@@ -134,7 +155,7 @@ export function useDashboardRealtime({
       // announcement_reads (全体通知の既読)
       // RLS が Realtime にも効くので、自分の行 or admin が見る団体の行だけが届く。
       // リアクションは匿名（自分の行しか SELECT 不可）かつ詳細モーダルでしか使わないので購読しない。
-      channel.on(
+      if (h.onAnnouncementMetaChange) channel.on(
         'postgres_changes' as any,
         {
           event: '*',
@@ -153,7 +174,7 @@ export function useDashboardRealtime({
       );
 
       // events (RLS により所属組織のもののみ届くが、念のため client でも org フィルタ)
-      channel.on(
+      if (h.onEventChange) channel.on(
         'postgres_changes' as any,
         {
           event: '*',
@@ -172,7 +193,7 @@ export function useDashboardRealtime({
       );
 
       // event_participants (event_id でフィルタ不可なので全件受信、上位で必要に応じて絞り込み)
-      channel.on(
+      if (h.onParticipantChange) channel.on(
         'postgres_changes' as any,
         {
           event: '*',
@@ -189,8 +210,8 @@ export function useDashboardRealtime({
         },
       );
 
-      // event_attendance (RLS なし → 全件受信、上位で対象判定)
-      channel.on(
+      // event_attendance (SELECT ポリシーが全行許可 → 全件受信、上位で対象判定)
+      if (h.onAttendanceChange) channel.on(
         'postgres_changes' as any,
         {
           event: '*',
