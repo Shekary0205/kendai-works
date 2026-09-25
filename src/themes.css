@@ -1548,8 +1548,8 @@ img[src*="/themes/kira8bit-"] { image-rendering: pixelated; }
   --color-blue-200: #a9ddff;
   --color-blue-300: #6fc4ff;
   --color-blue-400: #35a8f7;
-  --color-blue-500: #1f8fe6;   /* 白文字 3.6 → ボタンは text-shadow と光沢で補う。hover は 600 */
-  --color-blue-600: #0f74cc;
+  --color-blue-500: #1a84dc;   /* 白文字 4.0。ボタンは text-shadow と光沢で補う。hover は 600 */
+  --color-blue-600: #0f6fc4;   /* 白文字 5.2 */
   --color-blue-700: #0b5cab;
   --color-blue-800: #0a4a8a;
   --color-blue-900: #083a6b;
@@ -1677,6 +1677,9 @@ img[src*="/themes/kira8bit-"] { image-rendering: pixelated; }
   text-shadow: 0 1px 2px rgba(0, 50, 110, 0.55), 0 0 18px rgba(255, 255, 255, 0.4);
 }
 :root[data-theme="aero"] [data-app-shell="auth"] > .w-full > div:not([class]) > .text-center > p { color: #eaf6ff; text-shadow: 0 1px 2px rgba(0, 50, 110, 0.5); }
+/* 団体選択画面の「ログアウト」(空に直置きのゴーストボタン) */
+:root[data-theme="aero"] [data-app-shell="auth"] > .w-full > button[class*="text-gray-600"] { color: #eaf6ff; text-shadow: 0 1px 2px rgba(0, 50, 110, 0.5); }
+:root[data-theme="aero"] [data-app-shell="auth"] > .w-full > button[class*="text-gray-600"]:hover { color: #fff; }
 /* ログイン画面の機能紹介 (丘の上に直置き): 白い彫り込み影で読みやすく */
 :root[data-theme="aero"] [data-app-shell="auth"] > .w-full > .grid > .text-center > p {
   color: #0b2a4a;
@@ -2056,14 +2059,14 @@ img[src*="/themes/kira8bit-"] { image-rendering: pixelated; }
   -webkit-backdrop-filter: blur(6px) saturate(1.2);
   backdrop-filter: blur(6px) saturate(1.2);
 }
-/* ダイアログ / ボトムシート (bg-white rounded-2xl shadow-2xl / rounded-t-2xl): 濃いめのガラス + ぼかし (要素数が少ないので許容) */
+/* ダイアログ / ボトムシート (bg-white rounded-2xl shadow-2xl / rounded-t-2xl): 濃いめのガラス。
+   backdrop-filter は付けない: filter/backdrop-filter を持つ要素は fixed 子孫の containing block になり、
+   モーダルの中から開く fixed inset-0 の確認ダイアログ等が矩形に閉じ込められる。暗幕 (.bg-black/50) 側が背景をぼかしているので不要 */
 :root[data-theme="aero"] [class~="bg-white"][class*="rounded-2xl"][class*="shadow-2xl"]:not([class*="rounded-full"]),
 :root[data-theme="aero"] [class~="bg-white"][class*="rounded-2xl"][class*="shadow-xl"]:not([class*="rounded-full"]),
 :root[data-theme="aero"] [class~="bg-white"][class*="rounded-t-2xl"]:not([class*="rounded-full"]):not([class~="border-b"]) {
-  background-color: rgba(255, 255, 255, 0.9);
+  background-color: rgba(255, 255, 255, 0.93);
   background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.75) 0%, rgba(255, 255, 255, 0.1) 30%, rgba(255, 255, 255, 0) 60%, rgba(220, 240, 255, 0.35) 100%);
-  -webkit-backdrop-filter: blur(18px) saturate(1.4);
-  backdrop-filter: blur(18px) saturate(1.4);
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.9), 0 0 0 2px rgba(20, 90, 160, 0.22), 0 28px 60px -12px rgba(var(--aero-shadow-color), 0.5), inset 0 1px 0 #fff;
 }
 

@@ -96,7 +96,7 @@ export const THEMES: ThemeDefinition[] = [
     // (テーマ適用時だけ <link> で読み込む。index.html の起動スクリプトも同じ URL)
     id: 'aero',
     name: 'Frutiger Aero',
-    colors: { primary: '#1f8fe6', secondary: '#0b5cc2', accent: '#6cc02a', soft: '#e6f6ff' },
+    colors: { primary: '#1a84dc', secondary: '#0b5cc2', accent: '#6cc02a', soft: '#e6f6ff' },
     themeColor: '#2a9df4',
     previewImage: '/themes/aero-preview.png',
     stylesheets: ['/fonts/aero-fonts.css'],
