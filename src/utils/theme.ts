@@ -97,7 +97,7 @@ export const THEMES: ThemeDefinition[] = [
     id: 'aero',
     name: 'Frutiger Aero',
     colors: { primary: '#1277cf', secondary: '#0d5fbe', accent: '#6db823', soft: '#e4f2ff' },
-    themeColor: '#4ca0ec',   // Win7 Sky ガラスを空の上端に重ねた実効色 (ステータスバーがタイトルバーの色になる)
+    themeColor: '#8bbff0',   // Sky ガラスのヘッダー (上端 #aad0f4〜49% #6caeec) の中間色。ステータスバーがタイトルバーと一続きに見える
     previewImage: '/themes/aero-preview.png',
     stylesheets: ['/fonts/aero-fonts.css'],
   },

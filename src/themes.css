@@ -1535,8 +1535,8 @@ img[src*="/themes/kira8bit-"] { image-rendering: pixelated; }
   --aero-line: rgba(20, 90, 160, 0.30);
   --aero-sh: 0, 60, 140;                              /* 青い影 rgba(var(--aero-sh), α) */
   --aero-glow: 0 0 12px #fff, 0 0 8px #fff, 0 0 4px #fff, 0 0 2px #fff;
-  --aero-gloss: linear-gradient(180deg, rgba(220,240,255,.40) 0%, rgba(220,240,255,.14) 49%, rgba(255,255,255,.02) 50%, rgba(255,255,255,0) 80%, rgba(255,255,255,.14) 100%);   /* 上端 α .40 → 49% で .14。白文字の帯 (30〜60%) の実効コントラストを守る */
-  --aero-gloss-strong: linear-gradient(180deg, rgba(255,255,255,.70) 0%, rgba(255,255,255,.28) 49%, rgba(255,255,255,.04) 50%, rgba(255,255,255,0) 100%);
+  --aero-gloss: linear-gradient(180deg, rgba(220,240,255,.30) 0%, rgba(220,240,255,.08) 49%, rgba(255,255,255,.02) 50%, rgba(255,255,255,0) 80%, rgba(255,255,255,.14) 100%);   /* 上端 α .30 → 49% で .08。白文字の帯 (30〜60%) で 4.5 以上 (#0c64ba 上) */
+  --aero-gloss-strong: linear-gradient(180deg, rgba(255,255,255,.34) 0%, rgba(255,255,255,.10) 49%, rgba(255,255,255,.03) 50%, rgba(255,255,255,0) 100%);   /* アイコン札: w-5 の白アイコン上半分で 3:1 以上 */
   --aero-gloss-soft: linear-gradient(180deg, rgba(255,255,255,.75) 0%, rgba(255,255,255,.15) 50%, rgba(255,255,255,0) 55%);
   --aero-jelly: radial-gradient(circle at 50% 24%, rgba(255,255,255,.9) 0%, rgba(255,255,255,.35) 34%, rgba(255,255,255,0) 58%);
   --aero-frame: linear-gradient(180deg, rgba(255,255,255,.62) 0%, rgba(255,255,255,.30) 50%, rgba(150,200,245,.34) 51%, rgba(190,222,250,.42) 100%);
@@ -1549,8 +1549,10 @@ img[src*="/themes/kira8bit-"] { image-rendering: pixelated; }
   --color-blue-800: #0a3f78; --color-blue-900: #082f5c;
   --color-indigo-50: #eaf1fb; --color-indigo-100: #d3e2f7; --color-indigo-300: #8db2e3;
   --color-indigo-500: #3b6fc4; --color-indigo-600: #0d5fbe; --color-indigo-700: #1b4489;
-  --color-purple-50: #f1fae6; --color-purple-100: #e1f4c5; --color-purple-500: #4f9718;
-  --color-purple-600: #3f7f14; --color-purple-700: #33660d;
+  --color-purple-50: #f1fae6; --color-purple-100: #e1f4c5; --color-purple-500: #3a7612;
+  --color-purple-600: #33660d; --color-purple-700: #2a5509;
+  /* 緑 = 深い若葉 (bg-green-500/600 text-white の承認系ボタンで白文字 5.5 / 6.3。green-50/100/200/400 は既定のまま) */
+  --color-green-500: #11783a; --color-green-600: #0e6531; --color-green-700: #0a5230;
   --color-gray-50: #eef5fb;  --color-gray-100: #e3eef8; --color-gray-200: #c9dbea; --color-gray-300: #a8c0d6;
   --color-gray-400: #4c6c88; --color-gray-500: #3f5d7d; --color-gray-600: #2b4a6b; --color-gray-700: #1f3a57;
   --color-gray-900: #0b2a4a;
@@ -1628,7 +1630,10 @@ img[src*="/themes/kira8bit-"] { image-rendering: pixelated; }
   background-size: var(--aero-sky-size);
   background-position: var(--aero-sky-position);
 }
-:root[data-theme="aero"] [data-app-shell="dashboard"][class~="bg-gray-50"] { background-image: var(--aero-sky-image); }
+:root[data-theme="aero"] [data-app-shell="dashboard"][class~="fixed"][class~="inset-0"][class~="bg-gray-50"] {   /* (0,6,0): 全画面パネル規則 (0,5,0) にも当たるので深い空を確定させる */
+  background-color: var(--color-gray-50);
+  background-image: var(--aero-sky-image);
+}
 /* Board タブが自前で塗る bg-gray-50 は透かす (ビュー容器は背景を持たない) */
 :root[data-theme="aero"] [data-app-shell="dashboard"] div[class~="animate-view-fade"] > div[class~="bg-gray-50"][class~="h-full"] { background-color: transparent; }
 /* sticky / fixed の薄グレー帯は不透明のまま */
@@ -1668,10 +1673,6 @@ img[src*="/themes/kira8bit-"] { image-rendering: pixelated; }
 :root[data-theme="aero"] body:has(.bg-black\/50, .bg-black.bg-opacity-50, .bg-black.opacity-50) [data-app-shell]::before,
 :root[data-theme="aero"] body:has(.bg-black\/50, .bg-black.bg-opacity-50, .bg-black.opacity-50) [data-app-shell]::after,
 :root[data-theme="aero"] body:has(.bg-black\/50, .bg-black.bg-opacity-50, .bg-black.opacity-50) [data-app-shell="dashboard"] > header + div::before { animation-play-state: paused; }
-@media (any-pointer: coarse) {
-  :root[data-theme="aero"] header[class~="bg-white"][class*="shadow"]:not([class*="rounded-full"]),
-  :root[data-theme="aero"] nav[class~="bg-white"][class~="border-t"]:not([class*="rounded-full"]) { -webkit-backdrop-filter: blur(10px) saturate(1.4); backdrop-filter: blur(10px) saturate(1.4); }
-}
 @keyframes aero-rise    { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(0, -960px, 0); } }
 @keyframes aero-shimmer { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
 @keyframes aero-default-pulse { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
@@ -1691,7 +1692,7 @@ img[src*="/themes/kira8bit-"] { image-rendering: pixelated; }
 :root[data-theme="aero"] h1[class~="text-gray-900"], :root[data-theme="aero"] h2[class~="text-gray-900"], :root[data-theme="aero"] h3[class~="text-gray-900"] { color: var(--aero-ink); text-shadow: 0 0 8px rgba(255,255,255,.9), 0 0 3px rgba(255,255,255,.9); }
 :root[data-theme="aero"] [class~="text-lg"] { font-size: 1.0625rem; line-height: 1.5; }
 :root[data-theme="aero"] ::selection { background: #3399ff; color: #06254a; }
-:root[data-theme="aero"] ::placeholder { color: #587697; opacity: 1; }
+:root[data-theme="aero"] ::placeholder { color: #4c6a8b; opacity: 1; }
 :root[data-theme="aero"] a[href] { color: var(--color-indigo-600); text-decoration: underline; text-underline-offset: 2px; text-decoration-color: rgba(13,95,190,.45); }
 :root[data-theme="aero"] a[href]:hover { color: var(--color-indigo-700); text-decoration-color: currentColor; }
 /* 認証画面のテキストリンク型 button (面や枠を持たないもの) だけ下線。下タブや面ボタンには当てない */
@@ -1829,7 +1830,7 @@ img[src*="/themes/kira8bit-"] { image-rendering: pixelated; }
 /* 赤丸バッジ (ベル / タブ / タイル) = 赤いゼリー */
 :root[data-theme="aero"] span[class~="bg-red-500"][class~="rounded-full"],
 :root[data-theme="aero"] span[class~="bg-blue-600"][class~="rounded-full"] {
-  background-image: var(--aero-jelly);
+  background-image: radial-gradient(ellipse 70% 40% at 50% 0%, rgba(255,255,255,.6) 0%, rgba(255,255,255,0) 100%);   /* 文字 (未読数) の中心は素の色のまま */
   box-shadow: inset 0 -1px 2px rgba(0,0,0,.3), 0 0 0 1.5px #fff, 0 1px 3px rgba(0,0,0,.35);
   text-shadow: 0 1px 1px rgba(0,0,0,.45);
 }
@@ -1870,6 +1871,13 @@ img[src*="/themes/kira8bit-"] { image-rendering: pixelated; }
   font-weight: 600;
   transition: filter .15s ease, box-shadow .15s ease, transform .06s ease, background-color .15s;
 }
+/* 白文字を載せる青/赤の塗りはボタンに限って一段濃く (光沢帯でも 4.5 以上)。トークン自体は動かさない (blue-600 と区別がつかなくなる) */
+:root[data-theme="aero"] button[class*="from-blue-500"],
+:root[data-theme="aero"] a[class*="from-blue-500"],
+:root[data-theme="aero"] [role="button"][class*="from-blue-500"] { --tw-gradient-from: #0c64ba; }
+:root[data-theme="aero"] button[class~="bg-blue-500"]:not([class~="w-12"]),
+:root[data-theme="aero"] [role="button"][class~="bg-blue-500"] { background-color: #0c64ba; }
+:root[data-theme="aero"] button[class~="bg-red-500"] { background-color: #d11a26; }
 /* index.css に無い色は塗りを補う (光沢の下に色が無いと白い板になる) */
 :root[data-theme="aero"] button[class~="bg-emerald-500"], :root[data-theme="aero"] button[class~="bg-emerald-600"] { background-color: #3f7f14; }
 :root[data-theme="aero"] button[class~="bg-amber-500"]  { background-color: #c98a00; }
@@ -2038,6 +2046,23 @@ img[src*="/themes/kira8bit-"] { image-rendering: pixelated; }
   box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
   text-shadow: 0 1px 1px rgba(0,40,80,.55);
 }
+/* 同ピルの hover / active: 副次ボタンの hover/active (0,5,1) より高い (0,6,1) で塗りの光沢を保つ */
+@media (hover: hover) {
+  :root[data-theme="aero"] button:is([class~="border"], [class~="border-2"], [class~="rounded-full"]):is([class~="bg-blue-500"], [class~="bg-blue-600"], [class~="bg-blue-700"], [class~="bg-indigo-500"], [class~="bg-indigo-600"], [class~="bg-green-500"], [class~="bg-green-600"], [class~="bg-red-500"], [class~="bg-red-600"], [class~="bg-purple-500"], [class~="bg-purple-600"]):hover:not(:disabled) {
+    background-image: var(--aero-gloss);
+    border-color: rgba(6,50,110,.5);
+    filter: brightness(1.06) saturate(1.08);
+    --tw-shadow: inset 0 1px 0 rgba(255,255,255,.7), inset 0 -1px 0 rgba(0,30,90,.3), 0 0 0 3px rgba(51,153,255,.35), 0 0 8px rgba(51,153,255,.45);
+    box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+  }
+}
+:root[data-theme="aero"] button:is([class~="border"], [class~="border-2"], [class~="rounded-full"]):is([class~="bg-blue-500"], [class~="bg-blue-600"], [class~="bg-blue-700"], [class~="bg-indigo-500"], [class~="bg-indigo-600"], [class~="bg-green-500"], [class~="bg-green-600"], [class~="bg-red-500"], [class~="bg-red-600"], [class~="bg-purple-500"], [class~="bg-purple-600"]):active:not(:disabled) {
+  background-image: linear-gradient(180deg, rgba(0,30,70,.22), rgba(255,255,255,.04) 50%, rgba(255,255,255,.16));
+  border-color: rgba(6,50,110,.5);
+  filter: brightness(.92);
+  --tw-shadow: inset 0 2px 4px rgba(0,30,70,.45);
+  box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+}
 /* survey Segmented / Drive・Gmail のタブ容器 = 沈んだ溝、選択肢はカプセル (aqua-ios より) */
 :root[data-theme="aero"] div[class~="bg-white"][class~="rounded-xl"][class~="p-1"],
 :root[data-theme="aero"] div[class~="bg-white"][class~="rounded-xl"][class~="p-1.5"] {
@@ -2148,6 +2173,13 @@ img[src*="/themes/kira8bit-"] { image-rendering: pixelated; }
 :root[data-theme="aero"] div[class~="rounded-full"][class*="from-blue-400"] {   /* to-indigo-500 未収録の終端色を補う */
   background-image: var(--aero-jelly), linear-gradient(135deg, var(--color-blue-400), var(--color-indigo-600));
 }
+/* 文字 (イニシャル) を持つオーブはゼリーを止め上端だけ光らせる (白文字が中心で溶けない)。:is は forgiving なので :has 非対応でも text-white 側は生きる */
+:root[data-theme="aero"] div[class~="rounded-full"][class*="bg-gradient"]:is([class~="text-white"], :has(> span[class~="text-white"])) {
+  background-image: radial-gradient(ellipse 70% 38% at 50% 0%, rgba(255,255,255,.55) 0%, rgba(255,255,255,0) 100%), linear-gradient(var(--tw-gradient-stops));
+}
+:root[data-theme="aero"] div[class~="rounded-full"][class*="from-blue-400"]:is([class~="text-white"], :has(> span[class~="text-white"])) {
+  background-image: radial-gradient(ellipse 70% 38% at 50% 0%, rgba(255,255,255,.55) 0%, rgba(255,255,255,0) 100%), linear-gradient(135deg, #0c64ba, var(--color-indigo-600));
+}
 :root[data-theme="aero"] div[class~="rounded-full"]:where([class~="bg-blue-100"], [class~="bg-green-100"], [class~="bg-red-100"], [class~="bg-orange-100"], [class~="bg-purple-200"], [class~="bg-gray-100"]) {
   background-image: var(--aero-jelly);
   box-shadow: inset 0 -2px 3px rgba(0,40,100,.12), inset 0 0 0 1px rgba(255,255,255,.9), 0 0 0 1px rgba(20,90,160,.18);
@@ -2214,19 +2246,29 @@ img[src*="/themes/kira8bit-"] { image-rendering: pixelated; }
 :root[data-theme="aero"] [data-app-shell="auth"] > .text-center > div[class~="animate-spin"][class~="border-b-2"] { border-bottom-color: #ffffff; filter: drop-shadow(0 0 4px rgba(255,255,255,.8)); }
 
 /* ---------- スクロールバー / フォーカスリング ---------- */
-:root[data-theme="aero"] ::-webkit-scrollbar { width: 12px; height: 12px; }
-:root[data-theme="aero"] ::-webkit-scrollbar-track { background: linear-gradient(90deg, #e4edf5, #f2f7fb); box-shadow: inset 1px 0 0 rgba(20,90,160,.12); }
-:root[data-theme="aero"] ::-webkit-scrollbar-thumb {
-  background-color: #d5e2ee;
-  background-image: linear-gradient(90deg, #ffffff 0%, #eaf1f8 49%, #d5e2ee 50%, #c3d4e4 100%);
-  border: 2px solid transparent; background-clip: padding-box; border-radius: 6px;
-  box-shadow: inset 0 0 0 1px rgba(20,90,160,.35);
+@media (hover: hover) and (pointer: fine) {   /* Android Chrome では ::-webkit-scrollbar 指定でオーバーレイでない常時表示バーになるため PC のみ */
+  :root[data-theme="aero"] ::-webkit-scrollbar { width: 12px; height: 12px; }
+  :root[data-theme="aero"] ::-webkit-scrollbar-track { background: linear-gradient(90deg, #e4edf5, #f2f7fb); box-shadow: inset 1px 0 0 rgba(20,90,160,.12); }
+  :root[data-theme="aero"] ::-webkit-scrollbar-thumb {
+    background-color: #d5e2ee;
+    background-image: linear-gradient(90deg, #ffffff 0%, #eaf1f8 49%, #d5e2ee 50%, #c3d4e4 100%);
+    border: 2px solid transparent; background-clip: padding-box; border-radius: 6px;
+    box-shadow: inset 0 0 0 1px rgba(20,90,160,.35);
+  }
+  :root[data-theme="aero"] ::-webkit-scrollbar-thumb:hover { background-image: linear-gradient(90deg, #eaf6fd 0%, #d9f0fc 49%, #bee6fd 50%, #a7d9f5 100%); box-shadow: inset 0 0 0 1px #3c7fb1; }
+  :root[data-theme="aero"] ::-webkit-scrollbar-thumb:horizontal { background-image: linear-gradient(180deg, #ffffff 0%, #eaf1f8 49%, #d5e2ee 50%, #c3d4e4 100%); }
+  :root[data-theme="aero"] ::-webkit-scrollbar-button { display: none; }
 }
-:root[data-theme="aero"] ::-webkit-scrollbar-thumb:hover { background-image: linear-gradient(90deg, #eaf6fd 0%, #d9f0fc 49%, #bee6fd 50%, #a7d9f5 100%); box-shadow: inset 0 0 0 1px #3c7fb1; }
-:root[data-theme="aero"] ::-webkit-scrollbar-thumb:horizontal { background-image: linear-gradient(180deg, #ffffff 0%, #eaf1f8 49%, #d5e2ee 50%, #c3d4e4 100%); }
-:root[data-theme="aero"] ::-webkit-scrollbar-button { display: none; }
 :root[data-theme="aero"] :focus-visible { outline: 2px solid #3399ff; outline-offset: 2px; }
 :root[data-theme="aero"] button:focus-visible { outline: 2px solid #fff; outline-offset: 1px; box-shadow: 0 0 0 4px rgba(20,166,232,.6); }
+
+/* ---------- タッチ端末は header / nav の blur を軽く (同じ詳細度なので header/nav 規則より後ろに置いて後勝ち) ---------- */
+@media (any-pointer: coarse) {
+  :root[data-theme="aero"] header[class~="bg-white"][class*="shadow"]:not([class*="rounded-full"]),
+  :root[data-theme="aero"] nav[class~="bg-white"][class~="border-t"]:not([class*="rounded-full"]) { -webkit-backdrop-filter: blur(10px) saturate(1.4); backdrop-filter: blur(10px) saturate(1.4); }
+}
+/* 全画面パネルの空に直置きされる文字 (説明 p / 戻る) にも白い彫り込み影 (カード内の白地では見えないので無害) */
+:root[data-theme="aero"] [class~="fixed"][class~="inset-0"][class~="bg-gray-50"] :is(p, button, span, h2, h3)[class*="text-gray-"] { text-shadow: 0 0 8px rgba(255,255,255,.9), 0 0 3px rgba(255,255,255,.9); }
 
 /* ---------- backdrop-filter 非対応 / 動きを減らす / 印刷 ---------- */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
