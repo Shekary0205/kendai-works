@@ -761,6 +761,7 @@ app.use(
 //    保たれるので、呼び出し側は必ず groupRowsBy で親 id ごとにまとめてから使うこと。
 //  - 取得に失敗したら例外にする。
 const IN_QUERY_CHUNK = 100;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const POSTGREST_MAX_ROWS = 1000;
 
 async function selectRowsIn(
@@ -6665,8 +6666,15 @@ app.get("/make-server-04680042/projects/:organizationId", async (c) => {
             // 他団体名・担当者・タスクを、プロジェクト数やタスク数に関係なく数往復でまとめて取得する
             // (以前はプロジェクトごと・タスクごとに問い合わせていた)
             const crossProjectIds = crossProjects.map((p: { id: string }) => p.id);
+            // organizations.id は uuid 型なので、'org-004' のような uuid 形式でない ID が 1 つでも混ざると
+            // まとめた問い合わせ全体がエラーになる。uuid 形式の ID だけを問い合わせ、失敗しても団体名なし扱いで続ける
+            // (以前の 1 件ずつの取得も、引けなかった団体名は 'Unknown' にしていた)
+            const orgUuids = orgIds.filter((id) => typeof id === 'string' && UUID_PATTERN.test(id));
             const [orgRows, crossAssigneeRows, crossTaskRows] = await Promise.all([
-              selectRowsIn(supabase, 'organizations', 'id, name', 'id', orgIds),
+              selectRowsIn(supabase, 'organizations', 'id, name', 'id', orgUuids).catch((orgError) => {
+                console.error('Cross-org organization names fetch error:', orgError);
+                return [];
+              }),
               selectRowsIn(supabase, 'project_assignees', 'project_id, user_id', 'project_id', crossProjectIds),
               selectRowsIn(supabase, 'project_tasks', '*', 'project_id', crossProjectIds, (q) => q.order('created_at', { ascending: true })),
             ]);
@@ -6680,8 +6688,9 @@ app.get("/make-server-04680042/projects/:organizationId", async (c) => {
               ...crossTaskAssigneeRows.map((r: { user_id: string }) => r.user_id),
             ]);
 
+            // DB は uuid を小文字で返すので、小文字にそろえて突き合わせる
             const orgNameMap: Record<string, string> = {};
-            for (const o of orgRows as Array<{ id: string; name: string }>) orgNameMap[o.id] = o.name;
+            for (const o of orgRows as Array<{ id: string; name: string }>) orgNameMap[String(o.id).toLowerCase()] = o.name;
             const crossAssigneesByProject = groupRowsBy(crossAssigneeRows, 'project_id');
             const crossTasksByProject = groupRowsBy(crossTaskRows, 'project_id');
             const crossTaskAssigneesByTask = groupRowsBy(crossTaskAssigneeRows, 'task_id');
@@ -6710,7 +6719,7 @@ app.get("/make-server-04680042/projects/:organizationId", async (c) => {
                 progress,
                 createdByName: getName(project.created_by),
                 source_organization_id: project.organization_id,
-                source_organization_name: orgNameMap[project.organization_id] || 'Unknown',
+                source_organization_name: orgNameMap[String(project.organization_id).toLowerCase()] || 'Unknown',
               };
             });
           }
