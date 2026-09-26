@@ -27,8 +27,10 @@ import {
   LogIn,
   ShieldCheck,
   Info,
+  Monitor,
+  Smartphone,
 } from 'lucide-react';
-import { ConfirmDialog } from './ConfirmDialog';
+import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { authedFetch } from '../utils/authedFetch';
 import { projectId } from '../utils/supabase/info';
 
@@ -53,6 +55,7 @@ interface LoginRecord {
   userName: string | null;
   ip: string | null;
   userAgent: string | null;
+  loginDevice: string | null;
   createdAt: string;
   expiresAt: string;
   endedAt: string | null;
@@ -72,6 +75,54 @@ interface ActiveLogin {
 interface ShownCode {
   value: string;
   validUntil: number;
+}
+
+// 「はい」の前に回答する「ログイン端末」(Google にログインする端末)。
+// 選択肢と必須項目はサーバー側 (parseGoogleLoginDevice) と同じにすること
+interface DeviceAnswer {
+  type: '' | 'pc' | 'smartphone';
+  os: '' | 'windows' | 'mac' | 'iphone' | 'android';
+  browser: '' | 'chrome' | 'edge' | 'safari' | 'other';
+  browserOther: string;
+  model: string;
+}
+const EMPTY_DEVICE_ANSWER: DeviceAnswer = { type: '', os: '', browser: '', browserOther: '', model: '' };
+const DEVICE_TEXT_MAX = 60;
+const PC_BROWSERS: Record<'windows' | 'mac', { value: DeviceAnswer['browser']; label: string }[]> = {
+  windows: [{ value: 'chrome', label: 'Chrome' }, { value: 'edge', label: 'Edge' }, { value: 'other', label: 'その他' }],
+  mac: [{ value: 'safari', label: 'Safari' }, { value: 'chrome', label: 'Chrome' }, { value: 'other', label: 'その他' }],
+};
+
+// サーバーの parseGoogleLoginDevice と同じ正規化 (制御文字→空白、空白の連続をまとめる、前後の空白を除く)。
+// 揃えておかないと、貼り付けた制御文字だけの入力で「はい」が押せてサーバーが 400 を返す
+function normalizeDeviceText(s: string): string {
+  return s.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function isDeviceAnswerComplete(d: DeviceAnswer): boolean {
+  const textOk = (s: string) => {
+    const n = normalizeDeviceText(s);
+    return n.length > 0 && n.length <= DEVICE_TEXT_MAX;
+  };
+  if (d.type === 'pc') {
+    if (d.os !== 'windows' && d.os !== 'mac') return false;
+    if (!PC_BROWSERS[d.os].some(b => b.value === d.browser)) return false;
+    return d.browser !== 'other' || textOk(d.browserOther);
+  }
+  if (d.type === 'smartphone') {
+    return (d.os === 'iphone' || d.os === 'android') && textOk(d.model);
+  }
+  return false;
+}
+
+// 選んだ経路に関係する項目だけを送る (途中で選び直した古い入力を送らない)
+function deviceAnswerPayload(d: DeviceAnswer): Record<string, string> {
+  if (d.type === 'pc') {
+    return d.browser === 'other'
+      ? { type: d.type, os: d.os, browser: d.browser, browserOther: normalizeDeviceText(d.browserOther) }
+      : { type: d.type, os: d.os, browser: d.browser };
+  }
+  return { type: d.type, os: d.os, model: normalizeDeviceText(d.model) };
 }
 
 // user_agent から表示用の端末名を推定 (iOS では PWA と Safari の区別は不可)
@@ -269,16 +320,20 @@ export function GoogleAuth({
     }
   };
 
-  // 「はい」: ここでサーバーがログイン日時とユーザーを記録し、コードを返す
-  const startLogin = async () => {
+  // 「はい」: ここでサーバーがログイン日時・ユーザー・ログイン端末を記録し、コードを返す
+  const startLogin = async (device: DeviceAnswer) => {
     setConfirmOpen(false);
-    if (startingRef.current) return;
+    if (startingRef.current || !isDeviceAnswerComplete(device)) return;
     startingRef.current = true;
     setStarting(true);
     setError(null);
     setNotice(null);
     try {
-      const r = await authedFetch(`${apiBase}/sessions`, { method: 'POST' });
+      const r = await authedFetch(`${apiBase}/sessions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ device: deviceAnswerPayload(device) }),
+      });
       const j = await readJson(r);
       if (!r.ok) throw new Error(j.error || 'コードの表示に失敗しました');
       const received = Date.now();
@@ -666,7 +721,7 @@ export function GoogleAuth({
                   <div className="flex items-start gap-2" style={{ marginTop: 12 }}>
                     <ShieldCheck className="w-4 h-4 text-gray-400 flex-shrink-0 mt-0.5" />
                     <p className="text-xs text-gray-500">
-                      ボタンを押すと、ログインした日時とあなたの名前が記録されます。記録は団体の管理者が確認できます。
+                      ボタンを押すと、ログインする端末を入力したうえで、日時・あなたの名前・端末が記録されます。記録は団体の管理者が確認できます。
                     </p>
                   </div>
                 </div>
@@ -690,8 +745,8 @@ export function GoogleAuth({
                 </button>
               </div>
               <p className="px-4 sm:px-6 py-2 text-xs text-gray-500 bg-gray-50 border-b border-gray-100">
-                「はい」を押して認証コードを表示した日時とユーザーです。Google アカウントの「セキュリティ」にあるログイン履歴の日時と照らし合わせると、誰のログインかを確認できます。
-                「コード表示端末」は KENDAI WORKS でコードを表示した端末で、Google にログインした端末 (パソコンなど) とは異なることがあります。この表は管理者だけが見られます。
+                「はい」を押して認証コードを表示した日時とユーザーです。Google アカウントの「セキュリティ」にあるログイン履歴の日時・端末と照らし合わせると、誰のログインかを確認できます。
+                「ログイン端末」は本人が「はい」の前に回答した、Google にログインする端末です。小さく表示している「コード表示」は、KENDAI WORKS でコードを表示した端末です。この表は管理者だけが見られます。
               </p>
 
               {!recordsLoading && activeRecords.length > 0 && (
@@ -732,7 +787,7 @@ export function GoogleAuth({
                       <tr className="bg-gray-50 text-gray-500 text-xs">
                         <th className="text-left px-3 py-2" style={{ fontWeight: 600 }}>ログイン日時</th>
                         <th className="text-left px-3 py-2" style={{ fontWeight: 600 }}>ユーザー</th>
-                        <th className="text-left px-3 py-2" style={{ fontWeight: 600 }}>コード表示端末</th>
+                        <th className="text-left px-3 py-2" style={{ fontWeight: 600 }}>ログイン端末</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -752,8 +807,13 @@ export function GoogleAuth({
                                 </span>
                               )}
                             </td>
-                            <td className="px-3 py-2 text-gray-600 break-words">
-                              {deviceLabel(r.userAgent)}
+                            <td className="px-3 py-2 break-words">
+                              {r.loginDevice
+                                ? <span className="text-gray-900">{r.loginDevice}</span>
+                                : <span className="text-gray-400">未回答</span>}
+                              <span className="block text-xs text-gray-400">
+                                コード表示: {deviceLabel(r.userAgent)}
+                              </span>
                               {r.ip && (
                                 <span className="block text-xs text-gray-400" style={{ wordBreak: 'break-all' }}>{r.ip}</span>
                               )}
@@ -905,15 +965,216 @@ export function GoogleAuth({
         </>
       )}
 
-      <ConfirmDialog
+      <LoginConfirmDialog
         isOpen={confirmOpen}
-        title="Googleアカウントにログインしますか？"
-        message="ログイン記録（日時とあなたの名前）が残ります。表示される認証コードをGoogleに入力してください。ログインを行いますか？"
-        confirmText="はい"
-        cancelText="いいえ"
         onConfirm={startLogin}
         onCancel={() => setConfirmOpen(false)}
       />
+    </div>
+  );
+}
+
+// 選択肢ボタンの並び (選ぶと緑で強調)。押下状態のボタン (aria-pressed) として扱い、Tab と Enter/Space で操作する
+function ChoiceGroup<T extends string>({
+  label, options, value, onChange,
+}: {
+  label: string;
+  options: { value: T; label: string; icon?: any }[];
+  value: T | '';
+  onChange: (v: T) => void;
+}) {
+  return (
+    <div>
+      <p className="text-xs text-gray-600 mb-1" style={{ fontWeight: 700 }}>{label}</p>
+      <div className={`grid gap-2 ${options.length === 3 ? 'grid-cols-3' : 'grid-cols-2'}`} role="group" aria-label={label}>
+        {options.map(o => {
+          const selected = value === o.value;
+          const Icon = o.icon;
+          return (
+            <button
+              key={o.value}
+              type="button"
+              aria-pressed={selected}
+              // 選択済みを押し直しても、その下の回答 (入力した機種名など) を消さない
+              onClick={() => { if (!selected) onChange(o.value); }}
+              className={`inline-flex items-center justify-center gap-1 px-2 py-2 rounded-lg text-sm border transition-colors ${
+                selected ? 'bg-green-50 text-green-700' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
+              }`}
+              style={{ fontWeight: selected ? 700 : 500, ...(selected ? { borderColor: '#22c55e' } : {}) }}
+            >
+              {Icon && <Icon className="w-4 h-4 flex-shrink-0" />}
+              <span className="truncate">{o.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// 手順3の確認ダイアログ。「ログイン端末」をすべて選択・入力するまで「はい」は押せない
+function LoginConfirmDialog({
+  isOpen, onConfirm, onCancel,
+}: {
+  isOpen: boolean;
+  onConfirm: (device: DeviceAnswer) => void;
+  onCancel: () => void;
+}) {
+  const [answer, setAnswer] = useState<DeviceAnswer>(EMPTY_DEVICE_ANSWER);
+  // 閉じるアニメーション中 (約0.2秒) も「はい」が押せるため、押した後は無効にする
+  const [submitted, setSubmitted] = useState(false);
+  const { render, closing, requestClose } = useAnimatedModal(isOpen, onCancel);
+
+  // 開くたびに回答をやり直させる (前回の端末のまま「はい」を押させない)
+  useEffect(() => {
+    if (isOpen) {
+      setAnswer(EMPTY_DEVICE_ANSWER);
+      setSubmitted(false);
+    }
+  }, [isOpen]);
+
+  if (!render) return null;
+  const complete = isDeviceAnswerComplete(answer);
+  const textInputStyle = { fontSize: 16 };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div
+        className={`absolute inset-0 bg-black/50 ${closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
+        onClick={requestClose}
+      />
+      <div
+        className={`bg-white rounded-2xl shadow-2xl max-w-md w-full relative z-10 max-h-[90vh] overflow-y-auto ${closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="google-login-confirm-title"
+      >
+        <div className="p-6">
+          <div className="flex items-center mb-4">
+            <div className="w-10 h-10 bg-orange-100 rounded-full flex items-center justify-center mr-3 flex-shrink-0">
+              <AlertTriangle className="w-5 h-5 text-orange-600" />
+            </div>
+            <h3 id="google-login-confirm-title" className="text-gray-900" style={{ fontWeight: 700 }}>
+              Googleアカウントにログインしますか？
+            </h3>
+          </div>
+          <p className="text-sm text-gray-600 mb-4">
+            ログイン記録（日時・あなたの名前・ログイン端末）が残ります。表示される認証コードをGoogleに入力してください。ログインを行いますか？
+          </p>
+
+          <div className="bg-gray-50 rounded-xl p-4 space-y-4 mb-4">
+            <p className="text-sm text-gray-900" style={{ fontWeight: 700 }}>ログイン端末 (Google にログインする端末)</p>
+            <ChoiceGroup
+              label="PC ですか？スマホですか？"
+              options={[
+                { value: 'pc', label: 'PC', icon: Monitor },
+                { value: 'smartphone', label: 'スマホ', icon: Smartphone },
+              ]}
+              value={answer.type}
+              onChange={(type) => setAnswer({ ...EMPTY_DEVICE_ANSWER, type })}
+            />
+
+            {answer.type === 'pc' && (
+              <ChoiceGroup
+                label="パソコンの種類"
+                options={[
+                  { value: 'windows', label: 'Windows' },
+                  { value: 'mac', label: 'Mac' },
+                ]}
+                value={answer.os}
+                onChange={(os) => setAnswer({ ...EMPTY_DEVICE_ANSWER, type: 'pc', os })}
+              />
+            )}
+
+            {answer.type === 'pc' && (answer.os === 'windows' || answer.os === 'mac') && (
+              <ChoiceGroup
+                label="ブラウザ"
+                options={PC_BROWSERS[answer.os] as { value: 'chrome' | 'edge' | 'safari' | 'other'; label: string }[]}
+                value={answer.browser}
+                onChange={(browser) => setAnswer({ ...answer, browser, browserOther: '' })}
+              />
+            )}
+
+            {answer.type === 'pc' && answer.browser === 'other' && (
+              <div>
+                <label className="block text-xs text-gray-600 mb-1" style={{ fontWeight: 700 }} htmlFor="google-login-browser-other">
+                  ブラウザ名
+                </label>
+                <input
+                  id="google-login-browser-other"
+                  type="text"
+                  value={answer.browserOther}
+                  onChange={(e) => setAnswer({ ...answer, browserOther: e.target.value })}
+                  placeholder="例: Firefox"
+                  maxLength={DEVICE_TEXT_MAX}
+                  autoComplete="off"
+                  className="w-full px-3 py-2 border border-gray-200 rounded-lg bg-white"
+                  style={textInputStyle}
+                />
+              </div>
+            )}
+
+            {answer.type === 'smartphone' && (
+              <ChoiceGroup
+                label="スマホの種類"
+                options={[
+                  { value: 'iphone', label: 'iPhone' },
+                  { value: 'android', label: 'Android' },
+                ]}
+                value={answer.os}
+                onChange={(os) => setAnswer({ ...EMPTY_DEVICE_ANSWER, type: 'smartphone', os })}
+              />
+            )}
+
+            {answer.type === 'smartphone' && (answer.os === 'iphone' || answer.os === 'android') && (
+              <div>
+                <label className="block text-xs text-gray-600 mb-1" style={{ fontWeight: 700 }} htmlFor="google-login-model">
+                  機種名
+                </label>
+                <input
+                  id="google-login-model"
+                  type="text"
+                  value={answer.model}
+                  onChange={(e) => setAnswer({ ...answer, model: e.target.value })}
+                  placeholder={answer.os === 'iphone' ? '例: iPhone 11' : '例: Galaxy S23、Pixel 8'}
+                  maxLength={DEVICE_TEXT_MAX}
+                  autoComplete="off"
+                  className="w-full px-3 py-2 border border-gray-200 rounded-lg bg-white"
+                  style={textInputStyle}
+                />
+              </div>
+            )}
+          </div>
+
+          <div className="flex gap-3">
+            <button
+              type="button"
+              onClick={onCancel}
+              className="flex-1 px-4 py-3 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
+            >
+              いいえ
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (!complete || submitted) return;
+                setSubmitted(true);
+                onConfirm(answer);
+              }}
+              disabled={!complete || submitted}
+              className="flex-1 px-4 py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg transition-all shadow-md disabled:opacity-50"
+              style={{ fontWeight: 700 }}
+            >
+              はい
+            </button>
+          </div>
+          {!complete && (
+            <p className="text-xs text-gray-500 text-center mt-2">
+              ログイン端末をすべて選択・入力すると「はい」を押せます
+            </p>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

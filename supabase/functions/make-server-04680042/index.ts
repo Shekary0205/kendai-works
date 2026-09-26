@@ -7681,6 +7681,52 @@ async function generateTotp(secretBase32: string, nowMs: number = Date.now()): P
 }
 // <<< google-totp
 
+// >>> google-login-device (tests extract the code between these markers)
+// 「はい」の前に本人が回答する「ログイン端末」。画面と同じ選択肢の組み合わせだけを受け付け、
+// 表示用の文字列と内訳を返す。回答が足りない・組み合わせが不正なら error を返す
+const GOOGLE_LOGIN_DEVICE_TEXT_MAX = 60;
+const GOOGLE_LOGIN_BROWSERS: Record<string, Record<string, string>> = {
+  windows: { chrome: 'Chrome', edge: 'Edge', other: 'その他' },
+  mac: { safari: 'Safari', chrome: 'Chrome', other: 'その他' },
+};
+
+function parseGoogleLoginDevice(input: any):
+  { label: string; detail: Record<string, string> } | { error: string } {
+  const clean = (v: unknown) =>
+    typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim() : '';
+  const tooLong = (s: string) => s.length > GOOGLE_LOGIN_DEVICE_TEXT_MAX;
+  // "__proto__" などの継承プロパティを選択肢と誤認しないよう、自前のキーだけを見る
+  const has = (obj: object, key: string) => Object.prototype.hasOwnProperty.call(obj, key);
+  const type = clean(input?.type);
+  const os = clean(input?.os);
+
+  if (type === 'pc') {
+    if (!has(GOOGLE_LOGIN_BROWSERS, os)) return { error: 'パソコンの種類 (Windows / Mac) を選択してください' };
+    const browsers = GOOGLE_LOGIN_BROWSERS[os];
+    const browser = clean(input?.browser);
+    if (!has(browsers, browser)) return { error: 'ブラウザを選択してください' };
+    const osName = os === 'windows' ? 'Windows' : 'Mac';
+    if (browser === 'other') {
+      const other = clean(input?.browserOther);
+      if (!other) return { error: 'ブラウザ名を入力してください' };
+      if (tooLong(other)) return { error: `ブラウザ名は${GOOGLE_LOGIN_DEVICE_TEXT_MAX}文字以内で入力してください` };
+      return { label: `PC / ${osName} / その他 (${other})`, detail: { type, os, browser, browserOther: other } };
+    }
+    return { label: `PC / ${osName} / ${browsers[browser]}`, detail: { type, os, browser } };
+  }
+
+  if (type === 'smartphone') {
+    if (os !== 'iphone' && os !== 'android') return { error: 'スマホの種類 (iPhone / Android) を選択してください' };
+    const model = clean(input?.model);
+    if (!model) return { error: '機種名を入力してください' };
+    if (tooLong(model)) return { error: `機種名は${GOOGLE_LOGIN_DEVICE_TEXT_MAX}文字以内で入力してください` };
+    return { label: `スマホ / ${os === 'iphone' ? 'iPhone' : 'Android'} / ${model}`, detail: { type, os, model } };
+  }
+
+  return { error: 'ログイン端末 (PC / スマホ) を選択してください' };
+}
+// <<< google-login-device
+
 const GOOGLE_LOGIN_WINDOW_MS = 60 * 60 * 1000; // 「はい」からコードを表示できる時間
 const GOOGLE_LOGIN_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -7778,11 +7824,21 @@ app.get("/make-server-04680042/organizations/:organizationId/google-login/status
 });
 
 // 「はい」: ログインを記録してコードを返す (メンバー全員)。記録できなければコードを返さない
+// body: { device: { type, os, browser?, browserOther?, model? } } (ログイン端末の回答。必須)
 app.post("/make-server-04680042/organizations/:organizationId/google-login/sessions", async (c) => {
   try {
     const auth = await authorizeGoogleLoginRequest(c, { fresh: true });
     if ('res' in auth) return auth.res;
     const { supabase, user, organizationId } = auth;
+
+    const body = await c.req.json().catch(() => ({}));
+    // device そのものが無いのは、端末の質問が入る前の画面 (開きっぱなしのタブや PWA のキャッシュ) から
+    // 送られた場合。選ぶ画面が無いのに「選択してください」と出ないよう、再読み込みを案内する
+    if (body?.device === undefined || body?.device === null) {
+      return c.json({ error: 'アプリの画面が古いままです。画面を再読み込み (アプリを開き直す) してから、もう一度お試しください' }, 400);
+    }
+    const device = parseGoogleLoginDevice(body.device);
+    if ('error' in device) return c.json({ error: device.error }, 400);
 
     const { data: secretRow, error: secretError } = await supabase
       .from('organization_totp_secrets')
@@ -7822,6 +7878,8 @@ app.post("/make-server-04680042/organizations/:organizationId/google-login/sessi
         user_name: userName,
         ip: googleLoginClientIp(c),
         user_agent: c.req.header('user-agent') || null,
+        login_device: device.label,
+        login_device_detail: device.detail,
         created_at: nowIso,
         expires_at: new Date(now + GOOGLE_LOGIN_WINDOW_MS).toISOString(),
         last_code_at: nowIso,
@@ -7952,7 +8010,7 @@ app.get("/make-server-04680042/organizations/:organizationId/google-login/record
 
     let query = supabase
       .from('google_login_records')
-      .select('id, user_id, user_name, ip, user_agent, created_at, expires_at, ended_at, last_code_at')
+      .select('id, user_id, user_name, ip, user_agent, login_device, login_device_detail, created_at, expires_at, ended_at, last_code_at')
       .eq('organization_id', organizationId)
       .order('created_at', { ascending: false })
       .limit(limit);
@@ -7974,6 +8032,8 @@ app.get("/make-server-04680042/organizations/:organizationId/google-login/record
           userName: r.user_name,
           ip: r.ip,
           userAgent: r.user_agent,
+          loginDevice: r.login_device,
+          loginDeviceDetail: r.login_device_detail,
           createdAt: r.created_at,
           expiresAt: r.expires_at,
           endedAt: r.ended_at,
