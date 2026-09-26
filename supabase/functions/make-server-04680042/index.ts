@@ -753,19 +753,92 @@ app.use(
   }),
 );
 
+// >>> batch-helpers (tests extract the code between these markers)
+// .in() で複数の親 id に属する行をまとめて取得する (1 件ずつ .eq() で問い合わせる N+1 の置き換え用)。
+//  - 1 往復あたりの id を IN_QUERY_CHUNK 件に抑える (.in() の URL が長くなりすぎないように)。
+//  - 結果が PostgREST の最大行数 (1000) に達したら id を半分に分けて取り直すので、行が黙って欠けない
+//    (1 つの id だけで 1000 行を超える場合の上限は、1 件ずつ取っていた旧実装と同じ)。
+//  - 分割した結果を連結するので、全体の並び順は保証しない。refine で付けた order は id ごとの並びとして
+//    保たれるので、呼び出し側は必ず groupRowsBy で親 id ごとにまとめてから使うこと。
+//  - 取得に失敗したら例外にする。
+const IN_QUERY_CHUNK = 100;
+const POSTGREST_MAX_ROWS = 1000;
+
+async function selectRowsIn(
+  supabase: any,
+  table: string,
+  columns: string,
+  column: string,
+  ids: (string | null | undefined)[],
+  refine?: (query: any) => any,
+): Promise<any[]> {
+  const uniq = Array.from(new Set((ids || []).filter(Boolean))) as string[];
+  if (uniq.length === 0) return [];
+  const fetchChunk = async (chunk: string[]): Promise<any[]> => {
+    let query = supabase.from(table).select(columns).in(column, chunk);
+    if (refine) query = refine(query);
+    const { data, error } = await query;
+    if (error) throw new Error(`${table} の取得に失敗しました: ${error.message}`);
+    const rows = data || [];
+    if (rows.length < POSTGREST_MAX_ROWS || chunk.length === 1) return rows;
+    const mid = Math.ceil(chunk.length / 2);
+    const [head, tail] = await Promise.all([fetchChunk(chunk.slice(0, mid)), fetchChunk(chunk.slice(mid))]);
+    return [...head, ...tail];
+  };
+  const chunks: string[][] = [];
+  for (let i = 0; i < uniq.length; i += IN_QUERY_CHUNK) chunks.push(uniq.slice(i, i + IN_QUERY_CHUNK));
+  return (await Promise.all(chunks.map(fetchChunk))).flat();
+}
+
+// KV (kv_store_04680042) の複数キーを数往復でまとめて取得し、key → value の Map で返す。
+// kv.mget は値だけを順不同で返しキーと対応付けられないので使わない。無いキーは Map に入らない (kv.get の undefined と同じ扱い)。
+async function kvGetMany(supabase: any, keys: string[]): Promise<Map<string, any>> {
+  const rows = await selectRowsIn(supabase, 'kv_store_04680042', 'key, value', 'key', keys);
+  return new Map(rows.map((row: { key: string; value: any }) => [row.key, row.value]));
+}
+
+// 期限切れの削除申請を差し戻すとき用: 戻し先 (previous_status、無ければ fallback) ごとに id をまとめる
+function groupIdsByRestoreStatus(
+  rows: Array<{ id: string; previous_status?: string | null }> | null | undefined,
+  fallback: string,
+): Map<string, string[]> {
+  const groups = new Map<string, string[]>();
+  for (const row of rows || []) {
+    const status = row.previous_status || fallback;
+    const ids = groups.get(status);
+    if (ids) ids.push(row.id);
+    else groups.set(status, [row.id]);
+  }
+  return groups;
+}
+
+// 行を key 列の値ごとにまとめる (元の並び順を保つ)
+function groupRowsBy(rows: any[], key: string): Map<string, any[]> {
+  const groups = new Map<string, any[]>();
+  for (const row of rows || []) {
+    const k = row?.[key];
+    const list = groups.get(k);
+    if (list) list.push(row);
+    else groups.set(k, [row]);
+  }
+  return groups;
+}
+
 // プロフィール一括取得ヘルパー（auth admin の getUserById/listUsers の N+1 を回避）
 // public_user_profiles ビューから必要なユーザーのみ取得し、auth user 互換の形で Map を返す。
 // 返り値: Map<id, { id, email, user_metadata: { name, faculty, department, course, grade, livingSituation, profileImageUrl, profile_image_url } }>
+// 取得に失敗した分は Map に入らない (呼び出し側では 'Unknown' などの既定の名前になる。listUsers 失敗時と同じ扱い)。
 async function fetchProfilesMap(supabase: any, ids: (string | null | undefined)[]): Promise<Map<string, any>> {
   const uniq = Array.from(new Set((ids || []).filter(Boolean))) as string[];
   const map = new Map<string, any>();
   if (uniq.length === 0) return map;
-  for (let i = 0; i < uniq.length; i += 1000) {
-    const chunk = uniq.slice(i, i + 1000);
-    const { data, error } = await supabase
-      .from('public_user_profiles')
-      .select('id, name, email, profile_image_url, faculty, department, course, grade, living_situation')
-      .in('id', chunk);
+  const chunks: string[][] = [];
+  for (let i = 0; i < uniq.length; i += IN_QUERY_CHUNK) chunks.push(uniq.slice(i, i + IN_QUERY_CHUNK));
+  const results = await Promise.all(chunks.map((chunk) => supabase
+    .from('public_user_profiles')
+    .select('id, name, email, profile_image_url, faculty, department, course, grade, living_situation')
+    .in('id', chunk)));
+  for (const { data, error } of results) {
     if (error) { console.error('fetchProfilesMap error:', error); continue; }
     (data || []).forEach((p: any) => map.set(p.id, {
       id: p.id,
@@ -784,6 +857,7 @@ async function fetchProfilesMap(supabase: any, ids: (string | null | undefined)[
   }
   return map;
 }
+// <<< batch-helpers
 
 // >>> member-directory (tests extract the code between these markers)
 // メンバー一覧用: 名前・メール・忙しさ・プロフィール画像の署名 URL を、メンバー数に関係なく数往復でまとめて取得する。
@@ -6370,33 +6444,35 @@ app.get("/make-server-04680042/projects/:organizationId", async (c) => {
       return c.json({ error: 'プロジェクトの取得に失敗しました' }, 500);
     }
 
-    // 全ユーザー名を一度だけ取得してマップ化（担当者・作成者ごとの
-    // auth.admin.getUserById 呼び出し（N+1）を回避して高速化）
-    const { data: allUsersForNames } = await supabase.auth.admin.listUsers({ perPage: 1000 });
-    const userNameMap = new Map<string, string>(
-      (allUsersForNames?.users || []).map((u: any) => [u.id, u.user_metadata?.name || 'Unknown'])
-    );
+    // 担当者・作成者の名前は、必要なユーザーだけ public_user_profiles から引く
+    // (以前は listUsers で全ユーザーを Auth サーバーから取得していた)
+    const userNameMap = new Map<string, string>();
+    const loadNames = async (ids: (string | null | undefined)[]) => {
+      const missing = ids.filter((id) => id && !userNameMap.has(id as string));
+      const profiles = await fetchProfilesMap(supabase, missing);
+      for (const [id, profile] of profiles) userNameMap.set(id, profile.user_metadata?.name || 'Unknown');
+    };
     const getName = (id: string) => userNameMap.get(id) || 'Unknown';
 
     // 各プロジェクトの担当者・タスク・タスク担当者をまとめて取得（N+1を回避）
+    // (selectRowsIn は 1000 行を超えても欠けず、プロジェクト・タスクが多くても URL が長くなりすぎない)
     const ownProjectIds = (projects || []).map((p: { id: string }) => p.id);
-    const [projAssigneeRes, ownTaskRes] = await Promise.all([
-      ownProjectIds.length > 0
-        ? supabase.from('project_assignees').select('project_id, user_id').in('project_id', ownProjectIds)
-        : Promise.resolve({ data: [] }),
-      ownProjectIds.length > 0
-        ? supabase.from('project_tasks').select('*').in('project_id', ownProjectIds).order('created_at', { ascending: true })
-        : Promise.resolve({ data: [] }),
-    ]);
-    const ownTaskRows = (ownTaskRes.data || []) as Array<{ id: string; project_id: string; created_by: string; completed: boolean }>;
+    const [ownProjAssigneeRows, ownTaskRows] = await Promise.all([
+      selectRowsIn(supabase, 'project_assignees', 'project_id, user_id', 'project_id', ownProjectIds),
+      selectRowsIn(supabase, 'project_tasks', '*', 'project_id', ownProjectIds, (q) => q.order('created_at', { ascending: true })),
+    ]) as [Array<{ project_id: string; user_id: string }>, Array<{ id: string; project_id: string; created_by: string; completed: boolean }>];
     const ownTaskIds = ownTaskRows.map((t) => t.id);
-    const { data: ownTaskAssigneeRows } = ownTaskIds.length > 0
-      ? await supabase.from('task_assignees').select('task_id, user_id').in('task_id', ownTaskIds)
-      : { data: [] };
+    const ownTaskAssigneeRows = await selectRowsIn(supabase, 'task_assignees', 'task_id, user_id', 'task_id', ownTaskIds);
+    await loadNames([
+      ...(projects || []).map((p: { created_by: string }) => p.created_by),
+      ...ownProjAssigneeRows.map((r) => r.user_id),
+      ...ownTaskRows.map((t) => t.created_by),
+      ...ownTaskAssigneeRows.map((r: { user_id: string }) => r.user_id),
+    ]);
 
     // project_id / task_id ごとに担当者をグループ化
     const projAssigneeMap = new Map<string, string[]>();
-    for (const r of (projAssigneeRes.data || []) as Array<{ project_id: string; user_id: string }>) {
+    for (const r of ownProjAssigneeRows) {
       const arr = projAssigneeMap.get(r.project_id) || [];
       arr.push(r.user_id);
       projAssigneeMap.set(r.project_id, arr);
@@ -6498,13 +6574,15 @@ app.get("/make-server-04680042/projects/:organizationId", async (c) => {
 
           // source org の connections を KV から取得
           const sourceConnectionsMap = new Map<string, string[]>();
+          let sourceConnectionValues = new Map<string, any>();
+          try {
+            sourceConnectionValues = await kvGetMany(supabase, sourceOrgIds.map((sid) => `org_connections:${sid}`));
+          } catch (e) {
+            console.error('Source org connections fetch error:', e);
+          }
           for (const sid of sourceOrgIds) {
-            try {
-              const conns = await kv.get(`org_connections:${sid}`);
-              sourceConnectionsMap.set(sid, Array.isArray(conns) ? conns : []);
-            } catch {
-              sourceConnectionsMap.set(sid, []);
-            }
+            const conns = sourceConnectionValues.get(`org_connections:${sid}`);
+            sourceConnectionsMap.set(sid, Array.isArray(conns) ? conns : []);
           }
 
           // 5) 候補 assignee 全員の所属 orgs 一覧を取得
@@ -6558,62 +6636,57 @@ app.get("/make-server-04680042/projects/:organizationId", async (c) => {
           if (crossProjects && crossProjects.length > 0) {
             // 他団体名を取得するためorg IDをまとめる
             const orgIds = [...new Set(crossProjects.map((p: { organization_id: string }) => p.organization_id))];
-            const orgNameMap: Record<string, string> = {};
-            for (const oid of orgIds) {
-              const { data: orgData } = await supabase
-                .from('organizations')
-                .select('name')
-                .eq('id', oid)
-                .single();
-              if (orgData) orgNameMap[oid as string] = orgData.name;
-            }
-
-            crossOrgProjects = await Promise.all(
-              crossProjects.map(async (project: { id: string; created_by: string; organization_id: string }) => {
-                const { data: assignees } = await supabase
-                  .from('project_assignees')
-                  .select('user_id')
-                  .eq('project_id', project.id);
-
-                const assigneeDetails = (assignees || []).map((a: { user_id: string }) => ({
-                  id: a.user_id,
-                  name: getName(a.user_id),
-                }));
-
-                const { data: tasks } = await supabase
-                  .from('project_tasks')
-                  .select('*')
-                  .eq('project_id', project.id)
-                  .order('created_at', { ascending: true });
-
-                const tasksWithAssignees = await Promise.all(
-                  (tasks || []).map(async (task: { id: string; created_by: string }) => {
-                    const { data: taskAssignees } = await supabase
-                      .from('task_assignees')
-                      .select('user_id')
-                      .eq('task_id', task.id);
-                    const taskAssigneeDetails = (taskAssignees || []).map((ta: { user_id: string }) => ({
-                      id: ta.user_id,
-                      name: getName(ta.user_id),
-                    }));
-                    return { ...task, assignees: taskAssigneeDetails, createdByName: getName(task.created_by) };
-                  })
-                );
-
-                const completedTasks = tasksWithAssignees.filter((t: { completed: boolean }) => t.completed).length;
-                const progress = tasksWithAssignees.length > 0 ? Math.round((completedTasks / tasksWithAssignees.length) * 100) : 0;
-
-                return {
-                  ...project,
-                  assignees: assigneeDetails,
-                  tasks: tasksWithAssignees,
-                  progress,
-                  createdByName: getName(project.created_by),
-                  source_organization_id: project.organization_id,
-                  source_organization_name: orgNameMap[project.organization_id] || 'Unknown',
-                };
-              })
+            // 他団体名・担当者・タスクを、プロジェクト数やタスク数に関係なく数往復でまとめて取得する
+            // (以前はプロジェクトごと・タスクごとに問い合わせていた)
+            const crossProjectIds = crossProjects.map((p: { id: string }) => p.id);
+            const [orgRows, crossAssigneeRows, crossTaskRows] = await Promise.all([
+              selectRowsIn(supabase, 'organizations', 'id, name', 'id', orgIds),
+              selectRowsIn(supabase, 'project_assignees', 'project_id, user_id', 'project_id', crossProjectIds),
+              selectRowsIn(supabase, 'project_tasks', '*', 'project_id', crossProjectIds, (q) => q.order('created_at', { ascending: true })),
+            ]);
+            const crossTaskAssigneeRows = await selectRowsIn(
+              supabase, 'task_assignees', 'task_id, user_id', 'task_id', crossTaskRows.map((t: { id: string }) => t.id),
             );
+            await loadNames([
+              ...crossProjects.map((p: { created_by: string }) => p.created_by),
+              ...crossAssigneeRows.map((r: { user_id: string }) => r.user_id),
+              ...crossTaskRows.map((t: { created_by: string }) => t.created_by),
+              ...crossTaskAssigneeRows.map((r: { user_id: string }) => r.user_id),
+            ]);
+
+            const orgNameMap: Record<string, string> = {};
+            for (const o of orgRows as Array<{ id: string; name: string }>) orgNameMap[o.id] = o.name;
+            const crossAssigneesByProject = groupRowsBy(crossAssigneeRows, 'project_id');
+            const crossTasksByProject = groupRowsBy(crossTaskRows, 'project_id');
+            const crossTaskAssigneesByTask = groupRowsBy(crossTaskAssigneeRows, 'task_id');
+
+            crossOrgProjects = crossProjects.map((project: { id: string; created_by: string; organization_id: string }) => {
+              const assigneeDetails = (crossAssigneesByProject.get(project.id) || []).map((a: { user_id: string }) => ({
+                id: a.user_id,
+                name: getName(a.user_id),
+              }));
+
+              const tasksWithAssignees = (crossTasksByProject.get(project.id) || []).map((task: { id: string; created_by: string }) => {
+                const taskAssigneeDetails = (crossTaskAssigneesByTask.get(task.id) || []).map((ta: { user_id: string }) => ({
+                  id: ta.user_id,
+                  name: getName(ta.user_id),
+                }));
+                return { ...task, assignees: taskAssigneeDetails, createdByName: getName(task.created_by) };
+              });
+
+              const completedTasks = tasksWithAssignees.filter((t: { completed: boolean }) => t.completed).length;
+              const progress = tasksWithAssignees.length > 0 ? Math.round((completedTasks / tasksWithAssignees.length) * 100) : 0;
+
+              return {
+                ...project,
+                assignees: assigneeDetails,
+                tasks: tasksWithAssignees,
+                progress,
+                createdByName: getName(project.created_by),
+                source_organization_id: project.organization_id,
+                source_organization_name: orgNameMap[project.organization_id] || 'Unknown',
+              };
+            });
           }
         }
       }
@@ -6636,11 +6709,15 @@ app.get("/make-server-04680042/projects/:organizationId", async (c) => {
 
       // 各 source org の connections と members
       const conns: Record<string, string[]> = {};
+      let connectionValues = new Map<string, any>();
+      try {
+        connectionValues = await kvGetMany(supabase, [...allSourceOrgIds].map((sid) => `org_connections:${sid}`));
+      } catch (e) {
+        console.error('Involved orgs connections fetch error:', e);
+      }
       for (const sid of allSourceOrgIds) {
-        try {
-          const arr = await kv.get(`org_connections:${sid}`);
-          conns[sid] = Array.isArray(arr) ? arr : [];
-        } catch { conns[sid] = []; }
+        const arr = connectionValues.get(`org_connections:${sid}`);
+        conns[sid] = Array.isArray(arr) ? arr : [];
       }
       const sourceMembersByOrg: Record<string, Set<string>> = {};
       if (allSourceOrgIds.size > 0) {
@@ -18681,20 +18758,19 @@ app.get('/make-server-04680042/accounting/:organizationId/budget-items', async (
       .eq('status', 'delete_requested')
       .lt('delete_requested_at', expiredBudgetCutoff);
 
-    if (expiredBudgetItems && expiredBudgetItems.length > 0) {
-      for (const expired of expiredBudgetItems) {
-        await supabase
-          .from('budget_items')
-          .update({
-            status: expired.previous_status || 'approved',
-            delete_requested_by: null,
-            delete_requested_by_name: null,
-            delete_requested_at: null,
-            previous_status: null,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', expired.id);
-      }
+    // 戻し先のステータスごとに 1 回の update にまとめる (以前は 1 件ずつ直列に update していた)
+    for (const [restoreStatus, ids] of groupIdsByRestoreStatus(expiredBudgetItems, 'approved')) {
+      await supabase
+        .from('budget_items')
+        .update({
+          status: restoreStatus,
+          delete_requested_by: null,
+          delete_requested_by_name: null,
+          delete_requested_at: null,
+          previous_status: null,
+          updated_at: new Date().toISOString(),
+        })
+        .in('id', ids);
     }
 
     // 24時間経過した削除申請を自動破棄（支出伺い）
@@ -18705,20 +18781,18 @@ app.get('/make-server-04680042/accounting/:organizationId/budget-items', async (
       .eq('status', 'delete_requested')
       .lt('delete_requested_at', expiredBudgetCutoff);
 
-    if (expiredExpenses && expiredExpenses.length > 0) {
-      for (const expired of expiredExpenses) {
-        await supabase
-          .from('expense_requests')
-          .update({
-            status: expired.previous_status || 'settlement_pending',
-            delete_requested_by: null,
-            delete_requested_by_name: null,
-            delete_requested_at: null,
-            previous_status: null,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', expired.id);
-      }
+    for (const [restoreStatus, ids] of groupIdsByRestoreStatus(expiredExpenses, 'settlement_pending')) {
+      await supabase
+        .from('expense_requests')
+        .update({
+          status: restoreStatus,
+          delete_requested_by: null,
+          delete_requested_by_name: null,
+          delete_requested_at: null,
+          previous_status: null,
+          updated_at: new Date().toISOString(),
+        })
+        .in('id', ids);
     }
 
     // 予算項目取得
@@ -18730,15 +18804,19 @@ app.get('/make-server-04680042/accounting/:organizationId/budget-items', async (
 
     if (error) throw error;
 
-    // 各項目の支出合計・件数を算出
-    const itemsWithSpent = await Promise.all((items || []).map(async (item: any) => {
-      const { data: expenses } = await supabase
-        .from('expense_requests')
-        .select('amount, status, settled_amount, change_amount')
-        .eq('budget_item_id', item.id)
-        .in('status', ['pending', 'settlement_pending', 'settlement_review', 'settled', 'delete_requested']);
-
-      const allExpenses = expenses || [];
+    // 全項目の支出を 1 回でまとめて取得し、項目ごとに合計・件数を算出する
+    // (以前は予算項目ごとに expense_requests へ問い合わせていた。取得に失敗したら 0 円と返さず 500 にする)
+    const expenseRows = await selectRowsIn(
+      supabase,
+      'expense_requests',
+      'budget_item_id, amount, status, settled_amount, change_amount',
+      'budget_item_id',
+      (items || []).map((item: any) => item.id),
+      (q) => q.in('status', ['pending', 'settlement_pending', 'settlement_review', 'settled', 'delete_requested']),
+    );
+    const expensesByItem = groupRowsBy(expenseRows, 'budget_item_id');
+    const itemsWithSpent = (items || []).map((item: any) => {
+      const allExpenses = expensesByItem.get(item.id) || [];
       const spentAmount = allExpenses
         .filter((e: any) => ['settlement_pending', 'settlement_review', 'settled', 'delete_requested'].includes(e.status))
         .reduce((sum: number, e: any) => {
@@ -18759,7 +18837,7 @@ app.get('/make-server-04680042/accounting/:organizationId/budget-items', async (
         settlement_pending_count: settlementPendingCount,
         settlement_review_count: settlementReviewCount,
       };
-    }));
+    });
 
     return c.json({ items: itemsWithSpent });
   } catch (error) {
