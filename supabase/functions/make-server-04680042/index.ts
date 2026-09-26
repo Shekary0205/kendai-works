@@ -1287,19 +1287,25 @@ app.get("/make-server-04680042/invite-codes/:organizationId", async (c) => {
     const orgCodesKey = `org_invite_codes:${organizationId}`;
     const codes = await kv.get(orgCodesKey) || [];
 
-    // 各招待コードの詳細情報を取得（期限切れは削除して除外）
+    // 各招待コードの詳細情報をまとめて取得（期限切れは削除して除外）
+    // 以前はコードごとに直列で kv.get / kv.del していた
+    const inviteDataByKey = await kvGetMany(supabase, Array.from(codes, (code) => `invite_code:${code}`));
     const inviteCodes = [];
     const validCodes = [];
+    const expiredKeys: string[] = [];
     for (const code of codes) {
-      const inviteData = await kv.get(`invite_code:${code}`);
+      const inviteData = inviteDataByKey.get(`invite_code:${code}`);
       if (!inviteData) continue; // 既に存在しないコードはリストから除外
       // 永続でなく期限切れのコードは削除して一覧から除外
       if (!inviteData.permanent && inviteData.expiresAt && new Date(inviteData.expiresAt) < new Date()) {
-        await kv.del(`invite_code:${code}`);
+        expiredKeys.push(`invite_code:${code}`);
         continue;
       }
       inviteCodes.push(inviteData);
       validCodes.push(code);
+    }
+    if (expiredKeys.length > 0) {
+      await kv.mdel(expiredKeys);
     }
     // クリーンアップ: 有効なコードのみ保持
     if (validCodes.length !== codes.length) {
@@ -2941,15 +2947,11 @@ app.get("/make-server-04680042/meeting-minutes/:organizationId", async (c) => {
       return c.json({ error: '議事録の取得に失敗しました' }, 500);
     }
 
-    // PDFの署名URLを生成
-    const minutesWithUrls = await Promise.all((minutes || []).map(async (m: any) => {
-      let pdfUrl = '';
-      if (m.pdf_path) {
-        const { data: signed } = await supabase.storage
-          .from('meeting-minutes').createSignedUrl(m.pdf_path, 3600);
-        if (signed?.signedUrl) pdfUrl = signed.signedUrl;
-      }
-      return { ...m, pdf_url: pdfUrl };
+    // PDFの署名URLをまとめて発行 (以前は議事録ごとに createSignedUrl していた)
+    const signedByPath = await signStoragePaths(supabase, 'meeting-minutes', (minutes || []).map((m: any) => m.pdf_path), 3600);
+    const minutesWithUrls = (minutes || []).map((m: any) => ({
+      ...m,
+      pdf_url: (m.pdf_path && signedByPath.get(m.pdf_path)) || '',
     }));
 
     return c.json({ success: true, minutes: minutesWithUrls });
@@ -17606,10 +17608,13 @@ app.get("/make-server-04680042/organizations/:organizationId/connections", async
     const connectionsKey = `org_connections:${organizationId}`;
     const connectionIds = await kv.get(connectionsKey) || [];
 
-    // 各接続の詳細情報を取得
+    // 各接続の詳細情報をまとめて取得 (以前は接続ごとに直列で kv.get していた)
+    const connectionDataByKey = await kvGetMany(
+      supabase, Array.from(connectionIds, (targetOrgId) => `org_connection:${organizationId}:${targetOrgId}`),
+    );
     const connections = [];
     for (const targetOrgId of connectionIds) {
-      const connectionData = await kv.get(`org_connection:${organizationId}:${targetOrgId}`);
+      const connectionData = connectionDataByKey.get(`org_connection:${organizationId}:${targetOrgId}`);
       if (connectionData) {
         connections.push({
           id: targetOrgId,
@@ -18612,19 +18617,25 @@ app.get("/make-server-04680042/invite-links/:organizationId", async (c) => {
     const orgLinksKey = `org_invite_links:${organizationId}`;
     const tokens = await kv.get(orgLinksKey) || [];
 
+    // 各リンクの詳細をまとめて取得 (以前はトークンごとに直列で kv.get / kv.del していた)
+    const linkDataByKey = await kvGetMany(supabase, Array.from(tokens, (token) => `invite_link:${token}`));
     const inviteLinks = [];
     const validTokens = [];
+    const expiredKeys: string[] = [];
     for (const token of tokens) {
-      const linkData = await kv.get(`invite_link:${token}`);
+      const linkData = linkDataByKey.get(`invite_link:${token}`);
       if (linkData) {
         // 期限切れのものは除外・削除
         if (!linkData.permanent && linkData.expiresAt && new Date(linkData.expiresAt) < new Date()) {
-          await kv.del(`invite_link:${token}`);
+          expiredKeys.push(`invite_link:${token}`);
         } else {
           inviteLinks.push(linkData);
           validTokens.push(token);
         }
       }
+    }
+    if (expiredKeys.length > 0) {
+      await kv.mdel(expiredKeys);
     }
 
     // クリーンアップ: 有効なトークンのみ保持
@@ -21758,13 +21769,22 @@ app.get("/make-server-04680042/organizations/:organizationId/schedule-polls", as
       return c.json({ error: '一覧の取得に失敗しました' }, 500);
     }
 
-    // 回答数を取得
-    const withCounts = await Promise.all((polls || []).map(async (p: any) => {
+    // 回答数をまとめて取得 (以前は調査ごとに count クエリを投げていた)。
+    // 1 つの調査で 1000 件以上の回答がある場合だけ、その調査を従来どおり count で数え直す
+    const responseRows = await selectRowsIn(
+      supabase, 'schedule_poll_responses', 'poll_id', 'poll_id', (polls || []).map((p: any) => p.id),
+    );
+    const responseCountByPoll = new Map<string, number>();
+    for (const row of responseRows) responseCountByPoll.set(row.poll_id, (responseCountByPoll.get(row.poll_id) || 0) + 1);
+    await Promise.all([...responseCountByPoll].filter(([, n]) => n >= POSTGREST_MAX_ROWS).map(async ([pollId]) => {
       const { count } = await supabase
         .from('schedule_poll_responses')
         .select('id', { count: 'exact', head: true })
-        .eq('poll_id', p.id);
-      return { ...p, responseCount: count || 0, isOwner: p.created_by === user.id };
+        .eq('poll_id', pollId);
+      responseCountByPoll.set(pollId, count || 0);
+    }));
+    const withCounts = (polls || []).map((p: any) => ({
+      ...p, responseCount: responseCountByPoll.get(p.id) || 0, isOwner: p.created_by === user.id,
     }));
 
     return c.json({ success: true, polls: withCounts, isAdmin: membership.role === 'admin' || membership.role === 'attendance_manager' });
