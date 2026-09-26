@@ -4,7 +4,7 @@
  *
  * 使い方:
  *   node scripts/check-tailwind-classes.mjs src/components/survey            # ディレクトリ
- *   node scripts/check-tailwind-classes.mjs src/components/survey/ui.tsx     # ファイル
+ *   node scripts/check-tailwind-classes.mjs src/components/Survey.tsx        # ファイル
  *
  * 検出対象: className="..." / className={'...'} / className={`...`} / cx('...') 内の文字列トークン。
  * テンプレートリテラルの ${...} 部分は無視する。テーマ用マーカー（bg-transparent）と
@@ -26,8 +26,6 @@ const ALLOW = new Set([
   'lucide-react', 'border-box', 'content-box', 'flex-end', 'flex-start', 'space-between', 'space-around', 'nowrap', 'pre-wrap', 'pre-line',
   'react-dom', 'user-select', 'touch-action', 'font-weight', 'line-height', 'text-decoration', 'break-word', 'auto-fill', 'auto-fit', 'min-content', 'max-content', 'fit-content',
   'x-small', 'xx-small', 'x-large', 'xx-large', 'ease-in', 'ease-out', 'ease-in-out', 'step-end', 'step-start', 'no-repeat', 'inline-flex', 'inline-block', 'inline-grid',
-  // <input type="..."> の値（クラスではない）
-  'datetime-local',
 ]);
 const files = [];
 function walk(p) {

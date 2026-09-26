@@ -990,7 +990,7 @@ export default function App() {
     return (
       <SurveyResponse
         token={surveyToken}
-        onExit={() => { window.location.href = '/'; }}
+        onExit={() => { window.location.href = window.location.pathname; }}
       />
     );
   }

@@ -11,7 +11,6 @@ import { ManualManagement } from './ManualManagement';
 import { ScheduleAdjustment } from './ScheduleAdjustment';
 import { EquipmentManagement } from './EquipmentManagement';
 import { Survey } from './Survey';
-import { getSurveySummary } from './survey/api';
 import { AccountingManagement } from './AccountingManagement';
 import { AttendanceSection } from './AttendanceSection';
 import { MeetingMinutes } from './MeetingMinutes';
@@ -164,8 +163,6 @@ export function Dashboard({
   const [initialExpenseId, setInitialExpenseId] = useState<string | null>(null);
   // チャットからのアンケートナビゲーション用
   const [initialSurveyId, setInitialSurveyId] = useState<string | null>(null);
-  // 通知リンクから開くアンケートのビュー（'respond' = 回答 / 'results' = 集計）
-  const [initialSurveyView, setInitialSurveyView] = useState<'respond' | 'results' | null>(null);
 
   // ヘッダーの更新ボタン: 各画面のデータ再取得を促す
   // - localStorage キャッシュをクリア (kw-cache:* 接頭辞のもの)
@@ -323,21 +320,9 @@ export function Dashboard({
       setInitialExpenseId(expenseId);
       setActiveTabState('more');
       setMoreSubView('accounting');
-    } else if (link.startsWith('survey-results:')) {
-      const surveyId = link.replace('survey-results:', '');
-      setInitialSurveyId(surveyId);
-      setInitialSurveyView('results');
-      setActiveTabState('more');
-      setMoreSubView('survey');
     } else if (link.startsWith('survey:')) {
       const surveyId = link.replace('survey:', '');
       setInitialSurveyId(surveyId);
-      setInitialSurveyView('respond');
-      setActiveTabState('more');
-      setMoreSubView('survey');
-    } else if (link === 'survey') {
-      setInitialSurveyId(null);
-      setInitialSurveyView(null);
       setActiveTabState('more');
       setMoreSubView('survey');
     } else if (link === 'projects') {
@@ -486,45 +471,8 @@ export function Dashboard({
     fetchAccountingCounts();
   }, [organizationId, activeTab]);
 
-  // ホームの「未回答アンケート」カード（UX 仕様 §1.1）。0 件ならカードごと非表示
-  const [surveySummary, setSurveySummary] = useState<{ unansweredCount: number; items: { id: string; title: string; deadline: string | null }[] }>({ unansweredCount: 0, items: [] });
-
-  useEffect(() => {
-    let alive = true;
-    getSurveySummary(organizationId)
-      .then(res => {
-        if (!alive) return;
-        setSurveySummary({ unansweredCount: res.unansweredCount || 0, items: res.items || [] });
-      })
-      .catch(() => { /* 取得できなければカードを出さない */ });
-    return () => { alive = false; };
-  }, [organizationId, activeTab]);
-
-  // 直近の締切（無ければ「タップして回答」）
-  const surveyHomeHint = (() => {
-    const dated = surveySummary.items
-      .filter(i => !!i.deadline)
-      .sort((a, b) => String(a.deadline).localeCompare(String(b.deadline)))[0];
-    if (dated && dated.deadline) {
-      const d = new Date(dated.deadline);
-      if (!Number.isNaN(d.getTime())) {
-        return `締切 ${d.getMonth() + 1}/${d.getDate()}「${dated.title || '無題のアンケート'}」`;
-      }
-    }
-    return 'タップして回答';
-  })();
-
-  const openSurveyFromHome = useCallback(() => {
-    // 1 件だけなら一覧を経由せず回答画面へ直行する
-    if (surveySummary.unansweredCount === 1 && surveySummary.items[0]) {
-      setInitialSurveyId(surveySummary.items[0].id);
-      setInitialSurveyView('respond');
-    }
-    setActiveTabState('more');
-    setMoreSubView('survey');
-  }, [surveySummary, setMoreSubView]);
-
-  const moreBadgeCount = accountingBadgeCount + surveySummary.unansweredCount;
+  // アンケートはリンク回答に統一したため、未回答バッジは表示しない
+  const moreBadgeCount = accountingBadgeCount;
 
   // 通知関連
   const markNotificationsByTypeAsRead = async (types: string[]) => {
@@ -1301,7 +1249,7 @@ export function Dashboard({
   // 「その他」メニュー定義
   const moreMenuItems = [
     { id: 'accounting' as MoreSubView, label: '会計管理', icon: Wallet, bgColor: 'bg-emerald-100', iconColor: 'text-emerald-600', badge: accountingBadgeCount },
-    { id: 'survey' as MoreSubView, label: 'アンケート', icon: ClipboardList, bgColor: 'bg-red-100', iconColor: 'text-red-600', badge: surveySummary.unansweredCount },
+    { id: 'survey' as MoreSubView, label: 'アンケート', icon: ClipboardList, bgColor: 'bg-red-100', iconColor: 'text-red-600', badge: 0 },
     { id: 'schedule' as MoreSubView, label: '日程調整', icon: Clock, bgColor: 'bg-green-100', iconColor: 'text-green-600', badge: 0 },
     { id: 'equipment' as MoreSubView, label: '備品管理', icon: Package, bgColor: 'bg-orange-100', iconColor: 'text-orange-600', badge: 0 },
     { id: 'manual' as MoreSubView, label: 'マニュアル', icon: BookOpen, bgColor: 'bg-gray-100', iconColor: 'text-gray-600', badge: 0 },
@@ -1404,16 +1352,6 @@ export function Dashboard({
                       <span className="text-xs text-gray-500">支出伺い</span>
                     </div>
                     <p className="text-2xl font-bold text-emerald-600">{accountingBadgeCount}</p>
-                  </div>
-                )}
-                {surveySummary.unansweredCount > 0 && (
-                  <div onClick={openSurveyFromHome} className="bg-white rounded-xl p-4 shadow-sm cursor-pointer">
-                    <div className="flex items-center gap-2 mb-1">
-                      <ClipboardList className="w-4 h-4 text-red-600" />
-                      <span className="text-xs text-gray-500">未回答アンケート</span>
-                    </div>
-                    <p className="text-2xl text-red-600" style={{ fontWeight: 700 }}>{surveySummary.unansweredCount}</p>
-                    <p className="text-xs text-gray-500 truncate">{surveyHomeHint}</p>
                   </div>
                 )}
               </div>
@@ -2081,10 +2019,8 @@ export function Dashboard({
               const surveyNotifications = notifications.filter(n => !n.read && n.type === 'survey' && n.relatedId === surveyId);
               if (surveyNotifications.length > 0) markNotificationsByIdsAsRead(surveyNotifications.map(n => n.id));
             }}
-            currentUserRole={currentUserRole}
             initialSurveyId={initialSurveyId}
-            initialSurveyView={initialSurveyView}
-            onInitialSurveyHandled={() => { setInitialSurveyId(null); setInitialSurveyView(null); }}
+            onInitialSurveyHandled={() => setInitialSurveyId(null)}
             organizationMembers={members.map(m => ({ id: m.id, name: m.name }))}
             crossOrgMemberGroups={crossOrgMemberGroups}
           />
