@@ -7627,6 +7627,430 @@ app.get("/make-server-04680042/organizations/:organizationId/drive-meta/:fileId"
 });
 
 // =====================================================
+// Google 認証 エンドポイント (団体の共有 Google アカウントの 2段階認証コード)
+// =====================================================
+// 団体の Google アカウントに 2段階認証 (認証システム方式) を設定し、セットアップキーを
+// 管理者が登録する。メンバーが「Googleアカウントにログインする」→「はい」を押すと、
+// その時点の日時とユーザーを google_login_records に記録し (記録できなければコードを返さない)、
+// その記録に紐づけて 1時間のあいだ最新のコードを返す。Google が受け付けるコードは 30 秒ごとに
+// 変わるため、画面側は切り替わりのたびにこの記録の ID でコードを取り直す (記録は増えない)。
+// セットアップキーはクライアントへ一切返さない。テーブル: 032_google_login_codes.sql
+
+// >>> google-totp (tests extract the code between these markers)
+const TOTP_BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+const TOTP_STEP_SEC = 30;
+
+function normalizeTotpSecret(input: string): string {
+  return String(input).toUpperCase().replace(/[\s-]/g, '').replace(/=+$/, '');
+}
+
+function totpBase32Decode(input: string): Uint8Array | null {
+  const clean = normalizeTotpSecret(input);
+  if (!clean || /[^A-Z2-7]/.test(clean)) return null;
+  let bits = 0, value = 0;
+  const out: number[] = [];
+  for (const ch of clean) {
+    value = (value << 5) | TOTP_BASE32_ALPHABET.indexOf(ch);
+    bits += 5;
+    if (bits >= 8) {
+      out.push((value >>> (bits - 8)) & 0xff);
+      bits -= 8;
+    }
+  }
+  return new Uint8Array(out);
+}
+
+// RFC 6238 / Google 認証システム互換 (HMAC-SHA1, 6桁, 30秒)。
+// expiresIn は現在のコードが切り替わるまでの秒数。secret が不正なら null。
+async function generateTotp(secretBase32: string, nowMs: number = Date.now()): Promise<{ code: string; expiresIn: number } | null> {
+  const key = totpBase32Decode(secretBase32);
+  if (!key || key.length < 10) return null;
+  const nowSec = Math.floor(nowMs / 1000);
+  const counter = Math.floor(nowSec / TOTP_STEP_SEC);
+  const buf = new ArrayBuffer(8);
+  const view = new DataView(buf);
+  view.setUint32(0, Math.floor(counter / 0x100000000));
+  view.setUint32(4, counter >>> 0);
+  const cryptoKey = await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']);
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', cryptoKey, buf));
+  const offset = sig[sig.length - 1] & 0x0f;
+  const binCode = ((sig[offset] & 0x7f) << 24) | (sig[offset + 1] << 16) | (sig[offset + 2] << 8) | sig[offset + 3];
+  const code = String(binCode % 1_000_000).padStart(6, '0');
+  const expiresIn = TOTP_STEP_SEC - (nowSec % TOTP_STEP_SEC);
+  return { code, expiresIn };
+}
+// <<< google-totp
+
+const GOOGLE_LOGIN_WINDOW_MS = 60 * 60 * 1000; // 「はい」からコードを表示できる時間
+const GOOGLE_LOGIN_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// 認証と所属確認。fresh=true はセッションの失効まで Auth サーバーで確かめる (コード発行・キー操作)
+async function authorizeGoogleLoginRequest(c: any, opts: { fresh?: boolean; adminOnly?: boolean } = {}) {
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+  const organizationId = c.req.param('organizationId');
+  if (!accessToken) return { res: c.json({ error: 'Unauthorized' }, 401) };
+  const supabase = createClient();
+  const { data: { user } } = opts.fresh
+    ? await getAuthUserFresh(accessToken)
+    : await supabase.auth.getUser(accessToken);
+  if (!user) return { res: c.json({ error: 'Unauthorized' }, 401) };
+  const { data: membership } = await supabase
+    .from('organization_members').select('role').eq('user_id', user.id)
+    .eq('organization_id', organizationId).maybeSingle();
+  if (!membership) return { res: c.json({ error: 'メンバーではありません' }, 403) };
+  const isAdmin = membership.role === 'admin';
+  if (opts.adminOnly && !isAdmin) return { res: c.json({ error: '管理者権限が必要です' }, 403) };
+  return { supabase, user, organizationId, isAdmin };
+}
+
+// クライアントが自前ヘッダーで偽装できない基盤付与ヘッダーを優先する
+function googleLoginClientIp(c: any): string | null {
+  return (
+    c.req.header('cf-connecting-ip') ||
+    c.req.header('x-real-ip') ||
+    (c.req.header('x-forwarded-for') || '').split(',')[0]
+  ).trim() || null;
+}
+
+function googleLoginRemainingSec(expiresAtIso: string, nowMs: number): number {
+  return Math.max(0, Math.floor((new Date(expiresAtIso).getTime() - nowMs) / 1000));
+}
+
+// 設定状態と、自分の有効なログイン (1時間以内に「はい」を押したもの) の確認 (メンバー全員)
+app.get("/make-server-04680042/organizations/:organizationId/google-login/status", async (c) => {
+  try {
+    const auth = await authorizeGoogleLoginRequest(c);
+    if ('res' in auth) return auth.res;
+    const { supabase, user, organizationId, isAdmin } = auth;
+
+    // DB の一時エラーを「未設定」と取り違えないよう、error は 500 で返す
+    // (未設定と誤表示すると、管理者が上書き警告なしでキーを登録し直せてしまう)
+    const { data: secretRow, error: secretError } = await supabase
+      .from('organization_totp_secrets')
+      .select('secret, label, updated_at')
+      .eq('organization_id', organizationId)
+      .maybeSingle();
+    if (secretError) {
+      console.error('google-login status secret select error:', secretError);
+      return c.json({ error: '設定状態の取得に失敗しました。時間をおいてもう一度お試しください' }, 500);
+    }
+
+    const now = Date.now();
+    let activeSession: any = null;
+    if (secretRow) {
+      const { data: active, error: activeError } = await supabase
+        .from('google_login_records')
+        .select('id, created_at, expires_at')
+        .eq('organization_id', organizationId)
+        .eq('user_id', user.id)
+        .is('ended_at', null)
+        .gt('expires_at', new Date(now).toISOString())
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (activeError) {
+        console.error('google-login status active select error:', activeError);
+        return c.json({ error: '設定状態の取得に失敗しました。時間をおいてもう一度お試しください' }, 500);
+      }
+      if (active) {
+        activeSession = {
+          id: active.id,
+          createdAt: active.created_at,
+          expiresAt: active.expires_at,
+          remainingSec: googleLoginRemainingSec(active.expires_at, now),
+        };
+      }
+    }
+
+    return c.json({
+      success: true,
+      configured: !!secretRow,
+      label: secretRow?.label || null,
+      updatedAt: secretRow?.updated_at || null,
+      isAdmin,
+      // 登録したキーの照合用に末尾4文字だけ管理者へ返す (キー全体は返さない)
+      keyTail: isAdmin && secretRow ? String(secretRow.secret).slice(-4).toLowerCase() : null,
+      activeSession,
+    });
+  } catch (error: any) {
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// 「はい」: ログインを記録してコードを返す (メンバー全員)。記録できなければコードを返さない
+app.post("/make-server-04680042/organizations/:organizationId/google-login/sessions", async (c) => {
+  try {
+    const auth = await authorizeGoogleLoginRequest(c, { fresh: true });
+    if ('res' in auth) return auth.res;
+    const { supabase, user, organizationId } = auth;
+
+    const { data: secretRow, error: secretError } = await supabase
+      .from('organization_totp_secrets')
+      .select('secret')
+      .eq('organization_id', organizationId)
+      .maybeSingle();
+    if (secretError) {
+      console.error('google-login sessions secret select error:', secretError);
+      return c.json({ error: '設定の読み込みに失敗しました。もう一度お試しください' }, 500);
+    }
+    if (!secretRow) return c.json({ error: 'Google 認証がまだ設定されていません。管理者に設定を依頼してください' }, 404);
+
+    const now = Date.now();
+    const totp = await generateTotp(secretRow.secret, now);
+    if (!totp) return c.json({ error: '登録されているセットアップキーが不正です。管理者に再設定を依頼してください' }, 500);
+
+    const { data: prof } = await supabase
+      .from('public_user_profiles').select('name, email').eq('id', user.id).maybeSingle();
+    const userName = prof?.name || (user.user_metadata as any)?.name || prof?.email || user.email || null;
+    const nowIso = new Date(now).toISOString();
+
+    // 同じ人の前回の有効なログインは終了扱いにする (「ログイン中」の二重表示を防ぐ)
+    const { error: endError } = await supabase
+      .from('google_login_records')
+      .update({ ended_at: nowIso })
+      .eq('organization_id', organizationId)
+      .eq('user_id', user.id)
+      .is('ended_at', null)
+      .gt('expires_at', nowIso);
+    if (endError) console.error('google-login end previous error:', endError);
+
+    const { data: record, error: insertError } = await supabase
+      .from('google_login_records')
+      .insert({
+        organization_id: organizationId,
+        user_id: user.id,
+        user_name: userName,
+        ip: googleLoginClientIp(c),
+        user_agent: c.req.header('user-agent') || null,
+        created_at: nowIso,
+        expires_at: new Date(now + GOOGLE_LOGIN_WINDOW_MS).toISOString(),
+        last_code_at: nowIso,
+      })
+      .select('id, created_at, expires_at')
+      .single();
+    if (insertError || !record) {
+      console.error('google-login record insert error:', insertError);
+      return c.json({ error: 'ログインの記録に失敗したため、コードを表示できません。もう一度お試しください' }, 500);
+    }
+
+    return c.json({
+      success: true,
+      session: {
+        id: record.id,
+        createdAt: record.created_at,
+        expiresAt: record.expires_at,
+        remainingSec: googleLoginRemainingSec(record.expires_at, now),
+      },
+      code: totp.code,
+      expiresIn: totp.expiresIn,
+    });
+  } catch (error: any) {
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// 有効なログイン (1時間以内) の最新コード。本人の記録のみ。記録は増やさない
+app.post("/make-server-04680042/organizations/:organizationId/google-login/sessions/:sessionId/code", async (c) => {
+  try {
+    const sessionId = c.req.param('sessionId');
+    if (!GOOGLE_LOGIN_UUID_RE.test(sessionId)) return c.json({ error: '不正なIDです' }, 400);
+    const auth = await authorizeGoogleLoginRequest(c);
+    if ('res' in auth) return auth.res;
+    const { supabase, user, organizationId } = auth;
+
+    // DB の一時エラーは 500 で返す (404/410 だと画面が「期限終了」と判断してコード表示を消してしまう。
+    // 500 なら画面側が数秒後に取り直す)
+    const { data: record, error: recordError } = await supabase
+      .from('google_login_records')
+      .select('id, expires_at, ended_at')
+      .eq('id', sessionId)
+      .eq('organization_id', organizationId)
+      .eq('user_id', user.id)
+      .maybeSingle();
+    if (recordError) {
+      console.error('google-login code record select error:', recordError);
+      return c.json({ error: 'コードの取得に失敗しました。自動で再試行します' }, 500);
+    }
+    if (!record) return c.json({ error: 'ログインの記録が見つかりません' }, 404);
+
+    const now = Date.now();
+    if (record.ended_at || new Date(record.expires_at).getTime() <= now) {
+      return c.json({
+        error: 'コードの表示期限 (1時間) が終了しました。もう一度「Googleアカウントにログインする」からやり直してください',
+        expired: true,
+      }, 410);
+    }
+
+    const { data: secretRow, error: secretError } = await supabase
+      .from('organization_totp_secrets')
+      .select('secret')
+      .eq('organization_id', organizationId)
+      .maybeSingle();
+    if (secretError) {
+      console.error('google-login code secret select error:', secretError);
+      return c.json({ error: 'コードの取得に失敗しました。自動で再試行します' }, 500);
+    }
+    if (!secretRow) return c.json({ error: 'Google 認証の設定が解除されました', expired: true }, 410);
+
+    const totp = await generateTotp(secretRow.secret, now);
+    if (!totp) return c.json({ error: '登録されているセットアップキーが不正です。管理者に再設定を依頼してください' }, 500);
+
+    const { error: touchError } = await supabase
+      .from('google_login_records')
+      .update({ last_code_at: new Date(now).toISOString() })
+      .eq('id', record.id);
+    if (touchError) console.error('google-login last_code_at update error:', touchError);
+
+    return c.json({
+      success: true,
+      code: totp.code,
+      expiresIn: totp.expiresIn,
+      remainingSec: googleLoginRemainingSec(record.expires_at, now),
+    });
+  } catch (error: any) {
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// 期限前にコードの表示を終了する (本人の記録のみ。既に終了していても成功扱い)
+app.post("/make-server-04680042/organizations/:organizationId/google-login/sessions/:sessionId/end", async (c) => {
+  try {
+    const sessionId = c.req.param('sessionId');
+    if (!GOOGLE_LOGIN_UUID_RE.test(sessionId)) return c.json({ error: '不正なIDです' }, 400);
+    const auth = await authorizeGoogleLoginRequest(c);
+    if ('res' in auth) return auth.res;
+    const { supabase, user, organizationId } = auth;
+
+    const { error } = await supabase
+      .from('google_login_records')
+      .update({ ended_at: new Date().toISOString() })
+      .eq('id', sessionId)
+      .eq('organization_id', organizationId)
+      .eq('user_id', user.id)
+      .is('ended_at', null);
+    if (error) {
+      console.error('google-login end error:', error);
+      return c.json({ error: '終了の処理に失敗しました' }, 500);
+    }
+    return c.json({ success: true });
+  } catch (error: any) {
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// ログイン記録の一覧 (管理者のみ)。before = created_at のカーソル (これより古いものを返す)
+app.get("/make-server-04680042/organizations/:organizationId/google-login/records", async (c) => {
+  try {
+    const auth = await authorizeGoogleLoginRequest(c, { adminOnly: true });
+    if ('res' in auth) return auth.res;
+    const { supabase, organizationId } = auth;
+
+    const limitRaw = parseInt(c.req.query('limit') || '50', 10);
+    const limit = Math.min(Math.max(isNaN(limitRaw) ? 50 : limitRaw, 1), 200);
+    const before = c.req.query('before') || null;
+    if (before && isNaN(new Date(before).getTime())) return c.json({ error: '不正なカーソルです' }, 400);
+
+    let query = supabase
+      .from('google_login_records')
+      .select('id, user_id, user_name, ip, user_agent, created_at, expires_at, ended_at, last_code_at')
+      .eq('organization_id', organizationId)
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    if (before) query = query.lt('created_at', before);
+    const { data: rows, error } = await query;
+    if (error) {
+      console.error('google-login records select error:', error);
+      return c.json({ error: 'ログイン記録の取得に失敗しました' }, 500);
+    }
+
+    const now = Date.now();
+    return c.json({
+      success: true,
+      records: (rows || []).map((r: any) => {
+        const active = !r.ended_at && new Date(r.expires_at).getTime() > now;
+        return {
+          id: r.id,
+          userId: r.user_id,
+          userName: r.user_name,
+          ip: r.ip,
+          userAgent: r.user_agent,
+          createdAt: r.created_at,
+          expiresAt: r.expires_at,
+          endedAt: r.ended_at,
+          lastCodeAt: r.last_code_at,
+          active,
+          // 端末の時計のずれに左右されないよう残り時間はサーバーで計算する
+          remainingSec: active ? googleLoginRemainingSec(r.expires_at, now) : 0,
+        };
+      }),
+      hasMore: (rows || []).length === limit,
+    });
+  } catch (error: any) {
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// セットアップキーの登録/再登録 (管理者のみ)。コードはここでは返さない (必ず記録を経由させる)
+app.post("/make-server-04680042/organizations/:organizationId/google-login/setup", async (c) => {
+  try {
+    const auth = await authorizeGoogleLoginRequest(c, { fresh: true, adminOnly: true });
+    if ('res' in auth) return auth.res;
+    const { supabase, user, organizationId } = auth;
+
+    const body = await c.req.json().catch(() => ({}));
+    const secret = normalizeTotpSecret(typeof body?.secret === 'string' ? body.secret : '');
+    const label = typeof body?.label === 'string' && body.label.trim() ? body.label.trim().slice(0, 200) : null;
+    if (!(await generateTotp(secret))) {
+      return c.json({ error: 'セットアップキーが正しくありません (英字 a〜z と数字 2〜7 の16文字以上を入力してください)' }, 400);
+    }
+
+    const { error } = await supabase.from('organization_totp_secrets').upsert({
+      organization_id: organizationId,
+      secret,
+      label,
+      created_by: user.id,
+      updated_at: new Date().toISOString(),
+    });
+    if (error) {
+      console.error('google-login setup upsert error:', error);
+      return c.json({ error: '保存に失敗しました' }, 500);
+    }
+    return c.json({ success: true, keyTail: secret.slice(-4).toLowerCase() });
+  } catch (error: any) {
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// セットアップキーの解除 (管理者のみ)。表示中のコードも止める。ログイン記録は履歴として残す
+app.delete("/make-server-04680042/organizations/:organizationId/google-login/setup", async (c) => {
+  try {
+    const auth = await authorizeGoogleLoginRequest(c, { fresh: true, adminOnly: true });
+    if ('res' in auth) return auth.res;
+    const { supabase, organizationId } = auth;
+
+    const { error } = await supabase
+      .from('organization_totp_secrets')
+      .delete()
+      .eq('organization_id', organizationId);
+    if (error) {
+      console.error('google-login setup delete error:', error);
+      return c.json({ error: '解除に失敗しました' }, 500);
+    }
+    const nowIso = new Date().toISOString();
+    const { error: endError } = await supabase
+      .from('google_login_records')
+      .update({ ended_at: nowIso })
+      .eq('organization_id', organizationId)
+      .is('ended_at', null)
+      .gt('expires_at', nowIso);
+    if (endError) console.error('google-login end on delete error:', endError);
+    return c.json({ success: true });
+  } catch (error: any) {
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// =====================================================
 // Gmail 連携 エンドポイント
 // =====================================================
 
