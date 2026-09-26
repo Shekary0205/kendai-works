@@ -753,19 +753,120 @@ app.use(
   }),
 );
 
+// >>> batch-helpers (tests extract the code between these markers)
+// .in() で複数の親 id に属する行をまとめて取得する (1 件ずつ .eq() で問い合わせる N+1 の置き換え用)。
+//  - 1 往復あたりの id を IN_QUERY_CHUNK 件に抑える (.in() の URL が長くなりすぎないように)。
+//  - 結果が PostgREST の最大行数 (1000) に達したら id を半分に分けて取り直すので、行が黙って欠けない
+//    (1 つの id だけで 1000 行を超える場合の上限は、1 件ずつ取っていた旧実装と同じ)。
+//  - 分割した結果を連結するので、全体の並び順は保証しない。refine で付けた order は id ごとの並びとして
+//    保たれるので、呼び出し側は必ず groupRowsBy で親 id ごとにまとめてから使うこと。
+//  - 取得に失敗したら例外にする。
+const IN_QUERY_CHUNK = 100;
+const POSTGREST_MAX_ROWS = 1000;
+
+async function selectRowsIn(
+  supabase: any,
+  table: string,
+  columns: string,
+  column: string,
+  ids: (string | null | undefined)[],
+  refine?: (query: any) => any,
+): Promise<any[]> {
+  const uniq = Array.from(new Set((ids || []).filter(Boolean))) as string[];
+  if (uniq.length === 0) return [];
+  const fetchChunk = async (chunk: string[]): Promise<any[]> => {
+    let query = supabase.from(table).select(columns).in(column, chunk);
+    if (refine) query = refine(query);
+    const { data, error } = await query;
+    if (error) throw new Error(`${table} の取得に失敗しました: ${error.message}`);
+    const rows = data || [];
+    if (rows.length < POSTGREST_MAX_ROWS || chunk.length === 1) return rows;
+    const mid = Math.ceil(chunk.length / 2);
+    const [head, tail] = await Promise.all([fetchChunk(chunk.slice(0, mid)), fetchChunk(chunk.slice(mid))]);
+    return [...head, ...tail];
+  };
+  const chunks: string[][] = [];
+  for (let i = 0; i < uniq.length; i += IN_QUERY_CHUNK) chunks.push(uniq.slice(i, i + IN_QUERY_CHUNK));
+  return (await Promise.all(chunks.map(fetchChunk))).flat();
+}
+
+// KV (kv_store_04680042) の複数キーを数往復でまとめて取得し、key → value の Map で返す。
+// kv.mget は値だけを順不同で返しキーと対応付けられないので使わない。無いキーは Map に入らない (kv.get の undefined と同じ扱い)。
+async function kvGetMany(supabase: any, keys: string[]): Promise<Map<string, any>> {
+  const rows = await selectRowsIn(supabase, 'kv_store_04680042', 'key, value', 'key', keys);
+  return new Map(rows.map((row: { key: string; value: any }) => [row.key, row.value]));
+}
+
+// Storage の署名 URL をまとめて発行し、path → 署名 URL の Map で返す (1 件ずつの createSignedUrl の置き換え)。
+// 署名できなかった path は Map に入らない (呼び出し側では従来の createSignedUrl 失敗時と同じく '' にする)。
+const SIGN_URLS_CHUNK = 200;
+async function signStoragePaths(
+  supabase: any,
+  bucket: string,
+  paths: (string | null | undefined)[],
+  expiresIn: number,
+): Promise<Map<string, string>> {
+  const uniq = Array.from(new Set((paths || []).filter(Boolean))) as string[];
+  const signedByPath = new Map<string, string>();
+  const chunks: string[][] = [];
+  for (let i = 0; i < uniq.length; i += SIGN_URLS_CHUNK) chunks.push(uniq.slice(i, i + SIGN_URLS_CHUNK));
+  const results = await Promise.all(chunks.map((chunk) =>
+    supabase.storage.from(bucket).createSignedUrls(chunk, expiresIn)
+      .catch((e: Error) => ({ data: null, error: e }))));
+  for (const { data, error } of results) {
+    if (error) {
+      console.error(`signStoragePaths(${bucket}) error:`, error);
+      continue;
+    }
+    for (const s of data || []) {
+      if (s?.path && s?.signedUrl && !s?.error) signedByPath.set(s.path, s.signedUrl);
+    }
+  }
+  return signedByPath;
+}
+
+// 期限切れの削除申請を差し戻すとき用: 戻し先 (previous_status、無ければ fallback) ごとに id をまとめる
+function groupIdsByRestoreStatus(
+  rows: Array<{ id: string; previous_status?: string | null }> | null | undefined,
+  fallback: string,
+): Map<string, string[]> {
+  const groups = new Map<string, string[]>();
+  for (const row of rows || []) {
+    const status = row.previous_status || fallback;
+    const ids = groups.get(status);
+    if (ids) ids.push(row.id);
+    else groups.set(status, [row.id]);
+  }
+  return groups;
+}
+
+// 行を key 列の値ごとにまとめる (元の並び順を保つ)
+function groupRowsBy(rows: any[], key: string): Map<string, any[]> {
+  const groups = new Map<string, any[]>();
+  for (const row of rows || []) {
+    const k = row?.[key];
+    const list = groups.get(k);
+    if (list) list.push(row);
+    else groups.set(k, [row]);
+  }
+  return groups;
+}
+
 // プロフィール一括取得ヘルパー（auth admin の getUserById/listUsers の N+1 を回避）
 // public_user_profiles ビューから必要なユーザーのみ取得し、auth user 互換の形で Map を返す。
 // 返り値: Map<id, { id, email, user_metadata: { name, faculty, department, course, grade, livingSituation, profileImageUrl, profile_image_url } }>
+// 取得に失敗した分は Map に入らない (呼び出し側では 'Unknown' などの既定の名前になる。listUsers 失敗時と同じ扱い)。
 async function fetchProfilesMap(supabase: any, ids: (string | null | undefined)[]): Promise<Map<string, any>> {
   const uniq = Array.from(new Set((ids || []).filter(Boolean))) as string[];
   const map = new Map<string, any>();
   if (uniq.length === 0) return map;
-  for (let i = 0; i < uniq.length; i += 1000) {
-    const chunk = uniq.slice(i, i + 1000);
-    const { data, error } = await supabase
-      .from('public_user_profiles')
-      .select('id, name, email, profile_image_url, faculty, department, course, grade, living_situation')
-      .in('id', chunk);
+  const chunks: string[][] = [];
+  for (let i = 0; i < uniq.length; i += IN_QUERY_CHUNK) chunks.push(uniq.slice(i, i + IN_QUERY_CHUNK));
+  const results = await Promise.all(chunks.map((chunk) => supabase
+    .from('public_user_profiles')
+    .select('id, name, email, profile_image_url, faculty, department, course, grade, living_situation')
+    .in('id', chunk)));
+  for (const { data, error } of results) {
     if (error) { console.error('fetchProfilesMap error:', error); continue; }
     (data || []).forEach((p: any) => map.set(p.id, {
       id: p.id,
@@ -784,6 +885,7 @@ async function fetchProfilesMap(supabase: any, ids: (string | null | undefined)[
   }
   return map;
 }
+// <<< batch-helpers
 
 // >>> member-directory (tests extract the code between these markers)
 // メンバー一覧用: 名前・メール・忙しさ・プロフィール画像の署名 URL を、メンバー数に関係なく数往復でまとめて取得する。
@@ -1185,19 +1287,25 @@ app.get("/make-server-04680042/invite-codes/:organizationId", async (c) => {
     const orgCodesKey = `org_invite_codes:${organizationId}`;
     const codes = await kv.get(orgCodesKey) || [];
 
-    // 各招待コードの詳細情報を取得（期限切れは削除して除外）
+    // 各招待コードの詳細情報をまとめて取得（期限切れは削除して除外）
+    // 以前はコードごとに直列で kv.get / kv.del していた
+    const inviteDataByKey = await kvGetMany(supabase, Array.from(codes, (code) => `invite_code:${code}`));
     const inviteCodes = [];
     const validCodes = [];
+    const expiredKeys: string[] = [];
     for (const code of codes) {
-      const inviteData = await kv.get(`invite_code:${code}`);
+      const inviteData = inviteDataByKey.get(`invite_code:${code}`);
       if (!inviteData) continue; // 既に存在しないコードはリストから除外
       // 永続でなく期限切れのコードは削除して一覧から除外
       if (!inviteData.permanent && inviteData.expiresAt && new Date(inviteData.expiresAt) < new Date()) {
-        await kv.del(`invite_code:${code}`);
+        expiredKeys.push(`invite_code:${code}`);
         continue;
       }
       inviteCodes.push(inviteData);
       validCodes.push(code);
+    }
+    if (expiredKeys.length > 0) {
+      await kv.mdel(expiredKeys);
     }
     // クリーンアップ: 有効なコードのみ保持
     if (validCodes.length !== codes.length) {
@@ -2415,16 +2523,16 @@ app.get("/make-server-04680042/organizations/:organizationId/departments/:depart
       return c.json({ success: true, members: [] });
     }
 
-    // 全ユーザー取得 → 該当のみ抽出 (admin.listUsers を使用)
-    const { data: { users: allUsers } } = await supabase.auth.admin.listUsers({ perPage: 1000 });
-    const userMap = new Map((allUsers || []).map((u: any) => [u.id, u]));
-
-    // メンバー詳細を構築 (役職, 役割, busyness は organization_members から)
-    const { data: orgMembers } = await supabase
-      .from('organization_members')
-      .select('user_id, role, position')
-      .eq('organization_id', organizationId)
-      .in('user_id', userIds);
+    // 部門メンバーのプロフィールだけを取得 (以前は listUsers で全ユーザーを Auth から取得していた)。
+    // メンバー詳細 (役職, 役割) は organization_members から
+    const [userMap, { data: orgMembers }] = await Promise.all([
+      fetchProfilesMap(supabase, userIds),
+      supabase
+        .from('organization_members')
+        .select('user_id, role, position')
+        .eq('organization_id', organizationId)
+        .in('user_id', userIds),
+    ]);
     const orgMemberMap = new Map((orgMembers || []).map((m: any) => [m.user_id, m]));
 
     const members = userIds.map((uid: string) => {
@@ -2506,29 +2614,23 @@ app.get("/make-server-04680042/organizations/:organizationId/departments/:depart
     let participantsByUser = new Map<string, Set<string>>(); // user_id -> set<event_id>
     let attendedByUser = new Map<string, Set<string>>();
     if (eventIds.length > 0) {
-      const { data: participants } = await supabase
-        .from('event_participants')
-        .select('event_id, user_id')
-        .in('event_id', eventIds)
-        .in('user_id', userIds);
-      for (const p of participants || []) {
+      // 開催済みイベントが多くても URL 長・1000 行の上限で欠けないよう selectRowsIn で取得する
+      const [participants, attendance] = await Promise.all([
+        selectRowsIn(supabase, 'event_participants', 'event_id, user_id', 'event_id', eventIds, (q) => q.in('user_id', userIds)),
+        selectRowsIn(supabase, 'event_attendance', 'event_id, user_id', 'event_id', eventIds, (q) => q.in('user_id', userIds)),
+      ]);
+      for (const p of participants) {
         if (!participantsByUser.has(p.user_id)) participantsByUser.set(p.user_id, new Set());
         participantsByUser.get(p.user_id)!.add(p.event_id);
       }
-      const { data: attendance } = await supabase
-        .from('event_attendance')
-        .select('event_id, user_id')
-        .in('event_id', eventIds)
-        .in('user_id', userIds);
-      for (const a of attendance || []) {
+      for (const a of attendance) {
         if (!attendedByUser.has(a.user_id)) attendedByUser.set(a.user_id, new Set());
         attendedByUser.get(a.user_id)!.add(a.event_id);
       }
     }
 
-    // ユーザー名・アイコン
-    const { data: { users: allUsers } } = await supabase.auth.admin.listUsers({ perPage: 1000 });
-    const userMap = new Map((allUsers || []).map((u: any) => [u.id, u]));
+    // ユーザー名・アイコン (部門メンバーの分だけ。以前は listUsers で全ユーザーを取得していた)
+    const userMap = await fetchProfilesMap(supabase, userIds);
 
     const members = userIds
       .map((uid: string) => {
@@ -2845,15 +2947,11 @@ app.get("/make-server-04680042/meeting-minutes/:organizationId", async (c) => {
       return c.json({ error: '議事録の取得に失敗しました' }, 500);
     }
 
-    // PDFの署名URLを生成
-    const minutesWithUrls = await Promise.all((minutes || []).map(async (m: any) => {
-      let pdfUrl = '';
-      if (m.pdf_path) {
-        const { data: signed } = await supabase.storage
-          .from('meeting-minutes').createSignedUrl(m.pdf_path, 3600);
-        if (signed?.signedUrl) pdfUrl = signed.signedUrl;
-      }
-      return { ...m, pdf_url: pdfUrl };
+    // PDFの署名URLをまとめて発行 (以前は議事録ごとに createSignedUrl していた)
+    const signedByPath = await signStoragePaths(supabase, 'meeting-minutes', (minutes || []).map((m: any) => m.pdf_path), 3600);
+    const minutesWithUrls = (minutes || []).map((m: any) => ({
+      ...m,
+      pdf_url: (m.pdf_path && signedByPath.get(m.pdf_path)) || '',
     }));
 
     return c.json({ success: true, minutes: minutesWithUrls });
@@ -5571,35 +5669,28 @@ app.get("/make-server-04680042/organizations/:organizationId/attendance-matrix",
       }
       return out;
     };
-    if (eventIds.length > 0) {
-      const parts = await fetchAllByEvents('event_participants');
-      parts.forEach((p: any) => {
-        if (!participantsByUser.has(p.user_id)) participantsByUser.set(p.user_id, new Set());
-        participantsByUser.get(p.user_id)!.add(p.event_id);
-        participantCountByEvent.set(p.event_id, (participantCountByEvent.get(p.event_id) || 0) + 1);
-      });
-      const atts = await fetchAllByEvents('event_attendance');
-      atts.forEach((a: any) => {
-        if (!attendedByUser.has(a.user_id)) attendedByUser.set(a.user_id, new Set());
-        attendedByUser.get(a.user_id)!.add(a.event_id);
-      });
-      const hopes = await fetchAllByEvents('event_hopefuls');
-      hopes.forEach((h: any) => {
-        if (!hopefulsByUser.has(h.user_id)) hopefulsByUser.set(h.user_id, new Set());
-        hopefulsByUser.get(h.user_id)!.add(h.event_id);
-      });
-    }
-
-    // 5) ユーザー名 + プロフィール（listUsers をページングして1000件超でも漏らさない）
-    const userMap = new Map<string, any>();
-    let page = 1;
-    while (page <= 20) {
-      const { data: pageData } = await supabase.auth.admin.listUsers({ page, perPage: 1000 });
-      const us = pageData?.users || [];
-      us.forEach((u: any) => userMap.set(u.id, u));
-      if (us.length < 1000) break;
-      page++;
-    }
+    // 3)〜4) と 5) ユーザー名 + プロフィール は互いに独立なので並列に取得する。
+    // 5) は団体メンバーの分だけ public_user_profiles から引く
+    // (以前は listUsers をページングして全ユーザーを Auth サーバーから取得していた)
+    const [parts, atts, hopes, userMap] = await Promise.all([
+      eventIds.length > 0 ? fetchAllByEvents('event_participants') : Promise.resolve([]),
+      eventIds.length > 0 ? fetchAllByEvents('event_attendance') : Promise.resolve([]),
+      eventIds.length > 0 ? fetchAllByEvents('event_hopefuls') : Promise.resolve([]),
+      fetchProfilesMap(supabase, memberIds),
+    ]);
+    parts.forEach((p: any) => {
+      if (!participantsByUser.has(p.user_id)) participantsByUser.set(p.user_id, new Set());
+      participantsByUser.get(p.user_id)!.add(p.event_id);
+      participantCountByEvent.set(p.event_id, (participantCountByEvent.get(p.event_id) || 0) + 1);
+    });
+    atts.forEach((a: any) => {
+      if (!attendedByUser.has(a.user_id)) attendedByUser.set(a.user_id, new Set());
+      attendedByUser.get(a.user_id)!.add(a.event_id);
+    });
+    hopes.forEach((h: any) => {
+      if (!hopefulsByUser.has(h.user_id)) hopefulsByUser.set(h.user_id, new Set());
+      hopefulsByUser.get(h.user_id)!.add(h.event_id);
+    });
 
     // 6) 部門（グループ分け用）
     const { data: deptListRes } = await supabase
@@ -6370,33 +6461,35 @@ app.get("/make-server-04680042/projects/:organizationId", async (c) => {
       return c.json({ error: 'プロジェクトの取得に失敗しました' }, 500);
     }
 
-    // 全ユーザー名を一度だけ取得してマップ化（担当者・作成者ごとの
-    // auth.admin.getUserById 呼び出し（N+1）を回避して高速化）
-    const { data: allUsersForNames } = await supabase.auth.admin.listUsers({ perPage: 1000 });
-    const userNameMap = new Map<string, string>(
-      (allUsersForNames?.users || []).map((u: any) => [u.id, u.user_metadata?.name || 'Unknown'])
-    );
+    // 担当者・作成者の名前は、必要なユーザーだけ public_user_profiles から引く
+    // (以前は listUsers で全ユーザーを Auth サーバーから取得していた)
+    const userNameMap = new Map<string, string>();
+    const loadNames = async (ids: (string | null | undefined)[]) => {
+      const missing = ids.filter((id) => id && !userNameMap.has(id as string));
+      const profiles = await fetchProfilesMap(supabase, missing);
+      for (const [id, profile] of profiles) userNameMap.set(id, profile.user_metadata?.name || 'Unknown');
+    };
     const getName = (id: string) => userNameMap.get(id) || 'Unknown';
 
     // 各プロジェクトの担当者・タスク・タスク担当者をまとめて取得（N+1を回避）
+    // (selectRowsIn は 1000 行を超えても欠けず、プロジェクト・タスクが多くても URL が長くなりすぎない)
     const ownProjectIds = (projects || []).map((p: { id: string }) => p.id);
-    const [projAssigneeRes, ownTaskRes] = await Promise.all([
-      ownProjectIds.length > 0
-        ? supabase.from('project_assignees').select('project_id, user_id').in('project_id', ownProjectIds)
-        : Promise.resolve({ data: [] }),
-      ownProjectIds.length > 0
-        ? supabase.from('project_tasks').select('*').in('project_id', ownProjectIds).order('created_at', { ascending: true })
-        : Promise.resolve({ data: [] }),
-    ]);
-    const ownTaskRows = (ownTaskRes.data || []) as Array<{ id: string; project_id: string; created_by: string; completed: boolean }>;
+    const [ownProjAssigneeRows, ownTaskRows] = await Promise.all([
+      selectRowsIn(supabase, 'project_assignees', 'project_id, user_id', 'project_id', ownProjectIds),
+      selectRowsIn(supabase, 'project_tasks', '*', 'project_id', ownProjectIds, (q) => q.order('created_at', { ascending: true })),
+    ]) as [Array<{ project_id: string; user_id: string }>, Array<{ id: string; project_id: string; created_by: string; completed: boolean }>];
     const ownTaskIds = ownTaskRows.map((t) => t.id);
-    const { data: ownTaskAssigneeRows } = ownTaskIds.length > 0
-      ? await supabase.from('task_assignees').select('task_id, user_id').in('task_id', ownTaskIds)
-      : { data: [] };
+    const ownTaskAssigneeRows = await selectRowsIn(supabase, 'task_assignees', 'task_id, user_id', 'task_id', ownTaskIds);
+    await loadNames([
+      ...(projects || []).map((p: { created_by: string }) => p.created_by),
+      ...ownProjAssigneeRows.map((r) => r.user_id),
+      ...ownTaskRows.map((t) => t.created_by),
+      ...ownTaskAssigneeRows.map((r: { user_id: string }) => r.user_id),
+    ]);
 
     // project_id / task_id ごとに担当者をグループ化
     const projAssigneeMap = new Map<string, string[]>();
-    for (const r of (projAssigneeRes.data || []) as Array<{ project_id: string; user_id: string }>) {
+    for (const r of ownProjAssigneeRows) {
       const arr = projAssigneeMap.get(r.project_id) || [];
       arr.push(r.user_id);
       projAssigneeMap.set(r.project_id, arr);
@@ -6498,13 +6591,15 @@ app.get("/make-server-04680042/projects/:organizationId", async (c) => {
 
           // source org の connections を KV から取得
           const sourceConnectionsMap = new Map<string, string[]>();
+          let sourceConnectionValues = new Map<string, any>();
+          try {
+            sourceConnectionValues = await kvGetMany(supabase, sourceOrgIds.map((sid) => `org_connections:${sid}`));
+          } catch (e) {
+            console.error('Source org connections fetch error:', e);
+          }
           for (const sid of sourceOrgIds) {
-            try {
-              const conns = await kv.get(`org_connections:${sid}`);
-              sourceConnectionsMap.set(sid, Array.isArray(conns) ? conns : []);
-            } catch {
-              sourceConnectionsMap.set(sid, []);
-            }
+            const conns = sourceConnectionValues.get(`org_connections:${sid}`);
+            sourceConnectionsMap.set(sid, Array.isArray(conns) ? conns : []);
           }
 
           // 5) 候補 assignee 全員の所属 orgs 一覧を取得
@@ -6558,62 +6653,57 @@ app.get("/make-server-04680042/projects/:organizationId", async (c) => {
           if (crossProjects && crossProjects.length > 0) {
             // 他団体名を取得するためorg IDをまとめる
             const orgIds = [...new Set(crossProjects.map((p: { organization_id: string }) => p.organization_id))];
-            const orgNameMap: Record<string, string> = {};
-            for (const oid of orgIds) {
-              const { data: orgData } = await supabase
-                .from('organizations')
-                .select('name')
-                .eq('id', oid)
-                .single();
-              if (orgData) orgNameMap[oid as string] = orgData.name;
-            }
-
-            crossOrgProjects = await Promise.all(
-              crossProjects.map(async (project: { id: string; created_by: string; organization_id: string }) => {
-                const { data: assignees } = await supabase
-                  .from('project_assignees')
-                  .select('user_id')
-                  .eq('project_id', project.id);
-
-                const assigneeDetails = (assignees || []).map((a: { user_id: string }) => ({
-                  id: a.user_id,
-                  name: getName(a.user_id),
-                }));
-
-                const { data: tasks } = await supabase
-                  .from('project_tasks')
-                  .select('*')
-                  .eq('project_id', project.id)
-                  .order('created_at', { ascending: true });
-
-                const tasksWithAssignees = await Promise.all(
-                  (tasks || []).map(async (task: { id: string; created_by: string }) => {
-                    const { data: taskAssignees } = await supabase
-                      .from('task_assignees')
-                      .select('user_id')
-                      .eq('task_id', task.id);
-                    const taskAssigneeDetails = (taskAssignees || []).map((ta: { user_id: string }) => ({
-                      id: ta.user_id,
-                      name: getName(ta.user_id),
-                    }));
-                    return { ...task, assignees: taskAssigneeDetails, createdByName: getName(task.created_by) };
-                  })
-                );
-
-                const completedTasks = tasksWithAssignees.filter((t: { completed: boolean }) => t.completed).length;
-                const progress = tasksWithAssignees.length > 0 ? Math.round((completedTasks / tasksWithAssignees.length) * 100) : 0;
-
-                return {
-                  ...project,
-                  assignees: assigneeDetails,
-                  tasks: tasksWithAssignees,
-                  progress,
-                  createdByName: getName(project.created_by),
-                  source_organization_id: project.organization_id,
-                  source_organization_name: orgNameMap[project.organization_id] || 'Unknown',
-                };
-              })
+            // 他団体名・担当者・タスクを、プロジェクト数やタスク数に関係なく数往復でまとめて取得する
+            // (以前はプロジェクトごと・タスクごとに問い合わせていた)
+            const crossProjectIds = crossProjects.map((p: { id: string }) => p.id);
+            const [orgRows, crossAssigneeRows, crossTaskRows] = await Promise.all([
+              selectRowsIn(supabase, 'organizations', 'id, name', 'id', orgIds),
+              selectRowsIn(supabase, 'project_assignees', 'project_id, user_id', 'project_id', crossProjectIds),
+              selectRowsIn(supabase, 'project_tasks', '*', 'project_id', crossProjectIds, (q) => q.order('created_at', { ascending: true })),
+            ]);
+            const crossTaskAssigneeRows = await selectRowsIn(
+              supabase, 'task_assignees', 'task_id, user_id', 'task_id', crossTaskRows.map((t: { id: string }) => t.id),
             );
+            await loadNames([
+              ...crossProjects.map((p: { created_by: string }) => p.created_by),
+              ...crossAssigneeRows.map((r: { user_id: string }) => r.user_id),
+              ...crossTaskRows.map((t: { created_by: string }) => t.created_by),
+              ...crossTaskAssigneeRows.map((r: { user_id: string }) => r.user_id),
+            ]);
+
+            const orgNameMap: Record<string, string> = {};
+            for (const o of orgRows as Array<{ id: string; name: string }>) orgNameMap[o.id] = o.name;
+            const crossAssigneesByProject = groupRowsBy(crossAssigneeRows, 'project_id');
+            const crossTasksByProject = groupRowsBy(crossTaskRows, 'project_id');
+            const crossTaskAssigneesByTask = groupRowsBy(crossTaskAssigneeRows, 'task_id');
+
+            crossOrgProjects = crossProjects.map((project: { id: string; created_by: string; organization_id: string }) => {
+              const assigneeDetails = (crossAssigneesByProject.get(project.id) || []).map((a: { user_id: string }) => ({
+                id: a.user_id,
+                name: getName(a.user_id),
+              }));
+
+              const tasksWithAssignees = (crossTasksByProject.get(project.id) || []).map((task: { id: string; created_by: string }) => {
+                const taskAssigneeDetails = (crossTaskAssigneesByTask.get(task.id) || []).map((ta: { user_id: string }) => ({
+                  id: ta.user_id,
+                  name: getName(ta.user_id),
+                }));
+                return { ...task, assignees: taskAssigneeDetails, createdByName: getName(task.created_by) };
+              });
+
+              const completedTasks = tasksWithAssignees.filter((t: { completed: boolean }) => t.completed).length;
+              const progress = tasksWithAssignees.length > 0 ? Math.round((completedTasks / tasksWithAssignees.length) * 100) : 0;
+
+              return {
+                ...project,
+                assignees: assigneeDetails,
+                tasks: tasksWithAssignees,
+                progress,
+                createdByName: getName(project.created_by),
+                source_organization_id: project.organization_id,
+                source_organization_name: orgNameMap[project.organization_id] || 'Unknown',
+              };
+            });
           }
         }
       }
@@ -6636,11 +6726,15 @@ app.get("/make-server-04680042/projects/:organizationId", async (c) => {
 
       // 各 source org の connections と members
       const conns: Record<string, string[]> = {};
+      let connectionValues = new Map<string, any>();
+      try {
+        connectionValues = await kvGetMany(supabase, [...allSourceOrgIds].map((sid) => `org_connections:${sid}`));
+      } catch (e) {
+        console.error('Involved orgs connections fetch error:', e);
+      }
       for (const sid of allSourceOrgIds) {
-        try {
-          const arr = await kv.get(`org_connections:${sid}`);
-          conns[sid] = Array.isArray(arr) ? arr : [];
-        } catch { conns[sid] = []; }
+        const arr = connectionValues.get(`org_connections:${sid}`);
+        conns[sid] = Array.isArray(arr) ? arr : [];
       }
       const sourceMembersByOrg: Record<string, Set<string>> = {};
       if (allSourceOrgIds.size > 0) {
@@ -9132,22 +9226,18 @@ app.get("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId
       comments = todoComments || [];
     }
 
-    // 各コメントにユーザー名を追加
-    const commentsWithUser = await Promise.all(
-      comments.map(async (comment) => {
-        const { data: userData } = await supabase.auth.admin.getUserById(comment.user_id);
-        return {
-          id: comment.id,
-          task_id: taskId,
-          user_id: comment.user_id,
-          content: comment.content,
-          created_at: comment.created_at,
-          updated_at: comment.created_at,
-          userName: userData?.user?.user_metadata?.name || 'Unknown',
-          isOwn: comment.user_id === user.id,
-        };
-      })
-    );
+    // 各コメントにユーザー名を追加 (投稿者の名前をまとめて 1 回で取得。以前はコメントごとに Auth へ getUserById)
+    const commenterProfiles = await fetchProfilesMap(supabase, comments.map((comment) => comment.user_id));
+    const commentsWithUser = comments.map((comment) => ({
+      id: comment.id,
+      task_id: taskId,
+      user_id: comment.user_id,
+      content: comment.content,
+      created_at: comment.created_at,
+      updated_at: comment.created_at,
+      userName: commenterProfiles.get(comment.user_id)?.user_metadata?.name || 'Unknown',
+      isOwn: comment.user_id === user.id,
+    }));
 
     return c.json({
       success: true,
@@ -11560,76 +11650,48 @@ app.get("/make-server-04680042/manuals/:organizationId", async (c) => {
       return c.json({ error: 'マニュアルの取得に失敗しました' }, 500);
     }
 
-    // ユーザー一覧を取得
-    const { data: allUsers } = await supabase.auth.admin.listUsers({ perPage: 1000 });
+    // 「特定メンバー」共有のマニュアルの共有先を 1 回でまとめて取得する
+    // (以前はマニュアルごとに、自分が共有先か・共有先一覧をそれぞれ問い合わせていた)
+    const specificManualIds = (manuals || [])
+      .filter((manual: any) => manual.share_type === 'specific')
+      .map((manual: any) => manual.id);
+    const sharedMemberRows = await selectRowsIn(
+      supabase, 'manual_shared_members', 'manual_id, user_id', 'manual_id', specificManualIds,
+    );
+    const sharedMembersByManual = groupRowsBy(sharedMemberRows, 'manual_id');
 
-    // アクセス権限でフィルタリングし、作成者名を追加
-    const filteredManuals = await Promise.all((manuals || []).map(async (manual) => {
-      // 作成者名を取得
-      const creator = allUsers?.users?.find(u => u.id === manual.created_by);
-      const createdByName = creator?.user_metadata?.name || 'Unknown';
-
-      // アクセス権限チェック
-      let hasAccess = false;
-
-      if (manual.share_type === 'all') {
-        // 全体公開
-        hasAccess = true;
-      } else if (manual.share_type === 'admin') {
-        // 管理者のみ
-        hasAccess = membership.role === 'admin';
-      } else if (manual.share_type === 'specific') {
-        // 特定メンバー
-        const { data: sharedMember } = await supabase
-          .from('manual_shared_members')
-          .select('id')
-          .eq('manual_id', manual.id)
-          .eq('user_id', user.id)
-          .single();
-
-        hasAccess = !!sharedMember || manual.created_by === user.id;
-      }
-
+    // アクセス権限でフィルタリング
+    const visibleManuals = (manuals || []).filter((manual: any) => {
       // 作成者は常にアクセス可能
-      if (manual.created_by === user.id) {
-        hasAccess = true;
-      }
-
-      if (!hasAccess) return null;
-
-      // 共有メンバー情報を取得
-      let sharedMembers: { id: string; name: string }[] = [];
+      if (manual.created_by === user.id) return true;
+      if (manual.share_type === 'all') return true; // 全体公開
+      if (manual.share_type === 'admin') return membership.role === 'admin'; // 管理者のみ
       if (manual.share_type === 'specific') {
-        const { data: members } = await supabase
-          .from('manual_shared_members')
-          .select('user_id')
-          .eq('manual_id', manual.id);
-
-        sharedMembers = (members || []).map(m => {
-          const u = allUsers?.users?.find(usr => usr.id === m.user_id);
-          return {
-            id: m.user_id,
-            name: u?.user_metadata?.name || 'Unknown',
-          };
-        });
+        // 特定メンバー
+        return (sharedMembersByManual.get(manual.id) || []).some((m: { user_id: string }) => m.user_id === user.id);
       }
+      return false;
+    });
 
-      // タップ後のホワイトアウトを無くすため、ここで署名URL (1時間有効) を生成しておく
-      // 議事録機能と同じ事前配布パターン
-      let pdfUrl = '';
-      if (manual.file_path) {
-        const { data: signed } = await supabase.storage
-          .from('manuals')
-          .createSignedUrl(manual.file_path, 3600);
-        if (signed?.signedUrl) pdfUrl = signed.signedUrl;
-      }
+    // 作成者・共有先の名前は必要な人だけ引く (以前は listUsers で全ユーザーを Auth から取得していた)。
+    // タップ後のホワイトアウトを無くすため、ここで署名URL (1時間有効) を生成しておく (議事録機能と同じ事前配布パターン)
+    const [profiles, signedByPath] = await Promise.all([
+      fetchProfilesMap(supabase, [
+        ...visibleManuals.map((manual: any) => manual.created_by),
+        ...visibleManuals.flatMap((manual: any) =>
+          manual.share_type === 'specific' ? (sharedMembersByManual.get(manual.id) || []).map((m: { user_id: string }) => m.user_id) : []),
+      ]),
+      signStoragePaths(supabase, 'manuals', visibleManuals.map((manual: any) => manual.file_path), 3600),
+    ]);
+    const nameOf = (id: string) => profiles.get(id)?.user_metadata?.name || 'Unknown';
 
-      return {
-        ...manual,
-        createdByName,
-        sharedMembers,
-        pdf_url: pdfUrl,
-      };
+    const filteredManuals = visibleManuals.map((manual: any) => ({
+      ...manual,
+      createdByName: nameOf(manual.created_by),
+      sharedMembers: manual.share_type === 'specific'
+        ? (sharedMembersByManual.get(manual.id) || []).map((m: { user_id: string }) => ({ id: m.user_id, name: nameOf(m.user_id) }))
+        : [],
+      pdf_url: (manual.file_path && signedByPath.get(manual.file_path)) || '',
     }));
 
     // nullを除去
@@ -17546,10 +17608,13 @@ app.get("/make-server-04680042/organizations/:organizationId/connections", async
     const connectionsKey = `org_connections:${organizationId}`;
     const connectionIds = await kv.get(connectionsKey) || [];
 
-    // 各接続の詳細情報を取得
+    // 各接続の詳細情報をまとめて取得 (以前は接続ごとに直列で kv.get していた)
+    const connectionDataByKey = await kvGetMany(
+      supabase, Array.from(connectionIds, (targetOrgId) => `org_connection:${organizationId}:${targetOrgId}`),
+    );
     const connections = [];
     for (const targetOrgId of connectionIds) {
-      const connectionData = await kv.get(`org_connection:${organizationId}:${targetOrgId}`);
+      const connectionData = connectionDataByKey.get(`org_connection:${organizationId}:${targetOrgId}`);
       if (connectionData) {
         connections.push({
           id: targetOrgId,
@@ -18552,19 +18617,25 @@ app.get("/make-server-04680042/invite-links/:organizationId", async (c) => {
     const orgLinksKey = `org_invite_links:${organizationId}`;
     const tokens = await kv.get(orgLinksKey) || [];
 
+    // 各リンクの詳細をまとめて取得 (以前はトークンごとに直列で kv.get / kv.del していた)
+    const linkDataByKey = await kvGetMany(supabase, Array.from(tokens, (token) => `invite_link:${token}`));
     const inviteLinks = [];
     const validTokens = [];
+    const expiredKeys: string[] = [];
     for (const token of tokens) {
-      const linkData = await kv.get(`invite_link:${token}`);
+      const linkData = linkDataByKey.get(`invite_link:${token}`);
       if (linkData) {
         // 期限切れのものは除外・削除
         if (!linkData.permanent && linkData.expiresAt && new Date(linkData.expiresAt) < new Date()) {
-          await kv.del(`invite_link:${token}`);
+          expiredKeys.push(`invite_link:${token}`);
         } else {
           inviteLinks.push(linkData);
           validTokens.push(token);
         }
       }
+    }
+    if (expiredKeys.length > 0) {
+      await kv.mdel(expiredKeys);
     }
 
     // クリーンアップ: 有効なトークンのみ保持
@@ -18681,20 +18752,19 @@ app.get('/make-server-04680042/accounting/:organizationId/budget-items', async (
       .eq('status', 'delete_requested')
       .lt('delete_requested_at', expiredBudgetCutoff);
 
-    if (expiredBudgetItems && expiredBudgetItems.length > 0) {
-      for (const expired of expiredBudgetItems) {
-        await supabase
-          .from('budget_items')
-          .update({
-            status: expired.previous_status || 'approved',
-            delete_requested_by: null,
-            delete_requested_by_name: null,
-            delete_requested_at: null,
-            previous_status: null,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', expired.id);
-      }
+    // 戻し先のステータスごとに 1 回の update にまとめる (以前は 1 件ずつ直列に update していた)
+    for (const [restoreStatus, ids] of groupIdsByRestoreStatus(expiredBudgetItems, 'approved')) {
+      await supabase
+        .from('budget_items')
+        .update({
+          status: restoreStatus,
+          delete_requested_by: null,
+          delete_requested_by_name: null,
+          delete_requested_at: null,
+          previous_status: null,
+          updated_at: new Date().toISOString(),
+        })
+        .in('id', ids);
     }
 
     // 24時間経過した削除申請を自動破棄（支出伺い）
@@ -18705,20 +18775,18 @@ app.get('/make-server-04680042/accounting/:organizationId/budget-items', async (
       .eq('status', 'delete_requested')
       .lt('delete_requested_at', expiredBudgetCutoff);
 
-    if (expiredExpenses && expiredExpenses.length > 0) {
-      for (const expired of expiredExpenses) {
-        await supabase
-          .from('expense_requests')
-          .update({
-            status: expired.previous_status || 'settlement_pending',
-            delete_requested_by: null,
-            delete_requested_by_name: null,
-            delete_requested_at: null,
-            previous_status: null,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', expired.id);
-      }
+    for (const [restoreStatus, ids] of groupIdsByRestoreStatus(expiredExpenses, 'settlement_pending')) {
+      await supabase
+        .from('expense_requests')
+        .update({
+          status: restoreStatus,
+          delete_requested_by: null,
+          delete_requested_by_name: null,
+          delete_requested_at: null,
+          previous_status: null,
+          updated_at: new Date().toISOString(),
+        })
+        .in('id', ids);
     }
 
     // 予算項目取得
@@ -18730,15 +18798,19 @@ app.get('/make-server-04680042/accounting/:organizationId/budget-items', async (
 
     if (error) throw error;
 
-    // 各項目の支出合計・件数を算出
-    const itemsWithSpent = await Promise.all((items || []).map(async (item: any) => {
-      const { data: expenses } = await supabase
-        .from('expense_requests')
-        .select('amount, status, settled_amount, change_amount')
-        .eq('budget_item_id', item.id)
-        .in('status', ['pending', 'settlement_pending', 'settlement_review', 'settled', 'delete_requested']);
-
-      const allExpenses = expenses || [];
+    // 全項目の支出を 1 回でまとめて取得し、項目ごとに合計・件数を算出する
+    // (以前は予算項目ごとに expense_requests へ問い合わせていた。取得に失敗したら 0 円と返さず 500 にする)
+    const expenseRows = await selectRowsIn(
+      supabase,
+      'expense_requests',
+      'budget_item_id, amount, status, settled_amount, change_amount',
+      'budget_item_id',
+      (items || []).map((item: any) => item.id),
+      (q) => q.in('status', ['pending', 'settlement_pending', 'settlement_review', 'settled', 'delete_requested']),
+    );
+    const expensesByItem = groupRowsBy(expenseRows, 'budget_item_id');
+    const itemsWithSpent = (items || []).map((item: any) => {
+      const allExpenses = expensesByItem.get(item.id) || [];
       const spentAmount = allExpenses
         .filter((e: any) => ['settlement_pending', 'settlement_review', 'settled', 'delete_requested'].includes(e.status))
         .reduce((sum: number, e: any) => {
@@ -18759,7 +18831,7 @@ app.get('/make-server-04680042/accounting/:organizationId/budget-items', async (
         settlement_pending_count: settlementPendingCount,
         settlement_review_count: settlementReviewCount,
       };
-    }));
+    });
 
     return c.json({ items: itemsWithSpent });
   } catch (error) {
@@ -21697,13 +21769,22 @@ app.get("/make-server-04680042/organizations/:organizationId/schedule-polls", as
       return c.json({ error: '一覧の取得に失敗しました' }, 500);
     }
 
-    // 回答数を取得
-    const withCounts = await Promise.all((polls || []).map(async (p: any) => {
+    // 回答数をまとめて取得 (以前は調査ごとに count クエリを投げていた)。
+    // 1 つの調査で 1000 件以上の回答がある場合だけ、その調査を従来どおり count で数え直す
+    const responseRows = await selectRowsIn(
+      supabase, 'schedule_poll_responses', 'poll_id', 'poll_id', (polls || []).map((p: any) => p.id),
+    );
+    const responseCountByPoll = new Map<string, number>();
+    for (const row of responseRows) responseCountByPoll.set(row.poll_id, (responseCountByPoll.get(row.poll_id) || 0) + 1);
+    await Promise.all([...responseCountByPoll].filter(([, n]) => n >= POSTGREST_MAX_ROWS).map(async ([pollId]) => {
       const { count } = await supabase
         .from('schedule_poll_responses')
         .select('id', { count: 'exact', head: true })
-        .eq('poll_id', p.id);
-      return { ...p, responseCount: count || 0, isOwner: p.created_by === user.id };
+        .eq('poll_id', pollId);
+      responseCountByPoll.set(pollId, count || 0);
+    }));
+    const withCounts = (polls || []).map((p: any) => ({
+      ...p, responseCount: responseCountByPoll.get(p.id) || 0, isOwner: p.created_by === user.id,
     }));
 
     return c.json({ success: true, polls: withCounts, isAdmin: membership.role === 'admin' || membership.role === 'attendance_manager' });
