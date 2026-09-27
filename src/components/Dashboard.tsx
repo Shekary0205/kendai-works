@@ -1,23 +1,8 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react';
 import { Calendar, Newspaper, Users, Settings, LogOut, ArrowLeft, Plus, Folder, BookOpen, Megaphone, X, Check, Trash2, Clock, Loader2, Package, ClipboardList, Building2, Wallet, Home, Menu, FileText, RefreshCw, HardDrive, Mail, ShieldCheck, Eye, KeyRound } from 'lucide-react';
 import { ConfirmDialog } from './ConfirmDialog';
-import { SharedCalendar } from './SharedCalendar';
-import { Settings as SettingsComponent } from './Settings';
-import { MemberManagement } from './MemberManagement';
-import { Board } from './Board';
 import { Notifications, NotificationBadge, type Notification } from './Notifications';
-import { ProjectManagement } from './ProjectManagement';
-import { ManualManagement } from './ManualManagement';
-import { ScheduleAdjustment } from './ScheduleAdjustment';
-import { EquipmentManagement } from './EquipmentManagement';
-import { Survey } from './Survey';
-import { AccountingManagement } from './AccountingManagement';
 import { AttendanceSection } from './AttendanceSection';
-import { MeetingMinutes } from './MeetingMinutes';
-import { DepartmentMembers } from './DepartmentMembers';
-import { GoogleDriveSettings } from './GoogleDriveSettings';
-import { GmailSettings } from './GmailSettings';
-import { GoogleAuth } from './GoogleAuth';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { useIOSPWA } from '../hooks/useIOSPWA';
@@ -49,6 +34,33 @@ interface DashboardProps {
   onOrganizationJoined?: (org: Organization) => void;
   pendingNotificationLink?: string | null;
   onClearPendingNotificationLink?: () => void;
+}
+
+// タブ・「その他」配下の各画面は初回表示に不要なため、開いたときに別ファイルとして読み込む
+// (各画面は名前付き export のため default に詰め替える)
+const SharedCalendar = lazy(() => import('./SharedCalendar').then(m => ({ default: m.SharedCalendar })));
+const SettingsComponent = lazy(() => import('./Settings').then(m => ({ default: m.Settings })));
+const MemberManagement = lazy(() => import('./MemberManagement').then(m => ({ default: m.MemberManagement })));
+const Board = lazy(() => import('./Board').then(m => ({ default: m.Board })));
+const ProjectManagement = lazy(() => import('./ProjectManagement').then(m => ({ default: m.ProjectManagement })));
+const ManualManagement = lazy(() => import('./ManualManagement').then(m => ({ default: m.ManualManagement })));
+const ScheduleAdjustment = lazy(() => import('./ScheduleAdjustment').then(m => ({ default: m.ScheduleAdjustment })));
+const EquipmentManagement = lazy(() => import('./EquipmentManagement').then(m => ({ default: m.EquipmentManagement })));
+const Survey = lazy(() => import('./Survey').then(m => ({ default: m.Survey })));
+const AccountingManagement = lazy(() => import('./AccountingManagement').then(m => ({ default: m.AccountingManagement })));
+const MeetingMinutes = lazy(() => import('./MeetingMinutes').then(m => ({ default: m.MeetingMinutes })));
+const DepartmentMembers = lazy(() => import('./DepartmentMembers').then(m => ({ default: m.DepartmentMembers })));
+const GoogleDriveSettings = lazy(() => import('./GoogleDriveSettings').then(m => ({ default: m.GoogleDriveSettings })));
+const GmailSettings = lazy(() => import('./GmailSettings').then(m => ({ default: m.GmailSettings })));
+const GoogleAuth = lazy(() => import('./GoogleAuth').then(m => ({ default: m.GoogleAuth })));
+
+// 画面のコードを読み込んでいる間の表示
+function ViewLoading() {
+  return (
+    <div className="flex items-center justify-center py-16">
+      <Loader2 className="w-8 h-8 text-indigo-600 animate-spin" />
+    </div>
+  );
 }
 
 // 全体通知の絵文字リアクション（記名）。
@@ -1631,56 +1643,62 @@ export function Dashboard({
 
         {/* ボード */}
         <div style={{ display: activeTab === 'board' ? 'block' : 'none' }} className="h-full relative overflow-hidden animate-view-fade">
-          <Board
-            organizationName={organizationName}
-            organizationId={organizationId}
-            currentUserId={userId}
-            currentUserName={userName}
-            currentUserRole={currentUserRole}
-            organizationMembers={members}
-            initialPostId={boardInitialPostId || undefined}
-            onClearInitialPost={() => setBoardInitialPostId(null)}
-            onMessagesRead={() => markNotificationsByTypeAsRead(['board_post', 'board_comment'])}
-            onDetailChange={setInBoardDetail}
-          />
+          <Suspense fallback={<ViewLoading />}>
+            <Board
+              organizationName={organizationName}
+              organizationId={organizationId}
+              currentUserId={userId}
+              currentUserName={userName}
+              currentUserRole={currentUserRole}
+              organizationMembers={members}
+              initialPostId={boardInitialPostId || undefined}
+              onClearInitialPost={() => setBoardInitialPostId(null)}
+              onMessagesRead={() => markNotificationsByTypeAsRead(['board_post', 'board_comment'])}
+              onDetailChange={setInBoardDetail}
+            />
+          </Suspense>
         </div>
 
         {/* スケジュール */}
         <div style={{ display: activeTab === 'calendar' ? 'flex' : 'none' }} className="h-full flex-col overflow-y-auto animate-view-fade">
           <div className="px-4 py-4">
-            <SharedCalendar
-              organizationName={organizationName}
-              organizationId={organizationId}
-              organizationMembers={members}
-              currentUserId={userId}
-              userRole={currentUserRole}
-              onNavigateToTask={handleNavigateToTask}
-              initialShowTasks={showTasksOnCalendar}
-              onShowTasksChange={setShowTasksOnCalendar}
-              onModalOpenChange={setInCalendarModal}
-            />
+            <Suspense fallback={<ViewLoading />}>
+              <SharedCalendar
+                organizationName={organizationName}
+                organizationId={organizationId}
+                organizationMembers={members}
+                currentUserId={userId}
+                userRole={currentUserRole}
+                onNavigateToTask={handleNavigateToTask}
+                initialShowTasks={showTasksOnCalendar}
+                onShowTasksChange={setShowTasksOnCalendar}
+                onModalOpenChange={setInCalendarModal}
+              />
+            </Suspense>
           </div>
         </div>
 
         {/* プロジェクト */}
         <div style={{ display: activeTab === 'projects' ? 'flex' : 'none' }} className="h-full flex-col overflow-y-auto animate-view-fade">
           <div className="px-4 py-4">
-            <ProjectManagement
-              organizationName={organizationName}
-              organizationId={organizationId}
-              organizationMembers={members.map(m => ({ id: m.id, name: m.name }))}
-              crossOrgMemberGroups={crossOrgMemberGroups}
-              currentUserId={userId}
-              currentUserRole={currentUserRole}
-              initialSelectedTaskId={selectedTaskId || undefined}
-              initialSelectedProjectId={selectedProjectId || undefined}
-              onClearSelection={handleClearTaskSelection}
-              unreadTaskNotifications={notifications
-                .filter(n => !n.read && (n.type === 'task_assigned' || n.type === 'task_comment') && n.relatedId)
-                .map(n => ({ notificationId: n.id, relatedId: n.relatedId! }))}
-              onTaskNotificationsRead={(ids) => markNotificationsByIdsAsRead(ids)}
-              onModalOpenChange={setInProjectModal}
-            />
+            <Suspense fallback={<ViewLoading />}>
+              <ProjectManagement
+                organizationName={organizationName}
+                organizationId={organizationId}
+                organizationMembers={members.map(m => ({ id: m.id, name: m.name }))}
+                crossOrgMemberGroups={crossOrgMemberGroups}
+                currentUserId={userId}
+                currentUserRole={currentUserRole}
+                initialSelectedTaskId={selectedTaskId || undefined}
+                initialSelectedProjectId={selectedProjectId || undefined}
+                onClearSelection={handleClearTaskSelection}
+                unreadTaskNotifications={notifications
+                  .filter(n => !n.read && (n.type === 'task_assigned' || n.type === 'task_comment') && n.relatedId)
+                  .map(n => ({ notificationId: n.id, relatedId: n.relatedId! }))}
+                onTaskNotificationsRead={(ids) => markNotificationsByIdsAsRead(ids)}
+                onModalOpenChange={setInProjectModal}
+              />
+            </Suspense>
           </div>
         </div>
 
@@ -1989,52 +2007,58 @@ export function Dashboard({
           （ルート直下）で描画する。上余白は全機能で「safe-area + 16px」に統一。 */}
       {activeTab === 'more' && moreSubView === 'accounting' && (
         <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 16px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
-          <AccountingManagement
-            organizationName={organizationName}
-            organizationId={organizationId}
-            currentUserId={userId}
-            currentUserName={userName}
-            currentUserRole={currentUserRole}
-            onBack={() => window.history.back()}
-            initialExpenseId={initialExpenseId}
-            onInitialExpenseHandled={() => setInitialExpenseId(null)}
-          />
+          <Suspense fallback={<ViewLoading />}>
+            <AccountingManagement
+              organizationName={organizationName}
+              organizationId={organizationId}
+              currentUserId={userId}
+              currentUserName={userName}
+              currentUserRole={currentUserRole}
+              onBack={() => window.history.back()}
+              initialExpenseId={initialExpenseId}
+              onInitialExpenseHandled={() => setInitialExpenseId(null)}
+            />
+          </Suspense>
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'survey' && (
         <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 16px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
-          <Survey
-            organizationName={organizationName}
-            organizationId={organizationId}
-            currentUserId={userId}
-            currentUserName={userName}
-            onBack={() => window.history.back()}
-            onSurveyResponded={(surveyId) => {
-              const surveyNotifications = notifications.filter(n => !n.read && n.type === 'survey' && n.relatedId === surveyId);
-              if (surveyNotifications.length > 0) markNotificationsByIdsAsRead(surveyNotifications.map(n => n.id));
-            }}
-            onSurveyClosed={(surveyId) => {
-              // 締め切られたアンケートを「未回答アンケート」カードや
-              // バッジから即座に消すため、関連通知を既読化する
-              const surveyNotifications = notifications.filter(n => !n.read && n.type === 'survey' && n.relatedId === surveyId);
-              if (surveyNotifications.length > 0) markNotificationsByIdsAsRead(surveyNotifications.map(n => n.id));
-            }}
-            initialSurveyId={initialSurveyId}
-            onInitialSurveyHandled={() => setInitialSurveyId(null)}
-            organizationMembers={members.map(m => ({ id: m.id, name: m.name }))}
-            crossOrgMemberGroups={crossOrgMemberGroups}
-          />
+          <Suspense fallback={<ViewLoading />}>
+            <Survey
+              organizationName={organizationName}
+              organizationId={organizationId}
+              currentUserId={userId}
+              currentUserName={userName}
+              onBack={() => window.history.back()}
+              onSurveyResponded={(surveyId) => {
+                const surveyNotifications = notifications.filter(n => !n.read && n.type === 'survey' && n.relatedId === surveyId);
+                if (surveyNotifications.length > 0) markNotificationsByIdsAsRead(surveyNotifications.map(n => n.id));
+              }}
+              onSurveyClosed={(surveyId) => {
+                // 締め切られたアンケートを「未回答アンケート」カードや
+                // バッジから即座に消すため、関連通知を既読化する
+                const surveyNotifications = notifications.filter(n => !n.read && n.type === 'survey' && n.relatedId === surveyId);
+                if (surveyNotifications.length > 0) markNotificationsByIdsAsRead(surveyNotifications.map(n => n.id));
+              }}
+              initialSurveyId={initialSurveyId}
+              onInitialSurveyHandled={() => setInitialSurveyId(null)}
+              organizationMembers={members.map(m => ({ id: m.id, name: m.name }))}
+              crossOrgMemberGroups={crossOrgMemberGroups}
+            />
+          </Suspense>
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'equipment' && (
         <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 16px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
-          <EquipmentManagement
-            organizationName={organizationName}
-            organizationId={organizationId}
-            currentUserRole={currentUserRole}
-            onBack={() => window.history.back()}
-            onModalOpenChange={setInEquipmentModal}
-          />
+          <Suspense fallback={<ViewLoading />}>
+            <EquipmentManagement
+              organizationName={organizationName}
+              organizationId={organizationId}
+              currentUserRole={currentUserRole}
+              onBack={() => window.history.back()}
+              onModalOpenChange={setInEquipmentModal}
+            />
+          </Suspense>
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'manual' && (
@@ -2043,14 +2067,16 @@ export function Dashboard({
             <button onClick={() => window.history.back()} className="mb-3 flex items-center text-gray-600 hover:text-gray-900 text-sm">
               <ArrowLeft className="w-4 h-4 mr-1" />戻る
             </button>
-            <ManualManagement
-              organizationName={organizationName}
-              organizationId={organizationId}
-              organizationMembers={members}
-              currentUserId={userId}
-              currentUserRole={currentUserRole}
-              onModalOpenChange={setInManualModal}
-            />
+            <Suspense fallback={<ViewLoading />}>
+              <ManualManagement
+                organizationName={organizationName}
+                organizationId={organizationId}
+                organizationMembers={members}
+                currentUserId={userId}
+                currentUserRole={currentUserRole}
+                onModalOpenChange={setInManualModal}
+              />
+            </Suspense>
           </div>
         </div>
       )}
@@ -2060,101 +2086,115 @@ export function Dashboard({
             <button onClick={() => window.history.back()} className="mb-3 flex items-center text-gray-600 hover:text-gray-900 text-sm">
               <ArrowLeft className="w-4 h-4 mr-1" />戻る
             </button>
-            <ScheduleAdjustment
-              organizationName={organizationName}
-              organizationId={organizationId}
-              currentUserId={userId}
-              currentUserName={userName}
-              currentUserRole={currentUserRole}
-              onBack={() => window.history.back()}
-            />
+            <Suspense fallback={<ViewLoading />}>
+              <ScheduleAdjustment
+                organizationName={organizationName}
+                organizationId={organizationId}
+                currentUserId={userId}
+                currentUserName={userName}
+                currentUserRole={currentUserRole}
+                onBack={() => window.history.back()}
+              />
+            </Suspense>
           </div>
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'drive' && (
         <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <div className="px-4 py-4">
-            <GoogleDriveSettings
-              organizationId={organizationId}
-              organizationName={organizationName}
-              currentUserRole={currentUserRole}
-              initialFolder={driveInitialFolder}
-              onBack={() => {
-                setDriveInitialFolder(null);
-                window.history.back();
-              }}
-            />
+            <Suspense fallback={<ViewLoading />}>
+              <GoogleDriveSettings
+                organizationId={organizationId}
+                organizationName={organizationName}
+                currentUserRole={currentUserRole}
+                initialFolder={driveInitialFolder}
+                onBack={() => {
+                  setDriveInitialFolder(null);
+                  window.history.back();
+                }}
+              />
+            </Suspense>
           </div>
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'gmail' && (
         <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <div className="px-4 py-4">
-            <GmailSettings
-              organizationId={organizationId}
-              organizationName={organizationName}
-              currentUserId={userId}
-              currentUserName={userName}
-              currentUserRole={currentUserRole}
-              onBack={() => window.history.back()}
-            />
+            <Suspense fallback={<ViewLoading />}>
+              <GmailSettings
+                organizationId={organizationId}
+                organizationName={organizationName}
+                currentUserId={userId}
+                currentUserName={userName}
+                currentUserRole={currentUserRole}
+                onBack={() => window.history.back()}
+              />
+            </Suspense>
           </div>
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'googleAuth' && (
         <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <div className="px-4 py-4">
-            <GoogleAuth
-              organizationId={organizationId}
-              organizationName={organizationName}
-              currentUserRole={currentUserRole}
-              onBack={() => window.history.back()}
-            />
+            <Suspense fallback={<ViewLoading />}>
+              <GoogleAuth
+                organizationId={organizationId}
+                organizationName={organizationName}
+                currentUserRole={currentUserRole}
+                onBack={() => window.history.back()}
+              />
+            </Suspense>
           </div>
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'members' && (
         <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 16px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
-          <MemberManagement
-            organizationName={organizationName}
-            organizationId={organizationId}
-            currentUser={userName}
-            currentUserId={userId}
-            currentUserRole={currentUserRole}
-            onBack={() => window.history.back()}
-            onModalOpenChange={setInMembersDetailView}
-          />
+          <Suspense fallback={<ViewLoading />}>
+            <MemberManagement
+              organizationName={organizationName}
+              organizationId={organizationId}
+              currentUser={userName}
+              currentUserId={userId}
+              currentUserRole={currentUserRole}
+              onBack={() => window.history.back()}
+              onModalOpenChange={setInMembersDetailView}
+            />
+          </Suspense>
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'settings' && (
         <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 16px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
-          <SettingsComponent
-            organizationName={organizationName}
-            organizationId={organizationId}
-            currentUser={userName}
-            currentUserId={userId}
-            currentUserRole={currentUserRole}
-            onBack={() => window.history.back()}
-            onOrganizationJoined={onOrganizationJoined}
-            onOrganizationDeleted={onBackToOrganizationSelector}
-            onModalOpenChange={setInSettingsModal}
-          />
+          <Suspense fallback={<ViewLoading />}>
+            <SettingsComponent
+              organizationName={organizationName}
+              organizationId={organizationId}
+              currentUser={userName}
+              currentUserId={userId}
+              currentUserRole={currentUserRole}
+              onBack={() => window.history.back()}
+              onOrganizationJoined={onOrganizationJoined}
+              onOrganizationDeleted={onBackToOrganizationSelector}
+              onModalOpenChange={setInSettingsModal}
+            />
+          </Suspense>
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'adminSettings' && currentUserRole === 'admin' && (
         <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 16px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
-          <SettingsComponent
-            mode="admin"
-            organizationName={organizationName}
-            organizationId={organizationId}
-            currentUser={userName}
-            currentUserId={userId}
-            currentUserRole={currentUserRole}
-            onBack={() => window.history.back()}
-            onOrganizationJoined={onOrganizationJoined}
-            onOrganizationDeleted={onBackToOrganizationSelector}
-            onModalOpenChange={setInSettingsModal}
-          />
+          <Suspense fallback={<ViewLoading />}>
+            <SettingsComponent
+              mode="admin"
+              organizationName={organizationName}
+              organizationId={organizationId}
+              currentUser={userName}
+              currentUserId={userId}
+              currentUserRole={currentUserRole}
+              onBack={() => window.history.back()}
+              onOrganizationJoined={onOrganizationJoined}
+              onOrganizationDeleted={onBackToOrganizationSelector}
+              onModalOpenChange={setInSettingsModal}
+            />
+          </Suspense>
         </div>
       )}
 
@@ -2162,14 +2202,16 @@ export function Dashboard({
       {showMeetingMinutes && (
         <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <div className="px-4 py-4">
-            <MeetingMinutes
-              organizationId={organizationId}
-              organizationName={organizationName}
-              currentUserId={userId}
-              currentUserRole={currentUserRole}
-              onBack={() => window.history.back()}
-              onModalOpenChange={setInMeetingMinutesModal}
-            />
+            <Suspense fallback={<ViewLoading />}>
+              <MeetingMinutes
+                organizationId={organizationId}
+                organizationName={organizationName}
+                currentUserId={userId}
+                currentUserRole={currentUserRole}
+                onBack={() => window.history.back()}
+                onModalOpenChange={setInMeetingMinutesModal}
+              />
+            </Suspense>
           </div>
         </div>
       )}
@@ -2178,11 +2220,13 @@ export function Dashboard({
       {showDeptMembers && (
         <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <div className="px-4 py-4">
-            <DepartmentMembers
-              organizationId={organizationId}
-              onBack={() => window.history.back()}
-              onModalOpenChange={setInDeptMembersSubView}
-            />
+            <Suspense fallback={<ViewLoading />}>
+              <DepartmentMembers
+                organizationId={organizationId}
+                onBack={() => window.history.back()}
+                onModalOpenChange={setInDeptMembersSubView}
+              />
+            </Suspense>
           </div>
         </div>
       )}

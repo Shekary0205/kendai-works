@@ -1,14 +1,6 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { createClient } from './utils/supabase/client';
 import { LoginForm } from './components/LoginForm';
-import { RegistrationForm } from './components/RegistrationForm';
-import { InviteLanding } from './components/InviteLanding';
-import { PasswordResetForm } from './components/PasswordResetForm';
-import { UpdatePasswordForm } from './components/UpdatePasswordForm';
-import { OrganizationSelector } from './components/OrganizationSelector';
-import { Dashboard } from './components/Dashboard';
-import { ScheduleResponse } from './components/ScheduleResponse';
-import { SurveyResponse } from './components/SurveyResponse';
 import { Calendar, Newspaper, Users, X, Smartphone, Bell, Check } from 'lucide-react';
 import logoImage from 'figma:asset/338bfdeb86299bc349401f922f97a4d9c57b8c84.png';
 import { projectId, publicAnonKey } from './utils/supabase/info';
@@ -16,6 +8,18 @@ import { useIOSPWA } from './hooks/useIOSPWA';
 import { prefetchDashboardData } from './utils/dataCache';
 import { setNativePushUserId } from './utils/nativePushNotification';
 import { applyTheme, bindThemeScope, fetchUserTheme, getCachedUserTheme, getThemeChoiceSeq, DEFAULT_THEME } from './utils/theme';
+
+// ログイン画面以外は開いたときに別ファイルとして読み込む
+// (各画面は名前付き export のため default に詰め替える)
+const loadDashboard = () => import('./components/Dashboard');
+const Dashboard = lazy(() => loadDashboard().then(m => ({ default: m.Dashboard })));
+const OrganizationSelector = lazy(() => import('./components/OrganizationSelector').then(m => ({ default: m.OrganizationSelector })));
+const RegistrationForm = lazy(() => import('./components/RegistrationForm').then(m => ({ default: m.RegistrationForm })));
+const InviteLanding = lazy(() => import('./components/InviteLanding').then(m => ({ default: m.InviteLanding })));
+const PasswordResetForm = lazy(() => import('./components/PasswordResetForm').then(m => ({ default: m.PasswordResetForm })));
+const UpdatePasswordForm = lazy(() => import('./components/UpdatePasswordForm').then(m => ({ default: m.UpdatePasswordForm })));
+const ScheduleResponse = lazy(() => import('./components/ScheduleResponse').then(m => ({ default: m.ScheduleResponse })));
+const SurveyResponse = lazy(() => import('./components/SurveyResponse').then(m => ({ default: m.SurveyResponse })));
 
 type ScreenType = 'login' | 'register' | 'inviteLanding' | 'passwordReset' | 'updatePassword' | 'organizationSelector' | 'dashboard' | 'scheduleResponse' | 'surveyResponse';
 
@@ -56,6 +60,12 @@ function loadCachedOrganization(): Organization | null {
   } catch {}
   return null;
 }
+
+// 前回ログインしていた端末は起動直後にダッシュボードを出すので、
+// React の描画を待たずにダッシュボードのコードの読み込みを始めておく
+try {
+  if (localStorage.getItem(CACHED_USER_DATA_KEY)) loadDashboard().catch(() => {});
+} catch {}
 
 export default function App() {
   const cachedUser = loadCachedUserData();
@@ -961,37 +971,44 @@ export default function App() {
     };
   }, [handleNotificationFromOutside]);
 
-  if (loading) {
-    return (
-      <div
-        data-app-shell="auth" className="bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex items-center justify-center"
-        style={{ minHeight: isIOSPWA ? `${viewportHeight}px` : '100vh' }}
-      >
-        <div className="text-center">
-          <div className="inline-block animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600"></div>
-          <p className="mt-4 text-gray-600">読み込み中...</p>
-        </div>
+  // 読み込み中の全画面表示 (画面のコードを読み込んでいる間も同じ表示を使う)
+  const fullScreenLoading = (
+    <div
+      data-app-shell="auth" className="bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex items-center justify-center"
+      style={{ minHeight: isIOSPWA ? `${viewportHeight}px` : '100vh' }}
+    >
+      <div className="text-center">
+        <div className="inline-block animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600"></div>
+        <p className="mt-4 text-gray-600">読み込み中...</p>
       </div>
-    );
+    </div>
+  );
+
+  if (loading) {
+    return fullScreenLoading;
   }
 
   // 日程調整（調整さん風）公開回答ページ。ログイン状態に関わらずリンクから表示する。
   if (currentScreen === 'scheduleResponse' && scheduleToken) {
     return (
-      <ScheduleResponse
-        token={scheduleToken}
-        onExit={() => { window.location.href = window.location.pathname; }}
-      />
+      <Suspense fallback={fullScreenLoading}>
+        <ScheduleResponse
+          token={scheduleToken}
+          onExit={() => { window.location.href = window.location.pathname; }}
+        />
+      </Suspense>
     );
   }
 
   // アンケート（調整さん風）公開回答ページ。ログイン状態に関わらずリンクから表示する。
   if (currentScreen === 'surveyResponse' && surveyToken) {
     return (
-      <SurveyResponse
-        token={surveyToken}
-        onExit={() => { window.location.href = window.location.pathname; }}
-      />
+      <Suspense fallback={fullScreenLoading}>
+        <SurveyResponse
+          token={surveyToken}
+          onExit={() => { window.location.href = window.location.pathname; }}
+        />
+      </Suspense>
     );
   }
 
@@ -1014,58 +1031,60 @@ export default function App() {
             </p>
           </div>
 
-          {/* 招待ランディング: 加入リンクを未ログインで開いたとき */}
-          {currentScreen === 'inviteLanding' && (
-            <InviteLanding
-              organizationName={(() => {
-                try {
-                  const d = localStorage.getItem('pendingInviteData');
-                  return d ? (JSON.parse(d).organizationName || 'この団体') : 'この団体';
-                } catch { return 'この団体'; }
-              })()}
-              onLogin={() => setCurrentScreen('login')}
-              onRegister={() => setCurrentScreen('register')}
-            />
-          )}
+          <Suspense fallback={<div className="flex justify-center py-8"><div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600"></div></div>}>
+            {/* 招待ランディング: 加入リンクを未ログインで開いたとき */}
+            {currentScreen === 'inviteLanding' && (
+              <InviteLanding
+                organizationName={(() => {
+                  try {
+                    const d = localStorage.getItem('pendingInviteData');
+                    return d ? (JSON.parse(d).organizationName || 'この団体') : 'この団体';
+                  } catch { return 'この団体'; }
+                })()}
+                onLogin={() => setCurrentScreen('login')}
+                onRegister={() => setCurrentScreen('register')}
+              />
+            )}
 
-          {/* フォームの切り替え */}
-          {currentScreen === 'login' && (
-            <LoginForm
-              onSwitchToRegister={() => { setPendingVerifyEmail(null); setCurrentScreen('register'); }}
-              onSwitchToPasswordReset={() => setCurrentScreen('passwordReset')}
-              onLogin={handleLogin}
-              inviteLinkData={(() => {
-                try {
-                  const d = localStorage.getItem('pendingInviteData');
-                  return d ? JSON.parse(d) : undefined;
-                } catch { return undefined; }
-              })()}
-            />
-          )}
-          {currentScreen === 'register' && (
-            <RegistrationForm
-              onSwitchToLogin={() => { setPendingVerifyEmail(null); setCurrentScreen('login'); }}
-              pendingVerifyEmail={pendingVerifyEmail}
-              inviteLinkData={
-                (() => {
-                  const data = localStorage.getItem('pendingInviteData');
-                  if (data) {
-                    try { return JSON.parse(data); } catch { return undefined; }
-                  }
-                  return undefined;
-                })()
-              }
-            />
-          )}
-          {currentScreen === 'passwordReset' && (
-            <PasswordResetForm onSwitchToLogin={() => setCurrentScreen('login')} />
-          )}
-          {currentScreen === 'updatePassword' && (
-            <UpdatePasswordForm onSwitchToLogin={() => {
-              setRecoveryMode(false);
-              setCurrentScreen('login');
-            }} />
-          )}
+            {/* フォームの切り替え */}
+            {currentScreen === 'login' && (
+              <LoginForm
+                onSwitchToRegister={() => { setPendingVerifyEmail(null); setCurrentScreen('register'); }}
+                onSwitchToPasswordReset={() => setCurrentScreen('passwordReset')}
+                onLogin={handleLogin}
+                inviteLinkData={(() => {
+                  try {
+                    const d = localStorage.getItem('pendingInviteData');
+                    return d ? JSON.parse(d) : undefined;
+                  } catch { return undefined; }
+                })()}
+              />
+            )}
+            {currentScreen === 'register' && (
+              <RegistrationForm
+                onSwitchToLogin={() => { setPendingVerifyEmail(null); setCurrentScreen('login'); }}
+                pendingVerifyEmail={pendingVerifyEmail}
+                inviteLinkData={
+                  (() => {
+                    const data = localStorage.getItem('pendingInviteData');
+                    if (data) {
+                      try { return JSON.parse(data); } catch { return undefined; }
+                    }
+                    return undefined;
+                  })()
+                }
+              />
+            )}
+            {currentScreen === 'passwordReset' && (
+              <PasswordResetForm onSwitchToLogin={() => setCurrentScreen('login')} />
+            )}
+            {currentScreen === 'updatePassword' && (
+              <UpdatePasswordForm onSwitchToLogin={() => {
+                setRecoveryMode(false);
+                setCurrentScreen('login');
+              }} />
+            )}
+          </Suspense>
 
           {/* 機能紹介 */}
           {currentScreen === 'login' && (
@@ -1099,13 +1118,15 @@ export default function App() {
   if (currentScreen === 'organizationSelector') {
     return (
       <>
-        <OrganizationSelector
-          userOrganizations={userData.organizations}
-          onSelectOrganization={handleSelectOrganization}
-          onOrganizationCreated={handleOrganizationCreated}
-          onLogout={handleLogout}
-          userName={userData.name}
-        />
+        <Suspense fallback={fullScreenLoading}>
+          <OrganizationSelector
+            userOrganizations={userData.organizations}
+            onSelectOrganization={handleSelectOrganization}
+            onOrganizationCreated={handleOrganizationCreated}
+            onLogout={handleLogout}
+            userName={userData.name}
+          />
+        </Suspense>
         {/* 初回ログインガイドモーダル */}
         {showFirstLoginGuide && (
           <FirstLoginGuideModal onClose={() => setShowFirstLoginGuide(false)} />
@@ -1118,18 +1139,20 @@ export default function App() {
   if (currentScreen === 'dashboard' && selectedOrganization) {
     return (
       <>
-        <Dashboard
-          organizationName={selectedOrganization.name}
-          organizationId={selectedOrganization.id}
-          userName={userData.name}
-          userId={userData.id}
-          onBackToOrganizationSelector={handleBackToOrganizationSelector}
-          onLogout={handleLogout}
-          onPasswordReset={handlePasswordReset}
-          onOrganizationJoined={handleOrganizationJoined}
-          pendingNotificationLink={pendingNotificationLink}
-          onClearPendingNotificationLink={() => setPendingNotificationLink(null)}
-        />
+        <Suspense fallback={fullScreenLoading}>
+          <Dashboard
+            organizationName={selectedOrganization.name}
+            organizationId={selectedOrganization.id}
+            userName={userData.name}
+            userId={userData.id}
+            onBackToOrganizationSelector={handleBackToOrganizationSelector}
+            onLogout={handleLogout}
+            onPasswordReset={handlePasswordReset}
+            onOrganizationJoined={handleOrganizationJoined}
+            pendingNotificationLink={pendingNotificationLink}
+            onClearPendingNotificationLink={() => setPendingNotificationLink(null)}
+          />
+        </Suspense>
         {/* 初回ログインガイドモーダル */}
         {showFirstLoginGuide && (
           <FirstLoginGuideModal onClose={() => setShowFirstLoginGuide(false)} />

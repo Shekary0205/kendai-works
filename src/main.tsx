@@ -17,6 +17,20 @@ import { applyTheme, getStoredTheme } from "./utils/theme";
 // App.tsx がその団体のテーマへ切り替える
 applyTheme(getStoredTheme());
 
+// 画面ごとのコードは開いたときに別ファイルとして読み込む。新しいバージョンのデプロイ後、
+// 開きっぱなしの古い画面が消えた旧ファイルを読もうとして失敗した場合は、再読み込みして
+// 最新版に切り替える (通信断などで失敗が続くときに再読み込みを繰り返さないよう 10 秒あける)
+window.addEventListener('vite:preloadError', (event) => {
+  const key = 'kw-chunk-reload-at';
+  try {
+    const last = Number(sessionStorage.getItem(key) || 0);
+    if (Date.now() - last < 10_000) return;
+    sessionStorage.setItem(key, String(Date.now()));
+  } catch {}
+  event.preventDefault();
+  window.location.reload();
+});
+
 // ネイティブ環境では Capacitor Preferences から localStorage へトークンを復元
 // Reactレンダー前に完了させて、最初のセッション読み取りで確実にトークンを返せるようにする
 async function bootstrap() {
