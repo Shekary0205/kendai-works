@@ -852,6 +852,22 @@ function groupRowsBy(rows: any[], key: string): Map<string, any[]> {
   return groups;
 }
 
+// 予算項目の「使用済み額」に数える支出伺いのステータス (承認待ち pending は含めない)
+const BUDGET_SPENT_STATUSES = ['settlement_pending', 'settlement_review', 'settled', 'delete_requested'];
+
+// 支出伺いの行から予算項目の使用済み額を合計する (決算済みは決算額、それ以外は申請額)
+// 予算項目一覧の残高表示と、支出伺い登録時の予算超過チェックで同じ計算を使う
+function sumBudgetSpent(rows: any[]): number {
+  return (rows || [])
+    .filter((e: any) => BUDGET_SPENT_STATUSES.includes(e.status))
+    .reduce((sum: number, e: any) => {
+      if (e.status === 'settled') {
+        return sum + Number(e.settled_amount || e.amount);
+      }
+      return sum + Number(e.amount);
+    }, 0);
+}
+
 // プロフィール一括取得ヘルパー（auth admin の getUserById/listUsers の N+1 を回避）
 // public_user_profiles ビューから必要なユーザーのみ取得し、auth user 互換の形で Map を返す。
 // 返り値: Map<id, { id, email, user_metadata: { name, faculty, department, course, grade, livingSituation, profileImageUrl, profile_image_url } }>
@@ -19966,14 +19982,7 @@ app.get('/make-server-04680042/accounting/:organizationId/budget-items', async (
     const expensesByItem = groupRowsBy(expenseRows, 'budget_item_id');
     const itemsWithSpent = (items || []).map((item: any) => {
       const allExpenses = expensesByItem.get(item.id) || [];
-      const spentAmount = allExpenses
-        .filter((e: any) => ['settlement_pending', 'settlement_review', 'settled', 'delete_requested'].includes(e.status))
-        .reduce((sum: number, e: any) => {
-          if (e.status === 'settled') {
-            return sum + Number(e.settled_amount || e.amount);
-          }
-          return sum + Number(e.amount);
-        }, 0);
+      const spentAmount = sumBudgetSpent(allExpenses);
       const pendingCount = allExpenses.filter((e: any) => e.status === 'pending').length;
       const settlementPendingCount = allExpenses.filter((e: any) => e.status === 'settlement_pending').length;
       const settlementReviewCount = allExpenses.filter((e: any) => e.status === 'settlement_review').length;
@@ -20674,7 +20683,7 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses', async (c) 
   }
 
   try {
-    const { budgetItemId, title, items, paymentMethod } = await c.req.json();
+    const { budgetItemId, title, items, paymentMethod, checkBudget, confirmOverBudget } = await c.req.json();
 
     if (!budgetItemId || !title || !items || !Array.isArray(items) || items.length === 0) {
       return c.json({ error: '全てのフィールドを入力してください' }, 400);
@@ -20694,13 +20703,38 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses', async (c) 
     // 予算項目が承認済みか確認
     const { data: budgetItem } = await supabase
       .from('budget_items')
-      .select('name, status')
+      .select('name, status, budget_amount')
       .eq('id', budgetItemId)
       .eq('organization_id', organizationId)
       .single();
 
     if (!budgetItem || budgetItem.status !== 'approved') {
       return c.json({ error: '指定された予算項目は利用できません' }, 400);
+    }
+
+    // 予算超過チェック（checkBudget: true を送るクライアントのみ）
+    // 申請額が予算残高を超える場合は 409 で残高を返し、利用者が確認ダイアログで同意したら
+    // confirmOverBudget: true を付けて再送してもらう。フラグを送らない旧クライアントは従来どおり登録できる。
+    if (checkBudget && !confirmOverBudget) {
+      const { data: spentRows, error: spentError } = await supabase
+        .from('expense_requests')
+        .select('amount, status, settled_amount')
+        .eq('budget_item_id', budgetItemId)
+        .in('status', BUDGET_SPENT_STATUSES);
+
+      if (spentError) throw spentError;
+
+      const remaining = Number(budgetItem.budget_amount) - sumBudgetSpent(spentRows || []);
+      if (totalAmount > remaining) {
+        return c.json({
+          error: `予算項目「${budgetItem.name}」の残高を超えています`,
+          code: 'BUDGET_EXCEEDED',
+          budgetItemName: budgetItem.name,
+          remaining,
+          amount: totalAmount,
+          overage: totalAmount - remaining,
+        }, 409);
+      }
     }
 
     const userName = user.user_metadata?.name || 'ユーザー';

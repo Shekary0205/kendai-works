@@ -3,6 +3,7 @@ import { ArrowLeft, Plus, Loader2, Wallet, CheckCircle2, XCircle, Clock, Chevron
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { fetchSWR, getCached } from '../utils/dataCache';
+import { authedFetch } from '../utils/authedFetch';
 import { useScrollMemory } from '../hooks/useScrollMemory';
 // ExcelJSは動的インポートで遅延ロード（初回ロード時間短縮のため）
 
@@ -426,30 +427,45 @@ export function AccountingManagement({
 
     setSubmitting(true);
     try {
-      const session = await getSession();
-      if (!session) return;
+      if (!(await getSession())) return;
 
-      const response = await fetch(`${apiBase}/expenses`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${session.access_token}`,
-        },
-        body: JSON.stringify({
-          budgetItemId: expenseBudgetItemId,
-          title: expenseTitle,
-          paymentMethod: expensePaymentMethod,
-          items: validItems.map(item => ({
-            name: item.name.trim(),
-            unitPrice: Number(item.unitPrice),
-            quantity: Number(item.quantity),
-            amount: Number(item.unitPrice) * Number(item.quantity),
-            note: (item.note || '').trim(),
-          })),
-        }),
-      });
+      const payload = {
+        budgetItemId: expenseBudgetItemId,
+        title: expenseTitle,
+        paymentMethod: expensePaymentMethod,
+        items: validItems.map(item => ({
+          name: item.name.trim(),
+          unitPrice: Number(item.unitPrice),
+          quantity: Number(item.quantity),
+          amount: Number(item.unitPrice) * Number(item.quantity),
+          note: (item.note || '').trim(),
+        })),
+      };
+      // 確認ダイアログを開いたまま時間が経つとトークンが失効しうるので、送信ごとに authedFetch で取り直す
+      const postExpense = (budgetFlags: { checkBudget?: boolean; confirmOverBudget?: boolean }) =>
+        authedFetch(`${apiBase}/expenses`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...payload, ...budgetFlags }),
+        });
 
-      const result = await response.json();
+      // 予算残高はサーバーで最新の値から判定する。超過(409)なら確認し、同意した場合だけ超過を承知の上で登録する
+      let response = await postExpense({ checkBudget: true });
+      let result = await response.json();
+      if (response.status === 409 && result.code === 'BUDGET_EXCEEDED') {
+        // 支出項目の選択肢に出す残高を、ダイアログと同じ最新の値にそろえる
+        fetchBudgetItems();
+        const confirmed = confirm(
+          `予算項目「${result.budgetItemName}」の予算を超えています。\n\n` +
+          `予算残高: ${formatCurrency(Number(result.remaining))}\n` +
+          `今回の申請額: ${formatCurrency(Number(result.amount))}\n` +
+          `超過額: ${formatCurrency(Number(result.overage))}\n\n` +
+          '予算を超えることを承知の上で、この支出伺いを提出しますか？'
+        );
+        if (!confirmed) return;
+        response = await postExpense({ confirmOverBudget: true });
+        result = await response.json();
+      }
       if (!response.ok) {
         alert(result.error || '登録に失敗しました');
         return;
