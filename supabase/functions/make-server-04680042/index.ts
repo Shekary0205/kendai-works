@@ -4817,18 +4817,18 @@ app.get("/make-server-04680042/events/:organizationId", async (c) => {
     }
 
     // 各イベントの参加者・共有団体・作成者名を「一括取得」して N+1 を回避
+    // (selectRowsIn で取る。素の .in() だと PostgREST の 1000 行上限で参加者が黙って欠け、
+    //  出席セクションで参加者に出席ボタンが出なくなる)
     const ownEvents = events || [];
     const ownEventIds = ownEvents.map((e: any) => e.id);
     const partsByEvent = new Map<string, string[]>();
     const sharedByEvent = new Map<string, string[]>();
     if (ownEventIds.length > 0) {
-      const { data: allParts } = await supabase
-        .from('event_participants').select('event_id, user_id').in('event_id', ownEventIds);
+      const allParts = await selectRowsIn(supabase, 'event_participants', 'event_id, user_id', 'event_id', ownEventIds);
       (allParts || []).forEach((p: any) => {
         const arr = partsByEvent.get(p.event_id) || []; arr.push(p.user_id); partsByEvent.set(p.event_id, arr);
       });
-      const { data: allShared } = await supabase
-        .from('event_shared_organizations').select('event_id, shared_organization_id').in('event_id', ownEventIds);
+      const allShared = await selectRowsIn(supabase, 'event_shared_organizations', 'event_id, shared_organization_id', 'event_id', ownEventIds);
       (allShared || []).forEach((s: any) => {
         const arr = sharedByEvent.get(s.event_id) || []; arr.push(s.shared_organization_id); sharedByEvent.set(s.event_id, arr);
       });
@@ -4875,8 +4875,7 @@ app.get("/make-server-04680042/events/:organizationId", async (c) => {
       const sharedIds = sharedList.map((e: any) => e.id);
       const sPartsByEvent = new Map<string, string[]>();
       if (sharedIds.length > 0) {
-        const { data: sParts } = await supabase
-          .from('event_participants').select('event_id, user_id').in('event_id', sharedIds);
+        const sParts = await selectRowsIn(supabase, 'event_participants', 'event_id, user_id', 'event_id', sharedIds);
         (sParts || []).forEach((p: any) => {
           const arr = sPartsByEvent.get(p.event_id) || []; arr.push(p.user_id); sPartsByEvent.set(p.event_id, arr);
         });

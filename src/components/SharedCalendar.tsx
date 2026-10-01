@@ -484,17 +484,29 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     const allEventIds = allEvents.map(e => e.id);
 
     // 4. 全イベントの participants を一括取得
+    // PostgREST は 1 回の応答を 1000 行で黙って打ち切る (HTTP 206)。全員参加のイベントが重なる月
+    // (2026-10 の藤龍祭で 1122 行) は後ろのイベントの参加者が 0 人に見え、その状態で編集・保存すると
+    // 参加者が消えていたため、range でページングして全件取る。
+    // 取得に失敗したら例外にする (参加者の欠けた一覧を表示・キャッシュしない)。
     const participantsByEvent: Record<string, string[]> = {};
     const allUserIds = new Set<string>();
     if (allEventIds.length > 0) {
-      const { data: parts } = await supabase
-        .from('event_participants')
-        .select('event_id, user_id')
-        .in('event_id', allEventIds);
-      for (const p of parts || []) {
-        if (!participantsByEvent[p.event_id]) participantsByEvent[p.event_id] = [];
-        participantsByEvent[p.event_id].push(p.user_id);
-        allUserIds.add(p.user_id);
+      const pageSize = 1000;
+      for (let from = 0; ; from += pageSize) {
+        const { data: parts, error: partsError } = await supabase
+          .from('event_participants')
+          .select('event_id, user_id')
+          .in('event_id', allEventIds)
+          .order('event_id', { ascending: true })
+          .order('user_id', { ascending: true })
+          .range(from, from + pageSize - 1);
+        if (partsError) throw partsError;
+        for (const p of parts || []) {
+          if (!participantsByEvent[p.event_id]) participantsByEvent[p.event_id] = [];
+          participantsByEvent[p.event_id].push(p.user_id);
+          allUserIds.add(p.user_id);
+        }
+        if (!parts || parts.length < pageSize) break;
       }
     }
     // 作成者の名前用にも追加
