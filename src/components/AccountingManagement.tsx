@@ -121,7 +121,7 @@ interface AccountingManagementProps {
   onInitialExpenseHandled?: () => void;
 }
 
-// 予算項目登録は独立したビューではなく、予算項目一覧左上の設定モーダル内のページになった
+// 予算項目登録は独立したビューではなく、予算項目一覧右上の設定モーダル内のページになった
 type ViewType = 'list' | 'addExpense' | 'budgetDetail' | 'expenseDetail';
 
 // カテゴリ色のプリセット（設定モーダルの色パレット）。カスタム色は <input type="color"> で指定できる
@@ -250,7 +250,7 @@ export function AccountingManagement({
   // 予算項目登録フォーム（設定モーダル内の「予算項目登録」ページで使う）
   const [budgetForm, setBudgetForm] = useState({ name: '', description: '', budgetAmount: '' });
 
-  // 会計設定モーダル（予算項目一覧の左上の歯車ボタン）: カテゴリ管理と予算項目登録
+  // 会計設定モーダル（予算項目一覧の右上の歯車ボタン）: カテゴリ管理と予算項目登録
   // 'home' = 設定トップ（予算項目登録ボタン＋カテゴリ管理）、'addBudget' = 予算項目登録フォーム
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [settingsPage, setSettingsPage] = useState<'home' | 'addBudget'>('home');
@@ -1996,7 +1996,7 @@ export function AccountingManagement({
             </div>
           </div>
 
-          {/* アクションボタン（予算項目登録は予算項目一覧の左上の設定モーダルへ移動した） */}
+          {/* アクションボタン（予算項目登録は予算項目一覧の右上の設定モーダルへ移動した） */}
           <div className="flex flex-wrap gap-2">
             <button
               onClick={() => { pushAccViewState('addExpense'); setView('addExpense'); }}
@@ -2042,20 +2042,20 @@ export function AccountingManagement({
 
         {/* 予算項目テーブル */}
         <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
-          {/* 一覧ヘッダー: 左上の設定（歯車）ボタンから会計設定モーダル（カテゴリ管理・予算項目登録）を開く */}
-          <div className="flex items-center gap-2 px-4 sm:px-6 py-3 border-b border-gray-200">
+          {/* 一覧ヘッダー: 右上の設定（歯車）ボタンから会計設定モーダル（カテゴリ管理・予算項目登録）を開く */}
+          <div className="flex items-center justify-between gap-2 px-4 sm:px-6 py-3 border-b border-gray-200">
+            <h3 className="text-gray-900" style={{ fontWeight: 700 }}>予算項目一覧</h3>
             {canManageCategories && (
               <button
                 type="button"
                 onClick={() => { setSettingsPage('home'); setShowSettingsModal(true); }}
-                className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+                className="p-2 hover:bg-gray-100 rounded-lg transition-colors flex-shrink-0"
                 title="会計設定（カテゴリ・予算項目登録）"
                 aria-label="会計設定"
               >
                 <Settings className="w-5 h-5 text-gray-600" />
               </button>
             )}
-            <h3 className="text-gray-900" style={{ fontWeight: 700 }}>予算項目一覧</h3>
           </div>
           {loading ? (
             <div className="flex items-center justify-center py-12">
@@ -2068,7 +2068,7 @@ export function AccountingManagement({
               </div>
               <p className="text-gray-600 text-center">予算項目がありません</p>
               {isAdmin && (
-                <p className="text-gray-400 text-sm mt-1 text-center">左上の設定（歯車）ボタンから「予算項目登録」を選んで登録してください</p>
+                <p className="text-gray-400 text-sm mt-1 text-center">右上の設定（歯車）ボタンから「予算項目登録」を選んで登録してください</p>
               )}
             </div>
           ) : (
@@ -2561,7 +2561,7 @@ export function AccountingManagement({
                 })()}
               </div>
             ) : canManageCategories ? (
-              <p className="text-gray-400 text-xs">カテゴリは予算項目一覧の左上の設定ボタンから登録できます</p>
+              <p className="text-gray-400 text-xs">カテゴリは予算項目一覧の右上の設定ボタンから登録できます</p>
             ) : null}
 
             {/* 支払方法 */}
