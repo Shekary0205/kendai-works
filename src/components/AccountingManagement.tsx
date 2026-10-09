@@ -414,6 +414,16 @@ export function AccountingManagement({
     fetchCategories();
   }, [organizationId]);
 
+  // 予算項目詳細の絞り込み: 選択中のカテゴリに該当する支出伺いが無くなったら（カテゴリ変更・削除など）「すべて」に戻す
+  // （チップは該当する支出伺いがあるカテゴリしか出さないので、選択だけ残ると解除できなくなる）
+  useEffect(() => {
+    if (detailCategoryFilter === 'all') return;
+    const stillValid = detailCategoryFilter === 'none'
+      ? detailExpenses.some(e => !e.category_id)
+      : detailExpenses.some(e => e.category_id === detailCategoryFilter);
+    if (!stillValid) setDetailCategoryFilter('all');
+  }, [detailExpenses, detailCategoryFilter]);
+
   // 更新ボタン/プルダウン更新で再取得
   useEffect(() => {
     const onRefresh = () => {
@@ -2707,16 +2717,28 @@ export function AccountingManagement({
 
   // ===== ビュー: 予算項目詳細 =====
   if (view === 'budgetDetail' && selectedBudget) {
-    // カテゴリ絞り込み。チップには登録済みカテゴリに加え、一覧側にだけ残っているカテゴリ（取得前など）も含める
-    const filterCategories: { id: string; name: string; color: string }[] = categories.map(c => ({ id: c.id, name: c.name, color: c.color }));
+    // カテゴリ絞り込み。チップは「この予算項目の支出伺いに実際に付いているカテゴリ」だけ出す
+    // （該当する支出伺いが無いカテゴリのチップは出さない。登録順は categories の並びに合わせ、
+    //   一覧側にだけ残っているカテゴリ（取得前など）は末尾に加える）
+    const usedCategoryIds = new Set(detailExpenses.map(e => e.category_id).filter((id): id is string => !!id));
+    const filterCategories: { id: string; name: string; color: string }[] = categories
+      .filter(c => usedCategoryIds.has(c.id))
+      .map(c => ({ id: c.id, name: c.name, color: c.color }));
     for (const e of detailExpenses) {
       if (e.category_id && e.category_name && !filterCategories.some(c => c.id === e.category_id)) {
         filterCategories.push({ id: e.category_id, name: e.category_name, color: e.category_color || DEFAULT_CATEGORY_COLOR });
       }
     }
-    const showCategoryFilter = categories.length > 0 || detailExpenses.some(e => e.category_id);
+    // 「カテゴリなし」チップもカテゴリ無しの支出伺いがある時だけ。絞り込み行自体はカテゴリ付きの支出伺いが1件以上ある時だけ出す
+    const hasUncategorizedExpense = detailExpenses.some(e => !e.category_id);
+    const showCategoryFilter = filterCategories.length > 0;
+    // 選択中のカテゴリに該当する支出伺いが無くなった（カテゴリ変更・削除など）場合は「すべて」として扱う
+    const activeCategoryFilter =
+      detailCategoryFilter === 'all' ? 'all'
+      : detailCategoryFilter === 'none' ? (hasUncategorizedExpense ? 'none' : 'all')
+      : filterCategories.some(c => c.id === detailCategoryFilter) ? detailCategoryFilter : 'all';
     const filteredDetailExpenses = detailExpenses.filter(e =>
-      detailCategoryFilter === 'all' ? true : detailCategoryFilter === 'none' ? !e.category_id : e.category_id === detailCategoryFilter
+      activeCategoryFilter === 'all' ? true : activeCategoryFilter === 'none' ? !e.category_id : e.category_id === activeCategoryFilter
     );
     // 「すべて」「カテゴリなし」チップの色（bg-gray-900 等は index.css に無いので inline）
     const plainChipStyle = (selected: boolean): React.CSSProperties =>
@@ -2769,13 +2791,13 @@ export function AccountingManagement({
                   type="button"
                   onClick={() => setDetailCategoryFilter('all')}
                   className="px-3 py-1 rounded-full text-xs border flex-shrink-0 transition-colors"
-                  style={plainChipStyle(detailCategoryFilter === 'all')}
-                  aria-pressed={detailCategoryFilter === 'all'}
+                  style={plainChipStyle(activeCategoryFilter === 'all')}
+                  aria-pressed={activeCategoryFilter === 'all'}
                 >
                   すべて
                 </button>
                 {filterCategories.map((cat) => {
-                  const selected = detailCategoryFilter === cat.id;
+                  const selected = activeCategoryFilter === cat.id;
                   const safe = isHexColor(cat.color) ? cat.color : DEFAULT_CATEGORY_COLOR;
                   return (
                     <button
@@ -2783,7 +2805,7 @@ export function AccountingManagement({
                       type="button"
                       onClick={() => setDetailCategoryFilter(cat.id)}
                       className="rounded flex-shrink-0 inline-flex"
-                      style={{ padding: 0, border: 'none', background: 'transparent', boxShadow: selected ? `0 0 0 2px ${safe}` : 'none', opacity: selected || detailCategoryFilter === 'all' ? 1 : 0.6 }}
+                      style={{ padding: 0, border: 'none', background: 'transparent', boxShadow: selected ? `0 0 0 2px ${safe}` : 'none', opacity: selected || activeCategoryFilter === 'all' ? 1 : 0.6 }}
                       title={cat.name}
                       aria-pressed={selected}
                     >
@@ -2791,15 +2813,17 @@ export function AccountingManagement({
                     </button>
                   );
                 })}
-                <button
-                  type="button"
-                  onClick={() => setDetailCategoryFilter('none')}
-                  className="px-3 py-1 rounded-full text-xs border flex-shrink-0 transition-colors"
-                  style={plainChipStyle(detailCategoryFilter === 'none')}
-                  aria-pressed={detailCategoryFilter === 'none'}
-                >
-                  カテゴリなし
-                </button>
+                {hasUncategorizedExpense && (
+                  <button
+                    type="button"
+                    onClick={() => setDetailCategoryFilter('none')}
+                    className="px-3 py-1 rounded-full text-xs border flex-shrink-0 transition-colors"
+                    style={plainChipStyle(activeCategoryFilter === 'none')}
+                    aria-pressed={activeCategoryFilter === 'none'}
+                  >
+                    カテゴリなし
+                  </button>
+                )}
               </div>
             )}
           </div>
