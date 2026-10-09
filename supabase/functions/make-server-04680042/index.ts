@@ -19881,6 +19881,306 @@ async function notifyAdmins(
   }
 }
 
+// 0. カテゴリ（ラベル）
+//   支出伺いに付ける団体ごとのラベル（名前＋色）。登録/編集/削除は管理者・会計担当、閲覧はメンバー全員。
+//   カテゴリを削除しても支出伺いは残り、FK の ON DELETE SET NULL でカテゴリなしになる（migration 034）。
+const EXPENSE_CATEGORY_NAME_MAX = 30;
+const EXPENSE_CATEGORY_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+// カテゴリ名の検証。問題があればエラー文言、無ければ null を返す（呼び出し側で trim 済みの値を渡す）
+function validateExpenseCategoryName(name: string): string | null {
+  if (!name) return 'カテゴリ名を入力してください';
+  if (name.length > EXPENSE_CATEGORY_NAME_MAX) return `カテゴリ名は${EXPENSE_CATEGORY_NAME_MAX}文字以内で入力してください`;
+  return null;
+}
+
+// 0-1. GET /accounting/:organizationId/categories — カテゴリ一覧（全メンバー）
+app.get('/make-server-04680042/accounting/:organizationId/categories', async (c) => {
+  const organizationId = c.req.param('organizationId');
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+
+  if (!accessToken) {
+    return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+  }
+
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+
+  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  if (authError || !user) {
+    return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+  }
+
+  const { data: membership } = await supabase
+    .from('organization_members')
+    .select('role')
+    .eq('user_id', user.id)
+    .eq('organization_id', organizationId)
+    .single();
+
+  if (!membership) {
+    return c.json({ error: '権限がありません' }, 403);
+  }
+
+  try {
+    const { data: categories, error } = await supabase
+      .from('expense_categories')
+      .select('*')
+      .eq('organization_id', organizationId)
+      .order('sort_order', { ascending: true })
+      .order('created_at', { ascending: true });
+
+    if (error) throw error;
+
+    return c.json({ categories: categories || [] });
+  } catch (error) {
+    console.error('Expense categories fetch error:', error);
+    return c.json({ error: 'カテゴリの取得に失敗しました' }, 500);
+  }
+});
+
+// 0-2. POST /accounting/:organizationId/categories — カテゴリ追加（管理者・会計担当）
+app.post('/make-server-04680042/accounting/:organizationId/categories', async (c) => {
+  const organizationId = c.req.param('organizationId');
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+
+  if (!accessToken) {
+    return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+  }
+
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
+  if (authError || !user) {
+    return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+  }
+
+  const { data: membership } = await supabase
+    .from('organization_members')
+    .select('role')
+    .eq('user_id', user.id)
+    .eq('organization_id', organizationId)
+    .single();
+
+  if (!membership) {
+    return c.json({ error: '権限がありません' }, 403);
+  }
+  if (membership.role !== 'admin' && membership.role !== 'accountant') {
+    return c.json({ error: 'カテゴリの管理は管理者または会計担当のみ行えます' }, 403);
+  }
+
+  try {
+    const body = await c.req.json();
+    const name = String(body?.name ?? '').trim();
+    const nameError = validateExpenseCategoryName(name);
+    if (nameError) {
+      return c.json({ error: nameError }, 400);
+    }
+    const colorRaw = String(body?.color ?? '');
+    if (!EXPENSE_CATEGORY_COLOR_RE.test(colorRaw)) {
+      return c.json({ error: '色の形式が正しくありません' }, 400);
+    }
+    const color = colorRaw.toUpperCase();
+
+    // 並び順は団体内の現在の最大値 + 1（0 件なら 0）
+    const { data: last } = await supabase
+      .from('expense_categories')
+      .select('sort_order')
+      .eq('organization_id', organizationId)
+      .order('sort_order', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const sortOrder = last ? Number(last.sort_order) + 1 : 0;
+
+    const { data: category, error } = await supabase
+      .from('expense_categories')
+      .insert({
+        organization_id: organizationId,
+        name,
+        color,
+        sort_order: sortOrder,
+        created_by: user.id,
+        created_by_name: user.user_metadata?.name || 'ユーザー',
+      })
+      .select()
+      .single();
+
+    if (error) {
+      // UNIQUE(organization_id, name) 違反
+      if (error.code === '23505') {
+        return c.json({ error: '同じ名前のカテゴリが既にあります' }, 409);
+      }
+      throw error;
+    }
+
+    return c.json({ success: true, category });
+  } catch (error) {
+    console.error('Expense category creation error:', error);
+    return c.json({ error: 'カテゴリの追加に失敗しました' }, 500);
+  }
+});
+
+// 0-3. PUT /accounting/:organizationId/categories/:categoryId — カテゴリ更新（管理者・会計担当）
+app.put('/make-server-04680042/accounting/:organizationId/categories/:categoryId', async (c) => {
+  const organizationId = c.req.param('organizationId');
+  const categoryId = c.req.param('categoryId');
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+
+  if (!accessToken) {
+    return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+  }
+
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
+  if (authError || !user) {
+    return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+  }
+
+  const { data: membership } = await supabase
+    .from('organization_members')
+    .select('role')
+    .eq('user_id', user.id)
+    .eq('organization_id', organizationId)
+    .single();
+
+  if (!membership) {
+    return c.json({ error: '権限がありません' }, 403);
+  }
+  if (membership.role !== 'admin' && membership.role !== 'accountant') {
+    return c.json({ error: 'カテゴリの管理は管理者または会計担当のみ行えます' }, 403);
+  }
+
+  try {
+    const body = await c.req.json();
+    const hasName = body?.name !== undefined && body?.name !== null;
+    const hasColor = body?.color !== undefined && body?.color !== null;
+    if (!hasName && !hasColor) {
+      return c.json({ error: '更新内容がありません' }, 400);
+    }
+
+    const updates: Record<string, any> = { updated_at: new Date().toISOString() };
+    if (hasName) {
+      const name = String(body.name).trim();
+      const nameError = validateExpenseCategoryName(name);
+      if (nameError) {
+        return c.json({ error: nameError }, 400);
+      }
+      updates.name = name;
+    }
+    if (hasColor) {
+      const colorRaw = String(body.color);
+      if (!EXPENSE_CATEGORY_COLOR_RE.test(colorRaw)) {
+        return c.json({ error: '色の形式が正しくありません' }, 400);
+      }
+      updates.color = colorRaw.toUpperCase();
+    }
+
+    // 団体内に存在するか確認（他団体のカテゴリ ID を指定された場合も 404）
+    const { data: existing } = await supabase
+      .from('expense_categories')
+      .select('id')
+      .eq('id', categoryId)
+      .eq('organization_id', organizationId)
+      .maybeSingle();
+
+    if (!existing) {
+      return c.json({ error: 'カテゴリが見つかりません' }, 404);
+    }
+
+    const { data: category, error } = await supabase
+      .from('expense_categories')
+      .update(updates)
+      .eq('id', categoryId)
+      .eq('organization_id', organizationId)
+      .select()
+      .single();
+
+    if (error) {
+      // 既存の別カテゴリと同じ名前に変更しようとした
+      if (error.code === '23505') {
+        return c.json({ error: '同じ名前のカテゴリが既にあります' }, 409);
+      }
+      throw error;
+    }
+
+    return c.json({ success: true, category });
+  } catch (error) {
+    console.error('Expense category update error:', error);
+    return c.json({ error: 'カテゴリの更新に失敗しました' }, 500);
+  }
+});
+
+// 0-4. DELETE /accounting/:organizationId/categories/:categoryId — カテゴリ削除（管理者・会計担当）
+//   付いていた支出伺いは FK の ON DELETE SET NULL でカテゴリなしになる（支出伺い自体は消えない）
+app.delete('/make-server-04680042/accounting/:organizationId/categories/:categoryId', async (c) => {
+  const organizationId = c.req.param('organizationId');
+  const categoryId = c.req.param('categoryId');
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+
+  if (!accessToken) {
+    return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+  }
+
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
+  if (authError || !user) {
+    return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+  }
+
+  const { data: membership } = await supabase
+    .from('organization_members')
+    .select('role')
+    .eq('user_id', user.id)
+    .eq('organization_id', organizationId)
+    .single();
+
+  if (!membership) {
+    return c.json({ error: '権限がありません' }, 403);
+  }
+  if (membership.role !== 'admin' && membership.role !== 'accountant') {
+    return c.json({ error: 'カテゴリの管理は管理者または会計担当のみ行えます' }, 403);
+  }
+
+  try {
+    const { data: existing } = await supabase
+      .from('expense_categories')
+      .select('id')
+      .eq('id', categoryId)
+      .eq('organization_id', organizationId)
+      .maybeSingle();
+
+    if (!existing) {
+      return c.json({ error: 'カテゴリが見つかりません' }, 404);
+    }
+
+    const { error } = await supabase
+      .from('expense_categories')
+      .delete()
+      .eq('id', categoryId)
+      .eq('organization_id', organizationId);
+
+    if (error) throw error;
+
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('Expense category deletion error:', error);
+    return c.json({ error: 'カテゴリの削除に失敗しました' }, 500);
+  }
+});
+
 // 1. GET /accounting/:organizationId/budget-items — 予算項目一覧
 app.get('/make-server-04680042/accounting/:organizationId/budget-items', async (c) => {
   const organizationId = c.req.param('organizationId');
@@ -20572,6 +20872,7 @@ app.get('/make-server-04680042/accounting/:organizationId/expense-counts', async
 app.get('/make-server-04680042/accounting/:organizationId/expenses', async (c) => {
   const organizationId = c.req.param('organizationId');
   const budgetItemId = c.req.query('budgetItemId');
+  const categoryId = c.req.query('categoryId');
   const accessToken = c.req.header('Authorization')?.split(' ')[1];
 
   if (!accessToken) {
@@ -20610,6 +20911,16 @@ app.get('/make-server-04680042/accounting/:organizationId/expenses', async (c) =
       query = query.eq('budget_item_id', budgetItemId);
     }
 
+    // カテゴリで絞り込み（'none' はカテゴリなしのみ。uuid 以外を DB に投げると 22P02 で 500 になるので先に弾く）
+    if (categoryId === 'none') {
+      query = query.is('category_id', null);
+    } else if (categoryId) {
+      if (!/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(categoryId)) {
+        return c.json({ error: 'カテゴリの指定が正しくありません' }, 400);
+      }
+      query = query.eq('category_id', categoryId);
+    }
+
     const { data: expenses, error } = await query;
     if (error) throw error;
 
@@ -20621,6 +20932,16 @@ app.get('/make-server-04680042/accounting/:organizationId/expenses', async (c) =
       .in('id', budgetItemIds);
     const budgetNameMap: Record<string, string> = {};
     (budgetItems || []).forEach((b: any) => { budgetNameMap[b.id] = b.name; });
+
+    // カテゴリ名・色を紐付ける（団体のカテゴリを 1 回で取得。カテゴリ付きの行が無ければ問い合わせない）
+    const categoryMap = new Map<string, { name: string; color: string }>();
+    if ((expenses || []).some((e: any) => e.category_id)) {
+      const { data: categoryRows } = await supabase
+        .from('expense_categories')
+        .select('id, name, color')
+        .eq('organization_id', organizationId);
+      (categoryRows || []).forEach((cat: any) => { categoryMap.set(cat.id, { name: cat.name, color: cat.color }); });
+    }
 
     // 買い出し記録（途中決算）の合計を支出伺いごとに集計し、一覧で「現在の残金」を出せるようにする
     const expenseIds = (expenses || []).map((e: any) => e.id);
@@ -20643,6 +20964,8 @@ app.get('/make-server-04680042/accounting/:organizationId/expenses', async (c) =
         settled_amount: e.settled_amount != null ? Number(e.settled_amount) : null,
         purchase_total: purchaseTotalMap[e.id] || 0,
         budget_item_name: budgetNameMap[e.budget_item_id] || '不明',
+        category_name: e.category_id ? (categoryMap.get(e.category_id)?.name ?? null) : null,
+        category_color: e.category_id ? (categoryMap.get(e.category_id)?.color ?? null) : null,
       })),
     });
   } catch (error) {
@@ -20682,7 +21005,7 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses', async (c) 
   }
 
   try {
-    const { budgetItemId, title, items, paymentMethod, checkBudget, confirmOverBudget } = await c.req.json();
+    const { budgetItemId, title, items, paymentMethod, checkBudget, confirmOverBudget, categoryId } = await c.req.json();
 
     if (!budgetItemId || !title || !items || !Array.isArray(items) || items.length === 0) {
       return c.json({ error: '全てのフィールドを入力してください' }, 400);
@@ -20709,6 +21032,20 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses', async (c) 
 
     if (!budgetItem || budgetItem.status !== 'approved') {
       return c.json({ error: '指定された予算項目は利用できません' }, 400);
+    }
+
+    // カテゴリ（任意）。空文字 / null / undefined は「カテゴリなし」。指定時は団体のカテゴリに存在するか確認する
+    const normalizedCategoryId: string | null = categoryId ? String(categoryId) : null;
+    if (normalizedCategoryId) {
+      const { data: category } = await supabase
+        .from('expense_categories')
+        .select('id')
+        .eq('id', normalizedCategoryId)
+        .eq('organization_id', organizationId)
+        .maybeSingle();
+      if (!category) {
+        return c.json({ error: '指定されたカテゴリは利用できません' }, 400);
+      }
     }
 
     // 予算超過チェック（checkBudget: true を送るクライアントのみ）
@@ -20750,6 +21087,8 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses', async (c) 
         created_by: user.id,
         created_by_name: userName,
         payment_method: paymentMethod || null,
+        // カテゴリ未指定ならキー自体を送らない（DB 既定値 NULL と同じ。migration 034 が未適用でも従来の登録が通る）
+        ...(normalizedCategoryId ? { category_id: normalizedCategoryId } : {}),
       })
       .select()
       .single();
@@ -20827,6 +21166,17 @@ app.get('/make-server-04680042/accounting/:organizationId/expenses/:expenseId', 
       .eq('id', expense.budget_item_id)
       .single();
 
+    // カテゴリ名・色（カテゴリなし、または削除済みなら null）
+    let category: { name: string; color: string } | null = null;
+    if (expense.category_id) {
+      const { data: categoryRow } = await supabase
+        .from('expense_categories')
+        .select('name, color')
+        .eq('id', expense.category_id)
+        .maybeSingle();
+      category = categoryRow || null;
+    }
+
     // 領収書を取得
     const { data: receipts } = await supabase
       .from('expense_receipts')
@@ -20858,6 +21208,8 @@ app.get('/make-server-04680042/accounting/:organizationId/expenses/:expenseId', 
         change_amount: Number(expense.change_amount || 0),
         settled_amount: expense.settled_amount ? Number(expense.settled_amount) : null,
         budget_item_name: budgetItem?.name || '不明',
+        category_name: category?.name ?? null,
+        category_color: category?.color ?? null,
         receipts: receiptsWithUrls,
         purchases: (purchases || []).map((p: any) => ({ ...p, amount: Number(p.amount) })),
       },
@@ -20865,6 +21217,102 @@ app.get('/make-server-04680042/accounting/:organizationId/expenses/:expenseId', 
   } catch (error) {
     console.error('Expense detail fetch error:', error);
     return c.json({ error: '支出伺いの取得に失敗しました' }, 500);
+  }
+});
+
+// 8b. PATCH /accounting/:organizationId/expenses/:expenseId/category — 支出伺いのカテゴリ変更（会計・管理者・申請者本人）
+//   body: { categoryId: string | null }。null でカテゴリなしに戻す。承認/決算の status には影響しない。
+app.patch('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/category', async (c) => {
+  const organizationId = c.req.param('organizationId');
+  const expenseId = c.req.param('expenseId');
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+
+  if (!accessToken) {
+    return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+  }
+
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
+  if (authError || !user) {
+    return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+  }
+
+  const { data: membership } = await supabase
+    .from('organization_members')
+    .select('role')
+    .eq('user_id', user.id)
+    .eq('organization_id', organizationId)
+    .single();
+
+  if (!membership) {
+    return c.json({ error: '権限がありません' }, 403);
+  }
+
+  try {
+    const body = await c.req.json();
+    // 空文字 / null / undefined は「カテゴリなし」
+    const categoryId: string | null = body?.categoryId ? String(body.categoryId) : null;
+
+    const { data: expense } = await supabase
+      .from('expense_requests')
+      .select('id, created_by')
+      .eq('id', expenseId)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!expense) {
+      return c.json({ error: '支出伺いが見つかりません' }, 404);
+    }
+
+    const canChange = membership.role === 'admin'
+      || membership.role === 'accountant'
+      || expense.created_by === user.id;
+    if (!canChange) {
+      return c.json({ error: 'カテゴリの変更権限がありません' }, 403);
+    }
+
+    // 指定時は団体のカテゴリに存在するか確認（POST /expenses と同じ）
+    let category: { id: string; name: string; color: string } | null = null;
+    if (categoryId) {
+      const { data: categoryRow } = await supabase
+        .from('expense_categories')
+        .select('id, name, color')
+        .eq('id', categoryId)
+        .eq('organization_id', organizationId)
+        .maybeSingle();
+      if (!categoryRow) {
+        return c.json({ error: '指定されたカテゴリは利用できません' }, 400);
+      }
+      category = categoryRow;
+    }
+
+    const { error: updateError } = await supabase
+      .from('expense_requests')
+      .update({
+        category_id: category ? category.id : null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', expenseId)
+      .eq('organization_id', organizationId);
+
+    if (updateError) throw updateError;
+
+    return c.json({
+      success: true,
+      expense: {
+        id: expense.id,
+        category_id: category ? category.id : null,
+        category_name: category ? category.name : null,
+        category_color: category ? category.color : null,
+      },
+    });
+  } catch (error) {
+    console.error('Expense category change error:', error);
+    return c.json({ error: 'カテゴリの変更に失敗しました' }, 500);
   }
 });
 

@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { ArrowLeft, Plus, Loader2, Wallet, CheckCircle2, XCircle, Clock, ChevronRight, FileText, Trash2, Download, Camera, ImagePlus, X, Receipt, RotateCcw, AlertTriangle } from 'lucide-react';
+import { ArrowLeft, Plus, Loader2, Wallet, CheckCircle2, XCircle, Clock, ChevronRight, FileText, Trash2, Download, Camera, ImagePlus, X, Receipt, RotateCcw, AlertTriangle, Settings, Tag, Pencil } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
-import { fetchSWR, getCached } from '../utils/dataCache';
+import { fetchSWR, getCached, updateCachedData } from '../utils/dataCache';
 import { authedFetch } from '../utils/authedFetch';
 import { useScrollMemory } from '../hooks/useScrollMemory';
+import { useAnimatedModal } from '../hooks/useAnimatedModal';
 // ExcelJSは動的インポートで遅延ロード（初回ロード時間短縮のため）
 
 interface BudgetItem {
@@ -48,6 +49,15 @@ interface Purchase {
   created_at: string;
 }
 
+// カテゴリ（ラベル）: 支出伺いに付ける名前＋色のタグ。団体ごとに管理者/会計担当が登録する
+interface ExpenseCategory {
+  id: string;
+  name: string;
+  color: string;     // '#RRGGBB'
+  sort_order: number;
+  created_at: string;
+}
+
 interface ExpenseRequest {
   id: string;
   budget_item_id: string;
@@ -75,6 +85,10 @@ interface ExpenseRequest {
   workflow_stage?: WorkflowStageKey | null;
   workflow_updated_at?: string | null;
   workflow_updated_by_name?: string | null;
+  // カテゴリ（ラベル）。category_name / category_color は一覧・詳細APIが付与する表示用の値
+  category_id?: string | null;
+  category_name?: string | null;
+  category_color?: string | null;
   created_at: string;
 }
 
@@ -107,7 +121,70 @@ interface AccountingManagementProps {
   onInitialExpenseHandled?: () => void;
 }
 
-type ViewType = 'list' | 'addBudget' | 'addExpense' | 'budgetDetail' | 'expenseDetail';
+// 予算項目登録は独立したビューではなく、予算項目一覧左上の設定モーダル内のページになった
+type ViewType = 'list' | 'addExpense' | 'budgetDetail' | 'expenseDetail';
+
+// カテゴリ色のプリセット（設定モーダルの色パレット）。カスタム色は <input type="color"> で指定できる
+const CATEGORY_COLOR_PRESETS = ['#3B82F6', '#6366F1', '#8B5CF6', '#EC4899', '#EF4444', '#F97316', '#F59E0B', '#22C55E', '#14B8A6', '#06B6D4', '#78716C', '#6B7280'];
+const DEFAULT_CATEGORY_COLOR = CATEGORY_COLOR_PRESETS[0];
+const isHexColor = (c: unknown): c is string => typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c);
+
+// カテゴリのラベル表示（支出伺い一覧・詳細・設定モーダル共通）
+// ※ index.css は静的ビルド済みでカテゴリごとの色クラスは無いため、色はインライン style で指定する
+function CategoryChip({ name, color, className = '' }: { name: string; color: string; className?: string }) {
+  const safe = isHexColor(color) ? color : DEFAULT_CATEGORY_COLOR;
+  return (
+    <span
+      className={`inline-flex items-center gap-1 px-2 py-1 rounded text-xs min-w-0 ${className}`}
+      style={{ backgroundColor: `${safe}1A`, border: `1px solid ${safe}66`, color: '#374151', maxWidth: '100%' }}
+      title={name}
+    >
+      <span className="rounded-full flex-shrink-0" style={{ width: 8, height: 8, backgroundColor: safe }} />
+      <span className="truncate">{name}</span>
+    </span>
+  );
+}
+
+// カテゴリ色の選択UI: プリセット12色の丸ボタン ＋ 末尾にカスタム色（<input type="color">）
+// <input type="color"> の値は常に小文字 #rrggbb。サーバー側で大文字に正規化されるのでそのまま送ってよい
+function CategoryColorPicker({ value, onChange }: { value: string; onChange: (color: string) => void }) {
+  const current = isHexColor(value) ? value : DEFAULT_CATEGORY_COLOR;
+  const isPreset = CATEGORY_COLOR_PRESETS.some(c => c.toLowerCase() === current.toLowerCase());
+  return (
+    <div className="flex items-center gap-2 flex-wrap">
+      {CATEGORY_COLOR_PRESETS.map((c) => {
+        const selected = c.toLowerCase() === current.toLowerCase();
+        return (
+          <button
+            key={c}
+            type="button"
+            onClick={() => onChange(c)}
+            className={`w-6 h-6 rounded-full flex-shrink-0 ${selected ? 'ring-2 ring-offset-2 ring-gray-400' : ''}`}
+            style={{ backgroundColor: c }}
+            title={c}
+            aria-label={`色 ${c}`}
+            aria-pressed={selected}
+          />
+        );
+      })}
+      {/* カスタム色: 丸いボタンの上に透明な color input を重ねる（.opacity-0 は index.css に無いので inline） */}
+      <label
+        className={`w-6 h-6 rounded-full flex-shrink-0 relative overflow-hidden cursor-pointer ${!isPreset ? 'ring-2 ring-offset-2 ring-gray-400' : ''}`}
+        style={{ background: !isPreset ? current : 'conic-gradient(#EF4444, #F59E0B, #22C55E, #06B6D4, #6366F1, #EC4899, #EF4444)' }}
+        title="カスタム色"
+      >
+        <input
+          type="color"
+          value={current.toLowerCase()}
+          onChange={(e) => onChange(e.target.value)}
+          className="absolute inset-0 cursor-pointer"
+          style={{ opacity: 0, width: '100%', height: '100%' }}
+          aria-label="カスタム色を選ぶ"
+        />
+      </label>
+    </div>
+  );
+}
 
 // Excel出力の明細行数と1枚あたりの行数から、何枚（シート）に分かれるかを求める。
 // 出力処理 (handleExportExcel 等) と詳細画面の案内 (ExcelPagesNotice) で同じ式を使い、枚数のずれを防ぐ。
@@ -170,8 +247,34 @@ export function AccountingManagement({
   const [loading, setLoading] = useState(initialBudgetItems.length === 0);
   const [submitting, setSubmitting] = useState(false);
 
-  // 予算項目登録フォーム
+  // 予算項目登録フォーム（設定モーダル内の「予算項目登録」ページで使う）
   const [budgetForm, setBudgetForm] = useState({ name: '', description: '', budgetAmount: '' });
+
+  // 会計設定モーダル（予算項目一覧の左上の歯車ボタン）: カテゴリ管理と予算項目登録
+  // 'home' = 設定トップ（予算項目登録ボタン＋カテゴリ管理）、'addBudget' = 予算項目登録フォーム
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [settingsPage, setSettingsPage] = useState<'home' | 'addBudget'>('home');
+  // 開閉アニメーション＋戻るボタンで閉じる制御は useAnimatedModal に委譲（独自の pushState は書かない）。
+  // 閉じる操作は settingsModal.requestClose() に統一する（閉じアニメ後に onClose が呼ばれ、ページも 'home' に戻る）
+  const settingsModal = useAnimatedModal(showSettingsModal, () => {
+    setShowSettingsModal(false);
+    setSettingsPage('home');
+  });
+
+  // カテゴリ（ラベル）一覧と、設定モーダル内の追加/編集フォーム
+  const [categories, setCategories] = useState<ExpenseCategory[]>([]);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [newCategoryColor, setNewCategoryColor] = useState<string>(DEFAULT_CATEGORY_COLOR);
+  const [addingCategory, setAddingCategory] = useState(false);
+  const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null);
+  const [editCategoryName, setEditCategoryName] = useState('');
+  const [editCategoryColor, setEditCategoryColor] = useState<string>(DEFAULT_CATEGORY_COLOR);
+  const [savingCategory, setSavingCategory] = useState(false);
+  const [deletingCategoryId, setDeletingCategoryId] = useState<string | null>(null);
+  // 支出伺い詳細でのカテゴリ変更中
+  const [updatingExpenseCategory, setUpdatingExpenseCategory] = useState(false);
+  // 予算項目詳細の支出伺い一覧のカテゴリ絞り込み（'all' | 'none' | カテゴリID）
+  const [detailCategoryFilter, setDetailCategoryFilter] = useState<string>('all');
 
   // 支出伺いフォーム（表形式内訳）
   const [expenseTitle, setExpenseTitle] = useState('');
@@ -179,6 +282,8 @@ export function AccountingManagement({
   // note: 摘要（藤龍祭支出伺票）/ 備考（KPAL予算案報告書）。Excel出力時に各明細行の摘要・備考列へ転記する
   const [expenseItems, setExpenseItems] = useState<{ name: string; unitPrice: string; quantity: string; note: string }[]>([{ name: '', unitPrice: '', quantity: '1', note: '' }]);
   const [expensePaymentMethod, setExpensePaymentMethod] = useState<'cash' | 'transfer' | 'remittance'>('cash');
+  // 支出伺いに付けるカテゴリ（'' = カテゴリなし）
+  const [expenseCategoryId, setExpenseCategoryId] = useState('');
 
   // 詳細表示
   const [selectedBudget, setSelectedBudget] = useState<BudgetItem | null>(null);
@@ -209,6 +314,8 @@ export function AccountingManagement({
   // 内部ビューごとにスクロール位置を保存／復元
   const scrollMemoryRef = useScrollMemory<HTMLDivElement>(view);
   const isAccountant = currentUserRole === 'accountant';
+  // カテゴリ（ラベル）の管理と会計設定モーダルを使えるのは管理者と会計担当
+  const canManageCategories = isAdmin || isAccountant;
 
   const paymentMethodLabels: Record<string, string> = {
     cash: '現金引き出し',
@@ -275,13 +382,44 @@ export function AccountingManagement({
     }
   };
 
+  // カテゴリ（ラベル）一覧取得（キャッシュファースト）
+  const categoriesUrl = `${apiBase}/categories`;
+  const fetchCategories = async () => {
+    try {
+      const session = await getSession();
+      if (!session) return;
+
+      const init = { headers: { 'Authorization': `Bearer ${session.access_token}` } };
+      const apply = (result: any) => {
+        setCategories(Array.isArray(result?.categories) ? result.categories : []);
+      };
+
+      await fetchSWR<any>(categoriesUrl, init, { onCached: apply, onFresh: apply })
+        .then(apply)
+        .catch(() => {});
+    } catch (error) {
+      console.error('Fetch categories error:', error);
+    }
+  };
+
+  // カテゴリ一覧の state とキャッシュを同じ変換で更新する。
+  // キャッシュを更新しないと、直後の fetchCategories() が onCached で古い一覧を一瞬表示してしまう
+  const applyCategoriesChange = (updater: (list: ExpenseCategory[]) => ExpenseCategory[]) => {
+    setCategories(prev => updater(prev));
+    updateCachedData<any>(categoriesUrl, (cur) => ({ ...(cur || {}), categories: updater(Array.isArray(cur?.categories) ? cur.categories : []) }));
+  };
+
   useEffect(() => {
     fetchBudgetItems();
+    fetchCategories();
   }, [organizationId]);
 
   // 更新ボタン/プルダウン更新で再取得
   useEffect(() => {
-    const onRefresh = () => fetchBudgetItems();
+    const onRefresh = () => {
+      fetchBudgetItems();
+      fetchCategories();
+    };
     window.addEventListener('appRefresh', onRefresh);
     return () => window.removeEventListener('appRefresh', onRefresh);
   }, [organizationId]);
@@ -314,7 +452,7 @@ export function AccountingManagement({
         setSelectedBudget(null);
         setView('list');
       } else {
-        // addBudget / addExpense
+        // addExpense（予算項目登録は設定モーダル内に移ったので view ではない）
         setView('list');
       }
     };
@@ -398,7 +536,9 @@ export function AccountingManagement({
 
       alert('予算項目を登録しました。会計担当の承認をお待ちください。');
       setBudgetForm({ name: '', description: '', budgetAmount: '' });
-      setView('list');
+      // 登録フォームは設定モーダル内のページなので、モーダルを閉じて一覧に戻る
+      // （requestClose → 閉じアニメ後に onClose で showSettingsModal=false / settingsPage='home' に戻る）
+      settingsModal.requestClose();
       fetchBudgetItems();
     } catch (error) {
       console.error('Create budget error:', error);
@@ -406,6 +546,156 @@ export function AccountingManagement({
     } finally {
       setSubmitting(false);
     }
+  };
+
+  // ===== カテゴリ（ラベル）管理 =====
+  const resetNewCategoryForm = () => {
+    setNewCategoryName('');
+    setNewCategoryColor(DEFAULT_CATEGORY_COLOR);
+  };
+
+  // カテゴリ追加（管理者・会計担当）
+  const handleAddCategory = async () => {
+    if (addingCategory) return; // 送信中の二重実行を防ぐ（Enter 連打で同名 POST → 409 の誤 alert になる）
+    const name = newCategoryName.trim();
+    if (!name) {
+      alert('カテゴリ名を入力してください');
+      return;
+    }
+    setAddingCategory(true);
+    try {
+      const response = await authedFetch(`${apiBase}/categories`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, color: newCategoryColor }),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        alert(result.error || 'カテゴリの追加に失敗しました');
+        return;
+      }
+      if (result.category) applyCategoriesChange(prev => [...prev.filter(c => c.id !== result.category.id), result.category]);
+      resetNewCategoryForm();
+      fetchCategories();
+    } catch (error) {
+      console.error('Add category error:', error);
+      alert('カテゴリの追加に失敗しました');
+    } finally {
+      setAddingCategory(false);
+    }
+  };
+
+  // カテゴリ編集の開始/キャンセル
+  const startEditCategory = (cat: ExpenseCategory) => {
+    setEditingCategoryId(cat.id);
+    setEditCategoryName(cat.name);
+    setEditCategoryColor(isHexColor(cat.color) ? cat.color : DEFAULT_CATEGORY_COLOR);
+  };
+  const cancelEditCategory = () => {
+    setEditingCategoryId(null);
+    setEditCategoryName('');
+    setEditCategoryColor(DEFAULT_CATEGORY_COLOR);
+  };
+
+  // カテゴリ更新（名前・色）
+  const handleSaveCategory = async () => {
+    if (savingCategory) return; // 送信中の二重実行を防ぐ
+    if (!editingCategoryId) return;
+    const id = editingCategoryId;
+    const name = editCategoryName.trim();
+    if (!name) {
+      alert('カテゴリ名を入力してください');
+      return;
+    }
+    setSavingCategory(true);
+    try {
+      const response = await authedFetch(`${apiBase}/categories/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, color: editCategoryColor }),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        alert(result.error || 'カテゴリの更新に失敗しました');
+        return;
+      }
+      if (result.category) applyCategoriesChange(prev => prev.map(c => c.id === id ? result.category : c));
+      cancelEditCategory();
+      fetchCategories();
+    } catch (error) {
+      console.error('Update category error:', error);
+      alert('カテゴリの更新に失敗しました');
+    } finally {
+      setSavingCategory(false);
+    }
+  };
+
+  // カテゴリ削除。付いていた支出伺いは DB 側（ON DELETE SET NULL）で「カテゴリなし」になる
+  const handleDeleteCategory = async (cat: ExpenseCategory) => {
+    if (!confirm(`カテゴリ「${cat.name}」を削除しますか？\nこのカテゴリが付いている支出伺いは「カテゴリなし」になります（支出伺い自体は削除されません）。`)) return;
+    setDeletingCategoryId(cat.id);
+    try {
+      const response = await authedFetch(`${apiBase}/categories/${cat.id}`, { method: 'DELETE' });
+      const result = await response.json();
+      if (!response.ok) {
+        alert(result.error || 'カテゴリの削除に失敗しました');
+        return;
+      }
+      applyCategoriesChange(prev => prev.filter(c => c.id !== cat.id));
+      // 画面上の支出伺いからも削除したカテゴリを外す
+      const clearCategory = (e: ExpenseRequest): ExpenseRequest =>
+        e.category_id === cat.id ? { ...e, category_id: null, category_name: null, category_color: null } : e;
+      setDetailExpenses(prev => prev.map(clearCategory));
+      setSelectedExpense(prev => (prev ? clearCategory(prev) : prev));
+      setDetailCategoryFilter(prev => (prev === cat.id ? 'all' : prev));
+      setExpenseCategoryId(prev => (prev === cat.id ? '' : prev));
+      if (editingCategoryId === cat.id) cancelEditCategory();
+      fetchCategories();
+    } catch (error) {
+      console.error('Delete category error:', error);
+      alert('カテゴリの削除に失敗しました');
+    } finally {
+      setDeletingCategoryId(null);
+    }
+  };
+
+  // 支出伺いのカテゴリ変更（管理者・会計担当・申請者本人）
+  const handleChangeExpenseCategory = async (expenseId: string, categoryId: string | null) => {
+    setUpdatingExpenseCategory(true);
+    try {
+      const response = await authedFetch(`${apiBase}/expenses/${expenseId}/category`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ categoryId }),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        alert(result.error || 'カテゴリの変更に失敗しました');
+        return;
+      }
+      const patch = {
+        category_id: result.expense?.category_id ?? categoryId,
+        category_name: result.expense?.category_name ?? null,
+        category_color: result.expense?.category_color ?? null,
+      };
+      setSelectedExpense(prev => (prev && prev.id === expenseId ? { ...prev, ...patch } : prev));
+      setDetailExpenses(prev => prev.map(e => (e.id === expenseId ? { ...e, ...patch } : e)));
+    } catch (error) {
+      console.error('Change expense category error:', error);
+      alert('カテゴリの変更に失敗しました');
+    } finally {
+      setUpdatingExpenseCategory(false);
+    }
+  };
+
+  // 支出伺いに表示するカテゴリ名・色を解決する。
+  // categories に残っていれば最新の名前/色を優先し、無ければ一覧・詳細APIが付けた category_name/color を使う
+  const resolveCategory = (e: ExpenseRequest): { name: string; color: string } | null => {
+    if (!e.category_id) return null;
+    const cat = categories.find(c => c.id === e.category_id);
+    if (cat) return { name: cat.name, color: cat.color };
+    if (e.category_name) return { name: e.category_name, color: e.category_color || DEFAULT_CATEGORY_COLOR };
+    return null;
   };
 
   // 支出伺い登録
@@ -433,6 +723,8 @@ export function AccountingManagement({
         budgetItemId: expenseBudgetItemId,
         title: expenseTitle,
         paymentMethod: expensePaymentMethod,
+        // カテゴリ（任意）。削除済みのカテゴリを選んでいた場合はサーバーが 400 を返す
+        categoryId: expenseCategoryId || null,
         items: validItems.map(item => ({
           name: item.name.trim(),
           unitPrice: Number(item.unitPrice),
@@ -476,6 +768,7 @@ export function AccountingManagement({
       setExpenseBudgetItemId('');
       setExpenseItems([{ name: '', unitPrice: '', quantity: '1', note: '' }]);
       setExpensePaymentMethod('cash');
+      setExpenseCategoryId('');
       setView('list');
       fetchBudgetItems();
     } catch (error) {
@@ -1146,6 +1439,7 @@ export function AccountingManagement({
 
   const openBudgetDetail = (item: BudgetItem) => {
     setSelectedBudget(item);
+    setDetailCategoryFilter('all');
     fetchBudgetDetail(item.id);
     pushAccViewState('budgetDetail');
     setView('budgetDetail');
@@ -1702,17 +1996,8 @@ export function AccountingManagement({
             </div>
           </div>
 
-          {/* アクションボタン */}
+          {/* アクションボタン（予算項目登録は予算項目一覧の左上の設定モーダルへ移動した） */}
           <div className="flex flex-wrap gap-2">
-            {isAdmin && (
-              <button
-                onClick={() => { pushAccViewState('addBudget'); setView('addBudget'); }}
-                className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all text-sm"
-              >
-                <Plus className="w-4 h-4" />
-                予算項目登録
-              </button>
-            )}
             <button
               onClick={() => { pushAccViewState('addExpense'); setView('addExpense'); }}
               className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all text-sm"
@@ -1757,6 +2042,21 @@ export function AccountingManagement({
 
         {/* 予算項目テーブル */}
         <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
+          {/* 一覧ヘッダー: 左上の設定（歯車）ボタンから会計設定モーダル（カテゴリ管理・予算項目登録）を開く */}
+          <div className="flex items-center gap-2 px-4 sm:px-6 py-3 border-b border-gray-200">
+            {canManageCategories && (
+              <button
+                type="button"
+                onClick={() => { setSettingsPage('home'); setShowSettingsModal(true); }}
+                className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+                title="会計設定（カテゴリ・予算項目登録）"
+                aria-label="会計設定"
+              >
+                <Settings className="w-5 h-5 text-gray-600" />
+              </button>
+            )}
+            <h3 className="text-gray-900" style={{ fontWeight: 700 }}>予算項目一覧</h3>
+          </div>
           {loading ? (
             <div className="flex items-center justify-center py-12">
               <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
@@ -1768,7 +2068,7 @@ export function AccountingManagement({
               </div>
               <p className="text-gray-600 text-center">予算項目がありません</p>
               {isAdmin && (
-                <p className="text-gray-400 text-sm mt-1">「予算項目登録」ボタンから登録してください</p>
+                <p className="text-gray-400 text-sm mt-1 text-center">左上の設定（歯車）ボタンから「予算項目登録」を選んで登録してください</p>
               )}
             </div>
           ) : (
@@ -1939,73 +2239,256 @@ export function AccountingManagement({
             </>
           )}
         </div>
-      </div>
-    );
-  }
 
-  // ===== ビュー: 予算項目登録 =====
-  if (view === 'addBudget') {
-    return (
-      <div key="acc-addBudget" className="max-w-lg mx-auto animate-view-enter">
-        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-          <div className="flex items-center gap-3 mb-6">
-            <button onClick={() => window.history.back()} className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
-              <ArrowLeft className="w-5 h-5 text-gray-600" />
-            </button>
-            <h2 className="text-gray-900 font-bold">予算項目登録</h2>
-          </div>
+        {/* 会計設定モーダル（管理者・会計担当）: カテゴリ（ラベル）管理と予算項目登録 */}
+        {settingsModal.render && canManageCategories && (
+          <div
+            className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 ${settingsModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
+            onClick={settingsModal.requestClose}
+          >
+            <div
+              className={`bg-white w-full max-w-md rounded-2xl shadow-2xl max-h-[85vh] flex flex-col ${settingsModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
+                <div className="flex items-center gap-2 min-w-0">
+                  {settingsPage === 'addBudget' ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setSettingsPage('home')}
+                        className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+                        aria-label="設定トップに戻る"
+                      >
+                        <ArrowLeft className="w-5 h-5 text-gray-600" />
+                      </button>
+                      <h3 className="text-gray-900" style={{ fontWeight: 700 }}>予算項目登録</h3>
+                    </>
+                  ) : (
+                    <>
+                      <Settings className="w-5 h-5 text-blue-600" />
+                      <h3 className="text-gray-900" style={{ fontWeight: 700 }}>会計設定</h3>
+                    </>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={settingsModal.requestClose}
+                  className="p-2 hover:bg-gray-100 rounded-full transition-colors"
+                  aria-label="閉じる"
+                >
+                  <X className="w-5 h-5 text-gray-500" />
+                </button>
+              </div>
 
-          <div className="space-y-4">
-            <div>
-              <label className="block text-gray-700 mb-2">項目名 <span className="text-red-500">*</span></label>
-              <input
-                type="text"
-                value={budgetForm.name}
-                onChange={(e) => setBudgetForm({ ...budgetForm, name: e.target.value })}
-                className="w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none"
-                placeholder="例: 藤龍祭ステージ費用"
-              />
-            </div>
-            <div>
-              <label className="block text-gray-700 mb-2">予算説明</label>
-              <textarea
-                value={budgetForm.description}
-                onChange={(e) => setBudgetForm({ ...budgetForm, description: e.target.value })}
-                className="w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none resize-none"
-                rows={3}
-                placeholder="予算の用途や詳細を入力..."
-              />
-            </div>
-            <div>
-              <label className="block text-gray-700 mb-2">予算金額 <span className="text-red-500">*</span></label>
-              <div className="relative">
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500">¥</span>
-                <input
-                  type="number"
-                  value={budgetForm.budgetAmount}
-                  onChange={(e) => setBudgetForm({ ...budgetForm, budgetAmount: e.target.value })}
-                  className="w-full pl-8 pr-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none"
-                  placeholder="0"
-                  min="0"
-                />
+              <div className="overflow-y-auto px-6 py-4 flex-1">
+                {settingsPage === 'addBudget' ? (
+                  /* 予算項目登録フォーム（旧 addBudget ビューから移植。管理者のみ） */
+                  <div className="space-y-4">
+                    <div>
+                      <label className="block text-gray-700 mb-2">項目名 <span className="text-red-500">*</span></label>
+                      <input
+                        type="text"
+                        value={budgetForm.name}
+                        onChange={(e) => setBudgetForm({ ...budgetForm, name: e.target.value })}
+                        className="w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none"
+                        placeholder="例: 藤龍祭ステージ費用"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-gray-700 mb-2">予算説明</label>
+                      <textarea
+                        value={budgetForm.description}
+                        onChange={(e) => setBudgetForm({ ...budgetForm, description: e.target.value })}
+                        className="w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none resize-none"
+                        rows={3}
+                        placeholder="予算の用途や詳細を入力..."
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-gray-700 mb-2">予算金額 <span className="text-red-500">*</span></label>
+                      <div className="relative">
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500">¥</span>
+                        {/* pl-8 は index.css に無いので ¥ の分の左余白は inline で指定 */}
+                        <input
+                          type="number"
+                          value={budgetForm.budgetAmount}
+                          onChange={(e) => setBudgetForm({ ...budgetForm, budgetAmount: e.target.value })}
+                          className="w-full pr-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none"
+                          style={{ paddingLeft: 32 }}
+                          placeholder="0"
+                          min="0"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
+                      <p className="text-blue-700 text-sm">
+                        登録後、会計担当の承認を経て正式に予算項目として登録されます。
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleCreateBudget}
+                      disabled={submitting}
+                      className="w-full py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50"
+                    >
+                      {submitting ? '登録中...' : '予算項目を登録'}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-6">
+                    {/* 予算項目登録（管理者のみ。会計担当は承認側なので登録ボタンは出さない） */}
+                    {isAdmin && (
+                      <section>
+                        <h4 className="text-gray-900 mb-1" style={{ fontWeight: 700 }}>予算項目</h4>
+                        <p className="text-gray-500 text-sm mb-2">新しい予算項目を登録します（会計担当の承認後に有効になります）。</p>
+                        <button
+                          type="button"
+                          onClick={() => setSettingsPage('addBudget')}
+                          className="w-full py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all flex items-center justify-center gap-2"
+                        >
+                          <Plus className="w-4 h-4" />
+                          予算項目登録
+                        </button>
+                      </section>
+                    )}
+
+                    {/* カテゴリ（ラベル）管理 */}
+                    <section>
+                      <div className="flex items-center gap-2 mb-1">
+                        <Tag className="w-4 h-4 text-blue-600" />
+                        <h4 className="text-gray-900" style={{ fontWeight: 700 }}>カテゴリ（ラベル）</h4>
+                      </div>
+                      <p className="text-gray-500 text-sm mb-4">支出伺いに付けるラベルです。支出伺い登録時に選択でき、一覧でカテゴリごとに絞り込めます。</p>
+
+                      {/* 追加フォーム: 名前 ＋ 色 ＋ プレビュー */}
+                      <div className="bg-gray-50 rounded-lg p-3 space-y-3 mb-4">
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            value={newCategoryName}
+                            onChange={(e) => setNewCategoryName(e.target.value)}
+                            onKeyDown={(e) => {
+                              // IME の変換確定 Enter（isComposing / keyCode 229）では送信しない。処理中の連打も無視
+                              if (e.key === 'Enter' && !(e.nativeEvent as any).isComposing && e.keyCode !== 229) {
+                                e.preventDefault();
+                                if (newCategoryName.trim() && !addingCategory) handleAddCategory();
+                              }
+                            }}
+                            placeholder="新しいカテゴリ名"
+                            maxLength={30}
+                            className="flex-1 min-w-0 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none bg-white"
+                            style={{ fontSize: '16px' }}
+                          />
+                          <button
+                            type="button"
+                            onClick={handleAddCategory}
+                            disabled={addingCategory || !newCategoryName.trim()}
+                            className="px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 flex items-center gap-1 whitespace-nowrap flex-shrink-0"
+                          >
+                            {addingCategory ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+                            追加
+                          </button>
+                        </div>
+                        <CategoryColorPicker value={newCategoryColor} onChange={setNewCategoryColor} />
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-gray-500 text-xs flex-shrink-0">プレビュー:</span>
+                          <CategoryChip name={newCategoryName.trim() || 'カテゴリ名'} color={newCategoryColor} />
+                        </div>
+                      </div>
+
+                      {/* カテゴリ一覧（編集・削除） */}
+                      {categories.length === 0 ? (
+                        <p className="text-gray-400 text-sm text-center py-4">カテゴリがありません。上の入力欄から追加してください。</p>
+                      ) : (
+                        <div className="space-y-2">
+                          {categories.map((cat) => (
+                            editingCategoryId === cat.id ? (
+                              <div key={cat.id} className="p-3 bg-blue-50 border border-blue-200 rounded-lg space-y-3">
+                                <input
+                                  type="text"
+                                  value={editCategoryName}
+                                  onChange={(e) => setEditCategoryName(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    // IME の変換確定 Enter（isComposing / keyCode 229）では保存しない。処理中の連打も無視
+                                    if (e.key === 'Enter' && !(e.nativeEvent as any).isComposing && e.keyCode !== 229) {
+                                      e.preventDefault();
+                                      if (editCategoryName.trim() && !savingCategory) handleSaveCategory();
+                                    }
+                                    if (e.key === 'Escape') cancelEditCategory();
+                                  }}
+                                  maxLength={30}
+                                  placeholder="カテゴリ名"
+                                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none bg-white"
+                                  style={{ fontSize: '16px' }}
+                                  autoFocus
+                                />
+                                <CategoryColorPicker value={editCategoryColor} onChange={setEditCategoryColor} />
+                                <div className="flex items-center justify-between gap-2">
+                                  <CategoryChip name={editCategoryName.trim() || cat.name} color={editCategoryColor} />
+                                  <div className="flex items-center gap-2 flex-shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={cancelEditCategory}
+                                      disabled={savingCategory}
+                                      className="px-3 py-1 text-sm text-gray-600 hover:bg-gray-100 rounded-lg transition-colors disabled:opacity-50"
+                                    >
+                                      キャンセル
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={handleSaveCategory}
+                                      disabled={savingCategory || !editCategoryName.trim()}
+                                      className="px-3 py-1 text-sm bg-blue-600 text-white rounded-lg transition-colors disabled:opacity-50 flex items-center gap-1"
+                                    >
+                                      {savingCategory && <Loader2 className="w-3 h-3 animate-spin" />}
+                                      保存
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            ) : (
+                              <div key={cat.id} className="flex items-center justify-between gap-2 p-3 bg-gray-50 rounded-lg">
+                                <CategoryChip name={cat.name} color={cat.color} />
+                                <div className="flex items-center gap-1 flex-shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => startEditCategory(cat)}
+                                    disabled={deletingCategoryId === cat.id}
+                                    className="p-1 text-gray-400 hover:text-blue-600 transition-colors disabled:opacity-50"
+                                    title="編集"
+                                    aria-label={`${cat.name} を編集`}
+                                  >
+                                    <Pencil className="w-4 h-4" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteCategory(cat)}
+                                    disabled={deletingCategoryId === cat.id}
+                                    className="p-1 text-gray-400 hover:text-red-600 transition-colors disabled:opacity-50"
+                                    title="削除"
+                                    aria-label={`${cat.name} を削除`}
+                                  >
+                                    {deletingCategoryId === cat.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+                                  </button>
+                                </div>
+                              </div>
+                            )
+                          ))}
+                        </div>
+                      )}
+                      <p className="text-gray-400 text-xs mt-4">
+                        カテゴリを削除しても支出伺いは削除されません（カテゴリなしになります）。
+                      </p>
+                    </section>
+                  </div>
+                )}
               </div>
             </div>
-
-            <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
-              <p className="text-blue-700 text-sm">
-                登録後、会計担当の承認を経て正式に予算項目として登録されます。
-              </p>
-            </div>
-
-            <button
-              onClick={handleCreateBudget}
-              disabled={submitting}
-              className="w-full py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50"
-            >
-              {submitting ? '登録中...' : '予算項目を登録'}
-            </button>
           </div>
-        </div>
+        )}
       </div>
     );
   }
@@ -2053,6 +2536,33 @@ export function AccountingManagement({
                 <p className="text-orange-600 text-sm mt-1">承認済みの予算項目がありません</p>
               )}
             </div>
+
+            {/* カテゴリ（ラベル・任意）。未登録なら管理者/会計担当にだけ登録場所を案内し、それ以外は欄ごと非表示 */}
+            {categories.length > 0 ? (
+              <div>
+                <label className="block text-gray-700 mb-2">カテゴリ（任意）</label>
+                <select
+                  value={expenseCategoryId}
+                  onChange={(e) => setExpenseCategoryId(e.target.value)}
+                  className="w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none bg-white"
+                >
+                  <option value="">カテゴリなし</option>
+                  {categories.map((cat) => (
+                    <option key={cat.id} value={cat.id}>{cat.name}</option>
+                  ))}
+                </select>
+                {(() => {
+                  const selectedCategory = categories.find(c => c.id === expenseCategoryId);
+                  return selectedCategory ? (
+                    <div className="mt-2">
+                      <CategoryChip name={selectedCategory.name} color={selectedCategory.color} />
+                    </div>
+                  ) : null;
+                })()}
+              </div>
+            ) : canManageCategories ? (
+              <p className="text-gray-400 text-xs">カテゴリは予算項目一覧の左上の設定ボタンから登録できます</p>
+            ) : null}
 
             {/* 支払方法 */}
             <div>
@@ -2197,6 +2707,22 @@ export function AccountingManagement({
 
   // ===== ビュー: 予算項目詳細 =====
   if (view === 'budgetDetail' && selectedBudget) {
+    // カテゴリ絞り込み。チップには登録済みカテゴリに加え、一覧側にだけ残っているカテゴリ（取得前など）も含める
+    const filterCategories: { id: string; name: string; color: string }[] = categories.map(c => ({ id: c.id, name: c.name, color: c.color }));
+    for (const e of detailExpenses) {
+      if (e.category_id && e.category_name && !filterCategories.some(c => c.id === e.category_id)) {
+        filterCategories.push({ id: e.category_id, name: e.category_name, color: e.category_color || DEFAULT_CATEGORY_COLOR });
+      }
+    }
+    const showCategoryFilter = categories.length > 0 || detailExpenses.some(e => e.category_id);
+    const filteredDetailExpenses = detailExpenses.filter(e =>
+      detailCategoryFilter === 'all' ? true : detailCategoryFilter === 'none' ? !e.category_id : e.category_id === detailCategoryFilter
+    );
+    // 「すべて」「カテゴリなし」チップの色（bg-gray-900 等は index.css に無いので inline）
+    const plainChipStyle = (selected: boolean): React.CSSProperties =>
+      selected
+        ? { backgroundColor: '#111827', color: '#ffffff', borderColor: '#111827' }
+        : { backgroundColor: '#ffffff', color: '#4b5563', borderColor: '#d1d5db' };
     return (
       <div ref={scrollMemoryRef} key="acc-budgetDetail" className="max-w-4xl mx-auto animate-view-enter">
         <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 mb-6">
@@ -2236,6 +2762,46 @@ export function AccountingManagement({
         <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
           <div className="px-4 sm:px-6 py-4 border-b border-gray-200">
             <h3 className="text-gray-900 font-medium">支出伺い一覧</h3>
+            {/* カテゴリ絞り込みチップ（横スクロール） */}
+            {showCategoryFilter && (
+              <div className="flex items-center gap-2 overflow-x-auto mt-2 whitespace-nowrap" style={{ paddingTop: 4, paddingBottom: 4 }}>
+                <button
+                  type="button"
+                  onClick={() => setDetailCategoryFilter('all')}
+                  className="px-3 py-1 rounded-full text-xs border flex-shrink-0 transition-colors"
+                  style={plainChipStyle(detailCategoryFilter === 'all')}
+                  aria-pressed={detailCategoryFilter === 'all'}
+                >
+                  すべて
+                </button>
+                {filterCategories.map((cat) => {
+                  const selected = detailCategoryFilter === cat.id;
+                  const safe = isHexColor(cat.color) ? cat.color : DEFAULT_CATEGORY_COLOR;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setDetailCategoryFilter(cat.id)}
+                      className="rounded flex-shrink-0 inline-flex"
+                      style={{ padding: 0, border: 'none', background: 'transparent', boxShadow: selected ? `0 0 0 2px ${safe}` : 'none', opacity: selected || detailCategoryFilter === 'all' ? 1 : 0.6 }}
+                      title={cat.name}
+                      aria-pressed={selected}
+                    >
+                      <CategoryChip name={cat.name} color={cat.color} />
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => setDetailCategoryFilter('none')}
+                  className="px-3 py-1 rounded-full text-xs border flex-shrink-0 transition-colors"
+                  style={plainChipStyle(detailCategoryFilter === 'none')}
+                  aria-pressed={detailCategoryFilter === 'none'}
+                >
+                  カテゴリなし
+                </button>
+              </div>
+            )}
           </div>
 
           {detailLoading ? (
@@ -2246,9 +2812,13 @@ export function AccountingManagement({
             <div className="text-center py-12 text-gray-500">
               支出伺いはまだありません
             </div>
+          ) : filteredDetailExpenses.length === 0 ? (
+            <div className="text-center py-12 text-gray-500">
+              この条件に合う支出伺いはありません
+            </div>
           ) : (
             <div className="divide-y divide-gray-100">
-              {detailExpenses.map((expense) => (
+              {filteredDetailExpenses.map((expense) => (
                 <div
                   key={expense.id}
                   onClick={() => openExpenseDetail(expense)}
@@ -2260,9 +2830,13 @@ export function AccountingManagement({
                       {/* ステータスは業務フロー段階と統合した1つのバッジで表示 */}
                       {expenseStatusBadge(expense)}
                     </div>
-                    <p className="text-gray-500 text-sm">
-                      {expense.created_by_name} / {formatDate(expense.created_at)}
-                    </p>
+                    <div className="flex items-center gap-2 flex-wrap text-gray-500 text-sm">
+                      {(() => {
+                        const cat = resolveCategory(expense);
+                        return cat ? <CategoryChip name={cat.name} color={cat.color} /> : null;
+                      })()}
+                      <span>{expense.created_by_name} / {formatDate(expense.created_at)}</span>
+                    </div>
                   </div>
                   <div className="flex items-center gap-2 flex-shrink-0 ml-3">
                     <div className="text-right">
@@ -2323,6 +2897,38 @@ export function AccountingManagement({
               <div>
                 <p className="text-gray-500 text-sm">支出項目</p>
                 <p className="text-gray-900">{selectedExpense.budget_item_name || '—'}</p>
+              </div>
+              {/* カテゴリ（ラベル）。管理者・会計担当・申請者本人は変更できる */}
+              <div>
+                <p className="text-gray-500 text-sm">カテゴリ</p>
+                {(() => {
+                  const cat = resolveCategory(selectedExpense);
+                  const canChangeCategory = (isAdmin || isAccountant || selectedExpense.created_by === currentUserId) && categories.length > 0;
+                  const currentId = selectedExpense.category_id || '';
+                  const currentInList = !currentId || categories.some(c => c.id === currentId);
+                  return (
+                    <div className="flex items-center gap-2 flex-wrap mt-1">
+                      {cat ? <CategoryChip name={cat.name} color={cat.color} /> : <span className="text-gray-400 text-sm">カテゴリなし</span>}
+                      {canChangeCategory && (
+                        <select
+                          value={currentId}
+                          disabled={updatingExpenseCategory}
+                          onChange={(e) => handleChangeExpenseCategory(selectedExpense.id, e.target.value || null)}
+                          className="px-2 py-1 border border-gray-300 rounded-lg bg-white text-sm text-gray-700 disabled:opacity-50"
+                          aria-label="カテゴリを変更"
+                        >
+                          <option value="">カテゴリなし</option>
+                          {categories.map((c) => (
+                            <option key={c.id} value={c.id}>{c.name}</option>
+                          ))}
+                          {/* 一覧に無いカテゴリが付いている場合（取得前など）は選択肢として残す */}
+                          {!currentInList && <option value={currentId}>{cat?.name || '（不明なカテゴリ）'}</option>}
+                        </select>
+                      )}
+                      {updatingExpenseCategory && <Loader2 className="w-4 h-4 animate-spin text-blue-500" />}
+                    </div>
+                  );
+                })()}
               </div>
               {selectedExpense.payment_method && (
                 <div>
