@@ -234,8 +234,6 @@ export function AccountingManagement({
   onInitialExpenseHandled,
 }: AccountingManagementProps) {
   const [view, setView] = useState<ViewType>('list');
-  // 戻るボタンによる view 変更で history.pushState をスキップするためのフラグ
-  const popstateNavRef = useRef(false);
   // 予算項目: キャッシュから初期値を同期取得
   const budgetItemsCacheUrl = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/accounting/${organizationId}/budget-items`;
   const initialBudgetItems = (() => {
@@ -434,56 +432,68 @@ export function AccountingManagement({
     return () => window.removeEventListener('appRefresh', onRefresh);
   }, [organizationId]);
 
-  // 戻るボタン制御: 'list' 以外の view では popstate を捕捉して 1 段戻す。
-  // pushState はクリックハンドラ側で同期的に実行するので、
-  // ここでは popstate リスナの登録/解除のみ行う。
-  // useEffect の実行タイミングを待たないことで「ロード中に戻る」の
-  // 早押しでも確実に履歴が積まれている。
-  // 最新値は ref 経由で参照 (依存を [view] のみにして余計な再実行を防ぐ)
-  const viewRef = useRef(view);
-  viewRef.current = view;
+  // 戻る/進むボタン制御: 履歴エントリに積んだ accView（無ければ一覧）から view を復元する。
+  //   一覧 → 予算項目詳細 → 支出伺い詳細 と進むたびに pushAccViewState でエントリを 1 つ積み、
+  //   popstate では「着地したエントリの accView」をそのまま表示する。
+  // 以前は「今の view から 1 段戻す」方式だったが、
+  //   - 戻るを素早く 2 回押すと 1 回目の再描画前に 2 回目が来て同じ view を基準に処理され、
+  //   - 戻るで予算項目詳細に戻った後のフラグ (popstateNavRef) が残って次の push が飛ばされ、
+  //   履歴と画面が 1 段ずれて「支出伺い詳細から戻ると予算項目一覧まで戻る」等の戻りすぎが起きていた。
+  // エントリ基準なら何回連続で来ても着地先どおりに復元できる。
+  // 最新の選択状態は ref 経由で参照する（リスナーはマウント中 1 回だけ登録）
   const selectedBudgetRef = useRef(selectedBudget);
   selectedBudgetRef.current = selectedBudget;
+  const selectedExpenseRef = useRef(selectedExpense);
+  selectedExpenseRef.current = selectedExpense;
 
   useEffect(() => {
-    if (view === 'list') {
-      // list に戻ってきたら popstateNavRef をリセット (再ナビゲーションで再 push できるように)
-      popstateNavRef.current = false;
-      return;
-    }
-    const handler = () => {
-      popstateNavRef.current = true;
-      const currentView = viewRef.current;
-      const currentBudget = selectedBudgetRef.current;
-      if (currentView === 'expenseDetail') {
-        setSelectedExpense(null);
-        setView(currentBudget ? 'budgetDetail' : 'list');
-      } else if (currentView === 'budgetDetail') {
-        setSelectedBudget(null);
-        setView('list');
-      } else {
-        // addExpense（予算項目登録は設定モーダル内に移ったので view ではない）
-        setView('list');
+    const handler = (event: PopStateEvent) => {
+      const st = (event.state || {}) as { accView?: ViewType; __modalLayer?: boolean };
+      // モーダル層のマーカーエントリ（modalHistory が管理）では view を変えない
+      if (st.__modalLayer) return;
+      const target: ViewType = st.accView || 'list';
+      if (target === 'expenseDetail') {
+        // 詳細データが無い（進むボタンで到達した等）場合は復元できないので一段手前へ
+        if (selectedExpenseRef.current) { setView('expenseDetail'); return; }
+        setView(selectedBudgetRef.current ? 'budgetDetail' : 'list');
+        return;
       }
+      setSelectedExpense(null);
+      if (target === 'budgetDetail') {
+        if (selectedBudgetRef.current) { setView('budgetDetail'); return; }
+        setView('list');
+        return;
+      }
+      if (target === 'addExpense') { setView('addExpense'); return; }
+      setSelectedBudget(null);
+      setView('list');
     };
     window.addEventListener('popstate', handler);
     return () => window.removeEventListener('popstate', handler);
-  }, [view]);
+  }, []);
 
-  // 'list' 以外の view へ遷移する時に history.pushState する共通ヘルパ
-  // (popstate 経由で view が変わった時は popstateNavRef.current = true なので push しない)
+  // 'list' 以外の view へ遷移する時に history.pushState する共通ヘルパ（クリックハンドラから同期的に呼ぶ）
   const pushAccViewState = (nextView: ViewType) => {
-    if (popstateNavRef.current) {
-      popstateNavRef.current = false;
+    try {
+      // 現在のエントリがモーダル層のマーカー（閉じる直後など）だった場合、そのフラグを引き継ぐと
+      // Dashboard / modalHistory がこのエントリをマーカー扱いして余分に戻ってしまうので外す
+      const { __modalLayer: _ignored, ...base } = (window.history.state || {}) as Record<string, unknown>;
+      window.history.pushState({ ...base, accView: nextView }, '', window.location.href);
+    } catch {}
+  };
+
+  // 登録完了・削除後などにプログラムから画面を戻す共通ヘルパ。
+  // 現在の履歴エントリがその画面のものなら history.back() で戻る（着地先に応じて popstate ハンドラが view を復元）。
+  // setView で直接戻すとその画面のエントリが履歴に残り、次の「戻る」が 1 回空振りする。
+  // エントリが無い想定外の状態では直接 fallback の view へ切り替える。
+  const goBackFromView = (fromView: ViewType, fallback: ViewType) => {
+    const st = window.history.state as { accView?: ViewType } | null;
+    if (st?.accView === fromView) {
+      window.history.back();
       return;
     }
-    try {
-      window.history.pushState(
-        { ...(window.history.state || {}), accView: nextView },
-        '',
-        window.location.href,
-      );
-    } catch {}
+    if (fallback === 'list') setSelectedBudget(null);
+    setView(fallback);
   };
 
   // 通知からの支出伺い詳細遷移
@@ -501,6 +511,8 @@ export function AccountingManagement({
               setSelectedExpense(result.expense);
               setShowSettlementForm(false);
               setShowReceipts(false);
+              // 通知から開いた詳細も履歴に積む（積まないと、戻るで会計画面の外まで戻ってしまう）
+              pushAccViewState('expenseDetail');
               setView('expenseDetail');
             }
           }
@@ -779,7 +791,7 @@ export function AccountingManagement({
       setExpenseItems([{ name: '', unitPrice: '', quantity: '1', note: '' }]);
       setExpensePaymentMethod('cash');
       setExpenseCategoryId('');
-      setView('list');
+      goBackFromView('addExpense', 'list');
       fetchBudgetItems();
     } catch (error) {
       console.error('Create expense error:', error);
@@ -898,7 +910,7 @@ export function AccountingManagement({
         return;
       }
       setSelectedExpense(null);
-      setView(selectedBudget ? 'budgetDetail' : 'list');
+      goBackFromView('expenseDetail', selectedBudget ? 'budgetDetail' : 'list');
       if (selectedBudget) fetchBudgetDetail(selectedBudget.id);
       fetchBudgetItems();
     } catch (error) {
@@ -987,7 +999,7 @@ export function AccountingManagement({
       if (action === 'approve-delete') {
         alert('削除を承認しました。支出伺いが削除されました。');
         setSelectedExpense(null);
-        setView(selectedBudget ? 'budgetDetail' : 'list');
+        goBackFromView('expenseDetail', selectedBudget ? 'budgetDetail' : 'list');
       } else {
         alert('削除依頼を却下しました。');
         if (selectedExpense) {
@@ -1426,7 +1438,11 @@ export function AccountingManagement({
   };
 
   // 予算項目詳細（支出一覧）
+  // 取得中に戻る→別の予算項目を開く、と素早く操作した時に古い応答で新しい一覧を上書きしないよう、
+  // 最後に発行した取得だけを反映する
+  const detailRequestIdRef = useRef(0);
   const fetchBudgetDetail = async (budgetItemId: string) => {
+    const requestId = ++detailRequestIdRef.current;
     setDetailLoading(true);
     try {
       const session = await getSession();
@@ -1438,12 +1454,13 @@ export function AccountingManagement({
 
       if (response.ok) {
         const result = await response.json();
+        if (requestId !== detailRequestIdRef.current) return; // 古い応答
         setDetailExpenses(result.expenses || []);
       }
     } catch (error) {
       console.error('Fetch budget detail error:', error);
     } finally {
-      setDetailLoading(false);
+      if (requestId === detailRequestIdRef.current) setDetailLoading(false);
     }
   };
 
@@ -1472,7 +1489,8 @@ export function AccountingManagement({
         });
         if (response.ok) {
           const result = await response.json();
-          if (result.expense) applyExpenseDetail(result.expense);
+          // 取得中に戻って別の支出伺いを開いた場合は、古い応答で表示を差し替えない
+          if (result.expense && selectedExpenseRef.current?.id === expense.id) applyExpenseDetail(result.expense);
         }
       }
     } catch (error) {
