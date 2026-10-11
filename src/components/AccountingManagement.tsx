@@ -2759,6 +2759,22 @@ export function AccountingManagement({
     const filteredDetailExpenses = detailExpenses.filter(e =>
       activeCategoryFilter === 'all' ? true : activeCategoryFilter === 'none' ? !e.category_id : e.category_id === activeCategoryFilter
     );
+    // 絞り込み中の支出伺いの合計（見出し右側に表示）
+    //   支出済: 予算項目の「支出済」と同じ数え方（承認後の支出伺いの申請額、決算済みは決算額。承認待ち/却下は含めない）
+    //          → 「すべて」のときは上の予算サマリーの支出済と一致する
+    //   残金:   各行に出している「現在の残金」（決算待ちは申請額−買い出し合計、決算承認待ち/決算済みは申請額−決算額）の合計
+    const spentCountedStatuses: ExpenseRequest['status'][] = ['settlement_pending', 'settlement_review', 'settled', 'delete_requested'];
+    const filteredSpentTotal = filteredDetailExpenses.reduce((sum, e) => {
+      if (!spentCountedStatuses.includes(e.status)) return sum;
+      if (e.status === 'settled' && e.settled_amount != null) return sum + Number(e.settled_amount);
+      return sum + (Number(e.amount) || 0);
+    }, 0);
+    const filteredRemainingTotal = filteredDetailExpenses.reduce((sum, e) => sum + (expenseRemaining(e) ?? 0), 0);
+    const filterCaption =
+      activeCategoryFilter === 'all' ? '合計'
+      : activeCategoryFilter === 'none' ? 'カテゴリなしの合計'
+      : `${filterCategories.find(c => c.id === activeCategoryFilter)?.name ?? ''}の合計`;
+    const showFilteredTotals = !detailLoading && filteredDetailExpenses.length > 0;
     // 「すべて」「カテゴリなし」チップの色（bg-gray-900 等は index.css に無いので inline）
     const plainChipStyle = (selected: boolean): React.CSSProperties =>
       selected
@@ -2802,7 +2818,21 @@ export function AccountingManagement({
         {/* 支出伺い一覧 */}
         <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
           <div className="px-4 sm:px-6 py-4 border-b border-gray-200">
-            <h3 className="text-gray-900 font-medium">支出伺い一覧</h3>
+            <div className="flex items-start justify-between gap-3">
+              <h3 className="text-gray-900 font-medium">支出伺い一覧</h3>
+              {/* 絞り込み中（すべて／カテゴリ／カテゴリなし）の支出伺いの支出済・残金の合計 */}
+              {showFilteredTotals && (
+                <div className="text-right flex-shrink-0" aria-label={`${filterCaption}: 支出済 ${formatCurrency(filteredSpentTotal)} 残金 ${formatCurrency(filteredRemainingTotal)}`}>
+                  <p className="text-gray-500" style={{ fontSize: '11px', whiteSpace: 'nowrap' }}>{filterCaption}</p>
+                  <p className="text-gray-900 text-sm" style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>
+                    <span className="text-gray-500 text-xs" style={{ fontWeight: 400, marginRight: 4 }}>支出済</span>{formatCurrency(filteredSpentTotal)}
+                  </p>
+                  <p style={{ fontSize: '11px', fontWeight: 700, color: filteredRemainingTotal < 0 ? '#b91c1c' : '#15803d', whiteSpace: 'nowrap' }}>
+                    残金 {formatCurrency(filteredRemainingTotal)}
+                  </p>
+                </div>
+              )}
+            </div>
             {/* カテゴリ絞り込みチップ（横スクロール） */}
             {showCategoryFilter && (
               <div className="flex items-center gap-2 overflow-x-auto mt-2 whitespace-nowrap" style={{ paddingTop: 4, paddingBottom: 4 }}>
