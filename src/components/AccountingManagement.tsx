@@ -92,18 +92,22 @@ interface ExpenseRequest {
   created_at: string;
 }
 
-type WorkflowStageKey = 'awaiting_print' | 'awaiting_seal' | 'sealed' | 'submitted' | 'received';
+type WorkflowStageKey = 'awaiting_print' | 'awaiting_seal' | 'sealed' | 'submitted' | 'received' | 'report_submitted';
 
 // 支出伺いの業務フロー段階。順序付きで進捗を表す。承認後の支出伺いのステータスとしてそのまま表示する。
 // 印刷待ち→押印待ち→押印済み→提出済み→受取済み（支出伺いの承認時に自動で「印刷待ち」になる）
 // 受取済みになるとステータス表示は「買い出し中」になり、決算終了で決算承認待ち→決算済みへ進む。
+// 最後の「決算報告提出済み」は決算承認後（決算済み）に、決算報告書を大学へ提出したら設定する。
 const WORKFLOW_STAGES: { key: WorkflowStageKey; label: string }[] = [
   { key: 'awaiting_print', label: '印刷待ち' },
   { key: 'awaiting_seal', label: '押印待ち' },
   { key: 'sealed', label: '押印済み' },
   { key: 'submitted', label: '提出済み' },
   { key: 'received', label: '受取済み（買い出し中）' },
+  { key: 'report_submitted', label: '決算報告提出済み' },
 ];
+// 買い出しまでの段階（index 0〜4）と、決算承認後にだけ設定できる最終段階（index 5）
+const REPORT_SUBMITTED_INDEX = WORKFLOW_STAGES.findIndex(s => s.key === 'report_submitted');
 const workflowStageIndex = (stage?: string | null) => WORKFLOW_STAGES.findIndex(s => s.key === stage);
 const workflowStageLabel = (stage?: string | null) => {
   const i = workflowStageIndex(stage);
@@ -863,7 +867,7 @@ export function AccountingManagement({
     }
   };
 
-  // 業務フロー段階の更新（会計・管理者）。印刷待ち→押印待ち→押印済み→提出済み→受取済み を設定/解除する。
+  // 業務フロー段階の更新（会計・管理者）。印刷待ち→押印待ち→押印済み→提出済み→受取済み→決算報告提出済み を設定/解除する。
   const handleWorkflowStage = async (expenseId: string, stage: WorkflowStageKey | null) => {
     try {
       setWorkflowUpdating(true);
@@ -1551,6 +1555,10 @@ export function AccountingManagement({
   //   印刷待ち → 押印待ち → 押印済み → 提出済み → 買い出し中（受取済み）
   // その後「決算終了」で 決算承認待ち → 決算済み。承認前は 承認待ち / 却下 / 削除待ち。
   const expenseStatusBadge = (expense: ExpenseRequest) => {
+    // 決算済みで決算報告書を提出済みなら、業務フローの最終段階をステータスとして表示する
+    if (expense.status === 'settled' && expense.workflow_stage === 'report_submitted') {
+      return <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs" style={{ backgroundColor: '#e0e7ff', color: '#4338ca' }}><CheckCircle2 className="w-3 h-3" />決算報告提出済み</span>;
+    }
     if (expense.status !== 'settlement_pending') return statusBadge(expense.status);
     if (expense.workflow_stage === 'received') {
       return <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-green-100 text-green-700"><Receipt className="w-3 h-3" />買い出し中</span>;
@@ -3186,60 +3194,75 @@ export function AccountingManagement({
 
             </div>
 
-            {/* 業務フロー（大学への提出〜入金）: 印刷待ち→押印待ち→押印済み→提出済み→受取済み（買い出し中）。ここで設定した段階が支出伺いのステータスとして表示される */}
-            {selectedExpense.status !== 'rejected' && selectedExpense.status !== 'delete_requested' && (
+            {/* 業務フロー（大学への提出〜入金〜決算報告）: 印刷待ち→押印待ち→押印済み→提出済み→受取済み（買い出し中）→（決算終了・決算承認）→決算報告提出済み。
+                ここで設定した段階が支出伺いのステータスとして表示される。最終段階「決算報告提出済み」は決算承認後（決算済み）にだけ設定できる */}
+            {selectedExpense.status !== 'rejected' && selectedExpense.status !== 'delete_requested' && (() => {
+              const isSettled = selectedExpense.status === 'settled';
+              const isAfterBuying = isSettled || selectedExpense.status === 'settlement_review';
+              const storedIdx = workflowStageIndex(selectedExpense.workflow_stage);
+              // 決算終了後は買い出しまでの段階（1〜5）をすべて完了扱いにする（旧データで段階が未設定でも同じ）
+              const curIdx = isAfterBuying ? Math.max(storedIdx, REPORT_SUBMITTED_INDEX - 1) : storedIdx;
+              const canEditWorkflow = isAccountant || isAdmin;
+              // 「現在」の表示: 決算承認待ち／決算済み（報告書 未提出）は status から出す
+              const currentLabel = storedIdx === REPORT_SUBMITTED_INDEX ? WORKFLOW_STAGES[REPORT_SUBMITTED_INDEX].label
+                : selectedExpense.status === 'settlement_review' ? '決算承認待ち'
+                : isSettled ? '決算済み（決算報告書 未提出）'
+                : workflowStageLabel(selectedExpense.workflow_stage);
+              return (
               <div className="rounded-xl p-4" style={{ border: '1px solid #e5e7eb' }}>
                 <div className="mb-3">
-                  <p className="text-gray-700 font-bold" style={{ fontSize: '13px' }}>業務フロー（大学への提出〜入金）</p>
-                  <p style={{ fontSize: '11px', fontWeight: 700, marginTop: '2px', color: selectedExpense.workflow_stage ? 'var(--color-blue-700)' : '#9ca3af' }}>現在: {workflowStageLabel(selectedExpense.workflow_stage)}</p>
+                  <p className="text-gray-700 font-bold" style={{ fontSize: '13px' }}>業務フロー（大学への提出〜入金〜決算報告）</p>
+                  <p style={{ fontSize: '11px', fontWeight: 700, marginTop: '2px', color: (selectedExpense.workflow_stage || isAfterBuying) ? 'var(--color-blue-700)' : '#9ca3af' }}>現在: {currentLabel}</p>
                 </div>
-                {(() => {
-                  const curIdx = workflowStageIndex(selectedExpense.workflow_stage);
-                  const canEditWorkflow = isAccountant || isAdmin;
-                  return (
-                    <div className="space-y-2">
-                      {WORKFLOW_STAGES.map((s, i) => {
-                        const reached = curIdx >= i;
-                        const current = curIdx === i;
-                        const rowStyle = { padding: '8px 10px', border: current ? '1px solid var(--color-blue-500)' : '1px solid #e5e7eb', backgroundColor: current ? 'var(--color-blue-50)' : '#ffffff' } as const;
-                        const inner = (
-                          <>
-                            <div className="flex items-center justify-center" style={{ width: '24px', height: '24px', borderRadius: '9999px', flexShrink: 0, backgroundColor: reached ? 'var(--color-blue-500)' : '#e5e7eb', color: reached ? '#ffffff' : '#9ca3af', fontSize: '11px', fontWeight: 700 }}>{i + 1}</div>
-                            <span className="flex-1 text-left" style={{ fontSize: '13px', fontWeight: current ? 700 : 500, color: reached ? '#1f2937' : '#9ca3af' }}>{s.label}</span>
-                            {current ? (
-                              <span style={{ fontSize: '10px', color: 'var(--color-blue-700)', fontWeight: 700 }}>現在</span>
-                            ) : reached ? (
-                              <CheckCircle2 className="w-4 h-4" style={{ color: 'var(--color-blue-500)' }} />
-                            ) : null}
-                          </>
-                        );
-                        return canEditWorkflow ? (
-                          <button
-                            key={s.key}
-                            onClick={() => handleWorkflowStage(selectedExpense.id, current ? (i > 0 ? WORKFLOW_STAGES[i - 1].key : null) : s.key)}
-                            disabled={workflowUpdating}
-                            className="w-full flex items-center gap-2 rounded-lg disabled:opacity-50"
-                            style={rowStyle}
-                          >
-                            {inner}
-                          </button>
-                        ) : (
-                          <div key={s.key} className="w-full flex items-center gap-2 rounded-lg" style={rowStyle}>
-                            {inner}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  );
-                })()}
-                {(isAccountant || isAdmin) && (
-                  <p className="text-gray-400 mt-2" style={{ fontSize: '10px' }}>会計・管理者のみ変更可。段階をタップで設定／現在の段階を再タップで取り消し。</p>
+                <div className="space-y-2">
+                  {WORKFLOW_STAGES.map((s, i) => {
+                    const isReportStep = i === REPORT_SUBMITTED_INDEX;
+                    const reached = curIdx >= i;
+                    const current = curIdx === i;
+                    // 買い出しまでの段階は決算終了前だけ、決算報告提出済みは決算済みの時だけ変更できる
+                    const editable = canEditWorkflow && (isReportStep ? isSettled : !isAfterBuying);
+                    const locked = isReportStep && !isSettled;
+                    const rowStyle = { padding: '8px 10px', border: current ? '1px solid var(--color-blue-500)' : '1px solid #e5e7eb', backgroundColor: current ? 'var(--color-blue-50)' : '#ffffff' } as const;
+                    const inner = (
+                      <>
+                        <div className="flex items-center justify-center" style={{ width: '24px', height: '24px', borderRadius: '9999px', flexShrink: 0, backgroundColor: reached ? 'var(--color-blue-500)' : '#e5e7eb', color: reached ? '#ffffff' : '#9ca3af', fontSize: '11px', fontWeight: 700 }}>{i + 1}</div>
+                        <span className="flex-1 text-left min-w-0" style={{ fontSize: '13px', fontWeight: current ? 700 : 500, color: reached ? '#1f2937' : '#9ca3af' }}>
+                          {s.label}
+                          {locked && <span className="block" style={{ fontSize: '10px', fontWeight: 400, color: '#9ca3af' }}>決算承認後（決算済み）に設定できます</span>}
+                        </span>
+                        {current ? (
+                          <span style={{ fontSize: '10px', color: 'var(--color-blue-700)', fontWeight: 700 }}>現在</span>
+                        ) : reached ? (
+                          <CheckCircle2 className="w-4 h-4" style={{ color: 'var(--color-blue-500)' }} />
+                        ) : null}
+                      </>
+                    );
+                    return editable ? (
+                      <button
+                        key={s.key}
+                        onClick={() => handleWorkflowStage(selectedExpense.id, current ? (i > 0 ? WORKFLOW_STAGES[i - 1].key : null) : s.key)}
+                        disabled={workflowUpdating}
+                        className="w-full flex items-center gap-2 rounded-lg disabled:opacity-50"
+                        style={rowStyle}
+                      >
+                        {inner}
+                      </button>
+                    ) : (
+                      <div key={s.key} className="w-full flex items-center gap-2 rounded-lg" style={rowStyle}>
+                        {inner}
+                      </div>
+                    );
+                  })}
+                </div>
+                {canEditWorkflow && (
+                  <p className="text-gray-400 mt-2" style={{ fontSize: '10px' }}>会計・管理者のみ変更可。段階をタップで設定／現在の段階を再タップで取り消し。「決算報告提出済み」は決算承認後に設定できます。</p>
                 )}
                 {selectedExpense.workflow_stage && selectedExpense.workflow_updated_by_name && selectedExpense.workflow_updated_at && (
                   <p className="text-gray-400 mt-1" style={{ fontSize: '10px' }}>最終更新: {selectedExpense.workflow_updated_by_name} / {formatDate(selectedExpense.workflow_updated_at)}</p>
                 )}
               </div>
-            )}
+              );
+            })()}
 
             {/* 途中決算（買い出し記録）: 決算待ちの間、複数回の買い出しを記録して残金を把握する */}
             {(selectedExpense.status === 'settlement_pending' || purchases.length > 0) && (

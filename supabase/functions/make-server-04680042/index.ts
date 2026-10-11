@@ -22466,7 +22466,8 @@ app.delete('/make-server-04680042/accounting/:organizationId/expenses/:expenseId
 });
 
 // 14b. POST /accounting/:organizationId/expenses/:expenseId/workflow-stage — 業務フロー段階の更新（会計・管理者）
-//   大学への提出〜入金の進捗（押印待ち→提出済み→お金降りた）を管理する。承認/決算のstatusとは独立。
+//   大学への提出〜入金〜決算報告の進捗（印刷待ち→押印待ち→押印済み→提出済み→受取済み→決算報告提出済み）を管理する。
+//   承認/決算の status とは独立だが、最終段階「決算報告提出済み(report_submitted)」だけは決算済み(settled)の時のみ設定できる。
 app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/workflow-stage', async (c) => {
   const organizationId = c.req.param('organizationId');
   const expenseId = c.req.param('expenseId');
@@ -22499,20 +22500,25 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/w
 
   try {
     const { stage } = await c.req.json();
-    const validStages = ['awaiting_print', 'awaiting_seal', 'sealed', 'submitted', 'received'];
+    const validStages = ['awaiting_print', 'awaiting_seal', 'sealed', 'submitted', 'received', 'report_submitted'];
     if (stage !== null && stage !== undefined && !validStages.includes(stage)) {
       return c.json({ error: '無効な業務フローの段階です' }, 400);
     }
 
     const { data: expense } = await supabase
       .from('expense_requests')
-      .select('id')
+      .select('id, status')
       .eq('id', expenseId)
       .eq('organization_id', organizationId)
       .single();
 
     if (!expense) {
       return c.json({ error: '支出伺いが見つかりません' }, 404);
+    }
+
+    // 決算報告提出済みは決算承認後（決算済み）にだけ設定できる
+    if (stage === 'report_submitted' && expense.status !== 'settled') {
+      return c.json({ error: '「決算報告提出済み」は決算承認後（決算済み）の支出伺いにのみ設定できます' }, 400);
     }
 
     const updaterName = user.user_metadata?.name || 'ユーザー';
