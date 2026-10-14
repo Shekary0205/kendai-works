@@ -21316,6 +21316,292 @@ app.patch('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/
   }
 });
 
+// 8c. PUT /accounting/:organizationId/expenses/:expenseId — 支出伺いの編集・再提出（会計担当・管理者のみ）
+//   body: { budgetItemId, title, items, paymentMethod, categoryId, checkBudget, confirmOverBudget }（登録 POST と同じ形）
+//   保存すると常に再提出扱い: 承認待ち(pending)に戻し、承認・却下の記録と業務フロー（印刷〜受取）をリセットする。
+//   買い出し記録・領収書は expense_id に紐づいたまま残す（再承認後に決算待ちへ戻れば引き続き使える）。
+//   決算承認待ち(settlement_review)・決算済み(settled)・削除申請中(delete_requested)は編集できない。
+//   ⚠️ resubmitted_at / resubmitted_by_name 列は migration 035 で追加。Edge デプロイより前に適用すること。
+const EDITABLE_EXPENSE_STATUSES = ['pending', 'rejected', 'settlement_pending', 'approved'];
+
+// 編集の導入で「承認待ちのまま内容が変わる」ことが起きるようになったため、承認・却下・編集は
+// クライアントが表示していた内容の版番号（expense_requests.revision。編集のたびに +1、他の操作では不変）を
+// expectedRevision として送り、違っていたら 409 にする。キーを送らない旧クライアントは確認を省くが、
+// 更新は「取得時の版番号のまま」を条件にするので、取得〜更新の間の競合は常に防ぐ。
+const sameRevision = (expected: unknown, actual: unknown) => Number(expected ?? 0) === Number(actual ?? 0);
+const EXPENSE_CHANGED_ERROR = {
+  error: '支出伺いの内容または状態が変わりました。画面を更新して最新の内容を確認してから、もう一度操作してください',
+  code: 'EXPENSE_CHANGED',
+};
+// body の指定キーを読む（body なし・JSON でない旧クライアントは provided: false）
+async function readOptionalBodyKey(c: any, key: string): Promise<{ provided: boolean; value: any }> {
+  try {
+    const body = await c.req.json();
+    if (body && typeof body === 'object' && key in body) {
+      return { provided: true, value: body[key] ?? null };
+    }
+  } catch { /* body なし */ }
+  return { provided: false, value: null };
+}
+
+app.put('/make-server-04680042/accounting/:organizationId/expenses/:expenseId', async (c) => {
+  const organizationId = c.req.param('organizationId');
+  const expenseId = c.req.param('expenseId');
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+
+  if (!accessToken) {
+    return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+  }
+
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
+  if (authError || !user) {
+    return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+  }
+
+  const { data: membership } = await supabase
+    .from('organization_members')
+    .select('role')
+    .eq('user_id', user.id)
+    .eq('organization_id', organizationId)
+    .single();
+
+  if (!membership) {
+    return c.json({ error: '権限がありません' }, 403);
+  }
+
+  try {
+    const body = await c.req.json();
+    const { budgetItemId, title, items, paymentMethod, categoryId, checkBudget, confirmOverBudget } = body;
+    // 編集画面を開いた時点の内容の版番号（その後に別の人が修正していたら上書きせず 409）
+    const expectedRevisionProvided = !!body && typeof body === 'object' && 'expectedRevision' in body;
+
+    // 入力検証は登録（POST /expenses）と同じ。名目は前後の空白を除いて空なら未入力扱い
+    const normalizedTitle = title ? String(title).trim() : '';
+    if (!budgetItemId || !normalizedTitle || !items || !Array.isArray(items) || items.length === 0) {
+      return c.json({ error: '全てのフィールドを入力してください' }, 400);
+    }
+
+    const validPaymentMethods = ['cash', 'transfer', 'remittance'];
+    if (paymentMethod && !validPaymentMethods.includes(paymentMethod)) {
+      return c.json({ error: '無効な支払方法です' }, 400);
+    }
+
+    // items: [{name: string, unitPrice: number, quantity: number, amount: number}, ...]
+    const totalAmount = items.reduce((sum: number, item: any) => sum + (Number(item.amount) || 0), 0);
+    if (totalAmount <= 0) {
+      return c.json({ error: '金額を正しく入力してください' }, 400);
+    }
+
+    // 編集対象の支出伺い（uuid 形式でない id は DB に問い合わせず「見つからない」扱い）
+    if (!UUID_PATTERN.test(expenseId)) {
+      return c.json({ error: '支出伺いが見つかりません' }, 404);
+    }
+    const { data: expense, error: expenseError } = await supabase
+      .from('expense_requests')
+      .select('id, status, created_by, title, revision')
+      .eq('id', expenseId)
+      .eq('organization_id', organizationId)
+      .maybeSingle();
+
+    if (expenseError) throw expenseError;
+    if (!expense) {
+      return c.json({ error: '支出伺いが見つかりません' }, 404);
+    }
+
+    // 権限: 管理者・会計担当のみ（申請者本人でも一般メンバーは編集できない）
+    const canEdit = membership.role === 'admin' || membership.role === 'accountant';
+    if (!canEdit) {
+      return c.json({ error: '支出伺いの編集は会計担当または管理者のみが行えます' }, 403);
+    }
+
+    // 状態: 決算済み・決算承認待ち・削除申請中は編集不可
+    if (expense.status === 'settled') {
+      return c.json({ error: '決算済みの支出伺いは編集できません', code: 'EXPENSE_CHANGED' }, 400);
+    }
+    if (expense.status === 'settlement_review') {
+      return c.json({ error: '決算承認待ちの支出伺いは編集できません。決算報告を取り消してから編集してください', code: 'EXPENSE_CHANGED' }, 400);
+    }
+    if (expense.status === 'delete_requested') {
+      return c.json({ error: '削除申請中の支出伺いは編集できません', code: 'EXPENSE_CHANGED' }, 400);
+    }
+    if (!EDITABLE_EXPENSE_STATUSES.includes(expense.status)) {
+      return c.json({ error: 'この支出伺いは編集できません', code: 'EXPENSE_CHANGED' }, 400);
+    }
+    // 編集画面を開いた後に別の人が内容を修正していた（版番号が進んでいる）
+    if (expectedRevisionProvided && !sameRevision(body.expectedRevision, expense.revision)) {
+      return c.json(EXPENSE_CHANGED_ERROR, 409);
+    }
+    // 編集画面を開いた後に状態が変わった（承認・却下など）。承認済みになっていた場合は承認・業務フローの
+    // リセットを利用者が承知していないので、上書きせず 409 にして確認し直してもらう
+    if (body && typeof body === 'object' && 'expectedStatus' in body && body.expectedStatus !== expense.status) {
+      return c.json(EXPENSE_CHANGED_ERROR, 409);
+    }
+    const currentRevision = Number(expense.revision ?? 0);
+
+    // 予算項目が承認済みか確認（登録と同じ）
+    const { data: budgetItem } = await supabase
+      .from('budget_items')
+      .select('name, status, budget_amount')
+      .eq('id', budgetItemId)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (!budgetItem || budgetItem.status !== 'approved') {
+      return c.json({ error: '指定された予算項目は利用できません' }, 400);
+    }
+
+    // カテゴリ（任意）。空文字 / null / undefined は「カテゴリなし」（編集でカテゴリを外せる）。
+    // 編集開始時のカテゴリ（originalCategoryId）から変えていなければ category_id は更新しない
+    // （編集中に他の人がカテゴリ変更で付け替えた値を黙って戻さないため。カテゴリは版番号の対象外）。
+    // 変更する場合は団体のカテゴリに存在するか確認する
+    const normalizedCategoryId: string | null = categoryId ? String(categoryId) : null;
+    const categoryUnchanged = !!body && typeof body === 'object' && 'originalCategoryId' in body
+      && (body.originalCategoryId ? String(body.originalCategoryId) : null) === normalizedCategoryId;
+    let category: { id: string; name: string; color: string } | null = null;
+    if (normalizedCategoryId && !categoryUnchanged) {
+      // uuid 形式でない値をそのまま DB に渡すと 22P02 で 500 になるため先に 400 で弾く
+      if (!UUID_PATTERN.test(normalizedCategoryId)) {
+        return c.json({ error: '指定されたカテゴリは利用できません' }, 400);
+      }
+      const { data: categoryRow } = await supabase
+        .from('expense_categories')
+        .select('id, name, color')
+        .eq('id', normalizedCategoryId)
+        .eq('organization_id', organizationId)
+        .maybeSingle();
+      if (!categoryRow) {
+        return c.json({ error: '指定されたカテゴリは利用できません' }, 400);
+      }
+      category = categoryRow;
+    }
+
+    // 予算超過チェック（登録と同じ 2 段階。checkBudget: true を送るクライアントのみ）
+    // 承認済みの支出伺いを編集する場合、自身の旧金額が使用済み額に含まれているので、編集対象自身を除いて残高を計算する
+    if (checkBudget && !confirmOverBudget) {
+      const { data: spentRows, error: spentError } = await supabase
+        .from('expense_requests')
+        .select('amount, status, settled_amount')
+        .eq('budget_item_id', budgetItemId)
+        .in('status', BUDGET_SPENT_STATUSES)
+        .neq('id', expenseId);
+
+      if (spentError) throw spentError;
+
+      const remaining = Number(budgetItem.budget_amount) - sumBudgetSpent(spentRows || []);
+      if (totalAmount > remaining) {
+        return c.json({
+          error: `予算項目「${budgetItem.name}」の残高を超えています`,
+          code: 'BUDGET_EXCEEDED',
+          budgetItemName: budgetItem.name,
+          remaining,
+          amount: totalAmount,
+          overage: totalAmount - remaining,
+        }, 409);
+      }
+    }
+
+    const userName = user.user_metadata?.name || 'ユーザー';
+    const nowIso = new Date().toISOString();
+
+    // 競合対策: 取得後に承認・決算報告・削除申請などで状態が変わっていた、または同時に別の人が修正して
+    // 版番号が進んでいたら更新しない（0 行 → 409）。保存のたびに版番号を 1 進める
+    const { data: updated, error: updateError } = await supabase
+      .from('expense_requests')
+      .update({
+        budget_item_id: budgetItemId,
+        title: normalizedTitle,
+        items: JSON.stringify(items),
+        amount: totalAmount,
+        payment_method: paymentMethod || null,
+        ...(categoryUnchanged ? {} : { category_id: category ? category.id : null }),
+        // 再提出: 承認待ちに戻し、承認・却下の記録を消す
+        status: 'pending',
+        approved_by: null,
+        approved_by_name: null,
+        approved_at: null,
+        // 書類の内容が変わるので業務フローは印刷からやり直し（再承認時に approve ルートが「印刷待ち」にする）
+        workflow_stage: null,
+        workflow_updated_at: null,
+        workflow_updated_by_name: null,
+        previous_status: null,
+        resubmitted_at: nowIso,
+        resubmitted_by_name: userName,
+        revision: currentRevision + 1,
+        updated_at: nowIso,
+      })
+      .eq('id', expenseId)
+      .eq('organization_id', organizationId)
+      // 取得時の状態（編集可能であることは確認済み）と版番号のままであること
+      .eq('status', expense.status)
+      .eq('revision', currentRevision)
+      .select('*')
+      .maybeSingle();
+
+    if (updateError) throw updateError;
+    if (!updated) {
+      return c.json(EXPENSE_CHANGED_ERROR, 409);
+    }
+
+    // レスポンス用のカテゴリ名・色（カテゴリを変えなかった場合は現在の category_id から引く）
+    let responseCategory: { name: string; color: string } | null =
+      category && updated.category_id === category.id ? category : null;
+    if (!responseCategory && updated.category_id) {
+      const { data: currentCategory } = await supabase
+        .from('expense_categories')
+        .select('name, color')
+        .eq('id', updated.category_id)
+        .maybeSingle();
+      responseCategory = currentCategory || null;
+    }
+
+    // 会計・管理者に再承認を依頼（プッシュ通知あり。編集者本人は除外される）
+    const resubmitMessage = `${userName}さんが支出伺い「${normalizedTitle}」(¥${totalAmount.toLocaleString()})を修正して再提出しました`;
+    await notifyAccountants(
+      supabase, organizationId, 'expense_submitted',
+      '支出伺いの再提出（承認依頼）',
+      resubmitMessage,
+      user.id, userName, expense.id, 'accounting',
+    );
+    await notifyAdmins(
+      supabase, organizationId, 'expense_submitted',
+      '支出伺いの再提出（承認依頼）',
+      resubmitMessage,
+      user.id, userName, expense.id, 'accounting',
+    );
+
+    // 申請者以外（会計・管理者）が修正した場合は申請者にも知らせる
+    if (expense.created_by && expense.created_by !== user.id) {
+      await createNotification(
+        supabase, expense.created_by, organizationId, 'expense_submitted',
+        '支出伺いが修正されました',
+        `支出伺い「${normalizedTitle}」が${userName}さんによって修正・再提出されました。再度承認をお待ちください。`,
+        user.id, userName, expense.id, 'accounting',
+      );
+    }
+
+    return c.json({
+      success: true,
+      expense: {
+        ...updated,
+        amount: Number(updated.amount),
+        change_amount: Number(updated.change_amount || 0),
+        settled_amount: updated.settled_amount != null ? Number(updated.settled_amount) : null,
+        budget_item_name: budgetItem.name,
+        category_name: responseCategory ? responseCategory.name : null,
+        category_color: responseCategory ? responseCategory.color : null,
+      },
+    });
+  } catch (error) {
+    console.error('Expense update error:', error);
+    return c.json({ error: '支出伺いの更新に失敗しました' }, 500);
+  }
+});
+
 // 9. POST /accounting/:organizationId/expenses/:expenseId/approve — 支出承認（会計のみ）
 app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/approve', async (c) => {
   const organizationId = c.req.param('organizationId');
@@ -21361,10 +21647,17 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/a
       return c.json({ error: '支出伺いが見つからないか、既に処理済みです。' }, 400);
     }
 
+    // 承認者が見ていた内容の版番号と違えば承認しない（見ていない修正内容を承認させない）
+    const expected = await readOptionalBodyKey(c, 'expectedRevision');
+    if (expected.provided && !sameRevision(expected.value, expense.revision)) {
+      return c.json(EXPENSE_CHANGED_ERROR, 409);
+    }
+
     const approverName = user.user_metadata?.name || 'ユーザー';
 
     const nowIso = new Date().toISOString();
-    const { error: updateError } = await supabase
+    // 取得後に再提出・却下などで変わっていたら更新しない（0 行 → 409）
+    const { data: approvedRows, error: updateError } = await supabase
       .from('expense_requests')
       .update({
         status: 'settlement_pending',
@@ -21376,10 +21669,19 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/a
         workflow_stage: 'awaiting_print',
         workflow_updated_at: nowIso,
         workflow_updated_by_name: approverName,
+        // 再提出の印（「承認待ち（再提出）」表示）は承認で役目を終えるので外す
+        resubmitted_at: null,
+        resubmitted_by_name: null,
       })
-      .eq('id', expenseId);
+      .eq('id', expenseId)
+      .eq('status', 'pending')
+      .eq('revision', Number(expense.revision ?? 0))
+      .select('id');
 
     if (updateError) throw updateError;
+    if (!approvedRows || approvedRows.length === 0) {
+      return c.json(EXPENSE_CHANGED_ERROR, 409);
+    }
 
     // 作成者に通知
     await createNotification(
@@ -21440,9 +21742,16 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/r
       return c.json({ error: '支出伺いが見つからないか、既に処理済みです。' }, 400);
     }
 
+    // 承認者が見ていた内容の版番号と違えば却下しない
+    const expected = await readOptionalBodyKey(c, 'expectedRevision');
+    if (expected.provided && !sameRevision(expected.value, expense.revision)) {
+      return c.json(EXPENSE_CHANGED_ERROR, 409);
+    }
+
     const approverName = user.user_metadata?.name || 'ユーザー';
 
-    const { error: updateError } = await supabase
+    // 取得後に再提出・承認などで変わっていたら更新しない（0 行 → 409）
+    const { data: rejectedRows, error: updateError } = await supabase
       .from('expense_requests')
       .update({
         status: 'rejected',
@@ -21451,9 +21760,15 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/r
         approved_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       })
-      .eq('id', expenseId);
+      .eq('id', expenseId)
+      .eq('status', 'pending')
+      .eq('revision', Number(expense.revision ?? 0))
+      .select('id');
 
     if (updateError) throw updateError;
+    if (!rejectedRows || rejectedRows.length === 0) {
+      return c.json(EXPENSE_CHANGED_ERROR, 409);
+    }
 
     await createNotification(
       supabase, expense.created_by, organizationId, 'expense_rejected',
@@ -21661,7 +21976,9 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/r
 
     const userName = user.user_metadata?.name || 'ユーザー';
 
-    const { error: updateError } = await supabase
+    // 取得後に再提出などで状態が変わっていたら更新しない（古い状態を previous_status に残すと、
+    // 削除申請の却下で承認済みに戻り再承認を飛ばせてしまう）
+    const { data: deleteRequestedRows, error: updateError } = await supabase
       .from('expense_requests')
       .update({
         status: 'delete_requested',
@@ -21671,9 +21988,14 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/r
         delete_requested_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       })
-      .eq('id', expenseId);
+      .eq('id', expenseId)
+      .eq('status', expense.status)
+      .select('id');
 
     if (updateError) throw updateError;
+    if (!deleteRequestedRows || deleteRequestedRows.length === 0) {
+      return c.json({ error: '支出伺いの状態が変わったため削除申請できませんでした。画面を更新してから再度お試しください', code: 'EXPENSE_CHANGED' }, 409);
+    }
 
     // 予算項目名を取得
     const { data: budgetItem } = await supabase
@@ -21923,7 +22245,7 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/s
       .single();
 
     if (!expense) {
-      return c.json({ error: '決算待ちの支出伺いが見つかりません' }, 400);
+      return c.json({ error: '決算待ちの支出伺いが見つかりません。画面を更新して最新の状態を確認してください', code: 'EXPENSE_CHANGED' }, 400);
     }
 
     // 権限チェック: 管理者、会計担当、または支出伺い作成者のみ
@@ -22002,7 +22324,7 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/s
 
     // 支出伺いを「決算承認待ち」に更新（決算報告を提出。承認はまだ）
     // 別の管理者・会計が承認して初めて settled に反映される
-    const { error: updateError } = await supabase
+    const { data: settledRows, error: updateError } = await supabase
       .from('expense_requests')
       .update({
         status: 'settlement_review',
@@ -22017,9 +22339,17 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/s
         settlement_approved_at: null,
         updated_at: new Date().toISOString(),
       })
-      .eq('id', expenseId);
+      .eq('id', expenseId)
+      // 取得後に再提出（承認待ちへ戻る）などで状態や内容が変わっていたら決算承認待ちにしない（再承認を飛ばさせない。
+      // 再提出→再承認を挟むと状態は同じでも内容が変わっているので版番号も確認する）
+      .eq('status', 'settlement_pending')
+      .eq('revision', Number(expense.revision ?? 0))
+      .select('id');
 
     if (updateError) throw updateError;
+    if (!settledRows || settledRows.length === 0) {
+      return c.json({ error: '支出伺いの状態が変わったため決算終了できませんでした。画面を更新してから再度お試しください', code: 'EXPENSE_CHANGED' }, 409);
+    }
 
     // 会計・管理者（決算者本人以外）に承認依頼通知
     await notifyAccountants(

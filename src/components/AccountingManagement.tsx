@@ -89,6 +89,12 @@ interface ExpenseRequest {
   category_id?: string | null;
   category_name?: string | null;
   category_color?: string | null;
+  // 編集して再提出した最後の日時と人（NULL = 再提出なし）。再提出で承認待ちに戻り、承認されると外れる
+  resubmitted_at?: string | null;
+  resubmitted_by_name?: string | null;
+  // 内容の版番号（編集・再提出のたびに +1。他の操作では変わらない）。承認・却下・編集の保存時に送り、
+  // 画面で見ていた版から変わっていればサーバーが 409（EXPENSE_CHANGED）を返す
+  revision?: number;
   created_at: string;
 }
 
@@ -126,7 +132,18 @@ interface AccountingManagementProps {
 }
 
 // 予算項目登録は独立したビューではなく、会計管理ヘッダー右上の設定モーダル内のページになった
-type ViewType = 'list' | 'addExpense' | 'budgetDetail' | 'expenseDetail';
+// 'editExpense' = 支出伺いの編集（修正して再提出）。登録フォーム（addExpense）の画面と state を共用する
+type ViewType = 'list' | 'addExpense' | 'budgetDetail' | 'expenseDetail' | 'editExpense';
+
+// 支出伺いフォームの内訳 1 行（入力中の値なので数値も文字列で持つ）
+type ExpenseFormItem = { name: string; unitPrice: string; quantity: string; note: string };
+
+// 支出伺いを編集（修正して再提出）できる状態。サーバー（PUT /expenses/:id）と同じ判定。
+// 決算承認待ち（決算報告の審査中）・決算済み・削除申請中は編集できない
+const EDITABLE_EXPENSE_STATUSES: ExpenseRequest['status'][] = ['pending', 'rejected', 'settlement_pending', 'approved'];
+// 予算残高の「使用済み」に数える状態（サーバーの BUDGET_SPENT_STATUSES と同じ）。
+// 編集時、編集対象がこの状態なら自身の申請額を残高に足し戻して表示する（サーバーの予算超過チェックも自身を除く）
+const BUDGET_SPENT_EXPENSE_STATUSES: ExpenseRequest['status'][] = ['settlement_pending', 'settlement_review', 'settled', 'delete_requested'];
 
 // カテゴリ色のプリセット（設定モーダルの色パレット）。カスタム色は <input type="color"> で指定できる
 const CATEGORY_COLOR_PRESETS = ['#3B82F6', '#6366F1', '#8B5CF6', '#EC4899', '#EF4444', '#F97316', '#F59E0B', '#22C55E', '#14B8A6', '#06B6D4', '#78716C', '#6B7280'];
@@ -282,10 +299,26 @@ export function AccountingManagement({
   const [expenseTitle, setExpenseTitle] = useState('');
   const [expenseBudgetItemId, setExpenseBudgetItemId] = useState('');
   // note: 摘要（藤龍祭支出伺票）/ 備考（KPAL予算案報告書）。Excel出力時に各明細行の摘要・備考列へ転記する
-  const [expenseItems, setExpenseItems] = useState<{ name: string; unitPrice: string; quantity: string; note: string }[]>([{ name: '', unitPrice: '', quantity: '1', note: '' }]);
+  const [expenseItems, setExpenseItems] = useState<ExpenseFormItem[]>([{ name: '', unitPrice: '', quantity: '1', note: '' }]);
   const [expensePaymentMethod, setExpensePaymentMethod] = useState<'cash' | 'transfer' | 'remittance'>('cash');
   // 支出伺いに付けるカテゴリ（'' = カテゴリなし）
   const [expenseCategoryId, setExpenseCategoryId] = useState('');
+
+  // 支出伺いの編集（修正して再提出）。編集画面は上の登録フォームの state を共用する。
+  // 編集に入る時点で登録フォームに入力途中だった内容は addDraftRef に退避し、編集画面を離れたら戻す
+  const [editingExpense, setEditingExpense] = useState<ExpenseRequest | null>(null);
+  // 編集を開くたびに増やす番号。スクロール位置の記憶を編集ごとに分け、毎回フォームの先頭（注意文）から表示する
+  const [editSessionId, setEditSessionId] = useState(0);
+  // popstate ハンドラ（マウント中 1 回だけ登録）から最新の編集対象を参照するための ref
+  const editingExpenseRef = useRef(editingExpense);
+  editingExpenseRef.current = editingExpense;
+  const addDraftRef = useRef<{
+    title: string;
+    budgetItemId: string;
+    items: ExpenseFormItem[];
+    paymentMethod: 'cash' | 'transfer' | 'remittance';
+    categoryId: string;
+  } | null>(null);
 
   // 詳細表示
   const [selectedBudget, setSelectedBudget] = useState<BudgetItem | null>(null);
@@ -314,10 +347,13 @@ export function AccountingManagement({
   const supabase = createClient();
   const isAdmin = currentUserRole === 'admin';
   // 内部ビューごとにスクロール位置を保存／復元
-  const scrollMemoryRef = useScrollMemory<HTMLDivElement>(view);
+  const scrollMemoryRef = useScrollMemory<HTMLDivElement>(view === 'editExpense' ? `editExpense:${editSessionId}` : view);
   const isAccountant = currentUserRole === 'accountant';
   // カテゴリ（ラベル）の管理と会計設定モーダルを使えるのは管理者と会計担当
   const canManageCategories = isAdmin || isAccountant;
+  // 支出伺いを編集（修正して再提出）できるか: 管理者・会計担当のみ、かつ編集できる状態のとき
+  const canEditExpense = (e: ExpenseRequest) =>
+    EDITABLE_EXPENSE_STATUSES.includes(e.status) && (isAdmin || isAccountant);
 
   const paymentMethodLabels: Record<string, string> = {
     cash: '現金引き出し',
@@ -332,6 +368,23 @@ export function AccountingManagement({
 
   const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/accounting/${organizationId}`;
   // 支出伺い詳細APIの結果を詳細画面に反映し、一覧側（残金・ステータス）にも同期する
+  // 支出伺い詳細を取得する（失敗時は null）
+  const fetchExpenseDetail = async (expenseId: string): Promise<ExpenseRequest | null> => {
+    try {
+      const response = await authedFetch(`${apiBase}/expenses/${expenseId}`);
+      if (!response.ok) return null;
+      const result = await response.json();
+      return result.expense || null;
+    } catch (error) {
+      console.error('Fetch expense detail error:', error);
+      return null;
+    }
+  };
+  // 表示中の支出伺い詳細を最新に取り直す（取得中に別の支出伺いへ移った場合は反映しない）
+  const refreshSelectedExpense = async (expenseId: string) => {
+    const latest = await fetchExpenseDetail(expenseId);
+    if (latest && selectedExpenseRef.current?.id === expenseId) applyExpenseDetail(latest);
+  };
   const applyExpenseDetail = (detail: ExpenseRequest) => {
     const purchaseTotal = (detail.purchases || []).reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
     const synced = { ...detail, purchase_total: purchaseTotal };
@@ -456,16 +509,34 @@ export function AccountingManagement({
       // モーダル層のマーカーエントリ（modalHistory が管理）では view を変えない
       if (st.__modalLayer) return;
       const target: ViewType = st.accView || 'list';
+      // 着地したエントリの画面を復元できず別の画面を出した場合は、そのエントリを実際に出した画面に書き換える。
+      // （進むボタンで古い「編集」エントリに着地したまま、後で再提出の完了時に history.back() でそこへ戻ると
+      //   編集画面に残ってしまうため）
+      const showInstead = (shown: ViewType) => {
+        try {
+          const { __modalLayer: _ignored, ...base } = (window.history.state || {}) as Record<string, unknown>;
+          window.history.replaceState({ ...base, accView: shown === 'list' ? undefined : shown }, '', window.location.href);
+        } catch {}
+        setView(shown);
+      };
+      if (target === 'editExpense') {
+        // 編集中のデータが無い（編集画面から戻った後に進むボタンで到達した等）場合は編集を再開できないので詳細へ
+        if (editingExpenseRef.current) { setView('editExpense'); return; }
+        if (selectedExpenseRef.current) { showInstead('expenseDetail'); return; }
+        showInstead(selectedBudgetRef.current ? 'budgetDetail' : 'list');
+        return;
+      }
+      // 編集画面 → 支出伺い詳細 への戻りでも selectedExpense は保持する（消すのは詳細より手前に戻るときだけ）
       if (target === 'expenseDetail') {
         // 詳細データが無い（進むボタンで到達した等）場合は復元できないので一段手前へ
         if (selectedExpenseRef.current) { setView('expenseDetail'); return; }
-        setView(selectedBudgetRef.current ? 'budgetDetail' : 'list');
+        showInstead(selectedBudgetRef.current ? 'budgetDetail' : 'list');
         return;
       }
       setSelectedExpense(null);
       if (target === 'budgetDetail') {
         if (selectedBudgetRef.current) { setView('budgetDetail'); return; }
-        setView('list');
+        showInstead('list');
         return;
       }
       if (target === 'addExpense') { setView('addExpense'); return; }
@@ -475,6 +546,20 @@ export function AccountingManagement({
     window.addEventListener('popstate', handler);
     return () => window.removeEventListener('popstate', handler);
   }, []);
+
+  // 編集画面から離れたら（戻る・再提出完了など）、編集対象を外して登録フォームの下書きを元に戻す
+  // （退避が無ければ空のフォームに戻す。編集内容が登録フォームに残って新規提出されるのを防ぐ）
+  useEffect(() => {
+    if (view === 'editExpense' || !editingExpense) return;
+    const draft = addDraftRef.current;
+    addDraftRef.current = null;
+    setExpenseTitle(draft ? draft.title : '');
+    setExpenseBudgetItemId(draft ? draft.budgetItemId : '');
+    setExpenseItems(draft ? draft.items : [{ name: '', unitPrice: '', quantity: '1', note: '' }]);
+    setExpensePaymentMethod(draft ? draft.paymentMethod : 'cash');
+    setExpenseCategoryId(draft ? draft.categoryId : '');
+    setEditingExpense(null);
+  }, [view]);
 
   // 'list' 以外の view へ遷移する時に history.pushState する共通ヘルパ（クリックハンドラから同期的に呼ぶ）
   const pushAccViewState = (nextView: ViewType) => {
@@ -675,6 +760,8 @@ export function AccountingManagement({
       setSelectedExpense(prev => (prev ? clearCategory(prev) : prev));
       setDetailCategoryFilter(prev => (prev === cat.id ? 'all' : prev));
       setExpenseCategoryId(prev => (prev === cat.id ? '' : prev));
+      // 編集中に退避している登録フォームの下書きからも外す（戻した下書きで提出すると 400 になるため）
+      if (addDraftRef.current && addDraftRef.current.categoryId === cat.id) addDraftRef.current.categoryId = '';
       if (editingCategoryId === cat.id) cancelEditCategory();
       fetchCategories();
     } catch (error) {
@@ -724,41 +811,68 @@ export function AccountingManagement({
     return null;
   };
 
-  // 支出伺い登録
-  const handleCreateExpense = async () => {
-    if (!expenseBudgetItemId || !expenseTitle) {
+  // 支出伺いフォーム（登録・編集共通）の入力チェックと送信内容の組み立て。不備があれば alert して null を返す
+  const buildExpensePayload = () => {
+    if (!expenseBudgetItemId || !expenseTitle.trim()) {
       alert('名目と支出項目を入力してください');
-      return;
+      return null;
     }
 
-    const validItems = expenseItems.filter(item => {
-      const up = Number(item.unitPrice) || 0;
-      const qty = Number(item.quantity) || 0;
-      return item.name.trim() && up > 0 && qty > 0;
-    });
+    // 何も入力していない行（個数の初期値 1 だけの行）は無視する。途中まで入力した行を黙って捨てると、
+    // 編集で金額を入れ直さなかった行が気付かないまま消えるので、行番号を示して入力を求める
+    const isBlankRow = (item: ExpenseFormItem) => !item.name.trim() && !item.unitPrice.trim() && !(item.note || '').trim();
+    const isValidRow = (item: ExpenseFormItem) =>
+      !!item.name.trim() && (Number(item.unitPrice) || 0) > 0 && (Number(item.quantity) || 0) > 0;
+    const incompleteIndex = expenseItems.findIndex(item => !isBlankRow(item) && !isValidRow(item));
+    if (incompleteIndex >= 0) {
+      alert(`内訳の${incompleteIndex + 1}行目の品目・単価・個数を入力してください（不要な行はゴミ箱ボタンで削除してください）`);
+      return null;
+    }
+    const validItems = expenseItems.filter(isValidRow);
     if (validItems.length === 0) {
       alert('品目・単価・個数を1件以上入力してください');
-      return;
+      return null;
     }
+
+    return {
+      budgetItemId: expenseBudgetItemId,
+      title: expenseTitle.trim(),
+      paymentMethod: expensePaymentMethod,
+      // カテゴリ（任意）。フォームの選択どおりに送る（一覧に無い現在のカテゴリも選択肢に出しているので表示と一致する。
+      // 他の人が削除済みならサーバーが 400 を返し、利用者は「カテゴリなし」などに選び直せる）
+      categoryId: expenseCategoryId || null,
+      items: validItems.map(item => ({
+        name: item.name.trim(),
+        unitPrice: Number(item.unitPrice),
+        quantity: Number(item.quantity),
+        amount: Number(item.unitPrice) * Number(item.quantity),
+        note: (item.note || '').trim(),
+      })),
+    };
+  };
+
+  // 予算超過(409 BUDGET_EXCEEDED)の応答を見せて、超過を承知の上で提出するか確認する（登録・編集共通）
+  const confirmBudgetOverage = (result: any) => {
+    // 支出項目の選択肢に出す残高を、ダイアログと同じ最新の値にそろえる
+    fetchBudgetItems();
+    return confirm(
+      `予算項目「${result.budgetItemName}」の予算を超えています。\n\n` +
+      `予算残高: ${formatCurrency(Number(result.remaining))}\n` +
+      `今回の申請額: ${formatCurrency(Number(result.amount))}\n` +
+      `超過額: ${formatCurrency(Number(result.overage))}\n\n` +
+      '予算を超えることを承知の上で、この支出伺いを提出しますか？'
+    );
+  };
+
+  // 支出伺い登録
+  const handleCreateExpense = async () => {
+    const payload = buildExpensePayload();
+    if (!payload) return;
 
     setSubmitting(true);
     try {
       if (!(await getSession())) return;
 
-      const payload = {
-        budgetItemId: expenseBudgetItemId,
-        title: expenseTitle,
-        paymentMethod: expensePaymentMethod,
-        // カテゴリ（任意）。削除済みのカテゴリを選んでいた場合はサーバーが 400 を返す
-        categoryId: expenseCategoryId || null,
-        items: validItems.map(item => ({
-          name: item.name.trim(),
-          unitPrice: Number(item.unitPrice),
-          quantity: Number(item.quantity),
-          amount: Number(item.unitPrice) * Number(item.quantity),
-          note: (item.note || '').trim(),
-        })),
-      };
       // 確認ダイアログを開いたまま時間が経つとトークンが失効しうるので、送信ごとに authedFetch で取り直す
       const postExpense = (budgetFlags: { checkBudget?: boolean; confirmOverBudget?: boolean }) =>
         authedFetch(`${apiBase}/expenses`, {
@@ -771,16 +885,7 @@ export function AccountingManagement({
       let response = await postExpense({ checkBudget: true });
       let result = await response.json();
       if (response.status === 409 && result.code === 'BUDGET_EXCEEDED') {
-        // 支出項目の選択肢に出す残高を、ダイアログと同じ最新の値にそろえる
-        fetchBudgetItems();
-        const confirmed = confirm(
-          `予算項目「${result.budgetItemName}」の予算を超えています。\n\n` +
-          `予算残高: ${formatCurrency(Number(result.remaining))}\n` +
-          `今回の申請額: ${formatCurrency(Number(result.amount))}\n` +
-          `超過額: ${formatCurrency(Number(result.overage))}\n\n` +
-          '予算を超えることを承知の上で、この支出伺いを提出しますか？'
-        );
-        if (!confirmed) return;
+        if (!confirmBudgetOverage(result)) return;
         response = await postExpense({ confirmOverBudget: true });
         result = await response.json();
       }
@@ -800,6 +905,152 @@ export function AccountingManagement({
     } catch (error) {
       console.error('Create expense error:', error);
       alert('支出伺いの登録に失敗しました');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // 支出伺いの編集を開始（管理者・会計担当）。登録フォームの state に編集対象の内容を入れて編集画面へ進む
+  const startEditExpense = (expense: ExpenseRequest) => {
+    if (!canEditExpense(expense)) return;
+    // 登録フォームに入力途中の内容を退避する（編集画面を離れたら useEffect で戻す）。
+    // 既に編集中なら、フォームには編集内容が入っているので退避し直さない
+    if (!editingExpenseRef.current) {
+      addDraftRef.current = {
+        title: expenseTitle,
+        budgetItemId: expenseBudgetItemId,
+        items: expenseItems,
+        paymentMethod: expensePaymentMethod,
+        categoryId: expenseCategoryId,
+      };
+    }
+    const formItems: ExpenseFormItem[] = parseExpenseItems(expense.items).map(item => {
+      let unitPrice = item.unitPrice > 0 ? String(item.unitPrice) : '';
+      let quantity = item.quantity > 0 ? String(item.quantity) : '1';
+      // 旧形式（単価・個数が無く金額だけ）の行は、金額が変わらないように単価・個数を補う。
+      // 個数があり割り切れるなら 単価 = 金額 ÷ 個数、そうでなければ 単価 = 金額・個数 1
+      if (!(item.unitPrice > 0) && item.amount > 0) {
+        if (item.quantity > 0 && Number.isInteger(item.amount / item.quantity)) {
+          unitPrice = String(item.amount / item.quantity);
+          quantity = String(item.quantity);
+        } else {
+          unitPrice = String(item.amount);
+          quantity = '1';
+        }
+      }
+      // 旧データ（テキスト形式）は金額も無いので、単価は空欄のまま（保存時に入力を求める）
+      return { name: item.name, unitPrice, quantity, note: item.note };
+    });
+    setExpenseTitle(expense.title || '');
+    setExpenseBudgetItemId(expense.budget_item_id || '');
+    setExpenseItems(formItems.length > 0 ? formItems : [{ name: '', unitPrice: '', quantity: '1', note: '' }]);
+    setExpensePaymentMethod(expense.payment_method || 'cash');
+    // カテゴリは、一覧にある、またはサーバーが実在を確認した名前（category_name）を持つ場合だけ引き継ぐ。
+    // どちらも無い（削除済み）ならフォームは「カテゴリなし」で始める
+    setExpenseCategoryId(
+      expense.category_id && (categories.some(c => c.id === expense.category_id) || expense.category_name)
+        ? expense.category_id
+        : ''
+    );
+    setEditingExpense(expense);
+    setEditSessionId(n => n + 1);
+    pushAccViewState('editExpense');
+    setView('editExpense');
+  };
+
+  // 支出伺いの編集を保存（修正して再提出）。保存すると常に承認待ちに戻り、会計担当の再承認が必要になる。
+  // 承認済み（決算待ち）だった場合は承認と業務フロー（印刷〜受取）の進捗もリセットされる（買い出し記録・領収書は残る）
+  const handleUpdateExpense = async () => {
+    const target = editingExpense;
+    if (!target || submitting) return;
+    const payload = buildExpensePayload();
+    if (!payload) return;
+    // 承認済みでない支出項目（削除申請中など）のままなら、確認ダイアログの前に知らせる（サーバーも 400 を返す）
+    if (!budgetItems.some(item => item.id === payload.budgetItemId && item.status === 'approved')) {
+      alert('現在の支出項目は利用できません。別の支出項目を選んでください。');
+      return;
+    }
+    const wasApproved = target.status === 'settlement_pending' || target.status === 'approved';
+    const ok = confirm(
+      wasApproved
+        ? 'この支出伺いは承認済みです。修正して再提出すると承認が取り消され、再度承認が必要になります（業務フローの進捗もリセットされます）。再提出しますか？'
+        : '修正内容で再提出しますか？再度承認が必要になります。'
+    );
+    if (!ok) return;
+
+    setSubmitting(true);
+    try {
+      // 確認ダイアログを開いたまま時間が経つとトークンが失効しうるので、送信ごとに authedFetch で取り直す
+      const putExpense = (budgetFlags: { checkBudget?: boolean; confirmOverBudget?: boolean }) =>
+        authedFetch(`${apiBase}/expenses/${target.id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          // 編集画面を開いた時点の内容の版番号と状態。その後に別の人が修正・承認などしていたらサーバーは上書きせず 409 を返す。
+          // originalCategoryId: フォームでカテゴリを変えていなければ、編集中に他の人が付け替えたカテゴリを戻さない
+          body: JSON.stringify({
+            ...payload,
+            ...budgetFlags,
+            expectedRevision: target.revision ?? 0,
+            expectedStatus: target.status,
+            originalCategoryId: target.category_id ?? null,
+          }),
+        });
+
+      // 予算超過はサーバーが編集対象自身を除いた残高で判定する。超過(409)なら登録と同じく確認してから再送する
+      let response = await putExpense({ checkBudget: true });
+      let result = await response.json();
+      if (response.status === 409 && result.code === 'BUDGET_EXCEEDED') {
+        if (!confirmBudgetOverage(result)) return;
+        response = await putExpense({ confirmOverBudget: true });
+        result = await response.json();
+      }
+      if (!response.ok) {
+        if (result.code === 'EXPENSE_CHANGED') {
+          // 編集中に他の人が修正した、または状態が変わった（承認・却下・決算報告・削除申請など）。
+          // 入力内容は残したまま最新の版・状態を取り込み、まだ編集できる状態なら、もう一度押せば上書きで再提出できるようにする
+          // （承認済みに変わっていた場合は、次の確認で「承認・業務フローがリセットされる」警告が出る）
+          const latest = await fetchExpenseDetail(target.id);
+          if (latest && selectedExpenseRef.current?.id === target.id) applyExpenseDetail(latest);
+          if (latest && EDITABLE_EXPENSE_STATUSES.includes(latest.status)) {
+            setEditingExpense(prev => (prev && prev.id === latest.id
+              // category_id は編集開始時の値のまま（フォームで触っていないカテゴリを、他の人の変更ごと上書きしないための基準）
+              ? { ...prev, status: latest.status, revision: latest.revision }
+              : prev));
+            alert('編集中に他の人がこの支出伺いを修正・更新しました。\n最新の内容は、戻って支出伺い詳細で確認できます。\n入力中の内容で再提出する場合は、もう一度「修正して再提出」を押してください（他の人の修正は上書きされます）。');
+          } else {
+            alert(latest
+              ? 'この支出伺いは編集中に状態が変わり、編集できなくなりました（決算承認待ち・決算済み・削除申請中など）。戻って最新の状態を確認してください。'
+              : (result.error || '支出伺いの更新に失敗しました'));
+          }
+          return;
+        }
+        // 予算項目が使えない・入力不備など。フォームは残す
+        alert(result.error || '支出伺いの更新に失敗しました');
+        return;
+      }
+
+      const updated: ExpenseRequest | undefined = result.expense;
+      alert('支出伺いを修正して再提出しました。会計担当の承認をお待ちください。');
+      if (updated) {
+        // 買い出し記録・領収書（receipts / purchases / purchase_total）は既存の値を保持したまま上書きする
+        setSelectedExpense(prev => (prev && prev.id === updated.id ? { ...prev, ...updated } : prev));
+        const currentBudgetId = selectedBudget?.id;
+        setDetailExpenses(prev =>
+          currentBudgetId && updated.budget_item_id !== currentBudgetId
+            // 支出項目を変えて、表示中の予算項目の一覧から外れた場合は一覧から除く
+            ? prev.filter(e => e.id !== updated.id)
+            : prev.map(e => (e.id === updated.id ? { ...e, ...updated } : e))
+        );
+      }
+      // 編集画面の履歴エントリを戻して支出伺い詳細へ（下書きの復元は view の useEffect が行う）
+      goBackFromView('editExpense', 'expenseDetail');
+      fetchBudgetItems();
+      if (selectedBudget) fetchBudgetDetail(selectedBudget.id);
+      // 最新の詳細（買い出し記録・領収書・サーバーが付与する表示用の値）を取り直して反映する
+      refreshSelectedExpense(target.id);
+    } catch (error) {
+      console.error('Update expense error:', error);
+      alert('支出伺いの更新に失敗しました');
     } finally {
       setSubmitting(false);
     }
@@ -833,17 +1084,21 @@ export function AccountingManagement({
   // 支出承認・却下
   const handleExpenseAction = async (expenseId: string, action: 'approve' | 'reject') => {
     try {
-      const session = await getSession();
-      if (!session) return;
-
-      const response = await fetch(`${apiBase}/expenses/${expenseId}/${action}`, {
+      // 表示中の内容の版番号を送る。承認待ちのまま修正・再提出されていたらサーバーが 409 を返し、
+      // 承認者が見ていない内容を承認・却下しないようにする
+      const shown = selectedExpense && selectedExpense.id === expenseId ? selectedExpense : null;
+      const response = await authedFetch(`${apiBase}/expenses/${expenseId}/${action}`, {
         method: 'POST',
-        headers: { 'Authorization': `Bearer ${session.access_token}` },
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(shown ? { expectedRevision: shown.revision ?? 0 } : {}),
       });
 
       const result = await response.json();
       if (!response.ok) {
         alert(result.error || '処理に失敗しました');
+        // 内容の修正・他の人の処理などで画面が古くなっている可能性があるので、最新を表示し直す
+        refreshSelectedExpense(expenseId);
+        if (selectedBudget) fetchBudgetDetail(selectedBudget.id);
         return;
       }
 
@@ -854,11 +1109,13 @@ export function AccountingManagement({
       }
       if (selectedExpense) {
         if (action === 'approve') {
-          // 承認したら業務フローを自動的に「印刷待ち」にする（バックエンドでも設定）
-          setSelectedExpense({ ...selectedExpense, status: 'settlement_pending', workflow_stage: 'awaiting_print', workflow_updated_at: new Date().toISOString(), workflow_updated_by_name: currentUserName || null });
+          // 承認したら業務フローを自動的に「印刷待ち」にする（バックエンドでも設定）。再提出の印も外れる
+          setSelectedExpense({ ...selectedExpense, status: 'settlement_pending', workflow_stage: 'awaiting_print', workflow_updated_at: new Date().toISOString(), workflow_updated_by_name: currentUserName || null, resubmitted_at: null, resubmitted_by_name: null });
         } else {
           setSelectedExpense({ ...selectedExpense, status: 'rejected' });
         }
+        // 承認者・日時などサーバー側の値で取り直す
+        refreshSelectedExpense(expenseId);
       }
       fetchBudgetItems();
     } catch (error) {
@@ -966,6 +1223,8 @@ export function AccountingManagement({
       const result = await response.json();
       if (!response.ok) {
         alert(result.error || '削除依頼に失敗しました');
+        // 再提出などで状態が変わっていた場合に備えて最新の状態を表示し直す
+        refreshSelectedExpense(expenseId);
         return;
       }
 
@@ -1006,9 +1265,8 @@ export function AccountingManagement({
         goBackFromView('expenseDetail', selectedBudget ? 'budgetDetail' : 'list');
       } else {
         alert('削除依頼を却下しました。');
-        if (selectedExpense) {
-          setSelectedExpense({ ...selectedExpense, status: 'settlement_pending' });
-        }
+        // 戻る状態は削除申請前の状態（承認待ち・決算待ち・決算済み）なので、サーバーの値で表示し直す
+        refreshSelectedExpense(expenseId);
       }
       if (selectedBudget) {
         fetchBudgetDetail(selectedBudget.id);
@@ -1098,6 +1356,9 @@ export function AccountingManagement({
       const result = await response.json();
       if (!response.ok) {
         alert(result.error || '決算終了の処理に失敗しました');
+        // 再提出などで状態が変わっていた場合に備えて最新の状態を表示し直す
+        if (result.code === 'EXPENSE_CHANGED') setShowSettlementForm(false);
+        refreshSelectedExpense(expenseId);
         return;
       }
 
@@ -1558,6 +1819,10 @@ export function AccountingManagement({
     // 決算済みで決算報告書を提出済みなら、業務フローの最終段階をステータスとして表示する
     if (expense.status === 'settled' && expense.workflow_stage === 'report_submitted') {
       return <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs" style={{ backgroundColor: '#e0e7ff', color: '#4338ca' }}><CheckCircle2 className="w-3 h-3" />決算報告提出済み</span>;
+    }
+    // 編集して再提出された承認待ちは、承認者が分かるよう「（再提出）」を付ける（色は通常の承認待ちと同じ）
+    if (expense.status === 'pending' && expense.resubmitted_at) {
+      return <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-yellow-100 text-yellow-700 whitespace-nowrap flex-shrink-0"><Clock className="w-3 h-3" />承認待ち（再提出）</span>;
     }
     if (expense.status !== 'settlement_pending') return statusBadge(expense.status);
     if (expense.workflow_stage === 'received') {
@@ -2530,21 +2795,46 @@ export function AccountingManagement({
     );
   }
 
-  // ===== ビュー: 支出伺い登録 =====
-  if (view === 'addExpense') {
+  // ===== ビュー: 支出伺い登録 / 支出伺いの編集（修正して再提出） =====
+  // 編集は登録フォームと同じ画面・state を使う（編集対象は editingExpense）
+  if (view === 'addExpense' || view === 'editExpense') {
     const approvedItems = budgetItems.filter(item => item.status === 'approved');
+    const isEditMode = view === 'editExpense' && !!editingExpense;
+    const editTarget = isEditMode ? editingExpense : null;
+    const editTargetWasApproved = !!editTarget && (editTarget.status === 'settlement_pending' || editTarget.status === 'approved');
+    // 編集対象自身の申請額が予算残高から引かれている（決算待ち等）なら、その予算項目の残高に足し戻して表示する
+    // （サーバーの予算超過チェックも編集対象自身を除いて計算するので、それにそろえる）
+    const addBackAmount = (budgetItemId: string) =>
+      editTarget && editTarget.budget_item_id === budgetItemId && BUDGET_SPENT_EXPENSE_STATUSES.includes(editTarget.status)
+        ? Number(editTarget.amount) || 0
+        : 0;
+    // 編集対象の支出項目が承認済み一覧に無い（削除申請中など）場合は、選択肢に「利用不可」として残して選び直してもらう
+    const editTargetBudgetUnavailable = !!editTarget && !!editTarget.budget_item_id && !approvedItems.some(item => item.id === editTarget.budget_item_id);
+    const editTargetBudgetName = editTarget
+      ? (editTarget.budget_item_name || budgetItems.find(item => item.id === editTarget.budget_item_id)?.name || '（利用できない支出項目）')
+      : '';
 
     return (
-      <div key="acc-addExpense" className="max-w-lg mx-auto animate-view-enter">
+      <div key={isEditMode ? 'acc-editExpense' : 'acc-addExpense'} className="max-w-lg mx-auto animate-view-enter">
         <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
           <div className="flex items-center gap-3 mb-6">
             <button onClick={() => window.history.back()} className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
               <ArrowLeft className="w-5 h-5 text-gray-600" />
             </button>
-            <h2 className="text-gray-900 font-bold">支出伺い登録</h2>
+            <h2 className="text-gray-900 font-bold">{isEditMode ? '支出伺いの編集' : '支出伺い登録'}</h2>
           </div>
 
           <div className="space-y-4">
+            {/* 編集時の注意: 再提出で承認待ちに戻る（承認済みなら承認・業務フローの進捗がリセットされる） */}
+            {editTarget && (
+              <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
+                <p className="text-blue-700 text-sm">
+                  修正して再提出すると承認待ちに戻り、会計担当の再承認が必要になります。
+                  {editTargetWasApproved && '承認済みのため、承認と業務フロー（印刷〜受取）の進捗はリセットされます。買い出し記録・領収書はそのまま残ります。'}
+                  {editTarget.status === 'rejected' && '却下された内容を修正して再提出できます。'}
+                </p>
+              </div>
+            )}
             <div>
               <label className="block text-gray-700 mb-2">名目 <span className="text-red-500">*</span></label>
               <input
@@ -2565,17 +2855,26 @@ export function AccountingManagement({
                 <option value="">選択してください</option>
                 {approvedItems.map((item) => (
                   <option key={item.id} value={item.id}>
-                    {item.name}（残高: {formatCurrency(item.remaining)}）
+                    {item.name}（残高: {formatCurrency(item.remaining + addBackAmount(item.id))}）
                   </option>
                 ))}
+                {editTarget && editTargetBudgetUnavailable && (
+                  <option value={editTarget.budget_item_id} disabled>
+                    {`${editTargetBudgetName}（現在・利用不可）`}
+                  </option>
+                )}
               </select>
               {approvedItems.length === 0 && (
                 <p className="text-orange-600 text-sm mt-1">承認済みの予算項目がありません</p>
               )}
+              {editTarget && editTargetBudgetUnavailable && expenseBudgetItemId === editTarget.budget_item_id && (
+                <p className="text-orange-600 text-sm mt-1">現在の支出項目は利用できません。別の支出項目を選んでください。</p>
+              )}
             </div>
 
-            {/* カテゴリ（ラベル・任意）。未登録なら管理者/会計担当にだけ登録場所を案内し、それ以外は欄ごと非表示 */}
-            {categories.length > 0 ? (
+            {/* カテゴリ（ラベル・任意）。未登録なら管理者/会計担当にだけ登録場所を案内し、それ以外は欄ごと非表示。
+                編集時は、カテゴリ一覧に無い現在のカテゴリ（一覧が古い・取得前など）も選択肢に残して、表示と送信内容をそろえる */}
+            {categories.length > 0 || (isEditMode && expenseCategoryId) ? (
               <div>
                 <label className="block text-gray-700 mb-2">カテゴリ（任意）</label>
                 <select
@@ -2587,12 +2886,22 @@ export function AccountingManagement({
                   {categories.map((cat) => (
                     <option key={cat.id} value={cat.id}>{cat.name}</option>
                   ))}
+                  {expenseCategoryId && !categories.some(c => c.id === expenseCategoryId) && (
+                    <option value={expenseCategoryId}>
+                      {(editTarget && editTarget.category_id === expenseCategoryId && editTarget.category_name) || '（現在のカテゴリ）'}
+                    </option>
+                  )}
                 </select>
                 {(() => {
-                  const selectedCategory = categories.find(c => c.id === expenseCategoryId);
-                  return selectedCategory ? (
+                  const listed = categories.find(c => c.id === expenseCategoryId);
+                  const chip = listed
+                    ? { name: listed.name, color: listed.color }
+                    : (editTarget && editTarget.category_id === expenseCategoryId && editTarget.category_name)
+                      ? { name: editTarget.category_name, color: editTarget.category_color || DEFAULT_CATEGORY_COLOR }
+                      : null;
+                  return chip ? (
                     <div className="mt-2">
-                      <CategoryChip name={selectedCategory.name} color={selectedCategory.color} />
+                      <CategoryChip name={chip.name} color={chip.color} />
                     </div>
                   ) : null;
                 })()}
@@ -2725,16 +3034,21 @@ export function AccountingManagement({
 
             <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
               <p className="text-blue-700 text-sm">
-                提出後、会計担当の承認を経て予算残高に反映されます。
+                {isEditMode
+                  ? '再提出後、会計担当の再承認を経て予算残高に反映されます。'
+                  : '提出後、会計担当の承認を経て予算残高に反映されます。'}
               </p>
             </div>
 
+            {/* 編集画面では（万一編集対象が無くても）新規登録にはしない。handleUpdateExpense は編集対象が無ければ何もしない */}
             <button
-              onClick={handleCreateExpense}
+              onClick={view === 'editExpense' ? handleUpdateExpense : handleCreateExpense}
               disabled={submitting || approvedItems.length === 0}
               className="w-full py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50"
             >
-              {submitting ? '提出中...' : '支出伺いを提出'}
+              {isEditMode
+                ? (submitting ? '再提出中...' : '修正して再提出')
+                : (submitting ? '提出中...' : '支出伺いを提出')}
             </button>
           </div>
         </div>
@@ -3077,6 +3391,12 @@ export function AccountingManagement({
                   <p className="text-gray-900">{formatDate(selectedExpense.created_at)}</p>
                 </div>
               </div>
+              {/* 編集して再提出された場合は、最後に再提出した人と日付 */}
+              {selectedExpense.resubmitted_at && (
+                <p className="text-gray-500 text-sm">
+                  再提出: {selectedExpense.resubmitted_by_name || '—'} / {formatDate(selectedExpense.resubmitted_at)}
+                </p>
+              )}
               {selectedExpense.approved_by_name && (
                 <div className="grid grid-cols-2 gap-3">
                   <div>
@@ -3659,16 +3979,29 @@ export function AccountingManagement({
               )
             )}
 
-            {/* 削除申請ボタン（会計・管理者） */}
-            {(isAccountant || isAdmin) && ['pending', 'settlement_pending', 'settled'].includes(selectedExpense.status) && (
-              <div className="flex justify-end mt-2">
-                <button
-                  onClick={() => handleRequestDelete(selectedExpense.id)}
-                  className="p-1 text-red-400 hover:text-red-600 transition-colors"
-                  title="削除申請"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+            {/* 右下の小さな操作（会計・管理者）: 編集して再提出（あまり使わないので目立たないアイコン）・削除申請。
+                編集は承認待ち・却下・決算待ちのときだけ（決算承認待ち・決算済み・削除申請中は出さない） */}
+            {(isAccountant || isAdmin) && (canEditExpense(selectedExpense) || ['pending', 'settlement_pending', 'settled'].includes(selectedExpense.status)) && (
+              <div className="flex justify-end items-center gap-2 mt-2">
+                {canEditExpense(selectedExpense) && (
+                  <button
+                    onClick={() => startEditExpense(selectedExpense)}
+                    className="p-1 text-gray-400 hover:text-blue-600 transition-colors"
+                    title="編集して再提出"
+                    aria-label="編集して再提出"
+                  >
+                    <Pencil className="w-4 h-4" />
+                  </button>
+                )}
+                {['pending', 'settlement_pending', 'settled'].includes(selectedExpense.status) && (
+                  <button
+                    onClick={() => handleRequestDelete(selectedExpense.id)}
+                    className="p-1 text-red-400 hover:text-red-600 transition-colors"
+                    title="削除申請"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
               </div>
             )}
 
