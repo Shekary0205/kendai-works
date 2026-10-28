@@ -797,6 +797,20 @@ async function kvGetMany(supabase: any, keys: string[]): Promise<Map<string, any
   return new Map(rows.map((row: { key: string; value: any }) => [row.key, row.value]));
 }
 
+// 団体 ID (org-xxx 形式) → 団体名の Map を数往復でまとめて作る。名前が引けなかった団体は Map に入らない。
+// organizations テーブルは id が uuid 型で org-xxx 形式の ID とは一致せず、問い合わせると 400 (22P02) になるので使わない。
+async function fetchOrganizationNames(supabase: any, organizationIds: (string | null | undefined)[]): Promise<Map<string, string>> {
+  const rows = await selectRowsIn(
+    supabase, 'organization_members', 'organization_id, organization_name', 'organization_id', organizationIds,
+    (q) => q.not('organization_name', 'is', null),
+  );
+  const names = new Map<string, string>();
+  for (const row of rows as Array<{ organization_id: string; organization_name: string | null }>) {
+    if (row.organization_name && !names.has(row.organization_id)) names.set(row.organization_id, row.organization_name);
+  }
+  return names;
+}
+
 // Storage の署名 URL をまとめて発行し、path → 署名 URL の Map で返す (1 件ずつの createSignedUrl の置き換え)。
 // 署名できなかった path は Map に入らない (呼び出し側では従来の createSignedUrl 失敗時と同じく '' にする)。
 const SIGN_URLS_CHUNK = 200;
@@ -6681,14 +6695,11 @@ app.get("/make-server-04680042/projects/:organizationId", async (c) => {
             // 他団体名・担当者・タスクを、プロジェクト数やタスク数に関係なく数往復でまとめて取得する
             // (以前はプロジェクトごと・タスクごとに問い合わせていた)
             const crossProjectIds = crossProjects.map((p: { id: string }) => p.id);
-            // organizations.id は uuid 型なので、'org-004' のような uuid 形式でない ID が 1 つでも混ざると
-            // まとめた問い合わせ全体がエラーになる。uuid 形式の ID だけを問い合わせ、失敗しても団体名なし扱いで続ける
-            // (以前の 1 件ずつの取得も、引けなかった団体名は 'Unknown' にしていた)
-            const orgUuids = orgIds.filter((id) => typeof id === 'string' && UUID_PATTERN.test(id));
-            const [orgRows, crossAssigneeRows, crossTaskRows] = await Promise.all([
-              selectRowsIn(supabase, 'organizations', 'id, name', 'id', orgUuids).catch((orgError) => {
+            // 団体名が引けなくても団体名なし ('Unknown') 扱いで続ける
+            const [orgNames, crossAssigneeRows, crossTaskRows] = await Promise.all([
+              fetchOrganizationNames(supabase, orgIds).catch((orgError) => {
                 console.error('Cross-org organization names fetch error:', orgError);
-                return [];
+                return new Map<string, string>();
               }),
               selectRowsIn(supabase, 'project_assignees', 'project_id, user_id', 'project_id', crossProjectIds),
               selectRowsIn(supabase, 'project_tasks', '*', 'project_id', crossProjectIds, (q) => q.order('created_at', { ascending: true })),
@@ -6703,9 +6714,6 @@ app.get("/make-server-04680042/projects/:organizationId", async (c) => {
               ...crossTaskAssigneeRows.map((r: { user_id: string }) => r.user_id),
             ]);
 
-            // DB は uuid を小文字で返すので、小文字にそろえて突き合わせる
-            const orgNameMap: Record<string, string> = {};
-            for (const o of orgRows as Array<{ id: string; name: string }>) orgNameMap[String(o.id).toLowerCase()] = o.name;
             const crossAssigneesByProject = groupRowsBy(crossAssigneeRows, 'project_id');
             const crossTasksByProject = groupRowsBy(crossTaskRows, 'project_id');
             const crossTaskAssigneesByTask = groupRowsBy(crossTaskAssigneeRows, 'task_id');
@@ -6734,7 +6742,7 @@ app.get("/make-server-04680042/projects/:organizationId", async (c) => {
                 progress,
                 createdByName: getName(project.created_by),
                 source_organization_id: project.organization_id,
-                source_organization_name: orgNameMap[String(project.organization_id).toLowerCase()] || 'Unknown',
+                source_organization_name: orgNames.get(project.organization_id) || 'Unknown',
               };
             });
           }
@@ -6805,30 +6813,11 @@ app.get("/make-server-04680042/projects/:organizationId", async (c) => {
           if (primary) involvedOrgIdSet.add(primary);
         }
       }
-      const orgNameMap: Record<string, string> = {};
-      if (involvedOrgIdSet.size > 0) {
-        const { data: orgRows } = await supabase
-          .from('organizations')
-          .select('id, name')
-          .in('id', [...involvedOrgIdSet]);
-        for (const o of (orgRows || []) as Array<{ id: string; name: string }>) {
-          orgNameMap[o.id] = o.name;
-        }
-        // organizations テーブルに name が無い場合のフォールバック
-        // organization_members の organization_name を引く
-        const missingOrgs = [...involvedOrgIdSet].filter(id => !orgNameMap[id]);
-        if (missingOrgs.length > 0) {
-          const { data: nameFromMembers } = await supabase
-            .from('organization_members')
-            .select('organization_id, organization_name')
-            .in('organization_id', missingOrgs);
-          for (const m of (nameFromMembers || []) as Array<{ organization_id: string; organization_name: string | null }>) {
-            if (m.organization_name && !orgNameMap[m.organization_id]) {
-              orgNameMap[m.organization_id] = m.organization_name;
-            }
-          }
-        }
-      }
+      // 団体名が引けなくても '他団体' 表示で続ける
+      const orgNameMap = await fetchOrganizationNames(supabase, [...involvedOrgIdSet]).catch((orgError) => {
+        console.error('Involved organization names fetch error:', orgError);
+        return new Map<string, string>();
+      });
 
       // 各 project に involved_orgs を付与
       for (const p of allProjectsForOrgs) {
@@ -6844,7 +6833,7 @@ app.get("/make-server-04680042/projects/:organizationId", async (c) => {
         }
         (p as any).involved_orgs = [...ids].map(id => ({
           id,
-          name: orgNameMap[id] || '他団体',
+          name: orgNameMap.get(id) || '他団体',
         }));
       }
     } catch (err) {
@@ -10812,16 +10801,12 @@ app.get("/make-server-04680042/todos/:organizationId", async (c) => {
             .order('created_at', { ascending: false });
 
           if (crossTodos && crossTodos.length > 0) {
-            const orgIds = [...new Set(crossTodos.map((t: { organization_id: string }) => t.organization_id))];
-            const orgNameMap: Record<string, string> = {};
-            for (const oid of orgIds) {
-              const { data: orgData } = await supabase
-                .from('organizations')
-                .select('name')
-                .eq('id', oid)
-                .single();
-              if (orgData) orgNameMap[oid as string] = orgData.name;
-            }
+            const orgNameMap = await fetchOrganizationNames(
+              supabase, crossTodos.map((t: { organization_id: string }) => t.organization_id),
+            ).catch((orgError) => {
+              console.error('Cross-org todo organization names fetch error:', orgError);
+              return new Map<string, string>();
+            });
 
             crossOrgTodos = await Promise.all(crossTodos.map(async (todo: any) => {
               const { data: assignees } = await supabase
@@ -10865,7 +10850,7 @@ app.get("/make-server-04680042/todos/:organizationId", async (c) => {
                 project: projectInfo,
                 category: categoryInfo,
                 source_organization_id: todo.organization_id,
-                source_organization_name: orgNameMap[todo.organization_id] || 'Unknown',
+                source_organization_name: orgNameMap.get(todo.organization_id) || 'Unknown',
               };
             }));
           }
@@ -13889,65 +13874,6 @@ app.get("/make-server-04680042/users/profile", async (c) => {
   } catch (error) {
     console.error('Get profile error:', error);
     return c.json({ error: `プロフィール取得中にエラーが発生しました: ${error.message}` }, 500);
-  }
-});
-
-// ユーザーが参加しているアプリ内団体を取得
-app.get("/make-server-04680042/users/organizations", async (c) => {
-  try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-
-    if (!accessToken) {
-      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
-    }
-
-    const supabase = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
-    );
-
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
-    if (authError || !user) {
-      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
-    }
-
-    // ユーザーが参加している団体を取得
-    const { data: memberships, error: membershipError } = await supabase
-      .from('organization_members')
-      .select('organization_id')
-      .eq('user_id', user.id);
-
-    if (membershipError) {
-      throw membershipError;
-    }
-
-    if (!memberships || memberships.length === 0) {
-      return c.json({
-        success: true,
-        organizations: [],
-      });
-    }
-
-    const orgIds = memberships.map(m => m.organization_id);
-
-    // 団体の詳細を取得
-    const { data: organizations, error: orgError } = await supabase
-      .from('organizations')
-      .select('id, name')
-      .in('id', orgIds);
-
-    if (orgError) {
-      throw orgError;
-    }
-
-    return c.json({
-      success: true,
-      organizations: organizations || [],
-    });
-
-  } catch (error) {
-    console.error('Get user organizations error:', error);
-    return c.json({ error: `団体取得中にエラーが発生しました: ${error.message}` }, 500);
   }
 });
 
@@ -17422,46 +17348,6 @@ app.post("/make-server-04680042/push-subscriptions", async (c) => {
   }
 });
 
-// プッシュ購読を削除
-app.delete("/make-server-04680042/push-subscriptions/:organizationId", async (c) => {
-  try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-
-    if (!accessToken) {
-      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
-    }
-
-    const supabase = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
-    );
-
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
-    if (authError || !user) {
-      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
-    }
-
-    // 購読を削除
-    const { error: deleteError } = await supabase
-      .from('push_subscriptions')
-      .delete()
-      .eq('user_id', user.id)
-      .eq('organization_id', organizationId);
-
-    if (deleteError) {
-      console.error('Delete push subscription error:', deleteError);
-      return c.json({ error: '購読の削除に失敗しました' }, 500);
-    }
-
-    return c.json({ success: true, message: 'プッシュ通知を無効にしました' });
-
-  } catch (error) {
-    console.error('Delete push subscription error:', error);
-    return c.json({ error: `購読削除中にエラーが発生しました: ${error.message}` }, 500);
-  }
-});
-
 // プッシュ購読を全団体に保存
 app.post("/make-server-04680042/push-subscriptions/all", async (c) => {
   try {
@@ -17623,6 +17509,48 @@ app.delete("/make-server-04680042/push-subscriptions/fcm", async (c) => {
   } catch (error) {
     console.error('Delete FCM token error:', error);
     return c.json({ error: `FCMトークン削除中にエラー: ${error.message}` }, 500);
+  }
+});
+
+// プッシュ購読を削除 (団体指定)
+// /push-subscriptions/all と /push-subscriptions/fcm より後に登録すること。Hono は登録順に照合するので、
+// 先に置くと organizationId='all' / 'fcm' として拾ってしまい、全団体解除や FCM トークン削除が実行されない
+app.delete("/make-server-04680042/push-subscriptions/:organizationId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 購読を削除
+    const { error: deleteError } = await supabase
+      .from('push_subscriptions')
+      .delete()
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId);
+
+    if (deleteError) {
+      console.error('Delete push subscription error:', deleteError);
+      return c.json({ error: '購読の削除に失敗しました' }, 500);
+    }
+
+    return c.json({ success: true, message: 'プッシュ通知を無効にしました' });
+
+  } catch (error) {
+    console.error('Delete push subscription error:', error);
+    return c.json({ error: `購読削除中にエラーが発生しました: ${error.message}` }, 500);
   }
 });
 
