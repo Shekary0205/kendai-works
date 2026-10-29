@@ -18602,10 +18602,10 @@ function isValidIncomeDate(s: unknown): s is string {
 }
 
 // 登録・編集の body を検証し、income_reports に書き込む形にする。不備があれば { error } を返す
-function parseIncomeReportBody(body: any): { error: string } | { value: Record<string, unknown> & { department: string; total_amount: number } } {
-  const department = String(body?.department ?? '').trim();
-  if (!department) return { error: '部門（担当）を入力してください' };
-  if (department.length > 50) return { error: '部門（担当）は50文字以内で入力してください' };
+function parseIncomeReportBody(body: any): { error: string } | { value: Record<string, unknown> & { department: string | null; total_amount: number } } {
+  // 部門（担当）は任意（団体の部門から選ぶ。選ばなければ NULL。migration 038）
+  const department = String(body?.department ?? '').trim() || null;
+  if (department && department.length > 50) return { error: '部門（担当）は50文字以内で入力してください' };
 
   const reportDate = String(body?.reportDate ?? '');
   if (!isValidIncomeDate(reportDate)) return { error: '記入日を正しく入力してください' };
@@ -18614,7 +18614,8 @@ function parseIncomeReportBody(body: any): { error: string } | { value: Record<s
   if (!Array.isArray(rawItems) || rawItems.length === 0) return { error: '収入明細を1件以上入力してください' };
   if (rawItems.length > INCOME_MAX_ITEMS) return { error: `収入明細は${INCOME_MAX_ITEMS}件までです` };
 
-  const items: { date: string; category: string; source: string; method: string; amount: number; note: string }[] = [];
+  const items: { id: string; date: string; category: string; source: string; method: string; amount: number; note: string }[] = [];
+  const usedItemIds = new Set<string>();
   for (let i = 0; i < rawItems.length; i++) {
     const it = rawItems[i] || {};
     const row = `収入明細の${i + 1}行目`;
@@ -18633,7 +18634,11 @@ function parseIncomeReportBody(body: any): { error: string } | { value: Record<s
     }
     const note = String(it.note ?? '').trim();
     if (note.length > 100) return { error: `${row}の備考は100文字以内で入力してください` };
-    items.push({ date, category, source, method, amount, note });
+    // 明細の id（協賛金領収書との結びつけに使う）。編集では既存の id を引き継ぎ、新しい行や不正な値には新しく振る
+    const rawId = typeof it.id === 'string' ? it.id : '';
+    const id = INCOME_ID_RE.test(rawId) && !usedItemIds.has(rawId) ? rawId : crypto.randomUUID();
+    usedItemIds.add(id);
+    items.push({ id, date, category, source, method, amount, note });
   }
 
   // 添付書類は既知のキーだけ、様式の並び順で保存する。「その他」の内容はその他にチェックがある時だけ残す
@@ -18665,6 +18670,13 @@ const normalizeIncomeReport = (r: any) => ({
   revision: Number(r.revision || 0),
   items: Array.isArray(r.items) ? r.items.map((it: any) => ({ ...it, amount: Number(it?.amount || 0) })) : [],
   attachments: Array.isArray(r.attachments) ? r.attachments : [],
+});
+
+const normalizeIncomeReceipt = (r: any) => ({
+  ...r,
+  amount: Number(r.amount || 0),
+  fiscal_year: Number(r.fiscal_year),
+  seq: Number(r.seq),
 });
 
 // 収入ルート共通の認証と所属確認。失敗時は { response } を返す。
@@ -18744,7 +18756,31 @@ app.get('/make-server-04680042/accounting/:organizationId/incomes', async (c) =>
       if (!data || data.length < PAGE_SIZE) break;
     }
 
-    return c.json({ incomes: rows.map(normalizeIncomeReport) });
+    // 協賛金領収書（取り消し済みも含む）を収入報告ごとに付ける
+    const receipts: any[] = [];
+    for (let from = 0; ; from += PAGE_SIZE) {
+      const { data, error } = await supabase
+        .from('income_receipts')
+        .select('*')
+        .eq('organization_id', organizationId)
+        .not('income_id', 'is', null)
+        .order('created_at', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, from + PAGE_SIZE - 1);
+      if (error) throw error;
+      receipts.push(...(data || []));
+      if (!data || data.length < PAGE_SIZE) break;
+    }
+    const receiptsByIncome = new Map<string, any[]>();
+    for (const r of receipts) {
+      const list = receiptsByIncome.get(r.income_id) || [];
+      list.push(normalizeIncomeReceipt(r));
+      receiptsByIncome.set(r.income_id, list);
+    }
+
+    return c.json({
+      incomes: rows.map(r => ({ ...normalizeIncomeReport(r), receipts: receiptsByIncome.get(r.id) || [] })),
+    });
   } catch (error) {
     console.error('Income reports fetch error:', error);
     return c.json({ error: '収入報告の取得に失敗しました' }, 500);
@@ -18752,7 +18788,7 @@ app.get('/make-server-04680042/accounting/:organizationId/incomes', async (c) =>
 });
 
 // 20. POST /accounting/:organizationId/incomes — 収入報告の登録（全メンバー）
-//   body: { department, reportDate, items: [{ date, category, source, method, amount, note }], attachments, attachmentOther, remarks }
+//   body: { department（任意）, reportDate, items: [{ date, category, source, method, amount, note }], remarks }
 app.post('/make-server-04680042/accounting/:organizationId/incomes', async (c) => {
   const auth = await authorizeIncomeRequest(c, true);
   if ('response' in auth) return auth.response;
@@ -18780,7 +18816,7 @@ app.post('/make-server-04680042/accounting/:organizationId/incomes', async (c) =
     if (error) throw error;
 
     // 会計担当・管理者に入金確認を依頼（プッシュ通知あり）
-    const message = `${userName}さんが収入報告（${parsed.value.department}・¥${parsed.value.total_amount.toLocaleString()}）を登録しました。入金を確認してください`;
+    const message = `${userName}さんが収入報告（${parsed.value.department ? `${parsed.value.department}・` : ''}¥${parsed.value.total_amount.toLocaleString()}）を登録しました。入金を確認してください`;
     await notifyAccountants(
       supabase, organizationId, 'income_submitted',
       '収入報告の入金確認依頼', message,
@@ -18886,6 +18922,17 @@ app.delete('/make-server-04680042/accounting/:organizationId/incomes/:incomeId',
       }, 403);
     }
 
+    // 発行済み（取り消していない）の協賛金領収書がある収入報告は削除できない（番号の控えを明細ごと失わないため）
+    const { count: activeReceiptCount, error: receiptCountError } = await supabase
+      .from('income_receipts')
+      .select('id', { count: 'exact', head: true })
+      .eq('income_id', incomeId)
+      .is('voided_at', null);
+    if (receiptCountError) throw receiptCountError;
+    if ((activeReceiptCount || 0) > 0) {
+      return c.json({ error: '発行済みの領収書があるため削除できません。先に領収書を取り消してください' }, 409);
+    }
+
     let query = supabase
       .from('income_reports')
       .delete()
@@ -18956,7 +19003,7 @@ app.post('/make-server-04680042/accounting/:organizationId/incomes/:incomeId/con
       await createNotification(
         supabase, current.created_by, organizationId, 'income_confirmed',
         '収入の入金が確認されました',
-        `収入報告（${current.department}・¥${Number(current.total_amount || 0).toLocaleString()}）の入金が${confirmerName}によって確認されました`,
+        `収入報告（${current.department ? `${current.department}・` : ''}¥${Number(current.total_amount || 0).toLocaleString()}）の入金が${confirmerName}によって確認されました`,
         user.id, confirmerName, current.id, 'accounting',
       );
     }
@@ -19008,6 +19055,257 @@ app.post('/make-server-04680042/accounting/:organizationId/incomes/:incomeId/unc
   } catch (error) {
     console.error('Income report unconfirm error:', error);
     return c.json({ error: '入金確認の取り消しに失敗しました' }, 500);
+  }
+});
+
+// ==============================
+// 協賛金領収書（収入報告の協賛金明細から発行）
+// ==============================
+//   入金確認済みの収入報告の協賛金明細 1 行につき 1 枚、番号を自動採番して控えを記録する（migration 037）。
+//   PDF はブラウザで生成する。発行は登録者本人・会計担当・管理者、取り消しと番号設定は会計担当・管理者。
+//   番号は「年度-3桁」（年度は発行日の 4 月始まり）。次の番号 = max(設定の next_seq, 年度内の発行済み最大 + 1)。
+//   取り消した番号は再利用しない。
+//   ⚠️ income_receipts / income_receipt_settings は migration 037 で作成。Edge デプロイより前に適用すること。
+const RECEIPT_HONORIFICS = ['御中', '様'];
+const RECEIPT_RECIPIENT_MAX = 60;
+
+const fiscalYearOf = (dateStr: string) => {
+  const [y, m] = dateStr.split('-').map(Number);
+  return m < 4 ? y - 1 : y;
+};
+const formatReceiptNumber = (fiscalYear: number, seq: number) => `${fiscalYear}-${String(seq).padStart(3, '0')}`;
+
+// 年度内の次の番号（seq）と、発行済みの最大番号を求める
+async function nextIncomeReceiptSeq(supabase: any, organizationId: string, fiscalYear: number) {
+  const [{ data: setting, error: settingError }, { data: last, error: lastError }] = await Promise.all([
+    supabase
+      .from('income_receipt_settings')
+      .select('next_seq')
+      .eq('organization_id', organizationId)
+      .eq('fiscal_year', fiscalYear)
+      .maybeSingle(),
+    supabase
+      .from('income_receipts')
+      .select('seq')
+      .eq('organization_id', organizationId)
+      .eq('fiscal_year', fiscalYear)
+      .order('seq', { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+  ]);
+  if (settingError) throw settingError;
+  if (lastError) throw lastError;
+  const lastSeq = last ? Number(last.seq) : 0;
+  const configured = setting ? Number(setting.next_seq) : null;
+  return { seq: Math.max(configured ?? 1, lastSeq + 1), lastSeq, configured };
+}
+
+// 25. POST /accounting/:organizationId/incomes/:incomeId/receipts — 協賛金領収書の発行（登録者本人・会計担当・管理者）
+//   body: { itemId, recipient, honorific: '御中' | '様', issuedDate: 'YYYY-MM-DD' }
+//   金額・受領日・受領方法は明細から取り、発行時点の値を控えとして保存する
+app.post('/make-server-04680042/accounting/:organizationId/incomes/:incomeId/receipts', async (c) => {
+  const auth = await authorizeIncomeRequest(c, true);
+  if ('response' in auth) return auth.response;
+  const { supabase, user, organizationId, isManager } = auth;
+  const incomeId = c.req.param('incomeId');
+
+  try {
+    const body = await c.req.json().catch(() => null);
+    const current = await fetchIncomeReport(supabase, organizationId, incomeId);
+    if (!current) {
+      return c.json({ error: '収入報告が見つかりません' }, 404);
+    }
+    if (!isManager && current.created_by !== user.id) {
+      return c.json({ error: '領収書の発行は登録者本人・会計担当・管理者のみ行えます' }, 403);
+    }
+    if (current.status !== 'confirmed') {
+      return c.json({ error: '領収書は入金確認後に発行できます', code: 'INCOME_NOT_CONFIRMED' }, 400);
+    }
+
+    const itemId = String(body?.itemId ?? '');
+    const item = (Array.isArray(current.items) ? current.items : []).find((it: any) => it?.id === itemId);
+    if (!item) {
+      return c.json(INCOME_CHANGED_ERROR, 409);
+    }
+    if (item.category !== 'sponsorship') {
+      return c.json({ error: '領収書は協賛金の明細だけ発行できます' }, 400);
+    }
+
+    const recipient = String(body?.recipient ?? '').trim();
+    if (!recipient) return c.json({ error: '宛名を入力してください' }, 400);
+    if (recipient.length > RECEIPT_RECIPIENT_MAX) return c.json({ error: `宛名は${RECEIPT_RECIPIENT_MAX}文字以内で入力してください` }, 400);
+    const honorific = String(body?.honorific ?? '');
+    if (!RECEIPT_HONORIFICS.includes(honorific)) return c.json({ error: '敬称を選んでください' }, 400);
+    const issuedDate = String(body?.issuedDate ?? '');
+    if (!isValidIncomeDate(issuedDate)) return c.json({ error: '発行日を正しく入力してください' }, 400);
+
+    const findActive = async () => {
+      const { data, error } = await supabase
+        .from('income_receipts')
+        .select('*')
+        .eq('income_id', incomeId)
+        .eq('item_id', itemId)
+        .is('voided_at', null)
+        .maybeSingle();
+      if (error) throw error;
+      return data;
+    };
+    const existing = await findActive();
+    if (existing) {
+      return c.json({ error: `この明細の領収書は発行済みです（${existing.receipt_number}）`, code: 'RECEIPT_EXISTS', receipt: normalizeIncomeReceipt(existing) }, 409);
+    }
+
+    const fiscalYear = fiscalYearOf(issuedDate);
+    const issuerName = user.user_metadata?.name || 'ユーザー';
+    // 同時に発行されて番号がぶつかった場合（一意制約違反）は番号を取り直して数回まで再試行する
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const { seq } = await nextIncomeReceiptSeq(supabase, organizationId, fiscalYear);
+      const { data: receipt, error } = await supabase
+        .from('income_receipts')
+        .insert({
+          organization_id: organizationId,
+          income_id: incomeId,
+          item_id: itemId,
+          fiscal_year: fiscalYear,
+          seq,
+          receipt_number: formatReceiptNumber(fiscalYear, seq),
+          recipient,
+          honorific,
+          amount: Number(item.amount),
+          received_date: item.date,
+          method: item.method,
+          issued_date: issuedDate,
+          issued_by: user.id,
+          issued_by_name: issuerName,
+        })
+        .select()
+        .single();
+      if (!error) {
+        return c.json({ success: true, receipt: normalizeIncomeReceipt(receipt) });
+      }
+      if (error.code !== '23505') throw error;
+      // 同じ明細が同時に発行された場合は、先に発行された方を返す
+      const raced = await findActive();
+      if (raced) {
+        return c.json({ error: `この明細の領収書は発行済みです（${raced.receipt_number}）`, code: 'RECEIPT_EXISTS', receipt: normalizeIncomeReceipt(raced) }, 409);
+      }
+    }
+    return c.json({ error: '領収書番号の採番が混み合っています。もう一度お試しください' }, 503);
+  } catch (error) {
+    console.error('Income receipt issue error:', error);
+    return c.json({ error: '領収書の発行に失敗しました' }, 500);
+  }
+});
+
+// 26. POST /accounting/:organizationId/receipts/:receiptId/void — 協賛金領収書の取り消し（会計担当・管理者）
+//   番号は欠番として残る（再利用しない）。取り消すと同じ明細から新しい番号で発行し直せる
+app.post('/make-server-04680042/accounting/:organizationId/receipts/:receiptId/void', async (c) => {
+  const auth = await authorizeIncomeRequest(c, true);
+  if ('response' in auth) return auth.response;
+  const { supabase, user, organizationId, isManager } = auth;
+  const receiptId = c.req.param('receiptId');
+
+  if (!isManager) {
+    return c.json({ error: '領収書の取り消しは会計担当または管理者のみが行えます' }, 403);
+  }
+  if (!INCOME_ID_RE.test(receiptId)) {
+    return c.json({ error: '領収書が見つかりません' }, 404);
+  }
+
+  try {
+    const { data: updatedRows, error } = await supabase
+      .from('income_receipts')
+      .update({ voided_at: new Date().toISOString(), voided_by_name: user.user_metadata?.name || 'ユーザー' })
+      .eq('id', receiptId)
+      .eq('organization_id', organizationId)
+      .is('voided_at', null)
+      .select();
+
+    if (error) throw error;
+    if (!updatedRows || updatedRows.length === 0) {
+      return c.json({ error: '領収書が見つからないか、既に取り消されています' }, 409);
+    }
+
+    return c.json({ success: true, receipt: normalizeIncomeReceipt(updatedRows[0]) });
+  } catch (error) {
+    console.error('Income receipt void error:', error);
+    return c.json({ error: '領収書の取り消しに失敗しました' }, 500);
+  }
+});
+
+// 27. GET /accounting/:organizationId/receipt-settings?fiscalYear=2026 — 次に発行する領収書番号（全メンバー）
+app.get('/make-server-04680042/accounting/:organizationId/receipt-settings', async (c) => {
+  const auth = await authorizeIncomeRequest(c, false);
+  if ('response' in auth) return auth.response;
+  const { supabase, organizationId } = auth;
+
+  const fiscalYear = Number(c.req.query('fiscalYear'));
+  if (!Number.isInteger(fiscalYear) || fiscalYear < 2000 || fiscalYear > 2100) {
+    return c.json({ error: '年度の指定が正しくありません' }, 400);
+  }
+
+  try {
+    const { seq, lastSeq } = await nextIncomeReceiptSeq(supabase, organizationId, fiscalYear);
+    return c.json({
+      fiscalYear,
+      nextSeq: seq,
+      nextNumber: formatReceiptNumber(fiscalYear, seq),
+      lastNumber: lastSeq > 0 ? formatReceiptNumber(fiscalYear, lastSeq) : null,
+    });
+  } catch (error) {
+    console.error('Income receipt settings fetch error:', error);
+    return c.json({ error: '領収書番号の取得に失敗しました' }, 500);
+  }
+});
+
+// 28. PUT /accounting/:organizationId/receipt-settings — 次に発行する領収書番号の変更（会計担当・管理者）
+//   body: { fiscalYear, nextSeq }。アプリで発行済みの番号以下には戻せない
+app.put('/make-server-04680042/accounting/:organizationId/receipt-settings', async (c) => {
+  const auth = await authorizeIncomeRequest(c, true);
+  if ('response' in auth) return auth.response;
+  const { supabase, user, organizationId, isManager } = auth;
+
+  if (!isManager) {
+    return c.json({ error: '領収書番号の変更は会計担当または管理者のみが行えます' }, 403);
+  }
+
+  try {
+    const body = await c.req.json().catch(() => null);
+    const fiscalYear = Number(body?.fiscalYear);
+    const nextSeq = Number(body?.nextSeq);
+    if (!Number.isInteger(fiscalYear) || fiscalYear < 2000 || fiscalYear > 2100) {
+      return c.json({ error: '年度の指定が正しくありません' }, 400);
+    }
+    if (!Number.isInteger(nextSeq) || nextSeq < 1 || nextSeq > 999999) {
+      return c.json({ error: '番号は1以上の整数で入力してください' }, 400);
+    }
+
+    const { lastSeq } = await nextIncomeReceiptSeq(supabase, organizationId, fiscalYear);
+    if (nextSeq <= lastSeq) {
+      return c.json({ error: `${formatReceiptNumber(fiscalYear, lastSeq)} までアプリで発行済みのため、それより大きい番号を指定してください` }, 400);
+    }
+
+    const { error } = await supabase
+      .from('income_receipt_settings')
+      .upsert({
+        organization_id: organizationId,
+        fiscal_year: fiscalYear,
+        next_seq: nextSeq,
+        updated_by_name: user.user_metadata?.name || 'ユーザー',
+        updated_at: new Date().toISOString(),
+      }, { onConflict: 'organization_id,fiscal_year' });
+    if (error) throw error;
+
+    return c.json({
+      success: true,
+      fiscalYear,
+      nextSeq,
+      nextNumber: formatReceiptNumber(fiscalYear, nextSeq),
+      lastNumber: lastSeq > 0 ? formatReceiptNumber(fiscalYear, lastSeq) : null,
+    });
+  } catch (error) {
+    console.error('Income receipt settings update error:', error);
+    return c.json({ error: '領収書番号の変更に失敗しました' }, 500);
   }
 });
 
