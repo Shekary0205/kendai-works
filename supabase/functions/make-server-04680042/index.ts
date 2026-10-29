@@ -811,6 +811,44 @@ async function fetchOrganizationNames(supabase: any, organizationIds: (string | 
   return names;
 }
 
+// 団体内でのユーザーの役割を返す (admin / member / accountant など)。所属していなければ null。
+// 認可の判定に使うので、問い合わせに失敗した場合も null (= 非メンバー扱い) にして拒否側に倒す。
+async function getOrgMemberRole(supabase: any, userId: string | null | undefined, organizationId: string | null | undefined): Promise<string | null> {
+  if (!userId || !organizationId) return null;
+  const { data, error } = await supabase
+    .from('organization_members')
+    .select('role')
+    .eq('user_id', userId)
+    .eq('organization_id', organizationId)
+    .maybeSingle();
+  if (error) {
+    console.error('getOrgMemberRole error:', error);
+    return null;
+  }
+  return data?.role ?? null;
+}
+
+// 2 人のユーザーが少なくとも 1 つの団体に共通して所属しているか。
+async function sharesOrganization(supabase: any, userIdA: string, userIdB: string): Promise<boolean> {
+  if (!userIdA || !userIdB) return false;
+  if (userIdA === userIdB) return true;
+  const { data, error } = await supabase
+    .from('organization_members')
+    .select('user_id, organization_id')
+    .in('user_id', [userIdA, userIdB]);
+  if (error) {
+    console.error('sharesOrganization error:', error);
+    return false;
+  }
+  const orgsOfA = new Set<string>();
+  const orgsOfB = new Set<string>();
+  for (const row of (data || []) as Array<{ user_id: string; organization_id: string }>) {
+    (row.user_id === userIdA ? orgsOfA : orgsOfB).add(row.organization_id);
+  }
+  for (const orgId of orgsOfA) if (orgsOfB.has(orgId)) return true;
+  return false;
+}
+
 // Storage の署名 URL をまとめて発行し、path → 署名 URL の Map で返す (1 件ずつの createSignedUrl の置き換え)。
 // 署名できなかった path は Map に入らない (呼び出し側では従来の createSignedUrl 失敗時と同じく '' にする)。
 const SIGN_URLS_CHUNK = 200;
