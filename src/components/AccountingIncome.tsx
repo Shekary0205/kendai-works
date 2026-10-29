@@ -14,7 +14,6 @@ import { authedFetch } from '../utils/authedFetch';
 
 export type IncomeCategory = 'sales' | 'sponsorship' | 'other';
 export type IncomeMethod = 'cash' | 'transfer' | 'other';
-export type IncomeAttachment = 'receipt_copy' | 'transfer_statement' | 'change_sheet' | 'other';
 
 // 収入明細 1 行（収入報告書「１．収入明細」の 1 行）
 export interface IncomeItem {
@@ -32,8 +31,6 @@ export interface IncomeReport {
   report_date: string;       // 記入日 'YYYY-MM-DD'
   items: IncomeItem[];
   total_amount: number;
-  attachments: IncomeAttachment[];
-  attachment_other: string | null;
   remarks: string | null;    // 特記事項
   status: 'pending' | 'confirmed'; // 入金確認待ち / 入金確認済み
   confirmed_by_name: string | null; // 入金確認者
@@ -55,12 +52,6 @@ export const INCOME_CATEGORY_OPTIONS: { value: IncomeCategory; label: string; su
 export const INCOME_METHOD_OPTIONS: { value: IncomeMethod; label: string }[] = [
   { value: 'cash', label: '現金' },
   { value: 'transfer', label: '振込' },
-  { value: 'other', label: 'その他' },
-];
-export const INCOME_ATTACHMENT_OPTIONS: { value: IncomeAttachment; label: string }[] = [
-  { value: 'receipt_copy', label: '領収書控え' },
-  { value: 'transfer_statement', label: '振込明細（通帳コピー等）' },
-  { value: 'change_sheet', label: '釣銭精算表' },
   { value: 'other', label: 'その他' },
 ];
 
@@ -225,16 +216,12 @@ export type IncomeFormState = {
   department: string;
   reportDate: string;
   items: IncomeFormItem[];
-  attachments: IncomeAttachment[];
-  attachmentOther: string;
   remarks: string;
 };
 export type IncomePayload = {
   department: string;
   reportDate: string;
   items: IncomeItem[];
-  attachments: IncomeAttachment[];
-  attachmentOther: string;
   remarks: string;
 };
 
@@ -252,8 +239,6 @@ export const createIncomeForm = (): IncomeFormState => ({
   department: '',
   reportDate: todayString(),
   items: [newIncomeFormItem()],
-  attachments: [],
-  attachmentOther: '',
   remarks: '',
 });
 
@@ -263,8 +248,6 @@ export const incomeFormFromReport = (r: IncomeReport): IncomeFormState => ({
   items: r.items.length > 0
     ? r.items.map(it => ({ date: it.date, category: it.category, source: it.source, method: it.method, amount: String(it.amount), note: it.note || '' }))
     : [newIncomeFormItem()],
-  attachments: [...(r.attachments || [])],
-  attachmentOther: r.attachment_other || '',
   remarks: r.remarks || '',
 });
 
@@ -303,8 +286,6 @@ export function buildIncomePayload(form: IncomeFormState): IncomePayload | null 
     department: form.department.trim(),
     reportDate: form.reportDate,
     items,
-    attachments: form.attachments,
-    attachmentOther: form.attachments.includes('other') ? form.attachmentOther.trim() : '',
     remarks: form.remarks.trim(),
   };
 }
@@ -607,8 +588,6 @@ export function IncomeFormView({ form, onChange, editTarget, creatorName, depart
     onChange({ ...form, items: form.items.map((it, i) => (i === index ? { ...it, ...patch } : it)) });
   const addItem = () => onChange({ ...form, items: [...form.items, newIncomeFormItem(form.items[form.items.length - 1])] });
   const removeItem = (index: number) => onChange({ ...form, items: form.items.filter((_, i) => i !== index) });
-  const toggleAttachment = (key: IncomeAttachment) =>
-    setField('attachments', form.attachments.includes(key) ? form.attachments.filter(k => k !== key) : [...form.attachments, key]);
 
   // 入力中の明細から合計と区分別の内訳を出す（金額が数として読める行だけ）
   const countedItems: IncomeItem[] = form.items
@@ -788,39 +767,7 @@ export function IncomeFormView({ form, onChange, editTarget, creatorName, depart
             )}
           </div>
 
-          {/* ３．添付書類・特記事項 */}
-          <div>
-            <label className="block text-gray-700 mb-2">添付書類（該当するものにチェック）</label>
-            <div className="flex flex-wrap gap-2">
-              {INCOME_ATTACHMENT_OPTIONS.map(opt => {
-                const checked = form.attachments.includes(opt.value);
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => toggleAttachment(opt.value)}
-                    aria-pressed={checked}
-                    className={`flex items-center gap-1 py-2 px-3 rounded-lg border-2 text-sm transition-colors ${
-                      checked ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300'
-                    }`}
-                  >
-                    {checked ? <CheckCircle2 className="w-4 h-4" /> : <span className="rounded-full border-2 border-gray-300 flex-shrink-0" style={{ width: 16, height: 16 }} />}
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
-            {form.attachments.includes('other') && (
-              <input
-                type="text"
-                value={form.attachmentOther}
-                onChange={(e) => setField('attachmentOther', e.target.value)}
-                className={`${inputClass} mt-2`}
-                placeholder="その他の添付書類（例: 協賛契約書）"
-                maxLength={50}
-              />
-            )}
-          </div>
+          {/* ３．特記事項 */}
           <div>
             <label className="block text-gray-700 mb-2">特記事項</label>
             <textarea
@@ -831,14 +778,6 @@ export function IncomeFormView({ form, onChange, editTarget, creatorName, depart
               maxLength={1000}
               placeholder="任意"
             />
-          </div>
-
-          <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
-            <p className="text-blue-700 text-sm">
-              {editTarget
-                ? '保存後、会計担当が入金を確認すると収入に計上されます。'
-                : '登録後、会計担当が入金を確認すると収入に計上されます。収入報告書（Word）は登録した収入報告の詳細画面から出力できます。'}
-            </p>
           </div>
 
           <button
@@ -870,9 +809,6 @@ export function IncomeDetailView({ rootRef, report, canManage, canEdit, busy, on
   onExport: () => void;
 }) {
   const pages = Math.max(1, Math.ceil(report.items.length / INCOME_ITEMS_PER_PAGE));
-  const attachmentLabels = INCOME_ATTACHMENT_OPTIONS
-    .filter(opt => report.attachments.includes(opt.value))
-    .map(opt => (opt.value === 'other' && report.attachment_other ? `その他（${report.attachment_other}）` : opt.label));
 
   return (
     <div ref={rootRef} key="acc-incomeDetail" className="max-w-lg mx-auto animate-view-enter">
@@ -950,11 +886,7 @@ export function IncomeDetailView({ rootRef, report, canManage, canEdit, busy, on
               <IncomeCategorySummaryTable items={report.items} />
             </div>
 
-            {/* ３．添付書類・特記事項 */}
-            <div>
-              <p className="text-gray-500 text-sm">添付書類</p>
-              <p className="text-gray-900 break-words">{attachmentLabels.length > 0 ? attachmentLabels.join('、') : 'なし'}</p>
-            </div>
+            {/* ３．特記事項 */}
             <div>
               <p className="text-gray-500 text-sm">特記事項</p>
               <p className="text-gray-900 whitespace-pre-wrap break-words">{report.remarks || 'なし'}</p>
@@ -1044,7 +976,7 @@ export function IncomeDetailView({ rootRef, report, canManage, canEdit, busy, on
 // ===== 収入報告書（Word）出力 =====
 // public/income_report_template.docx（会計記入様式２（収入）。いただいた様式そのもの）の document.xml に値を差し込む。
 // 表の並び: [0] 部門・記入者・記入日・入金確認者 / [1] 押印欄（空欄のまま）/ [2] 収入明細（見出し + 12 行 + 小計）/
-//           [3] 区分別集計（見出し + 3 区分 + 合計）/ [4] 添付書類・特記事項
+//           [3] 区分別集計（見出し + 3 区分 + 合計）/ [4] 添付書類（様式のまま）・特記事項
 // 12 件を超える場合は本文一式を複製して 2 枚目以降を作り、右上の No. に通し番号を入れる。
 // 区分別集計は報告書全体の集計（各ページ同じ）、小計はそのページ分。
 const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
@@ -1153,14 +1085,9 @@ function fillIncomeReportPage(nodes: Element[], report: IncomeReport, organizati
   setCellText(totalCells[1], String(report.items.length), 'center');
   setCellText(totalCells[2], (Number(report.total_amount) || 0).toLocaleString('ja-JP'), 'right');
 
-  // ３．添付書類・特記事項
+  // ３．添付書類・特記事項: アプリでは添付書類の欄を廃止したので、添付書類の行は様式のまま（未記入）にし、特記事項だけ書く
   const attachCell = cellsOf(rowsOf(tables[4])[1])[0];
   const attachParagraphs = wChildren(attachCell, 'p');
-  const mark = (key: IncomeAttachment) => (report.attachments.includes(key) ? '■' : '□');
-  setParagraphText(
-    attachParagraphs[0],
-    `${mark('receipt_copy')} 領収書控え　${mark('transfer_statement')} 振込明細（通帳コピー等）　${mark('change_sheet')} 釣銭精算表　${mark('other')} その他（${report.attachment_other || '　　　　'}）`,
-  );
   const remarksParagraph = attachParagraphs[attachParagraphs.length - 1];
   setParagraphText(remarksParagraph, `特記事項：${report.remarks || ''}`);
 }
