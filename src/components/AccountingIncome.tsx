@@ -443,7 +443,7 @@ export function IncomeSummaryCard({ incomes, loading, onOpen }: { incomes: Incom
       aria-label="収入一覧を開く"
     >
       <div className="flex items-center justify-between gap-2 mb-3">
-        <p className="text-gray-500 text-sm">団体全体の収入（入金確認済みの合計）</p>
+        <p className="text-gray-500 text-sm">団体全体の収入（入金確認済み）</p>
         <span className="flex items-center gap-1 text-blue-600 text-sm whitespace-nowrap flex-shrink-0">
           {loading && <Loader2 className="w-4 h-4 animate-spin" />}
           収入一覧
@@ -756,7 +756,7 @@ export function IncomeFormView({ form, onChange, editTarget, creatorName, depart
                         onChange={(e) => updateItem(index, { note: e.target.value })}
                         className={smallInputClass}
                         // 様式の注意書き: 振込による入金は振込日・振込名義を備考欄に記入する
-                        placeholder={item.method === 'transfer' ? '振込日・振込名義を記入（例: 10/30 カ）〇〇）' : '任意'}
+                        placeholder={item.method === 'transfer' ? '振込日・振込名義を記入' : '任意'}
                         maxLength={100}
                       />
                     </div>
