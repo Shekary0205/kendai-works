@@ -655,6 +655,10 @@ export function ProjectManagement({
     setDeleteTarget(null);
   };
 
+  // 他団体の案件（接続済み団体の案件が担当者経由で表示されているもの）か。
+  // 他団体の案件はサーバー側でも案件の編集・完了切り替え・削除、タスクの追加/削除ができないため、操作ボタンを出さない
+  const isCrossOrgProject = (p: Project) => !!p.source_organization_id && p.source_organization_id !== organizationId;
+
   // 旧データ（planning/on-hold 等）は完了以外をすべて「進行中」として扱う
   const isCompleted = (status: string) => status === 'completed';
 
@@ -923,6 +927,7 @@ export function ProjectManagement({
 
                     {/* アクション（タイトル・ステータス・部門の下に表示） */}
                     <div className="flex flex-wrap items-center gap-1.5 mb-3">
+                      {!isCrossOrgProject(project) && (
                       <button
                         type="button"
                         onClick={(e) => {
@@ -942,6 +947,7 @@ export function ProjectManagement({
                         <CheckCircle className="w-3 h-3" />
                         {project.status === 'completed' ? '完了済み' : '案件完了'}
                       </button>
+                      )}
                       <button
                         type="button"
                         onClick={(e) => {
@@ -957,6 +963,8 @@ export function ProjectManagement({
                       >
                         <Pin className={`w-4 h-4 ${pinnedIds.has(project.id) ? 'fill-current' : ''}`} />
                       </button>
+                      {!isCrossOrgProject(project) && (
+                      <>
                       <button
                         type="button"
                         onClick={(e) => {
@@ -981,6 +989,8 @@ export function ProjectManagement({
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
+                      </>
+                      )}
                     </div>
 
                     <p className="text-gray-600 text-sm mb-4">{project.description}</p>
@@ -1148,6 +1158,7 @@ export function ProjectManagement({
                               )}
                             </div>
                           </div>
+                          {!isCrossOrgProject(project) && (
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
@@ -1163,10 +1174,12 @@ export function ProjectManagement({
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
+                          )}
                         </div>
                       ))}
 
-                      {/* タスク追加ボタン */}
+                      {/* タスク追加ボタン（他団体の案件には追加できない） */}
+                      {!isCrossOrgProject(project) && (
                       <div className="pt-2">
                         <button
                           onClick={() => {
@@ -1179,6 +1192,7 @@ export function ProjectManagement({
                           タスクを追加
                         </button>
                       </div>
+                      )}
                     </div>
                   </div>
                   </div>
@@ -1899,6 +1913,8 @@ function TaskDetailView({
   const [removingSubtaskIds, setRemovingSubtaskIds] = useState<Set<string>>(new Set());
   const commentsEndRef = useRef<HTMLDivElement>(null);
   const supabase = createClient();
+  // 他団体の案件のタスクは、完了状態の切り替え（サブタスク含む）とコメントのみできる（サーバー側と同じルール）
+  const isCrossOrgProject = !!project.source_organization_id && project.source_organization_id !== organizationId;
 
   // 編集履歴取得
   const fetchHistory = async () => {
@@ -2392,6 +2408,8 @@ function TaskDetailView({
               >
                 <History className="w-5 h-5 text-gray-600" />
               </button>
+              {!isCrossOrgProject && (
+              <>
               <button
                 onClick={startEditingTask}
                 className="flex-shrink-0 p-2 hover:bg-gray-100 rounded-lg transition-colors"
@@ -2406,6 +2424,8 @@ function TaskDetailView({
               >
                 <Trash2 className="w-5 h-5 text-red-500" />
               </button>
+              </>
+              )}
             </>
           )}
         </div>
@@ -2641,7 +2661,7 @@ function TaskDetailView({
                 <ListTodo className="w-5 h-5" />
                 サブタスク ({subtasks.length})
               </h2>
-              {!showAddSubtaskForm && (
+              {!showAddSubtaskForm && !isCrossOrgProject && (
                 <button
                   onClick={() => setShowAddSubtaskForm(true)}
                   className="flex items-center gap-1 px-3 py-1.5 text-sm bg-gradient-to-r from-green-500 to-emerald-600 text-white rounded-lg hover:from-green-600 hover:to-emerald-700 transition-all"
@@ -2749,6 +2769,7 @@ function TaskDetailView({
                           </p>
                         )}
                       </div>
+                      {!isCrossOrgProject && (
                       <button
                         onClick={() => {
                           setDeleteSubtaskTarget(subtask);
@@ -2758,6 +2779,7 @@ function TaskDetailView({
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -2854,7 +2876,7 @@ function TaskDetailView({
                     )}
 
                     {/* アクションボタン */}
-                    {(comment.isOwn || currentUserRole === 'admin') && editingCommentId !== comment.id && (
+                    {(comment.isOwn || (currentUserRole === 'admin' && !isCrossOrgProject)) && editingCommentId !== comment.id && (
                       <div className={`flex gap-2 mt-1 ${comment.isOwn ? 'justify-end' : 'justify-start'}`}>
                         {comment.isOwn && (
                           <button

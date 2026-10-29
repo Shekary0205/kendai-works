@@ -5591,6 +5591,131 @@ app.delete("/make-server-04680042/events/:organizationId/:eventId/linked-minutes
 // プロジェクト（案件）API
 // =====================================================
 
+// 案件へのアクセス権
+//  - 'owner-org': パスの団体が案件の所属団体 (projects.organization_id) で、そのメンバー。案件・タスクのすべての操作ができる
+//  - 'cross-org': パスの団体のメンバーで、案件が GET /projects/:organizationId の「他団体プロジェクト」として
+//                 パスの団体に表示されるもの。閲覧・タスク/サブタスクの完了切り替え・コメントのみできる
+// (パスの団体と案件の団体が食い違う 'owner-org' は認めない。タスク追加時の todos.organization_id や通知の団体に
+//  パスの団体が使われるため、無関係な団体のカレンダー・通知にタスクを差し込めないように)
+type ProjectAccessLevel = 'owner-org' | 'cross-org';
+
+// 案件を読み込み、呼び出し元のアクセス権と案件を返す。案件が無い・アクセス権が無い・判定に失敗した場合は null (= 拒否)。
+// 'cross-org' の判定は GET /projects/:organizationId の他団体プロジェクトと同じルール:
+//   担当者 A について 1) A がパスの団体のメンバー 2) A が案件の団体のメンバーではない
+//   3) 案件の団体の接続済み団体一覧 (org_connections) を順に見て、A が所属する最初の団体がパスの団体
+//   を満たす A が 1 人でもいれば、パスの団体に表示される
+async function getProjectAccess(
+  supabase: any,
+  userId: string,
+  pathOrgId: string,
+  projectId: string,
+): Promise<{ level: ProjectAccessLevel; project: { id: string; organization_id: string; title: string } } | null> {
+  try {
+    if (!userId || !pathOrgId || !projectId) return null;
+    const { data: project, error: projectError } = await supabase
+      .from('projects')
+      .select('id, organization_id, title')
+      .eq('id', projectId)
+      .maybeSingle();
+    if (projectError || !project) return null;
+
+    // パスの団体の案件: その団体のメンバーなら 'owner-org'
+    if (project.organization_id === pathOrgId) {
+      return (await getOrgMemberRole(supabase, userId, pathOrgId)) ? { level: 'owner-org', project } : null;
+    }
+    // 他団体の案件: パスの団体のメンバーにしか見えない
+    if (!(await getOrgMemberRole(supabase, userId, pathOrgId))) return null;
+
+    const assigneeRows = await selectRowsIn(supabase, 'project_assignees', 'user_id', 'project_id', [projectId]);
+    const assigneeIds = [...new Set((assigneeRows as Array<{ user_id: string }>).map((r) => r.user_id))];
+    if (assigneeIds.length === 0) return null;
+    const [membershipRows, connectionsValue] = await Promise.all([
+      selectRowsIn(supabase, 'organization_members', 'user_id, organization_id', 'user_id', assigneeIds),
+      kv.get(`org_connections:${project.organization_id}`),
+    ]);
+    const connections: string[] = Array.isArray(connectionsValue) ? connectionsValue : [];
+    const orgsByUser = new Map<string, Set<string>>();
+    for (const m of membershipRows as Array<{ user_id: string; organization_id: string }>) {
+      if (!orgsByUser.has(m.user_id)) orgsByUser.set(m.user_id, new Set());
+      orgsByUser.get(m.user_id)!.add(m.organization_id);
+    }
+    for (const assigneeId of assigneeIds) {
+      const userOrgs = orgsByUser.get(assigneeId) || new Set<string>();
+      if (!userOrgs.has(pathOrgId)) continue;
+      // 案件の団体のメンバー (内部の担当者) は他団体への橋渡しにならない
+      if (userOrgs.has(project.organization_id)) continue;
+      const primaryViaOrg = connections.find((orgId) => userOrgs.has(orgId));
+      if (primaryViaOrg === pathOrgId) {
+        return { level: 'cross-org', project };
+      }
+    }
+    return null;
+  } catch (error) {
+    console.error('getProjectAccess error:', error);
+    return null;
+  }
+}
+
+// サブタスク・編集履歴の親 todo へのアクセス権。
+// 案件タスクに紐づく todo は getProjectAccess と同じ判定、案件に紐づかない todo は
+// todo の団体がパスの団体と一致し、そのメンバーであれば 'owner-org'。判定に失敗した場合は null (= 拒否)。
+async function getTodoAccess(
+  supabase: any,
+  userId: string,
+  pathOrgId: string,
+  todoId: string,
+): Promise<ProjectAccessLevel | null> {
+  try {
+    if (!userId || !pathOrgId || !todoId) return null;
+    const { data: taskRows, error: taskError } = await supabase
+      .from('project_tasks')
+      .select('project_id')
+      .eq('todo_id', todoId)
+      .limit(1);
+    if (taskError) return null;
+    if (taskRows && taskRows.length > 0) {
+      const access = await getProjectAccess(supabase, userId, pathOrgId, taskRows[0].project_id);
+      return access?.level ?? null;
+    }
+    const { data: todo, error: todoError } = await supabase
+      .from('todos')
+      .select('organization_id')
+      .eq('id', todoId)
+      .maybeSingle();
+    if (todoError || !todo || todo.organization_id !== pathOrgId) return null;
+    return (await getOrgMemberRole(supabase, userId, pathOrgId)) ? 'owner-org' : null;
+  } catch (error) {
+    console.error('getTodoAccess error:', error);
+    return null;
+  }
+}
+
+// 案件・タスクの担当者に指定できないユーザー ID を返す (任意のユーザーへ担当通知を送ったり、
+// 無関係な団体に案件を表示させたりできないように)。
+// 指定できるのは 案件の団体のメンバー と その接続済み団体 (org_connections) のメンバー
+// (= 担当者選択の「自団体」「他団体」に出るメンバー)。keepIds (既に担当者のユーザー) は退会などで
+// 条件を満たさなくなっていてもそのまま残せる。取得に失敗した場合は例外にする。
+async function findInvalidAssigneeIds(
+  supabase: any,
+  projectOrgId: string,
+  assigneeIds: unknown[],
+  keepIds: string[] = [],
+): Promise<unknown[]> {
+  const keep = new Set(keepIds);
+  const invalid: unknown[] = assigneeIds.filter((id) => typeof id !== 'string' || !id);
+  const candidates = [...new Set(assigneeIds.filter((id): id is string => typeof id === 'string' && !!id && !keep.has(id)))];
+  if (candidates.length === 0) return invalid;
+  const connectionsValue = await kv.get(`org_connections:${projectOrgId}`);
+  const allowedOrgIds = new Set<string>([projectOrgId, ...(Array.isArray(connectionsValue) ? connectionsValue : [])]);
+  const rows = await selectRowsIn(supabase, 'organization_members', 'user_id, organization_id', 'user_id', candidates);
+  const allowedUserIds = new Set(
+    (rows as Array<{ user_id: string; organization_id: string }>)
+      .filter((r) => allowedOrgIds.has(r.organization_id))
+      .map((r) => r.user_id),
+  );
+  return [...invalid, ...candidates.filter((id) => !allowedUserIds.has(id))];
+}
+
 // カレンダーの締切表示用・軽量タスク取得
 // 通常の /projects/ はクロス団体プロジェクト探索・involved_orgs計算・
 // 全ユーザーの取得など重い処理を含むため、カレンダーの締切表示には
@@ -6234,6 +6359,17 @@ app.post("/make-server-04680042/projects/:organizationId", async (c) => {
 
     if (!membership) {
       return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    }
+
+    // 担当者は団体のメンバーか接続済み団体のメンバーに限る (任意のユーザーへ通知を送れないように)
+    if (assigneeIds != null && !Array.isArray(assigneeIds)) {
+      return c.json({ error: '担当者の指定が不正です' }, 400);
+    }
+    if (assigneeIds && assigneeIds.length > 0) {
+      const invalidAssigneeIds = await findInvalidAssigneeIds(supabase, organizationId, assigneeIds);
+      if (invalidAssigneeIds.length > 0) {
+        return c.json({ error: '担当者に指定できないユーザーが含まれています' }, 400);
+      }
     }
 
     // プロジェクト作成
@@ -7977,6 +8113,37 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId", async (c) =
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
 
+    // 認可: 案件の編集 (担当者の変更を含む) は案件の所属団体のメンバーのみ
+    const access = await getProjectAccess(supabase, user.id, organizationId, projectId);
+    if (!access) {
+      return c.json({ error: 'この案件にアクセスする権限がありません' }, 403);
+    }
+    if (access.level !== 'owner-org') {
+      return c.json({ error: '他団体の案件は編集できません' }, 403);
+    }
+
+    // 担当者は団体のメンバーか接続済み団体のメンバーに限る (現在の担当者はそのまま残せる)
+    if (assigneeIds != null && !Array.isArray(assigneeIds)) {
+      return c.json({ error: '担当者の指定が不正です' }, 400);
+    }
+    if (assigneeIds && assigneeIds.length > 0) {
+      const { data: currentAssignees, error: currentAssigneesError } = await supabase
+        .from('project_assignees')
+        .select('user_id')
+        .eq('project_id', projectId);
+      if (currentAssigneesError) {
+        console.error('Project assignees fetch error:', currentAssigneesError);
+        return c.json({ error: 'プロジェクトの更新に失敗しました' }, 500);
+      }
+      const invalidAssigneeIds = await findInvalidAssigneeIds(
+        supabase, access.project.organization_id, assigneeIds,
+        (currentAssignees || []).map((a: { user_id: string }) => a.user_id),
+      );
+      if (invalidAssigneeIds.length > 0) {
+        return c.json({ error: '担当者に指定できないユーザーが含まれています' }, 400);
+      }
+    }
+
     // プロジェクト更新
     const { error: updateError } = await supabase
       .from('projects')
@@ -8031,6 +8198,7 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId", async (c) =
 app.delete("/make-server-04680042/projects/:organizationId/:projectId", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
     const projectId = c.req.param('projectId');
 
     if (!accessToken) {
@@ -8046,6 +8214,15 @@ app.delete("/make-server-04680042/projects/:organizationId/:projectId", async (c
     const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 認可: 案件の削除は案件の所属団体のメンバーのみ
+    const access = await getProjectAccess(supabase, user.id, organizationId, projectId);
+    if (!access) {
+      return c.json({ error: 'この案件にアクセスする権限がありません' }, 403);
+    }
+    if (access.level !== 'owner-org') {
+      return c.json({ error: '他団体の案件は削除できません' }, 403);
     }
 
     // プロジェクト削除（CASCADE で関連データも削除される）
@@ -8102,6 +8279,26 @@ app.post("/make-server-04680042/projects/:organizationId/:projectId/tasks", asyn
     const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 認可: タスクの追加 (担当者の指定と担当通知を含む) は案件の所属団体のメンバーのみ
+    const access = await getProjectAccess(supabase, user.id, organizationId, projectId);
+    if (!access) {
+      return c.json({ error: 'この案件にアクセスする権限がありません' }, 403);
+    }
+    if (access.level !== 'owner-org') {
+      return c.json({ error: '他団体の案件にはタスクを追加できません' }, 403);
+    }
+
+    // 担当者は団体のメンバーか接続済み団体のメンバーに限る (任意のユーザーへ通知を送れないように)
+    if (assigneeIds != null && !Array.isArray(assigneeIds)) {
+      return c.json({ error: '担当者の指定が不正です' }, 400);
+    }
+    if (assigneeIds && assigneeIds.length > 0) {
+      const invalidAssigneeIds = await findInvalidAssigneeIds(supabase, access.project.organization_id, assigneeIds);
+      if (invalidAssigneeIds.length > 0) {
+        return c.json({ error: '担当者に指定できないユーザーが含まれています' }, 400);
+      }
     }
 
     // 1. まずTodoを作成
@@ -8229,12 +8426,49 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId
     // タスクを取得してtodo_idを確認（履歴記録用に現在の値も取得）
     const { data: task } = await supabase
       .from('project_tasks')
-      .select('todo_id, title, description, completed, due_date, location')
+      .select('todo_id, title, description, completed, due_date, location, project_id')
       .eq('id', taskId)
       .single();
 
     // 組織IDを取得
     const organizationId = c.req.param('organizationId');
+
+    // 認可: パスの案件のタスクであること + 案件へのアクセス権
+    // 他団体の案件 (cross-org) は完了状態の切り替えのみ。内容・担当者の変更は案件の所属団体のメンバーのみ
+    if (!task || task.project_id !== projectId) {
+      return c.json({ error: 'タスクが見つかりません' }, 404);
+    }
+    const access = await getProjectAccess(supabase, user.id, organizationId, projectId);
+    if (!access) {
+      return c.json({ error: 'このタスクにアクセスする権限がありません' }, 403);
+    }
+    if (access.level !== 'owner-org'
+      && (title !== undefined || description !== undefined || dueDate !== undefined || location !== undefined || assigneeIds !== undefined)) {
+      return c.json({ error: '他団体の案件のタスクは完了状態の切り替えのみできます' }, 403);
+    }
+
+    // 担当者は団体のメンバーか接続済み団体のメンバーに限る (現在の担当者はそのまま残せる)
+    if (assigneeIds !== undefined) {
+      if (!Array.isArray(assigneeIds)) {
+        return c.json({ error: '担当者の指定が不正です' }, 400);
+      }
+      const { data: currentTaskAssignees, error: currentTaskAssigneesError } = await supabase
+        .from('task_assignees')
+        .select('user_id')
+        .eq('task_id', taskId);
+      if (currentTaskAssigneesError) {
+        console.error('Task assignees fetch error:', currentTaskAssigneesError);
+        return c.json({ error: 'タスクの更新に失敗しました' }, 500);
+      }
+      const invalidAssigneeIds = await findInvalidAssigneeIds(
+        supabase, access.project.organization_id, assigneeIds,
+        (currentTaskAssignees || []).map((a: { user_id: string }) => a.user_id),
+      );
+      if (invalidAssigneeIds.length > 0) {
+        return c.json({ error: '担当者に指定できないユーザーが含まれています' }, 400);
+      }
+    }
+
     const userName = user.user_metadata?.name || user.email || 'Unknown';
 
     // 履歴記録用のtodoId（todo_idがある場合はそれを使用、ない場合はtaskIdを使用）
@@ -8451,6 +8685,7 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId
 app.delete("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
     const projectId = c.req.param('projectId');
     const taskId = c.req.param('taskId');
 
@@ -8472,9 +8707,21 @@ app.delete("/make-server-04680042/projects/:organizationId/:projectId/tasks/:tas
     // 紐付けられたTodoを取得
     const { data: task } = await supabase
       .from('project_tasks')
-      .select('todo_id')
+      .select('todo_id, project_id')
       .eq('id', taskId)
       .single();
+
+    // 認可: パスの案件のタスクであること + タスクの削除は案件の所属団体のメンバーのみ
+    if (!task || task.project_id !== projectId) {
+      return c.json({ error: 'タスクが見つかりません' }, 404);
+    }
+    const access = await getProjectAccess(supabase, user.id, organizationId, projectId);
+    if (!access) {
+      return c.json({ error: 'このタスクにアクセスする権限がありません' }, 403);
+    }
+    if (access.level !== 'owner-org') {
+      return c.json({ error: '他団体の案件のタスクは削除できません' }, 403);
+    }
 
     // タスク削除
     const { error: deleteError } = await supabase
@@ -8541,6 +8788,8 @@ async function updateProjectProgress(supabase: ReturnType<typeof createClient>, 
 app.get("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId/comments", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const projectId = c.req.param('projectId');
     const taskId = c.req.param('taskId');
 
     if (!accessToken) {
@@ -8561,9 +8810,17 @@ app.get("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId
     // タスクから紐付けられたtodo_idを取得
     const { data: task } = await supabase
       .from('project_tasks')
-      .select('todo_id')
+      .select('todo_id, project_id')
       .eq('id', taskId)
       .single();
+
+    // 認可: パスの案件のタスクであること + 案件へのアクセス権 (他団体の案件も閲覧可)
+    if (!task || task.project_id !== projectId) {
+      return c.json({ error: 'タスクが見つかりません' }, 404);
+    }
+    if (!(await getProjectAccess(supabase, user.id, organizationId, projectId))) {
+      return c.json({ error: 'このタスクにアクセスする権限がありません' }, 403);
+    }
 
     // コメント取得（todo_commentsテーブルから）
     let comments: any[] = [];
@@ -8610,6 +8867,7 @@ app.post("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskI
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
     const organizationId = c.req.param('organizationId');
+    const projectId = c.req.param('projectId');
     const taskId = c.req.param('taskId');
     const { content } = await c.req.json();
 
@@ -8635,12 +8893,16 @@ app.post("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskI
     // タスクから紐付けられたtodo_idとタイトルを取得
     const { data: task } = await supabase
       .from('project_tasks')
-      .select('todo_id, title')
+      .select('todo_id, title, project_id')
       .eq('id', taskId)
       .single();
 
-    if (!task?.todo_id) {
+    // 認可: パスの案件のタスクであること + 案件へのアクセス権 (他団体の案件にもコメント可)
+    if (!task?.todo_id || task.project_id !== projectId) {
       return c.json({ error: 'タスクが見つかりません' }, 404);
+    }
+    if (!(await getProjectAccess(supabase, user.id, organizationId, projectId))) {
+      return c.json({ error: 'このタスクにアクセスする権限がありません' }, 403);
     }
 
     // コメント作成（todo_commentsテーブルに）
@@ -8740,6 +9002,9 @@ app.post("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskI
 app.put("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId/comments/:commentId", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const projectId = c.req.param('projectId');
+    const taskId = c.req.param('taskId');
     const commentId = c.req.param('commentId');
     const { content } = await c.req.json();
 
@@ -8771,6 +9036,19 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId
 
     if (commentError || !comment) {
       return c.json({ error: 'コメントが見つかりません' }, 404);
+    }
+
+    // 認可: パスの案件のタスクのコメントであること + 案件へのアクセス権
+    const { data: task } = await supabase
+      .from('project_tasks')
+      .select('todo_id, project_id')
+      .eq('id', taskId)
+      .single();
+    if (!task?.todo_id || task.project_id !== projectId || comment.todo_id !== task.todo_id) {
+      return c.json({ error: 'コメントが見つかりません' }, 404);
+    }
+    if (!(await getProjectAccess(supabase, user.id, organizationId, projectId))) {
+      return c.json({ error: 'このタスクにアクセスする権限がありません' }, 403);
     }
 
     // 編集権限チェック（自分のコメントのみ）
@@ -8809,6 +9087,8 @@ app.delete("/make-server-04680042/projects/:organizationId/:projectId/tasks/:tas
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
     const organizationId = c.req.param('organizationId');
+    const projectId = c.req.param('projectId');
+    const taskId = c.req.param('taskId');
     const commentId = c.req.param('commentId');
 
     if (!accessToken) {
@@ -8837,15 +9117,25 @@ app.delete("/make-server-04680042/projects/:organizationId/:projectId/tasks/:tas
       return c.json({ error: 'コメントが見つかりません' }, 404);
     }
 
-    // 削除権限チェック（自分のコメントまたは団体管理者）
-    const { data: membership } = await supabase
-      .from('organization_members')
-      .select('role')
-      .eq('user_id', user.id)
-      .eq('organization_id', organizationId)
+    // 認可: パスの案件のタスクのコメントであること + 案件へのアクセス権
+    const { data: task } = await supabase
+      .from('project_tasks')
+      .select('todo_id, project_id')
+      .eq('id', taskId)
       .single();
+    if (!task?.todo_id || task.project_id !== projectId || comment.todo_id !== task.todo_id) {
+      return c.json({ error: 'コメントが見つかりません' }, 404);
+    }
+    const access = await getProjectAccess(supabase, user.id, organizationId, projectId);
+    if (!access) {
+      return c.json({ error: 'このタスクにアクセスする権限がありません' }, 403);
+    }
 
-    if (comment.user_id !== user.id && membership?.role !== 'admin') {
+    // 削除権限チェック（自分のコメントまたは案件の所属団体の管理者。他団体の管理者は他人のコメントを削除できない）
+    const isProjectOrgAdmin = access.level === 'owner-org'
+      && (await getOrgMemberRole(supabase, user.id, access.project.organization_id)) === 'admin';
+
+    if (comment.user_id !== user.id && !isProjectOrgAdmin) {
       return c.json({ error: '削除権限がありません' }, 403);
     }
 
@@ -9131,6 +9421,11 @@ app.get("/make-server-04680042/todos/:organizationId/:todoId/subtasks", async (c
       return c.json({ error: 'この組織のメンバーではありません' }, 403);
     }
 
+    // 認可: 親タスクへのアクセス権 (他団体の案件のタスクも閲覧可)
+    if (!(await getTodoAccess(supabase, user.id, organizationId, todoId))) {
+      return c.json({ error: 'このタスクにアクセスする権限がありません' }, 403);
+    }
+
     // サブタスク一覧取得
     const { data: subtasks, error: subtasksError } = await supabase
       .from('subtasks')
@@ -9203,6 +9498,15 @@ app.post("/make-server-04680042/todos/:organizationId/:todoId/subtasks", async (
       return c.json({ error: 'タスクが見つかりません' }, 404);
     }
 
+    // 認可: サブタスクの追加は親タスクの案件の所属団体のメンバーのみ
+    const todoAccess = await getTodoAccess(supabase, user.id, organizationId, todoId);
+    if (!todoAccess) {
+      return c.json({ error: 'このタスクにアクセスする権限がありません' }, 403);
+    }
+    if (todoAccess !== 'owner-org') {
+      return c.json({ error: '他団体の案件のタスクにはサブタスクを追加できません' }, 403);
+    }
+
     // サブタスク作成
     const { data: subtask, error: createError } = await supabase
       .from('subtasks')
@@ -9236,6 +9540,7 @@ app.put("/make-server-04680042/todos/:organizationId/:todoId/subtasks/:subtaskId
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
     const organizationId = c.req.param('organizationId');
+    const todoId = c.req.param('todoId');
     const subtaskId = c.req.param('subtaskId');
     const { completed, title, description } = await c.req.json();
 
@@ -9263,6 +9568,24 @@ app.put("/make-server-04680042/todos/:organizationId/:todoId/subtasks/:subtaskId
 
     if (!membership) {
       return c.json({ error: 'この組織のメンバーではありません' }, 403);
+    }
+
+    // 認可: パスのタスクのサブタスクであること + 親タスクへのアクセス権
+    // 他団体の案件 (cross-org) は完了状態の切り替えのみ
+    const { data: existingSubtask } = await supabase
+      .from('subtasks')
+      .select('todo_id')
+      .eq('id', subtaskId)
+      .maybeSingle();
+    if (!existingSubtask || existingSubtask.todo_id !== todoId) {
+      return c.json({ error: 'サブタスクが見つかりません' }, 404);
+    }
+    const todoAccess = await getTodoAccess(supabase, user.id, organizationId, todoId);
+    if (!todoAccess) {
+      return c.json({ error: 'このタスクにアクセスする権限がありません' }, 403);
+    }
+    if (todoAccess !== 'owner-org' && (title !== undefined || description !== undefined)) {
+      return c.json({ error: '他団体の案件のサブタスクは完了状態の切り替えのみできます' }, 403);
     }
 
     // 更新データ作成
@@ -9309,6 +9632,7 @@ app.delete("/make-server-04680042/todos/:organizationId/:todoId/subtasks/:subtas
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
     const organizationId = c.req.param('organizationId');
+    const todoId = c.req.param('todoId');
     const subtaskId = c.req.param('subtaskId');
 
     if (!accessToken) {
@@ -9335,6 +9659,23 @@ app.delete("/make-server-04680042/todos/:organizationId/:todoId/subtasks/:subtas
 
     if (!membership) {
       return c.json({ error: 'この組織のメンバーではありません' }, 403);
+    }
+
+    // 認可: パスのタスクのサブタスクであること + サブタスクの削除は親タスクの案件の所属団体のメンバーのみ
+    const { data: existingSubtask } = await supabase
+      .from('subtasks')
+      .select('todo_id')
+      .eq('id', subtaskId)
+      .maybeSingle();
+    if (!existingSubtask || existingSubtask.todo_id !== todoId) {
+      return c.json({ error: 'サブタスクが見つかりません' }, 404);
+    }
+    const todoAccess = await getTodoAccess(supabase, user.id, organizationId, todoId);
+    if (!todoAccess) {
+      return c.json({ error: 'このタスクにアクセスする権限がありません' }, 403);
+    }
+    if (todoAccess !== 'owner-org') {
+      return c.json({ error: '他団体の案件のサブタスクは削除できません' }, 403);
     }
 
     // サブタスク削除
@@ -9402,9 +9743,14 @@ app.get("/make-server-04680042/todos/:organizationId/:todoId/history", async (c)
     // まずproject_tasksテーブルでtodo_idを探す
     const { data: projectTask } = await supabase
       .from('project_tasks')
-      .select('todo_id')
+      .select('todo_id, project_id')
       .eq('id', todoId)
       .single();
+
+    // 認可: 案件タスクの場合は案件へのアクセス権 (他団体の案件も閲覧可)
+    if (projectTask && !(await getProjectAccess(supabase, user.id, organizationId, projectTask.project_id))) {
+      return c.json({ error: 'このタスクにアクセスする権限がありません' }, 403);
+    }
 
     if (projectTask?.todo_id) {
       // project_taskに紐付くtodo_idがある場合はそれを使用
