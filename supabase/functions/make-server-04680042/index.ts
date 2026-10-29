@@ -18499,6 +18499,15 @@ app.get("/make-server-04680042/cross-org-chats/:organizationId/conversations", a
 // アンケート機能
 // ========================================
 
+// 「特定のメンバー」に送ったアンケート (target_type 'members') は作成者と対象メンバーだけが見られる。
+// 一覧の表示条件・アプリ内回答・回答リンクの発行で同じ判定を使う。
+function isSurveyVisibleToUser(survey: any, userId: string): boolean {
+  if (survey?.target_type === 'members' && survey.target_members && Array.isArray(survey.target_members)) {
+    return survey.created_by === userId || survey.target_members.includes(userId);
+  }
+  return true; // 'all' or undefined → 全員に表示
+}
+
 // アンケート一覧取得
 app.get("/make-server-04680042/surveys/:organizationId", async (c) => {
   try {
@@ -18517,6 +18526,11 @@ app.get("/make-server-04680042/surveys/:organizationId", async (c) => {
     const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 団体メンバーのみ一覧を取得できる
+    if (!(await getOrgMemberRole(supabase, user.id, organizationId))) {
+      return c.json({ error: 'この団体のメンバーではありません' }, 403);
     }
 
     // KVからアンケート一覧を取得
@@ -18538,12 +18552,7 @@ app.get("/make-server-04680042/surveys/:organizationId", async (c) => {
     }));
 
     // target_membersフィルタリング: メンバー選択送信の場合、対象外のユーザーには非表示
-    const surveysWithStats = allSurveysWithStats.filter((survey: any) => {
-      if (survey.target_type === 'members' && survey.target_members && Array.isArray(survey.target_members)) {
-        return survey.created_by === user.id || survey.target_members.includes(user.id);
-      }
-      return true; // 'all' or undefined → 全員に表示
-    });
+    const surveysWithStats = allSurveysWithStats.filter((survey: any) => isSurveyVisibleToUser(survey, user.id));
 
     // 共有されたアンケートを取得
     const { data: sharedSurveys } = await supabase
@@ -18575,7 +18584,8 @@ app.get("/make-server-04680042/surveys/:organizationId", async (c) => {
           .map(s => s.survey_id);
 
         for (const sourceSurvey of sourceSurveys) {
-          if (sharedSurveyIds.includes(sourceSurvey.id)) {
+          // 共有分にも同じ表示条件を適用する (アプリ内回答の判定と揃える)
+          if (sharedSurveyIds.includes(sourceSurvey.id) && isSurveyVisibleToUser(sourceSurvey, user.id)) {
             const responsesKey = `survey_responses:${sourceSurvey.id}`;
             const responses = await kv.get(responsesKey) || [];
             const hasResponded = responses.some((r: any) => r.user_id === user.id);
@@ -18603,6 +18613,7 @@ app.get("/make-server-04680042/surveys/:organizationId", async (c) => {
     // 紐づく未読通知をまとめて既読化する。これにより「未回答アンケート」
     // カードや未読バッジから締切済みアンケートが消える。
     // 副作用としては SQL 1 本走るだけで、未読通知が無ければ 0 行更新。
+    // 一覧の取得で他のユーザーの通知まで書き換えないよう、呼び出した本人の通知だけを対象にする。
     try {
       const closedSurveyIds = surveysWithStats
         .filter((s: any) => s.is_active === false)
@@ -18611,6 +18622,7 @@ app.get("/make-server-04680042/surveys/:organizationId", async (c) => {
         await supabase
           .from('notifications')
           .update({ is_read: true })
+          .eq('user_id', user.id)
           .eq('type', 'survey')
           .in('related_id', closedSurveyIds)
           .eq('is_read', false);
@@ -18648,6 +18660,11 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
     const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 団体メンバーのみ作成できる
+    if (!(await getOrgMemberRole(supabase, user.id, organizationId))) {
+      return c.json({ error: 'この団体のメンバーではありません' }, 403);
     }
 
     const { title, description, sections, sharedOrganizations, targetType, targetMembers, allowAppResponse } = await c.req.json();
@@ -18723,6 +18740,11 @@ app.delete("/make-server-04680042/surveys/:organizationId/:surveyId", async (c) 
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
 
+    // 団体メンバーのみ (団体を抜けた作成者は削除できない)
+    if (!(await getOrgMemberRole(supabase, user.id, organizationId))) {
+      return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    }
+
     // アンケートを取得
     const surveysKey = `surveys:${organizationId}`;
     const surveys = await kv.get(surveysKey) || [];
@@ -18777,6 +18799,11 @@ app.patch("/make-server-04680042/surveys/:organizationId/:surveyId/close", async
     const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 団体メンバーのみ (団体を抜けた作成者は締め切れない)
+    if (!(await getOrgMemberRole(supabase, user.id, organizationId))) {
+      return c.json({ error: 'この団体のメンバーではありません' }, 403);
     }
 
     const surveysKey = `surveys:${organizationId}`;
@@ -18845,6 +18872,49 @@ app.post("/make-server-04680042/surveys/:organizationId/:surveyId/respond", asyn
 
     const { answers, respondentOrganizationId } = await c.req.json();
 
+    // 回答できるのは、アンケートの団体 (パスの団体) のメンバーと、
+    // このアンケートが共有された団体 (shared_surveys の共有先。一覧の「共有」表示と同じ) のメンバーだけ。
+    const { data: myMemberships, error: myMembershipsError } = await supabase
+      .from('organization_members')
+      .select('organization_id, organization_name')
+      .eq('user_id', user.id);
+    if (myMembershipsError) {
+      console.error('Survey respond membership lookup error:', myMembershipsError);
+      return c.json({ error: '所属団体の確認に失敗しました' }, 500);
+    }
+    const myOrgNames = new Map<string, string | null>();
+    for (const m of (myMemberships || []) as Array<{ organization_id: string; organization_name: string | null }>) {
+      myOrgNames.set(m.organization_id, m.organization_name);
+    }
+
+    // 本人が「どの団体のメンバーとして」回答できるか (回答者の団体の候補)
+    const answerableOrgIds: string[] = [];
+    if (myOrgNames.has(organizationId)) answerableOrgIds.push(organizationId);
+    const { data: shareRows } = await supabase
+      .from('shared_surveys')
+      .select('target_organization_id')
+      .eq('survey_id', surveyId)
+      .eq('source_organization_id', organizationId);
+    for (const row of (shareRows || []) as Array<{ target_organization_id: string }>) {
+      if (myOrgNames.has(row.target_organization_id) && !answerableOrgIds.includes(row.target_organization_id)) {
+        answerableOrgIds.push(row.target_organization_id);
+      }
+    }
+    if (answerableOrgIds.length === 0) {
+      return c.json({ error: 'このアンケートに回答する権限がありません' }, 403);
+    }
+
+    // 回答者の団体は、本人が実際に所属していて回答できる団体に限る (未指定なら従来どおりパスの団体)
+    let actualRespondentOrgId: string;
+    if (respondentOrganizationId) {
+      if (!answerableOrgIds.includes(respondentOrganizationId)) {
+        return c.json({ error: '回答者の団体が正しくありません' }, 403);
+      }
+      actualRespondentOrgId = respondentOrganizationId;
+    } else {
+      actualRespondentOrgId = answerableOrgIds.includes(organizationId) ? organizationId : answerableOrgIds[0];
+    }
+
     // アンケートの存在確認
     const surveysKey = `surveys:${organizationId}`;
     const surveys = await kv.get(surveysKey) || [];
@@ -18852,6 +18922,11 @@ app.post("/make-server-04680042/surveys/:organizationId/:surveyId/respond", asyn
 
     if (!survey) {
       return c.json({ error: 'アンケートが見つかりません' }, 404);
+    }
+
+    // 「特定のメンバー」に送ったアンケートは、作成者と対象メンバーだけが回答できる
+    if (!isSurveyVisibleToUser(survey, user.id)) {
+      return c.json({ error: 'このアンケートの回答対象ではありません' }, 403);
     }
 
     // 締め切り済みなら回答を受け付けない
@@ -18868,21 +18943,8 @@ app.post("/make-server-04680042/surveys/:organizationId/:surveyId/respond", asyn
       return c.json({ error: '既に回答済みです' }, 400);
     }
 
-    // 回答者の団体情報を取得
-    let respondentOrgName = null;
-    const actualRespondentOrgId = respondentOrganizationId || organizationId;
-
-    const { data: respondentOrgMember } = await supabase
-      .from('organization_members')
-      .select('organization_name')
-      .eq('organization_id', actualRespondentOrgId)
-      .eq('user_id', user.id)
-      .limit(1)
-      .single();
-
-    if (respondentOrgMember) {
-      respondentOrgName = respondentOrgMember.organization_name;
-    }
+    // 回答者の団体情報 (所属確認で取得済みの団体名を使う)
+    const respondentOrgName = myOrgNames.get(actualRespondentOrgId) ?? null;
 
     // プロフィール画像の署名付きURLを取得
     let userAvatarUrl = null;
@@ -18952,8 +19014,13 @@ app.get("/make-server-04680042/surveys/:organizationId/:surveyId/responses", asy
       return c.json({ error: 'アンケートが見つかりません' }, 404);
     }
 
-    const resultViewers: string[] = survey.result_viewers || [];
-    if (survey.created_by !== user.id && !resultViewers.includes(user.id)) {
+    // 閲覧できるのは作成者 (団体のメンバーである間) と、作成者が指定した回答閲覧者だけ。
+    // 回答閲覧者には接続済みの他団体のメンバーも指定できるため、閲覧者は団体の所属を問わない。
+    const resultViewers: string[] = Array.isArray(survey.result_viewers) ? survey.result_viewers : [];
+    const isViewer = resultViewers.includes(user.id);
+    const isCreatorMember = survey.created_by === user.id
+      && !!(await getOrgMemberRole(supabase, user.id, organizationId));
+    if (!isCreatorMember && !isViewer) {
       return c.json({ error: '回答を閲覧する権限がありません' }, 403);
     }
 
@@ -19003,6 +19070,11 @@ app.put("/make-server-04680042/surveys/:organizationId/:surveyId/viewers", async
 
     if (!Array.isArray(viewerIds)) {
       return c.json({ error: '閲覧者リストが必要です' }, 400);
+    }
+
+    // 団体メンバーのみ (団体を抜けた作成者は閲覧者を変更できない)
+    if (!(await getOrgMemberRole(supabase, user.id, organizationId))) {
+      return c.json({ error: 'この団体のメンバーではありません' }, 403);
     }
 
     const surveysKey = `surveys:${organizationId}`;
@@ -19055,6 +19127,10 @@ app.post("/make-server-04680042/surveys/:organizationId/:surveyId/share-link", a
     const surveys = await kv.get(surveysKey) || [];
     const idx = surveys.findIndex((s: any) => s.id === surveyId);
     if (idx === -1) return c.json({ error: 'アンケートが見つかりません' }, 404);
+    // 「特定のメンバー」に送ったアンケートは、一覧に表示される人 (作成者と対象メンバー) だけがリンクを発行できる
+    if (!isSurveyVisibleToUser(surveys[idx], user.id)) {
+      return c.json({ error: 'このアンケートのリンクを発行する権限がありません' }, 403);
+    }
 
     // 既存トークンが無ければ生成して永続化
     let token = surveys[idx].public_token;
