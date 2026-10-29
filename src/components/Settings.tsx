@@ -8,7 +8,9 @@ import {
   requestNotificationPermission,
   subscribeToPushNotificationsForAllOrganizations,
   unsubscribeFromPushNotificationsForAllOrganizations,
-  isPushNotificationEnabled
+  isPushNotificationEnabled,
+  cleanupWebPushOnLogout,
+  discardWebPushPendingLogout
 } from '../utils/pushNotification';
 import { isNativeApp, initializeNativePushNotifications, removeFCMTokenFromServer } from '../utils/nativePushNotification';
 import { projectId, publicAnonKey } from '../utils/supabase/info';
@@ -534,8 +536,8 @@ export function Settings({
       if (supported) {
         // Service Workerを登録
         await registerServiceWorker();
-        // 現在の購読状態を確認
-        const enabled = await isPushNotificationEnabled();
+        // 現在の購読状態を確認（この端末の購読の持ち主が自分でなければ OFF 表示）
+        const enabled = await isPushNotificationEnabled(currentUserId);
         setPushNotificationEnabled(enabled);
       }
     };
@@ -722,7 +724,10 @@ export function Settings({
       if (response.ok && result.success) {
         alert('パスワードリセットメールを送信しました。メールに記載されたリンクからパスワードを再設定してください。\n\nセキュリティのため、ログアウトします。');
         // セキュリティのためログアウト（onAuthStateChangeでログイン画面に遷移）
-        await supabase.auth.signOut();
+        // この端末の Web Push 購読から自分の分を外してからサインアウトする（失敗してもログアウトは続ける）
+        await cleanupWebPushOnLogout(3000, currentUserId);
+        const { error: signOutError } = await supabase.auth.signOut();
+        if (signOutError) discardWebPushPendingLogout();
       } else {
         alert(result.error || 'パスワードリセットに失敗しました');
       }

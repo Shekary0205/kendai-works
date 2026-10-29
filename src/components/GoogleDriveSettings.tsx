@@ -45,6 +45,11 @@ import {
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 
+// ピンのリンクは DB に保存された値なので、Google ドキュメント / Drive の URL のときだけ開く
+// (以前はクライアントが送った任意の URL を保存できたため)
+const isGoogleDriveWebLink = (url?: string | null): url is string =>
+  typeof url === 'string' && (url.startsWith('https://docs.google.com/') || url.startsWith('https://drive.google.com/'));
+
 interface GoogleDriveSettingsProps {
   organizationId: string;
   organizationName: string;
@@ -1021,7 +1026,7 @@ export function GoogleDriveSettings({
                           ]);
                           setSearchInput('');
                           setSearchTerm('');
-                        } else if (p.webViewLink) {
+                        } else if (isGoogleDriveWebLink(p.webViewLink)) {
                           // ファイル(フォーム含む) → 既定のブラウザで開く
                           openInBrowser(p, 'pin');
                         }

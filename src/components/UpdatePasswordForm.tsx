@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Lock, CheckCircle } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
+import { cleanupWebPushOnLogout, discardWebPushPendingLogout } from '../utils/pushNotification';
 
 interface UpdatePasswordFormProps {
   onSwitchToLogin: () => void;
@@ -54,7 +55,10 @@ export function UpdatePasswordForm({ onSwitchToLogin }: UpdatePasswordFormProps)
         setErrors({ submit: 'パスワードの更新に失敗しました: ' + error.message });
       } else {
         setIsSuccess(true);
-        await supabase.auth.signOut();
+        // この端末の Web Push 購読から自分の分を外してからサインアウトする（失敗してもログアウトは続ける）
+        await cleanupWebPushOnLogout();
+        const { error: signOutError } = await supabase.auth.signOut();
+        if (signOutError) discardWebPushPendingLogout();
       }
     } catch (error) {
       console.error('Password update error:', error);
