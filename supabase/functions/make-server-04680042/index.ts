@@ -2779,15 +2779,32 @@ app.get("/make-server-04680042/organizations/:organizationId/departments/:depart
     const nowIso = new Date().toISOString();
     const { data: events } = await supabase
       .from('events')
-      .select('id, title, event_date, start_time, end_time')
+      .select('id, title, event_date, start_time, end_time, created_by, participants_only')
       .eq('organization_id', organizationId)
       .order('event_date', { ascending: false });
-    const eventList = (events || []).filter((e: any) => {
+    const endedEvents = (events || []).filter((e: any) => {
       // 終了時刻が現在より前のもの (= 開催済み) のみ対象
       const dateStr = (e.event_date || '').substring(0, 10);
       const endIso = `${dateStr}T${e.end_time || '23:59:59'}+09:00`;
       return new Date(endIso).toISOString() < nowIso;
     });
+
+    // 限定公開 (participants_only) のイベントは作成者と参加者にだけ見せる (一覧 GET /events/:organizationId の
+    // isVisible と同じ規則)。管理者・出席管理担当は出席マトリクスで全イベントを見られるので、ここでも全件を対象にする
+    const canSeeAllEvents = membership.role === 'admin' || membership.role === 'attendance_manager';
+    const limitedEventIds = canSeeAllEvents
+      ? []
+      : endedEvents
+          .filter((e: any) => e.participants_only && e.created_by !== user.id)
+          .map((e: any) => e.id);
+    const myLimitedEventIds = new Set<string>();
+    if (limitedEventIds.length > 0) {
+      const myRows = await selectRowsIn(supabase, 'event_participants', 'event_id', 'event_id', limitedEventIds,
+        (q) => q.eq('user_id', user.id));
+      (myRows as Array<{ event_id: string }>).forEach((r) => myLimitedEventIds.add(r.event_id));
+    }
+    const hiddenEventIds = new Set(limitedEventIds.filter((id: string) => !myLimitedEventIds.has(id)));
+    const eventList = endedEvents.filter((e: any) => !hiddenEventIds.has(e.id));
     const eventIds = eventList.map((e: any) => e.id);
 
     // 参加者・出席記録をまとめて取得
@@ -4575,7 +4592,7 @@ app.get("/make-server-04680042/users/organizations", async (c) => {
 
 // イベントの参加者・参加希望者として一度に受け付ける user_id の上限 (重複除去後)。
 // 最大の団体でも 100 名程度なので、これを超える指定は不正な入力として 400 にする。
-const EVENT_MEMBER_IDS_MAX = 2000;
+const EVENT_MEMBER_IDS_MAX = 500;
 
 // 参加者 / 参加希望者として送られてきた user_id の配列を正規化する (文字列化・空と重複の除去)。
 // 配列でなければ空配列 (= 従来どおり「誰もいない」扱い)。上限を超えたら null を返す (呼び出し側で 400)。
@@ -4602,6 +4619,42 @@ async function filterEventOrgMembers(
     : [];
   const members = new Set((rows as Array<{ user_id: string }>).map((r) => r.user_id));
   return userIds.filter((id) => keep.has(id) || members.has(id));
+}
+
+// イベントの共有先 (event_shared_organizations) として一度に受け付ける団体数の上限 (重複除去後)。
+// カレンダーの「◯◯から共有」に出す先なので、これを超える指定は不正な入力として 400 にする。
+const EVENT_SHARED_ORGS_MAX = 20;
+
+// 共有先として送られてきた団体 ID を検証する。配列でなければ空配列 (= 従来どおり「共有なし」扱い)。
+// 文字列化・空と重複を除き、イベント自身の団体は外す。受け付けるのは
+//  (a) このイベントですでに共有済みの団体 (alreadySharedIds。編集フォームは既存の共有先をそのまま送り直す)
+//  (b) 呼び出し者が所属している団体
+// だけで、それ以外を含む場合はエラーを返す (呼び出し側で 400)。任意の団体のカレンダーに
+// 「◯◯から共有」としてイベントを送り込めないようにするため。所属の取得に失敗したら例外。
+async function validateEventSharedOrgIds(
+  supabase: any,
+  userId: string,
+  eventOrganizationId: string,
+  raw: unknown,
+  alreadySharedIds: string[] = [],
+): Promise<{ ok: true; ids: string[] } | { ok: false; error: string }> {
+  if (!Array.isArray(raw)) return { ok: true, ids: [] };
+  const ids = Array.from(new Set(raw.map((x) => String(x ?? '').trim()).filter(Boolean)))
+    .filter((id) => id !== eventOrganizationId);
+  if (ids.length > EVENT_SHARED_ORGS_MAX) {
+    return { ok: false, error: `共有先は${EVENT_SHARED_ORGS_MAX}団体までしか指定できません` };
+  }
+  const allowed = new Set(alreadySharedIds);
+  const candidates = ids.filter((id) => !allowed.has(id));
+  if (candidates.length > 0) {
+    const rows = await selectRowsIn(supabase, 'organization_members', 'organization_id', 'organization_id', candidates,
+      (q) => q.eq('user_id', userId));
+    (rows as Array<{ organization_id: string }>).forEach((r) => allowed.add(r.organization_id));
+  }
+  if (ids.some((id) => !allowed.has(id))) {
+    return { ok: false, error: '共有先に指定できない団体が含まれています' };
+  }
+  return { ok: true, ids };
 }
 
 // /events/:organizationId/:eventId 配下のルートの共通アクセス判定。次をすべて満たすときだけイベントを返す。
@@ -4872,6 +4925,13 @@ app.post("/make-server-04680042/events/:organizationId", async (c) => {
     }
     const validParticipantIds = await filterEventOrgMembers(supabase, organizationId, requestedParticipantIds);
 
+    // 共有先は呼び出し者が所属している団体だけを受け付ける (イベント作成前に検証する)
+    const sharedCheck = await validateEventSharedOrgIds(supabase, user.id, organizationId, sharedOrganizationIds);
+    if (!sharedCheck.ok) {
+      return c.json({ error: sharedCheck.error }, 400);
+    }
+    const validSharedOrgIds = sharedCheck.ids;
+
     // イベント作成
     const { data: event, error: eventError } = await supabase
       .from('events')
@@ -4913,8 +4973,8 @@ app.post("/make-server-04680042/events/:organizationId", async (c) => {
     }
 
     // 共有団体追加
-    if (sharedOrganizationIds && sharedOrganizationIds.length > 0) {
-      const sharedInserts = sharedOrganizationIds.map((orgId: string) => ({
+    if (validSharedOrgIds.length > 0) {
+      const sharedInserts = validSharedOrgIds.map((orgId: string) => ({
         event_id: event.id,
         shared_organization_id: orgId,
       }));
@@ -5037,6 +5097,28 @@ app.put("/make-server-04680042/events/:organizationId/:eventId", async (c) => {
       (currentParticipants || []).map((p: { user_id: string }) => p.user_id),
     );
 
+    // 共有先は、すでにこのイベントを共有している団体 (編集フォームはそのまま送り直す) と
+    // 呼び出し者が所属している団体だけを受け付ける。既存の共有先が取れなければ書き込まずに止める
+    const { data: currentShared, error: currentSharedError } = await supabase
+      .from('event_shared_organizations')
+      .select('shared_organization_id')
+      .eq('event_id', eventId);
+    if (currentSharedError) {
+      console.error('Shared org fetch error:', currentSharedError);
+      return c.json({ error: 'イベントの更新に失敗しました' }, 500);
+    }
+    const sharedCheck = await validateEventSharedOrgIds(
+      supabase,
+      user.id,
+      event.organization_id,
+      sharedOrganizationIds,
+      (currentShared || []).map((s: { shared_organization_id: string }) => s.shared_organization_id),
+    );
+    if (!sharedCheck.ok) {
+      return c.json({ error: sharedCheck.error }, 400);
+    }
+    const validSharedOrgIds = sharedCheck.ids;
+
     // イベント更新
     const { error: updateError } = await supabase
       .from('events')
@@ -5082,8 +5164,8 @@ app.put("/make-server-04680042/events/:organizationId/:eventId", async (c) => {
       .delete()
       .eq('event_id', eventId);
 
-    if (sharedOrganizationIds && sharedOrganizationIds.length > 0) {
-      const sharedInserts = sharedOrganizationIds.map((orgId: string) => ({
+    if (validSharedOrgIds.length > 0) {
+      const sharedInserts = validSharedOrgIds.map((orgId: string) => ({
         event_id: eventId,
         shared_organization_id: orgId,
       }));
@@ -5256,10 +5338,14 @@ app.get("/make-server-04680042/events/:organizationId/:eventId/attendance", asyn
     if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
 
     // イベントの団体 (または共有先・自分も所属する他団体) のメンバーで、イベントを閲覧できる人だけに返す。
-    // 学年・学部などのプロフィール列は、イベント詳細の出席状況 (Excel 出力・参加希望者一覧) で
-    // 閲覧できる人全員に表示しているため、閲覧権限があれば従来どおり返す
     const access = await resolveEventAccess(supabase, user.id, organizationId, eventId);
     if (!access.ok) return c.json({ error: access.error }, access.status);
+    // 学年・学部などのプロフィール列 (Excel 出力・参加希望者一覧で使う) と、名前が無いときのメールアドレスは
+    // イベントの団体のメンバーにだけ返す。共有先の団体のメンバー (カレンダーの「◯◯から共有」から開いた人) には
+    // 名前と出席状況だけを返す
+    const showProfile = access.eventRole !== null;
+    const displayName = (u: any) =>
+      u?.user_metadata?.name || (showProfile ? (u?.email || 'Unknown') : 'メンバー');
 
     // 参加者一覧取得
     const { data: participants } = await supabase
@@ -5287,15 +5373,15 @@ app.get("/make-server-04680042/events/:organizationId/:eventId/attendance", asyn
     for (const pid of participantIds) {
       const u = userMap.get(pid);
       const meta = (u as any)?.user_metadata || {};
-      const name = meta.name || (u as any)?.email || 'Unknown';
-      // Excel カスタム出力用にプロフィール情報も付与
-      const profile = {
+      const name = displayName(u);
+      // Excel カスタム出力用にプロフィール情報も付与 (イベントの団体のメンバーにだけ)
+      const profile = showProfile ? {
         grade: meta.grade || '',
         faculty: meta.faculty || '',
         academicDepartment: meta.department || '', // 学科（団体の部門とは別）
         course: meta.course || '',
         livingSituation: meta.livingSituation || '',
-      };
+      } : {};
       if (attendedMap.has(pid)) {
         attendees.push({ id: pid, name, attendedAt: attendedMap.get(pid)!, ...profile });
       } else {
@@ -5308,12 +5394,14 @@ app.get("/make-server-04680042/events/:organizationId/:eventId/attendance", asyn
       const meta = (u as any)?.user_metadata || {};
       return {
         id: h.user_id,
-        name: meta.name || (u as any)?.email || 'Unknown',
-        grade: meta.grade || '',
-        faculty: meta.faculty || '',
-        academicDepartment: meta.department || '',
-        course: meta.course || '',
-        livingSituation: meta.livingSituation || '',
+        name: displayName(u),
+        ...(showProfile ? {
+          grade: meta.grade || '',
+          faculty: meta.faculty || '',
+          academicDepartment: meta.department || '',
+          course: meta.course || '',
+          livingSituation: meta.livingSituation || '',
+        } : {}),
       };
     });
 
