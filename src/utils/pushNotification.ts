@@ -167,12 +167,13 @@ function markWebPushSaved(userId: string, endpoint: string): void {
   writePushStorage(`${WEB_PUSH_SAVED_ENDPOINT_KEY_PREFIX}${userId}`, endpoint);
 }
 
-// そのユーザーの目印を消す（持ち主の目印は、そのユーザーが持ち主のときだけ消す）
-function clearWebPushMarkers(userId: string): void {
-  if (readPushStorage(WEB_PUSH_OWNER_KEY) === userId) {
-    removePushStorage(WEB_PUSH_OWNER_KEY);
-  }
+// ログアウト時: そのユーザーの保存済み endpoint の目印だけを消す
+// 持ち主の目印は残す。同じ人が再ログインしたら再同期で自動的に登録し直し、
+// 別の人がログインしても持ち主ではないので黙って引き継がない
+function forgetWebPushSavedEndpoint(userId: string): void {
   removePushStorage(`${WEB_PUSH_SAVED_ENDPOINT_KEY_PREFIX}${userId}`);
+  // 同じ読み込みの中で再ログインした場合も再同期できるようにする
+  webPushResyncAttemptedUsers.delete(userId);
 }
 
 /**
@@ -301,8 +302,8 @@ async function runWebPushResync(userId: string): Promise<void> {
  * ログアウト時の Web Push の後始末。ネイティブアプリ（Capacitor）では何もしない
  * - このブラウザの購読の endpoint について、ログアウトするユーザー本人の行だけをサーバーから削除する
  *   （共用端末で次にログインした人に、前の人宛ての通知が届き続けないように）
- * - 端末の持ち主の目印と、そのユーザーの保存済み endpoint の目印を消す
- *   （持ち主の目印は、ログアウトするユーザーが持ち主のときだけ消す）
+ * - そのユーザーの保存済み endpoint の目印を消す。持ち主の目印は残す
+ *   （同じ人の再ログインでは自動で登録し直し、別の人のログインでは引き継がない）
  * - ブラウザ側の購読そのものは解除しない
  * - 失敗してもログアウトは止めない。待つのは最大 timeoutMs まで
  */
@@ -338,7 +339,7 @@ async function runWebPushLogoutCleanup(signal?: AbortSignal): Promise<void> {
   // 実行中の再同期があれば終わるのを待つ（目印を消した後や削除の後に、再保存が反映されないように）
   if (webPushResyncInFlight) await webPushResyncInFlight.catch(() => {});
 
-  clearWebPushMarkers(userId);
+  forgetWebPushSavedEndpoint(userId);
 
   const registration = await navigator.serviceWorker.getRegistration();
   if (!registration) return;
