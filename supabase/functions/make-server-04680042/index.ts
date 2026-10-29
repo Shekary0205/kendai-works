@@ -14446,28 +14446,129 @@ const SURVEY_SECTIONS_MAX = 50;
 const SURVEY_QUESTIONS_PER_SECTION_MAX = 100;
 const SURVEY_TARGET_MEMBERS_MAX = 1000;
 const SURVEY_RESULT_VIEWERS_MAX = 500;
+const SURVEY_ITEM_ID_MAX = 100; // セクション・質問の id (作成画面は section-<時刻> / question-<時刻> を振る)
+const SURVEY_SECTION_TITLE_MAX = 200;
+const SURVEY_SCHEDULE_SLOTS_MAX = 200;
+const SURVEY_QUESTION_TEXT_MAX = 1000;
+const SURVEY_OPTIONS_MAX = 100;
+const SURVEY_OPTION_TEXT_MAX = 500;
+const SURVEY_SECTIONS_JSON_MAX = 200000;
+const SURVEY_QUESTION_TYPES = new Set(['text', 'single', 'multiple']);
+// 日程候補は作成画面が作る "2026-03-29"（終日）/ "2026-03-29T14:00" / "2026-03-29T14:00-16:00" の3形式
+const SURVEY_SCHEDULE_SLOT_RE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(-\d{2}:\d{2})?)?$/;
 
-// 作成時に送られた sections の形を確かめる。保存した内容は一覧・回答・集計画面でそのまま描画されるため、
-// 文字列であるべき項目にオブジェクト等が入っていると、見た人全員の画面が描画エラーで落ちる。
-// 問題があればエラーメッセージ、なければ null を返す。
-function validateSurveySections(sections: unknown): string | null {
-  if (!Array.isArray(sections) || sections.length === 0) return 'タイトルとセクションは必須です';
-  if (sections.length > SURVEY_SECTIONS_MAX) return `セクションは${SURVEY_SECTIONS_MAX}個までです`;
+// 作成時に送られた sections を、作成画面が使う項目だけで組み立て直す (送られた内容をそのまま保存しない)。
+// 保存した内容は一覧・回答・集計画面でそのまま描画されるため、文字列であるべき項目にオブジェクト等が入っていると、
+// 見た人全員の画面が描画エラーで落ちる。知らない項目は捨て、各項目の型・長さ・個数を確かめる。
+// 問題があれば { error }、なければ組み立て直した { sections } を返す。
+function buildSurveySections(sections: unknown): { error: string } | { sections: any[] } {
+  if (!Array.isArray(sections) || sections.length === 0) return { error: 'タイトルとセクションは必須です' };
+  if (sections.length > SURVEY_SECTIONS_MAX) return { error: `セクションは${SURVEY_SECTIONS_MAX}個までです` };
+  const isPlainObject = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
+  const isItemId = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= SURVEY_ITEM_ID_MAX;
+  const built: any[] = [];
   for (const section of sections) {
-    if (!section || typeof section !== 'object' || Array.isArray(section)) return 'セクションの形式が正しくありません';
-    if (typeof section.title !== 'string') return 'セクション名の形式が正しくありません';
-    if (!Array.isArray(section.questions)) return '質問の形式が正しくありません';
-    if (section.questions.length > SURVEY_QUESTIONS_PER_SECTION_MAX) {
-      return `質問は1つのセクションにつき${SURVEY_QUESTIONS_PER_SECTION_MAX}個までです`;
+    if (!isPlainObject(section)) return { error: 'セクションの形式が正しくありません' };
+    if (!isItemId(section.id)) return { error: 'セクションの形式が正しくありません' };
+    if (typeof section.title !== 'string') return { error: 'セクション名の形式が正しくありません' };
+    if (section.title.length > SURVEY_SECTION_TITLE_MAX) {
+      return { error: `セクション名は${SURVEY_SECTION_TITLE_MAX}文字以内で入力してください` };
     }
-    for (const q of section.questions) {
-      if (!q || typeof q !== 'object' || Array.isArray(q)) return '質問の形式が正しくありません';
-      if (typeof q.question !== 'string') return '質問文の形式が正しくありません';
-      // 記述式は選択肢なし (送られない)。あるときは文字列の配列に限る
-      if (q.options !== undefined && q.options !== null
-        && !(Array.isArray(q.options) && q.options.every((opt: unknown) => typeof opt === 'string'))) {
-        return '選択肢の形式が正しくありません';
+    // 種類は日程調整 ('schedule') か通常 (未指定。型定義上の 'normal' も通常として扱う) だけ
+    if (section.type !== undefined && section.type !== null && section.type !== 'schedule' && section.type !== 'normal') {
+      return { error: 'セクションの種類が正しくありません' };
+    }
+    const isSchedule = section.type === 'schedule';
+    let scheduleSlots: string[] | undefined;
+    if (section.schedule_slots !== undefined && section.schedule_slots !== null) {
+      if (!Array.isArray(section.schedule_slots)
+        || !section.schedule_slots.every((slot: unknown) => typeof slot === 'string' && SURVEY_SCHEDULE_SLOT_RE.test(slot))) {
+        return { error: '日程候補の形式が正しくありません' };
       }
+      if (section.schedule_slots.length > SURVEY_SCHEDULE_SLOTS_MAX) {
+        return { error: `日程候補は1つのセクションにつき${SURVEY_SCHEDULE_SLOTS_MAX}件までです` };
+      }
+      scheduleSlots = [...section.schedule_slots];
+    }
+    if (!Array.isArray(section.questions)) return { error: '質問の形式が正しくありません' };
+    if (section.questions.length > SURVEY_QUESTIONS_PER_SECTION_MAX) {
+      return { error: `質問は1つのセクションにつき${SURVEY_QUESTIONS_PER_SECTION_MAX}個までです` };
+    }
+    // 日程調整セクションの質問の選択肢は日程候補 (表示用に整形したもの) と同じ数になるため、候補の上限まで認める
+    const optionsMax = isSchedule ? SURVEY_SCHEDULE_SLOTS_MAX : SURVEY_OPTIONS_MAX;
+    const questions: any[] = [];
+    for (const q of section.questions) {
+      if (!isPlainObject(q)) return { error: '質問の形式が正しくありません' };
+      if (!isItemId(q.id)) return { error: '質問の形式が正しくありません' };
+      if (typeof q.type !== 'string' || !SURVEY_QUESTION_TYPES.has(q.type)) return { error: '質問の種類が正しくありません' };
+      if (typeof q.question !== 'string') return { error: '質問文の形式が正しくありません' };
+      if (q.question.length > SURVEY_QUESTION_TEXT_MAX) {
+        return { error: `質問文は${SURVEY_QUESTION_TEXT_MAX}文字以内で入力してください` };
+      }
+      const question: any = { id: q.id, type: q.type, question: q.question, required: q.required === true };
+      // 記述式は選択肢なし (送られない)。あるときは文字列の配列に限る (日程調整の質問は記述式でも候補を選択肢に持つ)
+      if (q.options !== undefined && q.options !== null) {
+        if (!Array.isArray(q.options) || !q.options.every((opt: unknown) => typeof opt === 'string')) {
+          return { error: '選択肢の形式が正しくありません' };
+        }
+        if (q.options.length > optionsMax) return { error: `選択肢は1つの質問につき${optionsMax}個までです` };
+        if (q.options.some((opt: string) => opt.length > SURVEY_OPTION_TEXT_MAX)) {
+          return { error: `選択肢は${SURVEY_OPTION_TEXT_MAX}文字以内で入力してください` };
+        }
+        question.options = [...q.options];
+      }
+      questions.push(question);
+    }
+    const builtSection: any = { id: section.id, title: section.title, questions };
+    if (isSchedule) {
+      builtSection.type = 'schedule';
+      builtSection.schedule_slots = scheduleSlots ?? [];
+    }
+    built.push(builtSection);
+  }
+  if (JSON.stringify(built).length > SURVEY_SECTIONS_JSON_MAX) {
+    return { error: 'アンケートの内容が大きすぎます。質問や選択肢を減らしてください' };
+  }
+  return { sections: built };
+}
+
+// 回答の上限 (回答画面から送られる内容はこの範囲に収まる)
+const SURVEY_ANSWER_TEXT_MAX = 5000;
+// 日程調整の質問は、候補ごとの ○/△/× を JSON 文字列 ({"<候補>":"○", ...}) で持つ形も集計画面が読むため長めに認める
+const SURVEY_SCHEDULE_ANSWER_TEXT_MAX = 20000;
+const SURVEY_ANSWER_CHOICES_MAX = 100;
+const SURVEY_ANSWER_CHOICE_TEXT_MAX = 500;
+const SURVEY_RESPONDENT_NAME_MAX = 100;
+const SURVEY_PUBLIC_RESPONSES_MAX = 5000;
+
+// アプリ内回答と公開リンク回答で共通の answers の確認。
+// answers は { <このアンケートの質問 id>: 文字列 | 文字列の配列 } の形に限る (知らない質問 id や他の型は受け付けない)。
+// 必須チェックは従来どおり回答画面側で行う。問題があればエラーメッセージ、なければ null を返す。
+function validateSurveyAnswers(survey: any, answers: unknown): string | null {
+  if (!answers || typeof answers !== 'object' || Array.isArray(answers)
+    || Object.getPrototypeOf(answers) !== Object.prototype) {
+    return '回答の形式が正しくありません';
+  }
+  // 質問 id → 日程調整セクションの質問か
+  const questionIsSchedule = new Map<string, boolean>();
+  for (const section of Array.isArray(survey?.sections) ? survey.sections : []) {
+    const isSchedule = section?.type === 'schedule';
+    for (const q of Array.isArray(section?.questions) ? section.questions : []) {
+      if (typeof q?.id === 'string' && !questionIsSchedule.get(q.id)) questionIsSchedule.set(q.id, isSchedule);
+    }
+  }
+  for (const [questionId, value] of Object.entries(answers as Record<string, unknown>)) {
+    if (!questionIsSchedule.has(questionId)) return '回答の形式が正しくありません';
+    if (typeof value === 'string') {
+      const max = questionIsSchedule.get(questionId) ? SURVEY_SCHEDULE_ANSWER_TEXT_MAX : SURVEY_ANSWER_TEXT_MAX;
+      if (value.length > max) return `回答は${max}文字以内で入力してください`;
+    } else if (Array.isArray(value)) {
+      if (value.length > SURVEY_ANSWER_CHOICES_MAX
+        || !value.every((v: unknown) => typeof v === 'string' && v.length <= SURVEY_ANSWER_CHOICE_TEXT_MAX)) {
+        return '回答の形式が正しくありません';
+      }
+    } else {
+      return '回答の形式が正しくありません';
     }
   }
   return null;
@@ -14663,9 +14764,10 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
     if (typeof description === 'string' && description.length > SURVEY_DESCRIPTION_MAX) {
       return c.json({ error: `説明は${SURVEY_DESCRIPTION_MAX}文字以内で入力してください` }, 400);
     }
-    const sectionsError = validateSurveySections(sections);
-    if (sectionsError) {
-      return c.json({ error: sectionsError }, 400);
+    // 保存するのは作成画面が使う項目だけで組み立て直した sections (送られた内容をそのまま保存しない)
+    const builtSections = buildSurveySections(sections);
+    if ('error' in builtSections) {
+      return c.json({ error: builtSections.error }, 400);
     }
 
     // 送信先タイプは「全員」か「特定のメンバー」だけ (未指定は従来どおり全員に表示)
@@ -14700,7 +14802,7 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
       title,
       description: description || '',
       survey_type: 'general',
-      sections,
+      sections: builtSections.sections,
       created_by: user.id,
       created_by_name: surveyUserDisplayName(user),
       created_at: new Date().toISOString(),
@@ -14955,6 +15057,12 @@ app.post("/make-server-04680042/surveys/:organizationId/:surveyId/respond", asyn
       return c.json({ error: 'このアンケートは締め切られています' }, 400);
     }
 
+    // 回答はこのアンケートの質問 id → 文字列 / 文字列の配列 の形に限る
+    const answersError = validateSurveyAnswers(survey, answers);
+    if (answersError) {
+      return c.json({ error: answersError }, 400);
+    }
+
     // 既に回答済みかチェック
     const responsesKey = `survey_responses:${surveyId}`;
     const responses = await kv.get(responsesKey) || [];
@@ -15095,6 +15203,10 @@ app.put("/make-server-04680042/surveys/:organizationId/:surveyId/viewers", async
     if (!Array.isArray(viewerIds) || !viewerIds.every((id: unknown) => typeof id === 'string')) {
       return c.json({ error: '閲覧者リストが必要です' }, 400);
     }
+    // 閲覧者はユーザー ID (UUID) だけ (メンバー選択画面はユーザー ID を送る)
+    if (!viewerIds.every((id: string) => USER_ID_UUID_RE.test(id))) {
+      return c.json({ error: '閲覧者の指定が正しくありません' }, 400);
+    }
     // 重複は除き、人数には上限を設ける (接続済みの他団体のメンバーも指定できるため団体の所属は問わない)
     const uniqueViewerIds = Array.from(new Set(viewerIds as string[]));
     if (uniqueViewerIds.length > SURVEY_RESULT_VIEWERS_MAX) {
@@ -15232,10 +15344,15 @@ app.post("/make-server-04680042/public-survey/:token/respond", async (c) => {
   try {
     const token = c.req.param('token');
     const body = await c.req.json();
-    const respondentName = (body.respondentName || '').toString().trim();
-    const answers = (body.answers && typeof body.answers === 'object') ? body.answers : {};
+    // お名前は文字列に限り、長さに上限を設ける (回答一覧にそのまま表示される)
+    if (typeof body?.respondentName !== 'string') return c.json({ error: 'お名前を入力してください' }, 400);
+    const respondentName = body.respondentName.trim();
+    const answers = body.answers;
     if (!token) return c.json({ error: 'トークンが必要です' }, 400);
     if (!respondentName) return c.json({ error: 'お名前を入力してください' }, 400);
+    if (respondentName.length > SURVEY_RESPONDENT_NAME_MAX) {
+      return c.json({ error: `お名前は${SURVEY_RESPONDENT_NAME_MAX}文字以内で入力してください` }, 400);
+    }
 
     const ref = await kv.get(`survey_token:${token}`);
     if (!ref) return c.json({ error: '無効なリンクです' }, 404);
@@ -15246,8 +15363,16 @@ app.post("/make-server-04680042/public-survey/:token/respond", async (c) => {
     if (!survey) return c.json({ error: 'アンケートが見つかりません' }, 404);
     if (survey.is_active === false) return c.json({ error: 'このアンケートは締め切られています' }, 400);
 
+    // 回答はこのアンケートの質問 id → 文字列 / 文字列の配列 の形に限る (アプリ内回答と同じ確認)
+    const answersError = validateSurveyAnswers(survey, answers);
+    if (answersError) return c.json({ error: answersError }, 400);
+
     const responsesKey = `survey_responses:${ref.surveyId}`;
     const responses = await kv.get(responsesKey) || [];
+    // 認証なしで送れるため、1つのアンケートに保存する回答数に上限を設ける
+    if (responses.length >= SURVEY_PUBLIC_RESPONSES_MAX) {
+      return c.json({ error: '回答数の上限に達しました' }, 400);
+    }
     const newResponse = {
       id: crypto.randomUUID(),
       survey_id: ref.surveyId,

@@ -148,7 +148,7 @@ export function SurveyResponse({ token, onExit }: SurveyResponseProps) {
           <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
             <label className="block text-sm text-gray-600 mb-2">お名前 <span style={{ color: '#ef4444' }}>*</span></label>
             <input
-              type="text" value={name} onChange={(e) => setName(e.target.value)}
+              type="text" value={name} onChange={(e) => setName(e.target.value)} maxLength={100}
               placeholder="あなたの名前"
               className="w-full px-3 py-2 border border-gray-300 rounded-lg" style={{ fontSize: '16px' }}
             />
@@ -167,6 +167,7 @@ export function SurveyResponse({ token, onExit }: SurveyResponseProps) {
                     <textarea
                       value={(answers[q.id] as string) || ''}
                       onChange={(e) => setText(q.id, e.target.value)}
+                      maxLength={5000}
                       rows={2}
                       className="w-full px-3 py-2 border border-gray-300 rounded-lg" style={{ fontSize: '16px' }}
                     />

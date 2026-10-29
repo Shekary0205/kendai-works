@@ -1140,6 +1140,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                   type="text"
                   value={newSurveyTitle}
                   onChange={(e) => setNewSurveyTitle(e.target.value)}
+                  maxLength={200}
                   className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                   placeholder="例：活動満足度アンケート"
                 />
@@ -1149,6 +1150,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                 <textarea
                   value={newSurveyDescription}
                   onChange={(e) => setNewSurveyDescription(e.target.value)}
+                  maxLength={5000}
                   className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none"
                   rows={3}
                   placeholder="アンケートの説明を入力（任意）"
@@ -1168,6 +1170,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                     type="text"
                     value={section.title}
                     onChange={(e) => updateSectionTitle(section.id, e.target.value)}
+                    maxLength={200}
                     className="text-lg font-medium text-gray-900 bg-transparent border-b border-transparent hover:border-gray-300 focus:border-blue-500 focus:outline-none px-1 py-1 flex-1 min-w-0"
                   />
                 </div>
@@ -1339,6 +1342,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                               type="text"
                               value={question.question}
                               onChange={(e) => updateQuestion(section.id, question.id, { question: e.target.value })}
+                              maxLength={1000}
                               className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                               placeholder="質問を入力"
                             />
@@ -1379,6 +1383,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                                     type="text"
                                     value={option}
                                     onChange={(e) => updateOption(section.id, question.id, optionIndex, e.target.value)}
+                                    maxLength={500}
                                     className="flex-1 px-3 py-1 border border-gray-200 rounded focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
                                     placeholder={`選択肢 ${optionIndex + 1}`}
                                   />
@@ -1550,6 +1555,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                         <textarea
                           value={(answers[q.id] as string) || ''}
                           onChange={(e) => setAnswers(prev => ({ ...prev, [q.id]: e.target.value }))}
+                          maxLength={5000}
                           rows={3}
                           className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
                           style={{ fontSize: '16px' }}
