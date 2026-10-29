@@ -976,7 +976,7 @@ export function IncomeDetailView({ rootRef, report, canManage, canEdit, busy, on
 // ===== 収入報告書（Word）出力 =====
 // public/income_report_template.docx（会計記入様式２（収入）。いただいた様式そのもの）の document.xml に値を差し込む。
 // 表の並び: [0] 部門・記入者・記入日・入金確認者 / [1] 押印欄（空欄のまま）/ [2] 収入明細（見出し + 12 行 + 小計）/
-//           [3] 区分別集計（見出し + 3 区分 + 合計）/ [4] 添付書類（様式のまま）・特記事項
+//           [3] 区分別集計（見出し + 3 区分 + 合計）/ [4] 添付書類・特記事項（添付書類の行は出力時に外す）
 // 12 件を超える場合は本文一式を複製して 2 枚目以降を作り、右上の No. に通し番号を入れる。
 // 区分別集計は報告書全体の集計（各ページ同じ）、小計はそのページ分。
 const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
@@ -1085,11 +1085,17 @@ function fillIncomeReportPage(nodes: Element[], report: IncomeReport, organizati
   setCellText(totalCells[1], String(report.items.length), 'center');
   setCellText(totalCells[2], (Number(report.total_amount) || 0).toLocaleString('ja-JP'), 'right');
 
-  // ３．添付書類・特記事項: アプリでは添付書類の欄を廃止したので、添付書類の行は様式のまま（未記入）にし、特記事項だけ書く
-  const attachCell = cellsOf(rowsOf(tables[4])[1])[0];
-  const attachParagraphs = wChildren(attachCell, 'p');
-  const remarksParagraph = attachParagraphs[attachParagraphs.length - 1];
-  setParagraphText(remarksParagraph, `特記事項：${report.remarks || ''}`);
+  // ３．特記事項: 添付書類は廃止したので、見出しを「３．特記事項」にし、表から添付書類の見出し行とチェック欄を外す。
+  // 枠内は見出しと重なる「特記事項：」を付けず本文だけ（空なら手書き用の空欄。行の最小高さは様式のまま）
+  const sectionHeading = paragraphs.find(p => (p.textContent || '').includes('添付書類・特記事項'));
+  if (sectionHeading) setParagraphText(sectionHeading, '３．特記事項');
+  const [attachHeaderRow, remarksRow] = rowsOf(tables[4]);
+  tables[4].removeChild(attachHeaderRow);
+  const remarksCell = cellsOf(remarksRow)[0];
+  const remarksCellParagraphs = wChildren(remarksCell, 'p');
+  const remarksParagraph = remarksCellParagraphs[remarksCellParagraphs.length - 1];
+  remarksCellParagraphs.slice(0, -1).forEach(p => remarksCell.removeChild(p));
+  setParagraphText(remarksParagraph, report.remarks || '');
 }
 
 export async function exportIncomeReportDocx(report: IncomeReport, organizationName: string) {
