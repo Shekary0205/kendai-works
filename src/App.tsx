@@ -15,7 +15,7 @@ import { projectId, publicAnonKey } from './utils/supabase/info';
 import { useIOSPWA } from './hooks/useIOSPWA';
 import { prefetchDashboardData } from './utils/dataCache';
 import { setNativePushUserId } from './utils/nativePushNotification';
-import { resyncWebPushSubscription, cleanupWebPushOnLogout } from './utils/pushNotification';
+import { resyncWebPushSubscription, cleanupWebPushOnLogout, resetWebPushResyncState } from './utils/pushNotification';
 import { applyTheme, bindThemeScope, fetchUserTheme, getCachedUserTheme, getThemeChoiceSeq, DEFAULT_THEME } from './utils/theme';
 
 type ScreenType = 'login' | 'register' | 'inviteLanding' | 'passwordReset' | 'updatePassword' | 'organizationSelector' | 'dashboard' | 'scheduleResponse' | 'surveyResponse';
@@ -769,6 +769,8 @@ export default function App() {
         }
         setCurrentScreenState('organizationSelector');
       } else if (event === 'SIGNED_OUT') {
+        // 別のタブでログアウトした場合も、このタブで再ログインしたときに Web Push の再同期ができるようにする
+        resetWebPushResyncState();
         setUserDataCached(null);
         setSelectedOrganization(null);
         localStorage.removeItem('selectedOrganization');
@@ -869,9 +871,10 @@ export default function App() {
       }
       keys.forEach(k => localStorage.removeItem(k));
     } catch {}
-    // この端末の Web Push 購読から自分の分をサーバーで外し、端末の持ち主の目印も消す。
+    // この端末の Web Push 購読から自分の分をサーバーで外す。
     // 共用端末で次にログインした人に前の人宛ての通知が届かないようにするため。
-    // ブラウザの購読そのものは解除しない。最大数秒で打ち切り、失敗してもログアウトは続ける（ネイティブアプリでは何もしない）
+    // サーバーから外せなかった（失敗・時間切れ）ときはブラウザの購読を解除する。
+    // 最大数秒で打ち切り、失敗してもログアウトは続ける（ネイティブアプリでは何もしない）
     await cleanupWebPushOnLogout();
     await supabase.auth.signOut();
     // サインアウト後の処理はonAuthStateChangeで処理される

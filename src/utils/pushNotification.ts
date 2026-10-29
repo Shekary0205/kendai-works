@@ -176,6 +176,55 @@ function forgetWebPushSavedEndpoint(userId: string): void {
   webPushResyncAttemptedUsers.delete(userId);
 }
 
+// ブラウザ側の購読を解除する。解除できたら端末の持ち主の目印も消す（この端末にはもう購読が無いので）
+// 失敗したときは例外をそのまま投げる
+async function unsubscribeBrowserSubscription(subscription: PushSubscription): Promise<boolean> {
+  const unsubscribed = await subscription.unsubscribe();
+  if (unsubscribed) removePushStorage(WEB_PUSH_OWNER_KEY);
+  return unsubscribed;
+}
+
+// この端末のブラウザ側の購読を探して解除する（ログアウト時に、サーバーから外せたか分からないとき用）
+// 失敗しても例外は投げない
+async function unsubscribeThisBrowserFromWebPush(): Promise<void> {
+  try {
+    if (isNativeApp() || !isPushNotificationSupported()) return;
+    const registration = await navigator.serviceWorker.getRegistration();
+    if (!registration) return;
+    const subscription = await registration.pushManager.getSubscription();
+    if (!subscription) return;
+    await unsubscribeBrowserSubscription(subscription);
+  } catch (error) {
+    console.warn('[Web Push] Failed to unsubscribe this browser:', error);
+  }
+}
+
+// この端末（endpoint）の購読のうち、ログイン中のユーザー本人の行だけをサーバーから削除する
+// （同じユーザーの他の端末の行や、他のユーザーの行は消さない）
+async function deleteEndpointSubscriptionFromServer(
+  accessToken: string,
+  endpoint: string,
+  signal?: AbortSignal
+): Promise<void> {
+  const response = await fetch(
+    `https://${projectId}.supabase.co/functions/v1/make-server-04680042/push-subscriptions/endpoint`,
+    {
+      method: 'DELETE',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({ endpoint }),
+      signal,
+    }
+  );
+
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new Error(error.error || 'Failed to delete subscription for this device');
+  }
+}
+
 /**
  * プッシュ通知を購読（単一団体用）
  *
@@ -263,6 +312,14 @@ export function resyncWebPushSubscription(userId: string): Promise<void> {
   return current;
 }
 
+/**
+ * 再同期を試したユーザーの記録を消す（サインアウトしたときに呼ぶ）
+ * 別のタブでログアウトした後にこのタブで再ログインした場合も、再同期できるようにする
+ */
+export function resetWebPushResyncState(): void {
+  webPushResyncAttemptedUsers.clear();
+}
+
 async function runWebPushResync(userId: string): Promise<void> {
   try {
     if (isNativeApp()) return;
@@ -304,15 +361,21 @@ async function runWebPushResync(userId: string): Promise<void> {
  *   （共用端末で次にログインした人に、前の人宛ての通知が届き続けないように）
  * - そのユーザーの保存済み endpoint の目印を消す。持ち主の目印は残す
  *   （同じ人の再ログインでは自動で登録し直し、別の人のログインでは引き継がない）
- * - ブラウザ側の購読そのものは解除しない
- * - 失敗してもログアウトは止めない。待つのは最大 timeoutMs まで
+ * - サーバーから外せた場合、ブラウザ側の購読そのものは解除しない
+ * - サーバーから外せなかった（エラー応答・通信失敗・時間切れ）場合は、ブラウザ側の購読を解除して
+ *   この端末に通知が届かないようにする（安全側に倒す）。サーバーに残った行は、送信時にプッシュサービスが
+ *   410 を返した時点で削除される。解除した場合は持ち主の目印も消す
+ * - 失敗してもログアウトは止めない。待つのは最大 timeoutMs まで（時間切れ時の購読解除はさらに最大 1 秒）
  */
 export async function cleanupWebPushOnLogout(timeoutMs = 3000): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  let completed = false;
   try {
     await Promise.race([
-      runWebPushLogoutCleanup(controller?.signal),
+      runWebPushLogoutCleanup(controller?.signal).then(() => {
+        completed = true;
+      }),
       new Promise<void>((resolve) => {
         timer = setTimeout(() => {
           controller?.abort();
@@ -324,6 +387,19 @@ export async function cleanupWebPushOnLogout(timeoutMs = 3000): Promise<void> {
     console.warn('[Web Push] Logout cleanup failed:', error);
   } finally {
     if (timer) clearTimeout(timer);
+  }
+
+  if (!completed) {
+    // 時間切れ（または途中で失敗）で、サーバーからこの端末の行を外せたか分からない。
+    // ブラウザ側の購読を解除して、この端末に通知が届かないようにする（待つのは最大 1 秒）
+    let unsubscribeTimer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      unsubscribeThisBrowserFromWebPush(),
+      new Promise<void>((resolve) => {
+        unsubscribeTimer = setTimeout(resolve, 1000);
+      }),
+    ]);
+    if (unsubscribeTimer) clearTimeout(unsubscribeTimer);
   }
 }
 
@@ -346,22 +422,13 @@ async function runWebPushLogoutCleanup(signal?: AbortSignal): Promise<void> {
   const subscription = await registration.pushManager.getSubscription();
   if (!subscription?.endpoint) return;
 
-  const response = await fetch(
-    `https://${projectId}.supabase.co/functions/v1/make-server-04680042/push-subscriptions/endpoint`,
-    {
-      method: 'DELETE',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${session.access_token}`,
-      },
-      body: JSON.stringify({ endpoint: subscription.endpoint }),
-      signal,
-    }
-  );
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({}));
-    throw new Error(error.error || 'Failed to delete subscription for this device');
+  try {
+    await deleteEndpointSubscriptionFromServer(session.access_token, subscription.endpoint, signal);
+  } catch (error) {
+    // サーバーから外せなかった（エラー応答・通信失敗・時間切れによる中断）ので、ブラウザ側の購読を解除して
+    // この端末に通知が届かないようにする（サーバーに残った行は、送信時に 410 が返って削除される）
+    console.warn('[Web Push] Failed to delete subscription for this device on logout:', error);
+    await unsubscribeBrowserSubscription(subscription);
   }
 }
 
@@ -495,7 +562,9 @@ export async function unsubscribeFromPushNotifications(
 }
 
 /**
- * プッシュ通知の購読を全団体から解除
+ * プッシュ通知の購読を全団体から解除（設定画面のトグルを OFF にしたとき）
+ * 解除するのはこの端末（ブラウザ）の分だけ。同じユーザーの他の端末の購読は残す
+ * （全端末の行を消すと、他の端末は ON 表示のまま通知が届かなくなるため）
  */
 export async function unsubscribeFromPushNotificationsForAllOrganizations(
   userId: string
@@ -505,11 +574,32 @@ export async function unsubscribeFromPushNotificationsForAllOrganizations(
     const subscription = await registration.pushManager.getSubscription();
 
     if (subscription) {
-      // ブラウザ側の購読を解除
-      await subscription.unsubscribe();
+      // 解除すると endpoint が分からなくなるので、先に控えておく
+      const endpoint = subscription.endpoint;
 
-      // サーバー側の全団体の購読情報を削除
-      await deleteSubscriptionFromServerForAllOrganizations(userId);
+      // 実行中の再同期があれば終わるのを待つ（削除の後に再保存が反映されないように）
+      if (webPushResyncInFlight) await webPushResyncInFlight.catch(() => {});
+
+      // サーバー側: この端末（endpoint）の自分の行だけを全団体分削除する
+      // 失敗しても下でブラウザ側の購読を解除するので、この端末には届かない（残った行は送信時の 410 で削除される）
+      try {
+        const supabase = createClient();
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session?.access_token) {
+          throw new Error('Not authenticated');
+        }
+        await deleteEndpointSubscriptionFromServer(session.access_token, endpoint);
+      } catch (error) {
+        console.warn('[Web Push] Failed to delete subscription for this device:', error);
+      }
+
+      try {
+        // ブラウザ側の購読を解除（解除できたら端末の持ち主の目印も消す）
+        await unsubscribeBrowserSubscription(subscription);
+      } finally {
+        // この端末からサーバーへ保存した endpoint の目印を消す
+        forgetWebPushSavedEndpoint(userId);
+      }
 
       console.log('Unsubscribed from push notifications for all organizations');
       return true;
@@ -549,35 +639,6 @@ async function deleteSubscriptionFromServer(
   if (!response.ok) {
     const error = await response.json();
     throw new Error(error.error || 'Failed to delete subscription');
-  }
-}
-
-/**
- * サーバーから全団体の購読情報を削除
- */
-async function deleteSubscriptionFromServerForAllOrganizations(
-  userId: string
-): Promise<void> {
-  const supabase = createClient();
-  const { data: { session } } = await supabase.auth.getSession();
-
-  if (!session?.access_token) {
-    throw new Error('Not authenticated');
-  }
-
-  const response = await fetch(
-    `https://${projectId}.supabase.co/functions/v1/make-server-04680042/push-subscriptions/all`,
-    {
-      method: 'DELETE',
-      headers: {
-        'Authorization': `Bearer ${session.access_token}`,
-      },
-    }
-  );
-
-  if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.error || 'Failed to delete subscriptions for all organizations');
   }
 }
 
