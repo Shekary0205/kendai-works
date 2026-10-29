@@ -715,11 +715,17 @@ const DRIVE_PARENT_CACHE_TTL_MS = 5 * 60 * 1000;
 const DRIVE_PARENT_CACHE_MAX = 5000;
 const DRIVE_ANCESTOR_MAX_DEPTH = 30;
 const DRIVE_ANCESTOR_MAX_LOOKUPS = 60;
+// 一覧の絞り込み (filterDriveItemsInsideRoot) で 1 リクエストあたりに Drive へ問い合わせる親フォルダの上限と、
+// 同時に問い合わせる数。1 回の一覧で数百件の Drive API 呼び出しを一度に投げないようにする
+const DRIVE_FILTER_MAX_LOOKUPS = 100;
+const DRIVE_FILTER_CONCURRENCY = 8;
 const DRIVE_FOLDER_MIME = 'application/vnd.google-apps.folder';
 
 type DriveParentInfo = { parents: string[]; driveId: string | null };
 type DriveParentLookup = DriveParentInfo | 'notfound' | 'error';
 type DriveScope = 'inside' | 'outside' | 'error';
+// 1 リクエスト内で Drive へ親フォルダを問い合わせてよい残り回数 (キャッシュに当たった分は数えない)
+type DriveLookupBudget = { remaining: number };
 
 const _driveParentCache = new Map<string, DriveParentInfo & { exp: number }>();
 const _driveParentInflight = new Map<string, Promise<DriveParentLookup>>();
@@ -787,9 +793,16 @@ async function getDriveParentInfo(itemId: string): Promise<DriveParentLookup> {
   return pending;
 }
 
+// 親情報がキャッシュ済み (Drive へ問い合わせずに済む) か
+function isDriveParentCached(itemId: string): boolean {
+  const hit = _driveParentCache.get(itemId);
+  return !!hit && hit.exp > Date.now();
+}
+
 // itemId が団体のルートフォルダ (rootFolderId) の配下か。ルート自身も配下として扱う。
 // 親を辿ってルートに着けば 'inside'、着かなければ 'outside'、Drive の確認に失敗したら 'error'。
-async function checkDriveItemInsideRoot(itemId: string, rootFolderId: string): Promise<DriveScope> {
+// budget を渡すと、キャッシュに無い親の問い合わせごとに残り回数を減らし、使い切ったら 'error' (判定不能) を返す。
+async function checkDriveItemInsideRoot(itemId: string, rootFolderId: string, budget?: DriveLookupBudget): Promise<DriveScope> {
   if (!itemId || !rootFolderId) return 'outside';
   if (itemId === rootFolderId) return 'inside';
   const visited = new Set<string>([itemId]);
@@ -798,6 +811,10 @@ async function checkDriveItemInsideRoot(itemId: string, rootFolderId: string): P
   while (queue.length > 0 && lookups < DRIVE_ANCESTOR_MAX_LOOKUPS) {
     const { id, depth } = queue.shift()!;
     lookups++;
+    if (budget && !isDriveParentCached(id)) {
+      if (budget.remaining <= 0) return 'error';
+      budget.remaining--;
+    }
     const info = await getDriveParentInfo(id);
     if (info === 'error') return 'error';
     // 見えない親 (他人の My Drive の上位フォルダなど) はその経路を打ち切る
@@ -824,22 +841,40 @@ function driveOutsideRootResponse(c: any, scope: DriveScope) {
   return c.json({ error: '指定されたファイル・フォルダが見つからないか、この団体の Drive の範囲外です' }, 403);
 }
 
+// items を最大 limit 件ずつ並行で fn に通し、items と同じ順で結果を返す
+async function mapWithConcurrency<T, R>(items: T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await fn(items[i], i);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
 // 一覧結果 (parents / driveId を含む) のうち団体ルート配下のものだけを残す。
-// 判定できなかったものは除外する。
+// 判定できなかったもの (問い合わせ上限に達したものを含む) は除外する。
+// budget は 1 リクエスト内で複数ページを絞り込むときに共有する (省略時はこの呼び出しだけで DRIVE_FILTER_MAX_LOOKUPS 回まで)。
+// 親を辿る処理は同時に DRIVE_FILTER_CONCURRENCY 件まで (1 件の中の問い合わせは逐次) なので、
+// Drive への同時リクエストもその数に収まる。
 async function filterDriveItemsInsideRoot<T extends { id?: string; parents?: string[]; driveId?: string }>(
   files: T[],
   rootFolderId: string,
+  budget: DriveLookupBudget = { remaining: DRIVE_FILTER_MAX_LOOKUPS },
 ): Promise<T[]> {
   const memo = new Map<string, Promise<DriveScope>>();
   const checkFolder = (folderId: string) => {
     let p = memo.get(folderId);
     if (!p) {
-      p = checkDriveItemInsideRoot(folderId, rootFolderId);
+      p = checkDriveItemInsideRoot(folderId, rootFolderId, budget);
       memo.set(folderId, p);
     }
     return p;
   };
-  const flags = await Promise.all((files || []).map(async (f) => {
+  const flags = await mapWithConcurrency(files || [], DRIVE_FILTER_CONCURRENCY, async (f) => {
     if (!f) return false;
     if (f.id === rootFolderId) return true;
     if (f.driveId && f.driveId === rootFolderId) return true;
@@ -849,7 +884,7 @@ async function filterDriveItemsInsideRoot<T extends { id?: string; parents?: str
       if ((await checkFolder(parentId)) === 'inside') return true;
     }
     return false;
-  }));
+  });
   return (files || []).filter((_, i) => flags[i]);
 }
 
@@ -6812,20 +6847,60 @@ app.post("/make-server-04680042/organizations/:organizationId/drive-settings", a
       return c.json({ error: hint }, 400);
     }
 
-    // 他の団体が登録済みのフォルダは登録させない
-    // (同じサービスアカウントを使うため、登録できると他団体の Drive を閲覧・アップロードできてしまう)
-    const { data: takenBy, error: takenErr } = await supabase
-      .from('organization_drive_settings')
-      .select('organization_id')
-      .eq('root_folder_id', folder.id)
-      .neq('organization_id', organizationId)
-      .limit(1);
-    if (takenErr) {
-      console.error('Check drive settings duplication error:', takenErr);
-      return c.json({ error: '設定の確認に失敗しました' }, 500);
+    // 他の団体のルートフォルダと重なるフォルダは登録させない
+    // (同じサービスアカウントを使うため、他団体のルートと同じフォルダ・その親 (共有ドライブ含む)・
+    //  その中のサブフォルダを登録できると、他団体の Drive を閲覧・アップロードできてしまう)
+    // 団体を作れば誰でも管理者になれるので、完全一致だけでなく親子関係も両方向で確認する。
+    // ただし、相手の団体でも管理者である場合は、自分の団体同士を意図して入れ子にしているものとして許可する。
+    const otherRoots: Array<{ organization_id: string; root_folder_id: string }> = [];
+    for (let from = 0; ; from += POSTGREST_MAX_ROWS) {
+      const { data: rows, error: rootsErr } = await supabase
+        .from('organization_drive_settings')
+        .select('organization_id, root_folder_id')
+        .neq('organization_id', organizationId)
+        .order('organization_id', { ascending: true })
+        .range(from, from + POSTGREST_MAX_ROWS - 1);
+      if (rootsErr) {
+        console.error('Check drive settings duplication error:', rootsErr);
+        return c.json({ error: '設定の確認に失敗しました' }, 500);
+      }
+      for (const row of rows || []) {
+        if (row?.root_folder_id) otherRoots.push(row);
+      }
+      if (!rows || rows.length < POSTGREST_MAX_ROWS) break;
     }
-    if (takenBy && takenBy.length > 0) {
-      return c.json({ error: 'このフォルダは他の団体の Drive 連携に登録されているため設定できません' }, 403);
+    // 'inside' = 重なっている (同じフォルダ / どちらかがもう一方の配下)、'error' = Drive の確認に失敗
+    const overlapWith = async (otherRootId: string): Promise<DriveScope> => {
+      if (otherRootId === folder.id) return 'inside';
+      // 他団体のルートが、このフォルダのある共有ドライブそのもの
+      if (folder.driveId && otherRootId === folder.driveId) return 'inside';
+      // このフォルダが他団体のルートの配下か
+      const up = await checkDriveItemInsideRoot(folder.id, otherRootId);
+      if (up === 'inside') return 'inside';
+      // 他団体のルートがこのフォルダの配下か
+      // (このフォルダが共有ドライブそのものなら、同じドライブ内のルートは所属ドライブの一致で 'inside' になる)
+      const down = await checkDriveItemInsideRoot(otherRootId, folder.id);
+      if (down === 'inside') return 'inside';
+      return up === 'error' || down === 'error' ? 'error' : 'outside';
+    };
+    const overlaps = await mapWithConcurrency(otherRoots, DRIVE_FILTER_CONCURRENCY, (row) => overlapWith(row.root_folder_id));
+    let overlapCheckFailed = false;
+    for (let i = 0; i < otherRoots.length; i++) {
+      const overlap = overlaps[i];
+      if (overlap === 'outside') continue;
+      // 相手の団体でも管理者なら許可 (問い合わせ失敗時は null = 非管理者扱いで拒否側に倒す)
+      if ((await getOrgMemberRole(supabase, user.id, otherRoots[i].organization_id)) === 'admin') continue;
+      if (overlap === 'inside') {
+        return c.json({
+          error: otherRoots[i].root_folder_id === folder.id
+            ? 'このフォルダは他の団体の Drive 連携に登録されているため設定できません'
+            : 'このフォルダは他の団体の Drive 連携フォルダと重なっている (親フォルダ・サブフォルダの関係にある) ため設定できません',
+        }, 403);
+      }
+      overlapCheckFailed = true;
+    }
+    if (overlapCheckFailed) {
+      return c.json({ error: 'Drive の確認に失敗しました。時間をおいて再度お試しください' }, 500);
     }
 
     // upsert
@@ -6986,7 +7061,7 @@ app.get("/make-server-04680042/organizations/:organizationId/drive-pins", async 
   }
 });
 
-// 追加 (body: { fileId, name, mimeType, webViewLink, iconLink? })
+// 追加 (body: { fileId }。name / mimeType / webViewLink / iconLink は送られても使わず Drive から取得する)
 app.post("/make-server-04680042/organizations/:organizationId/drive-pins", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
@@ -7017,22 +7092,49 @@ app.post("/make-server-04680042/organizations/:organizationId/drive-pins", async
     const scope = await checkDriveItemInsideRoot(fileId, settings.root_folder_id);
     if (scope !== 'inside') return driveOutsideRootResponse(c, scope);
 
-    const { error: upsertErr, data: pin } = await supabase
+    // 名前・種類・リンクはクライアントの値を使わず Drive から取り直す
+    // (任意の URL をピンのリンクとして保存させ、他のメンバーに開かせることができないように)
+    const metaRes = await driveFetch(
+      `/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=id,name,mimeType,webViewLink,iconLink`,
+    );
+    if (!metaRes.ok) {
+      await metaRes.text().catch(() => '');
+      if (metaRes.status === 404 || metaRes.status === 400) return driveOutsideRootResponse(c, 'outside');
+      console.error('[Drive] pin metadata lookup failed:', metaRes.status);
+      return driveOutsideRootResponse(c, 'error');
+    }
+    const meta = await metaRes.json();
+    const pinInfo = {
+      name: typeof meta?.name === 'string' ? meta.name : '',
+      mime_type: typeof meta?.mimeType === 'string' ? meta.mimeType : '',
+      web_view_link: typeof meta?.webViewLink === 'string' && meta.webViewLink ? meta.webViewLink : null,
+      icon_link: typeof meta?.iconLink === 'string' && meta.iconLink ? meta.iconLink : null,
+    };
+
+    // 未登録なら追加する。登録済みのピンは、ピン留めした人・日時を上書きしない
+    const { error: insertErr } = await supabase
       .from('organization_drive_pins')
       .upsert({
         organization_id: organizationId,
         drive_file_id: fileId,
-        name: body.name || '',
-        mime_type: body.mimeType || '',
-        web_view_link: body.webViewLink || null,
-        icon_link: body.iconLink || null,
+        ...pinInfo,
         pinned_by: user.id,
         pinned_at: new Date().toISOString(),
-      }, { onConflict: 'organization_id,drive_file_id' })
+      }, { onConflict: 'organization_id,drive_file_id', ignoreDuplicates: true });
+    if (insertErr) {
+      console.error('[Drive] pin upsert error:', insertErr);
+      return c.json({ error: 'ピン留めに失敗しました' }, 500);
+    }
+    // 表示用の情報だけは Drive の最新値にそろえる (以前に保存されたクライアント由来の値も置き換える)
+    const { error: updateErr, data: pin } = await supabase
+      .from('organization_drive_pins')
+      .update(pinInfo)
+      .eq('organization_id', organizationId)
+      .eq('drive_file_id', fileId)
       .select()
       .single();
-    if (upsertErr) {
-      console.error('[Drive] pin upsert error:', upsertErr);
+    if (updateErr) {
+      console.error('[Drive] pin update error:', updateErr);
       return c.json({ error: 'ピン留めに失敗しました' }, 500);
     }
     return c.json({ success: true, pin });
@@ -7219,9 +7321,10 @@ app.get("/make-server-04680042/organizations/:organizationId/drive-recent", asyn
 
     // 検索範囲を団体のルートフォルダ配下に限定する (サービスアカウントは全団体共通のため、
     // 全ドライブを検索すると他団体のファイルまで返ってしまう)
-    // - ルートが共有ドライブ内: そのドライブだけを検索 (corpora=drive)。
-    //   ルートが共有ドライブそのものでなければ、さらに親を辿ってルート配下のものだけ残す
-    // - ルートが共有ドライブ外 (My Drive のフォルダ等): 親を辿ってルート配下のものだけ残す
+    // - ルートが共有ドライブそのもの: そのドライブだけを検索 (corpora=drive)。絞り込みは不要
+    // - それ以外 (共有ドライブ内のフォルダ / My Drive のフォルダ等): 全ドライブを検索し (corpora=allDrives)、
+    //   ルートと所属ドライブが違うものを除いてから、親を辿ってルート配下のものだけ残す。
+    //   (サービスアカウントがフォルダ単位でしか共有されていないと corpora=drive は 403/404 になるため)
     const rootInfo = await getDriveParentInfo(settings.root_folder_id);
     if (rootInfo === 'error') {
       return c.json({ error: 'Drive の確認に失敗しました。時間をおいて再度お試しください' }, 500);
@@ -7230,7 +7333,7 @@ app.get("/make-server-04680042/organizations/:organizationId/drive-recent", asyn
       return c.json({ error: 'Drive 連携のルートフォルダにアクセスできません。連携設定を確認してください' }, 400);
     }
     const rootDriveId = rootInfo.driveId;
-    const needsAncestryFilter = !(rootDriveId && rootDriveId === settings.root_folder_id);
+    let useDriveCorpora = !!rootDriveId && rootDriveId === settings.root_folder_id;
 
     // Drive クエリ: ゴミ箱除外 + 更新時刻フィルタ + フォルダ除外 (デフォルト)
     const qParts = [
@@ -7242,31 +7345,41 @@ app.get("/make-server-04680042/organizations/:organizationId/drive-recent", asyn
     }
     const q = qParts.join(' and ');
 
-    const params = new URLSearchParams({
-      q,
-      pageSize: '100',
-      supportsAllDrives: 'true',
-      includeItemsFromAllDrives: 'true',
-      orderBy: 'modifiedTime desc',
-      fields: 'nextPageToken,files(id,name,mimeType,webViewLink,iconLink,thumbnailLink,modifiedTime,size,parents,driveId)',
-    });
-    if (rootDriveId) {
-      params.set('corpora', 'drive');
-      params.set('driveId', rootDriveId);
-    } else {
-      params.set('corpora', 'allDrives');
-    }
+    const buildParams = (pageToken: string) => {
+      const params = new URLSearchParams({
+        q,
+        pageSize: '100',
+        supportsAllDrives: 'true',
+        includeItemsFromAllDrives: 'true',
+        orderBy: 'modifiedTime desc',
+        fields: 'nextPageToken,files(id,name,mimeType,webViewLink,iconLink,thumbnailLink,modifiedTime,size,parents,driveId)',
+      });
+      if (useDriveCorpora && rootDriveId) {
+        params.set('corpora', 'drive');
+        params.set('driveId', rootDriveId);
+      } else {
+        params.set('corpora', 'allDrives');
+      }
+      if (pageToken) params.set('pageToken', pageToken);
+      return params;
+    };
 
     // 親を辿って絞り込むと件数が減るため、数ページ先まで見て最大 100 件にそろえる
+    // (親の問い合わせ回数の上限はページをまたいで共有する)
     const maxResults = 100;
-    const maxPages = needsAncestryFilter ? 3 : 1;
+    const lookupBudget: DriveLookupBudget = { remaining: DRIVE_FILTER_MAX_LOOKUPS };
     const files: any[] = [];
     let nextPageToken = '';
-    for (let page = 0; page < maxPages && files.length < maxResults; page++) {
-      if (nextPageToken) params.set('pageToken', nextPageToken);
-      const res = await driveFetch(`/files?${params.toString()}`);
+    let page = 0;
+    while (page < (useDriveCorpora ? 1 : 3) && files.length < maxResults) {
+      const res = await driveFetch(`/files?${buildParams(nextPageToken).toString()}`);
       if (!res.ok) {
         const text = await res.text();
+        // corpora=drive が使えない (共有ドライブのメンバーでない等) ときは全ドライブ検索でやり直す
+        if (page === 0 && useDriveCorpora && (res.status === 403 || res.status === 404)) {
+          useDriveCorpora = false;
+          continue;
+        }
         // 2 ページ目以降の失敗は、それまでに取れた分を返す
         if (page > 0) break;
         return c.json({ error: `Drive API エラー (${res.status}): ${text}` }, res.status === 403 ? 403 : 500);
@@ -7274,10 +7387,14 @@ app.get("/make-server-04680042/organizations/:organizationId/drive-recent", asyn
       const data = await res.json();
       const pageFiles = Array.isArray(data.files) ? data.files : [];
       primeDriveParentCache(pageFiles);
-      const kept = needsAncestryFilter
-        ? await filterDriveItemsInsideRoot(pageFiles, settings.root_folder_id)
-        : pageFiles;
+      let kept = pageFiles;
+      if (!useDriveCorpora) {
+        // ルートと所属ドライブが違うもの (他の共有ドライブ / ルートが共有ドライブ内なら My Drive 側) は配下になり得ない
+        const sameDrive = pageFiles.filter((f: any) => (f?.driveId || null) === rootDriveId);
+        kept = await filterDriveItemsInsideRoot(sameDrive, settings.root_folder_id, lookupBudget);
+      }
       files.push(...kept);
+      page++;
       nextPageToken = data.nextPageToken || '';
       if (!nextPageToken) break;
     }
