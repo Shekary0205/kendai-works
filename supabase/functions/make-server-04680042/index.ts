@@ -6015,6 +6015,49 @@ async function findInvalidAssigneeIds(
   return [...invalid, ...candidates.filter((id) => !allowedUserIds.has(id))];
 }
 
+// 案件のタスクの通知 (コメント・担当) を受信者ごとにどの団体の通知として届けるかを決め、
+// 受信者 ID → 団体 ID の Map で返す。通知一覧は選択中の団体で絞り込むので、受信者が所属していない
+// 団体の通知はアプリ内で見えない (接続済み団体のメンバーに案件の団体の通知を送っても届かない)。
+// 受信者ごとに 1) 案件の団体のメンバーなら案件の団体 2) パスの団体のメンバーならパスの団体
+// 3) 案件の団体の接続済み団体一覧 (org_connections) を順に見て、受信者が所属する最初の団体
+//    (GET /projects/:organizationId の primary via_org と同じ = その団体の案件一覧に案件が表示される)
+// 4) どれにも当てはまらなければ案件の団体。取得に失敗した場合は全員 案件の団体 (従来どおり) にする。
+async function resolveProjectNotificationOrgs(
+  supabase: any,
+  projectOrgId: string,
+  pathOrgId: string,
+  recipientIds: string[],
+): Promise<Map<string, string>> {
+  const targets = [...new Set(recipientIds.filter((id) => typeof id === 'string' && !!id))];
+  const orgByRecipient = new Map<string, string>(targets.map((id) => [id, projectOrgId]));
+  if (targets.length === 0) return orgByRecipient;
+  try {
+    const [membershipRows, connectionsValue] = await Promise.all([
+      selectRowsIn(supabase, 'organization_members', 'user_id, organization_id', 'user_id', targets),
+      kv.get(`org_connections:${projectOrgId}`),
+    ]);
+    const connections: string[] = Array.isArray(connectionsValue) ? connectionsValue : [];
+    const orgsByUser = new Map<string, Set<string>>();
+    for (const m of membershipRows as Array<{ user_id: string; organization_id: string }>) {
+      if (!orgsByUser.has(m.user_id)) orgsByUser.set(m.user_id, new Set());
+      orgsByUser.get(m.user_id)!.add(m.organization_id);
+    }
+    for (const recipientId of targets) {
+      const userOrgs = orgsByUser.get(recipientId);
+      if (!userOrgs || userOrgs.has(projectOrgId)) continue;
+      if (pathOrgId && userOrgs.has(pathOrgId)) {
+        orgByRecipient.set(recipientId, pathOrgId);
+        continue;
+      }
+      const primaryViaOrg = connections.find((orgId) => userOrgs.has(orgId));
+      if (primaryViaOrg) orgByRecipient.set(recipientId, primaryViaOrg);
+    }
+  } catch (error) {
+    console.error('resolveProjectNotificationOrgs error:', error);
+  }
+  return orgByRecipient;
+}
+
 // カレンダーの締切表示用・軽量タスク取得
 // 通常の /projects/ はクロス団体プロジェクト探索・involved_orgs計算・
 // 全ユーザーの取得など重い処理を含むため、カレンダーの締切表示には
@@ -8833,13 +8876,18 @@ app.post("/make-server-04680042/projects/:organizationId/:projectId/tasks", asyn
       await supabase.from('todo_assignees').insert(todoAssigneeInserts);
 
       // 担当者（自分以外）に通知を送信
+      // 通知の団体は受信者ごとに決める (接続済み団体の担当者にも、その人が所属する団体の通知として届ける)
       if (shouldNotify) {
+        const notificationOrgs = await resolveProjectNotificationOrgs(
+          supabase, access.project.organization_id, organizationId,
+          uniqueAssigneeIds.filter((assigneeId) => assigneeId !== user.id),
+        );
         for (const assigneeId of uniqueAssigneeIds) {
           if (assigneeId !== user.id) {
             await createNotification(
               supabase,
               assigneeId,
-              organizationId,
+              notificationOrgs.get(assigneeId) || access.project.organization_id,
               'task_assigned',
               'タスクが割り当てられました',
               `${creatorName}さんから「${title}」が割り当てられました`,
@@ -9122,15 +9170,20 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId
       }
 
       // 新しく追加された担当者に通知を送信
+      // 通知の団体は受信者ごとに決める (接続済み団体の担当者にも、その人が所属する団体の通知として届ける)
       const assignerName = user.user_metadata?.name || user.email;
       const taskTitle = title || '（タスク）';
+      const notificationOrgs = await resolveProjectNotificationOrgs(
+        supabase, access.project.organization_id, organizationId,
+        uniqueAssigneeIds.filter((assigneeId) => !existingIds.includes(assigneeId) && assigneeId !== user.id),
+      );
 
       for (const assigneeId of uniqueAssigneeIds) {
         if (!existingIds.includes(assigneeId) && assigneeId !== user.id) {
           await createNotification(
             supabase,
             assigneeId,
-            organizationId,
+            notificationOrgs.get(assigneeId) || access.project.organization_id,
             'task_assigned',
             'タスクが割り当てられました',
             `${assignerName}さんから「${taskTitle}」が割り当てられました`,
@@ -9439,12 +9492,16 @@ app.post("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskI
       ? content.trim().substring(0, 50) + '...'
       : content.trim();
 
-    // 通知の団体は案件の所属団体 (他団体からのコメントでも、パスの団体ではなく案件の団体の通知として届ける)
+    // 通知の団体は受信者ごとに決める (案件の団体のメンバーには案件の団体、それ以外はパスの団体、
+    // それも無ければ案件の一覧に表示される接続済み団体の通知として届ける。resolveProjectNotificationOrgs 参照)
+    const notificationOrgs = await resolveProjectNotificationOrgs(
+      supabase, access.project.organization_id, organizationId, [...notificationTargets],
+    );
     for (const targetUserId of notificationTargets) {
       await createNotification(
         supabase,
         targetUserId,
-        access.project.organization_id,
+        notificationOrgs.get(targetUserId) || access.project.organization_id,
         'task_comment',
         'タスクにコメントがつきました',
         `${commenterName}さんが「${task.title}」にコメント: ${notificationMessage}`,
