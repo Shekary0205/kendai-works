@@ -13913,7 +13913,7 @@ app.put("/make-server-04680042/users/timetable", async (c) => {
   }
 });
 
-// 特定ユーザーのプロフィール取得（他のユーザーから閲覧用）
+// 特定ユーザーのプロフィール取得（他のユーザーから閲覧用。本人と、共通の団体のメンバーのみ）
 app.get("/make-server-04680042/users/:userId/profile", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
@@ -13932,6 +13932,13 @@ app.get("/make-server-04680042/users/:userId/profile", async (c) => {
     const { data: { user: requestingUser }, error: authError } = await supabase.auth.getUser(accessToken);
     if (authError || !requestingUser) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 本人か、共通の団体に所属しているメンバーのプロフィールだけ閲覧できる
+    // (以前はログインさえしていれば、無関係なユーザーのメール・誕生日・住まい・時間割まで取得できた)。
+    // ユーザーの有無を探られないよう、対象ユーザーの取得より先に確認する
+    if (requestingUser.id !== targetUserId && !(await sharesOrganization(supabase, requestingUser.id, targetUserId))) {
+      return c.json({ error: 'このユーザーのプロフィールを閲覧する権限がありません' }, 403);
     }
 
     // ターゲットユーザーの情報を取得
