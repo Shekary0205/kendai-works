@@ -957,10 +957,14 @@ async function fetchOrganizationNames(supabase: any, organizationIds: (string | 
   return names;
 }
 
+// ユーザー ID (auth.users の id) は UUID。パスパラメータ等の外部入力をフィルタに渡す前の形式チェックに使う。
+const USER_ID_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 // 団体内でのユーザーの役割を返す (admin / member / accountant など)。所属していなければ null。
 // 認可の判定に使うので、問い合わせに失敗した場合も null (= 非メンバー扱い) にして拒否側に倒す。
+// JSON ボディ由来の配列・オブジェクト等の文字列以外が渡された場合も null (拒否側) にする。
 async function getOrgMemberRole(supabase: any, userId: string | null | undefined, organizationId: string | null | undefined): Promise<string | null> {
-  if (!userId || !organizationId) return null;
+  if (typeof userId !== 'string' || typeof organizationId !== 'string' || !userId || !organizationId) return null;
   const { data, error } = await supabase
     .from('organization_members')
     .select('role')
@@ -975,8 +979,11 @@ async function getOrgMemberRole(supabase: any, userId: string | null | undefined
 }
 
 // 2 人のユーザーが少なくとも 1 つの団体に共通して所属しているか。
+// .in() は値中の " をエスケープしないので、パスパラメータ由来の '<uuid1>",<uuid2>,"<uuid3>' のような値が
+// 別の値に分かれてフィルタを広げられる (無関係な人でも true になる)。UUID 形式以外は拒否側 (false) に倒す。
 async function sharesOrganization(supabase: any, userIdA: string, userIdB: string): Promise<boolean> {
-  if (!userIdA || !userIdB) return false;
+  if (typeof userIdA !== 'string' || typeof userIdB !== 'string') return false;
+  if (!USER_ID_UUID_RE.test(userIdA) || !USER_ID_UUID_RE.test(userIdB)) return false;
   if (userIdA === userIdB) return true;
   const { data, error } = await supabase
     .from('organization_members')
@@ -1110,6 +1117,33 @@ async function fetchProfilesMap(supabase: any, ids: (string | null | undefined)[
 const AVATAR_SIGNED_URL_MARKER = '/storage/v1/object/sign/chat-files/';
 const MEMBER_DIRECTORY_CHUNK = 100; // .in() の URL が長くなりすぎないよう分割
 
+// プロフィール画像の Storage パスの許可リスト。user_metadata (profileImagePath / profileImageUrl) は本人が
+// 書き換えられるので、service_role で署名する前に必ず通す (他人のファイルの署名 URL を作らせない)。
+// アップロード処理 (PUT /users/profile) が使う profiles/<そのユーザーの id>/avatar.<拡張子> のときだけ path を返し、それ以外は ''。
+function safeAvatarPath(userId: string, path: unknown): string {
+  if (typeof userId !== 'string' || !userId || typeof path !== 'string') return '';
+  const expectedPrefix = `profiles/${userId}/`;
+  if (!path.startsWith(expectedPrefix)) return '';
+  return /^avatar\.[A-Za-z0-9]+$/.test(path.slice(expectedPrefix.length)) ? path : '';
+}
+
+// 保存済みの profileImageUrl (本人が書き換えられる) を返してよいときだけ返す。このプロジェクトの chat-files の
+// 署名 URL で、パスが safeAvatarPath を通るもの以外は '' (外部 URL や他人のファイルの URL は返さない)。
+function safeStoredAvatarUrl(userId: string, url: unknown): string {
+  if (typeof url !== 'string') return '';
+  const supabaseUrl = (Deno.env.get('SUPABASE_URL') ?? '').replace(/\/+$/, '');
+  if (!supabaseUrl) return '';
+  const prefix = `${supabaseUrl}${AVATAR_SIGNED_URL_MARKER}`;
+  if (!url.startsWith(prefix)) return '';
+  let path = '';
+  try {
+    path = decodeURIComponent(url.slice(prefix.length).split('?')[0]);
+  } catch {
+    return ''; // 不正なエンコード
+  }
+  return safeAvatarPath(userId, path) ? url : '';
+}
+
 async function fetchMemberDirectory(
   supabase: any,
   userIds: (string | null | undefined)[],
@@ -1162,11 +1196,7 @@ async function fetchMemberDirectory(
       } catch {
         continue; // 不正なエンコード
       }
-      const expectedPrefix = `profiles/${p.id}/`;
-      const fileName = path.slice(expectedPrefix.length);
-      if (path.startsWith(expectedPrefix) && /^avatar\.[A-Za-z0-9]+$/.test(fileName)) {
-        avatarPathByUser.set(p.id, path);
-      }
+      if (safeAvatarPath(p.id, path)) avatarPathByUser.set(p.id, path);
     }
   }
 
@@ -10909,8 +10939,10 @@ app.get("/make-server-04680042/users/profile", async (c) => {
     const busynessData = await kv.get(`busyness:${user.id}`);
 
     // プロフィール画像のURLを取得
-    let profileImageUrl = user.user_metadata?.profileImageUrl || '';
-    const profileImagePath = user.user_metadata?.profileImagePath;
+    // user_metadata は本人が書き換えられるので、profiles/<本人の id>/avatar.<拡張子> 以外のパスには署名せず、
+    // 保存済み URL も自プロジェクトの同じパスの署名 URL のときだけ返す (safeAvatarPath / safeStoredAvatarUrl)
+    let profileImageUrl = safeStoredAvatarUrl(user.id, user.user_metadata?.profileImageUrl);
+    const profileImagePath = safeAvatarPath(user.id, user.user_metadata?.profileImagePath);
 
     // パスが保存されている場合は新しい署名付きURLを生成
     if (profileImagePath) {
@@ -11115,6 +11147,10 @@ app.get("/make-server-04680042/users/:userId/profile", async (c) => {
     // 本人か、共通の団体に所属しているメンバーのプロフィールだけ閲覧できる
     // (以前はログインさえしていれば、無関係なユーザーのメール・誕生日・住まい・時間割まで取得できた)。
     // ユーザーの有無を探られないよう、対象ユーザーの取得より先に確認する
+    // :userId は URL デコード済みの外部入力なので、UUID 形式でなければ何も問い合わせずに弾く
+    if (!USER_ID_UUID_RE.test(targetUserId || '')) {
+      return c.json({ error: '不正なユーザーIDです' }, 400);
+    }
     if (requestingUser.id !== targetUserId && !(await sharesOrganization(supabase, requestingUser.id, targetUserId))) {
       return c.json({ error: 'このユーザーのプロフィールを閲覧する権限がありません' }, 403);
     }
@@ -11131,8 +11167,10 @@ app.get("/make-server-04680042/users/:userId/profile", async (c) => {
     const busynessData = await kv.get(`busyness:${targetUserId}`);
 
     // プロフィール画像のURLを取得
-    let profileImageUrl = targetUser.user_metadata?.profileImageUrl || '';
-    const profileImagePath = targetUser.user_metadata?.profileImagePath;
+    // user_metadata は対象ユーザー本人が書き換えられるので、profiles/<対象の id>/avatar.<拡張子> 以外のパスには
+    // service_role で署名しない (他人のファイルを読ませない)。保存済み URL も同じパスの自プロジェクトの署名 URL のときだけ返す
+    let profileImageUrl = safeStoredAvatarUrl(targetUser.id, targetUser.user_metadata?.profileImageUrl);
+    const profileImagePath = safeAvatarPath(targetUser.id, targetUser.user_metadata?.profileImagePath);
 
     if (profileImagePath) {
       const { data: signedUrlData } = await supabase.storage
