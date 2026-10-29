@@ -441,13 +441,17 @@ function ConfirmedIncomeTotals({ incomes }: { incomes: IncomeReport[] }) {
   );
 }
 
-// 入金確認済みの合計と、確認待ちの件数・金額の行
-function IncomeTotalsFooter({ incomes }: { incomes: IncomeReport[] }) {
+// 入金確認済みの合計と、確認待ちの件数・金額の行。
+// divider = false は予算カードの中で使う形（上に区切り線を引かず、予算の「使用率」の行と同じ間隔で置く）
+function IncomeTotalsFooter({ incomes, divider = true }: { incomes: IncomeReport[]; divider?: boolean }) {
   const confirmedTotal = incomes.filter(r => r.status === 'confirmed').reduce((s, r) => s + (Number(r.total_amount) || 0), 0);
   const pending = incomes.filter(r => r.status === 'pending');
   const pendingTotal = pending.reduce((s, r) => s + (Number(r.total_amount) || 0), 0);
   return (
-    <div className="flex items-center justify-between gap-2 border-t border-gray-100" style={{ marginTop: 12, paddingTop: 12 }}>
+    <div
+      className={`flex items-center justify-between gap-2 ${divider ? 'border-t border-gray-100' : ''}`}
+      style={divider ? { marginTop: 12, paddingTop: 12 } : { marginTop: 12 }}
+    >
       {pending.length > 0 ? (
         <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-yellow-100 text-yellow-700 whitespace-nowrap">
           <Clock className="w-3 h-3" />入金確認待ち {pending.length}件（{formatYen(pendingTotal)}）
@@ -460,28 +464,32 @@ function IncomeTotalsFooter({ incomes }: { incomes: IncomeReport[] }) {
   );
 }
 
-// ===== 会計管理トップ: 収入カード =====
-// 予算サマリーの下に置く。タップで収入一覧へ
-export function IncomeSummaryCard({ incomes, loading, onOpen }: { incomes: IncomeReport[]; loading: boolean; onOpen: () => void }) {
+// ===== 会計管理トップ: 団体全体予算カードの中の収入欄 =====
+// 予算・使用率の下に区切り線を引き、予算と同じ 3 列の形で入金確認済みの収入を並べる。タップで収入一覧へ
+export function IncomeSummarySection({ incomes, loading, onOpen }: { incomes: IncomeReport[]; loading: boolean; onOpen: () => void }) {
   return (
-    <div
-      role="link"
-      tabIndex={0}
-      onClick={onOpen}
-      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(); } }}
-      className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 mb-6 cursor-pointer hover:bg-gray-50 transition-colors"
-      aria-label="収入一覧を開く"
-    >
-      <div className="flex items-center justify-between gap-2 mb-3">
-        <p className="text-gray-500 text-sm">団体全体の収入（入金確認済み）</p>
-        <span className="flex items-center gap-1 text-blue-600 text-sm whitespace-nowrap flex-shrink-0">
-          {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-          収入一覧
-          <ChevronRight className="w-4 h-4" />
-        </span>
+    <div className="border-t border-gray-100" style={{ marginTop: 16, paddingTop: 8 }}>
+      {/* 押せる範囲が分かるよう、カードの余白に少しはみ出してホバー時の背景を付ける */}
+      <div
+        role="link"
+        tabIndex={0}
+        onClick={onOpen}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(); } }}
+        className="rounded-lg cursor-pointer hover:bg-gray-50 transition-colors"
+        style={{ margin: '0 -8px', padding: 8 }}
+        aria-label="収入一覧を開く"
+      >
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <p className="text-gray-500 text-sm">団体全体の収入（入金確認済み）</p>
+          <span className="flex items-center gap-1 text-blue-600 text-sm whitespace-nowrap flex-shrink-0">
+            {loading && <Loader2 className="w-4 h-4 animate-spin" />}
+            収入一覧
+            <ChevronRight className="w-4 h-4" />
+          </span>
+        </div>
+        <ConfirmedIncomeTotals incomes={incomes} />
+        <IncomeTotalsFooter incomes={incomes} divider={false} />
       </div>
-      <ConfirmedIncomeTotals incomes={incomes} />
-      <IncomeTotalsFooter incomes={incomes} />
     </div>
   );
 }

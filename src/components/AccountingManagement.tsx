@@ -8,7 +8,7 @@ import { useScrollMemory } from '../hooks/useScrollMemory';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import {
   useIncomeReports, createIncomeForm, incomeFormFromReport, buildIncomePayload, methodLabel,
-  IncomeSummaryCard, IncomeListView, IncomeFormView, IncomeDetailView, ReceiptNumberSettings,
+  IncomeSummarySection, IncomeListView, IncomeFormView, IncomeDetailView, ReceiptNumberSettings,
   type IncomeReport, type IncomeFormState, type IncomeReceipt, type ReceiptIssueInput,
 } from './AccountingIncome';
 import { downloadSponsorshipReceiptPdf } from '../utils/sponsorshipReceiptPdf';
@@ -2504,7 +2504,7 @@ export function AccountingManagement({
           </div>
         </div>
 
-        {/* 団体全体の予算・残高サマリー */}
+        {/* 団体全体の予算・残高サマリー（下段に入金確認済みの収入） */}
         <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 mb-6">
           <p className="text-gray-500 text-sm mb-3">団体全体の予算（承認済み予算項目の合計）</p>
           <div className="grid grid-cols-3 gap-3">
@@ -2534,10 +2534,10 @@ export function AccountingManagement({
               <p className="text-gray-400 text-xs mt-1 text-right">使用率 {orgUsageRate}%</p>
             </div>
           )}
-        </div>
 
-        {/* 団体全体の収入（入金確認済み）。タップで収入一覧へ */}
-        <IncomeSummaryCard incomes={incomeApi.incomes} loading={incomeApi.loading} onOpen={openIncomeList} />
+          {/* 団体全体の収入（入金確認済み）。タップで収入一覧へ */}
+          <IncomeSummarySection incomes={incomeApi.incomes} loading={incomeApi.loading} onOpen={openIncomeList} />
+        </div>
 
         {/* 予算項目テーブル */}
         <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
