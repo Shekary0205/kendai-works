@@ -15,7 +15,7 @@ import { projectId, publicAnonKey } from './utils/supabase/info';
 import { useIOSPWA } from './hooks/useIOSPWA';
 import { prefetchDashboardData } from './utils/dataCache';
 import { setNativePushUserId } from './utils/nativePushNotification';
-import { resyncWebPushSubscription, cleanupWebPushOnLogout, resetWebPushResyncState, finalizeWebPushLogout } from './utils/pushNotification';
+import { resyncWebPushSubscription, cleanupWebPushOnLogout, resetWebPushResyncState, finalizeWebPushLogout, discardWebPushPendingLogout } from './utils/pushNotification';
 import { applyTheme, bindThemeScope, fetchUserTheme, getCachedUserTheme, getThemeChoiceSeq, DEFAULT_THEME } from './utils/theme';
 
 type ScreenType = 'login' | 'register' | 'inviteLanding' | 'passwordReset' | 'updatePassword' | 'organizationSelector' | 'dashboard' | 'scheduleResponse' | 'surveyResponse';
@@ -875,10 +875,12 @@ export default function App() {
     } catch {}
     // この端末の Web Push 購読から自分の分をサーバーで外す。
     // 共用端末で次にログインした人に前の人宛ての通知が届かないようにするため。
-    // サーバーから外せなかった（失敗・時間切れ）ときはブラウザの購読を解除する。
+    // サーバーから外せなかった（失敗・時間切れ）ときは、サインアウト成功後にブラウザの購読を解除する。
     // 最大数秒で打ち切り、失敗してもログアウトは続ける（ネイティブアプリでは何もしない）
-    await cleanupWebPushOnLogout();
-    await supabase.auth.signOut();
+    await cleanupWebPushOnLogout(3000, userData?.id ?? null);
+    const { error: signOutError } = await supabase.auth.signOut();
+    // サインアウトできずにログインしたままなら、購読の解除待ちを取り消す
+    if (signOutError) discardWebPushPendingLogout();
     // サインアウト後の処理はonAuthStateChangeで処理される
   };
 

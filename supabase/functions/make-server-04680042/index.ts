@@ -6943,7 +6943,8 @@ app.post("/make-server-04680042/organizations/:organizationId/drive-settings", a
       // 所属するドライブが違えば (別の共有ドライブ同士、または共有ドライブとマイドライブ) 入れ子にはなり得ない。
       // 親を辿る前にここで判定しておく (他団体のルートの階層が深いと、辿る上限に達して保存できなくなるため)
       const otherInfo = await getDriveParentInfo(otherRootId);
-      if (otherInfo === 'notfound') return 'outside';
+      // 他団体のルートが見つからない場合も、このフォルダの親をたどった先にそのルートが無いかは確認する
+      if (otherInfo === 'notfound') return await checkDriveItemInsideRoot(folder.id, otherRootId);
       if (otherInfo !== 'error') {
         const folderDriveId = folder.driveId || null;
         const otherDriveId = otherInfo.driveId;

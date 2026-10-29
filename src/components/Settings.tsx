@@ -9,7 +9,8 @@ import {
   subscribeToPushNotificationsForAllOrganizations,
   unsubscribeFromPushNotificationsForAllOrganizations,
   isPushNotificationEnabled,
-  cleanupWebPushOnLogout
+  cleanupWebPushOnLogout,
+  discardWebPushPendingLogout
 } from '../utils/pushNotification';
 import { isNativeApp, initializeNativePushNotifications, removeFCMTokenFromServer } from '../utils/nativePushNotification';
 import { projectId, publicAnonKey } from '../utils/supabase/info';
@@ -724,8 +725,9 @@ export function Settings({
         alert('パスワードリセットメールを送信しました。メールに記載されたリンクからパスワードを再設定してください。\n\nセキュリティのため、ログアウトします。');
         // セキュリティのためログアウト（onAuthStateChangeでログイン画面に遷移）
         // この端末の Web Push 購読から自分の分を外してからサインアウトする（失敗してもログアウトは続ける）
-        await cleanupWebPushOnLogout();
-        await supabase.auth.signOut();
+        await cleanupWebPushOnLogout(3000, currentUserId);
+        const { error: signOutError } = await supabase.auth.signOut();
+        if (signOutError) discardWebPushPendingLogout();
       } else {
         alert(result.error || 'パスワードリセットに失敗しました');
       }

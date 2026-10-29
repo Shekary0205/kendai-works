@@ -191,6 +191,14 @@ async function unsubscribeBrowserSubscription(subscription: PushSubscription): P
 let webPushPendingLogout: { userId: string | null; endpoint: string | null } | null = null;
 
 /**
+ * サインアウトに失敗した（オフライン等でセッションが残った）ときに呼ぶ。
+ * 解除待ちの印を捨てて、後の無関係な SIGNED_OUT で購読を解除しないようにする
+ */
+export function discardWebPushPendingLogout(): void {
+  webPushPendingLogout = null;
+}
+
+/**
  * サインアウト完了時（SIGNED_OUT）に呼ぶ。ログアウトの後始末でサーバーから外せなかった場合だけ、
  * この端末のブラウザ側の購読を解除して、次にログインする人に前の人宛ての通知が届かないようにする。
  * 解除するのは、端末の持ち主がログアウトした本人（または不明）で、endpoint が後始末のときと同じ購読だけ
@@ -208,7 +216,8 @@ export async function finalizeWebPushLogout(): Promise<void> {
     if (!subscription) return;
     if (pending.endpoint && subscription.endpoint !== pending.endpoint) return;
     const owner = readPushStorage(WEB_PUSH_OWNER_KEY);
-    if (owner && pending.userId && owner !== pending.userId) return;
+    // ログアウトした人が分からない（セッション切れ）ときは、持ち主が記録されている端末の購読には触らない
+    if (owner && (!pending.userId || owner !== pending.userId)) return;
     await unsubscribeBrowserSubscription(subscription);
   } catch (error) {
     console.warn('[Web Push] Failed to unsubscribe this browser after logout:', error);
@@ -384,12 +393,12 @@ async function runWebPushResync(userId: string): Promise<void> {
  *   410 を返した時点で削除される。解除した場合は持ち主の目印も消す
  * - 失敗してもログアウトは止めない。待つのは最大 timeoutMs まで
  */
-export async function cleanupWebPushOnLogout(timeoutMs = 3000): Promise<void> {
+export async function cleanupWebPushOnLogout(timeoutMs = 3000, fallbackUserId: string | null = null): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   try {
     await Promise.race([
-      runWebPushLogoutCleanup(controller?.signal),
+      runWebPushLogoutCleanup(controller?.signal, fallbackUserId),
       new Promise<void>((resolve) => {
         timer = setTimeout(() => {
           controller?.abort();
@@ -404,13 +413,14 @@ export async function cleanupWebPushOnLogout(timeoutMs = 3000): Promise<void> {
   }
 }
 
-async function runWebPushLogoutCleanup(signal?: AbortSignal): Promise<void> {
+async function runWebPushLogoutCleanup(signal?: AbortSignal, fallbackUserId: string | null = null): Promise<void> {
   if (isNativeApp()) return;
   if (!isPushNotificationSupported()) return;
 
   const supabase = createClient();
   const { data: { session } } = await supabase.auth.getSession();
-  const userId = session?.user?.id ?? null;
+  // セッションが切れていても、画面側が分かっているログイン中のユーザーを持ち主の確認に使う
+  const userId = session?.user?.id ?? fallbackUserId ?? null;
 
   // 最初に「解除待ち」にしておき、サーバーから外せたときだけ取り消す
   // （時間切れ・失敗・セッション切れでは残り、サインアウト成功時に finalizeWebPushLogout が解除する）
@@ -418,14 +428,14 @@ async function runWebPushLogoutCleanup(signal?: AbortSignal): Promise<void> {
   webPushPendingLogout = pending;
 
   // セッションが無い（リフレッシュトークン切れ等）とサーバーの行を消せないので、解除待ちのまま終える
-  if (!session?.access_token || !userId) return;
+  if (!session?.access_token || !session.user?.id) return;
 
   // 実行中の再同期があれば終わるのを待つ（目印を消した後や削除の後に、再保存が反映されないように）
   if (webPushResyncInFlight) await webPushResyncInFlight.catch(() => {});
   // 待っている間に時間切れになった場合は、後からログインした人の購読に触らないよう、ここで止める
   if (signal?.aborted) return;
 
-  forgetWebPushSavedEndpoint(userId);
+  forgetWebPushSavedEndpoint(session.user.id);
 
   const registration = await navigator.serviceWorker.getRegistration();
   const subscription = registration ? await registration.pushManager.getSubscription() : null;
