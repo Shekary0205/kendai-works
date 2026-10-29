@@ -999,7 +999,10 @@ export function Settings({
 
       if (response.ok) {
         const result = await response.json();
-        setInviteLinks(result.links || []);
+        // サーバーは inviteLinks で返す（以前は result.links を読んでいて常に空になっていた）
+        if (Array.isArray(result.inviteLinks)) {
+          setInviteLinks(result.inviteLinks);
+        }
       }
     } catch (error) {
       console.error('Fetch invite links error:', error);
