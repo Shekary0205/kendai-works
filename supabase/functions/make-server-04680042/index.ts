@@ -15478,6 +15478,8 @@ const NOTIFICATION_FEATURE: Record<string, string> = {
   expense_settled: 'accounting',
   expense_settlement_review: 'accounting',
   expense_settlement_rejected: 'accounting',
+  income_submitted: 'accounting',
+  income_confirmed: 'accounting',
 };
 
 // 受信者の機能別通知設定を確認（無効ならアプリ内通知もプッシュも作成しない）。
@@ -15550,6 +15552,8 @@ async function createNotification(
       'expense_settled',
       'expense_settlement_review',
       'expense_settlement_rejected',
+      'income_submitted',
+      'income_confirmed',
       'event_participant',
     ];
     if (pushNotificationTypes.includes(type)) {
@@ -23163,6 +23167,443 @@ app.patch('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/
   } catch (error) {
     console.error('Settle update error:', error);
     return c.json({ error: '決算内容の修正に失敗しました' }, 500);
+  }
+});
+
+// ==============================
+// 収入報告（会計記入様式２（収入））
+// ==============================
+//   協賛金・企画売上などの収入を「収入報告書」1 枚単位で登録する（migration 036: income_reports）。
+//   登録はメンバー全員。入金確認・確認の取り消しは会計担当・管理者。
+//   編集・削除は会計担当・管理者はいつでも、登録者本人は入金確認前だけ。
+//   入金確認済みの報告を編集すると入金確認待ちに戻す（確認した内容と変わってしまうため）。
+//   入金確認と編集の保存は画面で見ていた版（expectedRevision）を条件にし、違えば 409 (INCOME_CHANGED)。
+//   ⚠️ income_reports は migration 036 で作成。Edge デプロイより前に適用すること。
+const INCOME_CATEGORIES = ['sales', 'sponsorship', 'other'];
+const INCOME_METHODS = ['cash', 'transfer', 'other'];
+const INCOME_ATTACHMENTS = ['receipt_copy', 'transfer_statement', 'change_sheet', 'other'];
+const INCOME_MAX_ITEMS = 100;
+const INCOME_MAX_AMOUNT = 100_000_000;
+const INCOME_ID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+const INCOME_CHANGED_ERROR = {
+  error: '収入報告の内容または状態が変わりました。画面を更新して最新の内容を確認してから、もう一度操作してください',
+  code: 'INCOME_CHANGED',
+};
+
+// 'YYYY-MM-DD' として実在する日付か
+function isValidIncomeDate(s: unknown): s is string {
+  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(`${s}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
+
+// 登録・編集の body を検証し、income_reports に書き込む形にする。不備があれば { error } を返す
+function parseIncomeReportBody(body: any): { error: string } | { value: Record<string, unknown> & { department: string; total_amount: number } } {
+  const department = String(body?.department ?? '').trim();
+  if (!department) return { error: '部門（担当）を入力してください' };
+  if (department.length > 50) return { error: '部門（担当）は50文字以内で入力してください' };
+
+  const reportDate = String(body?.reportDate ?? '');
+  if (!isValidIncomeDate(reportDate)) return { error: '記入日を正しく入力してください' };
+
+  const rawItems = body?.items;
+  if (!Array.isArray(rawItems) || rawItems.length === 0) return { error: '収入明細を1件以上入力してください' };
+  if (rawItems.length > INCOME_MAX_ITEMS) return { error: `収入明細は${INCOME_MAX_ITEMS}件までです` };
+
+  const items: { date: string; category: string; source: string; method: string; amount: number; note: string }[] = [];
+  for (let i = 0; i < rawItems.length; i++) {
+    const it = rawItems[i] || {};
+    const row = `収入明細の${i + 1}行目`;
+    const date = String(it.date ?? '');
+    if (!isValidIncomeDate(date)) return { error: `${row}の入金日を入力してください` };
+    const category = String(it.category ?? '');
+    if (!INCOME_CATEGORIES.includes(category)) return { error: `${row}の区分を選んでください` };
+    const source = String(it.source ?? '').trim();
+    if (!source) return { error: `${row}の内容・入金元を入力してください` };
+    if (source.length > 100) return { error: `${row}の内容・入金元は100文字以内で入力してください` };
+    const method = String(it.method ?? '');
+    if (!INCOME_METHODS.includes(method)) return { error: `${row}の入金方法を選んでください` };
+    const amount = Number(it.amount);
+    if (!Number.isInteger(amount) || amount <= 0 || amount > INCOME_MAX_AMOUNT) {
+      return { error: `${row}の金額を正しく入力してください` };
+    }
+    const note = String(it.note ?? '').trim();
+    if (note.length > 100) return { error: `${row}の備考は100文字以内で入力してください` };
+    items.push({ date, category, source, method, amount, note });
+  }
+
+  // 添付書類は既知のキーだけ、様式の並び順で保存する。「その他」の内容はその他にチェックがある時だけ残す
+  const attachments = Array.isArray(body?.attachments)
+    ? INCOME_ATTACHMENTS.filter(key => body.attachments.includes(key))
+    : [];
+  const attachmentOther = String(body?.attachmentOther ?? '').trim();
+  if (attachmentOther.length > 50) return { error: '添付書類の「その他」は50文字以内で入力してください' };
+  const remarks = String(body?.remarks ?? '').trim();
+  if (remarks.length > 1000) return { error: '特記事項は1000文字以内で入力してください' };
+
+  return {
+    value: {
+      department,
+      report_date: reportDate,
+      items,
+      total_amount: items.reduce((sum, it) => sum + it.amount, 0),
+      attachments,
+      attachment_other: attachments.includes('other') && attachmentOther ? attachmentOther : null,
+      remarks: remarks || null,
+    },
+  };
+}
+
+// 応答の数値をそろえる（bigint の total_amount は文字列で返ることがある）
+const normalizeIncomeReport = (r: any) => ({
+  ...r,
+  total_amount: Number(r.total_amount || 0),
+  revision: Number(r.revision || 0),
+  items: Array.isArray(r.items) ? r.items.map((it: any) => ({ ...it, amount: Number(it?.amount || 0) })) : [],
+  attachments: Array.isArray(r.attachments) ? r.attachments : [],
+});
+
+// 収入ルート共通の認証と所属確認。失敗時は { response } を返す。
+// 書き込み系（fresh = true）は本人の最新の名前を記録するため Auth サーバーに問い合わせる
+async function authorizeIncomeRequest(c: any, fresh: boolean) {
+  const organizationId = c.req.param('organizationId');
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+  if (!accessToken) {
+    return { response: c.json({ error: 'Unauthorized: トークンが必要です' }, 401) };
+  }
+
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+
+  const { data: { user }, error: authError } = fresh
+    ? await getAuthUserFresh(accessToken)
+    : await supabase.auth.getUser(accessToken);
+  if (authError || !user) {
+    return { response: c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401) };
+  }
+
+  const { data: membership } = await supabase
+    .from('organization_members')
+    .select('role')
+    .eq('user_id', user.id)
+    .eq('organization_id', organizationId)
+    .single();
+  if (!membership) {
+    return { response: c.json({ error: '権限がありません' }, 403) };
+  }
+
+  return {
+    supabase,
+    user,
+    organizationId,
+    // 入金確認・確認の取り消しと、入金確認後の編集・削除ができる人
+    isManager: membership.role === 'admin' || membership.role === 'accountant',
+  };
+}
+
+// 対象の収入報告を取得する（ID の形式が違う・別団体・存在しない場合は null）
+async function fetchIncomeReport(supabase: any, organizationId: string, incomeId: string) {
+  if (!INCOME_ID_RE.test(incomeId)) return null;
+  const { data, error } = await supabase
+    .from('income_reports')
+    .select('*')
+    .eq('id', incomeId)
+    .eq('organization_id', organizationId)
+    .maybeSingle();
+  if (error) throw error;
+  return data;
+}
+
+// 19. GET /accounting/:organizationId/incomes — 収入報告一覧（全メンバー）
+app.get('/make-server-04680042/accounting/:organizationId/incomes', async (c) => {
+  const auth = await authorizeIncomeRequest(c, false);
+  if ('response' in auth) return auth.response;
+  const { supabase, organizationId } = auth;
+
+  try {
+    // PostgREST は 1 回の応答を 1000 行で打ち切るので、ページングして全件取る
+    const PAGE_SIZE = 1000;
+    const rows: any[] = [];
+    for (let from = 0; ; from += PAGE_SIZE) {
+      const { data, error } = await supabase
+        .from('income_reports')
+        .select('*')
+        .eq('organization_id', organizationId)
+        .order('report_date', { ascending: false })
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: true })
+        .range(from, from + PAGE_SIZE - 1);
+      if (error) throw error;
+      rows.push(...(data || []));
+      if (!data || data.length < PAGE_SIZE) break;
+    }
+
+    return c.json({ incomes: rows.map(normalizeIncomeReport) });
+  } catch (error) {
+    console.error('Income reports fetch error:', error);
+    return c.json({ error: '収入報告の取得に失敗しました' }, 500);
+  }
+});
+
+// 20. POST /accounting/:organizationId/incomes — 収入報告の登録（全メンバー）
+//   body: { department, reportDate, items: [{ date, category, source, method, amount, note }], attachments, attachmentOther, remarks }
+app.post('/make-server-04680042/accounting/:organizationId/incomes', async (c) => {
+  const auth = await authorizeIncomeRequest(c, true);
+  if ('response' in auth) return auth.response;
+  const { supabase, user, organizationId } = auth;
+
+  try {
+    const parsed = parseIncomeReportBody(await c.req.json().catch(() => null));
+    if ('error' in parsed) {
+      return c.json({ error: parsed.error }, 400);
+    }
+
+    const userName = user.user_metadata?.name || 'ユーザー';
+    const { data: income, error } = await supabase
+      .from('income_reports')
+      .insert({
+        organization_id: organizationId,
+        ...parsed.value,
+        status: 'pending',
+        created_by: user.id,
+        created_by_name: userName,
+      })
+      .select()
+      .single();
+
+    if (error) throw error;
+
+    // 会計担当・管理者に入金確認を依頼（プッシュ通知あり）
+    const message = `${userName}さんが収入報告（${parsed.value.department}・¥${parsed.value.total_amount.toLocaleString()}）を登録しました。入金を確認してください`;
+    await notifyAccountants(
+      supabase, organizationId, 'income_submitted',
+      '収入報告の入金確認依頼', message,
+      user.id, userName, income.id, 'accounting',
+    );
+    await notifyAdmins(
+      supabase, organizationId, 'income_submitted',
+      '収入報告の入金確認依頼', message,
+      user.id, userName, income.id, 'accounting',
+    );
+
+    return c.json({ success: true, income: normalizeIncomeReport(income) });
+  } catch (error) {
+    console.error('Income report creation error:', error);
+    return c.json({ error: '収入の登録に失敗しました' }, 500);
+  }
+});
+
+// 21. PUT /accounting/:organizationId/incomes/:incomeId — 収入報告の編集（登録者本人は入金確認前のみ・会計担当・管理者）
+//   body: 登録と同じ形 + expectedRevision（画面で見ていた版）。入金確認済みだった場合は入金確認待ちに戻る
+app.put('/make-server-04680042/accounting/:organizationId/incomes/:incomeId', async (c) => {
+  const auth = await authorizeIncomeRequest(c, true);
+  if ('response' in auth) return auth.response;
+  const { supabase, user, organizationId, isManager } = auth;
+  const incomeId = c.req.param('incomeId');
+
+  try {
+    const body = await c.req.json().catch(() => null);
+    const current = await fetchIncomeReport(supabase, organizationId, incomeId);
+    if (!current) {
+      return c.json({ error: '収入報告が見つかりません' }, 404);
+    }
+
+    const isOwner = current.created_by === user.id;
+    if (!isManager && !(isOwner && current.status === 'pending')) {
+      return c.json({
+        error: isOwner
+          ? '入金確認済みの収入報告は会計担当または管理者のみ編集できます'
+          : '収入報告の編集は登録者本人・会計担当・管理者のみ行えます',
+      }, 403);
+    }
+
+    if (!sameRevision(body?.expectedRevision, current.revision)) {
+      return c.json(INCOME_CHANGED_ERROR, 409);
+    }
+
+    const parsed = parseIncomeReportBody(body);
+    if ('error' in parsed) {
+      return c.json({ error: parsed.error }, 400);
+    }
+
+    const currentRevision = Number(current.revision ?? 0);
+    // 取得後に他の人が編集・入金確認していたら更新しない（0 行 → 409）
+    const { data: updatedRows, error } = await supabase
+      .from('income_reports')
+      .update({
+        ...parsed.value,
+        status: 'pending',
+        confirmed_by: null,
+        confirmed_by_name: null,
+        confirmed_at: null,
+        revision: currentRevision + 1,
+        updated_by_name: user.user_metadata?.name || 'ユーザー',
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', incomeId)
+      .eq('organization_id', organizationId)
+      .eq('status', current.status)
+      .eq('revision', currentRevision)
+      .select();
+
+    if (error) throw error;
+    if (!updatedRows || updatedRows.length === 0) {
+      return c.json(INCOME_CHANGED_ERROR, 409);
+    }
+
+    return c.json({ success: true, income: normalizeIncomeReport(updatedRows[0]) });
+  } catch (error) {
+    console.error('Income report update error:', error);
+    return c.json({ error: '収入報告の更新に失敗しました' }, 500);
+  }
+});
+
+// 22. DELETE /accounting/:organizationId/incomes/:incomeId — 収入報告の削除（登録者本人は入金確認前のみ・会計担当・管理者）
+app.delete('/make-server-04680042/accounting/:organizationId/incomes/:incomeId', async (c) => {
+  const auth = await authorizeIncomeRequest(c, true);
+  if ('response' in auth) return auth.response;
+  const { supabase, user, organizationId, isManager } = auth;
+  const incomeId = c.req.param('incomeId');
+
+  try {
+    const current = await fetchIncomeReport(supabase, organizationId, incomeId);
+    if (!current) {
+      return c.json({ error: '収入報告が見つかりません' }, 404);
+    }
+
+    const isOwner = current.created_by === user.id;
+    if (!isManager && !(isOwner && current.status === 'pending')) {
+      return c.json({
+        error: isOwner
+          ? '入金確認済みの収入報告は会計担当または管理者のみ削除できます'
+          : '収入報告の削除は登録者本人・会計担当・管理者のみ行えます',
+      }, 403);
+    }
+
+    let query = supabase
+      .from('income_reports')
+      .delete()
+      .eq('id', incomeId)
+      .eq('organization_id', organizationId);
+    // 本人の削除は、取得後に入金確認されていたら行わない
+    if (!isManager) query = query.eq('status', 'pending');
+    const { data: deletedRows, error } = await query.select('id');
+
+    if (error) throw error;
+    if (!deletedRows || deletedRows.length === 0) {
+      return c.json(INCOME_CHANGED_ERROR, 409);
+    }
+
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('Income report delete error:', error);
+    return c.json({ error: '収入報告の削除に失敗しました' }, 500);
+  }
+});
+
+// 23. POST /accounting/:organizationId/incomes/:incomeId/confirm — 入金確認（会計担当・管理者）
+//   body: { expectedRevision }。確認した人が収入報告書の「入金確認者」になる
+app.post('/make-server-04680042/accounting/:organizationId/incomes/:incomeId/confirm', async (c) => {
+  const auth = await authorizeIncomeRequest(c, true);
+  if ('response' in auth) return auth.response;
+  const { supabase, user, organizationId, isManager } = auth;
+  const incomeId = c.req.param('incomeId');
+
+  if (!isManager) {
+    return c.json({ error: '入金確認は会計担当または管理者のみが行えます' }, 403);
+  }
+
+  try {
+    const body = await c.req.json().catch(() => null);
+    const current = await fetchIncomeReport(supabase, organizationId, incomeId);
+    if (!current) {
+      return c.json({ error: '収入報告が見つかりません' }, 404);
+    }
+    // 確認者が見ていた内容から変わっていたら（編集・他の人の確認）確認しない
+    if (current.status !== 'pending' || !sameRevision(body?.expectedRevision, current.revision)) {
+      return c.json(INCOME_CHANGED_ERROR, 409);
+    }
+
+    const confirmerName = user.user_metadata?.name || 'ユーザー';
+    const nowIso = new Date().toISOString();
+    const { data: updatedRows, error } = await supabase
+      .from('income_reports')
+      .update({
+        status: 'confirmed',
+        confirmed_by: user.id,
+        confirmed_by_name: confirmerName,
+        confirmed_at: nowIso,
+        updated_at: nowIso,
+      })
+      .eq('id', incomeId)
+      .eq('organization_id', organizationId)
+      .eq('status', 'pending')
+      .eq('revision', Number(current.revision ?? 0))
+      .select();
+
+    if (error) throw error;
+    if (!updatedRows || updatedRows.length === 0) {
+      return c.json(INCOME_CHANGED_ERROR, 409);
+    }
+
+    if (current.created_by !== user.id) {
+      await createNotification(
+        supabase, current.created_by, organizationId, 'income_confirmed',
+        '収入の入金が確認されました',
+        `収入報告（${current.department}・¥${Number(current.total_amount || 0).toLocaleString()}）の入金が${confirmerName}によって確認されました`,
+        user.id, confirmerName, current.id, 'accounting',
+      );
+    }
+
+    return c.json({ success: true, income: normalizeIncomeReport(updatedRows[0]) });
+  } catch (error) {
+    console.error('Income report confirm error:', error);
+    return c.json({ error: '入金確認に失敗しました' }, 500);
+  }
+});
+
+// 24. POST /accounting/:organizationId/incomes/:incomeId/unconfirm — 入金確認の取り消し（会計担当・管理者）
+app.post('/make-server-04680042/accounting/:organizationId/incomes/:incomeId/unconfirm', async (c) => {
+  const auth = await authorizeIncomeRequest(c, true);
+  if ('response' in auth) return auth.response;
+  const { supabase, organizationId, isManager } = auth;
+  const incomeId = c.req.param('incomeId');
+
+  if (!isManager) {
+    return c.json({ error: '入金確認の取り消しは会計担当または管理者のみが行えます' }, 403);
+  }
+
+  try {
+    const current = await fetchIncomeReport(supabase, organizationId, incomeId);
+    if (!current) {
+      return c.json({ error: '収入報告が見つかりません' }, 404);
+    }
+
+    const { data: updatedRows, error } = await supabase
+      .from('income_reports')
+      .update({
+        status: 'pending',
+        confirmed_by: null,
+        confirmed_by_name: null,
+        confirmed_at: null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', incomeId)
+      .eq('organization_id', organizationId)
+      .eq('status', 'confirmed')
+      .select();
+
+    if (error) throw error;
+    if (!updatedRows || updatedRows.length === 0) {
+      return c.json(INCOME_CHANGED_ERROR, 409);
+    }
+
+    return c.json({ success: true, income: normalizeIncomeReport(updatedRows[0]) });
+  } catch (error) {
+    console.error('Income report unconfirm error:', error);
+    return c.json({ error: '入金確認の取り消しに失敗しました' }, 500);
   }
 });
 

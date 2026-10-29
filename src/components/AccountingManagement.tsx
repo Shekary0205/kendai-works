@@ -1,11 +1,16 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { ArrowLeft, Plus, Loader2, Wallet, CheckCircle2, XCircle, Clock, ChevronRight, FileText, Trash2, Download, Camera, ImagePlus, X, Receipt, RotateCcw, AlertTriangle, Settings, Tag, Pencil } from 'lucide-react';
+import { ArrowLeft, Plus, Loader2, Wallet, CheckCircle2, XCircle, Clock, ChevronRight, FileText, Trash2, Download, Camera, ImagePlus, X, Receipt, RotateCcw, AlertTriangle, Settings, Tag, Pencil, HandCoins } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { fetchSWR, getCached, updateCachedData } from '../utils/dataCache';
 import { authedFetch } from '../utils/authedFetch';
 import { useScrollMemory } from '../hooks/useScrollMemory';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
+import {
+  useIncomeReports, createIncomeForm, incomeFormFromReport, buildIncomePayload, exportIncomeReportDocx,
+  IncomeSummaryCard, IncomeListView, IncomeFormView, IncomeDetailView,
+  type IncomeReport, type IncomeFormState,
+} from './AccountingIncome';
 // ExcelJSは動的インポートで遅延ロード（初回ロード時間短縮のため）
 
 interface BudgetItem {
@@ -133,7 +138,9 @@ interface AccountingManagementProps {
 
 // 予算項目登録は独立したビューではなく、会計管理ヘッダー右上の設定モーダル内のページになった
 // 'editExpense' = 支出伺いの編集（修正して再提出）。登録フォーム（addExpense）の画面と state を共用する
-type ViewType = 'list' | 'addExpense' | 'budgetDetail' | 'expenseDetail' | 'editExpense';
+// 'incomeList' / 'addIncome' / 'editIncome' / 'incomeDetail' = 収入（収入報告書）の一覧・登録・編集・詳細（AccountingIncome.tsx）
+type ViewType = 'list' | 'addExpense' | 'budgetDetail' | 'expenseDetail' | 'editExpense'
+  | 'incomeList' | 'addIncome' | 'editIncome' | 'incomeDetail';
 
 // 支出伺いフォームの内訳 1 行（入力中の値なので数値も文字列で持つ）
 type ExpenseFormItem = { name: string; unitPrice: string; quantity: string; note: string };
@@ -409,6 +416,18 @@ export function AccountingManagement({
   const purchaseReceiptFileRef = useRef<HTMLInputElement>(null);
   const purchaseReceiptCameraRef = useRef<HTMLInputElement>(null);
 
+  // 収入（収入報告書）: 一覧と API 呼び出しは useIncomeReports、画面遷移はこのコンポーネントで管理する
+  const incomeApi = useIncomeReports(apiBase);
+  const [selectedIncome, setSelectedIncome] = useState<IncomeReport | null>(null);
+  // 収入登録フォームの下書き（登録画面を戻るで離れても入力内容を残す）と、編集中の収入報告・編集フォーム
+  const [incomeForm, setIncomeForm] = useState<IncomeFormState>(createIncomeForm);
+  const [editingIncome, setEditingIncome] = useState<IncomeReport | null>(null);
+  const [incomeEditForm, setIncomeEditForm] = useState<IncomeFormState | null>(null);
+  const [incomeSubmitting, setIncomeSubmitting] = useState(false);
+  const [incomeBusy, setIncomeBusy] = useState(false);
+  // 収入報告の編集・削除: 会計担当・管理者はいつでも、登録者本人は入金確認前のみ（サーバーと同じ判定）
+  const canEditIncome = (r: IncomeReport) => isAdmin || isAccountant || (r.created_by === currentUserId && r.status === 'pending');
+
   // 予算項目一覧取得（キャッシュファースト）
   const fetchBudgetItems = async () => {
     try {
@@ -502,6 +521,10 @@ export function AccountingManagement({
   selectedBudgetRef.current = selectedBudget;
   const selectedExpenseRef = useRef(selectedExpense);
   selectedExpenseRef.current = selectedExpense;
+  const selectedIncomeRef = useRef(selectedIncome);
+  selectedIncomeRef.current = selectedIncome;
+  const editingIncomeRef = useRef(editingIncome);
+  editingIncomeRef.current = editingIncome;
 
   useEffect(() => {
     const handler = (event: PopStateEvent) => {
@@ -519,6 +542,23 @@ export function AccountingManagement({
         } catch {}
         setView(shown);
       };
+      // 収入: 一覧 → 詳細 → 編集。データが無い（進むボタンで到達した等）場合は一段手前を表示する
+      if (target === 'incomeList') {
+        setSelectedIncome(null);
+        setView('incomeList');
+        return;
+      }
+      if (target === 'addIncome') { setView('addIncome'); return; }
+      if (target === 'incomeDetail') {
+        if (selectedIncomeRef.current) { setView('incomeDetail'); return; }
+        showInstead('incomeList');
+        return;
+      }
+      if (target === 'editIncome') {
+        if (editingIncomeRef.current) { setView('editIncome'); return; }
+        showInstead(selectedIncomeRef.current ? 'incomeDetail' : 'incomeList');
+        return;
+      }
       if (target === 'editExpense') {
         // 編集中のデータが無い（編集画面から戻った後に進むボタンで到達した等）場合は編集を再開できないので詳細へ
         if (editingExpenseRef.current) { setView('editExpense'); return; }
@@ -541,6 +581,7 @@ export function AccountingManagement({
       }
       if (target === 'addExpense') { setView('addExpense'); return; }
       setSelectedBudget(null);
+      setSelectedIncome(null);
       setView('list');
     };
     window.addEventListener('popstate', handler);
@@ -560,6 +601,21 @@ export function AccountingManagement({
     setExpenseCategoryId(draft ? draft.categoryId : '');
     setEditingExpense(null);
   }, [view]);
+
+  // 収入報告の編集画面から離れたら（戻る・保存完了など）、編集対象と編集フォームを外す
+  // （登録フォームの下書き incomeForm とは別 state なので、下書きはそのまま残る）
+  useEffect(() => {
+    if (view === 'editIncome' || !editingIncome) return;
+    setEditingIncome(null);
+    setIncomeEditForm(null);
+  }, [view]);
+
+  // 収入一覧が更新されたら（入金確認・他の人の編集など）、表示中の詳細も最新の内容にそろえる
+  useEffect(() => {
+    if (!selectedIncome) return;
+    const latest = incomeApi.incomes.find(r => r.id === selectedIncome.id);
+    if (latest && latest !== selectedIncome) setSelectedIncome(latest);
+  }, [incomeApi.incomes]);
 
   // 'list' 以外の view へ遷移する時に history.pushState する共通ヘルパ（クリックハンドラから同期的に呼ぶ）
   const pushAccViewState = (nextView: ViewType) => {
@@ -1765,6 +1821,91 @@ export function AccountingManagement({
     }
   };
 
+  // ===== 収入（収入報告書） =====
+  const openIncomeList = () => {
+    pushAccViewState('incomeList');
+    setView('incomeList');
+  };
+  const openAddIncome = () => {
+    pushAccViewState('addIncome');
+    setView('addIncome');
+  };
+  const openIncomeDetail = (report: IncomeReport) => {
+    setSelectedIncome(report);
+    pushAccViewState('incomeDetail');
+    setView('incomeDetail');
+  };
+  const startEditIncome = (report: IncomeReport) => {
+    setEditingIncome(report);
+    setIncomeEditForm(incomeFormFromReport(report));
+    pushAccViewState('editIncome');
+    setView('editIncome');
+  };
+
+  // 収入登録 / 収入報告の編集の保存
+  const handleSubmitIncome = async () => {
+    if (incomeSubmitting) return;
+    const isEdit = view === 'editIncome';
+    if (isEdit && (!editingIncome || !incomeEditForm)) return;
+    const payload = buildIncomePayload(isEdit && incomeEditForm ? incomeEditForm : incomeForm);
+    if (!payload) return;
+    setIncomeSubmitting(true);
+    try {
+      if (isEdit && editingIncome) {
+        const updated = await incomeApi.updateIncome(editingIncome, payload);
+        if (!updated) return;
+        setSelectedIncome(updated);
+        alert(editingIncome.status === 'confirmed'
+          ? '保存しました。入金確認待ちに戻りました。'
+          : '保存しました。');
+        goBackFromView('editIncome', 'incomeDetail');
+      } else {
+        const created = await incomeApi.createIncome(payload);
+        if (!created) return;
+        alert('収入を登録しました。会計担当の入金確認をお待ちください。');
+        setIncomeForm(createIncomeForm());
+        goBackFromView('addIncome', 'list');
+      }
+    } finally {
+      setIncomeSubmitting(false);
+    }
+  };
+
+  // 入金確認 / 確認の取り消し / 削除（詳細画面）
+  const runIncomeAction = async (action: () => Promise<unknown>) => {
+    if (incomeBusy) return;
+    setIncomeBusy(true);
+    try {
+      await action();
+    } finally {
+      setIncomeBusy(false);
+    }
+  };
+  const handleConfirmIncome = (report: IncomeReport) => runIncomeAction(async () => {
+    if (!confirm(`この収入報告（${formatCurrency(report.total_amount)}）の入金を確認済みにしますか？\nあなたが入金確認者として記録されます。`)) return;
+    const updated = await incomeApi.confirmIncome(report);
+    if (updated) setSelectedIncome(updated);
+  });
+  const handleUnconfirmIncome = (report: IncomeReport) => runIncomeAction(async () => {
+    if (!confirm('入金確認を取り消して、入金確認待ちに戻しますか？')) return;
+    const updated = await incomeApi.unconfirmIncome(report);
+    if (updated) setSelectedIncome(updated);
+  });
+  const handleDeleteIncome = (report: IncomeReport) => runIncomeAction(async () => {
+    if (!confirm(`収入報告「${report.department}」（${formatCurrency(report.total_amount)}）を削除しますか？\nこの操作は取り消せません。`)) return;
+    if (!(await incomeApi.deleteIncome(report))) return;
+    alert('収入報告を削除しました');
+    goBackFromView('incomeDetail', 'incomeList');
+  });
+  const handleExportIncome = async (report: IncomeReport) => {
+    try {
+      await exportIncomeReportDocx(report, organizationName);
+    } catch (error) {
+      console.error('Income report export error:', error);
+      alert('収入報告書の出力に失敗しました');
+    }
+  };
+
   const formatDate = (dateStr: string) => {
     return new Date(dateStr).toLocaleDateString('ja-JP', { year: 'numeric', month: 'short', day: 'numeric' });
   };
@@ -2318,6 +2459,14 @@ export function AccountingManagement({
               <FileText className="w-4 h-4" />
               支出伺い登録
             </button>
+            {/* 収入登録: 協賛金・企画売上などの収入を収入報告書の形で登録する（AccountingIncome.tsx） */}
+            <button
+              onClick={openAddIncome}
+              className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-600 text-white rounded-lg hover:from-green-600 hover:to-emerald-700 transition-all text-sm"
+            >
+              <HandCoins className="w-4 h-4" />
+              収入登録
+            </button>
           </div>
         </div>
 
@@ -2352,6 +2501,9 @@ export function AccountingManagement({
             </div>
           )}
         </div>
+
+        {/* 団体全体の収入（入金確認済み）。タップで収入一覧へ */}
+        <IncomeSummaryCard incomes={incomeApi.incomes} loading={incomeApi.loading} onOpen={openIncomeList} />
 
         {/* 予算項目テーブル */}
         <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
@@ -2792,6 +2944,53 @@ export function AccountingManagement({
           </div>
         )}
       </div>
+    );
+  }
+
+  // ===== ビュー: 収入一覧 / 収入登録・編集 / 収入報告書の詳細（AccountingIncome.tsx） =====
+  if (view === 'incomeList') {
+    return (
+      <IncomeListView
+        rootRef={scrollMemoryRef}
+        organizationName={organizationName}
+        incomes={incomeApi.incomes}
+        loading={incomeApi.loading}
+        onBack={() => window.history.back()}
+        onAdd={openAddIncome}
+        onOpen={openIncomeDetail}
+      />
+    );
+  }
+  if (view === 'addIncome' || (view === 'editIncome' && editingIncome && incomeEditForm)) {
+    const isEditIncome = view === 'editIncome' && !!editingIncome && !!incomeEditForm;
+    return (
+      <IncomeFormView
+        form={isEditIncome && incomeEditForm ? incomeEditForm : incomeForm}
+        onChange={isEditIncome ? setIncomeEditForm : setIncomeForm}
+        editTarget={isEditIncome ? editingIncome : null}
+        creatorName={isEditIncome && editingIncome ? (editingIncome.created_by_name || '') : currentUserName}
+        departmentSuggestions={Array.from(new Set<string>(incomeApi.incomes.map(r => r.department))).slice(0, 30)}
+        submitting={incomeSubmitting}
+        onBack={() => window.history.back()}
+        onSubmit={handleSubmitIncome}
+      />
+    );
+  }
+  if (view === 'incomeDetail' && selectedIncome) {
+    return (
+      <IncomeDetailView
+        rootRef={scrollMemoryRef}
+        report={selectedIncome}
+        canManage={isAdmin || isAccountant}
+        canEdit={canEditIncome(selectedIncome)}
+        busy={incomeBusy}
+        onBack={() => window.history.back()}
+        onConfirm={() => handleConfirmIncome(selectedIncome)}
+        onUnconfirm={() => handleUnconfirmIncome(selectedIncome)}
+        onEdit={() => startEditIncome(selectedIncome)}
+        onDelete={() => handleDeleteIncome(selectedIncome)}
+        onExport={() => handleExportIncome(selectedIncome)}
+      />
     );
   }
 
