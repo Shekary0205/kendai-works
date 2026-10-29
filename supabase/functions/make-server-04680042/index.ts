@@ -6629,8 +6629,15 @@ app.post("/make-server-04680042/projects/:organizationId", async (c) => {
     if (assigneeIds != null && !Array.isArray(assigneeIds)) {
       return c.json({ error: '担当者の指定が不正です' }, 400);
     }
-    if (assigneeIds && assigneeIds.length > 0) {
-      const invalidAssigneeIds = await findInvalidAssigneeIds(supabase, organizationId, assigneeIds);
+    // 重複を除いた担当者 (同じユーザーを並べて担当通知を大量に送れないように。以降はこちらだけを使う)
+    const uniqueAssigneeIds: string[] = Array.isArray(assigneeIds)
+      ? [...new Set<string>(assigneeIds.filter((x: unknown): x is string => typeof x === 'string'))]
+      : [];
+    if (uniqueAssigneeIds.length > 200) {
+      return c.json({ error: '担当者が多すぎます' }, 400);
+    }
+    if (uniqueAssigneeIds.length > 0) {
+      const invalidAssigneeIds = await findInvalidAssigneeIds(supabase, organizationId, uniqueAssigneeIds);
       if (invalidAssigneeIds.length > 0) {
         return c.json({ error: '担当者に指定できないユーザーが含まれています' }, 400);
       }
@@ -6660,8 +6667,8 @@ app.post("/make-server-04680042/projects/:organizationId", async (c) => {
     }
 
     // 担当者追加
-    if (assigneeIds && assigneeIds.length > 0) {
-      const assigneeInserts = assigneeIds.map((userId: string) => ({
+    if (uniqueAssigneeIds.length > 0) {
+      const assigneeInserts = uniqueAssigneeIds.map((userId: string) => ({
         project_id: project.id,
         user_id: userId,
       }));
@@ -6677,7 +6684,7 @@ app.post("/make-server-04680042/projects/:organizationId", async (c) => {
       // 担当者（自分以外）に通知を送信
       if (shouldNotify) {
         const creatorName = user.user_metadata?.name || user.email;
-        for (const assigneeId of assigneeIds) {
+        for (const assigneeId of uniqueAssigneeIds) {
           if (assigneeId !== user.id) {
             await createNotification(
               supabase,
@@ -8458,7 +8465,14 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId", async (c) =
     if (assigneeIds != null && !Array.isArray(assigneeIds)) {
       return c.json({ error: '担当者の指定が不正です' }, 400);
     }
-    if (assigneeIds && assigneeIds.length > 0) {
+    // 重複を除いた担当者 (以降はこちらだけを使う)
+    const uniqueAssigneeIds: string[] = Array.isArray(assigneeIds)
+      ? [...new Set<string>(assigneeIds.filter((x: unknown): x is string => typeof x === 'string'))]
+      : [];
+    if (uniqueAssigneeIds.length > 200) {
+      return c.json({ error: '担当者が多すぎます' }, 400);
+    }
+    if (uniqueAssigneeIds.length > 0) {
       const { data: currentAssignees, error: currentAssigneesError } = await supabase
         .from('project_assignees')
         .select('user_id')
@@ -8468,7 +8482,7 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId", async (c) =
         return c.json({ error: 'プロジェクトの更新に失敗しました' }, 500);
       }
       const invalidAssigneeIds = await findInvalidAssigneeIds(
-        supabase, access.project.organization_id, assigneeIds,
+        supabase, access.project.organization_id, uniqueAssigneeIds,
         (currentAssignees || []).map((a: { user_id: string }) => a.user_id),
       );
       if (invalidAssigneeIds.length > 0) {
@@ -8502,8 +8516,8 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId", async (c) =
       .delete()
       .eq('project_id', projectId);
 
-    if (assigneeIds && assigneeIds.length > 0) {
-      const assigneeInserts = assigneeIds.map((userId: string) => ({
+    if (uniqueAssigneeIds.length > 0) {
+      const assigneeInserts = uniqueAssigneeIds.map((userId: string) => ({
         project_id: projectId,
         user_id: userId,
       }));
@@ -8626,8 +8640,15 @@ app.post("/make-server-04680042/projects/:organizationId/:projectId/tasks", asyn
     if (assigneeIds != null && !Array.isArray(assigneeIds)) {
       return c.json({ error: '担当者の指定が不正です' }, 400);
     }
-    if (assigneeIds && assigneeIds.length > 0) {
-      const invalidAssigneeIds = await findInvalidAssigneeIds(supabase, access.project.organization_id, assigneeIds);
+    // 重複を除いた担当者 (同じユーザーを並べて担当通知を大量に送れないように。以降はこちらだけを使う)
+    const uniqueAssigneeIds: string[] = Array.isArray(assigneeIds)
+      ? [...new Set<string>(assigneeIds.filter((x: unknown): x is string => typeof x === 'string'))]
+      : [];
+    if (uniqueAssigneeIds.length > 200) {
+      return c.json({ error: '担当者が多すぎます' }, 400);
+    }
+    if (uniqueAssigneeIds.length > 0) {
+      const invalidAssigneeIds = await findInvalidAssigneeIds(supabase, access.project.organization_id, uniqueAssigneeIds);
       if (invalidAssigneeIds.length > 0) {
         return c.json({ error: '担当者に指定できないユーザーが含まれています' }, 400);
       }
@@ -8679,16 +8700,16 @@ app.post("/make-server-04680042/projects/:organizationId/:projectId/tasks", asyn
     // 3. 担当者追加（両方のテーブルに）
     const creatorName = user.user_metadata?.name || user.email;
 
-    if (assigneeIds && assigneeIds.length > 0) {
+    if (uniqueAssigneeIds.length > 0) {
       // project_task_assignees
-      const taskAssigneeInserts = assigneeIds.map((userId: string) => ({
+      const taskAssigneeInserts = uniqueAssigneeIds.map((userId: string) => ({
         task_id: task.id,
         user_id: userId,
       }));
       await supabase.from('task_assignees').insert(taskAssigneeInserts);
 
       // todo_assignees
-      const todoAssigneeInserts = assigneeIds.map((userId: string) => ({
+      const todoAssigneeInserts = uniqueAssigneeIds.map((userId: string) => ({
         todo_id: todo.id,
         user_id: userId,
       }));
@@ -8696,7 +8717,7 @@ app.post("/make-server-04680042/projects/:organizationId/:projectId/tasks", asyn
 
       // 担当者（自分以外）に通知を送信
       if (shouldNotify) {
-        for (const assigneeId of assigneeIds) {
+        for (const assigneeId of uniqueAssigneeIds) {
           if (assigneeId !== user.id) {
             await createNotification(
               supabase,
@@ -8780,9 +8801,15 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId
     }
 
     // 担当者は団体のメンバーか接続済み団体のメンバーに限る (現在の担当者はそのまま残せる)
+    // 重複を除いた担当者 (同じユーザーを並べて担当通知を大量に送れないように。以降はこちらだけを使う)
+    let uniqueAssigneeIds: string[] = [];
     if (assigneeIds !== undefined) {
       if (!Array.isArray(assigneeIds)) {
         return c.json({ error: '担当者の指定が不正です' }, 400);
+      }
+      uniqueAssigneeIds = [...new Set<string>(assigneeIds.filter((x: unknown): x is string => typeof x === 'string'))];
+      if (uniqueAssigneeIds.length > 200) {
+        return c.json({ error: '担当者が多すぎます' }, 400);
       }
       const { data: currentTaskAssignees, error: currentTaskAssigneesError } = await supabase
         .from('task_assignees')
@@ -8793,7 +8820,7 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId
         return c.json({ error: 'タスクの更新に失敗しました' }, 500);
       }
       const invalidAssigneeIds = await findInvalidAssigneeIds(
-        supabase, access.project.organization_id, assigneeIds,
+        supabase, access.project.organization_id, uniqueAssigneeIds,
         (currentTaskAssignees || []).map((a: { user_id: string }) => a.user_id),
       );
       if (invalidAssigneeIds.length > 0) {
@@ -8805,6 +8832,8 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId
 
     // 履歴記録用のtodoId（todo_idがある場合はそれを使用、ない場合はtaskIdを使用）
     const historyTodoId = task?.todo_id || taskId;
+    // 履歴は案件の所属団体のキーに記録する (他団体の案件の完了切り替えも同じ履歴に残し、GET history と揃える)
+    const historyOrgId = access.project.organization_id;
 
     // 更新データを構築
     const updateData: Record<string, unknown> = {};
@@ -8830,7 +8859,7 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId
       // completedの変更（ステータス変更）
       if (completed !== undefined && task.completed !== completed) {
         await recordTaskHistory(
-          organizationId,
+          historyOrgId,
           historyTodoId,
           'status_change',
           user.id,
@@ -8844,7 +8873,7 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId
       // タイトルの変更
       if (title !== undefined && task.title !== title) {
         await recordTaskHistory(
-          organizationId,
+          historyOrgId,
           historyTodoId,
           'edit',
           user.id,
@@ -8858,7 +8887,7 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId
       // 説明の変更
       if (description !== undefined && task.description !== description) {
         await recordTaskHistory(
-          organizationId,
+          historyOrgId,
           historyTodoId,
           'edit',
           user.id,
@@ -8872,7 +8901,7 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId
       // 期限の変更
       if (dueDate !== undefined && task.due_date !== dueDate) {
         await recordTaskHistory(
-          organizationId,
+          historyOrgId,
           historyTodoId,
           'edit',
           user.id,
@@ -8886,7 +8915,7 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId
       // 場所の変更
       if (location !== undefined && task.location !== location) {
         await recordTaskHistory(
-          organizationId,
+          historyOrgId,
           historyTodoId,
           'edit',
           user.id,
@@ -8934,15 +8963,15 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId
 
       // 履歴記録用：変更前後の担当者名を取得
       const oldAssigneeNames = await getAssigneeNames(existingIds);
-      const newAssigneeNames = await getAssigneeNames(assigneeIds);
+      const newAssigneeNames = await getAssigneeNames(uniqueAssigneeIds);
 
       // 担当者が変更されたか確認
-      const assigneesChanged = JSON.stringify(existingIds.sort()) !== JSON.stringify([...assigneeIds].sort());
+      const assigneesChanged = JSON.stringify(existingIds.sort()) !== JSON.stringify([...uniqueAssigneeIds].sort());
 
       // project_task_assignees
       await supabase.from('task_assignees').delete().eq('task_id', taskId);
-      if (assigneeIds.length > 0) {
-        const taskAssigneeInserts = assigneeIds.map((userId: string) => ({
+      if (uniqueAssigneeIds.length > 0) {
+        const taskAssigneeInserts = uniqueAssigneeIds.map((userId: string) => ({
           task_id: taskId,
           user_id: userId,
         }));
@@ -8952,8 +8981,8 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId
       // todo_assignees（紐付けられたTodoがある場合）
       if (task?.todo_id) {
         await supabase.from('todo_assignees').delete().eq('todo_id', task.todo_id);
-        if (assigneeIds.length > 0) {
-          const todoAssigneeInserts = assigneeIds.map((userId: string) => ({
+        if (uniqueAssigneeIds.length > 0) {
+          const todoAssigneeInserts = uniqueAssigneeIds.map((userId: string) => ({
             todo_id: task.todo_id,
             user_id: userId,
           }));
@@ -8964,7 +8993,7 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId
       // 担当者変更の履歴を記録
       if (assigneesChanged) {
         await recordTaskHistory(
-          organizationId,
+          historyOrgId,
           historyTodoId,
           'edit',
           user.id,
@@ -8979,7 +9008,7 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId
       const assignerName = user.user_metadata?.name || user.email;
       const taskTitle = title || '（タスク）';
 
-      for (const assigneeId of assigneeIds) {
+      for (const assigneeId of uniqueAssigneeIds) {
         if (!existingIds.includes(assigneeId) && assigneeId !== user.id) {
           await createNotification(
             supabase,
@@ -9233,7 +9262,8 @@ app.post("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskI
     if (!task?.todo_id || task.project_id !== projectId) {
       return c.json({ error: 'タスクが見つかりません' }, 404);
     }
-    if (!(await getProjectAccess(supabase, user.id, organizationId, projectId))) {
+    const access = await getProjectAccess(supabase, user.id, organizationId, projectId);
+    if (!access) {
       return c.json({ error: 'このタスクにアクセスする権限がありません' }, 403);
     }
 
@@ -9292,11 +9322,12 @@ app.post("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskI
       ? content.trim().substring(0, 50) + '...'
       : content.trim();
 
+    // 通知の団体は案件の所属団体 (他団体からのコメントでも、パスの団体ではなく案件の団体の通知として届ける)
     for (const targetUserId of notificationTargets) {
       await createNotification(
         supabase,
         targetUserId,
-        organizationId,
+        access.project.organization_id,
         'task_comment',
         'タスクにコメントがつきました',
         `${commenterName}さんが「${task.title}」にコメント: ${notificationMessage}`,
@@ -10071,16 +10102,30 @@ app.get("/make-server-04680042/todos/:organizationId/:todoId/history", async (c)
 
     // todoIdがproject_tasksのIDかどうかを確認し、todo_idを取得
     let historyTodoId = todoId;
+    // 履歴の団体: 案件タスクは案件の所属団体 (タスク更新時の記録先と同じ)、それ以外はパスの団体
+    let historyOrgId = organizationId;
 
-    // まずproject_tasksテーブルでtodo_idを探す
-    const { data: projectTask } = await supabase
+    // まずproject_tasksテーブルでtodo_idを探す (取得に失敗した場合は拒否)
+    const { data: projectTask, error: projectTaskError } = await supabase
       .from('project_tasks')
       .select('todo_id, project_id')
       .eq('id', todoId)
-      .single();
+      .maybeSingle();
+    if (projectTaskError) {
+      console.error('Project task fetch error:', projectTaskError);
+      return c.json({ error: '編集履歴の取得に失敗しました' }, 500);
+    }
 
-    // 認可: 案件タスクの場合は案件へのアクセス権 (他団体の案件も閲覧可)
-    if (projectTask && !(await getProjectAccess(supabase, user.id, organizationId, projectTask.project_id))) {
+    // 認可: 案件タスクの場合は案件へのアクセス権 (他団体の案件も閲覧可)。
+    // 案件タスクの ID でない場合は todo の ID として getTodoAccess で判定
+    // (todo がパスの団体のものでそのメンバーであること。判定に失敗した場合は拒否)
+    if (projectTask) {
+      const access = await getProjectAccess(supabase, user.id, organizationId, projectTask.project_id);
+      if (!access) {
+        return c.json({ error: 'このタスクにアクセスする権限がありません' }, 403);
+      }
+      historyOrgId = access.project.organization_id;
+    } else if (!(await getTodoAccess(supabase, user.id, organizationId, todoId))) {
       return c.json({ error: 'このタスクにアクセスする権限がありません' }, 403);
     }
 
@@ -10089,14 +10134,17 @@ app.get("/make-server-04680042/todos/:organizationId/:todoId/history", async (c)
       historyTodoId = projectTask.todo_id;
     }
 
-    // KVから編集履歴を取得
-    const historyKey = `task_history:${organizationId}:${historyTodoId}`;
-    let history = await kv.get(historyKey) || [];
+    // KVから編集履歴を取得 (案件の所属団体のキー + 以前パスの団体のキーで記録された分も合わせる)
+    const historyOrgIds = [...new Set([historyOrgId, organizationId])];
+    const readHistory = async (id: string) => {
+      const lists = await Promise.all(historyOrgIds.map((orgId) => kv.get(`task_history:${orgId}:${id}`)));
+      return lists.flatMap((list) => (Array.isArray(list) ? list : []));
+    };
+    let history = await readHistory(historyTodoId);
 
     // もし履歴が見つからず、project_taskの場合はtaskId自体でも検索
     if (history.length === 0 && projectTask) {
-      const taskHistoryKey = `task_history:${organizationId}:${todoId}`;
-      history = await kv.get(taskHistoryKey) || [];
+      history = await readHistory(todoId);
     }
 
     return c.json({
