@@ -15,7 +15,7 @@ import { projectId, publicAnonKey } from './utils/supabase/info';
 import { useIOSPWA } from './hooks/useIOSPWA';
 import { prefetchDashboardData } from './utils/dataCache';
 import { setNativePushUserId } from './utils/nativePushNotification';
-import { resyncWebPushSubscription } from './utils/pushNotification';
+import { resyncWebPushSubscription, cleanupWebPushOnLogout } from './utils/pushNotification';
 import { applyTheme, bindThemeScope, fetchUserTheme, getCachedUserTheme, getThemeChoiceSeq, DEFAULT_THEME } from './utils/theme';
 
 type ScreenType = 'login' | 'register' | 'inviteLanding' | 'passwordReset' | 'updatePassword' | 'organizationSelector' | 'dashboard' | 'scheduleResponse' | 'surveyResponse';
@@ -869,6 +869,10 @@ export default function App() {
       }
       keys.forEach(k => localStorage.removeItem(k));
     } catch {}
+    // この端末の Web Push 購読から自分の分をサーバーで外し、端末の持ち主の目印も消す。
+    // 共用端末で次にログインした人に前の人宛ての通知が届かないようにするため。
+    // ブラウザの購読そのものは解除しない。最大数秒で打ち切り、失敗してもログアウトは続ける（ネイティブアプリでは何もしない）
+    await cleanupWebPushOnLogout();
     await supabase.auth.signOut();
     // サインアウト後の処理はonAuthStateChangeで処理される
   };

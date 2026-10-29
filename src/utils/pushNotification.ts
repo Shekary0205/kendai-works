@@ -134,6 +134,47 @@ async function getOrCreateCurrentSubscription(
   return subscription;
 }
 
+// この端末のブラウザ購読を、最後にサーバーへ保存したユーザー（端末の持ち主）の目印
+// 共用端末で別のユーザーがログインしたときに、前の人の購読を黙って引き継がないために使う
+const WEB_PUSH_OWNER_KEY = 'webPushOwner';
+// この端末からそのユーザーとして最後にサーバーへ保存した endpoint の目印（ユーザーごと）
+const WEB_PUSH_SAVED_ENDPOINT_KEY_PREFIX = 'webPushSavedEndpoint_';
+
+// localStorage はプライベートモードやサイトデータのブロックで例外になることがあるので、必ず try/catch で包む
+function readPushStorage(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writePushStorage(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {}
+}
+
+function removePushStorage(key: string): void {
+  try {
+    localStorage.removeItem(key);
+  } catch {}
+}
+
+// サーバーへの保存に成功したら、端末の持ち主と保存した endpoint を覚える
+function markWebPushSaved(userId: string, endpoint: string): void {
+  writePushStorage(WEB_PUSH_OWNER_KEY, userId);
+  writePushStorage(`${WEB_PUSH_SAVED_ENDPOINT_KEY_PREFIX}${userId}`, endpoint);
+}
+
+// そのユーザーの目印を消す（持ち主の目印は、そのユーザーが持ち主のときだけ消す）
+function clearWebPushMarkers(userId: string): void {
+  if (readPushStorage(WEB_PUSH_OWNER_KEY) === userId) {
+    removePushStorage(WEB_PUSH_OWNER_KEY);
+  }
+  removePushStorage(`${WEB_PUSH_SAVED_ENDPOINT_KEY_PREFIX}${userId}`);
+}
+
 /**
  * プッシュ通知を購読（単一団体用）
  *
@@ -190,26 +231,35 @@ export async function subscribeToPushNotificationsForAllOrganizations(
   }
 }
 
-// 起動時の再同期で、最後にサーバーへ保存した時刻を覚えておくキー（ユーザーごと）
-const WEB_PUSH_SYNCED_AT_KEY_PREFIX = 'webPushSyncedAt_';
-const WEB_PUSH_RESYNC_INTERVAL_MS = 24 * 60 * 60 * 1000;
+// 実行中の再同期（ログアウト時の削除の後に再保存が届かないよう、ログアウト処理はこれの完了を待つ）
 let webPushResyncInFlight: Promise<void> | null = null;
+// このアプリの読み込み中に再同期を試したユーザー（1 ユーザーにつき 1 回まで。繰り返し保存しないように）
+const webPushResyncAttemptedUsers = new Set<string>();
 
 /**
  * 起動時（ログイン済み）の Web Push 購読の再同期。ネイティブアプリ（Capacitor）では何もしない
  * - 通知が許可済みで、ブラウザに購読が既にある場合だけ動く（許可ダイアログは出さない）
+ * - 端末の持ち主が別のユーザーなら何もしない（共用端末で前の人の購読を引き継がない）
  * - 購読が古い VAPID 鍵のもの → 新しい鍵で作り直してサーバーに保存
- * - 鍵が一致 → サーバーへの再保存を 24 時間に 1 回まで行う
+ *   （持ち主の目印が無い、このリリースより前の端末は、この鍵の移行のときだけ引き継ぐ）
+ * - 鍵が一致 → この端末から最後に保存した endpoint と違う（まだ覚えていない場合も含む）ときだけ再保存する
+ *   （同じユーザーの別端末と行を取り合わないよう、時間で定期的に保存し直すことはしない）
+ * - 試すのはアプリの読み込みごとにユーザー 1 人につき 1 回まで
  * iOS などユーザー操作なしの subscribe() を拒否する環境では失敗するが、
  * その場合は設定画面のトグル（OFF 表示になる）から作り直せるので、エラーはログだけにする
  */
 export function resyncWebPushSubscription(userId: string): Promise<void> {
-  if (!webPushResyncInFlight) {
-    webPushResyncInFlight = runWebPushResync(userId).finally(() => {
-      webPushResyncInFlight = null;
-    });
-  }
-  return webPushResyncInFlight;
+  if (!userId || webPushResyncAttemptedUsers.has(userId)) return Promise.resolve();
+  webPushResyncAttemptedUsers.add(userId);
+
+  // 別のユーザーの再同期が実行中なら、その完了を待ってから始める（同時に走らせない）
+  const previous = webPushResyncInFlight ?? Promise.resolve();
+  const current = previous.then(() => runWebPushResync(userId));
+  webPushResyncInFlight = current;
+  current.finally(() => {
+    if (webPushResyncInFlight === current) webPushResyncInFlight = null;
+  });
+  return current;
 }
 
 async function runWebPushResync(userId: string): Promise<void> {
@@ -225,27 +275,92 @@ async function runWebPushResync(userId: string): Promise<void> {
     const existing = await registration.pushManager.getSubscription();
     if (!existing) return;
 
-    const syncedAtKey = `${WEB_PUSH_SYNCED_AT_KEY_PREFIX}${userId}`;
+    // 端末の持ち主が別のユーザーなら、その人の購読なので触らない
+    const owner = readPushStorage(WEB_PUSH_OWNER_KEY);
+    if (owner && owner !== userId) return;
+
     let subscription = existing;
 
     if (isSubscriptionForCurrentKey(existing)) {
-      let syncedAt = 0;
-      try {
-        syncedAt = Number(localStorage.getItem(syncedAtKey)) || 0;
-      } catch {}
-      const elapsed = Date.now() - syncedAt;
-      if (elapsed >= 0 && elapsed < WEB_PUSH_RESYNC_INTERVAL_MS) return;
+      // 持ち主が分からない（このリリースより前の）端末は、鍵が一致していれば引き継がない
+      if (!owner) return;
+      const savedEndpoint = readPushStorage(`${WEB_PUSH_SAVED_ENDPOINT_KEY_PREFIX}${userId}`);
+      if (savedEndpoint === existing.endpoint) return;
     } else {
       subscription = await getOrCreateCurrentSubscription(registration);
     }
 
-    await saveSubscriptionToServerForAllOrganizations(subscription);
-
-    try {
-      localStorage.setItem(syncedAtKey, String(Date.now()));
-    } catch {}
+    // 保存に成功すると持ち主と endpoint の目印が更新される
+    await saveSubscriptionToServerForAllOrganizations(subscription, userId);
   } catch (error) {
     console.warn('[Web Push] Resync failed:', error);
+  }
+}
+
+/**
+ * ログアウト時の Web Push の後始末。ネイティブアプリ（Capacitor）では何もしない
+ * - このブラウザの購読の endpoint について、ログアウトするユーザー本人の行だけをサーバーから削除する
+ *   （共用端末で次にログインした人に、前の人宛ての通知が届き続けないように）
+ * - 端末の持ち主の目印と、そのユーザーの保存済み endpoint の目印を消す
+ *   （持ち主の目印は、ログアウトするユーザーが持ち主のときだけ消す）
+ * - ブラウザ側の購読そのものは解除しない
+ * - 失敗してもログアウトは止めない。待つのは最大 timeoutMs まで
+ */
+export async function cleanupWebPushOnLogout(timeoutMs = 3000): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  try {
+    await Promise.race([
+      runWebPushLogoutCleanup(controller?.signal),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(() => {
+          controller?.abort();
+          resolve();
+        }, timeoutMs);
+      }),
+    ]);
+  } catch (error) {
+    console.warn('[Web Push] Logout cleanup failed:', error);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function runWebPushLogoutCleanup(signal?: AbortSignal): Promise<void> {
+  if (isNativeApp()) return;
+  if (!isPushNotificationSupported()) return;
+
+  const supabase = createClient();
+  const { data: { session } } = await supabase.auth.getSession();
+  const userId = session?.user?.id;
+  if (!session?.access_token || !userId) return;
+
+  // 実行中の再同期があれば終わるのを待つ（目印を消した後や削除の後に、再保存が反映されないように）
+  if (webPushResyncInFlight) await webPushResyncInFlight.catch(() => {});
+
+  clearWebPushMarkers(userId);
+
+  const registration = await navigator.serviceWorker.getRegistration();
+  if (!registration) return;
+  const subscription = await registration.pushManager.getSubscription();
+  if (!subscription?.endpoint) return;
+
+  const response = await fetch(
+    `https://${projectId}.supabase.co/functions/v1/make-server-04680042/push-subscriptions/endpoint`,
+    {
+      method: 'DELETE',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${session.access_token}`,
+      },
+      body: JSON.stringify({ endpoint: subscription.endpoint }),
+      signal,
+    }
+  );
+
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new Error(error.error || 'Failed to delete subscription for this device');
   }
 }
 
@@ -290,21 +405,31 @@ async function saveSubscriptionToServer(
     throw new Error(error.error || 'Failed to save subscription');
   }
 
+  if (subscriptionJSON.endpoint) {
+    markWebPushSaved(session.user.id, subscriptionJSON.endpoint);
+  }
+
   console.log('Subscription saved to server');
 }
 
 /**
  * 購読情報を全団体に対してサーバーに保存
  * 保存先のユーザーはサーバー側でアクセストークンから決まる
+ * expectedUserId を渡すと、ログイン中のユーザーがその人でなければ保存しない（再同期の途中でユーザーが替わった場合）
  */
 async function saveSubscriptionToServerForAllOrganizations(
-  subscription: PushSubscription
+  subscription: PushSubscription,
+  expectedUserId?: string
 ): Promise<void> {
   const supabase = createClient();
   const { data: { session } } = await supabase.auth.getSession();
 
   if (!session?.access_token) {
     throw new Error('Not authenticated');
+  }
+
+  if (expectedUserId && session.user?.id !== expectedUserId) {
+    throw new Error('Signed-in user changed');
   }
 
   // 購読情報をJSON形式で取得
@@ -330,6 +455,10 @@ async function saveSubscriptionToServerForAllOrganizations(
   if (!response.ok) {
     const error = await response.json();
     throw new Error(error.error || 'Failed to save subscription for all organizations');
+  }
+
+  if (subscriptionJSON.endpoint) {
+    markWebPushSaved(session.user.id, subscriptionJSON.endpoint);
   }
 
   console.log('Subscription saved to server for all organizations');
@@ -471,8 +600,10 @@ export async function getCurrentSubscription(): Promise<PushSubscription | null>
 /**
  * プッシュ通知が有効かどうかをチェック
  * 古い VAPID 鍵の購読は通知が届かないので「無効」として返す（設定画面のトグルから作り直せるように）
+ * currentUserId を渡すと、この端末の購読の持ち主がそのユーザーでない（持ち主が分からない場合も含む）ときも「無効」として返す
+ * （共用端末で前の人の購読を自分のものと表示しない。トグルを ON にすれば自分の購読として保存し直せる）
  */
-export async function isPushNotificationEnabled(): Promise<boolean> {
+export async function isPushNotificationEnabled(currentUserId?: string): Promise<boolean> {
   if (!isPushNotificationSupported()) {
     return false;
   }
@@ -482,5 +613,13 @@ export async function isPushNotificationEnabled(): Promise<boolean> {
   }
 
   const subscription = await getCurrentSubscription();
-  return subscription !== null && isSubscriptionForCurrentKey(subscription);
+  if (subscription === null || !isSubscriptionForCurrentKey(subscription)) {
+    return false;
+  }
+
+  if (currentUserId && readPushStorage(WEB_PUSH_OWNER_KEY) !== currentUserId) {
+    return false;
+  }
+
+  return true;
 }

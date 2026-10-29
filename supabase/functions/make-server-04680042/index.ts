@@ -13071,23 +13071,29 @@ function base64UrlDecodedLength(value: unknown): number {
   }
 }
 
+// endpoint が既知のプッシュサービスの https URL かを確認する (購読の保存とログアウト時の削除で共通)
+function isValidWebPushEndpoint(endpoint: unknown): endpoint is string {
+  if (typeof endpoint !== 'string') return false;
+
+  let url: URL;
+  try {
+    url = new URL(endpoint);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== 'https:' || url.port !== '' || url.username || url.password) return false;
+  const host = url.hostname.toLowerCase();
+  return WEB_PUSH_ENDPOINT_HOSTS.includes(host)
+    || WEB_PUSH_ENDPOINT_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix));
+}
+
 function parseWebPushSubscription(subscription: any): { endpoint: string; p256dh: string; auth: string } | null {
   const endpoint = subscription?.endpoint;
   const p256dh = subscription?.keys?.p256dh;
   const auth = subscription?.keys?.auth;
   if (typeof endpoint !== 'string' || typeof p256dh !== 'string' || typeof auth !== 'string') return null;
 
-  let url: URL;
-  try {
-    url = new URL(endpoint);
-  } catch {
-    return null;
-  }
-  if (url.protocol !== 'https:' || url.port !== '' || url.username || url.password) return null;
-  const host = url.hostname.toLowerCase();
-  const knownHost = WEB_PUSH_ENDPOINT_HOSTS.includes(host)
-    || WEB_PUSH_ENDPOINT_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix));
-  if (!knownHost) return null;
+  if (!isValidWebPushEndpoint(endpoint)) return null;
 
   if (base64UrlDecodedLength(p256dh) !== 65 || base64UrlDecodedLength(auth) !== 16) return null;
 
@@ -13129,6 +13135,19 @@ app.post("/make-server-04680042/push-subscriptions", async (c) => {
     const role = await getOrgMemberRole(supabase, user.id, organizationId);
     if (!role) {
       return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    }
+
+    // 同じ endpoint (= 同じ端末のブラウザ) を他のユーザーが登録していれば、その行を先に消す。
+    // endpoint は最後に登録したユーザーのものにする (共用端末で前の人宛ての通知が届き続けないように)
+    const { error: takeoverError } = await supabase
+      .from('push_subscriptions')
+      .delete()
+      .eq('endpoint', parsedSubscription.endpoint)
+      .neq('user_id', user.id);
+
+    if (takeoverError) {
+      console.error('Delete other users push subscription error:', takeoverError);
+      return c.json({ error: '購読の保存に失敗しました' }, 500);
     }
 
     // 購読を保存（既存の場合は更新）
@@ -13197,6 +13216,19 @@ app.post("/make-server-04680042/push-subscriptions/all", async (c) => {
 
     if (!memberships || memberships.length === 0) {
       return c.json({ error: '所属団体が見つかりません' }, 404);
+    }
+
+    // 同じ endpoint (= 同じ端末のブラウザ) を他のユーザーが登録していれば、その行を先に消す。
+    // endpoint は最後に登録したユーザーのものにする (共用端末で前の人宛ての通知が届き続けないように)
+    const { error: takeoverError } = await supabase
+      .from('push_subscriptions')
+      .delete()
+      .eq('endpoint', parsedSubscription.endpoint)
+      .neq('user_id', user.id);
+
+    if (takeoverError) {
+      console.error('Delete other users push subscription error:', takeoverError);
+      return c.json({ error: '購読の保存に失敗しました' }, 500);
     }
 
     // 各団体に対して購読を保存
@@ -13282,6 +13314,10 @@ app.post("/make-server-04680042/push-subscriptions/fcm", async (c) => {
 
     if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
     if (!fcmToken) return c.json({ error: 'fcmToken is required' }, 400);
+    // FCM 登録トークンは英数字と _ : - だけの文字列。それ以外 (オブジェクトや巨大な文字列など) は KV に保存しない
+    if (typeof fcmToken !== 'string' || fcmToken.length > 4096 || !/^[A-Za-z0-9_:\-]+$/.test(fcmToken)) {
+      return c.json({ error: 'Invalid fcmToken' }, 400);
+    }
 
     const supabase = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
@@ -13324,9 +13360,55 @@ app.delete("/make-server-04680042/push-subscriptions/fcm", async (c) => {
   }
 });
 
+// この端末 (endpoint 指定) のプッシュ購読を削除 (Web のログアウト時に呼ぶ)
+// 消すのはログイン中のユーザー本人の行のうち、指定 endpoint のものだけ (他のユーザーの行や他の端末の行は消さない)。
+// 共用端末で次にログインした人に、ログアウトした人宛ての通知が届かないようにするため
+app.delete("/make-server-04680042/push-subscriptions/endpoint", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const body = await c.req.json().catch(() => ({}));
+    const endpoint = body?.endpoint;
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    if (!isValidWebPushEndpoint(endpoint)) {
+      return c.json({ error: '無効な購読情報です' }, 400);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    const { error: deleteError } = await supabase
+      .from('push_subscriptions')
+      .delete()
+      .eq('user_id', user.id)
+      .eq('endpoint', endpoint);
+
+    if (deleteError) {
+      console.error('Delete push subscription by endpoint error:', deleteError);
+      return c.json({ error: '購読の削除に失敗しました' }, 500);
+    }
+
+    return c.json({ success: true });
+
+  } catch (error) {
+    console.error('Delete push subscription by endpoint error:', error);
+    return c.json({ error: `購読削除中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
 // プッシュ購読を削除 (団体指定)
-// /push-subscriptions/all と /push-subscriptions/fcm より後に登録すること。Hono は登録順に照合するので、
-// 先に置くと organizationId='all' / 'fcm' として拾ってしまい、全団体解除や FCM トークン削除が実行されない
+// /push-subscriptions/all・/push-subscriptions/fcm・/push-subscriptions/endpoint より後に登録すること。Hono は登録順に照合するので、
+// 先に置くと organizationId='all' / 'fcm' / 'endpoint' として拾ってしまい、全団体解除・FCM トークン削除・端末の購読削除が実行されない
 app.delete("/make-server-04680042/push-subscriptions/:organizationId", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
