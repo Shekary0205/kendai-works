@@ -393,6 +393,14 @@ function IncomeCategoryChip({ category }: { category: IncomeCategory }) {
 const itemsHeadline = (items: IncomeItem[]) =>
   items.length === 0 ? '—' : items.length === 1 ? items[0].source : `${items[0].source} ほか${items.length - 1}件`;
 
+// 日付入力の見た目。iOS Safari は日付入力を端末独自の見た目で描き、width:100% を無視して固有の幅・高さになる
+// （記入日が枠の外へ伸びる、入金日が隣の金額欄に重なる）。独自の見た目を外して幅を明示すると、高さも隣の
+// 文字入力欄と同じ（余白＋1行分）になる。議事録の日時入力と同じ対処
+const DATE_INPUT_STYLE: React.CSSProperties = {
+  display: 'block', width: '100%', maxWidth: '100%', minWidth: 0, boxSizing: 'border-box',
+  WebkitAppearance: 'none', appearance: 'none', textAlign: 'left',
+};
+
 // 選択式のボタン群（支出伺いフォームの「支払方法」と同じ見た目）
 function SegmentedButtons<T extends string>({ options, value, onChange }: {
   options: { value: T; label: string }[];
@@ -688,35 +696,41 @@ export function IncomeFormView({ form, onChange, editTarget, creatorName, depart
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-3">
-            <div className="min-w-0">
-              <label className="block text-gray-700 mb-2">部門（担当） <span className="text-gray-400 text-xs">（任意）</span></label>
-              <select
-                value={form.department}
-                onChange={(e) => setField('department', e.target.value)}
-                className={`${inputClass} bg-white`}
-              >
-                <option value="">選択しない</option>
-                {departmentOptions.map(d => <option key={d} value={d}>{d}</option>)}
-                {/* 編集時、部門が削除・改名されていても今の値を選択肢に残す */}
-                {form.department && !departmentOptions.includes(form.department) && (
-                  <option value={form.department}>{form.department}</option>
-                )}
-              </select>
-              {departmentOptions.length === 0 && (
-                <p className="text-gray-400 text-xs mt-1">団体に部門が登録されていません</p>
-              )}
+          <div>
+            {/* 狭いスマホで見出しが 2 行に折れても、入力欄どうしは下端で揃える */}
+            <div className="grid grid-cols-2 gap-3 items-end">
+              <div className="min-w-0">
+                <label className="block text-gray-700 mb-2">部門（担当） <span className="text-gray-400 text-xs">(任意)</span></label>
+                {/* 高さは隣の記入日（余白＋1行分＝44px）に揃える。プルダウンは端末によって少し低く描かれる */}
+                <select
+                  value={form.department}
+                  onChange={(e) => setField('department', e.target.value)}
+                  className={`${inputClass} bg-white`}
+                  style={{ height: 44 }}
+                >
+                  <option value="">選択しない</option>
+                  {departmentOptions.map(d => <option key={d} value={d}>{d}</option>)}
+                  {/* 編集時、部門が削除・改名されていても今の値を選択肢に残す */}
+                  {form.department && !departmentOptions.includes(form.department) && (
+                    <option value={form.department}>{form.department}</option>
+                  )}
+                </select>
+              </div>
+              <div className="min-w-0">
+                <label className="block text-gray-700 mb-2">記入日 <span className="text-red-500">*</span></label>
+                {/* 狭いスマホでも日付が欠けないよう、左右の余白を他の欄より少し詰める */}
+                <input
+                  type="date"
+                  value={form.reportDate}
+                  onChange={(e) => setField('reportDate', e.target.value)}
+                  className={`${inputClass} bg-white`}
+                  style={{ ...DATE_INPUT_STYLE, paddingLeft: 12, paddingRight: 12 }}
+                />
+              </div>
             </div>
-            <div className="min-w-0">
-              <label className="block text-gray-700 mb-2">記入日 <span className="text-red-500">*</span></label>
-              <input
-                type="date"
-                value={form.reportDate}
-                onChange={(e) => setField('reportDate', e.target.value)}
-                className={`${inputClass} bg-white`}
-                style={{ minWidth: 0 }}
-              />
-            </div>
+            {departmentOptions.length === 0 && (
+              <p className="text-gray-400 text-xs mt-1">団体に部門が登録されていません</p>
+            )}
           </div>
           <p className="text-gray-500 text-sm">記入者: {creatorName || '—'}</p>
 
@@ -748,7 +762,7 @@ export function IncomeFormView({ form, onChange, editTarget, creatorName, depart
                           value={item.date}
                           onChange={(e) => updateItem(index, { date: e.target.value })}
                           className={`${smallInputClass} bg-white`}
-                          style={{ minWidth: 0 }}
+                          style={DATE_INPUT_STYLE}
                         />
                       </div>
                       <div className="min-w-0">
@@ -762,7 +776,7 @@ export function IncomeFormView({ form, onChange, editTarget, creatorName, depart
                             value={item.amount}
                             onChange={(e) => updateItem(index, { amount: e.target.value })}
                             className={`${smallInputClass} text-right`}
-                            style={{ paddingLeft: 24 }}
+                            style={{ paddingLeft: 24, minWidth: 0 }}
                             placeholder="0"
                             min="1"
                             step="1"
@@ -1038,19 +1052,21 @@ function SponsorshipReceiptSection({ item, receipts, confirmed, canIssue, canVoi
               maxLength={60}
             />
           </div>
-          <div className="grid grid-cols-2 gap-2">
-            <div className="min-w-0">
+          {/* 敬称（ボタン 2 つ分）と発行日を横に並べる。狭いスマホで発行日の幅が日付 1 つ分（8.75rem）に
+              足りないときは、発行日を次の行へ折り返して日付が欠けないようにする */}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            <div style={{ flex: '0 0 6.5rem' }}>
               <p className="text-gray-500 text-xs mb-1">敬称</p>
               <SegmentedButtons options={RECEIPT_HONORIFIC_OPTIONS} value={honorific} onChange={setHonorific} />
             </div>
-            <div className="min-w-0">
+            <div style={{ flex: '1 1 8.75rem', minWidth: 0 }}>
               <p className="text-gray-500 text-xs mb-1">発行日</p>
               <input
                 type="date"
                 value={issuedDate}
                 onChange={(e) => setIssuedDate(e.target.value)}
                 className="w-full px-2 py-2 border border-gray-200 rounded focus:border-blue-500 focus:outline-none text-sm bg-white"
-                style={{ minWidth: 0 }}
+                style={DATE_INPUT_STYLE}
               />
             </div>
           </div>
