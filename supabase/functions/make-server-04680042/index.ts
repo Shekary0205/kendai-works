@@ -4666,6 +4666,97 @@ app.get("/make-server-04680042/users/organizations", async (c) => {
 // イベント API
 // =====================================================
 
+// イベントの参加者・参加希望者として一度に受け付ける user_id の上限 (重複除去後)。
+// 最大の団体でも 100 名程度なので、これを超える指定は不正な入力として 400 にする。
+const EVENT_MEMBER_IDS_MAX = 2000;
+
+// 参加者 / 参加希望者として送られてきた user_id の配列を正規化する (文字列化・空と重複の除去)。
+// 配列でなければ空配列 (= 従来どおり「誰もいない」扱い)。上限を超えたら null を返す (呼び出し側で 400)。
+function normalizeEventUserIds(raw: unknown): string[] | null {
+  if (!Array.isArray(raw)) return [];
+  const ids = Array.from(new Set(raw.map((x) => String(x ?? '').trim()).filter(Boolean)));
+  return ids.length > EVENT_MEMBER_IDS_MAX ? null : ids;
+}
+
+// user_id の配列から、団体のメンバーであるものだけを元の順序で返す。
+// keepIds (すでに登録済みの参加者など) は、その後に団体を抜けていても編集で黙って外さないようそのまま残す。
+// メンバー判定は selectRowsIn で取る (素の .in() は 1000 行で黙って欠ける)。取得に失敗したら例外。
+async function filterEventOrgMembers(
+  supabase: any,
+  organizationId: string,
+  userIds: string[],
+  keepIds: string[] = [],
+): Promise<string[]> {
+  const keep = new Set(keepIds);
+  const candidates = userIds.filter((id) => !keep.has(id) && UUID_PATTERN.test(id));
+  const rows = candidates.length > 0
+    ? await selectRowsIn(supabase, 'organization_members', 'user_id', 'user_id', candidates,
+        (q) => q.eq('organization_id', organizationId))
+    : [];
+  const members = new Set((rows as Array<{ user_id: string }>).map((r) => r.user_id));
+  return userIds.filter((id) => keep.has(id) || members.has(id));
+}
+
+// /events/:organizationId/:eventId 配下のルートの共通アクセス判定。次をすべて満たすときだけイベントを返す。
+//  - 呼び出し者がパスの団体 (organizationId) のメンバー
+//  - イベントが存在する
+//  - イベントがパスの団体のもの。sameOrgOnly でなければ、パスの団体に共有されたイベント (カレンダーの
+//    「◯◯から共有」) と、呼び出し者がイベントの団体にも所属しているイベント (カレンダーの「他団体の
+//    イベント」表示) も可。フロントはどちらも表示中の団体 ID をパスに入れて呼ぶため
+//  - 限定公開 (participants_only) のイベントは作成者と参加者のみ (一覧 GET /events/:organizationId の isVisible と同じ規則)
+// eventRole はイベントの団体での呼び出し者の役割 (所属していなければ null)。書き込み系の権限はこちらで判定する。
+type EventAccess =
+  | { ok: true; event: any; role: string; eventRole: string | null; isParticipant: boolean }
+  | { ok: false; status: 403 | 404; error: string };
+
+async function resolveEventAccess(
+  supabase: any,
+  userId: string,
+  organizationId: string,
+  eventId: string,
+  opts: { sameOrgOnly?: boolean } = {},
+): Promise<EventAccess> {
+  const role = await getOrgMemberRole(supabase, userId, organizationId);
+  if (!role) return { ok: false, status: 403, error: 'この団体のメンバーではありません' };
+
+  const { data: event, error: eventError } = await supabase
+    .from('events')
+    .select('id, organization_id, created_by, participants_only, event_date, start_time, end_time')
+    .eq('id', eventId)
+    .maybeSingle();
+  if (eventError || !event) return { ok: false, status: 404, error: 'イベントが見つかりません' };
+
+  let eventRole: string | null = role;
+  if (event.organization_id !== organizationId) {
+    if (opts.sameOrgOnly) return { ok: false, status: 403, error: 'このイベントへのアクセス権がありません' };
+    eventRole = await getOrgMemberRole(supabase, userId, event.organization_id);
+    if (!eventRole) {
+      const { data: shared, error: sharedError } = await supabase
+        .from('event_shared_organizations')
+        .select('event_id')
+        .eq('event_id', eventId)
+        .eq('shared_organization_id', organizationId)
+        .limit(1);
+      if (sharedError || !shared || shared.length === 0) {
+        return { ok: false, status: 403, error: 'このイベントへのアクセス権がありません' };
+      }
+    }
+  }
+
+  const { data: participantRows } = await supabase
+    .from('event_participants')
+    .select('user_id')
+    .eq('event_id', eventId)
+    .eq('user_id', userId)
+    .limit(1);
+  const isParticipant = !!participantRows && participantRows.length > 0;
+  if (event.participants_only && event.created_by !== userId && !isParticipant) {
+    return { ok: false, status: 403, error: 'このイベントへのアクセス権がありません' };
+  }
+
+  return { ok: true, event, role, eventRole, isParticipant };
+}
+
 // イベント一覧取得エンドポイント
 app.get("/make-server-04680042/events/:organizationId", async (c) => {
   try {
@@ -4979,6 +5070,14 @@ app.post("/make-server-04680042/events/:organizationId", async (c) => {
       return c.json({ error: 'この団体のメンバーではありません' }, 403);
     }
 
+    // 参加者は重複を除き、この団体のメンバーだけを受け付ける (無関係なユーザーを参加者にして
+    // 出席状況・プロフィールを見せたり、通知を送り付けたりできないようにする)。イベント作成前に検証する
+    const requestedParticipantIds = normalizeEventUserIds(participantIds);
+    if (!requestedParticipantIds) {
+      return c.json({ error: `参加者は${EVENT_MEMBER_IDS_MAX}人までしか指定できません` }, 400);
+    }
+    const validParticipantIds = await filterEventOrgMembers(supabase, organizationId, requestedParticipantIds);
+
     // イベント作成
     const { data: event, error: eventError } = await supabase
       .from('events')
@@ -5004,8 +5103,8 @@ app.post("/make-server-04680042/events/:organizationId", async (c) => {
     }
 
     // 参加者追加
-    if (participantIds && participantIds.length > 0) {
-      const participantInserts = participantIds.map((userId: string) => ({
+    if (validParticipantIds.length > 0) {
+      const participantInserts = validParticipantIds.map((userId: string) => ({
         event_id: event.id,
         user_id: userId,
       }));
@@ -5039,13 +5138,13 @@ app.post("/make-server-04680042/events/:organizationId", async (c) => {
 
     // 参加者へプッシュ通知を送信（shouldNotify=trueかつ参加者がいる場合のみ）
     // 自分自身（作成者）には通知しない
-    if (shouldNotify && participantIds && participantIds.length > 0) {
+    if (shouldNotify && validParticipantIds.length > 0) {
       try {
         // 作成者名を取得
         const { data: senderData } = await supabase.auth.admin.getUserById(user.id);
         const senderName = senderData?.user?.user_metadata?.name || 'メンバー';
 
-        const targets = participantIds.filter((uid: string) => uid !== user.id);
+        const targets = validParticipantIds.filter((uid: string) => uid !== user.id);
         // 各参加者へ並列で通知作成
         await Promise.all(targets.map((targetUserId: string) =>
           createNotification(
@@ -5112,17 +5211,37 @@ app.put("/make-server-04680042/events/:organizationId/:eventId", async (c) => {
       return c.json({ error: 'イベントが見つかりません' }, 404);
     }
 
-    // 編集権限チェック（作成者または管理者）
-    const { data: membership } = await supabase
-      .from('organization_members')
-      .select('role')
-      .eq('user_id', user.id)
-      .eq('organization_id', event.organization_id)
-      .single();
+    // パスの団体のイベントであること (編集はカレンダーの自団体イベントからのみ行う)
+    if (event.organization_id !== organizationId) {
+      return c.json({ error: 'このイベントへのアクセス権がありません' }, 403);
+    }
 
-    if (event.created_by !== user.id && membership?.role !== 'admin' && membership?.role !== 'attendance_manager') {
+    // 編集権限チェック（団体メンバーであり、作成者または管理者）
+    const role = await getOrgMemberRole(supabase, user.id, event.organization_id);
+    if (!role) {
+      return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    }
+    if (event.created_by !== user.id && role !== 'admin' && role !== 'attendance_manager') {
       return c.json({ error: '編集権限がありません' }, 403);
     }
+
+    // 参加者は重複を除き、イベントの団体のメンバーだけを受け付ける。
+    // すでに参加者として登録済みの人 (その後に団体を抜けた人を含む) は編集で黙って外さないよう残す。
+    // 書き込みの前に検証する
+    const requestedParticipantIds = normalizeEventUserIds(participantIds);
+    if (!requestedParticipantIds) {
+      return c.json({ error: `参加者は${EVENT_MEMBER_IDS_MAX}人までしか指定できません` }, 400);
+    }
+    const { data: currentParticipants } = await supabase
+      .from('event_participants')
+      .select('user_id')
+      .eq('event_id', eventId);
+    const validParticipantIds = await filterEventOrgMembers(
+      supabase,
+      event.organization_id,
+      requestedParticipantIds,
+      (currentParticipants || []).map((p: { user_id: string }) => p.user_id),
+    );
 
     // イベント更新
     const { error: updateError } = await supabase
@@ -5152,8 +5271,8 @@ app.put("/make-server-04680042/events/:organizationId/:eventId", async (c) => {
       .delete()
       .eq('event_id', eventId);
 
-    if (participantIds && participantIds.length > 0) {
-      const participantInserts = participantIds.map((userId: string) => ({
+    if (validParticipantIds.length > 0) {
+      const participantInserts = validParticipantIds.map((userId: string) => ({
         event_id: eventId,
         user_id: userId,
       }));
@@ -5197,6 +5316,7 @@ app.put("/make-server-04680042/events/:organizationId/:eventId", async (c) => {
 app.delete("/make-server-04680042/events/:organizationId/:eventId", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
     const eventId = c.req.param('eventId');
 
     if (!accessToken) {
@@ -5225,15 +5345,17 @@ app.delete("/make-server-04680042/events/:organizationId/:eventId", async (c) =>
       return c.json({ error: 'イベントが見つかりません' }, 404);
     }
 
-    // 削除権限チェック（作成者または管理者）
-    const { data: membership } = await supabase
-      .from('organization_members')
-      .select('role')
-      .eq('user_id', user.id)
-      .eq('organization_id', event.organization_id)
-      .single();
+    // パスの団体のイベントであること (削除はカレンダーの自団体イベントからのみ行う)
+    if (event.organization_id !== organizationId) {
+      return c.json({ error: 'このイベントへのアクセス権がありません' }, 403);
+    }
 
-    if (event.created_by !== user.id && membership?.role !== 'admin' && membership?.role !== 'attendance_manager') {
+    // 削除権限チェック（団体メンバーであり、作成者または管理者）
+    const role = await getOrgMemberRole(supabase, user.id, event.organization_id);
+    if (!role) {
+      return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    }
+    if (event.created_by !== user.id && role !== 'admin' && role !== 'attendance_manager') {
       return c.json({ error: '削除権限がありません' }, 403);
     }
 
@@ -5272,6 +5394,7 @@ app.delete("/make-server-04680042/events/:organizationId/:eventId", async (c) =>
 app.post("/make-server-04680042/events/:organizationId/:eventId/attend", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
     const eventId = c.req.param('eventId');
     if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
 
@@ -5282,10 +5405,10 @@ app.post("/make-server-04680042/events/:organizationId/:eventId/attend", async (
     const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
     if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
 
-    // イベントの存在確認＋時間チェック
-    const { data: event, error: eventError } = await supabase
-      .from('events').select('event_date, start_time, end_time').eq('id', eventId).single();
-    if (eventError || !event) return c.json({ error: 'イベントが見つかりません' }, 404);
+    // イベントの存在・団体・閲覧権限の確認（日時は下の時間チェックで使う）
+    const access = await resolveEventAccess(supabase, user.id, organizationId, eventId);
+    if (!access.ok) return c.json({ error: access.error }, access.status);
+    const event = access.event;
 
     // 現在時刻がイベント時間内かチェック（JST基準）
     // Edge FunctionランタイムはUTCのため、JSTに合わせてオフセット +09:00 を付与
@@ -5306,9 +5429,7 @@ app.post("/make-server-04680042/events/:organizationId/:eventId/attend", async (
     if (now > endDateTime) return c.json({ error: 'イベントは終了しています' }, 400);
 
     // 参加者として登録されているか確認
-    const { data: participant } = await supabase
-      .from('event_participants').select('user_id').eq('event_id', eventId).eq('user_id', user.id).maybeSingle();
-    if (!participant) return c.json({ error: 'このイベントの出席対象者ではありません' }, 403);
+    if (!access.isParticipant) return c.json({ error: 'このイベントの出席対象者ではありません' }, 403);
 
     // 出席を記録（重複時は無視）
     const { error: upsertError } = await supabase
@@ -5329,6 +5450,7 @@ app.post("/make-server-04680042/events/:organizationId/:eventId/attend", async (
 app.get("/make-server-04680042/events/:organizationId/:eventId/attendance", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
     const eventId = c.req.param('eventId');
     if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
 
@@ -5338,6 +5460,12 @@ app.get("/make-server-04680042/events/:organizationId/:eventId/attendance", asyn
     );
     const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
     if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    // イベントの団体 (または共有先・自分も所属する他団体) のメンバーで、イベントを閲覧できる人だけに返す。
+    // 学年・学部などのプロフィール列は、イベント詳細の出席状況 (Excel 出力・参加希望者一覧) で
+    // 閲覧できる人全員に表示しているため、閲覧権限があれば従来どおり返す
+    const access = await resolveEventAccess(supabase, user.id, organizationId, eventId);
+    if (!access.ok) return c.json({ error: access.error }, access.status);
 
     // 参加者一覧取得
     const { data: participants } = await supabase
@@ -5441,14 +5569,26 @@ app.put("/make-server-04680042/events/:organizationId/:eventId/hopefuls", async 
     const supabase = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
     const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
     if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
-    const { data: membership } = await supabase
-      .from('organization_members').select('role').eq('user_id', user.id)
-      .eq('organization_id', organizationId).maybeSingle();
-    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
-    if (membership.role !== 'admin') return c.json({ error: '参加希望者の登録は管理者のみが行えます' }, 403);
+    const access = await resolveEventAccess(supabase, user.id, organizationId, eventId);
+    if (!access.ok) return c.json({ error: access.error }, access.status);
+    // 登録できるのはイベントの団体の管理者のみ (共有先・他団体の画面から開いた場合もイベントの団体での役割で判定する)
+    if (!access.eventRole) return c.json({ error: '他団体のイベントの参加希望者は登録できません' }, 403);
+    if (access.eventRole !== 'admin') return c.json({ error: '参加希望者の登録は管理者のみが行えます' }, 403);
 
     const body = await c.req.json();
-    const userIds: string[] = Array.isArray(body?.userIds) ? body.userIds.map((x: any) => String(x)) : [];
+    // 重複を除き、イベントの団体のメンバーだけを受け付ける (登録済みの参加希望者は団体を抜けていても残す)
+    const requestedUserIds = normalizeEventUserIds(body?.userIds);
+    if (!requestedUserIds) {
+      return c.json({ error: `参加希望者は${EVENT_MEMBER_IDS_MAX}人までしか指定できません` }, 400);
+    }
+    const { data: currentHopefuls } = await supabase
+      .from('event_hopefuls').select('user_id').eq('event_id', eventId);
+    const userIds = await filterEventOrgMembers(
+      supabase,
+      access.event.organization_id,
+      requestedUserIds,
+      (currentHopefuls || []).map((h: { user_id: string }) => h.user_id),
+    );
 
     // 既存を全削除してから登録（全置換）
     await supabase.from('event_hopefuls').delete().eq('event_id', eventId);
@@ -5483,12 +5623,13 @@ app.put("/make-server-04680042/events/:organizationId/:eventId/attendance/:userI
     const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
     if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
 
-    // 管理者チェック
-    const { data: membership } = await supabase
-      .from('organization_members').select('role').eq('user_id', user.id)
-      .eq('organization_id', organizationId).maybeSingle();
-    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
-    if (membership.role !== 'admin' && membership.role !== 'attendance_manager') {
+    // イベントの閲覧権限 + 管理者チェック
+    // 出席を修正できるのはイベントの団体の管理者・出席管理担当のみ (共有先・他団体の画面から開いた場合も
+    // イベントの団体での役割で判定する)
+    const access = await resolveEventAccess(supabase, user.id, organizationId, eventId);
+    if (!access.ok) return c.json({ error: access.error }, access.status);
+    if (!access.eventRole) return c.json({ error: '他団体のイベントの出席は修正できません' }, 403);
+    if (access.eventRole !== 'admin' && access.eventRole !== 'attendance_manager') {
       return c.json({ error: '出席の修正は管理者または出席管理担当のみが行えます' }, 403);
     }
 
@@ -6019,10 +6160,9 @@ app.get("/make-server-04680042/events/:organizationId/:eventId/linked-minutes", 
     const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
     if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
 
-    const { data: membership } = await supabase
-      .from('organization_members').select('role').eq('user_id', user.id)
-      .eq('organization_id', organizationId).maybeSingle();
-    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    // 議事録の紐付けは自団体のイベントのみ (他団体・共有イベントでは議事録欄を表示しない)
+    const access = await resolveEventAccess(supabase, user.id, organizationId, eventId, { sameOrgOnly: true });
+    if (!access.ok) return c.json({ error: access.error }, access.status);
 
     const { data: links, error: linkErr } = await supabase
       .from('event_minute_links')
@@ -6077,10 +6217,9 @@ app.post("/make-server-04680042/events/:organizationId/:eventId/linked-minutes",
     const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
     if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
 
-    const { data: membership } = await supabase
-      .from('organization_members').select('role').eq('user_id', user.id)
-      .eq('organization_id', organizationId).maybeSingle();
-    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    // 議事録の紐付けは自団体のイベントのみ (他団体・共有イベントでは議事録欄を表示しない)
+    const access = await resolveEventAccess(supabase, user.id, organizationId, eventId, { sameOrgOnly: true });
+    if (!access.ok) return c.json({ error: access.error }, access.status);
 
     const { minuteId } = await c.req.json();
     if (!minuteId) return c.json({ error: 'minuteId が必要です' }, 400);
@@ -6120,10 +6259,9 @@ app.delete("/make-server-04680042/events/:organizationId/:eventId/linked-minutes
     const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
     if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
 
-    const { data: membership } = await supabase
-      .from('organization_members').select('role').eq('user_id', user.id)
-      .eq('organization_id', organizationId).maybeSingle();
-    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    // 議事録の紐付けは自団体のイベントのみ (他団体・共有イベントでは議事録欄を表示しない)
+    const access = await resolveEventAccess(supabase, user.id, organizationId, eventId, { sameOrgOnly: true });
+    if (!access.ok) return c.json({ error: access.error }, access.status);
 
     await supabase
       .from('event_minute_links')
