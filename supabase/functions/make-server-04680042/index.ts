@@ -12346,18 +12346,68 @@ app.delete("/make-server-04680042/equipment/:organizationId/:equipmentId/image",
 
 // ===== プッシュ通知API =====
 
+// Web Push の購読情報 (PushSubscription.toJSON() の形) を検証する。
+// endpoint にはサーバーから送信するので、既知のプッシュサービス以外の宛先 (内部ネットワーク等) は受け付けない。
+//   Chrome / Android / Opera / Samsung Internet など: fcm.googleapis.com
+//   Firefox: updates.push.services.mozilla.com
+//   Safari (macOS / iOS): web.push.apple.com (Apple は *.push.apple.com を許可するよう案内している)
+//   Edge (WNS 経由): *.notify.windows.com / *.wns.windows.com
+// keys.p256dh は P-256 公開鍵 (非圧縮 65 バイト)、keys.auth は 16 バイトの認証シークレットを base64url にしたもの。
+const WEB_PUSH_ENDPOINT_HOSTS = ['fcm.googleapis.com', 'updates.push.services.mozilla.com', 'web.push.apple.com'];
+const WEB_PUSH_ENDPOINT_HOST_SUFFIXES = ['.push.services.mozilla.com', '.push.apple.com', '.notify.windows.com', '.wns.windows.com'];
+
+function base64UrlDecodedLength(value: unknown): number {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9_-]+={0,2}$/.test(value)) return -1;
+  try {
+    const base64 = value.replace(/=+$/, '').replace(/-/g, '+').replace(/_/g, '/');
+    return atob(base64 + '='.repeat((4 - base64.length % 4) % 4)).length;
+  } catch {
+    return -1;
+  }
+}
+
+function parseWebPushSubscription(subscription: any): { endpoint: string; p256dh: string; auth: string } | null {
+  const endpoint = subscription?.endpoint;
+  const p256dh = subscription?.keys?.p256dh;
+  const auth = subscription?.keys?.auth;
+  if (typeof endpoint !== 'string' || typeof p256dh !== 'string' || typeof auth !== 'string') return null;
+
+  let url: URL;
+  try {
+    url = new URL(endpoint);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' || url.port !== '' || url.username || url.password) return null;
+  const host = url.hostname.toLowerCase();
+  const knownHost = WEB_PUSH_ENDPOINT_HOSTS.includes(host)
+    || WEB_PUSH_ENDPOINT_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix));
+  if (!knownHost) return null;
+
+  if (base64UrlDecodedLength(p256dh) !== 65 || base64UrlDecodedLength(auth) !== 16) return null;
+
+  return { endpoint, p256dh, auth };
+}
+
 // プッシュ購読を保存
+// 購読は必ずログイン中のユーザー本人のものとして保存する (リクエストボディの userId は使わない)。
+// 他人の userId で保存できると、その人宛ての通知を自分の端末に横取りできてしまう
 app.post("/make-server-04680042/push-subscriptions", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const { userId, organizationId, subscription } = await c.req.json();
+    const { organizationId, subscription } = await c.req.json();
 
     if (!accessToken) {
       return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
     }
 
-    if (!subscription?.endpoint || !subscription?.keys) {
+    const parsedSubscription = parseWebPushSubscription(subscription);
+    if (!parsedSubscription) {
       return c.json({ error: '無効な購読情報です' }, 400);
+    }
+
+    if (!organizationId || typeof organizationId !== 'string') {
+      return c.json({ error: '団体IDが必要です' }, 400);
     }
 
     const supabase = createClient(
@@ -12370,15 +12420,21 @@ app.post("/make-server-04680042/push-subscriptions", async (c) => {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
 
+    // 所属していない団体の購読は作らない
+    const role = await getOrgMemberRole(supabase, user.id, organizationId);
+    if (!role) {
+      return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    }
+
     // 購読を保存（既存の場合は更新）
     const { error: upsertError } = await supabase
       .from('push_subscriptions')
       .upsert({
-        user_id: userId,
+        user_id: user.id,
         organization_id: organizationId,
-        endpoint: subscription.endpoint,
-        p256dh: subscription.keys.p256dh,
-        auth: subscription.keys.auth,
+        endpoint: parsedSubscription.endpoint,
+        p256dh: parsedSubscription.p256dh,
+        auth: parsedSubscription.auth,
         updated_at: new Date().toISOString(),
       }, {
         onConflict: 'user_id,organization_id'
@@ -12398,16 +12454,18 @@ app.post("/make-server-04680042/push-subscriptions", async (c) => {
 });
 
 // プッシュ購読を全団体に保存
+// 対象はログイン中のユーザー本人が所属する団体のみ (リクエストボディの userId は使わない)
 app.post("/make-server-04680042/push-subscriptions/all", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const { userId, subscription } = await c.req.json();
+    const { subscription } = await c.req.json();
 
     if (!accessToken) {
       return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
     }
 
-    if (!subscription?.endpoint || !subscription?.keys) {
+    const parsedSubscription = parseWebPushSubscription(subscription);
+    if (!parsedSubscription) {
       return c.json({ error: '無効な購読情報です' }, 400);
     }
 
@@ -12425,7 +12483,7 @@ app.post("/make-server-04680042/push-subscriptions/all", async (c) => {
     const { data: memberships, error: membershipError } = await supabase
       .from('organization_members')
       .select('organization_id')
-      .eq('user_id', userId);
+      .eq('user_id', user.id);
 
     if (membershipError) {
       console.error('Fetch memberships error:', membershipError);
@@ -12441,11 +12499,11 @@ app.post("/make-server-04680042/push-subscriptions/all", async (c) => {
       supabase
         .from('push_subscriptions')
         .upsert({
-          user_id: userId,
+          user_id: user.id,
           organization_id: m.organization_id,
-          endpoint: subscription.endpoint,
-          p256dh: subscription.keys.p256dh,
-          auth: subscription.keys.auth,
+          endpoint: parsedSubscription.endpoint,
+          p256dh: parsedSubscription.p256dh,
+          auth: parsedSubscription.auth,
           updated_at: new Date().toISOString(),
         }, {
           onConflict: 'user_id,organization_id'
@@ -12775,6 +12833,8 @@ async function sendPushNotification(
     console.error('[push] FCM send error:', e);
   }
 
+  // 送信先の endpoint (失敗時に購読を消すために try の外で持つ)
+  let sentEndpoint: string | null = null;
   try {
     // ユーザーの全Web Pushサブスクリプションを取得（FCM未送信の場合のみ）
     const { data: allSubs, error: listError } = await supabase
@@ -12800,6 +12860,7 @@ async function sendPushNotification(
     // 注: 同一デバイスは org が違っても同じ endpoint に対して保存されるため、1つ送れば届く
 
     // プッシュ通知を送信
+    sentEndpoint = subscription.endpoint;
     const pushSubscription = {
       endpoint: subscription.endpoint,
       keys: {
@@ -12830,13 +12891,23 @@ async function sendPushNotification(
   } catch (error) {
     console.error(`Failed to send push notification to user ${targetUserId}:`, error);
 
-    // 410 Gone エラーの場合は購読を削除（ユーザーが購読解除した）
-    if (error.statusCode === 410) {
-      await supabase
-        .from('push_subscriptions')
-        .delete()
-        .eq('user_id', targetUserId)
-        .eq('organization_id', organizationId);
+    // プッシュサービスが購読の消滅を返した場合 (404 Not Found / 410 Gone) は、送信に使った endpoint の購読を削除する。
+    // 送信先は organizationId 以外の団体の行 (フォールバック) のこともあり、同じ endpoint は団体ごとに複数行あるので、
+    // 団体ではなく endpoint で消す。それ以外のステータス (429 / 5xx / 鍵不一致の 401・403 など) では消さない
+    const statusCode = (error as any)?.statusCode;
+    if (sentEndpoint && (statusCode === 404 || statusCode === 410)) {
+      try {
+        const { error: deleteError } = await supabase
+          .from('push_subscriptions')
+          .delete()
+          .eq('user_id', targetUserId)
+          .eq('endpoint', sentEndpoint);
+        if (deleteError) {
+          console.error(`Failed to delete expired push subscription for user ${targetUserId}:`, deleteError);
+        }
+      } catch (deleteException) {
+        console.error(`Failed to delete expired push subscription for user ${targetUserId}:`, deleteException);
+      }
     }
 
     return false;

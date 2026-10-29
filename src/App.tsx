@@ -15,6 +15,7 @@ import { projectId, publicAnonKey } from './utils/supabase/info';
 import { useIOSPWA } from './hooks/useIOSPWA';
 import { prefetchDashboardData } from './utils/dataCache';
 import { setNativePushUserId } from './utils/nativePushNotification';
+import { resyncWebPushSubscription } from './utils/pushNotification';
 import { applyTheme, bindThemeScope, fetchUserTheme, getCachedUserTheme, getThemeChoiceSeq, DEFAULT_THEME } from './utils/theme';
 
 type ScreenType = 'login' | 'register' | 'inviteLanding' | 'passwordReset' | 'updatePassword' | 'organizationSelector' | 'dashboard' | 'scheduleResponse' | 'surveyResponse';
@@ -540,6 +541,8 @@ export default function App() {
 
         // ネイティブアプリのプッシュ通知用にuserIdをセット（FCMトークン保存）
         setNativePushUserId(session.user.id).catch(err => console.warn('[App] setNativePushUserId failed:', err));
+        // ブラウザ / PWA の Web Push 購読を現在の VAPID 鍵に合わせて再同期（ネイティブアプリでは何もしない）
+        resyncWebPushSubscription(session.user.id).catch(err => console.warn('[App] resyncWebPushSubscription failed:', err));
 
         // 初回ログインかどうかをチェック（ユーザーIDごとに管理）
         const firstLoginKey = `firstLoginGuideShown_${session.user.id}`;
@@ -738,6 +741,8 @@ export default function App() {
 
         // ネイティブアプリのプッシュ通知用にuserIdをセット（FCMトークン保存）
         setNativePushUserId(session.user.id).catch(err => console.warn('[App] setNativePushUserId failed:', err));
+        // ブラウザ / PWA の Web Push 購読を現在の VAPID 鍵に合わせて再同期（ネイティブアプリでは何もしない）
+        resyncWebPushSubscription(session.user.id).catch(err => console.warn('[App] resyncWebPushSubscription failed:', err));
 
         // 初回ログインかどうかをチェック（ユーザーIDごとに管理）
         const firstLoginKey = `firstLoginGuideShown_${session.user.id}`;
