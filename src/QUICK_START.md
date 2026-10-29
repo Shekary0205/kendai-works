@@ -2,27 +2,9 @@
 
 「Invalid login credentials」エラーが表示されている場合、まだアカウントが作成されていません。以下の手順で新規登録してください。
 
-## 🔑 初回セットアップ: テスト用招待コードの作成
+## 🔑 初回セットアップ: 招待コードの入手
 
-新規登録には招待コードが必要です。まず、テスト用の招待コードを作成してください。
-
-### テスト用招待コードの初期化
-
-以下のコマンドをターミナルで実行してください：
-
-```bash
-curl -X POST https://kbqsdmladecqxgejlriq.supabase.co/functions/v1/make-server-04680042/invite-codes/init-test-code \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer sb_publishable_zAJM2jddcjU-MSUL0CXXFQ_pR1w47YZYpR1w47YZ"
-```
-
-これにより、以下のテスト用招待コードが作成されます：
-
-```
-招待コード: TEST2024
-有効期限: 1年間
-所属団体: 学友会執行部
-```
+新規登録には招待コードが必要です。参加する団体の管理者に招待コードの発行を依頼してください（発行方法は「追加メンバーの招待」を参照）。
 
 ## 🚀 初回ログインの手順
 
@@ -33,7 +15,7 @@ curl -X POST https://kbqsdmladecqxgejlriq.supabase.co/functions/v1/make-server-0
 2. **以下の情報を入力：**
    - **名前**: 例）山田太郎
    - **メールアドレス**: 例）yamada@example.com
-   - **招待コード**: TEST2024（上記で作成したコード）
+   - **招待コード**: 管理者から受け取ったコード
    - **パスワード**: 8文字以上
    - **パスワード確認**: 同じパスワードを再入力
 
@@ -56,17 +38,6 @@ curl -X POST https://kbqsdmladecqxgejlriq.supabase.co/functions/v1/make-server-0
    - 登録した団体の中から、活動する団体を選択
 
 4. **ダッシュボードが表示されます！** 🎉
-
-## 💡 テスト用アカウントの作成例
-
-以下の情報でテストアカウントを作成できます：
-
-```
-名前: テストユーザー
-メールアドレス: test@kendai.works
-招待コード: TEST2024
-パスワード: test1234
-```
 
 ## 👥 追加メンバーの招待
 
@@ -93,7 +64,7 @@ curl -X POST https://kbqsdmladecqxgejlriq.supabase.co/functions/v1/make-server-0
 **原因**: 招待コードが入力されていません
 
 **解決方法**: 
-1. 上記の手順でテスト用招待コード（TEST2024）を初期化
+1. 団体の管理者から招待コードを受け取る
 2. 登録フォームに招待コードを入力
 
 ### エラー: "無効な招待コードです"
@@ -102,8 +73,7 @@ curl -X POST https://kbqsdmladecqxgejlriq.supabase.co/functions/v1/make-server-0
 
 **解決方法**:
 1. 招待コードを確認（大文字小文字を区別します）
-2. テスト用コードの場合は「TEST2024」を使用
-3. 管理者から正しい招待コードを取得
+2. 管理者から正しい招待コードを取得
 
 ### エラー: "この招待コードは既に使用されています"
 
