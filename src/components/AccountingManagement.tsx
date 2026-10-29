@@ -7,7 +7,7 @@ import { authedFetch } from '../utils/authedFetch';
 import { useScrollMemory } from '../hooks/useScrollMemory';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import {
-  useIncomeReports, useOrganizationDepartments, createIncomeForm, incomeFormFromReport, buildIncomePayload, exportIncomeReportDocx, methodLabel,
+  useIncomeReports, createIncomeForm, incomeFormFromReport, buildIncomePayload, methodLabel,
   IncomeSummaryCard, IncomeListView, IncomeFormView, IncomeDetailView, ReceiptNumberSettings,
   type IncomeReport, type IncomeFormState, type IncomeReceipt, type ReceiptIssueInput,
 } from './AccountingIncome';
@@ -419,8 +419,6 @@ export function AccountingManagement({
 
   // 収入（収入報告書）: 一覧と API 呼び出しは useIncomeReports、画面遷移はこのコンポーネントで管理する
   const incomeApi = useIncomeReports(apiBase);
-  // 収入登録フォームの「部門（担当）」の選択肢（団体に登録済みの部門）
-  const incomeDepartments = useOrganizationDepartments(organizationId);
   const [selectedIncome, setSelectedIncome] = useState<IncomeReport | null>(null);
   // 収入登録フォームの下書き（登録画面を戻るで離れても入力内容を残す）と、編集中の収入報告・編集フォーム
   const [incomeForm, setIncomeForm] = useState<IncomeFormState>(createIncomeForm);
@@ -1899,7 +1897,7 @@ export function AccountingManagement({
     if (updated) setSelectedIncome(updated);
   });
   const handleDeleteIncome = (report: IncomeReport) => runIncomeAction(async () => {
-    if (!confirm(`収入報告${report.department ? `「${report.department}」` : ''}（${formatCurrency(report.total_amount)}）を削除しますか？\nこの操作は取り消せません。`)) return;
+    if (!confirm(`収入報告${report.title ? `「${report.title}」` : ''}（${formatCurrency(report.total_amount)}）を削除しますか？\nこの操作は取り消せません。`)) return;
     if (!(await incomeApi.deleteIncome(report))) return;
     alert('収入報告を削除しました');
     goBackFromView('incomeDetail', 'incomeList');
@@ -1941,15 +1939,6 @@ export function AccountingManagement({
     if (!confirm(`領収書 ${receipt.receipt_number}（${receipt.recipient} ${receipt.honorific}）を取り消しますか？\n番号は欠番になり、同じ明細から新しい番号で発行し直せます。`)) return;
     await incomeApi.voidReceipt(receipt);
   });
-
-  const handleExportIncome = async (report: IncomeReport) => {
-    try {
-      await exportIncomeReportDocx(report, organizationName);
-    } catch (error) {
-      console.error('Income report export error:', error);
-      alert('収入報告書の出力に失敗しました');
-    }
-  };
 
   const formatDate = (dateStr: string) => {
     return new Date(dateStr).toLocaleDateString('ja-JP', { year: 'numeric', month: 'short', day: 'numeric' });
@@ -3017,7 +3006,6 @@ export function AccountingManagement({
         onChange={isEditIncome ? setIncomeEditForm : setIncomeForm}
         editTarget={isEditIncome ? editingIncome : null}
         creatorName={isEditIncome && editingIncome ? (editingIncome.created_by_name || '') : currentUserName}
-        departmentOptions={incomeDepartments}
         submitting={incomeSubmitting}
         onBack={() => window.history.back()}
         onSubmit={handleSubmitIncome}
@@ -3037,7 +3025,6 @@ export function AccountingManagement({
         onUnconfirm={() => handleUnconfirmIncome(selectedIncome)}
         onEdit={() => startEditIncome(selectedIncome)}
         onDelete={() => handleDeleteIncome(selectedIncome)}
-        onExport={() => handleExportIncome(selectedIncome)}
         receiptsEnabled={receiptsEnabled}
         canIssueReceipt={canIssueReceipt(selectedIncome)}
         onIssueReceipt={(input) => handleIssueReceipt(selectedIncome, input)}

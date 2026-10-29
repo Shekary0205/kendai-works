@@ -64,7 +64,6 @@
               // 動的インポートで遅延ロードする重量級ライブラリは独立チャンクに
               // (それぞれ機能を使うときだけネットワークから取得される)
               if (id.includes('exceljs')) return 'vendor-exceljs';
-              if (id.includes('/jszip/')) return 'vendor-jszip'; // 収入報告書（Word）出力
               if (id.includes('jspdf')) return 'vendor-jspdf';
               if (id.includes('html2canvas')) return 'vendor-html2canvas';
               if (id.includes('recharts') || id.includes('d3-') || id.includes('victory-vendor')) return 'vendor-charts';

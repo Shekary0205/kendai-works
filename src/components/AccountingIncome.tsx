@@ -1,15 +1,13 @@
-// 会計管理の「収入」: 協賛金・企画売上などの収入を、収入報告書（会計記入様式２（収入））1 枚単位で登録・入金確認・出力する。
+// 会計管理の「収入」: 協賛金・企画売上などの収入を、収入報告（会計記入様式２（収入）の項目）単位で登録・入金確認する。
 // 画面遷移と履歴（戻るボタン）は AccountingManagement が持ち、このファイルは
 //   - 収入報告の一覧取得と更新（useIncomeReports）
-//   - 各画面（会計管理トップの収入カード / 収入一覧 / 収入登録・編集 / 収入報告書の詳細）
-//   - 収入報告書（Word）の出力（public/income_report_template.docx に値を差し込む）
+//   - 各画面（会計管理トップの収入カード / 収入一覧 / 収入登録・編集 / 収入報告の詳細）
 // を受け持つ。
 // ※ index.css は静的ビルド済みで未収録のクラスは無音で効かないため、色・太さ等は既存の会計画面と同じクラスか inline style で指定する
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Plus, Loader2, CheckCircle2, Clock, ChevronRight, Trash2, Download, Pencil, HandCoins, AlertTriangle, RotateCcw, Receipt } from 'lucide-react';
+import { ArrowLeft, Plus, Loader2, CheckCircle2, Clock, ChevronRight, Trash2, Download, Pencil, HandCoins, RotateCcw, Receipt } from 'lucide-react';
 import { getCached, updateCachedData, writeCache } from '../utils/dataCache';
 import { authedFetch } from '../utils/authedFetch';
-import { createClient } from '../utils/supabase/client';
 
 // ===== 型・選択肢 =====
 
@@ -29,7 +27,7 @@ export interface IncomeItem {
 
 export interface IncomeReport {
   id: string;
-  department: string | null; // 部門（担当）。任意（団体に登録済みの部門から選ぶ）
+  title: string | null;      // タイトル（例: 協賛金（10月分））。登録・編集では必須（migration 040 より前の報告にも補ってある）
   report_date: string;       // 記入日 'YYYY-MM-DD'
   items: IncomeItem[];
   total_amount: number;
@@ -80,9 +78,6 @@ export const INCOME_METHOD_OPTIONS: { value: IncomeMethod; label: string }[] = [
 
 const categoryOption = (c: string) => INCOME_CATEGORY_OPTIONS.find(o => o.value === c) || INCOME_CATEGORY_OPTIONS[2];
 export const methodLabel = (m: string) => INCOME_METHOD_OPTIONS.find(o => o.value === m)?.label || m;
-
-// 収入報告書 1 枚の収入明細の行数（テンプレートの表は 12 行）。超える分は 2 枚目以降に続ける
-export const INCOME_ITEMS_PER_PAGE = 12;
 
 const formatYen = (n: number) => `¥${(Number(n) || 0).toLocaleString()}`;
 
@@ -254,47 +249,18 @@ export function useIncomeReports(apiBase: string) {
   return { incomes, loading, fetchIncomes, createIncome, updateIncome, deleteIncome, confirmIncome, unconfirmIncome, issueReceipt, voidReceipt };
 }
 
-// 団体に登録済みの部門（部門（担当）のプルダウン用）。部門の定義は organization_departments を直接読む
-// （メンバー一覧の絞り込み・掲示板などと同じ。部門の追加・削除時の memberDepartmentsUpdated で取り直す）
-export function useOrganizationDepartments(organizationId: string) {
-  const [departments, setDepartments] = useState<string[]>([]);
-  useEffect(() => {
-    let cancelled = false;
-    const fetchDepartments = async () => {
-      try {
-        const { data, error } = await createClient()
-          .from('organization_departments')
-          .select('name, created_at')
-          .eq('organization_id', organizationId)
-          .order('created_at', { ascending: true });
-        if (error) throw error;
-        if (!cancelled) setDepartments((data || []).map((r: any) => String(r.name)));
-      } catch (error) {
-        console.error('Fetch departments error:', error);
-      }
-    };
-    fetchDepartments();
-    window.addEventListener('memberDepartmentsUpdated', fetchDepartments);
-    return () => {
-      cancelled = true;
-      window.removeEventListener('memberDepartmentsUpdated', fetchDepartments);
-    };
-  }, [organizationId]);
-  return departments;
-}
-
 // ===== 登録・編集フォームの state =====
 
 // 入力中の明細 1 行（金額は入力中の文字列で持つ）
 export type IncomeFormItem = { id?: string; date: string; category: IncomeCategory; source: string; method: IncomeMethod; amount: string; note: string };
 export type IncomeFormState = {
-  department: string;
+  title: string;
   reportDate: string;
   items: IncomeFormItem[];
   remarks: string;
 };
 export type IncomePayload = {
-  department: string;
+  title: string;
   reportDate: string;
   items: IncomeItem[];
   remarks: string;
@@ -311,14 +277,14 @@ const newIncomeFormItem = (prev?: IncomeFormItem): IncomeFormItem => ({
 });
 
 export const createIncomeForm = (): IncomeFormState => ({
-  department: '',
+  title: '',
   reportDate: todayString(),
   items: [newIncomeFormItem()],
   remarks: '',
 });
 
 export const incomeFormFromReport = (r: IncomeReport): IncomeFormState => ({
-  department: r.department || '',
+  title: r.title || '',
   reportDate: r.report_date,
   items: r.items.length > 0
     ? r.items.map(it => ({ id: it.id, date: it.date, category: it.category, source: it.source, method: it.method, amount: String(it.amount), note: it.note || '' }))
@@ -328,6 +294,10 @@ export const incomeFormFromReport = (r: IncomeReport): IncomeFormState => ({
 
 // 入力チェックと送信内容の組み立て。不備があれば alert して null を返す
 export function buildIncomePayload(form: IncomeFormState): IncomePayload | null {
+  if (!form.title.trim()) {
+    alert('タイトルを入力してください');
+    return null;
+  }
   if (!form.reportDate) {
     alert('記入日を入力してください');
     return null;
@@ -354,7 +324,7 @@ export function buildIncomePayload(form: IncomeFormState): IncomePayload | null 
     return null;
   }
   return {
-    department: form.department.trim(),
+    title: form.title.trim(),
     reportDate: form.reportDate,
     items,
     remarks: form.remarks.trim(),
@@ -625,7 +595,7 @@ export function IncomeListView({ rootRef, organizationName, incomes, loading, on
                   className="p-4 border-b border-gray-100 cursor-pointer hover:bg-gray-50 transition-colors"
                 >
                   <div className="flex items-center justify-between gap-2 mb-1">
-                    <span className={`font-medium truncate ${report.department ? 'text-gray-900' : 'text-gray-400'}`}>{report.department || '部門なし'}</span>
+                    <span className="font-medium truncate text-gray-900">{report.title || '収入報告'}</span>
                     <IncomeStatusBadge status={report.status} />
                   </div>
                   <p className="text-gray-600 text-sm truncate mb-2">{itemsHeadline(report.items)}</p>
@@ -652,12 +622,11 @@ export function IncomeListView({ rootRef, organizationName, incomes, loading, on
 
 // ===== 収入登録 / 収入報告の編集 =====
 
-export function IncomeFormView({ form, onChange, editTarget, creatorName, departmentOptions, submitting, onBack, onSubmit }: {
+export function IncomeFormView({ form, onChange, editTarget, creatorName, submitting, onBack, onSubmit }: {
   form: IncomeFormState;
   onChange: (next: IncomeFormState) => void;
   editTarget: IncomeReport | null;     // 編集中の収入報告（登録時は null）
   creatorName: string;                 // 記入者（登録時は自分、編集時は元の記入者）
-  departmentOptions: string[];         // 部門（担当）の選択肢（団体に登録済みの部門）
   submitting: boolean;
   onBack: () => void;
   onSubmit: () => void;
@@ -697,42 +666,35 @@ export function IncomeFormView({ form, onChange, editTarget, creatorName, depart
           )}
 
           <div>
-            {/* 狭いスマホで見出しが 2 行に折れても、入力欄どうしは下端で揃える */}
-            <div className="grid grid-cols-2 gap-3 items-end">
-              <div className="min-w-0">
-                <label className="block text-gray-700 mb-2">部門（担当） <span className="text-gray-400 text-xs">(任意)</span></label>
-                {/* 高さは隣の記入日（余白＋1行分＝44px）に揃える。プルダウンは端末によって少し低く描かれる */}
-                <select
-                  value={form.department}
-                  onChange={(e) => setField('department', e.target.value)}
-                  className={`${inputClass} bg-white`}
-                  style={{ height: 44 }}
-                >
-                  <option value="">選択しない</option>
-                  {departmentOptions.map(d => <option key={d} value={d}>{d}</option>)}
-                  {/* 編集時、部門が削除・改名されていても今の値を選択肢に残す */}
-                  {form.department && !departmentOptions.includes(form.department) && (
-                    <option value={form.department}>{form.department}</option>
-                  )}
-                </select>
-              </div>
-              <div className="min-w-0">
-                <label className="block text-gray-700 mb-2">記入日 <span className="text-red-500">*</span></label>
-                {/* 狭いスマホでも日付が欠けないよう、左右の余白を他の欄より少し詰める */}
-                <input
-                  type="date"
-                  value={form.reportDate}
-                  onChange={(e) => setField('reportDate', e.target.value)}
-                  className={`${inputClass} bg-white`}
-                  style={{ ...DATE_INPUT_STYLE, paddingLeft: 12, paddingRight: 12 }}
-                />
-              </div>
-            </div>
-            {departmentOptions.length === 0 && (
-              <p className="text-gray-400 text-xs mt-1">団体に部門が登録されていません</p>
-            )}
+            <label className="block text-gray-700 mb-2">タイトル <span className="text-red-500">*</span></label>
+            <input
+              type="text"
+              value={form.title}
+              onChange={(e) => setField('title', e.target.value)}
+              className={inputClass}
+              placeholder="例: 協賛金（10月分）"
+              maxLength={100}
+            />
           </div>
-          <p className="text-gray-500 text-sm">記入者: {creatorName || '—'}</p>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="min-w-0">
+              <label className="block text-gray-700 mb-2">記入日 <span className="text-red-500">*</span></label>
+              {/* 狭いスマホでも日付が欠けないよう、左右の余白を他の欄より少し詰める */}
+              <input
+                type="date"
+                value={form.reportDate}
+                onChange={(e) => setField('reportDate', e.target.value)}
+                className={`${inputClass} bg-white`}
+                style={{ ...DATE_INPUT_STYLE, paddingLeft: 12, paddingRight: 12 }}
+              />
+            </div>
+            <div className="min-w-0">
+              <label className="block text-gray-700 mb-2">記入者</label>
+              {/* 記入日の入力欄と同じ高さ（44px）の中で縦中央に置く */}
+              <p className="text-gray-600 truncate" style={{ lineHeight: '44px' }}>{creatorName || '—'}</p>
+            </div>
+          </div>
 
           {/* １．収入明細 */}
           <div>
@@ -1101,9 +1063,9 @@ function SponsorshipReceiptSection({ item, receipts, confirmed, canIssue, canVoi
   );
 }
 
-// ===== 収入報告書の詳細 =====
+// ===== 収入報告の詳細 =====
 
-export function IncomeDetailView({ rootRef, report, canManage, canEdit, busy, onBack, onConfirm, onUnconfirm, onEdit, onDelete, onExport, receiptsEnabled, canIssueReceipt, onIssueReceipt, onDownloadReceipt, onVoidReceipt }: {
+export function IncomeDetailView({ rootRef, report, canManage, canEdit, busy, onBack, onConfirm, onUnconfirm, onEdit, onDelete, receiptsEnabled, canIssueReceipt, onIssueReceipt, onDownloadReceipt, onVoidReceipt }: {
   rootRef: React.Ref<HTMLDivElement>;
   report: IncomeReport;
   canManage: boolean;  // 入金確認・確認の取り消し・領収書の取り消し（会計担当・管理者）
@@ -1114,14 +1076,12 @@ export function IncomeDetailView({ rootRef, report, canManage, canEdit, busy, on
   onUnconfirm: () => void;
   onEdit: () => void;
   onDelete: () => void;
-  onExport: () => void;
   receiptsEnabled: boolean;   // 協賛金領収書を使う団体か（様式が藤龍祭のもの）
   canIssueReceipt: boolean;   // 領収書の発行（会計担当・管理者 / 登録者本人）
   onIssueReceipt: (input: ReceiptIssueInput) => Promise<boolean>;
   onDownloadReceipt: (receipt: IncomeReceipt) => void;
   onVoidReceipt: (receipt: IncomeReceipt) => void;
 }) {
-  const pages = Math.max(1, Math.ceil(report.items.length / INCOME_ITEMS_PER_PAGE));
   const receipts = report.receipts || [];
   const hasSponsorship = report.items.some(it => it.category === 'sponsorship');
   // 編集で明細が消えた領収書（控えは残る）
@@ -1134,13 +1094,13 @@ export function IncomeDetailView({ rootRef, report, canManage, canEdit, busy, on
           <button onClick={onBack} className="p-2 hover:bg-gray-100 rounded-lg transition-colors" aria-label="戻る">
             <ArrowLeft className="w-5 h-5 text-gray-600" />
           </button>
-          <h2 className="text-gray-900 font-bold">収入報告書</h2>
+          <h2 className="text-gray-900 font-bold">収入報告</h2>
           {busy && <Loader2 className="w-4 h-4 animate-spin text-blue-500 ml-auto" />}
         </div>
 
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-2">
-            <h3 className={`font-bold text-lg min-w-0 break-words ${report.department ? 'text-gray-900' : 'text-gray-400'}`}>{report.department || '部門なし'}</h3>
+            <h3 className="font-bold text-lg min-w-0 break-words text-gray-900">{report.title || '収入報告'}</h3>
             <IncomeStatusBadge status={report.status} />
           </div>
 
@@ -1236,25 +1196,6 @@ export function IncomeDetailView({ rootRef, report, canManage, canEdit, busy, on
             </div>
           </div>
 
-          {/* 収入報告書（Word）の出力。明細が 1 枚に収まらない場合は何枚に分かれるかを先に案内する */}
-          <div className="space-y-2">
-            {pages > 1 && (
-              <div className="rounded-lg flex items-start gap-2" style={{ backgroundColor: '#fffbeb', border: '1px solid #fcd34d', padding: '12px' }}>
-                <AlertTriangle className="w-4 h-4 flex-shrink-0" style={{ color: '#d97706', marginTop: '2px' }} />
-                <p className="break-words" style={{ fontSize: '12px', color: '#78350f', lineHeight: 1.6 }}>
-                  収入明細が{report.items.length}件あり、1枚に入る{INCOME_ITEMS_PER_PAGE}件を超えるため、収入報告書は全{pages}枚に分かれます（右上のNo.に通し番号が入ります）。2枚目以降も忘れずに印刷してください。
-                </p>
-              </div>
-            )}
-            <button
-              onClick={onExport}
-              className="w-full py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all font-medium flex items-center justify-center gap-2"
-            >
-              <Download className="w-4 h-4" />
-              収入報告書を出力（Word）
-            </button>
-          </div>
-
           {/* 会計担当・管理者の入金確認 */}
           {canManage && report.status === 'pending' && (
             <button
@@ -1314,188 +1255,4 @@ export function IncomeDetailView({ rootRef, report, canManage, canEdit, busy, on
       </div>
     </div>
   );
-}
-
-// ===== 収入報告書（Word）出力 =====
-// public/income_report_template.docx（会計記入様式２（収入）。いただいた様式そのもの）の document.xml に値を差し込む。
-// 表の並び: [0] 部門・記入者・記入日・入金確認者 / [1] 押印欄（空欄のまま）/ [2] 収入明細（見出し + 12 行 + 小計）/
-//           [3] 区分別集計（見出し + 3 区分 + 合計）/ [4] 添付書類・特記事項（添付書類の行は出力時に外す）
-// 12 件を超える場合は本文一式を複製して 2 枚目以降を作り、右上の No. に通し番号を入れる。
-// 区分別集計は報告書全体の集計（各ページ同じ）、小計はそのページ分。
-const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-const XML_NS = 'http://www.w3.org/XML/1998/namespace';
-
-const toFullWidthDigits = (n: number): string =>
-  String(n).replace(/[0-9]/g, (d) => String.fromCharCode(0xff10 + Number(d)));
-
-const wChildren = (el: Element, localName: string): Element[] =>
-  Array.from(el.childNodes).filter((n): n is Element =>
-    n.nodeType === 1 && (n as Element).localName === localName && (n as Element).namespaceURI === W_NS);
-
-// 段落の文字を差し替える（最初の run の書式を残し、他の run は消す。改行は <w:br/>）
-function setParagraphText(p: Element, text: string) {
-  const doc = p.ownerDocument;
-  const runs = wChildren(p, 'r');
-  let run = runs[0];
-  if (!run) {
-    run = doc.createElementNS(W_NS, 'w:r');
-    p.appendChild(run);
-  }
-  runs.slice(1).forEach(r => p.removeChild(r));
-  Array.from(run.childNodes).forEach(n => {
-    if (!(n.nodeType === 1 && (n as Element).localName === 'rPr')) run.removeChild(n);
-  });
-  text.split('\n').forEach((line, i) => {
-    if (i > 0) run.appendChild(doc.createElementNS(W_NS, 'w:br'));
-    const t = doc.createElementNS(W_NS, 'w:t');
-    t.setAttributeNS(XML_NS, 'xml:space', 'preserve');
-    t.textContent = line;
-    run.appendChild(t);
-  });
-}
-
-function setParagraphAlign(p: Element, align: 'left' | 'center' | 'right') {
-  const pPr = wChildren(p, 'pPr')[0];
-  const jc = pPr ? wChildren(pPr, 'jc')[0] : undefined;
-  if (jc) jc.setAttributeNS(W_NS, 'w:val', align);
-}
-
-// セルの文字を差し替える（最初の段落だけ残す）
-function setCellText(tc: Element, text: string, align?: 'left' | 'center' | 'right') {
-  const paragraphs = wChildren(tc, 'p');
-  if (paragraphs.length === 0) return;
-  paragraphs.slice(1).forEach(p => tc.removeChild(p));
-  setParagraphText(paragraphs[0], text);
-  if (align) setParagraphAlign(paragraphs[0], align);
-}
-
-// セル内のチェック欄「□ラベル」を「■ラベル」にする
-function checkBoxes(tc: Element, labels: string[]) {
-  Array.from(tc.getElementsByTagNameNS(W_NS, 't')).forEach(t => {
-    let s = t.textContent || '';
-    labels.forEach(label => { s = s.split(`□${label}`).join(`■${label}`); });
-    t.textContent = s;
-  });
-}
-
-const rowsOf = (tbl: Element) => wChildren(tbl, 'tr');
-const cellsOf = (tr: Element) => wChildren(tr, 'tc');
-
-function fillIncomeReportPage(nodes: Element[], report: IncomeReport, organizationName: string, pageIndex: number, totalPages: number) {
-  const paragraphs = nodes.filter(n => n.localName === 'p');
-  const tables = nodes.filter(n => n.localName === 'tbl');
-  if (tables.length < 5 || paragraphs.length < 2) throw new Error('収入報告書のテンプレートの形式が想定と異なります');
-
-  // 右上の No.（複数枚のときだけ通し番号）と表題（年度は記入日の年度。4 月始まり）
-  if (totalPages > 1) setParagraphText(paragraphs[0], `No.　${pageIndex + 1}　　　　`);
-  const { y, m, d } = splitDate(report.report_date);
-  const fiscalReiwa = (m < 4 ? y - 1 : y) - 2018;
-  const eventName = organizationName.replace(/実行委員会$/, '') || organizationName;
-  setParagraphText(paragraphs[1], `令和${toFullWidthDigits(fiscalReiwa)}年度 ${eventName}　収入報告書`);
-
-  // 部門（担当）・記入者 / 記入日・入金確認者
-  const [headRow1, headRow2] = rowsOf(tables[0]);
-  setCellText(cellsOf(headRow1)[1], report.department || '');
-  setCellText(cellsOf(headRow1)[3], report.created_by_name || '');
-  setCellText(cellsOf(headRow2)[1], `令和${y - 2018}年${m}月${d}日`);
-  setCellText(cellsOf(headRow2)[3], report.confirmed_by_name || '');
-
-  // １．収入明細（このページ分）。空いた行はテンプレートのまま（手書き用の「／」「□」を残す）
-  const itemRows = rowsOf(tables[2]);
-  const pageItems = report.items.slice(pageIndex * INCOME_ITEMS_PER_PAGE, (pageIndex + 1) * INCOME_ITEMS_PER_PAGE);
-  pageItems.forEach((item, i) => {
-    const cells = cellsOf(itemRows[1 + i]);
-    const md = splitDate(item.date);
-    setCellText(cells[0], `${md.m}／${md.d}`, 'center');
-    checkBoxes(cells[1], [categoryOption(item.category).label]);
-    setCellText(cells[2], item.source);
-    checkBoxes(cells[3], [methodLabel(item.method)]);
-    setCellText(cells[4], (Number(item.amount) || 0).toLocaleString('ja-JP'), 'right');
-    setCellText(cells[5], item.note || '');
-  });
-  const pageTotal = pageItems.reduce((s, it) => s + (Number(it.amount) || 0), 0);
-  setCellText(cellsOf(itemRows[1 + INCOME_ITEMS_PER_PAGE])[1], pageTotal.toLocaleString('ja-JP'), 'right');
-
-  // ２．区分別集計（報告書全体）
-  const summaryRows = rowsOf(tables[3]);
-  const summary = summarizeIncomeItems(report.items);
-  INCOME_CATEGORY_OPTIONS.forEach((opt, i) => {
-    const cells = cellsOf(summaryRows[1 + i]);
-    setCellText(cells[2], String(summary[opt.value].count), 'center');
-    setCellText(cells[3], summary[opt.value].amount.toLocaleString('ja-JP'), 'right');
-  });
-  const totalCells = cellsOf(summaryRows[1 + INCOME_CATEGORY_OPTIONS.length]);
-  setCellText(totalCells[1], String(report.items.length), 'center');
-  setCellText(totalCells[2], (Number(report.total_amount) || 0).toLocaleString('ja-JP'), 'right');
-
-  // ３．特記事項: 添付書類は廃止したので、見出しを「３．特記事項」にし、表から添付書類の見出し行とチェック欄を外す。
-  // 枠内は見出しと重なる「特記事項：」を付けず本文だけ（空なら手書き用の空欄。行の最小高さは様式のまま）
-  const sectionHeading = paragraphs.find(p => (p.textContent || '').includes('添付書類・特記事項'));
-  if (sectionHeading) setParagraphText(sectionHeading, '３．特記事項');
-  const [attachHeaderRow, remarksRow] = rowsOf(tables[4]);
-  tables[4].removeChild(attachHeaderRow);
-  const remarksCell = cellsOf(remarksRow)[0];
-  const remarksCellParagraphs = wChildren(remarksCell, 'p');
-  const remarksParagraph = remarksCellParagraphs[remarksCellParagraphs.length - 1];
-  remarksCellParagraphs.slice(0, -1).forEach(p => remarksCell.removeChild(p));
-  setParagraphText(remarksParagraph, report.remarks || '');
-}
-
-export async function exportIncomeReportDocx(report: IncomeReport, organizationName: string) {
-  // 動的インポート: JSZip は初回ロード時には読み込まず、出力時にのみ取得
-  const JSZip = (await import('jszip')).default;
-  const response = await fetch('/income_report_template.docx');
-  if (!response.ok) throw new Error(`template HTTP ${response.status}`);
-  const zip = await JSZip.loadAsync(await response.arrayBuffer());
-  const docFile = zip.file('word/document.xml');
-  if (!docFile) throw new Error('document.xml not found');
-
-  const doc = new DOMParser().parseFromString(await docFile.async('string'), 'application/xml');
-  if (doc.getElementsByTagName('parsererror').length > 0) throw new Error('document.xml parse error');
-  const body = doc.getElementsByTagNameNS(W_NS, 'body')[0];
-  const sectPr = wChildren(body, 'sectPr')[0] || null;
-
-  // 本文（sectPr 以外）をひな形として取り外し、ページ数分だけ複製して差し込む
-  const templateNodes = Array.from(body.childNodes).filter(n => n !== sectPr);
-  templateNodes.forEach(n => body.removeChild(n));
-  const totalPages = Math.max(1, Math.ceil(report.items.length / INCOME_ITEMS_PER_PAGE));
-  for (let page = 0; page < totalPages; page++) {
-    const nodes = templateNodes.map(n => n.cloneNode(true));
-    nodes.forEach(n => body.insertBefore(n, sectPr));
-    const elements = nodes.filter((n): n is Element => n.nodeType === 1);
-    fillIncomeReportPage(elements, report, organizationName, page, totalPages);
-    // 2 枚目以降は新しいページから始める（pPr の子要素は順序が決まっており、pageBreakBefore は spacing・jc より前）
-    if (page > 0) {
-      const first = elements.find(n => n.localName === 'p');
-      if (first) {
-        let pPr = wChildren(first, 'pPr')[0];
-        if (!pPr) {
-          pPr = doc.createElementNS(W_NS, 'w:pPr');
-          first.insertBefore(pPr, first.firstChild);
-        }
-        pPr.insertBefore(doc.createElementNS(W_NS, 'w:pageBreakBefore'), pPr.firstChild);
-      }
-    }
-  }
-
-  let xml = new XMLSerializer().serializeToString(doc);
-  if (!xml.startsWith('<?xml')) xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${xml}`;
-  zip.file('word/document.xml', xml);
-  const blob = await zip.generateAsync({
-    type: 'blob',
-    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    compression: 'DEFLATE', // 既定は無圧縮（STORE）でファイルが 10 倍近くになる
-  });
-
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  const { y, m, d } = splitDate(report.report_date);
-  const dateStamp = `${y}${String(m).padStart(2, '0')}${String(d).padStart(2, '0')}`;
-  const safeDepartment = (report.department || '').replace(/[\\/:*?"<>|]/g, '_');
-  a.download = `収入報告書_${safeDepartment ? `${safeDepartment}_` : ''}${dateStamp}.docx`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
 }

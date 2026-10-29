@@ -19318,10 +19318,11 @@ function isValidIncomeDate(s: unknown): s is string {
 }
 
 // 登録・編集の body を検証し、income_reports に書き込む形にする。不備があれば { error } を返す
-function parseIncomeReportBody(body: any): { error: string } | { value: Record<string, unknown> & { department: string | null; total_amount: number } } {
-  // 部門（担当）は任意（団体の部門から選ぶ。選ばなければ NULL。migration 038）
-  const department = String(body?.department ?? '').trim() || null;
-  if (department && department.length > 50) return { error: '部門（担当）は50文字以内で入力してください' };
+function parseIncomeReportBody(body: any): { error: string } | { value: Record<string, unknown> & { title: string; total_amount: number } } {
+  // タイトルは必須（部門（担当）の代わり。migration 040）。department 列にはもう書き込まない
+  const title = String(body?.title ?? '').trim();
+  if (!title) return { error: 'タイトルを入力してください' };
+  if (title.length > 100) return { error: 'タイトルは100文字以内で入力してください' };
 
   const reportDate = String(body?.reportDate ?? '');
   if (!isValidIncomeDate(reportDate)) return { error: '記入日を正しく入力してください' };
@@ -19368,7 +19369,7 @@ function parseIncomeReportBody(body: any): { error: string } | { value: Record<s
 
   return {
     value: {
-      department,
+      title,
       report_date: reportDate,
       items,
       total_amount: items.reduce((sum, it) => sum + it.amount, 0),
@@ -19504,7 +19505,7 @@ app.get('/make-server-04680042/accounting/:organizationId/incomes', async (c) =>
 });
 
 // 20. POST /accounting/:organizationId/incomes — 収入報告の登録（全メンバー）
-//   body: { department（任意）, reportDate, items: [{ date, category, source, method, amount, note }], remarks }
+//   body: { title, reportDate, items: [{ date, category, source, method, amount, note }], remarks }
 app.post('/make-server-04680042/accounting/:organizationId/incomes', async (c) => {
   const auth = await authorizeIncomeRequest(c, true);
   if ('response' in auth) return auth.response;
@@ -19532,7 +19533,7 @@ app.post('/make-server-04680042/accounting/:organizationId/incomes', async (c) =
     if (error) throw error;
 
     // 会計担当・管理者に入金確認を依頼（プッシュ通知あり）
-    const message = `${userName}さんが収入報告（${parsed.value.department ? `${parsed.value.department}・` : ''}¥${parsed.value.total_amount.toLocaleString()}）を登録しました。入金を確認してください`;
+    const message = `${userName}さんが収入報告「${parsed.value.title}」（¥${parsed.value.total_amount.toLocaleString()}）を登録しました。入金を確認してください`;
     await notifyAccountants(
       supabase, organizationId, 'income_submitted',
       '収入報告の入金確認依頼', message,
@@ -19719,7 +19720,7 @@ app.post('/make-server-04680042/accounting/:organizationId/incomes/:incomeId/con
       await createNotification(
         supabase, current.created_by, organizationId, 'income_confirmed',
         '収入の入金が確認されました',
-        `収入報告（${current.department ? `${current.department}・` : ''}¥${Number(current.total_amount || 0).toLocaleString()}）の入金が${confirmerName}によって確認されました`,
+        `収入報告${current.title ? `「${current.title}」` : ''}（¥${Number(current.total_amount || 0).toLocaleString()}）の入金が${confirmerName}によって確認されました`,
         user.id, confirmerName, current.id, 'accounting',
       );
     }
