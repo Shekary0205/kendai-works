@@ -14265,11 +14265,64 @@ app.get("/make-server-04680042/organizations/:organizationId/connections/:target
 
 // 「特定のメンバー」に送ったアンケート (target_type 'members') は作成者と対象メンバーだけが見られる。
 // 一覧の表示条件・アプリ内回答・回答リンクの発行で同じ判定を使う。
+// target_members が無い・空・配列でない場合も全員には開かない (作成者だけ)。
 function isSurveyVisibleToUser(survey: any, userId: string): boolean {
-  if (survey?.target_type === 'members' && survey.target_members && Array.isArray(survey.target_members)) {
-    return survey.created_by === userId || survey.target_members.includes(userId);
+  if (survey?.target_type === 'members') {
+    if (survey.created_by === userId) return true;
+    return Array.isArray(survey.target_members) && survey.target_members.includes(userId);
   }
   return true; // 'all' or undefined → 全員に表示
+}
+
+// アンケート作成・回答閲覧者の入力上限 (作成画面から送られる内容はこの範囲に収まる)
+const SURVEY_TITLE_MAX = 200;
+const SURVEY_DESCRIPTION_MAX = 5000;
+const SURVEY_SECTIONS_MAX = 50;
+const SURVEY_QUESTIONS_PER_SECTION_MAX = 100;
+const SURVEY_TARGET_MEMBERS_MAX = 1000;
+const SURVEY_RESULT_VIEWERS_MAX = 500;
+
+// 作成時に送られた sections の形を確かめる。保存した内容は一覧・回答・集計画面でそのまま描画されるため、
+// 文字列であるべき項目にオブジェクト等が入っていると、見た人全員の画面が描画エラーで落ちる。
+// 問題があればエラーメッセージ、なければ null を返す。
+function validateSurveySections(sections: unknown): string | null {
+  if (!Array.isArray(sections) || sections.length === 0) return 'タイトルとセクションは必須です';
+  if (sections.length > SURVEY_SECTIONS_MAX) return `セクションは${SURVEY_SECTIONS_MAX}個までです`;
+  for (const section of sections) {
+    if (!section || typeof section !== 'object' || Array.isArray(section)) return 'セクションの形式が正しくありません';
+    if (typeof section.title !== 'string') return 'セクション名の形式が正しくありません';
+    if (!Array.isArray(section.questions)) return '質問の形式が正しくありません';
+    if (section.questions.length > SURVEY_QUESTIONS_PER_SECTION_MAX) {
+      return `質問は1つのセクションにつき${SURVEY_QUESTIONS_PER_SECTION_MAX}個までです`;
+    }
+    for (const q of section.questions) {
+      if (!q || typeof q !== 'object' || Array.isArray(q)) return '質問の形式が正しくありません';
+      if (typeof q.question !== 'string') return '質問文の形式が正しくありません';
+      // 記述式は選択肢なし (送られない)。あるときは文字列の配列に限る
+      if (q.options !== undefined && q.options !== null
+        && !(Array.isArray(q.options) && q.options.every((opt: unknown) => typeof opt === 'string'))) {
+        return '選択肢の形式が正しくありません';
+      }
+    }
+  }
+  return null;
+}
+
+// アンケートに保存する本人の表示名。user_metadata.name は本人が書き換えられ文字列とは限らない
+// (文字列以外を保存すると一覧・回答一覧の描画エラーになる) ので、文字列でなければメールアドレス → 'メンバー' の順に使う。
+function surveyUserDisplayName(user: any): string {
+  const name = user?.user_metadata?.name;
+  if (typeof name === 'string' && name) return name;
+  return typeof user?.email === 'string' && user.email ? user.email : 'メンバー';
+}
+
+// 回答に付けるプロフィール画像のパスが、アップロード処理が使う profiles/<本人の id>/avatar.<拡張子> の形か。
+// user_metadata.profileImagePath は本人が書き換えられるので、この形以外のパスには service_role で署名しない
+// (他人のファイルの署名 URL を作らせない)。
+function isOwnSurveyAvatarPath(path: unknown, userId: string): path is string {
+  if (typeof path !== 'string') return false;
+  const prefix = `profiles/${userId}/`;
+  return path.startsWith(prefix) && /^avatar\.[A-Za-z0-9]+$/.test(path.slice(prefix.length));
 }
 
 // アンケート一覧取得
@@ -14433,8 +14486,47 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
 
     const { title, description, sections, sharedOrganizations, targetType, targetMembers, allowAppResponse } = await c.req.json();
 
-    if (!title || !sections || sections.length === 0) {
+    if (typeof title !== 'string' || !title.trim() || !Array.isArray(sections) || sections.length === 0) {
       return c.json({ error: 'タイトルとセクションは必須です' }, 400);
+    }
+    if (title.length > SURVEY_TITLE_MAX) {
+      return c.json({ error: `アンケート名は${SURVEY_TITLE_MAX}文字以内で入力してください` }, 400);
+    }
+    if (description !== undefined && description !== null && typeof description !== 'string') {
+      return c.json({ error: '説明の形式が正しくありません' }, 400);
+    }
+    if (typeof description === 'string' && description.length > SURVEY_DESCRIPTION_MAX) {
+      return c.json({ error: `説明は${SURVEY_DESCRIPTION_MAX}文字以内で入力してください` }, 400);
+    }
+    const sectionsError = validateSurveySections(sections);
+    if (sectionsError) {
+      return c.json({ error: sectionsError }, 400);
+    }
+
+    // 送信先タイプは「全員」か「特定のメンバー」だけ (未指定は従来どおり全員に表示)
+    if (targetType !== undefined && targetType !== null && targetType !== 'all' && targetType !== 'members') {
+      return c.json({ error: '表示するメンバーの指定が正しくありません' }, 400);
+    }
+    // 「特定のメンバー」は、パスの団体のメンバーを1人以上指定する (0人や団体外の人は受け付けない)
+    let targetMemberIds: string[] = [];
+    if (targetType === 'members') {
+      if (!Array.isArray(targetMembers) || targetMembers.length === 0) {
+        return c.json({ error: '表示するメンバーを1人以上選択してください' }, 400);
+      }
+      if (!targetMembers.every((id: unknown) => typeof id === 'string' && UUID_PATTERN.test(id))) {
+        return c.json({ error: '表示するメンバーの指定が正しくありません' }, 400);
+      }
+      targetMemberIds = Array.from(new Set(targetMembers as string[]));
+      if (targetMemberIds.length > SURVEY_TARGET_MEMBERS_MAX) {
+        return c.json({ error: `表示するメンバーは${SURVEY_TARGET_MEMBERS_MAX}人までです` }, 400);
+      }
+      // メンバー判定は selectRowsIn で取る (素の .in() は 1000 行で黙って欠ける)
+      const memberRows = await selectRowsIn(supabase, 'organization_members', 'user_id', 'user_id', targetMemberIds,
+        (q) => q.eq('organization_id', organizationId));
+      const orgMemberIds = new Set((memberRows as Array<{ user_id: string }>).map((r) => r.user_id));
+      if (!targetMemberIds.every((id) => orgMemberIds.has(id))) {
+        return c.json({ error: '表示するメンバーに団体のメンバーでない人が含まれています' }, 400);
+      }
     }
 
     // 新しいアンケートを作成
@@ -14445,7 +14537,7 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
       survey_type: 'general',
       sections,
       created_by: user.id,
-      created_by_name: user.user_metadata?.name || user.email,
+      created_by_name: surveyUserDisplayName(user),
       created_at: new Date().toISOString(),
       is_active: true,
       // 調整さん風の公開回答リンク用トークン
@@ -14459,8 +14551,8 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
     if (targetType) {
       newSurvey.target_type = targetType;
     }
-    if (targetType === 'members' && targetMembers && targetMembers.length > 0) {
-      newSurvey.target_members = targetMembers;
+    if (targetType === 'members') {
+      newSurvey.target_members = targetMemberIds;
     }
 
     // KVに保存
@@ -14711,9 +14803,12 @@ app.post("/make-server-04680042/surveys/:organizationId/:surveyId/respond", asyn
     const respondentOrgName = myOrgNames.get(actualRespondentOrgId) ?? null;
 
     // プロフィール画像の署名付きURLを取得
-    let userAvatarUrl = null;
+    // 本人のアバター (profiles/<本人の id>/avatar.<拡張子>) 以外のパスには署名せず、画像なし ('') で保存する
+    let userAvatarUrl: string | null = null;
     const profileImagePath = user.user_metadata?.profileImagePath;
-    if (profileImagePath) {
+    if (profileImagePath && !isOwnSurveyAvatarPath(profileImagePath, user.id)) {
+      userAvatarUrl = '';
+    } else if (profileImagePath) {
       const { data: signedUrlData } = await supabase.storage
         .from('chat-files')
         .createSignedUrl(profileImagePath, 86400 * 30); // 30日間有効
@@ -14727,7 +14822,7 @@ app.post("/make-server-04680042/surveys/:organizationId/:surveyId/respond", asyn
       id: crypto.randomUUID(),
       survey_id: surveyId,
       user_id: user.id,
-      user_name: user.user_metadata?.name || user.email,
+      user_name: surveyUserDisplayName(user),
       user_avatar_url: userAvatarUrl,
       organization_id: actualRespondentOrgId,
       organization_name: respondentOrgName,
@@ -14832,8 +14927,13 @@ app.put("/make-server-04680042/surveys/:organizationId/:surveyId/viewers", async
     const body = await c.req.json();
     const { viewerIds } = body;
 
-    if (!Array.isArray(viewerIds)) {
+    if (!Array.isArray(viewerIds) || !viewerIds.every((id: unknown) => typeof id === 'string')) {
       return c.json({ error: '閲覧者リストが必要です' }, 400);
+    }
+    // 重複は除き、人数には上限を設ける (接続済みの他団体のメンバーも指定できるため団体の所属は問わない)
+    const uniqueViewerIds = Array.from(new Set(viewerIds as string[]));
+    if (uniqueViewerIds.length > SURVEY_RESULT_VIEWERS_MAX) {
+      return c.json({ error: `回答閲覧者は${SURVEY_RESULT_VIEWERS_MAX}人までです` }, 400);
     }
 
     // 団体メンバーのみ (団体を抜けた作成者は閲覧者を変更できない)
@@ -14853,12 +14953,12 @@ app.put("/make-server-04680042/surveys/:organizationId/:surveyId/viewers", async
       return c.json({ error: '作成者のみ閲覧者を変更できます' }, 403);
     }
 
-    surveys[surveyIndex].result_viewers = viewerIds;
+    surveys[surveyIndex].result_viewers = uniqueViewerIds;
     await kv.set(surveysKey, surveys);
 
     return c.json({
       success: true,
-      result_viewers: viewerIds,
+      result_viewers: uniqueViewerIds,
     });
 
   } catch (error) {

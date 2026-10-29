@@ -474,6 +474,12 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
       }
     }
 
+    // 「特定のメンバー」は1人以上選ぶ (0人では作成者以外に表示されないため、サーバーでも受け付けない)
+    if (targetType === 'members' && targetMemberIds.length === 0) {
+      alert('表示するメンバーを1人以上選択してください');
+      return;
+    }
+
     const hasScheduleSection = newSurveySections.some(s => s.type === 'schedule');
 
     setIsCreating(true);
