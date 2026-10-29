@@ -9,6 +9,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Plus, Loader2, CheckCircle2, Clock, ChevronRight, Trash2, Download, Pencil, HandCoins, AlertTriangle, RotateCcw, Receipt } from 'lucide-react';
 import { getCached, updateCachedData, writeCache } from '../utils/dataCache';
 import { authedFetch } from '../utils/authedFetch';
+import { createClient } from '../utils/supabase/client';
 
 // ===== 型・選択肢 =====
 
@@ -28,7 +29,7 @@ export interface IncomeItem {
 
 export interface IncomeReport {
   id: string;
-  department: string;        // 部門（担当）
+  department: string | null; // 部門（担当）。任意（団体に登録済みの部門から選ぶ）
   report_date: string;       // 記入日 'YYYY-MM-DD'
   items: IncomeItem[];
   total_amount: number;
@@ -253,6 +254,35 @@ export function useIncomeReports(apiBase: string) {
   return { incomes, loading, fetchIncomes, createIncome, updateIncome, deleteIncome, confirmIncome, unconfirmIncome, issueReceipt, voidReceipt };
 }
 
+// 団体に登録済みの部門（部門（担当）のプルダウン用）。部門の定義は organization_departments を直接読む
+// （メンバー一覧の絞り込み・掲示板などと同じ。部門の追加・削除時の memberDepartmentsUpdated で取り直す）
+export function useOrganizationDepartments(organizationId: string) {
+  const [departments, setDepartments] = useState<string[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    const fetchDepartments = async () => {
+      try {
+        const { data, error } = await createClient()
+          .from('organization_departments')
+          .select('name, created_at')
+          .eq('organization_id', organizationId)
+          .order('created_at', { ascending: true });
+        if (error) throw error;
+        if (!cancelled) setDepartments((data || []).map((r: any) => String(r.name)));
+      } catch (error) {
+        console.error('Fetch departments error:', error);
+      }
+    };
+    fetchDepartments();
+    window.addEventListener('memberDepartmentsUpdated', fetchDepartments);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('memberDepartmentsUpdated', fetchDepartments);
+    };
+  }, [organizationId]);
+  return departments;
+}
+
 // ===== 登録・編集フォームの state =====
 
 // 入力中の明細 1 行（金額は入力中の文字列で持つ）
@@ -288,7 +318,7 @@ export const createIncomeForm = (): IncomeFormState => ({
 });
 
 export const incomeFormFromReport = (r: IncomeReport): IncomeFormState => ({
-  department: r.department,
+  department: r.department || '',
   reportDate: r.report_date,
   items: r.items.length > 0
     ? r.items.map(it => ({ id: it.id, date: it.date, category: it.category, source: it.source, method: it.method, amount: String(it.amount), note: it.note || '' }))
@@ -298,10 +328,6 @@ export const incomeFormFromReport = (r: IncomeReport): IncomeFormState => ({
 
 // 入力チェックと送信内容の組み立て。不備があれば alert して null を返す
 export function buildIncomePayload(form: IncomeFormState): IncomePayload | null {
-  if (!form.department.trim()) {
-    alert('部門（担当）を入力してください');
-    return null;
-  }
   if (!form.reportDate) {
     alert('記入日を入力してください');
     return null;
@@ -591,7 +617,7 @@ export function IncomeListView({ rootRef, organizationName, incomes, loading, on
                   className="p-4 border-b border-gray-100 cursor-pointer hover:bg-gray-50 transition-colors"
                 >
                   <div className="flex items-center justify-between gap-2 mb-1">
-                    <span className="text-gray-900 font-medium truncate">{report.department}</span>
+                    <span className={`font-medium truncate ${report.department ? 'text-gray-900' : 'text-gray-400'}`}>{report.department || '部門なし'}</span>
                     <IncomeStatusBadge status={report.status} />
                   </div>
                   <p className="text-gray-600 text-sm truncate mb-2">{itemsHeadline(report.items)}</p>
@@ -618,12 +644,12 @@ export function IncomeListView({ rootRef, organizationName, incomes, loading, on
 
 // ===== 収入登録 / 収入報告の編集 =====
 
-export function IncomeFormView({ form, onChange, editTarget, creatorName, departmentSuggestions, submitting, onBack, onSubmit }: {
+export function IncomeFormView({ form, onChange, editTarget, creatorName, departmentOptions, submitting, onBack, onSubmit }: {
   form: IncomeFormState;
   onChange: (next: IncomeFormState) => void;
   editTarget: IncomeReport | null;     // 編集中の収入報告（登録時は null）
   creatorName: string;                 // 記入者（登録時は自分、編集時は元の記入者）
-  departmentSuggestions: string[];     // 部門（担当）の入力候補（過去の収入報告の部門）
+  departmentOptions: string[];         // 部門（担当）の選択肢（団体に登録済みの部門）
   submitting: boolean;
   onBack: () => void;
   onSubmit: () => void;
@@ -640,7 +666,6 @@ export function IncomeFormView({ form, onChange, editTarget, creatorName, depart
     .map(it => ({ date: it.date, category: it.category, source: it.source, method: it.method, amount: Number(it.amount), note: it.note }));
   const total = countedItems.reduce((s, it) => s + it.amount, 0);
   const summary = summarizeIncomeItems(countedItems);
-  const datalistId = 'income-department-suggestions';
   const inputClass = 'w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none';
   const smallInputClass = 'w-full px-2 py-2 border border-gray-200 rounded focus:border-blue-500 focus:outline-none text-sm';
 
@@ -665,20 +690,21 @@ export function IncomeFormView({ form, onChange, editTarget, creatorName, depart
 
           <div className="grid grid-cols-2 gap-3">
             <div className="min-w-0">
-              <label className="block text-gray-700 mb-2">部門（担当） <span className="text-red-500">*</span></label>
-              <input
-                type="text"
+              <label className="block text-gray-700 mb-2">部門（担当） <span className="text-gray-400 text-xs">（任意）</span></label>
+              <select
                 value={form.department}
                 onChange={(e) => setField('department', e.target.value)}
-                className={inputClass}
-                placeholder="例: 渉外部"
-                maxLength={50}
-                list={departmentSuggestions.length > 0 ? datalistId : undefined}
-              />
-              {departmentSuggestions.length > 0 && (
-                <datalist id={datalistId}>
-                  {departmentSuggestions.map(d => <option key={d} value={d} />)}
-                </datalist>
+                className={`${inputClass} bg-white`}
+              >
+                <option value="">選択しない</option>
+                {departmentOptions.map(d => <option key={d} value={d}>{d}</option>)}
+                {/* 編集時、部門が削除・改名されていても今の値を選択肢に残す */}
+                {form.department && !departmentOptions.includes(form.department) && (
+                  <option value={form.department}>{form.department}</option>
+                )}
+              </select>
+              {departmentOptions.length === 0 && (
+                <p className="text-gray-400 text-xs mt-1">団体に部門が登録されていません</p>
               )}
             </div>
             <div className="min-w-0">
@@ -1098,7 +1124,7 @@ export function IncomeDetailView({ rootRef, report, canManage, canEdit, busy, on
 
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-gray-900 font-bold text-lg min-w-0 break-words">{report.department}</h3>
+            <h3 className={`font-bold text-lg min-w-0 break-words ${report.department ? 'text-gray-900' : 'text-gray-400'}`}>{report.department || '部門なし'}</h3>
             <IncomeStatusBadge status={report.status} />
           </div>
 
@@ -1353,7 +1379,7 @@ function fillIncomeReportPage(nodes: Element[], report: IncomeReport, organizati
 
   // 部門（担当）・記入者 / 記入日・入金確認者
   const [headRow1, headRow2] = rowsOf(tables[0]);
-  setCellText(cellsOf(headRow1)[1], report.department);
+  setCellText(cellsOf(headRow1)[1], report.department || '');
   setCellText(cellsOf(headRow1)[3], report.created_by_name || '');
   setCellText(cellsOf(headRow2)[1], `令和${y - 2018}年${m}月${d}日`);
   setCellText(cellsOf(headRow2)[3], report.confirmed_by_name || '');
@@ -1450,8 +1476,8 @@ export async function exportIncomeReportDocx(report: IncomeReport, organizationN
   a.href = url;
   const { y, m, d } = splitDate(report.report_date);
   const dateStamp = `${y}${String(m).padStart(2, '0')}${String(d).padStart(2, '0')}`;
-  const safeDepartment = report.department.replace(/[\\/:*?"<>|]/g, '_');
-  a.download = `収入報告書_${safeDepartment}_${dateStamp}.docx`;
+  const safeDepartment = (report.department || '').replace(/[\\/:*?"<>|]/g, '_');
+  a.download = `収入報告書_${safeDepartment ? `${safeDepartment}_` : ''}${dateStamp}.docx`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
