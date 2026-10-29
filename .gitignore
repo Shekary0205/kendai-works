@@ -33,3 +33,6 @@ android/app/*.keystore
 android/app/*.jks
 *.keystore
 *.jks
+
+# Claude Code の個人用設定 (自動許可の一覧)。リポジトリで配らない
+.claude/settings.local.json

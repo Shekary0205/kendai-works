@@ -422,8 +422,10 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
     try {
       const t = await token();
       const et = myTokens[resp.id];
-      const url = `${base}/schedule-polls/by-token/${poll.public_token}/responses/${resp.id}${et ? `?editToken=${encodeURIComponent(et)}` : ''}`;
-      const res = await fetch(url, { method: 'DELETE', headers: { Authorization: `Bearer ${t || publicAnonKey}` } });
+      // 編集トークンは URL に載せずヘッダーで送る (URL はアクセスログに残るため)
+      const url = `${base}/schedule-polls/by-token/${poll.public_token}/responses/${resp.id}`;
+      const headers: Record<string, string> = { Authorization: `Bearer ${t || publicAnonKey}`, ...(et ? { 'X-Edit-Token': et } : {}) };
+      const res = await fetch(url, { method: 'DELETE', headers });
       const r = await res.json();
       if (res.ok && r.success) {
         const stillHere = activePollIdRef.current === poll.id;

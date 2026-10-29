@@ -17,7 +17,8 @@ const config: CapacitorConfig = {
     // true にすると Android WebView の IME (日本語入力) と衝突して
     // 入力中の文字が確定できなくなるため、明示的に false にする。
     captureInput: false,
-    webContentsDebuggingEnabled: true,
+    // WebView のリモートデバッグは指定しない (既定: debug ビルドだけ有効・release ビルドでは無効)。
+    // true 固定だと release 版でも USB 接続した PC から chrome://inspect でセッションを抜き出せる。
     // ネイティブアプリ判定用にユーザーエージェントへ識別子を追加
     appendUserAgent: 'CapacitorWebView KendaiWorksApp',
   },

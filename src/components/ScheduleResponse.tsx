@@ -173,9 +173,10 @@ export function ScheduleResponse({ token, onExit }: ScheduleResponseProps) {
     if (!mine && !viewerCanManage) return;
     if (!confirm(mine ? 'あなたの回答を削除しますか？' : `${r.name} さんの回答を削除しますか？`)) return;
     try {
-      const headers = await buildAuthHeader();
       const et = myTokens[r.id];
-      const url = `${base}/schedule-polls/by-token/${token}/responses/${r.id}${et ? `?editToken=${encodeURIComponent(et)}` : ''}`;
+      // 編集トークンは URL に載せずヘッダーで送る (URL はアクセスログに残るため)
+      const headers: Record<string, string> = { ...(await buildAuthHeader()), ...(et ? { 'X-Edit-Token': et } : {}) };
+      const url = `${base}/schedule-polls/by-token/${token}/responses/${r.id}`;
       const res = await fetch(url, { method: 'DELETE', headers });
       const rr = await res.json();
       if (res.ok && rr.success) {

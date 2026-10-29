@@ -1,6 +1,5 @@
 import { Hono } from "npm:hono";
 import { cors } from "npm:hono/cors";
-import { logger } from "npm:hono/logger";
 import { createClient as _createSupabaseClient } from "npm:@supabase/supabase-js@2";
 import webpush from "npm:web-push";
 import * as kv from "./kv_store.ts";
@@ -464,6 +463,9 @@ async function getOrgGmailAccessToken(supabase: any, organizationId: string): Pr
   return { token: refreshed.access_token, email: row.email };
 }
 
+// Gmail の下書き ID (例: r-1234567890123456789)。body から受け取って API の URL に埋め込むときの検証用
+const GMAIL_DRAFT_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+
 async function gmailFetch(token: string, path: string, init: RequestInit = {}): Promise<Response> {
   const url = path.startsWith('http') ? path : `https://gmail.googleapis.com/gmail/v1${path}`;
   return await fetch(url, {
@@ -914,8 +916,25 @@ async function renameDriveFolder(folderId: string, newName: string): Promise<boo
 
 const app = new Hono();
 
-// Enable logger
-app.use('*', logger(console.log));
+// アクセスログ (hono/logger の代わり)。hono/logger はクエリ文字列ごとパスを出すため、回答の編集トークンや
+// 公開リンクのトークンがログに残っていた。クエリは出さず、公開リンクのトークンはパスから伏せる。
+const LOG_REDACTED_PATH_RE = /\/(public-survey|invite-links\/validate|schedule-polls\/by-token)\/[^/]+/;
+function pathForAccessLog(url: string): string {
+  let pathname: string;
+  try {
+    pathname = new URL(url).pathname;
+  } catch {
+    pathname = url.split('?')[0];
+  }
+  return pathname.replace(LOG_REDACTED_PATH_RE, '/$1/***');
+}
+app.use('*', async (c, next) => {
+  const start = Date.now();
+  const path = pathForAccessLog(c.req.url);
+  console.log(`<-- ${c.req.method} ${path}`);
+  await next();
+  console.log(`--> ${c.req.method} ${path} ${c.res.status} ${Date.now() - start}ms`);
+});
 
 // Enable CORS for all routes and methods
 // 本番環境では許可するオリジンを環境変数で設定
@@ -933,7 +952,7 @@ app.use(
       // 未指定の場合はリクエスト元オリジンをそのまま返す（認証付きリクエスト対応）
       return origin || '*';
     },
-    allowHeaders: ["Content-Type", "Authorization", "X-Requested-With"],
+    allowHeaders: ["Content-Type", "Authorization", "X-Requested-With", "X-Edit-Token"],
     allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     exposeHeaders: ["Content-Length"],
     credentials: true,
@@ -1428,8 +1447,6 @@ app.post("/make-server-04680042/auth/signup", async (c) => {
 
     console.log('User created successfully:', {
       id: data.user.id,
-      email: data.user.email,
-      name: name,
       organization: inviteData.organizationId
     });
 
@@ -1533,7 +1550,7 @@ app.post("/make-server-04680042/invite-codes/generate", async (c) => {
     orgCodes.push(inviteCode);
     await kv.set(orgCodesKey, orgCodes);
 
-    console.log('Invite code generated:', inviteCode, 'for organization:', organizationId);
+    console.log('Invite code generated for organization:', organizationId);
 
     return c.json({
       success: true,
@@ -1704,7 +1721,7 @@ app.post("/make-server-04680042/invite-codes/set-permanent", async (c) => {
     if (!keptCodes.includes(normalized)) keptCodes.push(normalized);
     await kv.set(orgCodesKey, keptCodes);
 
-    console.log('Permanent invite code set:', normalized, 'for organization:', organizationId);
+    console.log('Permanent invite code set for organization:', organizationId);
 
     return c.json({ success: true, inviteCode: normalized });
   } catch (error) {
@@ -2796,7 +2813,8 @@ app.get("/make-server-04680042/organizations/:organizationId/departments/:depart
         id: uid,
         name: meta.name || u?.email || 'Unknown',
         email: u?.email || '',
-        profileImageUrl: meta.profile_image_url || meta.profileImageUrl || null,
+        // user_metadata は本人が書き換えられるので、自プロジェクトのアイコンの署名 URL 以外は返さない
+        profileImageUrl: safeStoredAvatarUrl(uid, meta.profile_image_url || meta.profileImageUrl) || null,
         faculty: meta.faculty || '',
         department: meta.department || '',
         course: meta.course || '',
@@ -2922,7 +2940,8 @@ app.get("/make-server-04680042/organizations/:organizationId/departments/:depart
         return {
           id: uid,
           name: meta.name || u.email || 'Unknown',
-          profileImageUrl: meta.profile_image_url || meta.profileImageUrl || null,
+          // user_metadata は本人が書き換えられるので、自プロジェクトのアイコンの署名 URL 以外は返さない
+          profileImageUrl: safeStoredAvatarUrl(uid, meta.profile_image_url || meta.profileImageUrl) || null,
           totalCount: myEvents.length,
           attendedCount,
           absentCount: myEvents.length - attendedCount,
@@ -5373,14 +5392,6 @@ app.post("/make-server-04680042/events/:organizationId/:eventId/attend", async (
     // 開始時刻と終了時刻をJSTとして解釈
     const startDateTime = new Date(`${eventDate}T${event.start_time}+09:00`);
     const endDateTime = new Date(`${eventDate}T${event.end_time}+09:00`);
-    console.log('[Attend] Time check:', {
-      now: now.toISOString(),
-      start: startDateTime.toISOString(),
-      end: endDateTime.toISOString(),
-      eventDate,
-      startTime: event.start_time,
-      endTime: event.end_time,
-    });
     if (now < startDateTime) return c.json({ error: 'イベント開始前です' }, 400);
     if (now > endDateTime) return c.json({ error: 'イベントは終了しています' }, 400);
 
@@ -8462,8 +8473,12 @@ app.post("/make-server-04680042/organizations/:organizationId/gmail/drafts/share
     const body = await c.req.json().catch(() => ({}));
     const draftId = (body.draftId || '').toString().trim();
     if (!draftId) return c.json({ error: 'draftId が必要です' }, 400);
+    // Gmail の下書き ID は英数字と - _ だけ (URL のパスに埋め込むので、それ以外は受け付けない)
+    if (!GMAIL_DRAFT_ID_RE.test(draftId)) return c.json({ error: '下書きが見つかりません' }, 404);
 
-    const tokInfo = await getUserGmailAccessToken(supabase, user.id);
+    // Gmail は団体単位の連携 (下書きも団体の Gmail のもの)。個人連携の頃の getUserGmailAccessToken は
+    // 団体単位へ切り替えたときに削除されていて、このルートだけ未定義の関数を呼んで 500 になっていた
+    const tokInfo = await getOrgGmailAccessToken(supabase, organizationId);
     if ('error' in tokInfo) return c.json({ error: tokInfo.error }, 400);
     // 下書き本体取得 (件名・宛先・本文プレビュー)
     const dr = await gmailFetch(tokInfo.token, `/users/me/drafts/${draftId}?format=full`);
@@ -8573,14 +8588,23 @@ app.post("/make-server-04680042/organizations/:organizationId/gmail/drafts/appro
     if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
 
     const body = await c.req.json().catch(() => ({}));
-    let approvalId = (body.approvalId || '').toString().trim();
+    const requestedApprovalId = (body.approvalId || '').toString().trim();
     const draftId = (body.draftId || '').toString().trim();
-    if (!approvalId && draftId) {
-      const { data: a } = await supabase.from('gmail_draft_approvals')
-        .select('id').eq('organization_id', organizationId).eq('draft_id', draftId).maybeSingle();
-      if (a) approvalId = a.id;
+    if (!requestedApprovalId && !draftId) return c.json({ error: 'approvalId か draftId が必要です' }, 400);
+    if (requestedApprovalId && !USER_ID_UUID_RE.test(requestedApprovalId)) {
+      return c.json({ error: '共有された下書きが見つかりません' }, 404);
     }
-    if (!approvalId) return c.json({ error: 'approvalId か draftId が必要です' }, 400);
+    // approvalId を直接指定された場合も、この団体で共有された下書きかを引き直して確かめる
+    // (他団体の承認依頼に確認者として自分を足せないように)
+    let approvalQuery = supabase.from('gmail_draft_approvals').select('id').eq('organization_id', organizationId);
+    approvalQuery = requestedApprovalId ? approvalQuery.eq('id', requestedApprovalId) : approvalQuery.eq('draft_id', draftId);
+    const { data: approval, error: approvalError } = await approvalQuery.maybeSingle();
+    if (approvalError) {
+      console.error('[Gmail] approve lookup error:', approvalError);
+      return c.json({ error: '承認の登録に失敗しました' }, 500);
+    }
+    if (!approval) return c.json({ error: '共有された下書きが見つかりません' }, 404);
+    const approvalId = approval.id;
 
     const { error: insErr } = await supabase
       .from('gmail_draft_approval_grants')
@@ -11547,9 +11571,7 @@ app.get("/make-server-04680042/users/:userId/profile", async (c) => {
       .select('organization_id, organization_name, position')
       .eq('user_id', targetUserId);
 
-    console.log('Fetching organizations for user:', targetUserId);
-    console.log('Memberships:', memberships);
-    console.log('Membership error:', membershipError);
+    if (membershipError) console.error('Fetch memberships for profile error:', membershipError);
 
     let organizations: { id: string; name: string; position?: string }[] = [];
     if (!membershipError && memberships && memberships.length > 0) {
@@ -11560,8 +11582,6 @@ app.get("/make-server-04680042/users/:userId/profile", async (c) => {
         position: m.position || undefined,
       }));
     }
-
-    console.log('Final organizations:', organizations);
 
     return c.json({
       success: true,
@@ -14187,7 +14207,7 @@ app.post("/make-server-04680042/organizations/:organizationId/connection-code", 
 
     await kv.set(`org_connection_code:${connectionCode}`, codeData);
 
-    console.log('Organization connection code generated:', connectionCode, 'for organization:', organizationId);
+    console.log('Organization connection code generated for organization:', organizationId);
 
     return c.json({
       success: true,
@@ -15574,7 +15594,7 @@ app.post("/make-server-04680042/invite-links/generate", async (c) => {
     orgLinks.push(token);
     await kv.set(orgLinksKey, orgLinks);
 
-    console.log('Invite link generated:', token, 'for organization:', organizationId);
+    console.log('Invite link generated for organization:', organizationId);
 
     return c.json({
       success: true,
@@ -15653,7 +15673,7 @@ app.post("/make-server-04680042/invite-links/generate-permanent", async (c) => {
     keptTokens.push(token);
     await kv.set(orgLinksKey, keptTokens);
 
-    console.log('Permanent invite link generated:', token, 'for organization:', organizationId);
+    console.log('Permanent invite link generated for organization:', organizationId);
 
     return c.json({ success: true, token, permanent: true });
   } catch (error) {
@@ -15917,7 +15937,7 @@ app.post("/make-server-04680042/auth/signup-with-link", async (c) => {
 
     // トークンは削除しない（何度でも使えるため）
 
-    console.log('User created via invite link:', { id: data.user.id, email, organization: inviteData.organizationId });
+    console.log('User created via invite link:', { id: data.user.id, organization: inviteData.organizationId });
 
     return c.json({
       success: true,
@@ -20336,12 +20356,13 @@ app.post("/make-server-04680042/schedule-polls/by-token/:token/respond", async (
 // 公開回答の削除（認証不要）
 // 本人（editToken 一致 or ログインユーザー一致）、または日程調整の作成者/団体管理者のみ削除できる。
 // 締め切り後は作成者/管理者のみ削除できる（回答者が集計結果を後から変えられないようにする）。
-// editToken はクエリ ?editToken=... で受け取る。
+// editToken は X-Edit-Token ヘッダーで受け取る (URL に載せるとアクセスログに残るため)。
+// 古い画面がキャッシュに残っている間は、クエリ ?editToken=... も受け付ける。
 app.delete("/make-server-04680042/schedule-polls/by-token/:token/responses/:responseId", async (c) => {
   try {
     const token = c.req.param('token');
     const responseId = c.req.param('responseId');
-    const editToken = (c.req.query('editToken') || '').toString() || null;
+    const editToken = (c.req.header('X-Edit-Token') || c.req.query('editToken') || '').toString() || null;
     if (!SCHEDULE_UUID_RE.test(token || '')) return c.json({ error: '無効なリンクです' }, 404);
     const supabase = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
