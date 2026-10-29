@@ -2825,7 +2825,9 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
               eventDate={event.date}
               eventStartTime={event.startTime}
               eventEndTime={event.endTime}
-              userRole={userRole}
+              // 共有・他団体のイベントは閲覧のみ（出席の修正・参加希望者の登録はイベントの団体の画面から行う。
+              // サーバーもイベントの団体での役割で判定する）
+              userRole={event.isShared || event.fromOrganizationId ? 'member' : userRole}
             />
           )}
 
