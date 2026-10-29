@@ -8,7 +8,7 @@ import { useScrollMemory } from '../hooks/useScrollMemory';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import {
   useIncomeReports, createIncomeForm, incomeFormFromReport, buildIncomePayload, methodLabel,
-  IncomeSummarySection, IncomeListView, IncomeFormView, IncomeDetailView, ReceiptNumberSettings,
+  IncomeListView, IncomeFormView, IncomeDetailView, ReceiptNumberSettings,
   type IncomeReport, type IncomeFormState, type IncomeReceipt, type ReceiptIssueInput,
 } from './AccountingIncome';
 import { downloadSponsorshipReceiptPdf } from '../utils/sponsorshipReceiptPdf';
@@ -2493,18 +2493,18 @@ export function AccountingManagement({
               <FileText className="w-4 h-4" />
               支出伺い登録
             </button>
-            {/* 収入登録: 協賛金・企画売上などの収入を収入報告書の形で登録する（AccountingIncome.tsx） */}
+            {/* 収入: 収入一覧を開く。協賛金・企画売上などの登録は一覧の「収入登録」から（AccountingIncome.tsx） */}
             <button
-              onClick={openAddIncome}
+              onClick={openIncomeList}
               className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-600 text-white rounded-lg hover:from-green-600 hover:to-emerald-700 transition-all text-sm"
             >
               <HandCoins className="w-4 h-4" />
-              収入登録
+              収入
             </button>
           </div>
         </div>
 
-        {/* 団体全体の予算・残高サマリー（下段に入金確認済みの収入） */}
+        {/* 団体全体の予算・残高サマリー */}
         <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 mb-6">
           <p className="text-gray-500 text-sm mb-3">団体全体の予算（承認済み予算項目の合計）</p>
           <div className="grid grid-cols-3 gap-3">
@@ -2534,9 +2534,6 @@ export function AccountingManagement({
               <p className="text-gray-400 text-xs mt-1 text-right">使用率 {orgUsageRate}%</p>
             </div>
           )}
-
-          {/* 団体全体の収入（入金確認済み）。タップで収入一覧へ */}
-          <IncomeSummarySection incomes={incomeApi.incomes} loading={incomeApi.loading} onOpen={openIncomeList} />
         </div>
 
         {/* 予算項目テーブル */}

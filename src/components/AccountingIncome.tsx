@@ -1,11 +1,11 @@
 // 会計管理の「収入」: 協賛金・企画売上などの収入を、収入報告（会計記入様式２（収入）の項目）単位で登録・入金確認する。
 // 画面遷移と履歴（戻るボタン）は AccountingManagement が持ち、このファイルは
 //   - 収入報告の一覧取得と更新（useIncomeReports）
-//   - 各画面（会計管理トップの収入カード / 収入一覧 / 収入登録・編集 / 収入報告の詳細）
+//   - 各画面（収入一覧 / 収入登録・編集 / 収入報告の詳細。会計管理トップの「収入」ボタンから収入一覧を開く）
 // を受け持つ。
 // ※ index.css は静的ビルド済みで未収録のクラスは無音で効かないため、色・太さ等は既存の会計画面と同じクラスか inline style で指定する
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Plus, Loader2, CheckCircle2, Clock, ChevronRight, Trash2, Download, Pencil, HandCoins, RotateCcw, Receipt } from 'lucide-react';
+import { ArrowLeft, Plus, Loader2, CheckCircle2, Clock, Trash2, Download, Pencil, HandCoins, RotateCcw, Receipt } from 'lucide-react';
 import { getCached, updateCachedData, writeCache } from '../utils/dataCache';
 import { authedFetch } from '../utils/authedFetch';
 
@@ -425,7 +425,7 @@ function IncomeCategorySummaryTable({ items }: { items: IncomeItem[] }) {
   );
 }
 
-// 入金確認済みの収入の区分別合計（トップの収入カードと収入一覧の上部で共用）
+// 入金確認済みの収入の区分別合計（収入一覧の上部）
 function ConfirmedIncomeTotals({ incomes }: { incomes: IncomeReport[] }) {
   const confirmed = incomes.filter(r => r.status === 'confirmed');
   const summary = summarizeIncomeItems(confirmed.flatMap(r => r.items));
@@ -441,17 +441,13 @@ function ConfirmedIncomeTotals({ incomes }: { incomes: IncomeReport[] }) {
   );
 }
 
-// 入金確認済みの合計と、確認待ちの件数・金額の行。
-// divider = false は予算カードの中で使う形（上に区切り線を引かず、予算の「使用率」の行と同じ間隔で置く）
-function IncomeTotalsFooter({ incomes, divider = true }: { incomes: IncomeReport[]; divider?: boolean }) {
+// 入金確認済みの合計と、確認待ちの件数・金額の行
+function IncomeTotalsFooter({ incomes }: { incomes: IncomeReport[] }) {
   const confirmedTotal = incomes.filter(r => r.status === 'confirmed').reduce((s, r) => s + (Number(r.total_amount) || 0), 0);
   const pending = incomes.filter(r => r.status === 'pending');
   const pendingTotal = pending.reduce((s, r) => s + (Number(r.total_amount) || 0), 0);
   return (
-    <div
-      className={`flex items-center justify-between gap-2 ${divider ? 'border-t border-gray-100' : ''}`}
-      style={divider ? { marginTop: 12, paddingTop: 12 } : { marginTop: 12 }}
-    >
+    <div className="flex items-center justify-between gap-2 border-t border-gray-100" style={{ marginTop: 12, paddingTop: 12 }}>
       {pending.length > 0 ? (
         <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-yellow-100 text-yellow-700 whitespace-nowrap">
           <Clock className="w-3 h-3" />入金確認待ち {pending.length}件（{formatYen(pendingTotal)}）
@@ -460,36 +456,6 @@ function IncomeTotalsFooter({ incomes, divider = true }: { incomes: IncomeReport
       <p className="text-right whitespace-nowrap" style={{ fontWeight: 700, color: '#16a34a' }}>
         <span className="text-gray-500 text-xs" style={{ fontWeight: 400, marginRight: 4 }}>合計</span>{formatYen(confirmedTotal)}
       </p>
-    </div>
-  );
-}
-
-// ===== 会計管理トップ: 団体全体予算カードの中の収入欄 =====
-// 予算・使用率の下に区切り線を引き、予算と同じ 3 列の形で入金確認済みの収入を並べる。タップで収入一覧へ
-export function IncomeSummarySection({ incomes, loading, onOpen }: { incomes: IncomeReport[]; loading: boolean; onOpen: () => void }) {
-  return (
-    <div className="border-t border-gray-100" style={{ marginTop: 16, paddingTop: 8 }}>
-      {/* 押せる範囲が分かるよう、カードの余白に少しはみ出してホバー時の背景を付ける */}
-      <div
-        role="link"
-        tabIndex={0}
-        onClick={onOpen}
-        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(); } }}
-        className="rounded-lg cursor-pointer hover:bg-gray-50 transition-colors"
-        style={{ margin: '0 -8px', padding: 8 }}
-        aria-label="収入一覧を開く"
-      >
-        <div className="flex items-center justify-between gap-2 mb-3">
-          <p className="text-gray-500 text-sm">団体全体の収入（入金確認済み）</p>
-          <span className="flex items-center gap-1 text-blue-600 text-sm whitespace-nowrap flex-shrink-0">
-            {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-            収入一覧
-            <ChevronRight className="w-4 h-4" />
-          </span>
-        </div>
-        <ConfirmedIncomeTotals incomes={incomes} />
-        <IncomeTotalsFooter incomes={incomes} divider={false} />
-      </div>
     </div>
   );
 }
