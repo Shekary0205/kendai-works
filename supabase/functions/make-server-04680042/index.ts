@@ -1307,10 +1307,23 @@ app.get("/make-server-04680042/invite-codes/:organizationId", async (c) => {
     );
 
     // ユーザー認証確認
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
-    
+    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
+
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 管理者権限チェック（永続コードを含む一覧を返すため、その団体の管理者に限る）
+    const { data: memberData, error: memberError } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (memberError || !memberData || memberData.role !== 'admin') {
+      return c.json({ error: '招待コードの一覧は管理者のみが閲覧できます' }, 403);
     }
 
     // 組織の招待コード一覧を取得
@@ -19547,9 +19560,22 @@ app.get("/make-server-04680042/invite-links/:organizationId", async (c) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // 管理者権限チェック（永続コードを含む一覧を返すため、その団体の管理者に限る）
+    const { data: memberData, error: memberError } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('user_id', user.id)
+      .eq('organization_id', organizationId)
+      .single();
+
+    if (memberError || !memberData || memberData.role !== 'admin') {
+      return c.json({ error: '招待リンクの一覧は管理者のみが閲覧できます' }, 403);
     }
 
     // 招待リンク一覧を取得
