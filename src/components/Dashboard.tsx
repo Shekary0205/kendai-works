@@ -55,6 +55,11 @@ interface DashboardProps {
 // 増減する場合は Edge (make-server-04680042/index.ts) の ANNOUNCEMENT_REACTION_EMOJIS も必ず合わせる。
 const ANNOUNCEMENT_REACTION_EMOJIS = ['👍', '❤️', '😆', '😮', '🎉', '🙏'];
 
+// Drive ピンのリンクは DB (とその localStorage キャッシュ) の値なので、Google ドキュメント / Drive の URL のときだけ開く。
+// GoogleDriveSettings の isGoogleDriveWebLink と同じ判定。
+const isGoogleDriveWebLink = (url?: string | null): url is string =>
+  typeof url === 'string' && (url.startsWith('https://docs.google.com/') || url.startsWith('https://drive.google.com/'));
+
 type TabType = 'home' | 'board' | 'calendar' | 'projects' | 'more';
 type MoreSubView = null | 'accounting' | 'survey' | 'equipment' | 'manual' | 'members' | 'settings' | 'adminSettings' | 'drive' | 'gmail' | 'googleAuth' | 'schedule';
 
@@ -1474,8 +1479,9 @@ export function Dashboard({
                               // フォルダ → Drive 画面に遷移して該当フォルダを開く
                               setDriveInitialFolder({ id: p.id, name: p.name });
                               setMoreSubView('drive');
-                            } else if (p.webViewLink) {
+                            } else if (isGoogleDriveWebLink(p.webViewLink)) {
                               // ファイル → Drive で開く (新規タブ) + アクセスログ記録
+                              // (ピンのリンクは DB の値なので Google ドキュメント / Drive の URL のときだけ開く)
                               (async () => {
                                 try {
                                   const supabase = createClient();
