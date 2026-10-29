@@ -800,7 +800,9 @@ function isDriveParentCached(itemId: string): boolean {
 }
 
 // itemId が団体のルートフォルダ (rootFolderId) の配下か。ルート自身も配下として扱う。
-// 親を辿ってルートに着けば 'inside'、着かなければ 'outside'、Drive の確認に失敗したら 'error'。
+// 親を辿ってルートに着けば 'inside'、すべての経路を辿り切っても着かなければ 'outside'、Drive の確認に失敗したら 'error'。
+// 深さ (DRIVE_ANCESTOR_MAX_DEPTH) や問い合わせ回数 (DRIVE_ANCESTOR_MAX_LOOKUPS) の上限で辿り切れなかったときも
+// 'error' (判定不能) を返す (Drive 設定の重なり確認などで「配下ではない」と誤って通さないように)。
 // budget を渡すと、キャッシュに無い親の問い合わせごとに残り回数を減らし、使い切ったら 'error' (判定不能) を返す。
 async function checkDriveItemInsideRoot(itemId: string, rootFolderId: string, budget?: DriveLookupBudget): Promise<DriveScope> {
   if (!itemId || !rootFolderId) return 'outside';
@@ -808,6 +810,8 @@ async function checkDriveItemInsideRoot(itemId: string, rootFolderId: string, bu
   const visited = new Set<string>([itemId]);
   const queue: Array<{ id: string; depth: number }> = [{ id: itemId, depth: 0 }];
   let lookups = 0;
+  // 深さの上限で先を辿らずに打ち切った経路があるか
+  let truncated = false;
   while (queue.length > 0 && lookups < DRIVE_ANCESTOR_MAX_LOOKUPS) {
     const { id, depth } = queue.shift()!;
     lookups++;
@@ -821,15 +825,19 @@ async function checkDriveItemInsideRoot(itemId: string, rootFolderId: string, bu
     if (info === 'notfound') continue;
     // ルートが共有ドライブそのものの場合は所属ドライブの一致で判定できる
     if (info.driveId && info.driveId === rootFolderId) return 'inside';
-    if (depth + 1 > DRIVE_ANCESTOR_MAX_DEPTH) continue;
     for (const parentId of info.parents) {
       if (parentId === rootFolderId) return 'inside';
-      if (!visited.has(parentId)) {
-        visited.add(parentId);
-        queue.push({ id: parentId, depth: depth + 1 });
+      if (visited.has(parentId)) continue;
+      if (depth + 1 > DRIVE_ANCESTOR_MAX_DEPTH) {
+        truncated = true;
+        continue;
       }
+      visited.add(parentId);
+      queue.push({ id: parentId, depth: depth + 1 });
     }
   }
+  // 問い合わせ回数の上限で未確認の親が残った / 深さの上限で打ち切った経路がある → 判定不能
+  if (queue.length > 0 || truncated) return 'error';
   return 'outside';
 }
 
@@ -856,7 +864,7 @@ async function mapWithConcurrency<T, R>(items: T[], limit: number, fn: (item: T,
 }
 
 // 一覧結果 (parents / driveId を含む) のうち団体ルート配下のものだけを残す。
-// 判定できなかったもの (問い合わせ上限に達したものを含む) は除外する。
+// 判定できなかったもの ('error'。問い合わせ上限・深さ上限に達したものを含む) は一覧全体を失敗にせず、その項目だけ除外する。
 // budget は 1 リクエスト内で複数ページを絞り込むときに共有する (省略時はこの呼び出しだけで DRIVE_FILTER_MAX_LOOKUPS 回まで)。
 // 親を辿る処理は同時に DRIVE_FILTER_CONCURRENCY 件まで (1 件の中の問い合わせは逐次) なので、
 // Drive への同時リクエストもその数に収まる。
@@ -7321,10 +7329,12 @@ app.get("/make-server-04680042/organizations/:organizationId/drive-recent", asyn
 
     // 検索範囲を団体のルートフォルダ配下に限定する (サービスアカウントは全団体共通のため、
     // 全ドライブを検索すると他団体のファイルまで返ってしまう)
-    // - ルートが共有ドライブそのもの: そのドライブだけを検索 (corpora=drive)。絞り込みは不要
-    // - それ以外 (共有ドライブ内のフォルダ / My Drive のフォルダ等): 全ドライブを検索し (corpora=allDrives)、
-    //   ルートと所属ドライブが違うものを除いてから、親を辿ってルート配下のものだけ残す。
-    //   (サービスアカウントがフォルダ単位でしか共有されていないと corpora=drive は 403/404 になるため)
+    // - ルートが共有ドライブ内 (共有ドライブそのもの / その中のフォルダ): まずそのドライブだけを検索する (corpora=drive)。
+    //   サービスアカウントがフォルダ単位でしか共有されていないと corpora=drive は 403/404 になるため、
+    //   そのときは全ドライブ検索 (corpora=allDrives) に切り替える。
+    // - ルートが My Drive のフォルダ等: 全ドライブを検索する (corpora=allDrives)。
+    // どの場合も、ルートと所属ドライブが違うものを除き、ルートが共有ドライブそのものでなければ
+    // さらに親を辿ってルート配下のものだけ残す。
     const rootInfo = await getDriveParentInfo(settings.root_folder_id);
     if (rootInfo === 'error') {
       return c.json({ error: 'Drive の確認に失敗しました。時間をおいて再度お試しください' }, 500);
@@ -7333,7 +7343,9 @@ app.get("/make-server-04680042/organizations/:organizationId/drive-recent", asyn
       return c.json({ error: 'Drive 連携のルートフォルダにアクセスできません。連携設定を確認してください' }, 400);
     }
     const rootDriveId = rootInfo.driveId;
-    let useDriveCorpora = !!rootDriveId && rootDriveId === settings.root_folder_id;
+    // ルートが共有ドライブそのものか (そのドライブ内のものはすべてルート配下なので親を辿る必要がない)
+    const rootIsDrive = !!rootDriveId && rootDriveId === settings.root_folder_id;
+    let useDriveCorpora = !!rootDriveId;
 
     // Drive クエリ: ゴミ箱除外 + 更新時刻フィルタ + フォルダ除外 (デフォルト)
     const qParts = [
@@ -7364,14 +7376,15 @@ app.get("/make-server-04680042/organizations/:organizationId/drive-recent", asyn
       return params;
     };
 
-    // 親を辿って絞り込むと件数が減るため、数ページ先まで見て最大 100 件にそろえる
-    // (親の問い合わせ回数の上限はページをまたいで共有する)
+    // 絞り込むと件数が減るため、数ページ先まで見て最大 100 件にそろえる
+    // (親の問い合わせ回数の上限はページをまたいで共有する)。
+    // ルートが共有ドライブそのもので corpora=drive が使えるときは絞り込みで減らないので 1 ページだけ
     const maxResults = 100;
     const lookupBudget: DriveLookupBudget = { remaining: DRIVE_FILTER_MAX_LOOKUPS };
     const files: any[] = [];
     let nextPageToken = '';
     let page = 0;
-    while (page < (useDriveCorpora ? 1 : 3) && files.length < maxResults) {
+    while (page < (useDriveCorpora && rootIsDrive ? 1 : 3) && files.length < maxResults) {
       const res = await driveFetch(`/files?${buildParams(nextPageToken).toString()}`);
       if (!res.ok) {
         const text = await res.text();
@@ -7387,12 +7400,14 @@ app.get("/make-server-04680042/organizations/:organizationId/drive-recent", asyn
       const data = await res.json();
       const pageFiles = Array.isArray(data.files) ? data.files : [];
       primeDriveParentCache(pageFiles);
-      let kept = pageFiles;
-      if (!useDriveCorpora) {
-        // ルートと所属ドライブが違うもの (他の共有ドライブ / ルートが共有ドライブ内なら My Drive 側) は配下になり得ない
-        const sameDrive = pageFiles.filter((f: any) => (f?.driveId || null) === rootDriveId);
-        kept = await filterDriveItemsInsideRoot(sameDrive, settings.root_folder_id, lookupBudget);
-      }
+      // ルートと所属ドライブが違うもの (他の共有ドライブ / ルートが共有ドライブ内なら My Drive 側) は配下になり得ない
+      // (corpora=drive で検索したときも念のため同じ条件で絞る)
+      const sameDrive = pageFiles.filter((f: any) => (f?.driveId || null) === rootDriveId);
+      // ルートが共有ドライブそのものなら同じドライブのものはすべて配下。それ以外は親を辿ってルート配下のものだけ残す
+      // (判定できなかったものはその項目だけ除外される)
+      const kept = rootIsDrive
+        ? sameDrive
+        : await filterDriveItemsInsideRoot(sameDrive, settings.root_folder_id, lookupBudget);
       files.push(...kept);
       page++;
       nextPageToken = data.nextPageToken || '';
