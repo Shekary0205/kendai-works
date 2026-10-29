@@ -6,7 +6,7 @@
 // を受け持つ。
 // ※ index.css は静的ビルド済みで未収録のクラスは無音で効かないため、色・太さ等は既存の会計画面と同じクラスか inline style で指定する
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Plus, Loader2, CheckCircle2, Clock, ChevronRight, Trash2, Download, Pencil, HandCoins, AlertTriangle, RotateCcw } from 'lucide-react';
+import { ArrowLeft, Plus, Loader2, CheckCircle2, Clock, ChevronRight, Trash2, Download, Pencil, HandCoins, AlertTriangle, RotateCcw, Receipt } from 'lucide-react';
 import { getCached, updateCachedData, writeCache } from '../utils/dataCache';
 import { authedFetch } from '../utils/authedFetch';
 
@@ -17,6 +17,7 @@ export type IncomeMethod = 'cash' | 'transfer' | 'other';
 
 // 収入明細 1 行（収入報告書「１．収入明細」の 1 行）
 export interface IncomeItem {
+  id?: string;               // 明細の id（サーバーが付ける。協賛金領収書との結びつけに使う）
   date: string;              // 入金日 'YYYY-MM-DD'
   category: IncomeCategory;  // 区分
   source: string;            // 内容・入金元（企画名／企業・団体名）
@@ -41,6 +42,27 @@ export interface IncomeReport {
   created_by_name: string | null; // 記入者
   updated_by_name?: string | null;
   created_at: string;
+  receipts?: IncomeReceipt[]; // この収入報告の協賛金明細から発行した領収書（取り消し済みも含む）
+}
+
+// 協賛金領収書の控え。記載内容は発行時点の値（あとで収入報告を編集しても変わらない）
+export interface IncomeReceipt {
+  id: string;
+  income_id: string | null;
+  item_id: string;
+  fiscal_year: number;
+  seq: number;
+  receipt_number: string;    // 例: 2026-021
+  recipient: string;         // 宛名
+  honorific: '御中' | '様';
+  amount: number;
+  received_date: string;     // 受領日 'YYYY-MM-DD'
+  method: IncomeMethod;      // 受領方法
+  issued_date: string;       // 発行日 'YYYY-MM-DD'
+  issued_by_name: string | null;
+  voided_at: string | null;  // 取り消し日時（取り消した番号は再利用しない）
+  voided_by_name: string | null;
+  created_at: string;
 }
 
 // 区分。label はフォーム・明細のチェック欄、summaryLabel は「２．区分別集計」の表記、color は画面上の色分け
@@ -56,7 +78,7 @@ export const INCOME_METHOD_OPTIONS: { value: IncomeMethod; label: string }[] = [
 ];
 
 const categoryOption = (c: string) => INCOME_CATEGORY_OPTIONS.find(o => o.value === c) || INCOME_CATEGORY_OPTIONS[2];
-const methodLabel = (m: string) => INCOME_METHOD_OPTIONS.find(o => o.value === m)?.label || m;
+export const methodLabel = (m: string) => INCOME_METHOD_OPTIONS.find(o => o.value === m)?.label || m;
 
 // 収入報告書 1 枚の収入明細の行数（テンプレートの表は 12 行）。超える分は 2 枚目以降に続ける
 export const INCOME_ITEMS_PER_PAGE = 12;
@@ -145,17 +167,20 @@ export function useIncomeReports(apiBase: string) {
   }, [url]);
   const upsert = useCallback((income: IncomeReport) => {
     applyChange(list => {
+      const prev = list.find(r => r.id === income.id);
       const others = list.filter(r => r.id !== income.id);
+      // 更新系の応答には領収書が含まれないので、手元の一覧を引き継ぐ
+      const merged = { ...income, receipts: income.receipts ?? prev?.receipts ?? [] };
       // 並びはサーバーと同じ（記入日の新しい順 → 登録の新しい順）
-      return [...others, income].sort((a, b) =>
+      return [...others, merged].sort((a, b) =>
         b.report_date.localeCompare(a.report_date) || b.created_at.localeCompare(a.created_at));
     });
   }, [applyChange]);
 
-  // 共通: 送信して JSON を読む。失敗時は alert して null（409 なら一覧を取り直す）
+  // 共通: 送信して JSON を読む（path は apiBase からの相対）。失敗時は alert して null（409 なら一覧を取り直す）
   const send = async (path: string, method: string, body?: unknown, fallbackError = '処理に失敗しました') => {
     try {
-      const res = await authedFetch(`${url}${path}`, {
+      const res = await authedFetch(`${apiBase}${path}`, {
         method,
         headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
         body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -175,43 +200,63 @@ export function useIncomeReports(apiBase: string) {
   };
 
   const createIncome = async (payload: IncomePayload): Promise<IncomeReport | null> => {
-    const result = await send('', 'POST', payload, '収入の登録に失敗しました');
+    const result = await send('/incomes', 'POST', payload, '収入の登録に失敗しました');
     if (!result?.income) return null;
     upsert(result.income);
     return result.income;
   };
   const updateIncome = async (report: IncomeReport, payload: IncomePayload): Promise<IncomeReport | null> => {
-    const result = await send(`/${report.id}`, 'PUT', { ...payload, expectedRevision: report.revision ?? 0 }, '収入報告の保存に失敗しました');
+    const result = await send(`/incomes/${report.id}`, 'PUT', { ...payload, expectedRevision: report.revision ?? 0 }, '収入報告の保存に失敗しました');
     if (!result?.income) return null;
     upsert(result.income);
     return result.income;
   };
   const deleteIncome = async (report: IncomeReport): Promise<boolean> => {
-    const result = await send(`/${report.id}`, 'DELETE', undefined, '収入報告の削除に失敗しました');
+    const result = await send(`/incomes/${report.id}`, 'DELETE', undefined, '収入報告の削除に失敗しました');
     if (!result) return false;
     applyChange(list => list.filter(r => r.id !== report.id));
     return true;
   };
   const confirmIncome = async (report: IncomeReport): Promise<IncomeReport | null> => {
-    const result = await send(`/${report.id}/confirm`, 'POST', { expectedRevision: report.revision ?? 0 }, '入金確認に失敗しました');
+    const result = await send(`/incomes/${report.id}/confirm`, 'POST', { expectedRevision: report.revision ?? 0 }, '入金確認に失敗しました');
     if (!result?.income) return null;
     upsert(result.income);
     return result.income;
   };
   const unconfirmIncome = async (report: IncomeReport): Promise<IncomeReport | null> => {
-    const result = await send(`/${report.id}/unconfirm`, 'POST', {}, '入金確認の取り消しに失敗しました');
+    const result = await send(`/incomes/${report.id}/unconfirm`, 'POST', {}, '入金確認の取り消しに失敗しました');
     if (!result?.income) return null;
     upsert(result.income);
     return result.income;
   };
 
-  return { incomes, loading, fetchIncomes, createIncome, updateIncome, deleteIncome, confirmIncome, unconfirmIncome };
+  // 協賛金領収書の発行・取り消し。結果は該当する収入報告の receipts に反映する
+  const replaceReceipt = (receipt: IncomeReceipt) => {
+    applyChange(list => list.map(r => (r.id !== receipt.income_id ? r : {
+      ...r,
+      receipts: [...(r.receipts || []).filter(x => x.id !== receipt.id), receipt],
+    })));
+  };
+  const issueReceipt = async (report: IncomeReport, input: { itemId: string; recipient: string; honorific: IncomeReceipt['honorific']; issuedDate: string }): Promise<IncomeReceipt | null> => {
+    const result = await send(`/incomes/${report.id}/receipts`, 'POST', input, '領収書の発行に失敗しました');
+    if (!result?.receipt) return null;
+    replaceReceipt(result.receipt);
+    return result.receipt;
+  };
+  const voidReceipt = async (receipt: IncomeReceipt): Promise<IncomeReceipt | null> => {
+    const result = await send(`/receipts/${receipt.id}/void`, 'POST', {}, '領収書の取り消しに失敗しました');
+    if (!result?.receipt) return null;
+    replaceReceipt(result.receipt);
+    return result.receipt;
+  };
+
+  return { incomes, loading, fetchIncomes, createIncome, updateIncome, deleteIncome, confirmIncome, unconfirmIncome, issueReceipt, voidReceipt };
 }
 
 // ===== 登録・編集フォームの state =====
 
 // 入力中の明細 1 行（金額は入力中の文字列で持つ）
-export type IncomeFormItem = { date: string; category: IncomeCategory; source: string; method: IncomeMethod; amount: string; note: string };
+export type IncomeFormItem = { id?: string; date: string; category: IncomeCategory; source: string; method: IncomeMethod; amount: string; note: string };
 export type IncomeFormState = {
   department: string;
   reportDate: string;
@@ -246,7 +291,7 @@ export const incomeFormFromReport = (r: IncomeReport): IncomeFormState => ({
   department: r.department,
   reportDate: r.report_date,
   items: r.items.length > 0
-    ? r.items.map(it => ({ date: it.date, category: it.category, source: it.source, method: it.method, amount: String(it.amount), note: it.note || '' }))
+    ? r.items.map(it => ({ id: it.id, date: it.date, category: it.category, source: it.source, method: it.method, amount: String(it.amount), note: it.note || '' }))
     : [newIncomeFormItem()],
   remarks: r.remarks || '',
 });
@@ -276,7 +321,7 @@ export function buildIncomePayload(form: IncomeFormState): IncomePayload | null 
       alert(`収入明細の${i + 1}行目の金額は1円以上の整数で入力してください`);
       return null;
     }
-    items.push({ date: it.date, category: it.category, source: it.source.trim(), method: it.method, amount, note: it.note.trim() });
+    items.push({ ...(it.id ? { id: it.id } : {}), date: it.date, category: it.category, source: it.source.trim(), method: it.method, amount, note: it.note.trim() });
   }
   if (items.length === 0) {
     alert('収入明細を1件以上入力してください');
@@ -793,12 +838,233 @@ export function IncomeFormView({ form, onChange, editTarget, creatorName, depart
   );
 }
 
+// ===== 会計設定: 協賛金領収書の番号 =====
+
+// 領収書番号の年度（4 月始まり）
+const fiscalYearOfDate = (s: string) => {
+  const { y, m } = splitDate(s);
+  return m < 4 ? y - 1 : y;
+};
+
+// 次に発行する番号の確認と変更（会計設定モーダル内。会計担当・管理者）
+export function ReceiptNumberSettings({ apiBase }: { apiBase: string }) {
+  const fiscalYear = fiscalYearOfDate(todayString());
+  const [info, setInfo] = useState<{ nextSeq: number; nextNumber: string; lastNumber: string | null } | null>(null);
+  const [input, setInput] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await authedFetch(`${apiBase}/receipt-settings?fiscalYear=${fiscalYear}`);
+        const result = await res.json();
+        if (!cancelled && res.ok) {
+          setInfo(result);
+          setInput(String(result.nextSeq));
+        }
+      } catch (error) {
+        console.error('Fetch receipt settings error:', error);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [apiBase, fiscalYear]);
+
+  const save = async () => {
+    const nextSeq = Number(input);
+    if (!Number.isInteger(nextSeq) || nextSeq < 1) {
+      alert('番号は1以上の整数で入力してください');
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await authedFetch(`${apiBase}/receipt-settings`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fiscalYear, nextSeq }),
+      });
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        alert(result.error || '領収書番号の変更に失敗しました');
+        return;
+      }
+      setInfo(result);
+      setInput(String(result.nextSeq));
+    } catch (error) {
+      console.error('Update receipt settings error:', error);
+      alert('領収書番号の変更に失敗しました');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section>
+      <div className="flex items-center gap-2 mb-1">
+        <Receipt className="w-4 h-4 text-blue-600" />
+        <h4 className="text-gray-900" style={{ fontWeight: 700 }}>協賛金領収書</h4>
+      </div>
+      <p className="text-gray-500 text-sm mb-3">収入報告の協賛金明細から発行する領収書の番号です。発行するたびに自動で1つずつ進みます。</p>
+      <div className="bg-gray-50 rounded-lg p-3 space-y-2">
+        <p className="text-gray-700 text-sm">
+          次に発行する番号: <span style={{ fontWeight: 700 }}>{info ? info.nextNumber : '…'}</span>
+        </p>
+        {info?.lastNumber && <p className="text-gray-400 text-xs">アプリで最後に発行した番号: {info.lastNumber}</p>}
+        <div className="flex items-center gap-2">
+          <span className="text-gray-600 text-sm flex-shrink-0">{fiscalYear}-</span>
+          <input
+            type="number"
+            inputMode="numeric"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            className="flex-1 min-w-0 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none bg-white"
+            style={{ fontSize: '16px' }}
+            min="1"
+            aria-label="次に発行する領収書番号"
+          />
+          <button
+            type="button"
+            onClick={save}
+            disabled={saving || !info || input === String(info.nextSeq)}
+            className="px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 flex items-center gap-1 whitespace-nowrap flex-shrink-0"
+          >
+            {saving && <Loader2 className="w-4 h-4 animate-spin" />}
+            変更
+          </button>
+        </div>
+        <p className="text-gray-400 text-xs">手作業で発行した領収書がある場合は、その次の番号に変更してください。</p>
+      </div>
+    </section>
+  );
+}
+
+// ===== 協賛金領収書（詳細画面の協賛金明細ごと） =====
+
+export type ReceiptIssueInput = { itemId: string; recipient: string; honorific: IncomeReceipt['honorific']; issuedDate: string };
+const RECEIPT_HONORIFIC_OPTIONS: { value: IncomeReceipt['honorific']; label: string }[] = [
+  { value: '御中', label: '御中' },
+  { value: '様', label: '様' },
+];
+
+// 発行済みなら番号と PDF の再ダウンロード（会計担当・管理者は取り消しも）、未発行なら発行フォーム
+function SponsorshipReceiptSection({ item, receipts, confirmed, canIssue, canVoid, busy, onIssue, onDownload, onVoid }: {
+  item: IncomeItem;
+  receipts: IncomeReceipt[];
+  confirmed: boolean;
+  canIssue: boolean;
+  canVoid: boolean;
+  busy: boolean;
+  onIssue: (input: ReceiptIssueInput) => Promise<boolean>;
+  onDownload: (receipt: IncomeReceipt) => void;
+  onVoid: (receipt: IncomeReceipt) => void;
+}) {
+  const active = receipts.find(r => !r.voided_at);
+  const voided = receipts.filter(r => r.voided_at);
+  const [open, setOpen] = useState(false);
+  const [recipient, setRecipient] = useState(item.source);
+  const [honorific, setHonorific] = useState<IncomeReceipt['honorific']>('御中');
+  const [issuedDate, setIssuedDate] = useState(todayString);
+  const canShowIssue = !active && confirmed && canIssue;
+  if (!active && voided.length === 0 && !canShowIssue) return null;
+
+  const submit = async () => {
+    if (!item.id || !recipient.trim() || !issuedDate) return;
+    const ok = await onIssue({ itemId: item.id, recipient: recipient.trim(), honorific, issuedDate });
+    if (ok) setOpen(false);
+  };
+
+  return (
+    <div className="mt-2 space-y-2">
+      {active && (
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-green-100 text-green-700 whitespace-nowrap">
+            <Receipt className="w-3 h-3" />領収書 {active.receipt_number} 発行済み
+          </span>
+          <div className="flex items-center gap-3">
+            <button onClick={() => onDownload(active)} className="flex items-center gap-1 text-blue-600 hover:text-blue-700 text-xs">
+              <Download className="w-3 h-3" />PDF
+            </button>
+            {canVoid && (
+              <button onClick={() => onVoid(active)} disabled={busy} className="text-gray-400 hover:text-red-600 text-xs disabled:opacity-50">
+                取り消す
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      {canShowIssue && !open && (
+        <button
+          onClick={() => setOpen(true)}
+          className="flex items-center gap-1 px-3 py-1 rounded-lg border border-blue-200 bg-blue-50 text-blue-700 text-xs"
+        >
+          <Receipt className="w-3 h-3" />領収書を発行
+        </button>
+      )}
+      {canShowIssue && open && (
+        <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 space-y-3">
+          <div>
+            <p className="text-gray-500 text-xs mb-1">宛名</p>
+            <input
+              type="text"
+              value={recipient}
+              onChange={(e) => setRecipient(e.target.value)}
+              className="w-full px-2 py-2 border border-gray-200 rounded focus:border-blue-500 focus:outline-none text-sm bg-white"
+              maxLength={60}
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div className="min-w-0">
+              <p className="text-gray-500 text-xs mb-1">敬称</p>
+              <SegmentedButtons options={RECEIPT_HONORIFIC_OPTIONS} value={honorific} onChange={setHonorific} />
+            </div>
+            <div className="min-w-0">
+              <p className="text-gray-500 text-xs mb-1">発行日</p>
+              <input
+                type="date"
+                value={issuedDate}
+                onChange={(e) => setIssuedDate(e.target.value)}
+                className="w-full px-2 py-2 border border-gray-200 rounded focus:border-blue-500 focus:outline-none text-sm bg-white"
+                style={{ minWidth: 0 }}
+              />
+            </div>
+          </div>
+          <p className="text-gray-600 text-xs">
+            金額 {formatYen(item.amount)}・受領日 {formatDateJa(item.date)}・受領方法 {methodLabel(item.method)}。領収書番号は発行時に自動で付きます。
+          </p>
+          <div className="flex gap-2">
+            <button
+              onClick={() => setOpen(false)}
+              disabled={busy}
+              className="flex-1 py-2 bg-white border border-gray-300 text-gray-600 rounded-lg text-sm disabled:opacity-50"
+            >
+              キャンセル
+            </button>
+            <button
+              onClick={submit}
+              disabled={busy || !recipient.trim() || !issuedDate}
+              className="flex-1 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all text-sm disabled:opacity-50 flex items-center justify-center gap-1"
+            >
+              <Download className="w-4 h-4" />
+              PDFで発行
+            </button>
+          </div>
+        </div>
+      )}
+      {voided.map(v => (
+        <p key={v.id} className="text-gray-400 text-xs">
+          取消済み {v.receipt_number}（{v.recipient} {v.honorific}）
+        </p>
+      ))}
+    </div>
+  );
+}
+
 // ===== 収入報告書の詳細 =====
 
-export function IncomeDetailView({ rootRef, report, canManage, canEdit, busy, onBack, onConfirm, onUnconfirm, onEdit, onDelete, onExport }: {
+export function IncomeDetailView({ rootRef, report, canManage, canEdit, busy, onBack, onConfirm, onUnconfirm, onEdit, onDelete, onExport, receiptsEnabled, canIssueReceipt, onIssueReceipt, onDownloadReceipt, onVoidReceipt }: {
   rootRef: React.Ref<HTMLDivElement>;
   report: IncomeReport;
-  canManage: boolean;  // 入金確認・確認の取り消し（会計担当・管理者）
+  canManage: boolean;  // 入金確認・確認の取り消し・領収書の取り消し（会計担当・管理者）
   canEdit: boolean;    // 編集・削除（会計担当・管理者 / 入金確認前の登録者本人）
   busy: boolean;
   onBack: () => void;
@@ -807,8 +1073,17 @@ export function IncomeDetailView({ rootRef, report, canManage, canEdit, busy, on
   onEdit: () => void;
   onDelete: () => void;
   onExport: () => void;
+  receiptsEnabled: boolean;   // 協賛金領収書を使う団体か（様式が藤龍祭のもの）
+  canIssueReceipt: boolean;   // 領収書の発行（会計担当・管理者 / 登録者本人）
+  onIssueReceipt: (input: ReceiptIssueInput) => Promise<boolean>;
+  onDownloadReceipt: (receipt: IncomeReceipt) => void;
+  onVoidReceipt: (receipt: IncomeReceipt) => void;
 }) {
   const pages = Math.max(1, Math.ceil(report.items.length / INCOME_ITEMS_PER_PAGE));
+  const receipts = report.receipts || [];
+  const hasSponsorship = report.items.some(it => it.category === 'sponsorship');
+  // 編集で明細が消えた領収書（控えは残る）
+  const orphanReceipts = receipts.filter(r => !r.voided_at && !report.items.some(it => it.id && it.id === r.item_id));
 
   return (
     <div ref={rootRef} key="acc-incomeDetail" className="max-w-lg mx-auto animate-view-enter">
@@ -854,6 +1129,9 @@ export function IncomeDetailView({ rootRef, report, canManage, canEdit, busy, on
             {/* １．収入明細 */}
             <div>
               <p className="text-gray-500 text-sm mb-2">収入明細</p>
+              {receiptsEnabled && hasSponsorship && report.status === 'pending' && (
+                <p className="text-gray-400 text-xs mb-2">入金確認後、協賛金の明細から領収書（PDF）を発行できます</p>
+              )}
               <div className="bg-white border border-gray-200 rounded-lg overflow-hidden">
                 {report.items.map((item, i) => (
                   <div key={i} className="px-3 py-3 border-b border-gray-100">
@@ -871,6 +1149,29 @@ export function IncomeDetailView({ rootRef, report, canManage, canEdit, busy, on
                         <span className="text-gray-400" style={{ marginRight: 4 }}>備考</span>{item.note}
                       </p>
                     )}
+                    {receiptsEnabled && item.category === 'sponsorship' && item.id && (
+                      <SponsorshipReceiptSection
+                        item={item}
+                        receipts={receipts.filter(r => r.item_id === item.id)}
+                        confirmed={report.status === 'confirmed'}
+                        canIssue={canIssueReceipt}
+                        canVoid={canManage}
+                        busy={busy}
+                        onIssue={onIssueReceipt}
+                        onDownload={onDownloadReceipt}
+                        onVoid={onVoidReceipt}
+                      />
+                    )}
+                  </div>
+                ))}
+                {orphanReceipts.map(r => (
+                  <div key={r.id} className="px-3 py-3 border-b border-gray-100 flex items-center justify-between gap-2">
+                    <span className="text-gray-500 text-xs min-w-0 break-words">
+                      領収書 {r.receipt_number}（{r.recipient} {r.honorific}・{formatYen(r.amount)}）※明細は削除済み
+                    </span>
+                    <button onClick={() => onDownloadReceipt(r)} className="flex items-center gap-1 text-blue-600 hover:text-blue-700 text-xs flex-shrink-0">
+                      <Download className="w-3 h-3" />PDF
+                    </button>
                   </div>
                 ))}
                 <div className="px-3 py-3 bg-gray-50 flex items-center justify-between">

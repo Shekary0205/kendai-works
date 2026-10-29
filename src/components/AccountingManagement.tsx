@@ -7,10 +7,11 @@ import { authedFetch } from '../utils/authedFetch';
 import { useScrollMemory } from '../hooks/useScrollMemory';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import {
-  useIncomeReports, createIncomeForm, incomeFormFromReport, buildIncomePayload, exportIncomeReportDocx,
-  IncomeSummaryCard, IncomeListView, IncomeFormView, IncomeDetailView,
-  type IncomeReport, type IncomeFormState,
+  useIncomeReports, createIncomeForm, incomeFormFromReport, buildIncomePayload, exportIncomeReportDocx, methodLabel,
+  IncomeSummaryCard, IncomeListView, IncomeFormView, IncomeDetailView, ReceiptNumberSettings,
+  type IncomeReport, type IncomeFormState, type IncomeReceipt, type ReceiptIssueInput,
 } from './AccountingIncome';
+import { downloadSponsorshipReceiptPdf } from '../utils/sponsorshipReceiptPdf';
 // ExcelJSは動的インポートで遅延ロード（初回ロード時間短縮のため）
 
 interface BudgetItem {
@@ -427,6 +428,10 @@ export function AccountingManagement({
   const [incomeBusy, setIncomeBusy] = useState(false);
   // 収入報告の編集・削除: 会計担当・管理者はいつでも、登録者本人は入金確認前のみ（サーバーと同じ判定）
   const canEditIncome = (r: IncomeReport) => isAdmin || isAccountant || (r.created_by === currentUserId && r.status === 'pending');
+  // 協賛金領収書: 様式（発行者欄・但し書き）が藤龍祭のものなので藤龍祭の団体だけで使う。
+  // 発行は会計担当・管理者と、その収入報告の登録者本人（サーバーと同じ判定）
+  const receiptsEnabled = organizationName.includes('藤龍祭');
+  const canIssueReceipt = (r: IncomeReport) => isAdmin || isAccountant || r.created_by === currentUserId;
 
   // 予算項目一覧取得（キャッシュファースト）
   const fetchBudgetItems = async () => {
@@ -1897,6 +1902,44 @@ export function AccountingManagement({
     alert('収入報告を削除しました');
     goBackFromView('incomeDetail', 'incomeList');
   });
+  // 協賛金領収書の PDF を作ってダウンロードする（記載内容は発行時の控えを使う）
+  const downloadReceipt = async (receipt: IncomeReceipt) => {
+    try {
+      await downloadSponsorshipReceiptPdf({
+        receiptNumber: receipt.receipt_number,
+        issuedDate: receipt.issued_date,
+        recipient: receipt.recipient,
+        honorific: receipt.honorific,
+        amount: Number(receipt.amount) || 0,
+        receivedDate: receipt.received_date,
+        methodLabel: methodLabel(receipt.method),
+        fiscalYear: receipt.fiscal_year,
+        eventName: organizationName.replace(/実行委員会$/, '') || organizationName,
+        committeeName: organizationName,
+      });
+    } catch (error) {
+      console.error('Receipt pdf error:', error);
+      alert('領収書PDFの作成に失敗しました');
+    }
+  };
+  // 発行（番号はサーバーが採番）→ そのまま PDF をダウンロード。成功したら true
+  const handleIssueReceipt = async (report: IncomeReport, input: ReceiptIssueInput): Promise<boolean> => {
+    if (incomeBusy) return false;
+    setIncomeBusy(true);
+    try {
+      const receipt = await incomeApi.issueReceipt(report, input);
+      if (!receipt) return false;
+      await downloadReceipt(receipt);
+      return true;
+    } finally {
+      setIncomeBusy(false);
+    }
+  };
+  const handleVoidReceipt = (receipt: IncomeReceipt) => runIncomeAction(async () => {
+    if (!confirm(`領収書 ${receipt.receipt_number}（${receipt.recipient} ${receipt.honorific}）を取り消しますか？\n番号は欠番になり、同じ明細から新しい番号で発行し直せます。`)) return;
+    await incomeApi.voidReceipt(receipt);
+  });
+
   const handleExportIncome = async (report: IncomeReport) => {
     try {
       await exportIncomeReportDocx(report, organizationName);
@@ -2809,6 +2852,9 @@ export function AccountingManagement({
                       </section>
                     )}
 
+                    {/* 協賛金領収書の番号（藤龍祭のみ） */}
+                    {receiptsEnabled && <ReceiptNumberSettings apiBase={apiBase} />}
+
                     {/* カテゴリ（ラベル）管理 */}
                     <section>
                       <div className="flex items-center gap-2 mb-1">
@@ -2990,6 +3036,11 @@ export function AccountingManagement({
         onEdit={() => startEditIncome(selectedIncome)}
         onDelete={() => handleDeleteIncome(selectedIncome)}
         onExport={() => handleExportIncome(selectedIncome)}
+        receiptsEnabled={receiptsEnabled}
+        canIssueReceipt={canIssueReceipt(selectedIncome)}
+        onIssueReceipt={(input) => handleIssueReceipt(selectedIncome, input)}
+        onDownloadReceipt={downloadReceipt}
+        onVoidReceipt={handleVoidReceipt}
       />
     );
   }
