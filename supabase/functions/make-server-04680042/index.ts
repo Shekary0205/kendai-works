@@ -4689,9 +4689,13 @@ async function filterEventOrgMembers(
 // イベントの共有先 (event_shared_organizations) として一度に受け付ける団体数の上限 (重複除去後)。
 // カレンダーの「◯◯から共有」に出す先なので、これを超える指定は不正な入力として 400 にする。
 const EVENT_SHARED_ORGS_MAX = 20;
+// 団体 ID の形式。実際の ID は既存団体の org-001 などと、団体作成 (POST /organizations/create) が作る org-<8 桁の 16 進>。
+// これに合わない文字列は .in() に渡さず 400 にする
+const EVENT_SHARED_ORG_ID_RE = /^org-[0-9A-Za-z_-]{1,60}$/;
 
 // 共有先として送られてきた団体 ID を検証する。配列でなければ空配列 (= 従来どおり「共有なし」扱い)。
-// 文字列化・空と重複を除き、イベント自身の団体は外す。受け付けるのは
+// 文字列化・空と重複を除き、イベント自身の団体は外す。団体 ID の形式 (EVENT_SHARED_ORG_ID_RE) に合わないものを
+// 含む場合はエラーを返す (呼び出し側で 400)。受け付けるのは
 //  (a) このイベントですでに共有済みの団体 (alreadySharedIds。編集フォームは既存の共有先をそのまま送り直す)
 //  (b) 呼び出し者が所属している団体
 // だけで、それ以外を含む場合はエラーを返す (呼び出し側で 400)。任意の団体のカレンダーに
@@ -4708,6 +4712,9 @@ async function validateEventSharedOrgIds(
     .filter((id) => id !== eventOrganizationId);
   if (ids.length > EVENT_SHARED_ORGS_MAX) {
     return { ok: false, error: `共有先は${EVENT_SHARED_ORGS_MAX}団体までしか指定できません` };
+  }
+  if (ids.some((id) => !EVENT_SHARED_ORG_ID_RE.test(id))) {
+    return { ok: false, error: '共有先の団体 ID が不正です' };
   }
   const allowed = new Set(alreadySharedIds);
   const candidates = ids.filter((id) => !allowed.has(id));
@@ -5409,8 +5416,6 @@ app.get("/make-server-04680042/events/:organizationId/:eventId/attendance", asyn
     // イベントの団体のメンバーにだけ返す。共有先の団体のメンバー (カレンダーの「◯◯から共有」から開いた人) には
     // 名前と出席状況だけを返す
     const showProfile = access.eventRole !== null;
-    const displayName = (u: any) =>
-      u?.user_metadata?.name || (showProfile ? (u?.email || 'Unknown') : 'メンバー');
 
     // 参加者一覧取得
     const { data: participants } = await supabase
@@ -5426,21 +5431,31 @@ app.get("/make-server-04680042/events/:organizationId/:eventId/attendance", asyn
     // 参加希望者（担当者ではないが参加を希望していたメンバー）を先に取得
     const { data: hopefulRows } = await supabase
       .from('event_hopefuls').select('user_id').eq('event_id', eventId);
+    const hopefulIds = (hopefulRows || []).map((h: any) => h.user_id);
 
     // ユーザー名・プロフィールを必要分だけ一括取得（listUsers の全件取得を回避）
-    const userMap = await fetchProfilesMap(supabase, [
-      ...participantIds,
-      ...((hopefulRows || []).map((h: any) => h.user_id)),
-    ]);
+    const userMap = await fetchProfilesMap(supabase, [...participantIds, ...hopefulIds]);
+
+    // プロフィール列とメールアドレスは、いまイベントの団体に所属している人の分だけ返す。
+    // 参加者・参加希望者の登録時のメンバー確認が入る前に登録された団体外の人や、その後に団体を抜けた人は
+    // id・名前 (無ければ「メンバー」)・出席状況だけにする。共有先の団体のメンバーには全員分を出さないので確認しない。
+    // メンバー判定は selectRowsIn で取る (素の .in() は 1000 行で黙って欠ける)。取得に失敗したら例外 (500)。
+    const currentMemberIds = showProfile
+      ? new Set(await filterEventOrgMembers(
+          supabase, access.event.organization_id, [...participantIds, ...hopefulIds]))
+      : new Set<string>();
+    const canShowProfile = (uid: string) => showProfile && currentMemberIds.has(uid);
+    const displayName = (uid: string, u: any) =>
+      u?.user_metadata?.name || (canShowProfile(uid) ? (u?.email || 'Unknown') : 'メンバー');
 
     const attendees: Array<any> = [];
     const absentees: Array<any> = [];
     for (const pid of participantIds) {
       const u = userMap.get(pid);
       const meta = (u as any)?.user_metadata || {};
-      const name = displayName(u);
-      // Excel カスタム出力用にプロフィール情報も付与 (イベントの団体のメンバーにだけ)
-      const profile = showProfile ? {
+      const name = displayName(pid, u);
+      // Excel カスタム出力用にプロフィール情報も付与 (イベントの団体の現メンバーの分を、イベントの団体のメンバーにだけ)
+      const profile = canShowProfile(pid) ? {
         grade: meta.grade || '',
         faculty: meta.faculty || '',
         academicDepartment: meta.department || '', // 学科（団体の部門とは別）
@@ -5459,8 +5474,8 @@ app.get("/make-server-04680042/events/:organizationId/:eventId/attendance", asyn
       const meta = (u as any)?.user_metadata || {};
       return {
         id: h.user_id,
-        name: displayName(u),
-        ...(showProfile ? {
+        name: displayName(h.user_id, u),
+        ...(canShowProfile(h.user_id) ? {
           grade: meta.grade || '',
           faculty: meta.faculty || '',
           academicDepartment: meta.department || '',
@@ -11099,7 +11114,13 @@ app.put("/make-server-04680042/users/profile", async (c) => {
     let profileImageUrl: string | undefined;
     let profileImagePath: string | undefined;
     if (profileImage && profileImage.size > 0) {
-      const fileExt = profileImage.name.split('.').pop() || 'jpg';
+      // 拡張子はファイル名 (クライアントが自由に付けられる) から取り出し、小文字にして許可リストにあるものだけ使う
+      // (それ以外・拡張子なしは jpg)。保存先が必ず safeAvatarPath を通る profiles/<id>/avatar.<英数字> になるようにする
+      const AVATAR_FILE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'heif'];
+      const originalName = typeof profileImage.name === 'string' ? profileImage.name : '';
+      const dotIndex = originalName.lastIndexOf('.');
+      const rawExt = dotIndex >= 0 ? originalName.slice(dotIndex + 1).toLowerCase() : '';
+      const fileExt = AVATAR_FILE_EXTENSIONS.includes(rawExt) ? rawExt : 'jpg';
       const filePath = `profiles/${user.id}/avatar.${fileExt}`;
 
       const { error: uploadError } = await supabase.storage
@@ -11910,9 +11931,11 @@ app.post("/make-server-04680042/users/account/delete", async (c) => {
       try { await kv.del(userThemeKey(userId, (m as any).organization_id)); } catch (e) {}
     }
 
-    // プロフィール画像を削除（chat-files バケットの profiles/{userId}/...）
+    // プロフィール画像を削除（chat-files バケットの profiles/{userId}/avatar.<拡張子>）
+    // user_metadata.profileImagePath は本人が書き換えられるので、safeAvatarPath を通る本人の画像のパスだけを
+    // service_role で消す (他人のファイルを消させない)
     try {
-      const path = (user.user_metadata as any)?.profileImagePath;
+      const path = safeAvatarPath(userId, (user.user_metadata as any)?.profileImagePath);
       if (path) await supabase.storage.from('chat-files').remove([path]);
     } catch (e) { console.error('remove profile image error:', e); }
 
