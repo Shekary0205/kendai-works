@@ -6940,6 +6940,17 @@ app.post("/make-server-04680042/organizations/:organizationId/drive-settings", a
       if (otherRootId === folder.id) return 'inside';
       // 他団体のルートが、このフォルダのある共有ドライブそのもの
       if (folder.driveId && otherRootId === folder.driveId) return 'inside';
+      // 所属するドライブが違えば (別の共有ドライブ同士、または共有ドライブとマイドライブ) 入れ子にはなり得ない。
+      // 親を辿る前にここで判定しておく (他団体のルートの階層が深いと、辿る上限に達して保存できなくなるため)
+      const otherInfo = await getDriveParentInfo(otherRootId);
+      if (otherInfo === 'notfound') return 'outside';
+      if (otherInfo !== 'error') {
+        const folderDriveId = folder.driveId || null;
+        const otherDriveId = otherInfo.driveId;
+        if (otherDriveId !== folderDriveId && folder.id !== otherDriveId && (folderDriveId !== null || otherDriveId !== null)) {
+          return 'outside';
+        }
+      }
       // このフォルダが他団体のルートの配下か
       const up = await checkDriveItemInsideRoot(folder.id, otherRootId);
       if (up === 'inside') return 'inside';
@@ -14635,6 +14646,10 @@ const SURVEY_ANSWER_CHOICES_MAX = 100;
 const SURVEY_ANSWER_CHOICE_TEXT_MAX = 500;
 const SURVEY_RESPONDENT_NAME_MAX = 100;
 const SURVEY_PUBLIC_RESPONSES_MAX = 5000;
+// 公開リンクはログイン不要なので、1 件の回答の大きさと、アンケート 1 件分の回答全体の大きさにも上限を設ける
+// (回答は 1 つの KV 行にまとめて保存し、回答・集計のたびに丸ごと読み書きするため)
+const SURVEY_PUBLIC_RESPONSE_JSON_MAX = 30000;
+const SURVEY_RESPONSES_JSON_BUDGET = 5_000_000;
 
 // アプリ内回答と公開リンク回答で共通の answers の確認。
 // answers は { <このアンケートの質問 id>: 文字列 | 文字列の配列 } の形に限る (知らない質問 id や他の型は受け付けない)。
@@ -15464,8 +15479,15 @@ app.post("/make-server-04680042/public-survey/:token/respond", async (c) => {
 
     const responsesKey = `survey_responses:${ref.surveyId}`;
     const responses = await kv.get(responsesKey) || [];
-    // 認証なしで送れるため、1つのアンケートに保存する回答数に上限を設ける
+    // 認証なしで送れるため、1つのアンケートに保存する回答数と回答全体の大きさに上限を設ける
     if (responses.length >= SURVEY_PUBLIC_RESPONSES_MAX) {
+      return c.json({ error: '回答数の上限に達しました' }, 400);
+    }
+    const answersJsonLength = JSON.stringify(answers).length;
+    if (answersJsonLength > SURVEY_PUBLIC_RESPONSE_JSON_MAX) {
+      return c.json({ error: '回答の内容が長すぎます' }, 400);
+    }
+    if (JSON.stringify(responses).length + answersJsonLength > SURVEY_RESPONSES_JSON_BUDGET) {
       return c.json({ error: '回答数の上限に達しました' }, 400);
     }
     const newResponse = {
