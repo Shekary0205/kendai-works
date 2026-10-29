@@ -7,10 +7,12 @@
 
 import { createClient } from './supabase/client';
 import { projectId } from './supabase/info';
+import { isNativeApp } from './nativePushNotification';
 
-// VAPID公開鍵（サーバーと対になる公開鍵）
-// ※この値は先ほど生成したものに置き換えてください
-const VAPID_PUBLIC_KEY = 'BKiOnzw3iKQs54UU214ShCZebkJaDf5-3zYt-tvgOsrC45Vehs5G95UWbAmmDjmHJM4FqInB90hrk6T00FTcnlk';
+// VAPID公開鍵（サーバーの VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY と対になる公開鍵）
+// 2026-10 に鍵ペアを入れ替えた。古い鍵で作られたブラウザ側の購読には届かなくなるので、
+// 既存の購読 (getSubscription()) を使う箇所では必ず鍵を照合し、違えば作り直す
+const VAPID_PUBLIC_KEY = 'BL9c-H1DxtWQ0k4XeNfWuQjMcPqMVUMfbcApvFo3Tfr4TCA7h7A8yhxRf1Ci02DTqNRcP182cZos-cSmLUPKJ1E';
 
 /**
  * ブラウザがプッシュ通知をサポートしているかチェック
@@ -85,34 +87,75 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
 }
 
 /**
+ * 購読が現在の VAPID 公開鍵で作られたものかを確認
+ * (鍵が読めない場合も「一致しない」として扱い、作り直させる)
+ */
+function isSubscriptionForCurrentKey(subscription: PushSubscription): boolean {
+  try {
+    const key = subscription.options?.applicationServerKey;
+    if (!key) return false;
+    const actual = new Uint8Array(key);
+    const expected = urlBase64ToUint8Array(VAPID_PUBLIC_KEY);
+    if (actual.length !== expected.length) return false;
+    for (let i = 0; i < expected.length; i++) {
+      if (actual[i] !== expected[i]) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 現在の VAPID 公開鍵で作られた購読を返す
+ * - 既存の購読が古い鍵 (または鍵が読めない) なら解除して作り直す
+ *   (別の鍵の購読が残ったままだと subscribe() が失敗するので、先に解除する)
+ * - 購読が無ければ新しく作る
+ */
+async function getOrCreateCurrentSubscription(
+  registration: ServiceWorkerRegistration
+): Promise<PushSubscription> {
+  let subscription = await registration.pushManager.getSubscription();
+
+  if (subscription && !isSubscriptionForCurrentKey(subscription)) {
+    console.log('Existing push subscription uses an old VAPID key. Re-subscribing.');
+    await subscription.unsubscribe();
+    subscription = null;
+  }
+
+  if (!subscription) {
+    subscription = await registration.pushManager.subscribe({
+      userVisibleOnly: true, // 必須: 通知は必ずユーザーに見えるようにする
+      applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
+    });
+    console.log('New push subscription created:', subscription);
+  }
+
+  return subscription;
+}
+
+/**
  * プッシュ通知を購読（単一団体用）
  *
  * 1. Service Workerの登録を取得
- * 2. PushManagerで購読を作成
+ * 2. PushManagerで購読を作成（既存の購読が古い鍵なら作り直す）
  * 3. 購読情報をサーバーに保存
+ *
+ * _userId は呼び出し互換のために残している（サーバーはログイン中のユーザー本人として保存する）
  */
 export async function subscribeToPushNotifications(
-  userId: string,
+  _userId: string,
   organizationId: string
 ): Promise<PushSubscription | null> {
   try {
     // 1. Service Workerの登録を取得
     const registration = await navigator.serviceWorker.ready;
 
-    // 2. 既存の購読があるかチェック
-    let subscription = await registration.pushManager.getSubscription();
+    // 2. 現在の鍵の購読を取得（なければ作成）
+    const subscription = await getOrCreateCurrentSubscription(registration);
 
-    if (!subscription) {
-      // 3. 新しい購読を作成
-      subscription = await registration.pushManager.subscribe({
-        userVisibleOnly: true, // 必須: 通知は必ずユーザーに見えるようにする
-        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
-      });
-      console.log('New push subscription created:', subscription);
-    }
-
-    // 4. 購読情報をサーバーに保存
-    await saveSubscriptionToServer(subscription, userId, organizationId);
+    // 3. 購読情報をサーバーに保存
+    await saveSubscriptionToServer(subscription, organizationId);
 
     return subscription;
   } catch (error) {
@@ -125,28 +168,20 @@ export async function subscribeToPushNotifications(
  * プッシュ通知を全団体で購読
  *
  * ユーザーが所属する全ての団体に対してプッシュ通知の購読を登録します
+ * _userId は呼び出し互換のために残している（サーバーはログイン中のユーザー本人として保存する）
  */
 export async function subscribeToPushNotificationsForAllOrganizations(
-  userId: string
+  _userId: string
 ): Promise<PushSubscription | null> {
   try {
     // 1. Service Workerの登録を取得
     const registration = await navigator.serviceWorker.ready;
 
-    // 2. 既存の購読があるかチェック
-    let subscription = await registration.pushManager.getSubscription();
+    // 2. 現在の鍵の購読を取得（なければ作成）
+    const subscription = await getOrCreateCurrentSubscription(registration);
 
-    if (!subscription) {
-      // 3. 新しい購読を作成
-      subscription = await registration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
-      });
-      console.log('New push subscription created:', subscription);
-    }
-
-    // 4. 全団体の購読情報をサーバーに保存
-    await saveSubscriptionToServerForAllOrganizations(subscription, userId);
+    // 3. 全団体の購読情報をサーバーに保存
+    await saveSubscriptionToServerForAllOrganizations(subscription);
 
     return subscription;
   } catch (error) {
@@ -155,12 +190,71 @@ export async function subscribeToPushNotificationsForAllOrganizations(
   }
 }
 
+// 起動時の再同期で、最後にサーバーへ保存した時刻を覚えておくキー（ユーザーごと）
+const WEB_PUSH_SYNCED_AT_KEY_PREFIX = 'webPushSyncedAt_';
+const WEB_PUSH_RESYNC_INTERVAL_MS = 24 * 60 * 60 * 1000;
+let webPushResyncInFlight: Promise<void> | null = null;
+
+/**
+ * 起動時（ログイン済み）の Web Push 購読の再同期。ネイティブアプリ（Capacitor）では何もしない
+ * - 通知が許可済みで、ブラウザに購読が既にある場合だけ動く（許可ダイアログは出さない）
+ * - 購読が古い VAPID 鍵のもの → 新しい鍵で作り直してサーバーに保存
+ * - 鍵が一致 → サーバーへの再保存を 24 時間に 1 回まで行う
+ * iOS などユーザー操作なしの subscribe() を拒否する環境では失敗するが、
+ * その場合は設定画面のトグル（OFF 表示になる）から作り直せるので、エラーはログだけにする
+ */
+export function resyncWebPushSubscription(userId: string): Promise<void> {
+  if (!webPushResyncInFlight) {
+    webPushResyncInFlight = runWebPushResync(userId).finally(() => {
+      webPushResyncInFlight = null;
+    });
+  }
+  return webPushResyncInFlight;
+}
+
+async function runWebPushResync(userId: string): Promise<void> {
+  try {
+    if (isNativeApp()) return;
+    if (!isPushNotificationSupported()) return;
+    if (getNotificationPermission() !== 'granted') return;
+
+    // ready は Service Worker が無いと解決しないので、登録済みのものだけを見る
+    const registration = await navigator.serviceWorker.getRegistration();
+    if (!registration) return;
+
+    const existing = await registration.pushManager.getSubscription();
+    if (!existing) return;
+
+    const syncedAtKey = `${WEB_PUSH_SYNCED_AT_KEY_PREFIX}${userId}`;
+    let subscription = existing;
+
+    if (isSubscriptionForCurrentKey(existing)) {
+      let syncedAt = 0;
+      try {
+        syncedAt = Number(localStorage.getItem(syncedAtKey)) || 0;
+      } catch {}
+      const elapsed = Date.now() - syncedAt;
+      if (elapsed >= 0 && elapsed < WEB_PUSH_RESYNC_INTERVAL_MS) return;
+    } else {
+      subscription = await getOrCreateCurrentSubscription(registration);
+    }
+
+    await saveSubscriptionToServerForAllOrganizations(subscription);
+
+    try {
+      localStorage.setItem(syncedAtKey, String(Date.now()));
+    } catch {}
+  } catch (error) {
+    console.warn('[Web Push] Resync failed:', error);
+  }
+}
+
 /**
  * 購読情報をサーバーに保存（単一団体用）
+ * 保存先のユーザーはサーバー側でアクセストークンから決まる
  */
 async function saveSubscriptionToServer(
   subscription: PushSubscription,
-  userId: string,
   organizationId: string
 ): Promise<void> {
   const supabase = createClient();
@@ -182,7 +276,6 @@ async function saveSubscriptionToServer(
         'Authorization': `Bearer ${session.access_token}`,
       },
       body: JSON.stringify({
-        userId,
         organizationId,
         subscription: {
           endpoint: subscriptionJSON.endpoint,
@@ -202,10 +295,10 @@ async function saveSubscriptionToServer(
 
 /**
  * 購読情報を全団体に対してサーバーに保存
+ * 保存先のユーザーはサーバー側でアクセストークンから決まる
  */
 async function saveSubscriptionToServerForAllOrganizations(
-  subscription: PushSubscription,
-  userId: string
+  subscription: PushSubscription
 ): Promise<void> {
   const supabase = createClient();
   const { data: { session } } = await supabase.auth.getSession();
@@ -226,7 +319,6 @@ async function saveSubscriptionToServerForAllOrganizations(
         'Authorization': `Bearer ${session.access_token}`,
       },
       body: JSON.stringify({
-        userId,
         subscription: {
           endpoint: subscriptionJSON.endpoint,
           keys: subscriptionJSON.keys
@@ -378,6 +470,7 @@ export async function getCurrentSubscription(): Promise<PushSubscription | null>
 
 /**
  * プッシュ通知が有効かどうかをチェック
+ * 古い VAPID 鍵の購読は通知が届かないので「無効」として返す（設定画面のトグルから作り直せるように）
  */
 export async function isPushNotificationEnabled(): Promise<boolean> {
   if (!isPushNotificationSupported()) {
@@ -389,5 +482,5 @@ export async function isPushNotificationEnabled(): Promise<boolean> {
   }
 
   const subscription = await getCurrentSubscription();
-  return subscription !== null;
+  return subscription !== null && isSubscriptionForCurrentKey(subscription);
 }
