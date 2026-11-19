@@ -11,6 +11,8 @@ import {
   IncomeListView, IncomeFormView, IncomeDetailView, ReceiptNumberSettings,
   type IncomeReport, type IncomeFormState, type IncomeReceipt, type ReceiptIssueInput,
 } from './AccountingIncome';
+import { matchesExpenseSearch } from '../utils/expenseSearch';
+import { ExpenseSearchInput } from './ExpenseSearchInput';
 import { downloadSponsorshipReceiptPdf } from '../utils/sponsorshipReceiptPdf';
 // ExcelJSは動的インポートで遅延ロード（初回ロード時間短縮のため）
 
@@ -270,7 +272,14 @@ export function AccountingManagement({
     return c?.data?.items || [];
   })();
   const [budgetItems, setBudgetItems] = useState<BudgetItem[]>(initialBudgetItems);
-  const [expenses, setExpenses] = useState<ExpenseRequest[]>([]);
+  const [expenseQuery, setExpenseQuery] = useState('');
+  const [detailExpenseQuery, setDetailExpenseQuery] = useState('');
+  const [searchData, setSearchData] = useState<{ scope: string; expenses: ExpenseRequest[] } | null>(null);
+  const [searchError, setSearchError] = useState(false);
+  const [searchRetry, setSearchRetry] = useState(0);
+  const searchScope = `${organizationId}:${currentUserId}`;
+  const searchingExpenses = expenseQuery.trim().length > 0;
+
   const [loading, setLoading] = useState(initialBudgetItems.length === 0);
   const [submitting, setSubmitting] = useState(false);
 
@@ -460,6 +469,28 @@ export function AccountingManagement({
       setLoading(false);
     }
   };
+
+  // 入力開始時に一覧を取得し、以後の入力は手元で即時に絞り込む。
+  // 詳細から戻った際は再取得し、承認・編集・削除後の結果を反映する。
+  useEffect(() => {
+    if (view !== 'list' || !searchingExpenses) return;
+    let cancelled = false;
+    const controller = new AbortController();
+    setSearchData(null);
+    setSearchError(false);
+    (async () => {
+      try {
+        const response = await authedFetch(`${apiBase}/expenses`, { signal: controller.signal });
+        if (!response.ok) throw new Error('Expenses search failed');
+        const result = await response.json();
+        if (!Array.isArray(result.expenses)) throw new Error('Invalid expenses');
+        if (!cancelled) setSearchData({ scope: searchScope, expenses: result.expenses });
+      } catch {
+        if (!cancelled) setSearchError(true);
+      }
+    })();
+    return () => { cancelled = true; controller.abort(); };
+  }, [apiBase, searchScope, view, searchingExpenses, searchRetry]);
 
   // カテゴリ（ラベル）一覧取得（キャッシュファースト）
   const categoriesUrl = `${apiBase}/categories`;
@@ -1793,6 +1824,7 @@ export function AccountingManagement({
   const openBudgetDetail = (item: BudgetItem) => {
     setSelectedBudget(item);
     setDetailCategoryFilter('all');
+    setDetailExpenseQuery('');
     fetchBudgetDetail(item.id);
     pushAccViewState('budgetDetail');
     setView('budgetDetail');
@@ -2542,6 +2574,46 @@ export function AccountingManagement({
           <div className="flex items-center px-4 sm:px-6 py-3 border-b border-gray-200">
             <h3 className="text-gray-900" style={{ fontWeight: 700 }}>予算項目一覧</h3>
           </div>
+          <div className="px-4 sm:px-6 py-3 border-b border-gray-200">
+            <ExpenseSearchInput value={expenseQuery} onChange={setExpenseQuery} />
+          </div>
+          {searchingExpenses && (
+            <div className="border-b border-gray-200">
+              {searchError ? (
+                <div className="p-4 text-center" role="alert">
+                  <p>支出伺いを取得できませんでした</p>
+                  <button type="button" onClick={() => setSearchRetry(n => n + 1)} className="mt-2 text-blue-600">再試行</button>
+                </div>
+              ) : searchData?.scope !== searchScope ? (
+                <div className="p-4 flex justify-center" role="status" aria-label="検索中">
+                  <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
+                </div>
+              ) : (() => {
+                const matches = searchData.expenses.filter(e => matchesExpenseSearch(e, expenseQuery));
+                return (
+                  <>
+                    <p className="px-4 py-2 text-sm" role="status">{matches.length ? `${matches.length}件` : '該当する支出伺いはありません'}</p>
+                    <div className="divide-y divide-gray-100" style={{ maxHeight: 360, overflowY: 'auto' }}>
+                      {matches.map(expense => (
+                        <button key={expense.id} type="button" onClick={() => openExpenseDetail(expense)}
+                          className="w-full p-4 text-left hover:bg-gray-50 flex items-center justify-between gap-3">
+                          <div className="min-w-0 flex-1">
+                            <p className="text-gray-900 font-medium truncate">{expense.title}</p>
+                            <p className="text-sm truncate">{expense.budget_item_name} / {expense.created_by_name}</p>
+                          </div>
+                          <div className="flex-shrink-0 text-right">
+                            <p className="text-gray-900 font-medium">{formatCurrency(expense.amount)}</p>
+                            {expenseStatusBadge(expense)}
+                          </div>
+                          <ChevronRight className="w-4 h-4 flex-shrink-0" />
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                );
+              })()}
+            </div>
+          )}
           {loading ? (
             <div className="flex items-center justify-center py-12">
               <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
@@ -3315,7 +3387,8 @@ export function AccountingManagement({
       : detailCategoryFilter === 'none' ? (hasUncategorizedExpense ? 'none' : 'all')
       : filterCategories.some(c => c.id === detailCategoryFilter) ? detailCategoryFilter : 'all';
     const filteredDetailExpenses = detailExpenses.filter(e =>
-      activeCategoryFilter === 'all' ? true : activeCategoryFilter === 'none' ? !e.category_id : e.category_id === activeCategoryFilter
+      (activeCategoryFilter === 'all' ? true : activeCategoryFilter === 'none' ? !e.category_id : e.category_id === activeCategoryFilter)
+      && matchesExpenseSearch(e, detailExpenseQuery)
     );
     // 絞り込み中の支出伺いの合計（見出し右側に表示）
     //   支出済: 予算項目の「支出済」と同じ数え方（承認後の支出伺いの申請額、決算済みは決算額。承認待ち/却下は含めない）
@@ -3385,6 +3458,9 @@ export function AccountingManagement({
                   </p>
                 </div>
               )}
+            </div>
+            <div className="mt-3">
+              <ExpenseSearchInput value={detailExpenseQuery} onChange={setDetailExpenseQuery} />
             </div>
             {/* カテゴリ絞り込みチップ（横スクロール） */}
             {showCategoryFilter && (

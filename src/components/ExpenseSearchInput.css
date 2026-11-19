@@ -1,0 +1,16 @@
+/* 枠・フォーカス表示は外側に統一し、テーマの入力欄装飾も内側には重ねない。 */
+.kw-expense-search:focus-within {
+  border-color: var(--color-blue-500, #3b82f6);
+}
+
+:root .kw-expense-search input,
+:root .kw-expense-search input:focus,
+:root[data-theme="win98"] .kw-expense-search input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]) {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0 !important;
+  outline: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  border-radius: 0;
+}
