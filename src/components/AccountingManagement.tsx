@@ -2572,7 +2572,7 @@ export function AccountingManagement({
         <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
           {/* 一覧ヘッダー（設定の歯車ボタンは会計管理ヘッダーの右上にある） */}
           <div className="flex items-center px-4 sm:px-6 py-3 border-b border-gray-200">
-            <h3 className="text-gray-900" style={{ fontWeight: 700 }}>予算項目一覧</h3>
+            <h3 className="text-gray-900" style={{ fontWeight: 700 }}>{searchingExpenses ? '支出伺いの検索結果' : '予算項目一覧'}</h3>
           </div>
           <div className="px-4 sm:px-6 py-3 border-b border-gray-200">
             <ExpenseSearchInput value={expenseQuery} onChange={setExpenseQuery} />
@@ -2593,10 +2593,10 @@ export function AccountingManagement({
                 return (
                   <>
                     <p className="px-4 py-2 text-sm" role="status">{matches.length ? `${matches.length}件` : '該当する支出伺いはありません'}</p>
-                    <div className="divide-y divide-gray-100" style={{ maxHeight: 360, overflowY: 'auto' }}>
+                    <div className="space-y-2 p-4" style={{ backgroundColor: 'var(--color-blue-50, #eff6ff)', maxHeight: 480, overflowY: 'auto' }}>
                       {matches.map(expense => (
                         <button key={expense.id} type="button" onClick={() => openExpenseDetail(expense)}
-                          className="w-full p-4 text-left hover:bg-gray-50 flex items-center justify-between gap-3">
+                          className="w-full p-4 text-left bg-white rounded-lg border border-gray-200 hover:bg-gray-50 flex items-center justify-between gap-3">
                           <div className="min-w-0 flex-1">
                             <p className="text-gray-900 font-medium truncate">{expense.title}</p>
                             <p className="text-sm truncate">{expense.budget_item_name} / {expense.created_by_name}</p>
@@ -2614,7 +2614,7 @@ export function AccountingManagement({
               })()}
             </div>
           )}
-          {loading ? (
+          {!searchingExpenses && (loading ? (
             <div className="flex items-center justify-center py-12">
               <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
             </div>
@@ -2794,7 +2794,7 @@ export function AccountingManagement({
                 })}
               </div>
             </>
-          )}
+          ))}
         </div>
 
         {/* 会計設定モーダル（管理者・会計担当）: カテゴリ（ラベル）管理と予算項目登録 */}
