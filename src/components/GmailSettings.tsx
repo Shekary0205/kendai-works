@@ -33,6 +33,7 @@ import {
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
+import { GoogleScreenHead, GoogleScreenTabs } from './GoogleScreenHead';
 
 interface GmailSettingsProps {
   organizationId: string;
@@ -633,42 +634,20 @@ export function GmailSettings({
   ];
 
   return (
-    <div className="max-w-4xl mx-auto space-y-4 animate-view-enter">
-      {/* ヘッダー */}
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <button
-          onClick={onBack}
-          className="flex items-center gap-2 text-gray-600 hover:text-gray-900 mb-4 transition-colors text-sm kw-pc-hide"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          ホームに戻る
-        </button>
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 bg-red-50 rounded-lg flex items-center justify-center border border-red-200 flex-shrink-0">
-              <Mail className="w-5 h-5 text-red-500" />
-            </div>
-            <div className="min-w-0">
-              <h2 className="text-gray-900 font-bold text-lg">Gmail</h2>
-              <p className="text-gray-500 text-xs truncate">
-                {connected
-                  ? `${connectedEmail || '連携中'}${connectedByName ? ` (${connectedByName} が連携)` : ''}`
-                  : '未連携'}
-              </p>
-            </div>
-          </div>
-          {connected && currentUserRole === 'admin' && (
-            <button
-              onClick={handleDisconnect}
-              className="inline-flex items-center gap-1 px-3 py-2 text-sm text-red-600 hover:bg-red-50 rounded-lg"
-              title="連携を解除"
-            >
-              <Unlink className="w-4 h-4" />
-              <span className="hidden sm:inline">解除</span>
-            </button>
-          )}
-        </div>
-      </div>
+    <div className="kw-skin max-w-4xl mx-auto space-y-4 animate-view-enter">
+      <GoogleScreenHead
+        title="Gmail"
+        onBack={onBack}
+        sub={connected
+          ? `${connectedEmail || '連携中'}${connectedByName ? ` (${connectedByName} が連携)` : ''}`
+          : '未連携'}
+        right={connected && currentUserRole === 'admin' ? (
+          <button className="kw-icon-btn" aria-label="連携を解除" style={{ color: 'var(--kw-ng)' }} onClick={handleDisconnect}><Unlink /></button>
+        ) : undefined}
+        pcRight={connected && currentUserRole === 'admin' ? (
+          <button className="kw-btn is-danger" onClick={handleDisconnect}><Unlink />連携を解除</button>
+        ) : undefined}
+      />
 
       {error && (
         <div className="bg-red-50 border-2 border-red-200 rounded-2xl p-3 sm:p-4 flex items-start gap-3">
@@ -736,24 +715,7 @@ export function GmailSettings({
       ) : (
         <>
           {/* タブ */}
-          <div className="bg-white rounded-xl shadow-sm p-1.5 flex items-center gap-1 overflow-x-auto">
-            {tabs.map(t => {
-              const Active = tab === t.id;
-              const Icon = t.icon;
-              return (
-                <button
-                  key={t.id}
-                  onClick={() => setTab(t.id)}
-                  className={`flex-shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-bold transition-colors ${
-                    Active ? 'bg-red-50 text-red-700 border-2 border-red-300' : 'text-gray-600 hover:bg-gray-50 border-2 border-transparent'
-                  }`}
-                >
-                  <Icon className="w-4 h-4" />
-                  <span>{t.label}</span>
-                </button>
-              );
-            })}
-          </div>
+          <GoogleScreenTabs<GmailTab> tabs={tabs} value={tab} onChange={setTab} />
 
           {/* 受信箱 */}
           {tab === 'inbox' && (

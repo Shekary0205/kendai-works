@@ -33,6 +33,7 @@ import {
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { authedFetch } from '../utils/authedFetch';
 import { projectId } from '../utils/supabase/info';
+import { GoogleScreenHead, GoogleScreenTabs } from './GoogleScreenHead';
 
 interface GoogleAuthProps {
   organizationId: string;
@@ -512,34 +513,18 @@ export function GoogleAuth({
   ];
 
   return (
-    <div className="max-w-2xl mx-auto space-y-4 animate-view-enter">
-      {/* ヘッダー */}
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <button
-          onClick={onBack}
-          className="flex items-center gap-2 text-gray-600 hover:text-gray-900 mb-4 transition-colors text-sm kw-pc-hide"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          ホームに戻る
-        </button>
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 bg-green-100 rounded-lg flex items-center justify-center flex-shrink-0">
-            <KeyRound className="w-5 h-5 text-green-600" />
-          </div>
-          <div className="min-w-0">
-            <h2 className="text-gray-900" style={{ fontWeight: 700, fontSize: 18 }}>Google 認証</h2>
-            <p className="text-gray-500 text-xs truncate">
-              {statusLoading
-                ? '確認中...'
-                : !status
-                  ? '読み込みに失敗しました'
-                  : status.configured
-                  ? `${organizationName} の Google アカウント${status.label ? ` (${status.label})` : ''}`
-                  : '未設定'}
-            </p>
-          </div>
-        </div>
-      </div>
+    <div className="kw-skin is-narrow max-w-2xl mx-auto space-y-4 animate-view-enter">
+      <GoogleScreenHead
+        title="Google認証"
+        onBack={onBack}
+        sub={statusLoading
+          ? '確認中...'
+          : !status
+            ? '読み込みに失敗しました'
+            : status.configured
+            ? `${organizationName} の Google アカウント${status.label ? ` (${status.label})` : ''}`
+            : '未設定'}
+      />
 
       {error && (
         <div className="bg-red-50 border border-red-200 rounded-2xl p-4 flex items-start gap-3">
@@ -551,25 +536,7 @@ export function GoogleAuth({
 
       {/* タブ (管理者のみ) */}
       {isAdmin && !statusLoading && status && (
-        <div className="bg-white rounded-xl border border-gray-200 p-1 flex items-center gap-1">
-          {tabs.map(t => {
-            const active = tab === t.id;
-            const Icon = t.icon;
-            return (
-              <button
-                key={t.id}
-                onClick={() => setTab(t.id)}
-                className={`flex-1 inline-flex items-center justify-center gap-1 px-2 py-2 rounded-lg text-sm border transition-colors ${
-                  active ? 'bg-green-50 text-green-700 border-green-200' : 'text-gray-600 hover:bg-gray-50'
-                }`}
-                style={{ fontWeight: active ? 700 : 500, ...(active ? {} : { borderColor: 'transparent' }) }}
-              >
-                <Icon className="w-4 h-4 flex-shrink-0" />
-                <span className="truncate">{t.label}</span>
-              </button>
-            );
-          })}
-        </div>
+        <GoogleScreenTabs<AuthTab> tabs={tabs} value={tab} onChange={setTab} />
       )}
 
       {statusLoading ? (

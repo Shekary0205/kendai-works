@@ -2140,7 +2140,7 @@ export function Dashboard({
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'drive' && (
-        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+        <div className="fixed inset-0 z-40 overflow-y-auto animate-view-enter" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <div className="px-4 py-4">
             <GoogleDriveSettings
               organizationId={organizationId}
@@ -2156,7 +2156,7 @@ export function Dashboard({
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'gmail' && (
-        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+        <div className="fixed inset-0 z-40 overflow-y-auto animate-view-enter" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <div className="px-4 py-4">
             <GmailSettings
               organizationId={organizationId}
@@ -2170,7 +2170,7 @@ export function Dashboard({
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'googleAuth' && (
-        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+        <div className="fixed inset-0 z-40 overflow-y-auto animate-view-enter" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <div className="px-4 py-4">
             <GoogleAuth
               organizationId={organizationId}

@@ -136,3 +136,19 @@ html.pc-layout .kw-full .kw-top .kw-top-space{display:none}
 
 /* 左のメニューで足りる「ホームに戻る」は PC では出さない */
 html.pc-layout .kw-pc-hide{display:none}
+
+/* ---- Google 連携の画面(従来の作りの中身)を新しい見た目にそろえる ---- */
+.kw-skin{--kw-p:var(--color-blue-600,#2563EB);--kw-p-soft:var(--color-blue-50,#EFF4FF);--kw-ng:#C8102E;color:#15171C}
+.kw-skin .shadow-lg,.kw-skin .shadow-sm{box-shadow:none}
+.kw-skin .rounded-2xl{border-radius:20px}
+.kw-skin .rounded-xl{border-radius:16px}
+.kw-skin .rounded-lg{border-radius:14px}
+.kw-skin button.rounded-lg,.kw-skin a.rounded-lg{border-radius:999px;min-height:44px;font-weight:700}
+.kw-skin .bg-green-500,.kw-skin .bg-blue-500,.kw-skin .bg-blue-600,.kw-skin .bg-gradient-to-r{background:var(--kw-p);background-image:none;color:#fff}
+.kw-skin .bg-green-50,.kw-skin .bg-green-100{background:var(--kw-p-soft)}
+.kw-skin .text-green-600,.kw-skin .text-green-700{color:var(--kw-p)}
+.kw-skin .border-green-200,.kw-skin .border-amber-200,.kw-skin .border-red-200,.kw-skin .border-blue-200{border-color:transparent}
+.kw-skin .text-red-400{color:var(--kw-p)}
+html.pc-layout .kw-skin{max-width:1240px}
+html.pc-layout .kw-skin > :not(.kw-skin-head){margin-left:16px;margin-right:16px;width:auto}
+html.pc-layout .kw-skin.is-narrow > :not(.kw-skin-head){max-width:760px}

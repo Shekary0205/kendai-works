@@ -44,6 +44,7 @@ import {
 } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
+import { GoogleScreenHead } from './GoogleScreenHead';
 
 // ピンのリンクは DB に保存された値なので、Google ドキュメント / Drive の URL のときだけ開く
 // (以前はクライアントが送った任意の URL を保存できたため)
@@ -806,72 +807,59 @@ export function GoogleDriveSettings({
   }, [items]);
 
   return (
-    <div className="max-w-4xl mx-auto space-y-4 animate-view-enter">
-      {/* ヘッダー */}
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <button
-          onClick={handleBack}
-          className={`flex items-center gap-2 text-gray-600 hover:text-gray-900 mb-4 transition-colors text-sm${isAtRoot ? ' kw-pc-hide' : ''}`}
-        >
-          <ArrowLeft className="w-4 h-4" />
-          {isAtRoot ? 'ホームに戻る' : '上の階層に戻る'}
-        </button>
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 bg-blue-50 rounded-lg flex items-center justify-center border border-blue-200 flex-shrink-0">
-              <HardDrive className="w-5 h-5 text-blue-500" />
-            </div>
-            <div className="min-w-0">
-              <h2 className="text-gray-900 font-bold text-lg">Google Drive</h2>
-              <p className="text-gray-500 text-xs truncate">{organizationName}</p>
-            </div>
-          </div>
-          {settings && (
-            <div className="flex items-center gap-2">
-              {/* アップロードボタン: 現在のフォルダにファイル投入 */}
-              <button
-                onClick={() => fileInputRef.current?.click()}
-                disabled={!currentFolderId || uploading}
-                className="inline-flex items-center gap-1.5 px-3 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 border-2 border-blue-200 rounded-lg text-sm font-bold disabled:opacity-50"
-                title="現在のフォルダにアップロード"
-              >
-                {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
-                <span className="hidden sm:inline">{uploading ? 'アップロード中' : 'アップロード'}</span>
-              </button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                className="hidden"
-                onChange={(e) => handleUploadFiles(e.target.files)}
-              />
-              <button
-                onClick={() => {
-                  if (!currentFolderId) return;
-                  // 手動リフレッシュ → 該当フォルダのメモリ + LS キャッシュ両方破棄
-                  folderCacheRef.current.delete(currentFolderId);
-                  try { localStorage.removeItem(folderLsKey(currentFolderId)); } catch { /* ignore */ }
-                  loadItems(currentFolderId, searchTerm);
-                }}
-                disabled={!currentFolderId || browserLoading}
-                className="p-2 text-gray-600 hover:bg-gray-100 rounded-lg disabled:opacity-50"
-                title="再読み込み"
-              >
-                <RefreshCw className={`w-4 h-4 ${browserLoading ? 'animate-spin' : ''}`} />
-              </button>
-              {isAdmin && (
-                <button
-                  onClick={() => setShowSettings(v => !v)}
-                  className="p-2 text-gray-600 hover:bg-gray-100 rounded-lg"
-                  title="連携設定"
-                >
-                  <SettingsIcon className="w-4 h-4" />
-                </button>
-              )}
-            </div>
+    <div className="kw-skin max-w-4xl mx-auto space-y-4 animate-view-enter">
+      <GoogleScreenHead
+        title="Google Drive"
+        onBack={handleBack}
+        pcBackLabel={isAtRoot ? undefined : '上の階層に戻る'}
+        sub={organizationName}
+      />
+      {settings && (
+        <div className="flex items-center justify-end gap-2 flex-wrap">
+          {/* アップロードボタン: 現在のフォルダにファイル投入 */}
+          <button
+            onClick={() => fileInputRef.current?.click()}
+            disabled={!currentFolderId || uploading}
+            className="inline-flex items-center gap-1.5 px-3 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 border-2 border-blue-200 rounded-lg text-sm font-bold disabled:opacity-50"
+            title="現在のフォルダにアップロード"
+          >
+            {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+            <span className="hidden sm:inline">{uploading ? 'アップロード中' : 'アップロード'}</span>
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            className="hidden"
+            onChange={(e) => handleUploadFiles(e.target.files)}
+          />
+          <button
+            onClick={() => {
+              if (!currentFolderId) return;
+              // 手動リフレッシュ → 該当フォルダのメモリ + LS キャッシュ両方破棄
+              folderCacheRef.current.delete(currentFolderId);
+              try { localStorage.removeItem(folderLsKey(currentFolderId)); } catch { /* ignore */ }
+              loadItems(currentFolderId, searchTerm);
+            }}
+            disabled={!currentFolderId || browserLoading}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-bold text-gray-700 bg-white hover:bg-gray-100 rounded-lg disabled:opacity-50"
+            title="再読み込み"
+          >
+            <RefreshCw className={`w-4 h-4 ${browserLoading ? 'animate-spin' : ''}`} />
+            <span className="hidden sm:inline">再読み込み</span>
+          </button>
+          {isAdmin && (
+            <button
+              onClick={() => setShowSettings(v => !v)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-bold text-gray-700 bg-white hover:bg-gray-100 rounded-lg"
+              title="連携設定"
+            >
+              <SettingsIcon className="w-4 h-4" />
+              <span className="hidden sm:inline">連携設定</span>
+            </button>
           )}
         </div>
-      </div>
+      )}
 
       {loading ? (
         <div className="bg-white rounded-2xl shadow-lg p-12 flex items-center justify-center">
