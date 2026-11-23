@@ -240,12 +240,17 @@ export function Board({
   const fetchPosts = useCallback(async () => {
     try {
       setLoading(true);
-      let query = supabase
+      const base = () => supabase
         .from('board_posts')
         .select('*')
         .eq('organization_id', organizationId);
-      if (listFiscalYear !== null) query = query.eq('fiscal_year', listFiscalYear);
-      const { data, error } = await query.order('created_at', { ascending: false });
+      let { data, error } = listFiscalYear !== null
+        ? await base().eq('fiscal_year', listFiscalYear).order('created_at', { ascending: false })
+        : await base().order('created_at', { ascending: false });
+      // データベースがまだ年度の列を持たないあいだ (列が無いというエラー) は、絞り込まずに取り直す
+      if (error && listFiscalYear !== null && error.code === '42703') {
+        ({ data, error } = await base().order('created_at', { ascending: false }));
+      }
       if (error) throw error;
 
       const rows = (data || []) as BoardPost[];

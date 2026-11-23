@@ -451,14 +451,19 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     const endDate = `${year}-${String(month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
 
     // 1. 自団体のイベント
-    let ownQuery = supabase
+    const ownBase = () => supabase
       .from('events')
       .select('*')
       .eq('organization_id', organizationId)
       .gte('event_date', startDate)
       .lte('event_date', endDate);
-    if (listFiscalYear !== null) ownQuery = ownQuery.eq('fiscal_year', listFiscalYear);
-    const { data: ownEvents } = await ownQuery.order('event_date', { ascending: true });
+    let { data: ownEvents, error: ownError } = listFiscalYear !== null
+      ? await ownBase().eq('fiscal_year', listFiscalYear).order('event_date', { ascending: true })
+      : await ownBase().order('event_date', { ascending: true });
+    // データベースがまだ年度の列を持たないあいだ (列が無いというエラー) は、絞り込まずに取り直す
+    if (ownError && listFiscalYear !== null && ownError.code === '42703') {
+      ({ data: ownEvents } = await ownBase().order('event_date', { ascending: true }));
+    }
 
     // 2. 自団体に共有されたイベントの id を取得
     const { data: sharedRel } = await supabase
