@@ -6470,11 +6470,9 @@ async function getProjectAccess(
     const assigneeRows = await selectRowsIn(supabase, 'project_assignees', 'user_id', 'project_id', [projectId]);
     const assigneeIds = [...new Set((assigneeRows as Array<{ user_id: string }>).map((r) => r.user_id))];
     if (assigneeIds.length === 0) return null;
-    const [membershipRows, connectionsValue] = await Promise.all([
-      selectRowsIn(supabase, 'organization_members', 'user_id, organization_id', 'user_id', assigneeIds),
-      kv.get(`org_connections:${project.organization_id}`),
-    ]);
-    const connections: string[] = Array.isArray(connectionsValue) ? connectionsValue : [];
+    const membershipRows = await selectRowsIn(supabase, 'organization_members', 'user_id, organization_id', 'user_id', assigneeIds);
+    // 団体間接続は廃止 (接続は常に無いものとして扱う)
+    const connections: string[] = [];
     const orgsByUser = new Map<string, Set<string>>();
     for (const m of membershipRows as Array<{ user_id: string; organization_id: string }>) {
       if (!orgsByUser.has(m.user_id)) orgsByUser.set(m.user_id, new Set());
@@ -6546,8 +6544,8 @@ async function findInvalidAssigneeIds(
   const invalid: unknown[] = assigneeIds.filter((id) => typeof id !== 'string' || !id);
   const candidates = [...new Set(assigneeIds.filter((id): id is string => typeof id === 'string' && !!id && !keep.has(id)))];
   if (candidates.length === 0) return invalid;
-  const connectionsValue = await kv.get(`org_connections:${projectOrgId}`);
-  const allowedOrgIds = new Set<string>([projectOrgId, ...(Array.isArray(connectionsValue) ? connectionsValue : [])]);
+  // 団体間接続は廃止 (接続は常に無いものとして扱う)
+  const allowedOrgIds = new Set<string>([projectOrgId]);
   const rows = await selectRowsIn(supabase, 'organization_members', 'user_id, organization_id', 'user_id', candidates);
   const allowedUserIds = new Set(
     (rows as Array<{ user_id: string; organization_id: string }>)
@@ -6574,11 +6572,9 @@ async function resolveProjectNotificationOrgs(
   const orgByRecipient = new Map<string, string>(targets.map((id) => [id, projectOrgId]));
   if (targets.length === 0) return orgByRecipient;
   try {
-    const [membershipRows, connectionsValue] = await Promise.all([
-      selectRowsIn(supabase, 'organization_members', 'user_id, organization_id', 'user_id', targets),
-      kv.get(`org_connections:${projectOrgId}`),
-    ]);
-    const connections: string[] = Array.isArray(connectionsValue) ? connectionsValue : [];
+    const membershipRows = await selectRowsIn(supabase, 'organization_members', 'user_id, organization_id', 'user_id', targets);
+    // 団体間接続は廃止 (接続は常に無いものとして扱う)
+    const connections: string[] = [];
     const orgsByUser = new Map<string, Set<string>>();
     for (const m of membershipRows as Array<{ user_id: string; organization_id: string }>) {
       if (!orgsByUser.has(m.user_id)) orgsByUser.set(m.user_id, new Set());
@@ -6980,12 +6976,8 @@ app.get("/make-server-04680042/projects/:organizationId", async (c) => {
 
           // source org の connections を KV から取得
           const sourceConnectionsMap = new Map<string, string[]>();
-          let sourceConnectionValues = new Map<string, any>();
-          try {
-            sourceConnectionValues = await kvGetMany(supabase, sourceOrgIds.map((sid) => `org_connections:${sid}`));
-          } catch (e) {
-            console.error('Source org connections fetch error:', e);
-          }
+          // 団体間接続は廃止 (接続は常に無いものとして扱う)
+          const sourceConnectionValues = new Map<string, any>();
           for (const sid of sourceOrgIds) {
             const conns = sourceConnectionValues.get(`org_connections:${sid}`);
             sourceConnectionsMap.set(sid, Array.isArray(conns) ? conns : []);
@@ -7117,12 +7109,8 @@ app.get("/make-server-04680042/projects/:organizationId", async (c) => {
 
       // 各 source org の connections と members
       const conns: Record<string, string[]> = {};
-      let connectionValues = new Map<string, any>();
-      try {
-        connectionValues = await kvGetMany(supabase, [...allSourceOrgIds].map((sid) => `org_connections:${sid}`));
-      } catch (e) {
-        console.error('Involved orgs connections fetch error:', e);
-      }
+      // 団体間接続は廃止 (接続は常に無いものとして扱う)
+      const connectionValues = new Map<string, any>();
       for (const sid of allSourceOrgIds) {
         const arr = connectionValues.get(`org_connections:${sid}`);
         conns[sid] = Array.isArray(arr) ? arr : [];
@@ -15026,438 +15014,6 @@ async function sendPushNotification(
     return fcmSent;
   }
 }
-
-// =====================================================
-// 団体間接続機能
-// =====================================================
-
-// 団体接続コード生成
-app.post("/make-server-04680042/organizations/:organizationId/connection-code", async (c) => {
-  try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-
-    if (!accessToken) {
-      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
-    }
-
-    const supabase = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
-    );
-
-    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
-    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
-    if (authError || !user) {
-      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
-    }
-
-    // 管理者権限チェック
-    const { data: membership } = await supabase
-      .from('organization_members')
-      .select('role')
-      .eq('user_id', user.id)
-      .eq('organization_id', organizationId)
-      .single();
-
-    if (!membership || membership.role !== 'admin') {
-      return c.json({ error: '管理者権限が必要です' }, 403);
-    }
-
-    // 団体名を取得
-    const { data: orgMember } = await supabase
-      .from('organization_members')
-      .select('organization_name')
-      .eq('organization_id', organizationId)
-      .limit(1)
-      .single();
-
-    const organizationName = orgMember?.organization_name || '不明な団体';
-
-    // ランダムな接続コードを生成（10文字の英数字）
-    const generateCode = () => {
-      const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-      let code = '';
-      for (let i = 0; i < 10; i++) {
-        code += chars.charAt(Math.floor(Math.random() * chars.length));
-      }
-      return code;
-    };
-
-    let connectionCode = generateCode();
-    let attempts = 0;
-
-    // コードの重複チェック
-    while (attempts < 10) {
-      const existingCode = await kv.get(`org_connection_code:${connectionCode}`);
-      if (!existingCode) break;
-      connectionCode = generateCode();
-      attempts++;
-    }
-
-    if (attempts >= 10) {
-      return c.json({ error: '接続コードの生成に失敗しました。もう一度お試しください。' }, 500);
-    }
-
-    // 有効期限を24時間後に設定
-    const expiresAt = new Date();
-    expiresAt.setHours(expiresAt.getHours() + 24);
-
-    // 接続コードを保存
-    const codeData = {
-      code: connectionCode,
-      organizationId: organizationId,
-      organizationName: organizationName,
-      createdBy: user.id,
-      createdAt: new Date().toISOString(),
-      expiresAt: expiresAt.toISOString(),
-    };
-
-    await kv.set(`org_connection_code:${connectionCode}`, codeData);
-
-    console.log('Organization connection code generated for organization:', organizationId);
-
-    return c.json({
-      success: true,
-      connectionCode: connectionCode,
-      expiresAt: expiresAt.toISOString(),
-    });
-
-  } catch (error) {
-    console.error('Generate connection code error:', error);
-    return c.json({ error: `接続コード生成中にエラーが発生しました: ${error.message}` }, 500);
-  }
-});
-
-// 団体接続（接続コードで他団体と接続）
-app.post("/make-server-04680042/organizations/:organizationId/connect", async (c) => {
-  try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-    const { connectionCode } = await c.req.json();
-
-    if (!accessToken) {
-      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
-    }
-
-    if (!connectionCode) {
-      return c.json({ error: '接続コードを入力してください' }, 400);
-    }
-
-    const supabase = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
-    );
-
-    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
-    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
-    if (authError || !user) {
-      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
-    }
-
-    // 管理者権限チェック
-    const { data: membership } = await supabase
-      .from('organization_members')
-      .select('role, organization_name')
-      .eq('user_id', user.id)
-      .eq('organization_id', organizationId)
-      .single();
-
-    if (!membership || membership.role !== 'admin') {
-      return c.json({ error: '管理者権限が必要です' }, 403);
-    }
-
-    // 接続コードの検証
-    const codeKey = `org_connection_code:${connectionCode.trim().toUpperCase()}`;
-    const codeData = await kv.get(codeKey);
-
-    if (!codeData) {
-      return c.json({ error: '無効な接続コードです' }, 400);
-    }
-
-    if (new Date(codeData.expiresAt) < new Date()) {
-      return c.json({ error: 'この接続コードは有効期限切れです' }, 400);
-    }
-
-    // 自分の団体のコードかチェック
-    if (codeData.organizationId === organizationId) {
-      return c.json({ error: '自分の団体の接続コードは使用できません' }, 400);
-    }
-
-    const targetOrganizationId = codeData.organizationId;
-    const targetOrganizationName = codeData.organizationName;
-    const myOrganizationName = membership.organization_name || '不明な団体';
-
-    // 既に接続済みかチェック
-    const existingConnection = await kv.get(`org_connection:${organizationId}:${targetOrganizationId}`);
-    if (existingConnection) {
-      return c.json({ error: 'この団体とは既に接続済みです' }, 400);
-    }
-
-    // 双方向の接続を保存
-    const connectionData = {
-      connectedAt: new Date().toISOString(),
-      connectedBy: user.id,
-    };
-
-    // 接続情報を双方向で保存
-    await kv.set(`org_connection:${organizationId}:${targetOrganizationId}`, {
-      ...connectionData,
-      targetOrganizationId: targetOrganizationId,
-      targetOrganizationName: targetOrganizationName,
-    });
-
-    await kv.set(`org_connection:${targetOrganizationId}:${organizationId}`, {
-      ...connectionData,
-      targetOrganizationId: organizationId,
-      targetOrganizationName: myOrganizationName,
-    });
-
-    // 接続済み団体リストを更新
-    const myConnectionsKey = `org_connections:${organizationId}`;
-    const myConnections = await kv.get(myConnectionsKey) || [];
-    if (!myConnections.includes(targetOrganizationId)) {
-      myConnections.push(targetOrganizationId);
-      await kv.set(myConnectionsKey, myConnections);
-    }
-
-    const targetConnectionsKey = `org_connections:${targetOrganizationId}`;
-    const targetConnections = await kv.get(targetConnectionsKey) || [];
-    if (!targetConnections.includes(organizationId)) {
-      targetConnections.push(organizationId);
-      await kv.set(targetConnectionsKey, targetConnections);
-    }
-
-    // 接続コードを削除
-    await kv.del(codeKey);
-
-    console.log('Organizations connected:', organizationId, '<->', targetOrganizationId);
-
-    return c.json({
-      success: true,
-      message: `${targetOrganizationName}と接続しました`,
-      connectedOrganization: {
-        id: targetOrganizationId,
-        name: targetOrganizationName,
-      },
-    });
-
-  } catch (error) {
-    console.error('Connect organizations error:', error);
-    return c.json({ error: `団体接続中にエラーが発生しました: ${error.message}` }, 500);
-  }
-});
-
-// 接続済み団体一覧取得
-app.get("/make-server-04680042/organizations/:organizationId/connections", async (c) => {
-  try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-
-    if (!accessToken) {
-      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
-    }
-
-    const supabase = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
-    );
-
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
-    if (authError || !user) {
-      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
-    }
-
-    // 所属確認
-    const { data: membership } = await supabase
-      .from('organization_members')
-      .select('role')
-      .eq('user_id', user.id)
-      .eq('organization_id', organizationId)
-      .single();
-
-    if (!membership) {
-      return c.json({ error: 'この団体に所属していません' }, 403);
-    }
-
-    // 接続済み団体IDリストを取得
-    const connectionsKey = `org_connections:${organizationId}`;
-    const connectionIds = await kv.get(connectionsKey) || [];
-
-    // 各接続の詳細情報をまとめて取得 (以前は接続ごとに直列で kv.get していた)
-    const connectionDataByKey = await kvGetMany(
-      supabase, Array.from(connectionIds, (targetOrgId) => `org_connection:${organizationId}:${targetOrgId}`),
-    );
-    const connections = [];
-    for (const targetOrgId of connectionIds) {
-      const connectionData = connectionDataByKey.get(`org_connection:${organizationId}:${targetOrgId}`);
-      if (connectionData) {
-        connections.push({
-          id: targetOrgId,
-          name: connectionData.targetOrganizationName,
-          connectedAt: connectionData.connectedAt,
-        });
-      }
-    }
-
-    return c.json({
-      success: true,
-      connections: connections,
-    });
-
-  } catch (error) {
-    console.error('Get connections error:', error);
-    return c.json({ error: `接続団体取得中にエラーが発生しました: ${error.message}` }, 500);
-  }
-});
-
-// 団体接続解除
-app.delete("/make-server-04680042/organizations/:organizationId/connections/:targetOrgId", async (c) => {
-  try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-    const targetOrgId = c.req.param('targetOrgId');
-
-    if (!accessToken) {
-      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
-    }
-
-    const supabase = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
-    );
-
-    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
-    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
-    if (authError || !user) {
-      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
-    }
-
-    // 管理者確認
-    const { data: membership } = await supabase
-      .from('organization_members')
-      .select('role')
-      .eq('user_id', user.id)
-      .eq('organization_id', organizationId)
-      .single();
-
-    if (!membership || membership.role !== 'admin') {
-      return c.json({ error: '管理者のみが接続を解除できます' }, 403);
-    }
-
-    // 接続確認
-    const connectionData = await kv.get(`org_connection:${organizationId}:${targetOrgId}`);
-    if (!connectionData) {
-      return c.json({ error: 'この団体とは接続されていません' }, 404);
-    }
-
-    // 双方の接続を削除
-    await kv.del(`org_connection:${organizationId}:${targetOrgId}`);
-    await kv.del(`org_connection:${targetOrgId}:${organizationId}`);
-
-    // 接続IDリストから削除
-    const connectionsKey1 = `org_connections:${organizationId}`;
-    const connectionIds1 = await kv.get(connectionsKey1) || [];
-    const updatedIds1 = connectionIds1.filter((id: string) => id !== targetOrgId);
-    await kv.set(connectionsKey1, updatedIds1);
-
-    const connectionsKey2 = `org_connections:${targetOrgId}`;
-    const connectionIds2 = await kv.get(connectionsKey2) || [];
-    const updatedIds2 = connectionIds2.filter((id: string) => id !== organizationId);
-    await kv.set(connectionsKey2, updatedIds2);
-
-    return c.json({
-      success: true,
-      message: '接続を解除しました',
-    });
-
-  } catch (error) {
-    console.error('Disconnect organizations error:', error);
-    return c.json({ error: `接続解除中にエラーが発生しました: ${error.message}` }, 500);
-  }
-});
-
-// 接続済み団体のメンバー一覧取得
-app.get("/make-server-04680042/organizations/:organizationId/connections/:targetOrgId/members", async (c) => {
-  try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-    const targetOrgId = c.req.param('targetOrgId');
-
-    if (!accessToken) {
-      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
-    }
-
-    const supabase = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
-    );
-
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
-    if (authError || !user) {
-      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
-    }
-
-    // 呼び出し元がこの団体のメンバーか確認 (以前は未確認で、接続さえあれば無関係なユーザーでも
-    // 接続先団体のメンバー一覧を取得できた) と、接続の確認を並列に行う
-    const [{ data: myMemberships, error: myMembershipError }, connectionData] = await Promise.all([
-      supabase
-        .from('organization_members')
-        .select('id')
-        .eq('user_id', user.id)
-        .eq('organization_id', organizationId)
-        .limit(1),
-      kv.get(`org_connection:${organizationId}:${targetOrgId}`),
-    ]);
-    if (myMembershipError) {
-      throw myMembershipError;
-    }
-    if (!myMemberships || myMemberships.length === 0) {
-      return c.json({ error: 'この団体のメンバーではありません' }, 403);
-    }
-    if (!connectionData) {
-      return c.json({ error: 'この団体とは接続されていません' }, 403);
-    }
-
-    // ターゲット団体のメンバーを取得
-    const { data: members, error: membersError } = await supabase
-      .from('organization_members')
-      .select('user_id')
-      .eq('organization_id', targetOrgId);
-
-    if (membersError) {
-      throw membersError;
-    }
-
-    // 各メンバーの詳細情報をまとめて取得 (以前は 1 人ずつ直列に getUserById / kv.get / 署名 URL 発行)。
-    // Auth に存在しないユーザー (= プロフィールが無い) は以前と同じく一覧から除く
-    const directory = await fetchMemberDirectory(supabase, (members || []).map((m: { user_id: string }) => m.user_id));
-    const memberDetails = [];
-    for (const member of members || []) {
-      const profile = directory.get(member.user_id);
-      if (profile) {
-        memberDetails.push({
-          id: member.user_id,
-          name: profile.name || profile.email,
-          busynessLevel: profile.busynessLevel || 3,
-          profileImageUrl: profile.profileImageUrl,
-          organizationId: targetOrgId,
-          organizationName: connectionData.targetOrganizationName,
-        });
-      }
-    }
-
-    return c.json({
-      success: true,
-      organizationName: connectionData.targetOrganizationName,
-      members: memberDetails,
-    });
-
-  } catch (error) {
-    console.error('Get connected org members error:', error);
-    return c.json({ error: `メンバー取得中にエラーが発生しました: ${error.message}` }, 500);
-  }
-});
 
 // ========================================
 // アンケート機能

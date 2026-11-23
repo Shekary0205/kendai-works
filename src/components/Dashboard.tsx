@@ -25,7 +25,6 @@ import { useIOSPWA } from '../hooks/useIOSPWA';
 import { usePullToRefresh } from '../hooks/usePullToRefresh';
 import {
   prefetchDashboardData,
-  prefetchCrossOrgMembers,
   fetchSWR,
   endpoints,
   getCached,
@@ -369,9 +368,7 @@ export function Dashboard({
 
   // メンバー情報
   interface Member { id: string; name: string; role?: string; position?: string; }
-  interface CrossOrgMemberGroup { organizationName: string; members: Member[]; }
   const [members, setMembers] = useState<Member[]>([]);
-  const [crossOrgMemberGroups, setCrossOrgMemberGroups] = useState<CrossOrgMemberGroup[]>([]);
 
   useEffect(() => {
     const fetchMembersAndRole = async () => {
@@ -406,46 +403,6 @@ export function Dashboard({
           }
         ).then(applyMembersResult).catch(() => {});
 
-        // 接続済み他団体メンバー取得（キャッシュファースト）
-        try {
-          const applyConnections = async (connResult: any) => {
-            if (!connResult?.success || !connResult?.connections) return;
-            // 接続済みOrgメンバーもキャッシュからプリフェッチ
-            prefetchCrossOrgMembers(
-              organizationId,
-              session.access_token,
-              connResult.connections.map((c: any) => c.id)
-            );
-
-            const groups: CrossOrgMemberGroup[] = [];
-            await Promise.all(connResult.connections.map(async (conn: any) => {
-              try {
-                const memResult = await fetchSWR<any>(
-                  endpoints.connectionMembers(organizationId, conn.id),
-                  init
-                );
-                if (memResult?.success && memResult?.members) {
-                  groups.push({
-                    organizationName: memResult.organizationName || conn.name,
-                    members: memResult.members.map((m: any) => ({ id: m.id, name: m.name })),
-                  });
-                }
-              } catch {}
-            }));
-            setCrossOrgMemberGroups(groups);
-          };
-
-          await fetchSWR<any>(
-            endpoints.organizationConnections(organizationId),
-            init,
-            {
-              onCached: applyConnections,
-              onFresh: applyConnections,
-            }
-          ).then(applyConnections).catch(() => {});
-        } catch (e) {
-          console.error('Failed to fetch cross-org members:', e);
-        }
       } catch (error) {
         console.error('Failed to fetch members:', error);
       }
@@ -1659,7 +1616,6 @@ export function Dashboard({
               organizationName={organizationName}
               organizationId={organizationId}
               organizationMembers={members.map(m => ({ id: m.id, name: m.name }))}
-              crossOrgMemberGroups={crossOrgMemberGroups}
               currentUserId={userId}
               currentUserRole={currentUserRole}
               initialSelectedTaskId={selectedTaskId || undefined}
@@ -2004,7 +1960,6 @@ export function Dashboard({
             initialSurveyId={initialSurveyId}
             onInitialSurveyHandled={() => setInitialSurveyId(null)}
             organizationMembers={members.map(m => ({ id: m.id, name: m.name }))}
-            crossOrgMemberGroups={crossOrgMemberGroups}
           />
         </div>
       )}

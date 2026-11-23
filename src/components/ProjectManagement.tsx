@@ -93,16 +93,10 @@ interface UnreadTaskNotification {
   relatedId: string;
 }
 
-interface CrossOrgMemberGroup {
-  organizationName: string;
-  members: Member[];
-}
-
 interface ProjectManagementProps {
   organizationName: string;
   organizationId: string;
   organizationMembers: Member[];
-  crossOrgMemberGroups?: CrossOrgMemberGroup[];
   currentUserId: string;
   currentUserRole: 'admin' | 'member';
   initialSelectedTaskId?: string;
@@ -117,7 +111,6 @@ export function ProjectManagement({
   organizationName,
   organizationId,
   organizationMembers,
-  crossOrgMemberGroups = [],
   currentUserId,
   currentUserRole,
   initialSelectedTaskId,
@@ -1085,7 +1078,6 @@ export function ProjectManagement({
           organizationId={organizationId}
           organizationName={organizationName}
           organizationMembers={organizationMembers}
-          crossOrgMemberGroups={crossOrgMemberGroups}
           onClose={() => setShowAddProjectModal(false)}
           onSave={async (data) => {
             const success = await createProject(data);
@@ -1105,7 +1097,6 @@ export function ProjectManagement({
           organizationId={organizationId}
           organizationName={organizationName}
           organizationMembers={organizationMembers}
-          crossOrgMemberGroups={crossOrgMemberGroups}
           onClose={() => {
             setShowEditProjectModal(false);
             setSelectedProject(null);
@@ -1128,7 +1119,6 @@ export function ProjectManagement({
           organizationId={organizationId}
           organizationName={organizationName}
           organizationMembers={organizationMembers}
-          crossOrgMemberGroups={crossOrgMemberGroups}
           onClose={() => {
             setShowAddTaskModal(false);
             setSelectedProject(null);
@@ -1152,7 +1142,6 @@ export function ProjectManagement({
           organizationId={organizationId}
           organizationName={organizationName}
           organizationMembers={organizationMembers}
-          crossOrgMemberGroups={crossOrgMemberGroups}
           currentUserId={currentUserId}
           currentUserRole={currentUserRole}
           onClose={handleCloseTaskDetail}
@@ -1181,15 +1170,13 @@ export function ProjectManagement({
 }
 
 // 担当者を選ぶ欄（案件とタスクの作成・編集で共通）
-function AssigneePicker({ members, crossOrgMemberGroups, selected, onChange, filterMember, FilterBar }: {
+function AssigneePicker({ members, selected, onChange, filterMember, FilterBar }: {
   members: Member[];
-  crossOrgMemberGroups: CrossOrgMemberGroup[];
   selected: string[];
   onChange: (next: string[]) => void;
   filterMember: (m: Member) => boolean;
   FilterBar: React.ComponentType;
 }) {
-  const [showCrossOrg, setShowCrossOrg] = useState(false);
   const toggle = (id: string) => onChange(selected.includes(id) ? selected.filter(x => x !== id) : [...selected, id]);
   const filtered = members.filter(filterMember);
   const filteredIds = filtered.map(m => m.id);
@@ -1207,37 +1194,20 @@ function AssigneePicker({ members, crossOrgMemberGroups, selected, onChange, fil
     <section className="kw-sec">
       <div className="kw-sec-h">
         <h2>担当者{selected.length > 0 ? ` ${selected.length}名` : ''}</h2>
-        {!showCrossOrg && (
-          <button
-            type="button"
-            className="kw-btn is-text"
-            style={{ margin: '-8px -4px -8px 0' }}
-            onClick={() => onChange(isAllSelected ? selected.filter(id => !filteredIds.includes(id)) : Array.from(new Set([...selected, ...filteredIds])))}
-          >
-            {isAllSelected ? '全解除' : '全員選択'}
-          </button>
-        )}
+        <button
+          type="button"
+          className="kw-btn is-text"
+          style={{ margin: '-8px -4px -8px 0' }}
+          onClick={() => onChange(isAllSelected ? selected.filter(id => !filteredIds.includes(id)) : Array.from(new Set([...selected, ...filteredIds])))}
+        >
+          {isAllSelected ? '全解除' : '全員選択'}
+        </button>
       </div>
-      {crossOrgMemberGroups.length > 0 && (
-        <div className="kw-seg">
-          <button type="button" className={!showCrossOrg ? 'is-on' : ''} aria-pressed={!showCrossOrg} onClick={() => setShowCrossOrg(false)}>自団体</button>
-          <button type="button" className={showCrossOrg ? 'is-on' : ''} aria-pressed={showCrossOrg} onClick={() => setShowCrossOrg(true)}>他団体</button>
-        </div>
-      )}
-      {!showCrossOrg && <FilterBar />}
-      <div className="kw-group kw-swap" key={showCrossOrg ? 'x' : 'o'} style={{ maxHeight: 280, overflowY: 'auto' }}>
-        {!showCrossOrg ? (
-          filtered.length === 0
-            ? <div className="kw-row"><span className="kw-row-main"><span>該当するメンバーがいません</span></span></div>
-            : filtered.map(row)
-        ) : (
-          crossOrgMemberGroups.map(group => (
-            <React.Fragment key={group.organizationName}>
-              <div className="kw-label" style={{ padding: '12px 18px 4px' }}>{group.organizationName}</div>
-              {group.members.map(row)}
-            </React.Fragment>
-          ))
-        )}
+      <FilterBar />
+      <div className="kw-group" style={{ maxHeight: 280, overflowY: 'auto' }}>
+        {filtered.length === 0
+          ? <div className="kw-row"><span className="kw-row-main"><span>該当するメンバーがいません</span></span></div>
+          : filtered.map(row)}
       </div>
     </section>
   );
@@ -1282,7 +1252,6 @@ interface ProjectModalProps {
   mode: 'create' | 'edit';
   project?: Project;
   organizationMembers: Member[];
-  crossOrgMemberGroups?: CrossOrgMemberGroup[];
   onClose: () => void;
   onSave: (data: {
     title: string;
@@ -1297,7 +1266,7 @@ interface ProjectModalProps {
   }) => Promise<void>;
 }
 
-function ProjectModal({ mode, project, organizationId, organizationName, organizationMembers, crossOrgMemberGroups = [], onClose, onSave }: ProjectModalProps & { organizationId: string; organizationName: string }) {
+function ProjectModal({ mode, project, organizationId, organizationName, organizationMembers, onClose, onSave }: ProjectModalProps & { organizationId: string; organizationName: string }) {
   const { filterMember, FilterBar, departments, hasDepartments } = useMemberFilter({ organizationId, organizationName, members: organizationMembers });
   const { viewportHeight, isMobile } = useIOSPWA();
   const [title, setTitle] = useState(project?.title || '');
@@ -1319,7 +1288,6 @@ function ProjectModal({ mode, project, organizationId, organizationName, organiz
     project?.assignees.map(a => a.id) || []
   );
   const [saving, setSaving] = useState(false);
-  const [showCrossOrg, setShowCrossOrg] = useState(false);
 
   const toggleAssignee = (memberId: string) => {
     if (selectedAssignees.includes(memberId)) {
@@ -1386,7 +1354,6 @@ function ProjectModal({ mode, project, organizationId, organizationName, organiz
 
       <AssigneePicker
         members={organizationMembers}
-        crossOrgMemberGroups={crossOrgMemberGroups}
         selected={selectedAssignees}
         onChange={setSelectedAssignees}
         filterMember={filterMember}
@@ -1412,7 +1379,6 @@ interface TaskModalProps {
   organizationId: string;
   organizationName: string;
   organizationMembers: Member[];
-  crossOrgMemberGroups?: CrossOrgMemberGroup[];
   onClose: () => void;
   onSave: (data: {
     title: string;
@@ -1424,7 +1390,7 @@ interface TaskModalProps {
   }) => Promise<void>;
 }
 
-function TaskModal({ mode, task, organizationId, organizationName, organizationMembers, crossOrgMemberGroups = [], onClose, onSave }: TaskModalProps) {
+function TaskModal({ mode, task, organizationId, organizationName, organizationMembers, onClose, onSave }: TaskModalProps) {
   const { filterMember, FilterBar } = useMemberFilter({ organizationId, organizationName, members: organizationMembers });
   const { viewportHeight, isMobile } = useIOSPWA();
   const [title, setTitle] = useState(task?.title || '');
@@ -1435,7 +1401,6 @@ function TaskModal({ mode, task, organizationId, organizationName, organizationM
     task?.assignees.map(a => a.id) || []
   );
   const [saving, setSaving] = useState(false);
-  const [showCrossOrg, setShowCrossOrg] = useState(false);
   const [sendNotification, setSendNotification] = useState(true);
 
   const toggleAssignee = (memberId: string) => {
@@ -1487,7 +1452,6 @@ function TaskModal({ mode, task, organizationId, organizationName, organizationM
 
       <AssigneePicker
         members={organizationMembers}
-        crossOrgMemberGroups={crossOrgMemberGroups}
         selected={selectedAssignees}
         onChange={setSelectedAssignees}
         filterMember={filterMember}
@@ -1524,7 +1488,6 @@ interface TaskDetailViewProps {
   organizationId: string;
   organizationName: string;
   organizationMembers: Member[];
-  crossOrgMemberGroups?: CrossOrgMemberGroup[];
   currentUserId: string;
   currentUserRole: 'admin' | 'member';
   onClose: () => void;
@@ -1538,7 +1501,6 @@ function TaskDetailView({
   organizationId,
   organizationName,
   organizationMembers,
-  crossOrgMemberGroups = [],
   currentUserId,
   currentUserRole,
   onClose,
@@ -2075,7 +2037,6 @@ function TaskDetailView({
             </div>
             <AssigneePicker
               members={organizationMembers}
-              crossOrgMemberGroups={crossOrgMemberGroups}
               selected={editAssignees}
               onChange={setEditAssignees}
               filterMember={filterMember}

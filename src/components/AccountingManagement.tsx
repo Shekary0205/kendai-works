@@ -2501,7 +2501,7 @@ export function AccountingManagement({
     return (
       <div ref={scrollMemoryRef} key="acc-list" className="kw kw-enter" style={accRoot}>
         <header className="kw-top is-sub">
-          <button className="kw-icon-btn" aria-label="戻る" onClick={onBack}><ChevronLeft /></button>
+          <span className="kw-top-space" />
           <h1>会計管理</h1>
           {/* 会計設定（カテゴリ管理・予算項目登録）を開く（管理者・会計担当） */}
           {canManageCategories ? (

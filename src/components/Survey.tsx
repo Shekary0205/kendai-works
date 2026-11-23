@@ -7,21 +7,11 @@ import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { projectId } from '../utils/supabase/info';
 import { getCached, writeCache, updateCachedData } from '../utils/dataCache';
 
-interface ConnectedOrganization {
-  id: string;
-  name: string;
-}
-
 interface ShareMember {
   id: string;
   name: string;
   profileImageUrl?: string;
   organizationName?: string;
-}
-
-interface CrossOrgMemberGroup {
-  organizationName: string;
-  members: { id: string; name: string }[];
 }
 
 interface SurveyProps {
@@ -38,7 +28,6 @@ interface SurveyProps {
   initialSurveyId?: string | null;
   onInitialSurveyHandled?: () => void;
   organizationMembers?: { id: string; name: string }[];
-  crossOrgMemberGroups?: CrossOrgMemberGroup[];
 }
 
 interface SurveyQuestion {
@@ -96,7 +85,7 @@ interface SurveyResponse {
   submitted_at: string;
 }
 
-export function Survey({ organizationName, organizationId, currentUserId, currentUserName, onBack, onSurveyResponded, onSurveyClosed, initialSurveyId, onInitialSurveyHandled, organizationMembers = [], crossOrgMemberGroups = [] }: SurveyProps) {
+export function Survey({ organizationName, organizationId, currentUserId, currentUserName, onBack, onSurveyResponded, onSurveyClosed, initialSurveyId, onInitialSurveyHandled, organizationMembers = [] }: SurveyProps) {
   // アンケート一覧のキャッシュURL（即時表示用）
   const surveyListUrl = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/surveys/${organizationId}`;
   // キャッシュがあれば即描画し、ローディングスピナーを出さない（裏で最新を取得）
@@ -205,7 +194,6 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
   // 送信先選択用の状態
   const [targetType, setTargetType] = useState<'all' | 'orgs' | 'members'>('all');
   const [targetMemberIds, setTargetMemberIds] = useState<string[]>([]);
-  const [showCrossOrgTarget, setShowCrossOrgTarget] = useState(false);
   // アプリ内回答を受け付けるか（作成時に選択）
   const [allowAppResponse, setAllowAppResponse] = useState(true);
   // 匿名で回答を集めるか（作成時のみ選択可能）
@@ -214,9 +202,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
   const [submittingResponse, setSubmittingResponse] = useState(false);
 
   // 外部団体共有用の状態
-  const [connectedOrganizations, setConnectedOrganizations] = useState<ConnectedOrganization[]>([]);
   const [selectedSharedOrgs, setSelectedSharedOrgs] = useState<string[]>([]);
-  const [loadingConnectedOrgs, setLoadingConnectedOrgs] = useState(false);
 
   // 回答閲覧者管理用の状態
   const [showViewerModal, setShowViewerModal] = useState(false);
@@ -304,42 +290,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
             .map((m: any) => ({ id: m.id, name: m.name, profileImageUrl: m.profileImageUrl }))
         : [];
 
-      // 接続済み他団体の一覧取得
-      let crossOrgMembers: ShareMember[] = [];
-      try {
-        const connResponse = await fetch(
-          `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/connections`,
-          { headers }
-        );
-        const connResult = await connResponse.json();
-        if (connResponse.ok && connResult.success && connResult.connections) {
-          // 各接続団体のメンバーを取得
-          const fetchPromises = connResult.connections.map(async (conn: any) => {
-            const res = await fetch(
-              `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/connections/${conn.id}/members`,
-              { headers }
-            );
-            const result = await res.json();
-            if (res.ok && result.success && result.members) {
-              return result.members
-                .filter((m: any) => m.id !== currentUserId)
-                .map((m: any) => ({
-                  id: m.id,
-                  name: m.name,
-                  profileImageUrl: m.profileImageUrl,
-                  organizationName: result.organizationName || conn.name,
-                }));
-            }
-            return [];
-          });
-          const results = await Promise.all(fetchPromises);
-          crossOrgMembers = results.flat();
-        }
-      } catch (e) {
-        console.error('Failed to fetch cross-org members:', e);
-      }
-
-      setViewerMembers([...ownMembers, ...crossOrgMembers]);
+      setViewerMembers(ownMembers);
     } catch (error) {
       console.error('Failed to fetch members:', error);
     } finally {
@@ -388,38 +339,6 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
       alert('更新に失敗しました');
     } finally {
       setViewerSaving(false);
-    }
-  };
-
-  // 接続済み外部団体を取得
-  const fetchConnectedOrganizations = async () => {
-    try {
-      setLoadingConnectedOrgs(true);
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/connections`,
-        {
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-          },
-        }
-      );
-
-      const result = await response.json();
-      if (response.ok && result.connections) {
-        // 接続済み団体を取得（APIは id と name を返す）
-        const connectedOrgs = result.connections.map((c: any) => ({
-          id: c.id,
-          name: c.name,
-        }));
-        setConnectedOrganizations(connectedOrgs);
-      }
-    } catch (error) {
-      console.error('Failed to fetch connected organizations:', error);
-    } finally {
-      setLoadingConnectedOrgs(false);
     }
   };
 
@@ -714,7 +633,6 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
     setSelectedSharedOrgs([]);
     setTargetType('all');
     setTargetMemberIds([]);
-    setShowCrossOrgTarget(false);
     setAllowAppResponse(true);
     setAnonymous(false);
     setScheduleCalendarMonths({});
@@ -1790,16 +1708,6 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
               ) : viewerMembers.length === 0 ? (
                 <p className="kw-sub" style={{ textAlign: 'center', padding: '24px 0' }}>メンバーがいません</p>
               ) : (() => {
-                const ownMembers = viewerMembers.filter(m => !m.organizationName);
-                const crossOrgMembers = viewerMembers.filter(m => m.organizationName);
-                // 他団体メンバーを団体名でグループ化
-                const crossOrgGroups: Record<string, ShareMember[]> = {};
-                for (const m of crossOrgMembers) {
-                  const orgName = m.organizationName!;
-                  if (!crossOrgGroups[orgName]) crossOrgGroups[orgName] = [];
-                  crossOrgGroups[orgName].push(m);
-                }
-
                 const renderMember = (member: ShareMember) => {
                   const checked = selectedViewers.includes(member.id);
                   return (
@@ -1825,17 +1733,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                 };
 
                 return (
-                  <>
-                    {ownMembers.length > 0 && <div className="kw-group">{ownMembers.map(renderMember)}</div>}
-                    {Object.entries(crossOrgGroups).map(([orgName, members]) => (
-                      <div key={orgName} className="kw-field">
-                        <div className="kw-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <Building2 style={{ width: 14, height: 14 }} />{orgName}
-                        </div>
-                        <div className="kw-group">{members.map(renderMember)}</div>
-                      </div>
-                    ))}
-                  </>
+                  <div className="kw-group">{viewerMembers.map(renderMember)}</div>
                 );
               })()}
             </div>
