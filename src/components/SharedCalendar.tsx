@@ -138,31 +138,15 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
   const fetchGenRef = useRef(0);
   const [showEventModal, setShowEventModal] = useState(false);
   const [showEventDetail, setShowEventDetail] = useState(false);
-  // 日付タップで開く「その日のイベント一覧」モーダル
-  const [showDayEvents, setShowDayEvents] = useState(false);
   // 新デザイン: カレンダーの下に一覧を出す日と、表示の設定の窓
   const [dayView, setDayView] = useState<Date>(() => new Date());
   const [showFilter, setShowFilter] = useState(false);
   const [filterClosing, setFilterClosing] = useState(false);
-  // タイムラインの1列の最小幅(px)。列数×この幅が収まらないときはイベント領域を横スクロールする
-  const DAY_MINCOL = 120;
-  // タイムラインのイベント領域(横スクロール)の状態。端のフェード表示と◀▶ボタンに使う。
-  // left: 左にスクロール済みの分がある / right: まだ右に隠れている列がある
-  const dayHScrollRef = useRef<HTMLDivElement>(null);
-  const [dayHScroll, setDayHScroll] = useState<{ left: boolean; right: boolean }>({ left: false, right: false });
-  const updateDayHScroll = useCallback(() => {
-    const el = dayHScrollRef.current;
-    if (!el) { setDayHScroll(prev => (prev.left || prev.right) ? { left: false, right: false } : prev); return; }
-    const left = el.scrollLeft > 2;
-    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
-    setDayHScroll(prev => (prev.left === left && prev.right === right) ? prev : { left, right });
-  }, []);
-
   // スケジュール詳細・編集モーダルが開いている間は親 (Dashboard) の
   // タブバーを非表示にしてもらうため、状態変化を通知
   useEffect(() => {
-    onModalOpenChange?.(showEventModal || showEventDetail || showDayEvents);
-  }, [showEventModal, showEventDetail, showDayEvents, onModalOpenChange]);
+    onModalOpenChange?.(showEventModal || showEventDetail);
+  }, [showEventModal, showEventDetail, onModalOpenChange]);
 
   // アンマウント時もOFFを通知（クリーンアップ）
   useEffect(() => {
@@ -170,15 +154,6 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
   }, [onModalOpenChange]);
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<Event | null>(null);
-  // タイムラインのモーダルを開いた/日付が変わった直後に、横のはみ出しの有無を実測する
-  // （描画前に判定してちらつかせない）。
-  // ※ 依存配列で selectedDate を参照するため、必ず selectedDate の宣言より後に置くこと。
-  //    宣言より前に置くと const の TDZ で ReferenceError となり、Dashboard 全体が
-  //    描画時にクラッシュ（団体選択直後にホワイトアウト）する。
-  useLayoutEffect(() => {
-    if (!showDayEvents) return;
-    updateDayHScroll();
-  }, [showDayEvents, selectedDate, updateDayHScroll]);
   // 他団体表示用
   const [userOrganizations, setUserOrganizations] = useState<UserOrganization[]>([]);
   const [selectedOtherOrgs, setSelectedOtherOrgs] = useState<Set<string>>(new Set());
@@ -993,35 +968,13 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     return date.getMonth() === currentDate.getMonth();
   };
 
-  // 日付タップ: その日にイベントがあれば一覧(タイムライン)モーダルを開く。
-  // イベントが1件も無い日は一覧を出さず、そのままイベント追加モーダルを開く。
-  const handleDateClick = (date: Date) => {
-    if (getEventsForDate(date).length === 0) {
-      handleOpenCreate(date);
-      return;
-    }
-    setSelectedDate(date);
-    setSelectedEvent(null);
-    setShowEventDetail(false);
-    setShowEventModal(false);
-    setShowDayEvents(true);
-  };
-
   // イベント新規作成モーダルを開く（ヘッダーの「イベント追加」/一覧下部の追加ボタン用）
   const handleOpenCreate = (date: Date) => {
     setSelectedDate(date);
     setSelectedEvent(null);
-    setShowDayEvents(false);
     setShowEventModal(true);
   };
 
-  // 一覧からイベントを選択 → 詳細モーダルへ
-  const handleSelectFromDayList = (event: Event) => {
-    setShowDayEvents(false);
-    setSelectedEvent(event);
-    setSelectedDate(event.date);
-    setShowEventDetail(true);
-  };
 
   // "HH:MM" → その日の分。未設定/不正は 0。
   const parseHM = (hm?: string): number => {
@@ -1306,152 +1259,6 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
         document.body
       )}
 
-      {/* その日のイベント一覧モーダル（日付タップで表示。文字が小さく1件ずつタップしにくい
-          カレンダー本体を変えずに、大きなリストから選べるようにする） */}
-      {showDayEvents && selectedDate && createPortal(
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4"
-          onClick={() => { setShowDayEvents(false); setSelectedDate(null); }}
-        >
-          <div
-            className="bg-white w-full sm:max-w-md sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden shadow-xl"
-            style={{ maxHeight: '85vh' }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* ヘッダー: 日付 */}
-            <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 flex-shrink-0">
-              <h3 className="font-bold text-gray-900 flex items-center gap-2">
-                <CalendarIcon className="w-4 h-4 text-blue-600" />
-                {selectedDate.getFullYear()}年{selectedDate.getMonth() + 1}月{selectedDate.getDate()}日（{weekDays[selectedDate.getDay()]}）
-              </h3>
-              <button
-                onClick={() => { setShowDayEvents(false); setSelectedDate(null); }}
-                className="p-1 hover:bg-gray-100 rounded-lg"
-                aria-label="閉じる"
-              >
-                <X className="w-5 h-5 text-gray-500" />
-              </button>
-            </div>
-
-            {/* イベント: 時間軸のタイムライン表示（Googleカレンダー風）。
-                時間が重なるイベントは横に並べて、重なりが視覚的に分かるようにする。 */}
-            <div className="flex-1 overflow-y-auto px-3 py-2" style={{ overscrollBehavior: 'contain' }}>
-              {(() => {
-                const evs = getEventsForDate(selectedDate);
-                const layout = layoutDayColumns(evs);
-                const maxCols = layout.reduce((m, l) => Math.max(m, l.cols), 1);
-                const PXH = 60;              // 1時間の高さ(px)
-                const GUTTER = 46;           // 左の時刻ラベル幅(px)
-                const MINCOL = DAY_MINCOL;   // 1列の最小幅(px)。列が多いときは横スクロールして読めるようにする
-                // 表示範囲: 最初のイベント開始の2時間前 〜 最後のイベント終了の2時間後
-                // （0時〜24時にクランプ）。イベントが無い場合は 8時〜20時 を仮の範囲にする。
-                let startHour = 8;
-                let endHour = 20;
-                if (layout.length > 0) {
-                  const minStart = Math.min(...layout.map(l => l.startMin));
-                  const maxEnd = Math.max(...layout.map(l => l.endMin));
-                  startHour = Math.max(0, Math.floor(minStart / 60) - 2);
-                  endHour = Math.min(24, Math.ceil(maxEnd / 60) + 2);
-                  if (endHour <= startHour) endHour = Math.min(24, startHour + 1);
-                }
-                const rangeStartMin = startHour * 60;
-                const H = ((endHour * 60 - rangeStartMin) / 60) * PXH;
-                const hours: number[] = [];
-                for (let h = startHour; h <= endHour; h++) hours.push(h);
-                const hourTop = (h: number) => ((h * 60 - rangeStartMin) / 60) * PXH;
-                return (
-                  <div style={{ margin: '2px 0 6px' }}>
-                    <div style={{ display: 'flex', height: `${H + 8}px` }}>
-                      {/* 左: 時刻ラベル（イベント領域を横スクロールしても固定） */}
-                      <div style={{ position: 'relative', width: `${GUTTER}px`, flexShrink: 0 }}>
-                        {hours.map(h => (
-                          <div key={`lab-${h}`} style={{ position: 'absolute', top: `${hourTop(h) - 6}px`, left: 0, width: `${GUTTER - 6}px`, textAlign: 'right', fontSize: '10px', color: '#9ca3af', lineHeight: 1 }}>
-                            {String(h).padStart(2, '0')}:00
-                          </div>
-                        ))}
-                      </div>
-                      {/* 右: イベント領域。列数×最小幅が収まらない場合は横スクロール。
-                          端のフェード＋矢印で「まだ右/左に予定がある」ことを示す */}
-                      <div style={{ flex: 1, minWidth: 0, position: 'relative' }}>
-                      <div ref={dayHScrollRef} onScroll={updateDayHScroll} className="calendar-day-hscroll" style={{ overflowX: 'auto', overflowY: 'hidden', height: '100%', WebkitOverflowScrolling: 'touch', overscrollBehaviorX: 'contain' } as React.CSSProperties}>
-                        <div style={{ position: 'relative', height: `${H}px`, width: '100%', minWidth: `${maxCols * MINCOL}px` }}>
-                          {/* 時刻の目盛り線 */}
-                          {hours.map(h => (
-                            <div key={`ln-${h}`} style={{ position: 'absolute', top: `${hourTop(h)}px`, left: 0, right: 0, borderTop: '1px solid #f1f5f9' }} />
-                          ))}
-                          {/* イベントブロック（重なりは列で分割して横並び・長いイベントほど左） */}
-                          {layout.map(({ ev, startMin, endMin, col, cols }) => {
-                            const top = ((startMin - rangeStartMin) / 60) * PXH;
-                            const height = Math.max(((endMin - startMin) / 60) * PXH - 2, 20);
-                            const isParticipant = ev.participants.some(p => p.id === currentUserId);
-                            const tall = height >= 40;
-                            return (
-                              <button
-                                key={ev.id}
-                                onClick={() => handleSelectFromDayList(ev)}
-                                className={`${ev.color} text-white text-left rounded-md`}
-                                style={{
-                                  position: 'absolute',
-                                  top: `${top}px`,
-                                  height: `${height}px`,
-                                  left: `calc(${(col / cols) * 100}% + 1px)`,
-                                  width: `calc(${(1 / cols) * 100}% - 3px)`,
-                                  padding: '3px 6px',
-                                  overflow: 'hidden',
-                                  boxShadow: '0 1px 2px rgba(0,0,0,0.18)',
-                                  border: ev.fromOrganizationId ? '1.5px solid rgba(255,255,255,0.85)' : (ev.isShared ? '1px dashed rgba(255,255,255,0.75)' : 'none'),
-                                  display: 'flex', flexDirection: 'column', gap: '2px',
-                                }}
-                                title={`${ev.startTime}〜${ev.endTime} ${ev.title}`}
-                              >
-                                <span style={{ fontSize: '12px', fontWeight: 600, lineHeight: 1.2, display: 'flex', alignItems: 'center', gap: '3px', overflow: 'hidden', minWidth: 0 }}>
-                                  {isParticipant && <User style={{ width: '11px', height: '11px', flexShrink: 0 }} />}
-                                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: tall ? 'normal' : 'nowrap', minWidth: 0 }}>{ev.title}</span>
-                                </span>
-                                {tall && (
-                                  <span style={{ fontSize: '10px', opacity: 0.92, lineHeight: 1.15, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                    {ev.startTime}〜{ev.endTime}{ev.location ? ` ・ ${ev.location}` : ''}
-                                  </span>
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                      {/* 右端フェード＋矢印: まだ右に隠れている列があるとき */}
-                      {dayHScroll.right && (
-                        <div style={{ position: 'absolute', top: 0, bottom: 0, right: 0, width: '36px', pointerEvents: 'none', background: 'linear-gradient(to left, rgba(255,255,255,0.97), rgba(255,255,255,0))', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', paddingRight: '2px' }}>
-                          <ChevronRight style={{ width: '20px', height: '20px', color: 'var(--color-blue-600)' }} />
-                        </div>
-                      )}
-                      {/* 左端フェード＋矢印: 左にスクロール済みの分があるとき */}
-                      {dayHScroll.left && (
-                        <div style={{ position: 'absolute', top: 0, bottom: 0, left: 0, width: '36px', pointerEvents: 'none', background: 'linear-gradient(to right, rgba(255,255,255,0.97), rgba(255,255,255,0))', display: 'flex', alignItems: 'center', justifyContent: 'flex-start', paddingLeft: '2px' }}>
-                          <ChevronLeft style={{ width: '20px', height: '20px', color: 'var(--color-blue-600)' }} />
-                        </div>
-                      )}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })()}
-            </div>
-
-            {/* フッター: イベント追加ボタン（一番下） */}
-            <div className="p-3 border-t border-gray-200 flex-shrink-0" style={{ paddingBottom: 'calc(0.75rem + env(safe-area-inset-bottom, 0px))' }}>
-              <button
-                onClick={() => selectedDate && handleOpenCreate(selectedDate)}
-                className="w-full flex items-center justify-center gap-2 py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all font-medium"
-              >
-                <Plus className="w-4 h-4" />
-                イベントを追加
-              </button>
-            </div>
-          </div>
-        </div>,
-        document.body
-      )}
-
       {/* 他団体タスク簡易モーダル */}
       {selectedOtherOrgTask && (
         <OtherOrgTaskModal
@@ -1471,121 +1278,53 @@ interface OtherOrgTaskModalProps {
 
 function OtherOrgTaskModal({ task, onClose }: OtherOrgTaskModalProps) {
   useBackButtonClose(true, onClose);
+  const [closing, setClosing] = useState(false);
+  const close = () => { setClosing(true); window.setTimeout(onClose, 200); };
   const formatDate = (date: Date) => {
     const weekDays = ['日', '月', '火', '水', '木', '金', '土'];
     return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日（${weekDays[date.getDay()]}）`;
   };
 
+  const row = (label: string, value: React.ReactNode) => (
+    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, fontSize: 15 }}>
+      <span style={{ color: 'var(--kw-sub)', flex: 'none' }}>{label}</span>
+      <b style={{ fontWeight: 600, textAlign: 'right', minWidth: 0, overflowWrap: 'anywhere' }}>{value}</b>
+    </div>
+  );
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black opacity-50 animate-modal-fade-in" onClick={onClose}></div>
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md relative z-10 animate-modal-slide-up">
-        {/* ヘッダー */}
-        <div className="bg-emerald-500 px-4 sm:px-6 py-4 rounded-t-2xl">
-          <div className="flex items-start justify-between">
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-2 mb-1">
-                {task.completed ? (
-                  <CheckSquare className="w-5 h-5 text-white" />
-                ) : (
-                  <Square className="w-5 h-5 text-white" />
-                )}
-                <span className={`text-white text-lg font-bold ${task.completed ? 'line-through opacity-70' : ''}`}>
-                  {task.title}
-                </span>
-              </div>
-              <p className="text-white/80 text-sm">{task.fromOrganizationName}のタスク</p>
-            </div>
-            <button onClick={onClose} className="text-white/80 hover:text-white p-1">
-              <X className="w-6 h-6" />
-            </button>
+    <div className={`kw${closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'transparent' }}>
+      <button className="kw-scrim" aria-label="閉じる" onClick={close} />
+      <div className="kw-sheet" style={{ maxHeight: '85vh', gap: 16, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+        <span className="kw-grab" />
+        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <h2 style={{ overflowWrap: 'anywhere', textDecoration: task.completed ? 'line-through' : undefined }}>{task.title}</h2>
+            <span className="kw-sub">{task.fromOrganizationName}のタスク</span>
           </div>
+          <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={close}><X /></button>
         </div>
-
-        <div className="p-4 sm:p-6 space-y-4">
-          {/* タスク種別 */}
-          <div className="flex items-start gap-3">
-            <div className="w-10 h-10 bg-emerald-100 rounded-lg flex items-center justify-center flex-shrink-0">
-              <CheckSquare className="w-5 h-5 text-emerald-600" />
-            </div>
-            <div>
-              <p className="text-gray-500 text-sm">種別</p>
-              <p className="text-gray-900">
-                プロジェクト管理
-                {task.projectName && ` (${task.projectName})`}
-              </p>
-            </div>
+        <div className="kw-scroll">
+          <div className="kw-card" style={{ background: 'var(--kw-soft)', gap: 12 }}>
+            {row('種別', `プロジェクト管理${task.projectName ? ` (${task.projectName})` : ''}`)}
+            {row('締切日', formatDate(task.dueDate))}
+            {row('ステータス', task.completed ? '完了' : '未完了')}
           </div>
-
-          {/* 締切日 */}
-          <div className="flex items-start gap-3">
-            <div className="w-10 h-10 bg-blue-100 rounded-lg flex items-center justify-center flex-shrink-0">
-              <CalendarIcon className="w-5 h-5 text-blue-600" />
-            </div>
-            <div>
-              <p className="text-gray-500 text-sm">締切日</p>
-              <p className="text-gray-900">{formatDate(task.dueDate)}</p>
-            </div>
-          </div>
-
-          {/* ステータス */}
-          <div className="flex items-start gap-3">
-            <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center flex-shrink-0">
-              <Clock className="w-5 h-5 text-gray-600" />
-            </div>
-            <div>
-              <p className="text-gray-500 text-sm">ステータス</p>
-              <p className={`font-medium ${task.completed ? 'text-gray-500' : 'text-emerald-600'}`}>
-                {task.completed ? '完了' : '未完了'}
-              </p>
-            </div>
-          </div>
-
-          {/* 説明 */}
           {task.description && (
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center flex-shrink-0">
-                <FileText className="w-5 h-5 text-gray-600" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-gray-500 text-sm">説明</p>
-                <p className="text-gray-900 whitespace-pre-wrap">{task.description}</p>
-              </div>
-            </div>
+            <p style={{ fontSize: 15, lineHeight: 1.8, whiteSpace: 'pre-wrap', padding: '0 4px' }}>{task.description}</p>
           )}
-
-          {/* 担当者 */}
           {task.assignees && task.assignees.length > 0 && (
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 bg-purple-100 rounded-lg flex items-center justify-center flex-shrink-0">
-                <UsersIcon className="w-5 h-5 text-purple-600" />
+            <section className="kw-sec">
+              <div className="kw-sec-h"><h2 style={{ fontSize: 17 }}>担当者 {task.assignees.length}名</h2></div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                {task.assignees.map((assignee) => (
+                  <span key={assignee.id} className="kw-pill">{assignee.name}</span>
+                ))}
               </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-gray-500 text-sm">担当者（{task.assignees.length}名）</p>
-                <div className="flex flex-wrap gap-2 mt-1">
-                  {task.assignees.map((assignee) => (
-                    <span
-                      key={assignee.id}
-                      className="px-3 py-1 rounded-full text-sm bg-gray-100 text-gray-700"
-                    >
-                      {assignee.name}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            </div>
+            </section>
           )}
-
-          {/* 閉じるボタン */}
-          <div className="pt-2">
-            <button
-              onClick={onClose}
-              className="w-full px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
-            >
-              閉じる
-            </button>
-          </div>
         </div>
+        <button className="kw-btn is-secondary" onClick={close}>閉じる</button>
       </div>
     </div>
   );
@@ -1753,6 +1492,8 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
   // モーダル開閉アニメーション
   const attendanceModal = useAnimatedModal(showModal, () => setShowModal(false));
   const customizeModal = useAnimatedModal(showCustomize, () => setShowCustomize(false));
+  const hopefulListModal = useAnimatedModal(showHopefulList, () => setShowHopefulList(false));
+  const hopefulRegisterModal = useAnimatedModal(showHopefulRegister, () => setShowHopefulRegister(false));
 
   // フィルタ用：参加者全員を FilterableMember として渡す
   const filterableParticipants = useMemo(() => {
@@ -2097,218 +1838,150 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
         </button>
       </section>
 
-      {/* 出席者・欠席者一覧モーダル（Portalで body にレンダー、親のスタッキングコンテキストを回避） */}
+      {/* 出席者・欠席者一覧（Portalで body にレンダー、親のスタッキングコンテキストを回避） */}
       {attendanceModal.render && createPortal(
-        <div
-          className={`fixed inset-0 z-[200] flex items-end sm:items-center justify-center sm:p-4 bg-black/50 ${attendanceModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
-          style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)', zIndex: 200, backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
-          onClick={attendanceModal.requestClose}
-          onTouchMove={(e) => e.preventDefault()}
-        >
-          <div
-            className={`bg-white w-full sm:w-96 sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden h-[92vh] sm:h-auto sm:max-h-[90vh] ${attendanceModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
-            onClick={(e) => e.stopPropagation()}
-            onTouchMove={(e) => e.stopPropagation()}
-          >
-            {/* ヘッダー（タイトル行＋操作ボタン行の2段。横に詰まって見切れるのを防ぐ） */}
-            <div className="p-4 border-b flex-shrink-0">
-              <div className="flex items-center justify-between mb-2.5">
-                <h3 className="font-bold text-gray-900">出席状況</h3>
-                <button onClick={attendanceModal.requestClose} className="p-1 hover:bg-gray-100 rounded">
-                  <X className="w-5 h-5 text-gray-500" />
-                </button>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => setShowCustomize(true)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold rounded-lg transition-colors border border-gray-300"
-                  title="出力内容をカスタマイズ"
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5" />
-                  <span>カスタマイズ</span>
-                </button>
-                <button
-                  onClick={handleExportExcel}
-                  disabled={exporting}
-                  className="flex items-center gap-1.5 px-3 py-1.5 text-white disabled:opacity-50 text-xs font-bold rounded-lg transition-colors"
-                  style={{ backgroundColor: '#059669' }}
-                  title="Excelファイルで出力"
-                >
-                  {exporting ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Download className="w-3.5 h-3.5" />
-                  )}
-                  <span>Excel出力</span>
-                </button>
-              </div>
-              {/* 参加希望者（担当者ではないが参加希望のメンバー）操作 */}
-              <div className="flex items-center gap-2 mt-2">
-                <button
-                  onClick={() => setShowHopefulList(true)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg transition-colors border"
-                  style={{ backgroundColor: '#fffbeb', color: '#b45309', borderColor: '#fde68a' }}
-                  title="参加希望者の一覧を表示"
-                >
-                  <UsersIcon className="w-3.5 h-3.5" />
-                  <span>参加希望者一覧{hopefuls.length > 0 ? `（${hopefuls.length}）` : ''}</span>
-                </button>
-                {isAdmin && (
-                  <button
-                    onClick={openHopefulRegister}
-                    className="flex items-center gap-1.5 px-3 py-1.5 text-white text-xs font-bold rounded-lg transition-colors"
-                    style={{ backgroundColor: '#f59e0b' }}
-                    title="参加希望者を登録"
-                  >
-                    <UserPlus className="w-3.5 h-3.5" />
-                    <span>参加希望者登録</span>
-                  </button>
-                )}
-              </div>
+        <div className={`kw${attendanceModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 200, background: 'transparent' }}>
+          <button className="kw-scrim" aria-label="閉じる" onClick={attendanceModal.requestClose} />
+          <div className="kw-sheet" style={{ height: '92vh', gap: 16, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+            <span className="kw-grab" />
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flex: 'none' }}>
+              <h2>出席状況</h2>
+              <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={attendanceModal.requestClose}><X /></button>
             </div>
-
-            {/* タブ風のサマリー（フィルタ後の人数） */}
             {(() => {
               const filteredAttendees = attendees.filter(a => filterMember({ id: a.id, name: a.name }));
               const filteredAbsentees = absentees.filter(a => filterMember({ id: a.id, name: a.name }));
               return (
-                <>
-                  <div className="grid grid-cols-2 border-b flex-shrink-0">
-                    <div className="px-4 py-3 text-center bg-green-50">
-                      <div className="text-xs text-green-700 font-medium mb-0.5">出席</div>
-                      <div className="text-2xl font-bold text-green-700">{filteredAttendees.length}</div>
+                <div className="kw-scroll" style={{ flex: 1 }}>
+                  <div className="kw-stats">
+                    <div className="kw-stat" style={{ background: 'var(--kw-ok-soft)' }}>
+                      <span style={{ color: 'var(--kw-ok)' }}>出席</span>
+                      <b style={{ color: 'var(--kw-ok)' }}>{filteredAttendees.length}<small>名</small></b>
                     </div>
-                    <div className="px-4 py-3 text-center bg-gray-50">
-                      <div className="text-xs text-gray-600 font-medium mb-0.5">欠席</div>
-                      <div className="text-2xl font-bold text-gray-600">{filteredAbsentees.length}</div>
+                    <div className="kw-stat" style={{ background: 'var(--kw-soft)' }}>
+                      <span>欠席</span>
+                      <b>{filteredAbsentees.length}<small>名</small></b>
                     </div>
                   </div>
 
-                  {/* 一覧 */}
-                  <div className="flex-1 overflow-y-auto p-4">
-                    {/* フィルタ */}
-                    <FilterBar />
+                  <FilterBar />
 
-                    {/* 出席者 */}
-                    <div className="mb-5">
-                      <h4 className="text-sm font-bold text-green-700 mb-2 flex items-center gap-1.5">
-                        <span className="w-2 h-2 bg-green-500 rounded-full"></span>
-                        出席（{filteredAttendees.length}名）
-                      </h4>
+                  <section className="kw-sec">
+                    <div className="kw-sec-h"><h2>出席 {filteredAttendees.length}名</h2></div>
+                    <div className="kw-group">
                       {filteredAttendees.length === 0 ? (
-                        <p className="text-gray-400 text-xs px-1">{attendees.length === 0 ? 'まだ出席者はいません' : '該当する出席者はいません'}</p>
-                      ) : (
-                        <ul className="space-y-1">
-                          {filteredAttendees.map(a => (
-                            <li key={a.id} className="px-3 py-2 bg-green-50 border border-green-100 rounded-lg text-sm text-gray-800 flex items-center justify-between gap-2">
-                              <span className="truncate">{a.name}</span>
-                              <div className="flex items-center gap-2 flex-shrink-0">
-                                <span className="text-xs text-green-600">
-                                  {new Date(a.attendedAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })}
-                                </span>
-                                {isAdmin && (
-                                  <button
-                                    onClick={() => handleCorrectAttendance(a.id, a.name, false)}
-                                    disabled={correctingId === a.id}
-                                    className="px-2 py-1 text-xs rounded-md border border-gray-300 text-gray-600 hover:bg-gray-100 disabled:opacity-50"
-                                  >
-                                    {correctingId === a.id ? '...' : '欠席にする'}
-                                  </button>
-                                )}
-                              </div>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
+                        <div className="kw-row"><span className="kw-row-main"><span>{attendees.length === 0 ? 'まだ出席者はいません' : '該当する出席者はいません'}</span></span></div>
+                      ) : filteredAttendees.map(a => (
+                        <div key={a.id} className="kw-row" style={{ minHeight: 56 }}>
+                          <span className="kw-row-main">
+                            <b style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.name}</b>
+                            <span>{new Date(a.attendedAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })}</span>
+                          </span>
+                          {isAdmin && (
+                            <button
+                              className="kw-btn is-white is-sm"
+                              style={{ height: 36, padding: '0 14px', fontSize: 13 }}
+                              onClick={() => handleCorrectAttendance(a.id, a.name, false)}
+                              disabled={correctingId === a.id}
+                            >
+                              {correctingId === a.id ? '...' : '欠席にする'}
+                            </button>
+                          )}
+                        </div>
+                      ))}
                     </div>
+                  </section>
 
-                    {/* 欠席者 */}
-                    <div>
-                      <h4 className="text-sm font-bold text-gray-500 mb-2 flex items-center gap-1.5">
-                        <span className="w-2 h-2 bg-gray-400 rounded-full"></span>
-                        欠席（{filteredAbsentees.length}名）
-                      </h4>
+                  <section className="kw-sec">
+                    <div className="kw-sec-h"><h2>欠席 {filteredAbsentees.length}名</h2></div>
+                    <div className="kw-group">
                       {filteredAbsentees.length === 0 ? (
-                        <p className="text-gray-400 text-xs px-1">{absentees.length === 0 ? '全員出席しています' : '該当する欠席者はいません'}</p>
-                      ) : (
-                        <ul className="space-y-1">
-                          {filteredAbsentees.map(a => (
-                            <li key={a.id} className="px-3 py-2 bg-gray-50 border border-gray-100 rounded-lg text-sm text-gray-600 flex items-center justify-between gap-2">
-                              <span className="truncate">{a.name}</span>
-                              {isAdmin && (
-                                <button
-                                  onClick={() => handleCorrectAttendance(a.id, a.name, true)}
-                                  disabled={correctingId === a.id}
-                                  className="flex-shrink-0 px-2 py-1 text-xs rounded-md border border-green-300 text-green-700 hover:bg-green-50 disabled:opacity-50"
-                                >
-                                  {correctingId === a.id ? '...' : '出席にする'}
-                                </button>
-                              )}
-                            </li>
-                          ))}
-                        </ul>
-                      )}
+                        <div className="kw-row"><span className="kw-row-main"><span>{absentees.length === 0 ? '全員出席しています' : '該当する欠席者はいません'}</span></span></div>
+                      ) : filteredAbsentees.map(a => (
+                        <div key={a.id} className="kw-row" style={{ minHeight: 56 }}>
+                          <span className="kw-row-main">
+                            <b style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.name}</b>
+                          </span>
+                          {isAdmin && (
+                            <button
+                              className="kw-btn is-white is-sm"
+                              style={{ height: 36, padding: '0 14px', fontSize: 13 }}
+                              onClick={() => handleCorrectAttendance(a.id, a.name, true)}
+                              disabled={correctingId === a.id}
+                            >
+                              {correctingId === a.id ? '...' : '出席にする'}
+                            </button>
+                          )}
+                        </div>
+                      ))}
                     </div>
+                  </section>
+
+                  {/* 参加希望者（担当者ではないが参加希望のメンバー）と出力の設定 */}
+                  <div className="kw-group">
+                    <button className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => setShowHopefulList(true)}>
+                      <UsersIcon style={{ width: 22, height: 22, flex: 'none' }} />
+                      <span className="kw-row-main"><b>参加希望者一覧</b></span>
+                      <span style={{ fontSize: 14, color: 'var(--kw-sub)' }}>{hopefuls.length}名</span>
+                      <ChevronRight style={{ width: 18, height: 18, color: 'var(--kw-sub)', flex: 'none' }} />
+                    </button>
+                    {isAdmin && (
+                      <button className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={openHopefulRegister}>
+                        <UserPlus style={{ width: 22, height: 22, flex: 'none' }} />
+                        <span className="kw-row-main"><b>参加希望者登録</b></span>
+                        <ChevronRight style={{ width: 18, height: 18, color: 'var(--kw-sub)', flex: 'none' }} />
+                      </button>
+                    )}
+                    <button className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => setShowCustomize(true)}>
+                      <SlidersHorizontal style={{ width: 22, height: 22, flex: 'none' }} />
+                      <span className="kw-row-main"><b>出力のカスタマイズ</b></span>
+                      <ChevronRight style={{ width: 18, height: 18, color: 'var(--kw-sub)', flex: 'none' }} />
+                    </button>
                   </div>
-                </>
+                </div>
               );
             })()}
+            <button className="kw-btn is-primary" style={{ flex: 'none' }} onClick={handleExportExcel} disabled={exporting}>
+              {exporting ? <Loader2 className="animate-spin" /> : <Download />}
+              Excel出力
+            </button>
           </div>
         </div>,
         document.body
       )}
 
-      {/* Excel出力カスタマイズモーダル */}
+      {/* Excel出力カスタマイズ */}
       {customizeModal.render && createPortal(
-        <div
-          className={`fixed inset-0 flex items-end sm:items-center justify-center p-4 bg-black/50 ${customizeModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
-          style={{ zIndex: 1000, backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
-          onClick={() => customizeModal.requestClose()}
-        >
-          <div
-            className={`bg-white w-full max-w-md sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden ${customizeModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
-            style={{ maxHeight: '85vh' }}
-            onClick={e => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between p-4 border-b flex-shrink-0">
-              <h3 className="font-bold text-gray-900 flex items-center gap-2">
-                <SlidersHorizontal className="w-4 h-4 text-gray-600" />
-                出力のカスタマイズ
-              </h3>
-              <button onClick={() => customizeModal.requestClose()} className="p-1 hover:bg-gray-100 rounded">
-                <X className="w-5 h-5 text-gray-500" />
-              </button>
+        <div className={`kw${customizeModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'transparent' }}>
+          <button className="kw-scrim" aria-label="閉じる" onClick={() => customizeModal.requestClose()} />
+          <div className="kw-sheet" style={{ maxHeight: '88vh', gap: 16, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+            <span className="kw-grab" />
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flex: 'none' }}>
+              <h2>出力のカスタマイズ</h2>
+              <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={() => customizeModal.requestClose()}><X /></button>
             </div>
-
-            <div className="flex-1 overflow-y-auto p-4 space-y-5">
-              {/* 並び順 */}
-              <div>
-                <p className="text-sm font-bold text-gray-700 mb-2">メンバーの並び順</p>
-                <div className="space-y-1.5">
+            <div className="kw-scroll">
+              <div className="kw-field">
+                <div className="kw-label">メンバーの並び順</div>
+                <div className="kw-group">
                   {[
                     { key: 'grade', label: '学年順' },
                     { key: 'academic', label: '学科順' },
                   ].map(opt => {
                     const checked = exportSort === opt.key;
                     return (
-                      <label key={opt.key} className={`flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer ${checked ? 'bg-indigo-50 border-indigo-300' : 'bg-gray-50 border-gray-200'}`}>
-                        <input
-                          type="radio"
-                          name="exportSort"
-                          checked={checked}
-                          onChange={() => setExportSort(opt.key as any)}
-                        />
-                        <span className="text-sm text-gray-800">{opt.label}</span>
-                      </label>
+                      <button key={opt.key} type="button" role="radio" aria-checked={checked} className="kw-row" style={{ width: '100%', textAlign: 'left', minHeight: 52 }} onClick={() => setExportSort(opt.key as any)}>
+                        <span className="kw-row-main"><b style={{ fontWeight: 500 }}>{opt.label}</b></span>
+                        <span className={`kw-radio${checked ? ' is-on' : ''}`} />
+                      </button>
                     );
                   })}
                 </div>
               </div>
 
-              {/* シートの分け方 */}
-              <div>
-                <p className="text-sm font-bold text-gray-700 mb-2">シートの分け方</p>
-                <div className="space-y-1.5">
+              <div className="kw-field">
+                <div className="kw-label">シートの分け方</div>
+                <div className="kw-group">
                   {[
                     { key: 'department', label: '部門ごと' },
                     { key: 'grade', label: '学年ごと' },
@@ -2317,39 +1990,25 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
                   ].map(opt => {
                     const checked = exportGroupBy === opt.key;
                     return (
-                      <label key={opt.key} className={`flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer ${checked ? 'bg-indigo-50 border-indigo-300' : 'bg-gray-50 border-gray-200'}`}>
-                        <input
-                          type="radio"
-                          name="exportGroupBy"
-                          checked={checked}
-                          onChange={() => setExportGroupBy(opt.key as any)}
-                        />
-                        <span className="text-sm text-gray-800">{opt.label}</span>
-                      </label>
+                      <button key={opt.key} type="button" role="radio" aria-checked={checked} className="kw-row" style={{ width: '100%', textAlign: 'left', minHeight: 52 }} onClick={() => setExportGroupBy(opt.key as any)}>
+                        <span className="kw-row-main"><b style={{ fontWeight: 500 }}>{opt.label}</b></span>
+                        <span className={`kw-radio${checked ? ' is-on' : ''}`} />
+                      </button>
                     );
                   })}
                 </div>
-                <p className="text-xs text-gray-400 mt-1.5">「全体」シートは常に出力されます</p>
               </div>
 
-              {/* 参加希望者 */}
-              <div>
-                <p className="text-sm font-bold text-gray-700 mb-2">参加希望者</p>
-                <label
-                  className="flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer"
-                  style={exportShowHopeful ? { backgroundColor: '#fffbeb', borderColor: '#fcd34d' } : { backgroundColor: '#f9fafb', borderColor: '#e5e7eb' }}
-                >
-                  <input type="checkbox" checked={exportShowHopeful} onChange={() => setExportShowHopeful(v => !v)} />
-                  <span className="text-sm text-gray-800">参加希望者を含める（「参加希望」として出力）</span>
-                </label>
-                <p className="text-xs text-gray-400 mt-1.5">担当者ではないが参加希望に登録されたメンバーを、出欠欄に「参加希望」として追加します。</p>
+              <div className="kw-group">
+                <button type="button" role="switch" aria-checked={exportShowHopeful} className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => setExportShowHopeful(v => !v)}>
+                  <span className="kw-row-main"><b>参加希望者を含める</b></span>
+                  <span className={`kw-switch${exportShowHopeful ? ' is-on' : ''}`} />
+                </button>
               </div>
 
-              {/* 追加する列 */}
-              <div>
-                <p className="text-sm font-bold text-gray-700 mb-1">追加する列</p>
-                <p className="text-xs text-gray-400 mb-2">名前・出欠・出席時刻は常に出力されます</p>
-                <div className="grid grid-cols-2 gap-2">
+              <div className="kw-field">
+                <div className="kw-label">追加する列</div>
+                <div className="kw-group">
                   {[
                     { key: 'grade', label: '学年' },
                     { key: 'faculty', label: '学部' },
@@ -2359,34 +2018,19 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
                   ].map(opt => {
                     const checked = (exportCols as any)[opt.key];
                     return (
-                      <label key={opt.key} className={`flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer ${checked ? 'bg-indigo-50 border-indigo-300 text-indigo-700' : 'bg-gray-50 border-gray-200 text-gray-700'}`}>
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => setExportCols(prev => ({ ...prev, [opt.key]: !checked }))}
-                        />
-                        <span className="text-sm">{opt.label}</span>
-                      </label>
+                      <button key={opt.key} type="button" role="checkbox" aria-checked={!!checked} className="kw-row" style={{ width: '100%', textAlign: 'left', minHeight: 52 }} onClick={() => setExportCols(prev => ({ ...prev, [opt.key]: !checked }))}>
+                        <span className="kw-row-main"><b style={{ fontWeight: 500 }}>{opt.label}</b></span>
+                        <span className={`kw-check${checked ? ' is-on' : ''}`}>{checked && <Check />}</span>
+                      </button>
                     );
                   })}
                 </div>
               </div>
             </div>
-
-            <div className="p-4 border-t flex-shrink-0 flex gap-2">
-              <button
-                onClick={() => customizeModal.requestClose()}
-                className="flex-1 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 text-sm font-medium"
-              >
-                閉じる
-              </button>
-              <button
-                onClick={() => { customizeModal.requestClose(); handleExportExcel(); }}
-                disabled={exporting}
-                className="flex-1 py-2 text-white rounded-lg disabled:opacity-50 text-sm font-bold flex items-center justify-center gap-1.5"
-                style={{ backgroundColor: '#059669' }}
-              >
-                <Download className="w-4 h-4" />この設定で出力
+            <div style={{ display: 'flex', gap: 10, flex: 'none' }}>
+              <button className="kw-btn is-secondary" onClick={() => customizeModal.requestClose()}>閉じる</button>
+              <button className="kw-btn is-primary" style={{ flex: 1 }} onClick={() => { customizeModal.requestClose(); handleExportExcel(); }} disabled={exporting}>
+                <Download />この設定で出力
               </button>
             </div>
           </div>
@@ -2394,132 +2038,85 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
         document.body
       )}
 
-      {/* 参加希望者一覧モーダル */}
-      {showHopefulList && createPortal(
-        <div
-          className="fixed inset-0 flex items-end sm:items-center justify-center sm:p-4 bg-black/50 animate-modal-fade-in"
-          style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)', zIndex: 1000, backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
-          onClick={() => setShowHopefulList(false)}
-        >
-          <div
-            className="bg-white w-full sm:w-96 sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden h-[80vh] sm:h-auto sm:max-h-[85vh] animate-modal-slide-up"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="p-4 border-b flex-shrink-0 flex items-center justify-between">
-              <h3 className="font-bold flex items-center gap-1.5" style={{ color: '#b45309' }}>
-                <UsersIcon className="w-4 h-4" />
-                参加希望者一覧（{hopefuls.length}名）
-              </h3>
-              <button onClick={() => setShowHopefulList(false)} className="p-1 hover:bg-gray-100 rounded">
-                <X className="w-5 h-5 text-gray-500" />
-              </button>
+      {/* 参加希望者一覧 */}
+      {hopefulListModal.render && createPortal(
+        <div className={`kw${hopefulListModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'transparent' }}>
+          <button className="kw-scrim" aria-label="閉じる" onClick={hopefulListModal.requestClose} />
+          <div className="kw-sheet" style={{ maxHeight: '85vh', gap: 16, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+            <span className="kw-grab" />
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flex: 'none' }}>
+              <h2>参加希望者 {hopefuls.length}名</h2>
+              <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={hopefulListModal.requestClose}><X /></button>
             </div>
-            <div className="flex-1 overflow-y-auto p-4">
-              <p className="text-xs text-gray-400 mb-3">担当者ではないが参加を希望しているメンバーです。</p>
-              {hopefuls.length === 0 ? (
-                <p className="text-gray-400 text-sm text-center py-8">参加希望者はまだ登録されていません</p>
-              ) : (
-                <ul className="space-y-1">
-                  {hopefuls.map(h => {
-                    const dep = (deptMap.get(h.id) || []).join('・');
-                    return (
-                      <li key={h.id} className="px-3 py-2 rounded-lg text-sm flex items-center justify-between gap-2" style={{ backgroundColor: '#fffbeb', border: '1px solid #fde68a', color: '#92400e' }}>
-                        <span className="truncate">{h.name}</span>
-                        <span className="text-xs flex-shrink-0" style={{ color: '#b45309' }}>
-                          {[h.grade ? `${h.grade}年` : '', dep].filter(Boolean).join(' / ')}
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
-            {isAdmin && (
-              <div className="p-4 border-t flex-shrink-0">
-                <button
-                  onClick={() => { setShowHopefulList(false); openHopefulRegister(); }}
-                  className="w-full py-2 text-white rounded-lg text-sm font-bold flex items-center justify-center gap-1.5"
-                  style={{ backgroundColor: '#f59e0b' }}
-                >
-                  <UserPlus className="w-4 h-4" />参加希望者を編集
-                </button>
+            <div className="kw-scroll">
+              <div className="kw-group">
+                {hopefuls.length === 0 ? (
+                  <div className="kw-row"><span className="kw-row-main"><span>参加希望者はまだ登録されていません</span></span></div>
+                ) : hopefuls.map(h => {
+                  const dep = (deptMap.get(h.id) || []).join('・');
+                  const sub = [h.grade ? `${h.grade}年` : '', dep].filter(Boolean).join(' / ');
+                  return (
+                    <div key={h.id} className="kw-row" style={{ minHeight: 56 }}>
+                      <span className="kw-row-main">
+                        <b style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{h.name}</b>
+                        {sub && <span>{sub}</span>}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
+            </div>
+            {isAdmin ? (
+              <button className="kw-btn is-primary" style={{ flex: 'none' }} onClick={() => { setShowHopefulList(false); openHopefulRegister(); }}>
+                <UserPlus />参加希望者を編集
+              </button>
+            ) : (
+              <button className="kw-btn is-secondary" style={{ flex: 'none' }} onClick={hopefulListModal.requestClose}>閉じる</button>
             )}
           </div>
         </div>,
         document.body
       )}
 
-      {/* 参加希望者登録モーダル（部門絞り込み + 名前検索） */}
-      {showHopefulRegister && createPortal(
-        <div
-          className="fixed inset-0 flex items-end sm:items-center justify-center sm:p-4 bg-black/50 animate-modal-fade-in"
-          style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)', zIndex: 1000, backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
-          onClick={() => setShowHopefulRegister(false)}
-        >
-          <div
-            className="bg-white w-full sm:w-96 sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden h-[88vh] sm:h-auto sm:max-h-[88vh] animate-modal-slide-up"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="p-4 border-b flex-shrink-0 flex items-center justify-between">
-              <h3 className="font-bold flex items-center gap-1.5" style={{ color: '#b45309' }}>
-                <UserPlus className="w-4 h-4" />
-                参加希望者を登録
-              </h3>
-              <button onClick={() => setShowHopefulRegister(false)} className="p-1 hover:bg-gray-100 rounded">
-                <X className="w-5 h-5 text-gray-500" />
-              </button>
+      {/* 参加希望者登録（部門絞り込み + 名前検索） */}
+      {hopefulRegisterModal.render && createPortal(
+        <div className={`kw${hopefulRegisterModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'transparent' }}>
+          <button className="kw-scrim" aria-label="閉じる" onClick={hopefulRegisterModal.requestClose} />
+          <div className="kw-sheet" style={{ height: '88vh', gap: 16, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+            <span className="kw-grab" />
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flex: 'none' }}>
+              <h2>参加希望者を登録</h2>
+              <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={hopefulRegisterModal.requestClose}><X /></button>
             </div>
 
             {/* 検索 + 部門絞り込み */}
-            <div className="p-4 border-b flex-shrink-0 space-y-2">
-              <div className="flex items-center gap-2 px-3 py-2 bg-gray-50 rounded-lg border border-gray-200">
-                <Search className="w-4 h-4 text-gray-400 flex-shrink-0" />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12, flex: 'none' }}>
+              <label className="kw-search" style={{ background: 'var(--kw-soft)' }}>
+                <Search />
                 <input
                   type="text"
                   value={hopefulSearch}
                   onChange={e => setHopefulSearch(e.target.value)}
                   placeholder="名前で検索"
-                  className="flex-1 bg-transparent outline-none text-gray-800"
-                  style={{ fontSize: '16px' }}
+                  aria-label="名前で検索"
+                  style={{ flex: 1, minWidth: 0, background: 'transparent', border: 0, outline: 'none', fontSize: 16, color: 'var(--kw-text)' }}
                 />
                 {hopefulSearch && (
-                  <button onClick={() => setHopefulSearch('')} className="p-0.5 hover:bg-gray-200 rounded">
-                    <X className="w-4 h-4 text-gray-400" />
-                  </button>
+                  <button type="button" aria-label="検索を消す" onClick={() => setHopefulSearch('')}><X /></button>
                 )}
-              </div>
+              </label>
               {departments.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setHopefulDeptFilter('all')}
-                    className="px-2.5 py-1 text-xs rounded-full border transition-colors"
-                    style={hopefulDeptFilter === 'all'
-                      ? { backgroundColor: 'var(--color-blue-100)', color: 'var(--color-blue-800)', borderColor: 'var(--color-blue-400)', fontWeight: 700 }
-                      : { backgroundColor: '#fff', color: '#374151', borderColor: '#d1d5db' }}
-                  >
-                    すべて
-                  </button>
+                <div className="kw-chips">
+                  <button type="button" className={`kw-chip${hopefulDeptFilter === 'all' ? ' is-on' : ''}`} onClick={() => setHopefulDeptFilter('all')}>すべて</button>
                   {departments.map(d => (
-                    <button
-                      key={d}
-                      type="button"
-                      onClick={() => setHopefulDeptFilter(d)}
-                      className="px-2.5 py-1 text-xs rounded-full border transition-colors"
-                      style={hopefulDeptFilter === d
-                        ? { backgroundColor: '#f3e8ff', color: '#6b21a8', borderColor: '#c084fc', fontWeight: 700 }
-                        : { backgroundColor: '#fff', color: '#374151', borderColor: '#d1d5db' }}
-                    >
-                      {d}
-                    </button>
+                    <button key={d} type="button" className={`kw-chip${hopefulDeptFilter === d ? ' is-on' : ''}`} onClick={() => setHopefulDeptFilter(d)}>{d}</button>
                   ))}
                 </div>
               )}
             </div>
 
             {/* メンバー一覧（担当者を除く） */}
-            <div className="flex-1 overflow-y-auto p-4">
+            <div className="kw-scroll" style={{ flex: 1 }}>
               {(() => {
                 const participantIds = new Set(participants.map(p => p.id));
                 const q = hopefulSearch.trim();
@@ -2532,57 +2129,34 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
                   if (q && !m.name.includes(q)) return false;
                   return true;
                 });
-                if (selectable.length === 0) {
-                  return <p className="text-gray-400 text-sm text-center py-8">該当するメンバーがいません</p>;
-                }
                 return (
-                  <ul className="space-y-1">
-                    {selectable.map(m => {
+                  <div className="kw-group kw-swap" key={hopefulDeptFilter}>
+                    {selectable.length === 0 ? (
+                      <div className="kw-row"><span className="kw-row-main"><span>該当するメンバーがいません</span></span></div>
+                    ) : selectable.map(m => {
                       const checked = hopefulSelIds.includes(m.id);
                       const dep = (deptMap.get(m.id) || []).join('・');
                       return (
-                        <li key={m.id}>
-                          <label
-                            className="flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer"
-                            style={checked
-                              ? { backgroundColor: '#fffbeb', borderColor: '#fcd34d' }
-                              : { backgroundColor: '#f9fafb', borderColor: '#e5e7eb' }}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => setHopefulSelIds(prev => checked ? prev.filter(id => id !== m.id) : [...prev, m.id])}
-                            />
-                            <span className="flex-1 truncate text-sm text-gray-800">{m.name}</span>
-                            {dep && <span className="text-xs text-gray-400 flex-shrink-0">{dep}</span>}
-                          </label>
-                        </li>
+                        <button key={m.id} type="button" role="checkbox" aria-checked={checked} className="kw-row" style={{ width: '100%', textAlign: 'left', minHeight: 52 }} onClick={() => setHopefulSelIds(prev => checked ? prev.filter(id => id !== m.id) : [...prev, m.id])}>
+                          <span className="kw-row-main">
+                            <b style={{ fontWeight: 500 }}>{m.name}</b>
+                            {dep && <span>{dep}</span>}
+                          </span>
+                          <span className={`kw-check${checked ? ' is-on' : ''}`}>{checked && <Check />}</span>
+                        </button>
                       );
                     })}
-                  </ul>
+                  </div>
                 );
               })()}
             </div>
 
-            <div className="p-4 border-t flex-shrink-0">
-              <p className="text-xs text-gray-400 mb-2">{hopefulSelIds.length}名を選択中</p>
-              <div className="flex gap-2">
-                <button
-                  onClick={() => setShowHopefulRegister(false)}
-                  className="flex-1 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 text-sm font-medium"
-                >
-                  キャンセル
-                </button>
-                <button
-                  onClick={saveHopefuls}
-                  disabled={savingHopefuls}
-                  className="flex-1 py-2 text-white rounded-lg disabled:opacity-50 text-sm font-bold flex items-center justify-center gap-1.5"
-                  style={{ backgroundColor: '#f59e0b' }}
-                >
-                  {savingHopefuls ? <Loader2 className="w-4 h-4 animate-spin" /> : <UserPlus className="w-4 h-4" />}
-                  保存
-                </button>
-              </div>
+            <div style={{ display: 'flex', gap: 10, flex: 'none' }}>
+              <button className="kw-btn is-secondary" onClick={hopefulRegisterModal.requestClose}>キャンセル</button>
+              <button className="kw-btn is-primary" style={{ flex: 1 }} onClick={saveHopefuls} disabled={savingHopefuls}>
+                {savingHopefuls && <Loader2 className="animate-spin" />}
+                保存{hopefulSelIds.length > 0 ? `（${hopefulSelIds.length}名）` : ''}
+              </button>
             </div>
           </div>
         </div>,
@@ -3023,6 +2597,7 @@ function LinkedMinutesSection({ eventId, organizationId }: {
   const [linked, setLinked] = useState<LinkedMinute[]>([]);
   const [loadingLinked, setLoadingLinked] = useState(true);
   const [showPicker, setShowPicker] = useState(false);
+  const pickerModal = useAnimatedModal(showPicker, () => setShowPicker(false));
   const [allMinutes, setAllMinutes] = useState<MinuteSummary[]>([]);
   const [loadingPicker, setLoadingPicker] = useState(false);
   const [pickerSearch, setPickerSearch] = useState('');
@@ -3222,106 +2797,84 @@ function LinkedMinutesSection({ eventId, organizationId }: {
       )}
 
       {/* 議事録選択ピッカー */}
-      {showPicker && (
-        <div
-          className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center sm:p-4 bg-black/50 animate-modal-fade-in"
-          onClick={() => setShowPicker(false)}
-          style={{ touchAction: 'none', backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
-        >
-          <div
-            className="bg-white w-full max-w-md sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden animate-modal-slide-up"
-            style={{ maxHeight: '80vh' }}
-            onClick={e => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between p-4 border-b border-gray-200 flex-shrink-0">
-              <h4 className="font-bold text-gray-900 flex items-center gap-2">
-                <FileText className="w-4 h-4 text-blue-500" />
-                議事録を選択
-              </h4>
-              <button onClick={() => setShowPicker(false)} className="p-1.5 hover:bg-gray-100 rounded-lg">
-                <X className="w-5 h-5 text-gray-600" />
-              </button>
+      {pickerModal.render && createPortal(
+        <div className={`kw${pickerModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 60, background: 'transparent' }}>
+          <button className="kw-scrim" aria-label="閉じる" onClick={pickerModal.requestClose} />
+          <div className="kw-sheet" style={{ height: '82vh', gap: 16, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+            <span className="kw-grab" />
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flex: 'none' }}>
+              <h2>議事録を選択</h2>
+              <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={pickerModal.requestClose}><X /></button>
             </div>
             {/* 検索 */}
-            <div className="px-4 pt-3 pb-2 border-b border-gray-100 flex-shrink-0 space-y-2">
-              <div className="flex items-center gap-2 px-3 py-2 border border-gray-300 rounded-lg focus-within:border-blue-400 focus-within:ring-1 focus-within:ring-blue-200">
-                <Search className="w-4 h-4 text-gray-400 flex-shrink-0" />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12, flex: 'none' }}>
+              <label className="kw-search" style={{ background: 'var(--kw-soft)' }}>
+                <Search />
                 <input
                   type="text"
                   value={pickerSearch}
                   onChange={e => setPickerSearch(e.target.value)}
                   placeholder="タイトルで検索"
-                  className="flex-1 min-w-0 text-sm bg-transparent focus:outline-none text-gray-900 placeholder-gray-400"
-                  style={{ fontSize: '16px' }}
+                  aria-label="タイトルで検索"
+                  style={{ flex: 1, minWidth: 0, background: 'transparent', border: 0, outline: 'none', fontSize: 16, color: 'var(--kw-text)' }}
                 />
-              </div>
+              </label>
               {/* カテゴリボタン */}
               {allDepts.length > 0 && (
-                <div className="flex gap-1.5 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={() => setPickerDept('')}
-                    className={`px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${pickerDept === '' ? 'bg-blue-600 text-white border-blue-600' : 'bg-gray-50 text-gray-600 border-gray-200 hover:border-blue-300'}`}
-                  >
-                    すべて
-                  </button>
+                <div className="kw-chips">
+                  <button type="button" className={`kw-chip${pickerDept === '' ? ' is-on' : ''}`} onClick={() => setPickerDept('')}>すべて</button>
                   {allDepts.map(d => (
-                    <button
-                      key={d}
-                      type="button"
-                      onClick={() => setPickerDept(d === pickerDept ? '' : d)}
-                      className={`px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${pickerDept === d ? 'bg-blue-600 text-white border-blue-600' : 'bg-gray-50 text-gray-600 border-gray-200 hover:border-blue-300'}`}
-                    >
-                      {d}
-                    </button>
+                    <button key={d} type="button" className={`kw-chip${pickerDept === d ? ' is-on' : ''}`} onClick={() => setPickerDept(d === pickerDept ? '' : d)}>{d}</button>
                   ))}
                 </div>
               )}
             </div>
             {/* 一覧 */}
-            <div className="flex-1 overflow-y-auto">
+            <div className="kw-scroll" style={{ flex: 1 }}>
               {loadingPicker ? (
-                <div className="flex justify-center py-8">
-                  <Loader2 className="w-5 h-5 animate-spin text-gray-400" />
+                <div style={{ display: 'grid', placeItems: 'center', padding: '32px 0', color: 'var(--kw-sub)' }}>
+                  <Loader2 className="animate-spin" style={{ width: 22, height: 22 }} />
                 </div>
-              ) : filteredMinutes.length === 0 ? (
-                <p className="text-sm text-gray-500 text-center py-8">
-                  {pickerSearch ? '一致する議事録がありません' : '議事録がまだありません'}
-                </p>
               ) : (
-                <div className="divide-y divide-gray-100">
-                  {filteredMinutes.map(m => {
+                <div className="kw-group kw-swap" key={pickerDept}>
+                  {filteredMinutes.length === 0 ? (
+                    <div className="kw-row"><span className="kw-row-main"><span>{pickerSearch ? '一致する議事録がありません' : '議事録がまだありません'}</span></span></div>
+                  ) : filteredMinutes.map(m => {
                     const alreadyLinked = linkedIds.has(m.id);
                     const isLinking = linkingId === m.id;
                     return (
-                      <div
+                      <button
                         key={m.id}
-                        className={`flex items-center gap-3 px-4 py-3 transition-colors ${alreadyLinked ? 'opacity-50' : 'hover:bg-blue-50/50 cursor-pointer active:bg-blue-100/50'}`}
-                        onClick={() => !alreadyLinked && !isLinking && handleLink(m.id)}
+                        type="button"
+                        className="kw-row"
+                        style={{ width: '100%', textAlign: 'left', opacity: alreadyLinked ? 0.5 : 1 }}
+                        disabled={alreadyLinked || isLinking}
+                        onClick={() => handleLink(m.id)}
                       >
                         {m.is_external
-                          ? <ExternalLink className="w-4 h-4 text-emerald-500 flex-shrink-0" />
-                          : <FileText className="w-4 h-4 text-blue-400 flex-shrink-0" />
+                          ? <ExternalLink style={{ width: 20, height: 20, flex: 'none', color: 'var(--kw-sub)' }} />
+                          : <FileText style={{ width: 20, height: 20, flex: 'none', color: 'var(--kw-sub)' }} />
                         }
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-gray-900 truncate">{m.title}</p>
-                          <p className="text-xs text-gray-500">{formatDate(m.meeting_date)}　{m.department}</p>
-                        </div>
+                        <span className="kw-row-main">
+                          <b style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.title}</b>
+                          <span>{formatDate(m.meeting_date)}　{m.department}</span>
+                        </span>
                         {alreadyLinked ? (
-                          <span className="text-xs text-gray-400 flex-shrink-0">登録済み</span>
+                          <span className="kw-pill">登録済み</span>
                         ) : isLinking ? (
-                          <Loader2 className="w-4 h-4 animate-spin text-blue-500 flex-shrink-0" />
+                          <Loader2 className="animate-spin" style={{ width: 18, height: 18, flex: 'none', color: 'var(--kw-p)' }} />
                         ) : (
-                          <Plus className="w-4 h-4 text-blue-400 flex-shrink-0" />
+                          <Plus style={{ width: 20, height: 20, flex: 'none', color: 'var(--kw-p)' }} />
                         )}
-                      </div>
+                      </button>
                     );
                   })}
                 </div>
               )}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </section>
   );
