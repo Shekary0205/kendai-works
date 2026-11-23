@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { Calendar, ChevronDown, ChevronRight, Bell, LayoutGrid, Newspaper, Users, Settings, LogOut, ArrowLeft, Plus, Folder, BookOpen, Megaphone, X, Check, Trash2, Clock, Loader2, Package, ClipboardList, Building2, Wallet, Home, Menu, FileText, RefreshCw, HardDrive, Mail, ShieldCheck, Eye, KeyRound } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { ConfirmDialog } from './ConfirmDialog';
+import { useFiscalYears, FiscalYearScreen } from './FiscalYear';
 import { SharedCalendar } from './SharedCalendar';
 import { Settings as SettingsComponent } from './Settings';
 import { MemberManagement } from './MemberManagement';
@@ -92,6 +93,10 @@ export function Dashboard({
   const [boardInitialPostId, setBoardInitialPostId] = useState<string | null>(null);
   // チャット会話中（相手選択済み）かどうか
   const [inBoardDetail, setInBoardDetail] = useState(false);
+  // 年度（会計・案件・議事録で共通の「いま見ている年度」）
+  const fiscal = useFiscalYears(organizationId);
+  const [showFiscalYear, setShowFiscalYear] = useState(false);
+  const openFiscalYear = () => setShowFiscalYear(true);
   const [inAccountingSub, setInAccountingSub] = useState(false); // 会計で一覧以外の画面を表示中
   const [inCalendarModal, setInCalendarModal] = useState(false); // スケジュール系モーダル表示中
   const [inProjectModal, setInProjectModal] = useState(false); // プロジェクト系モーダル表示中
@@ -1622,6 +1627,9 @@ export function Dashboard({
         <div style={{ display: activeTab === 'projects' ? 'flex' : 'none' }} className="h-full flex-col overflow-y-auto animate-view-fade">
           <div className="px-4 py-4">
             <ProjectManagement
+              key={`projects-${fiscal.viewYear ?? 'now'}`}
+              fiscal={fiscal}
+              onOpenFiscalYear={openFiscalYear}
               organizationName={organizationName}
               organizationId={organizationId}
               organizationMembers={members.map(m => ({ id: m.id, name: m.name }))}
@@ -1665,6 +1673,17 @@ export function Dashboard({
                       ))}
                     </div>
                   </div>
+
+                  {/* 年度（サーバーが年度に対応しているときだけ出す） */}
+                  {fiscal.available && fiscal.viewYear !== null && (
+                    <div className="kw-group">
+                      <button className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={openFiscalYear}>
+                        <span className="kw-row-main"><b>年度</b></span>
+                        <span className="kw-sub" style={{ flex: 'none' }}>{fiscal.viewYear}年度{fiscal.isPast ? '（見るだけ）' : ''}</span>
+                        <ChevronRight className="kw-chev" />
+                      </button>
+                    </div>
+                  )}
 
                   <section className="kw-sec">
                     <div className="kw-label">Google連携</div>
@@ -1774,6 +1793,8 @@ export function Dashboard({
           onNotificationClick={handleNotificationClick}
         />
       )}
+
+      <FiscalYearScreen isOpen={showFiscalYear} onClose={() => setShowFiscalYear(false)} fiscal={fiscal} />
 
       {/* 全体通知追加モーダル */}
       {showAddAnnouncementModal && createPortal(
@@ -1938,6 +1959,9 @@ export function Dashboard({
       {activeTab === 'more' && moreSubView === 'accounting' && (
         <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', bottom: keyboardOpen || inAccountingSub ? 0 : 'calc(66px + env(safe-area-inset-bottom, 0px))', paddingBottom: keyboardOpen || inAccountingSub ? 'env(safe-area-inset-bottom, 0px)' : 0, overscrollBehavior: 'contain' }}>
           <AccountingManagement
+            key={`accounting-${fiscal.viewYear ?? 'now'}`}
+            fiscal={fiscal}
+            onOpenFiscalYear={openFiscalYear}
             organizationName={organizationName}
             organizationId={organizationId}
             currentUserId={userId}
@@ -2103,6 +2127,8 @@ export function Dashboard({
       {showMeetingMinutes && (
         <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <MeetingMinutes
+              fiscal={fiscal}
+              onOpenFiscalYear={openFiscalYear}
               organizationId={organizationId}
               organizationName={organizationName}
               currentUserId={userId}

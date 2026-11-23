@@ -2685,6 +2685,7 @@ async function purgeOrganizationData(supabase: any, organizationId: string, fail
     await delEq('expense_requests', 'organization_id');
     await delEq('income_receipts', 'organization_id');
     await delEq('income_receipt_settings', 'organization_id');
+    await delEq('organization_fiscal_years', 'organization_id');
     await delEq('income_reports', 'organization_id');
     await delEq('budget_items', 'organization_id');
     await delEq('expense_categories', 'organization_id');

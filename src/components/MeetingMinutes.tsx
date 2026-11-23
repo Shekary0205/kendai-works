@@ -13,6 +13,7 @@ import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
+import { PastYearNote, type FiscalYearState } from './FiscalYear';
 
 interface Category {
   id: string;
@@ -49,14 +50,21 @@ interface MeetingMinutesProps {
   currentUserRole: 'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager';
   onBack: () => void;
   onModalOpenChange?: (open: boolean) => void;
+  /** 年度（過去の年度を見ているときは見るだけにする） */
+  fiscal?: FiscalYearState | null;
+  onOpenFiscalYear?: () => void;
 }
 
-export function MeetingMinutes({ organizationId, organizationName, currentUserId, currentUserRole, onBack, onModalOpenChange }: MeetingMinutesProps) {
+export function MeetingMinutes({ organizationId, organizationName, currentUserId, currentUserRole, onBack, onModalOpenChange, fiscal, onOpenFiscalYear }: MeetingMinutesProps) {
+  // 過去の年度を見ているか（登録・編集・削除の入口を出さない）
+  const readOnlyYear = !!fiscal?.isPast;
+  // 年度の情報が取れているときだけ、見ている年度で絞り込む
+  const listFiscalYear = fiscal?.available ? fiscal.viewYear : null;
   // 権限ヘルパー
   // - 書記(secretary): 議事録の編集 + カテゴリの追加が可能（管理者は書記の機能を内包）
   // - カテゴリの削除は管理者のみ
-  const canManageCategories = currentUserRole === 'admin' || currentUserRole === 'secretary';
-  const canEditAnyMinute = currentUserRole === 'admin' || currentUserRole === 'secretary';
+  const canManageCategories = (currentUserRole === 'admin' || currentUserRole === 'secretary') && !readOnlyYear;
+  const canEditAnyMinute = (currentUserRole === 'admin' || currentUserRole === 'secretary') && !readOnlyYear;
   const isAdmin = currentUserRole === 'admin';
 
   const [minutes, setMinutes] = useState<Minute[]>([]);
@@ -151,11 +159,12 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
     try {
       setLoading(true);
       // Direct Supabase access: meeting_minutes テーブル + Storage signed URL
-      const { data, error } = await supabase
+      let query = supabase
         .from('meeting_minutes')
         .select('*')
-        .eq('organization_id', organizationId)
-        .order('meeting_date', { ascending: false });
+        .eq('organization_id', organizationId);
+      if (listFiscalYear !== null) query = query.eq('fiscal_year', listFiscalYear);
+      const { data, error } = await query.order('meeting_date', { ascending: false });
       if (error) throw error;
 
       const rows = (data || []) as Minute[];
@@ -183,7 +192,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
     } finally {
       setLoading(false);
     }
-  }, [organizationId]);
+  }, [organizationId, listFiscalYear]);
 
   useEffect(() => { fetchMinutes(); }, [fetchMinutes]);
 
@@ -523,9 +532,10 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
 
         <main className="kw-body" style={{ gap: 16 }}>
           <p className="kw-sub kw-ellip" style={{ padding: '0 4px' }}>{organizationName}</p>
+          <PastYearNote fiscal={fiscal} onOpen={onOpenFiscalYear} />
 
           {/* 途中から再開 (下書きがあるときだけ) */}
-          {hasDraft && (
+          {hasDraft && !readOnlyYear && (
             <button
               className="kw-btn is-tonal is-block"
               onClick={() => {
@@ -588,8 +598,8 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                 const hasPdf = !!m.pdf_url && !m.is_external;
                 const isOpenable = !!m.pdf_url || !!m.external_url;
                 const isOpening = openingPdfId === m.id;
-                const canEdit = m.created_by === currentUserId || canEditAnyMinute;
-                const canDelete = m.created_by === currentUserId || currentUserRole === 'admin';
+                const canEdit = !readOnlyYear && (m.created_by === currentUserId || canEditAnyMinute);
+                const canDelete = !readOnlyYear && (m.created_by === currentUserId || currentUserRole === 'admin');
                 return (
                   <div
                     key={m.id}
@@ -649,7 +659,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
           )}
         </main>
 
-        <div className="kw-actionbar" style={{ position: 'sticky', bottom: 0, zIndex: 2, background: 'linear-gradient(to top, var(--kw-bg) 70%, transparent)', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' }}>
+        {!readOnlyYear && <div className="kw-actionbar" style={{ position: 'sticky', bottom: 0, zIndex: 2, background: 'linear-gradient(to top, var(--kw-bg) 70%, transparent)', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' }}>
           <button className="kw-btn is-white" style={{ padding: '0 10px', fontSize: 14, minWidth: 0, flex: '1 1 0' }} onClick={handleOpenExternalFileModal}>
             <Link2 />
             外部ファイル登録
@@ -658,7 +668,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
             <Plus />
             議事録を登録
           </button>
-        </div>
+        </div>}
 
         {/* 行の操作シート */}
         {actionsModal.render && actionMinute && createPortal(

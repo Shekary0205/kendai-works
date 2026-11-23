@@ -9,6 +9,7 @@ import { useMemberFilter } from './MemberFilterBar';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { useIOSPWA } from '../hooks/useIOSPWA';
+import { withFiscalYear, PastYearNote, type FiscalYearState } from './FiscalYear';
 
 interface Assignee {
   id: string;
@@ -105,6 +106,9 @@ interface ProjectManagementProps {
   unreadTaskNotifications?: UnreadTaskNotification[];
   onTaskNotificationsRead?: (notificationIds: string[]) => void;
   onModalOpenChange?: (open: boolean) => void;
+  /** 年度（過去の年度を見ているときは見るだけにする） */
+  fiscal?: FiscalYearState | null;
+  onOpenFiscalYear?: () => void;
 }
 
 export function ProjectManagement({
@@ -118,11 +122,16 @@ export function ProjectManagement({
   onClearSelection,
   unreadTaskNotifications = [],
   onTaskNotificationsRead,
-  onModalOpenChange
+  onModalOpenChange,
+  fiscal,
+  onOpenFiscalYear
 }: ProjectManagementProps) {
+  // 過去の年度を見ているか（一覧の取得先に年度を付け、作成や編集の入口を出さない）
+  const readOnlyYear = !!fiscal?.isPast;
+  const projectsListUrl = withFiscalYear(endpoints.projects(organizationId), fiscal);
   // キャッシュから初期値を同期取得（ロード時間ゼロ化）
   const initialProjects = (() => {
-    const c = getCached<any>(endpoints.projects(organizationId));
+    const c = getCached<any>(projectsListUrl);
     return c?.data?.success && c.data.projects ? c.data.projects : [];
   })();
   const [projects, setProjects] = useState<Project[]>(initialProjects);
@@ -231,7 +240,7 @@ export function ProjectManagement({
       };
 
       await fetchSWR<any>(
-        endpoints.projects(organizationId),
+        projectsListUrl,
         init,
         { onCached: apply, onFresh: apply }
       ).then(apply).catch(() => { setLoading(false); });
@@ -405,7 +414,7 @@ export function ProjectManagement({
     // 楽観的更新（即時反映）
     setProjects(prev => prev.map(p => p.id === project.id ? { ...p, status: newStatus } : p));
     // キャッシュも更新して、再フェッチ時のちらつきを防止
-    updateCachedData<any>(endpoints.projects(organizationId), (cur) => {
+    updateCachedData<any>(projectsListUrl, (cur) => {
       if (!cur?.projects) return cur;
       return { ...cur, projects: cur.projects.map((p: Project) => p.id === project.id ? { ...p, status: newStatus } : p) };
     });
@@ -430,7 +439,7 @@ export function ProjectManagement({
       console.error('Failed to toggle project complete:', error);
       // 失敗時はロールバック（state とキャッシュ）
       setProjects(prev => prev.map(p => p.id === project.id ? { ...p, status: project.status } : p));
-      updateCachedData<any>(endpoints.projects(organizationId), (cur) => {
+      updateCachedData<any>(projectsListUrl, (cur) => {
         if (!cur?.projects) return cur;
         return { ...cur, projects: cur.projects.map((p: Project) => p.id === project.id ? { ...p, status: project.status } : p) };
       });
@@ -515,6 +524,7 @@ export function ProjectManagement({
   const [togglingTaskIds, setTogglingTaskIds] = useState<Set<string>>(new Set());
 
   const toggleTaskComplete = async (projectIdForTask: string, taskId: string, completed: boolean) => {
+    if (readOnlyYear) return false;
     // 同じタスクの切り替えが処理中なら二重送信しない
     if (togglingTaskIdsRef.current.has(taskId)) return false;
     togglingTaskIdsRef.current.add(taskId);
@@ -671,7 +681,7 @@ export function ProjectManagement({
 
   // 他団体の案件（接続済み団体の案件が担当者経由で表示されているもの）か。
   // 他団体の案件はサーバー側でも案件の編集・完了切り替え・削除、タスクの追加/削除ができないため、操作ボタンを出さない
-  const isCrossOrgProject = (p: Project) => !!p.source_organization_id && p.source_organization_id !== organizationId;
+  const isCrossOrgProject = (p: Project) => readOnlyYear || !!p.source_organization_id && p.source_organization_id !== organizationId;
 
   // 旧データ（planning/on-hold 等）は完了以外をすべて「進行中」として扱う
   const isCompleted = (status: string) => status === 'completed';
@@ -1000,10 +1010,14 @@ export function ProjectManagement({
             <SlidersHorizontal />
           </button>
         )}
-        <button className="kw-btn is-primary" style={{ height: 48, padding: '0 18px', fontSize: 15, flex: 'none' }} onClick={() => setShowAddProjectModal(true)}>
-          <Plus />新規案件
-        </button>
+        {!readOnlyYear && (
+          <button className="kw-btn is-primary" style={{ height: 48, padding: '0 18px', fontSize: 15, flex: 'none' }} onClick={() => setShowAddProjectModal(true)}>
+            <Plus />新規案件
+          </button>
+        )}
       </div>
+
+      <PastYearNote fiscal={fiscal} onOpen={onOpenFiscalYear} />
 
       <div className="kw-chips is-white is-scroll" style={{ margin: '0 -16px', padding: '0 16px' }}>
         {filterChips.map(c => (
@@ -1147,6 +1161,7 @@ export function ProjectManagement({
           onClose={handleCloseTaskDetail}
           onDelete={(taskId) => deleteTask(selectedProject.id, taskId)}
           onToggleComplete={(taskId, completed) => toggleTaskComplete(selectedProject.id, taskId, completed)}
+          readOnly={readOnlyYear}
         />,
         document.body
       )}
@@ -1493,6 +1508,8 @@ interface TaskDetailViewProps {
   onClose: () => void;
   onDelete: (taskId: string) => Promise<boolean>;
   onToggleComplete?: (taskId: string, completed: boolean) => Promise<boolean>;
+  /** 過去の年度の案件（見るだけ） */
+  readOnly?: boolean;
 }
 
 function TaskDetailView({
@@ -1505,7 +1522,8 @@ function TaskDetailView({
   currentUserRole,
   onClose,
   onDelete,
-  onToggleComplete
+  onToggleComplete,
+  readOnly = false
 }: TaskDetailViewProps) {
   const { filterMember, FilterBar } = useMemberFilter({ organizationId, organizationName, members: organizationMembers });
   const { viewportHeight, isMobile } = useIOSPWA();
@@ -1552,7 +1570,7 @@ function TaskDetailView({
   const commentsEndRef = useRef<HTMLDivElement>(null);
   const supabase = createClient();
   // 他団体の案件のタスクは、完了状態の切り替え（サブタスク含む）とコメントのみできる（サーバー側と同じルール）
-  const isCrossOrgProject = !!project.source_organization_id && project.source_organization_id !== organizationId;
+  const isCrossOrgProject = readOnly || (!!project.source_organization_id && project.source_organization_id !== organizationId);
 
   // 編集履歴取得
   const fetchHistory = async () => {
@@ -1686,7 +1704,7 @@ function TaskDetailView({
 
   // サブタスク完了切替（optimistic UI）
   const handleToggleSubtask = async (subtask: Subtask) => {
-    if (!task.todo_id) return;
+    if (!task.todo_id || readOnly) return;
     const newCompleted = !subtask.completed;
 
     setSubtasks(prev => prev.map(s => s.id === subtask.id ? { ...s, completed: newCompleted } : s));
@@ -1980,6 +1998,7 @@ function TaskDetailView({
   };
 
   const toggleComplete = async () => {
+    if (readOnly) return;
     const newCompleted = !currentTask.completed;
     // 楽観的UI更新
     setCurrentTask(prev => ({ ...prev, completed: newCompleted }));
@@ -2196,7 +2215,7 @@ function TaskDetailView({
       </main>
 
       {/* コメント入力 - 画面下部に固定 */}
-      {!isEditingTask && (
+      {!isEditingTask && !readOnly && (
         <div style={{ flex: 'none', background: 'var(--kw-surface)' }}>
           <div className="kw-actionbar" style={{ padding: '10px 12px 12px', alignItems: 'flex-end', marginTop: 0, ...wide }}>
             <textarea

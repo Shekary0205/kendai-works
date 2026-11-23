@@ -6,6 +6,7 @@ import { fetchSWR, getCached, updateCachedData } from '../utils/dataCache';
 import { authedFetch } from '../utils/authedFetch';
 import { useScrollMemory } from '../hooks/useScrollMemory';
 import { createPortal } from 'react-dom';
+import { withFiscalYear, PastYearNote, type FiscalYearState } from './FiscalYear';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import {
   useIncomeReports, createIncomeForm, incomeFormFromReport, buildIncomePayload, methodLabel,
@@ -143,6 +144,9 @@ interface AccountingManagementProps {
   headerRight?: React.ReactNode;
   /** 一覧以外の画面を開いているかを親へ知らせる(下のメニューバーを隠すため) */
   onModalOpenChange?: (open: boolean) => void;
+  /** 年度（過去の年度を見ているときは見るだけにする。支出伺いは決算まで進められる） */
+  fiscal?: FiscalYearState | null;
+  onOpenFiscalYear?: () => void;
   initialExpenseId?: string | null;
   onInitialExpenseHandled?: () => void;
 }
@@ -279,17 +283,21 @@ export function AccountingManagement({
   headerLeft,
   headerRight,
   onModalOpenChange,
+  fiscal,
+  onOpenFiscalYear,
   initialExpenseId,
   onInitialExpenseHandled,
 }: AccountingManagementProps) {
   const [view, setView] = useState<ViewType>('list');
+  // 過去の年度を見ているか（一覧の取得先に年度を付け、登録や編集の入口を出さない）
+  const readOnlyYear = !!fiscal?.isPast;
   // 一覧から別の画面へ移っている間は、ほかのタブと同じように下のメニューバーを隠してもらう
   useEffect(() => {
     onModalOpenChange?.(view !== 'list');
   }, [view]);
   useEffect(() => () => onModalOpenChange?.(false), []);
   // 予算項目: キャッシュから初期値を同期取得
-  const budgetItemsCacheUrl = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/accounting/${organizationId}/budget-items`;
+  const budgetItemsCacheUrl = withFiscalYear(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/accounting/${organizationId}/budget-items`, fiscal);
   const initialBudgetItems = (() => {
     const c = getCached<any>(budgetItemsCacheUrl);
     return c?.data?.items || [];
@@ -405,7 +413,7 @@ export function AccountingManagement({
   const isOwnBlocked = (ownerId: string | null | undefined) => ownerId === currentUserId && !noOtherApprover;
   const isOwnDeleteBlocked = (requesterId: string | null | undefined) => requesterId === currentUserId && !noOtherAdmin;
   // カテゴリ（ラベル）の管理と会計設定モーダルを使えるのは管理者と会計担当
-  const canManageCategories = isAdmin || isAccountant;
+  const canManageCategories = (isAdmin || isAccountant) && !readOnlyYear;
   // 支出伺いを編集（修正して再提出）できるか: 管理者・会計担当のみ、かつ編集できる状態のとき
   const canEditExpense = (e: ExpenseRequest) =>
     EDITABLE_EXPENSE_STATUSES.includes(e.status) && (isAdmin || isAccountant);
@@ -465,7 +473,7 @@ export function AccountingManagement({
   const purchaseReceiptCameraRef = useRef<HTMLInputElement>(null);
 
   // 収入（収入報告書）: 一覧と API 呼び出しは useIncomeReports、画面遷移はこのコンポーネントで管理する
-  const incomeApi = useIncomeReports(apiBase);
+  const incomeApi = useIncomeReports(apiBase, withFiscalYear(`${apiBase}/incomes`, fiscal));
   const [selectedIncome, setSelectedIncome] = useState<IncomeReport | null>(null);
   // 収入登録フォームの下書き（登録画面を戻るで離れても入力内容を残す）と、編集中の収入報告・編集フォーム
   const [incomeForm, setIncomeForm] = useState<IncomeFormState>(createIncomeForm);
@@ -499,7 +507,7 @@ export function AccountingManagement({
       };
 
       await fetchSWR<any>(
-        `${apiBase}/budget-items`,
+        budgetItemsCacheUrl,
         init,
         { onCached: apply, onFresh: apply }
       ).then(apply).catch(() => { setLoading(false); });
@@ -519,7 +527,7 @@ export function AccountingManagement({
     setSearchError(false);
     (async () => {
       try {
-        const response = await authedFetch(`${apiBase}/expenses`, { signal: controller.signal });
+        const response = await authedFetch(withFiscalYear(`${apiBase}/expenses`, fiscal), { signal: controller.signal });
         if (!response.ok) throw new Error('Expenses search failed');
         const result = await response.json();
         if (!Array.isArray(result.expenses)) throw new Error('Invalid expenses');
@@ -2512,7 +2520,7 @@ export function AccountingManagement({
   // ===== ビュー: 予算項目一覧 =====
   if (view === 'list') {
     const sheetItem = budgetSheet ? (budgetItems.find(b => b.id === budgetSheet.id) || budgetSheet) : null;
-    const canAct = isAccountant || isAdmin;
+    const canAct = (isAccountant || isAdmin) && !readOnlyYear;
     return (
       <div ref={scrollMemoryRef} key="acc-list" className="kw kw-enter" style={accRoot}>
         <header className="kw-top" style={accTop}>
@@ -2527,6 +2535,7 @@ export function AccountingManagement({
         </header>
 
         <main className="kw-body" style={{ gap: 20 }}>
+          <PastYearNote fiscal={fiscal} onOpen={onOpenFiscalYear} />
           {/* 団体全体の予算・残高（承認済み予算項目の合計） */}
           <div className="kw-card" style={{ gap: 14 }}>
             <div>
@@ -2539,9 +2548,11 @@ export function AccountingManagement({
               <span>予算 ¥{orgTotalBudget.toLocaleString()}</span>
             </div>
             <div style={{ display: 'flex', gap: 10, marginTop: 4 }}>
-              <button className="kw-btn is-primary" style={{ flex: 1, padding: '0 12px' }} onClick={() => { pushAccViewState('addExpense'); setView('addExpense'); }}>支出伺い登録</button>
+              {!readOnlyYear && (
+                <button className="kw-btn is-primary" style={{ flex: 1, padding: '0 12px' }} onClick={() => { pushAccViewState('addExpense'); setView('addExpense'); }}>支出伺い登録</button>
+              )}
               {/* 収入: 収入一覧を開く。協賛金・企画売上などの登録は一覧の「収入登録」から（AccountingIncome.tsx） */}
-              <button className="kw-btn is-secondary" style={{ padding: '0 28px' }} onClick={openIncomeList}>収入</button>
+              <button className="kw-btn is-secondary" style={readOnlyYear ? { flex: 1 } : { padding: '0 28px' }} onClick={openIncomeList}>収入</button>
             </div>
           </div>
 
@@ -2836,7 +2847,7 @@ export function AccountingManagement({
         incomes={incomeApi.incomes}
         loading={incomeApi.loading}
         onBack={() => window.history.back()}
-        onAdd={openAddIncome}
+        onAdd={readOnlyYear ? undefined : openAddIncome}
         onOpen={openIncomeDetail}
       />
     );
@@ -2860,8 +2871,8 @@ export function AccountingManagement({
       <IncomeDetailView
         rootRef={scrollMemoryRef}
         report={selectedIncome}
-        canManage={isAdmin || isAccountant}
-        canEdit={canEditIncome(selectedIncome)}
+        canManage={(isAdmin || isAccountant) && !readOnlyYear}
+        canEdit={canEditIncome(selectedIncome) && !readOnlyYear}
         busy={incomeBusy}
         onBack={() => window.history.back()}
         onConfirm={() => handleConfirmIncome(selectedIncome)}
@@ -2869,7 +2880,7 @@ export function AccountingManagement({
         onEdit={() => startEditIncome(selectedIncome)}
         onDelete={() => handleDeleteIncome(selectedIncome)}
         receiptsEnabled={receiptsEnabled}
-        canIssueReceipt={canIssueReceipt(selectedIncome)}
+        canIssueReceipt={canIssueReceipt(selectedIncome) && !readOnlyYear}
         onIssueReceipt={(input) => handleIssueReceipt(selectedIncome, input)}
         onDownloadReceipt={downloadReceipt}
         onVoidReceipt={handleVoidReceipt}

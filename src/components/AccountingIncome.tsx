@@ -122,8 +122,9 @@ export function summarizeIncomeItems(items: IncomeItem[]) {
 
 // 収入報告の一覧（キャッシュファースト）と、登録・編集・削除・入金確認の API 呼び出し。
 // 各操作は失敗時に alert でサーバーのエラー文言を出し、内容が変わっていた（409）場合は一覧を取り直す。
-export function useIncomeReports(apiBase: string) {
-  const url = `${apiBase}/incomes`;
+// listUrl: 一覧の取得先（過去の年度を見ているときは年度つき）。キャッシュもこの URL ごとに分かれる
+export function useIncomeReports(apiBase: string, listUrl?: string) {
+  const url = listUrl || `${apiBase}/incomes`;
   const [incomes, setIncomes] = useState<IncomeReport[]>(() => getCached<any>(url)?.data?.incomes || []);
   const [loading, setLoading] = useState(() => !getCached<any>(url));
 
@@ -424,7 +425,7 @@ export function IncomeListView({ rootRef, incomes, loading, onBack, onAdd, onOpe
   incomes: IncomeReport[];
   loading: boolean;
   onBack: () => void;
-  onAdd: () => void;
+  onAdd?: () => void;
   onOpen: (report: IncomeReport) => void;
 }) {
   const [filter, setFilter] = useState<IncomeStatusFilter>('all');
@@ -471,7 +472,7 @@ export function IncomeListView({ rootRef, incomes, loading, onBack, onAdd, onOpe
               <span className="kw-sub kw-num">{formatYen(pendingTotal)}</span>
             </div>
           )}
-          <button className="kw-btn is-primary is-block" onClick={onAdd}><Plus />収入登録</button>
+          {onAdd && <button className="kw-btn is-primary is-block" onClick={onAdd}><Plus />収入登録</button>}
         </div>
 
         <section className="kw-sec">
