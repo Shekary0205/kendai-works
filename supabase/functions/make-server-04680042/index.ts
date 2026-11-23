@@ -8690,11 +8690,17 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId", async (c) =
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
     const organizationId = c.req.param('organizationId');
     const projectId = c.req.param('projectId');
-    const { title, description, status, priority, startDate, dueDate, assigneeIds, department, departments } = await c.req.json();
+    const body = await c.req.json();
+    const { title, description, status, priority, startDate, dueDate, assigneeIds, department, departments } = body;
     // 担当部門（複数）。後方互換で単一 department も受け付ける
     const deptArray: string[] = Array.isArray(departments)
       ? departments.filter((d: any) => typeof d === 'string' && d)
       : (department ? [department] : []);
+    // 部分更新: リクエストに含まれるフィールドだけを更新する（未指定は既存値を維持）
+    const has = (k: string) => Object.prototype.hasOwnProperty.call(body, k) && body[k] !== undefined;
+    if (has('title') && (typeof title !== 'string' || !title.trim())) {
+      return c.json({ error: 'タイトルを入力してください' }, 400);
+    }
 
     if (!accessToken) {
       return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
@@ -8731,7 +8737,10 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId", async (c) =
     if (uniqueAssigneeIds.length > 200) {
       return c.json({ error: '担当者が多すぎます' }, 400);
     }
-    if (uniqueAssigneeIds.length > 0) {
+    // 担当者は assigneeIds が指定された場合のみ更新対象にする
+    const assigneesProvided = assigneeIds != null;
+    let currentAssigneeIds: string[] = [];
+    if (assigneesProvided) {
       const { data: currentAssignees, error: currentAssigneesError } = await supabase
         .from('project_assignees')
         .select('user_id')
@@ -8740,50 +8749,68 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId", async (c) =
         console.error('Project assignees fetch error:', currentAssigneesError);
         return c.json({ error: 'プロジェクトの更新に失敗しました' }, 500);
       }
+      currentAssigneeIds = (currentAssignees || []).map((a: { user_id: string }) => a.user_id);
+    }
+    if (uniqueAssigneeIds.length > 0) {
       const invalidAssigneeIds = await findInvalidAssigneeIds(
         supabase, access.project.organization_id, uniqueAssigneeIds,
-        (currentAssignees || []).map((a: { user_id: string }) => a.user_id),
+        currentAssigneeIds,
       );
       if (invalidAssigneeIds.length > 0) {
         return c.json({ error: '担当者に指定できないユーザーが含まれています' }, 400);
       }
     }
 
-    // プロジェクト更新
-    const { error: updateError } = await supabase
-      .from('projects')
-      .update({
-        title,
-        description: description || '',
-        status: status || 'in-progress',
-        priority: priority || 'medium',
-        start_date: startDate || null,
-        due_date: dueDate || null,
-        departments: deptArray,
-        department: deptArray[0] || null,
-      })
-      .eq('id', projectId);
-
-    if (updateError) {
-      console.error('Project update error:', updateError);
-      return c.json({ error: 'プロジェクトの更新に失敗しました' }, 500);
+    // プロジェクト更新（指定されたフィールドのみ）
+    const projectUpdate: Record<string, unknown> = {};
+    if (has('title')) projectUpdate.title = title.trim();
+    if (has('description')) projectUpdate.description = description || '';
+    if (has('status')) projectUpdate.status = status;
+    if (has('priority')) projectUpdate.priority = priority;
+    if (has('startDate')) projectUpdate.start_date = startDate || null;
+    if (has('dueDate')) projectUpdate.due_date = dueDate || null;
+    if (has('departments') || has('department')) {
+      projectUpdate.departments = deptArray;
+      projectUpdate.department = deptArray[0] || null;
     }
 
-    // 担当者を更新（既存を削除して再挿入）
-    await supabase
-      .from('project_assignees')
-      .delete()
-      .eq('project_id', projectId);
+    if (Object.keys(projectUpdate).length > 0) {
+      const { error: updateError } = await supabase
+        .from('projects')
+        .update(projectUpdate)
+        .eq('id', projectId);
 
-    if (uniqueAssigneeIds.length > 0) {
-      const assigneeInserts = uniqueAssigneeIds.map((userId: string) => ({
-        project_id: projectId,
-        user_id: userId,
-      }));
+      if (updateError) {
+        console.error('Project update error:', updateError);
+        return c.json({ error: 'プロジェクトの更新に失敗しました' }, 500);
+      }
+    }
 
-      await supabase
-        .from('project_assignees')
-        .insert(assigneeInserts);
+    // 担当者を差分で更新（削除は外れた人のみ、追加は増えた人のみ）
+    if (assigneesProvided) {
+      const toRemove = currentAssigneeIds.filter((id) => !uniqueAssigneeIds.includes(id));
+      const toAdd = uniqueAssigneeIds.filter((id) => !currentAssigneeIds.includes(id));
+
+      if (toAdd.length > 0) {
+        const { error: insertError } = await supabase
+          .from('project_assignees')
+          .insert(toAdd.map((userId: string) => ({ project_id: projectId, user_id: userId })));
+        if (insertError) {
+          console.error('Project assignees insert error:', insertError);
+          return c.json({ error: '担当者の更新に失敗しました' }, 500);
+        }
+      }
+      if (toRemove.length > 0) {
+        const { error: deleteError } = await supabase
+          .from('project_assignees')
+          .delete()
+          .eq('project_id', projectId)
+          .in('user_id', toRemove);
+        if (deleteError) {
+          console.error('Project assignees delete error:', deleteError);
+          return c.json({ error: '担当者の更新に失敗しました' }, 500);
+        }
+      }
     }
 
     console.log('Project updated:', projectId);
@@ -8965,14 +8992,24 @@ app.post("/make-server-04680042/projects/:organizationId/:projectId/tasks", asyn
         task_id: task.id,
         user_id: userId,
       }));
-      await supabase.from('task_assignees').insert(taskAssigneeInserts);
+      const { error: taskAssigneesError } = await supabase.from('task_assignees').insert(taskAssigneeInserts);
 
       // todo_assignees
       const todoAssigneeInserts = uniqueAssigneeIds.map((userId: string) => ({
         todo_id: todo.id,
         user_id: userId,
       }));
-      await supabase.from('todo_assignees').insert(todoAssigneeInserts);
+      const { error: todoAssigneesError } = await supabase.from('todo_assignees').insert(todoAssigneeInserts);
+
+      if (taskAssigneesError || todoAssigneesError) {
+        console.error('Task assignees creation error:', taskAssigneesError || todoAssigneesError);
+        // ベストエフォートでこのリクエストの書き込みを巻き戻す
+        await supabase.from('task_assignees').delete().eq('task_id', task.id);
+        await supabase.from('todo_assignees').delete().eq('todo_id', todo.id);
+        await supabase.from('project_tasks').delete().eq('id', task.id);
+        await supabase.from('todos').delete().eq('id', todo.id);
+        return c.json({ error: 'タスクの担当者の登録に失敗しました。もう一度お試しください' }, 500);
+      }
 
       // 担当者（自分以外）に通知を送信
       // 通知の団体は受信者ごとに決める (接続済み団体の担当者にも、その人が所属する団体の通知として届ける)
@@ -9107,92 +9144,97 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId
     if (dueDate !== undefined) updateData.due_date = dueDate || null;
     if (location !== undefined) updateData.location = location;
 
-    // タスク更新
-    const { error: updateError } = await supabase
-      .from('project_tasks')
-      .update(updateData)
-      .eq('id', taskId);
+    // 失敗時にこのリクエストの書き込みを巻き戻すための取り消し処理（後入れ先出し）
+    const undoStack: Array<() => PromiseLike<unknown>> = [];
+    const rollbackAll = async () => {
+      for (const undo of [...undoStack].reverse()) {
+        try { await undo(); } catch (e) { console.error('Task update rollback error:', e); }
+      }
+    };
+    // 履歴は1リクエストにつき1回だけ KV へ追記する
+    const historyEntries: Array<ReturnType<typeof makeTaskHistoryEntry>> = [];
 
-    if (updateError) {
-      console.error('Task update error:', updateError);
-      return c.json({ error: 'タスクの更新に失敗しました' }, 500);
+    // タスク更新（変更するフィールドがあるときのみ）
+    if (Object.keys(updateData).length > 0) {
+      const { error: updateError } = await supabase
+        .from('project_tasks')
+        .update(updateData)
+        .eq('id', taskId);
+
+      if (updateError) {
+        console.error('Task update error:', updateError);
+        return c.json({ error: 'タスクの更新に失敗しました' }, 500);
+      }
+      const prevTaskValues: Record<string, unknown> = {};
+      for (const k of Object.keys(updateData)) prevTaskValues[k] = (task as Record<string, unknown>)[k];
+      undoStack.push(() => supabase.from('project_tasks').update(prevTaskValues).eq('id', taskId));
     }
 
     // 編集履歴を記録
     if (task) {
       // completedの変更（ステータス変更）
       if (completed !== undefined && task.completed !== completed) {
-        await recordTaskHistory(
-          historyOrgId,
-          historyTodoId,
+        historyEntries.push(makeTaskHistoryEntry(
           'status_change',
           user.id,
           userName,
           'completed',
           String(task.completed),
           String(completed)
-        );
+        ));
       }
 
       // タイトルの変更
       if (title !== undefined && task.title !== title) {
-        await recordTaskHistory(
-          historyOrgId,
-          historyTodoId,
+        historyEntries.push(makeTaskHistoryEntry(
           'edit',
           user.id,
           userName,
           'title',
           task.title || '',
           title
-        );
+        ));
       }
 
       // 説明の変更
       if (description !== undefined && task.description !== description) {
-        await recordTaskHistory(
-          historyOrgId,
-          historyTodoId,
+        historyEntries.push(makeTaskHistoryEntry(
           'edit',
           user.id,
           userName,
           'description',
           task.description || '',
           description
-        );
+        ));
       }
 
       // 期限の変更
       if (dueDate !== undefined && task.due_date !== dueDate) {
-        await recordTaskHistory(
-          historyOrgId,
-          historyTodoId,
+        historyEntries.push(makeTaskHistoryEntry(
           'edit',
           user.id,
           userName,
           'due_date',
           task.due_date?.split('T')[0] || '',
           dueDate || ''
-        );
+        ));
       }
 
       // 場所の変更
       if (location !== undefined && task.location !== location) {
-        await recordTaskHistory(
-          historyOrgId,
-          historyTodoId,
+        historyEntries.push(makeTaskHistoryEntry(
           'edit',
           user.id,
           userName,
           'location',
           task.location || '',
           location
-        );
+        ));
       }
     }
 
     // 紐付けられたTodoも同期更新
-    if (task?.todo_id) {
+    if (task?.todo_id && Object.keys(updateData).length > 0) {
       const todoUpdateData: Record<string, unknown> = {};
       if (title !== undefined) todoUpdateData.title = title;
       if (description !== undefined) todoUpdateData.description = description;
@@ -9200,10 +9242,27 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId
       if (dueDate !== undefined) todoUpdateData.due_date = dueDate || null;
       if (location !== undefined) todoUpdateData.location = location;
 
-      await supabase
+      const { data: prevTodo } = await supabase
+        .from('todos')
+        .select('title, description, completed, due_date, location')
+        .eq('id', task.todo_id)
+        .maybeSingle();
+
+      const { error: todoUpdateError } = await supabase
         .from('todos')
         .update(todoUpdateData)
         .eq('id', task.todo_id);
+
+      if (todoUpdateError) {
+        console.error('Todo sync update error:', todoUpdateError);
+        await rollbackAll();
+        return c.json({ error: 'タスクの更新に失敗しました' }, 500);
+      }
+      if (prevTodo) {
+        const prevTodoValues: Record<string, unknown> = {};
+        for (const k of Object.keys(todoUpdateData)) prevTodoValues[k] = (prevTodo as Record<string, unknown>)[k];
+        undoStack.push(() => supabase.from('todos').update(prevTodoValues).eq('id', task.todo_id));
+      }
     }
 
     // 担当者を更新（assigneeIdsが指定された場合のみ）
@@ -9232,40 +9291,74 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId
       // 担当者が変更されたか確認
       const assigneesChanged = JSON.stringify(existingIds.sort()) !== JSON.stringify([...uniqueAssigneeIds].sort());
 
-      // project_task_assignees
-      await supabase.from('task_assignees').delete().eq('task_id', taskId);
-      if (uniqueAssigneeIds.length > 0) {
-        const taskAssigneeInserts = uniqueAssigneeIds.map((userId: string) => ({
-          task_id: taskId,
-          user_id: userId,
-        }));
-        await supabase.from('task_assignees').insert(taskAssigneeInserts);
+      // 差分で更新（外れた人だけ削除、増えた人だけ追加）
+      const toRemove = existingIds.filter((id) => !uniqueAssigneeIds.includes(id));
+      const toAdd = uniqueAssigneeIds.filter((id) => !existingIds.includes(id));
+
+      if (toAdd.length > 0) {
+        const { error: addTaskErr } = await supabase
+          .from('task_assignees')
+          .insert(toAdd.map((userId: string) => ({ task_id: taskId, user_id: userId })));
+        if (addTaskErr) {
+          console.error('Task assignees insert error:', addTaskErr);
+          await rollbackAll();
+          return c.json({ error: '担当者の更新に失敗しました' }, 500);
+        }
+        undoStack.push(() => supabase.from('task_assignees').delete().eq('task_id', taskId).in('user_id', toAdd));
+      }
+      if (toRemove.length > 0) {
+        const { error: delTaskErr } = await supabase
+          .from('task_assignees')
+          .delete()
+          .eq('task_id', taskId)
+          .in('user_id', toRemove);
+        if (delTaskErr) {
+          console.error('Task assignees delete error:', delTaskErr);
+          await rollbackAll();
+          return c.json({ error: '担当者の更新に失敗しました' }, 500);
+        }
+        undoStack.push(() => supabase.from('task_assignees').insert(toRemove.map((userId: string) => ({ task_id: taskId, user_id: userId }))));
       }
 
       // todo_assignees（紐付けられたTodoがある場合）
       if (task?.todo_id) {
-        await supabase.from('todo_assignees').delete().eq('todo_id', task.todo_id);
-        if (uniqueAssigneeIds.length > 0) {
-          const todoAssigneeInserts = uniqueAssigneeIds.map((userId: string) => ({
-            todo_id: task.todo_id,
-            user_id: userId,
-          }));
-          await supabase.from('todo_assignees').insert(todoAssigneeInserts);
+        const todoId = task.todo_id;
+        if (toAdd.length > 0) {
+          const { error: addTodoErr } = await supabase
+            .from('todo_assignees')
+            .insert(toAdd.map((userId: string) => ({ todo_id: todoId, user_id: userId })));
+          if (addTodoErr) {
+            console.error('Todo assignees insert error:', addTodoErr);
+            await rollbackAll();
+            return c.json({ error: '担当者の更新に失敗しました' }, 500);
+          }
+          undoStack.push(() => supabase.from('todo_assignees').delete().eq('todo_id', todoId).in('user_id', toAdd));
+        }
+        if (toRemove.length > 0) {
+          const { error: delTodoErr } = await supabase
+            .from('todo_assignees')
+            .delete()
+            .eq('todo_id', todoId)
+            .in('user_id', toRemove);
+          if (delTodoErr) {
+            console.error('Todo assignees delete error:', delTodoErr);
+            await rollbackAll();
+            return c.json({ error: '担当者の更新に失敗しました' }, 500);
+          }
+          undoStack.push(() => supabase.from('todo_assignees').insert(toRemove.map((userId: string) => ({ todo_id: todoId, user_id: userId }))));
         }
       }
 
       // 担当者変更の履歴を記録
       if (assigneesChanged) {
-        await recordTaskHistory(
-          historyOrgId,
-          historyTodoId,
+        historyEntries.push(makeTaskHistoryEntry(
           'edit',
           user.id,
           userName,
           'assignees',
           oldAssigneeNames.join(', ') || '(未設定)',
           newAssigneeNames.join(', ') || '(未設定)'
-        );
+        ));
       }
 
       // 新しく追加された担当者に通知を送信
@@ -9294,6 +9387,9 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId
         }
       }
     }
+
+    // 編集履歴を1回の読み書きでまとめて保存
+    await appendTaskHistory(historyOrgId, historyTodoId, historyEntries);
 
     // プロジェクトの進捗を更新
     await updateProjectProgress(supabase, projectId);
@@ -9364,11 +9460,30 @@ app.delete("/make-server-04680042/projects/:organizationId/:projectId/tasks/:tas
       return c.json({ error: 'タスクの削除に失敗しました' }, 500);
     }
 
-    // 紐付けられたTodoも削除
+    // 紐付けられたTodoも削除（サブタスク・コメント・担当者を含む）
+    // project_tasks は削除済みのため、付随データの失敗は記録して継続し、todos の削除失敗のみエラーにする
     if (task?.todo_id) {
-      await supabase.from('todo_assignees').delete().eq('todo_id', task.todo_id);
-      await supabase.from('todo_comments').delete().eq('todo_id', task.todo_id);
-      await supabase.from('todos').delete().eq('id', task.todo_id);
+      const todoCleanupSteps: Array<[string, PromiseLike<{ error: unknown }>]> = [
+        ['subtasks', supabase.from('subtasks').delete().eq('todo_id', task.todo_id)],
+        ['todo_assignees', supabase.from('todo_assignees').delete().eq('todo_id', task.todo_id)],
+        ['todo_comments', supabase.from('todo_comments').delete().eq('todo_id', task.todo_id)],
+      ];
+      for (const [label, q] of todoCleanupSteps) {
+        const { error } = await q;
+        if (error) console.error(`Task delete cleanup error (${label}):`, error);
+      }
+      const { error: todoDeleteError } = await supabase.from('todos').delete().eq('id', task.todo_id);
+      if (todoDeleteError) {
+        console.error('Todo delete error:', todoDeleteError);
+        return c.json({ error: 'タスクの削除は完了しましたが、関連データの削除に失敗しました。画面を更新してください' }, 500);
+      }
+
+      // 編集履歴 (KV) も削除する
+      try {
+        await kv.del(`task_history:${access.project.organization_id}:${task.todo_id}`);
+      } catch (e) {
+        console.error('Task history delete error:', e);
+      }
     }
 
     // プロジェクトの進捗を更新
@@ -10442,22 +10557,45 @@ async function recordTaskHistory(
   oldValue?: string,
   newValue?: string
 ) {
+  await appendTaskHistory(organizationId, todoId, [
+    makeTaskHistoryEntry(action, userId, userName, field, oldValue, newValue),
+  ]);
+}
+
+// 履歴エントリを1件組み立てる（保存はしない）
+function makeTaskHistoryEntry(
+  action: string,
+  userId: string,
+  userName: string,
+  field?: string,
+  oldValue?: string,
+  newValue?: string
+) {
+  return {
+    id: crypto.randomUUID(),
+    action,
+    field,
+    oldValue,
+    newValue,
+    userId,
+    userName,
+    changedAt: new Date().toISOString(),
+  };
+}
+
+// 複数の履歴エントリを1回の読み書き (get → set) でまとめて追記する
+// 1リクエスト内で何度も get/set を繰り返すと同時編集で履歴が欠落するため
+async function appendTaskHistory(
+  organizationId: string,
+  todoId: string,
+  entries: Array<ReturnType<typeof makeTaskHistoryEntry>>
+) {
+  if (entries.length === 0) return;
   try {
     const historyKey = `task_history:${organizationId}:${todoId}`;
     const history = await kv.get(historyKey) || [];
 
-    const newEntry = {
-      id: crypto.randomUUID(),
-      action,
-      field,
-      oldValue,
-      newValue,
-      userId,
-      userName,
-      changedAt: new Date().toISOString(),
-    };
-
-    history.push(newEntry);
+    history.push(...entries);
 
     // 最新100件のみ保持
     const trimmedHistory = history.slice(-100);
