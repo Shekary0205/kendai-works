@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { Users, Shield, Trash2, Activity, ArrowLeft, Loader2, User, Briefcase, Check, X, Building2, ChevronRight, Filter, Wallet, Search, Download, SlidersHorizontal } from 'lucide-react';
+import { Shield, Trash2, Loader2, Briefcase, Check, X, Building2, ChevronRight, ChevronLeft, Search, Download, MoreHorizontal, SlidersHorizontal } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -89,6 +89,23 @@ export function MemberManagement({
   // マトリクスのカスタマイズモーダル（開閉アニメーション＋戻るボタン対応）
   const matrixCustomizeModal = useAnimatedModal(showMatrixCustomize, () => setShowMatrixCustomize(false));
 
+  // 絞り込み / 操作 / 権限変更 / 役職編集の下から出る窓
+  const [showFilterSheet, setShowFilterSheet] = useState(false);
+  const [actionId, setActionId] = useState<string | null>(null);
+  const [roleSheetId, setRoleSheetId] = useState<string | null>(null);
+  const [roleDraft, setRoleDraft] = useState<Member['role']>('member');
+  const filterSheet = useAnimatedModal(showFilterSheet, () => setShowFilterSheet(false));
+  const actionSheet = useAnimatedModal(!!actionId, () => setActionId(null));
+  const roleSheet = useAnimatedModal(!!roleSheetId, () => setRoleSheetId(null));
+  const positionSheet = useAnimatedModal(editingPositionId !== null, () => { setEditingPositionId(null); setEditingPositionValue(''); });
+  // 閉じるアニメーション中も中身を保つため、最後に開いた対象を覚えておく
+  const lastActionId = useRef<string | null>(null);
+  const lastRoleId = useRef<string | null>(null);
+  const lastPositionId = useRef<string | null>(null);
+  if (actionId) lastActionId.current = actionId;
+  if (roleSheetId) lastRoleId.current = roleSheetId;
+  if (editingPositionId) lastPositionId.current = editingPositionId;
+
   // メンバー詳細から戻ったときに一覧のスクロール位置を復元するための保持。
   const listRootRef = useRef<HTMLDivElement>(null);
   const savedScrollRef = useRef(0);
@@ -142,17 +159,6 @@ export function MemberManagement({
   const getBusynessLabel = (level: number) => {
     const labels = ['とても余裕', '余裕', '普通', '忙しい', 'とても忙しい'];
     return labels[level - 1] || '普通';
-  };
-
-  const getBusynessColor = (level: number) => {
-    const colors = [
-      'from-green-400 to-green-600',
-      'from-blue-400 to-blue-600',
-      'from-yellow-400 to-yellow-600',
-      'from-orange-400 to-orange-600',
-      'from-red-400 to-red-600',
-    ];
-    return colors[level - 1] || colors[2];
   };
 
   // メンバー一覧を取得 (直接 Supabase 経由 + public_user_profiles ビューと結合)
@@ -779,30 +785,38 @@ export function MemberManagement({
 
   const isFiltering = !!filterName || (hasDepartments && (!!filterDepartment || !!filterRole));
 
+  const rootStyle: React.CSSProperties = { overflow: 'visible', minHeight: '100%', maxWidth: 672, margin: '0 auto', background: 'transparent' };
+  const backBtn = (
+    <button className="kw-icon-btn" aria-label="戻る" onClick={onBack}><ChevronLeft /></button>
+  );
+
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-[400px]">
-        <div className="text-center">
-          <Loader2 className="w-8 h-8 animate-spin text-indigo-600 mx-auto mb-2" />
-          <p className="text-gray-600">メンバー情報を読み込み中...</p>
-        </div>
+      <div className="kw" style={rootStyle}>
+        <header className="kw-top is-sub">
+          {backBtn}
+          <h1>メンバー管理</h1>
+          <span className="kw-top-space" />
+        </header>
+        <main className="kw-body" style={{ alignItems: 'center', justifyContent: 'center', minHeight: 320 }}>
+          <Loader2 className="animate-spin" style={{ color: 'var(--kw-sub)' }} />
+          <p className="kw-sub">メンバー情報を読み込み中...</p>
+        </main>
       </div>
     );
   }
 
   if (error) {
     return (
-      <div className="bg-white rounded-2xl shadow-lg p-6">
-        <button
-          onClick={onBack}
-          className="flex items-center gap-2 text-gray-600 hover:text-gray-900 mb-4 transition-colors"
-        >
-          <ArrowLeft className="w-5 h-5" />
-          ダッシュボードに戻る
-        </button>
-        <div className="text-center py-8">
-          <p className="text-red-600">{error}</p>
-        </div>
+      <div className="kw" style={rootStyle}>
+        <header className="kw-top is-sub">
+          {backBtn}
+          <h1>メンバー管理</h1>
+          <span className="kw-top-space" />
+        </header>
+        <main className="kw-body">
+          <div className="kw-note" style={{ background: 'var(--kw-ng-soft)', color: 'var(--kw-ng)' }}>{error}</div>
+        </main>
       </div>
     );
   }
@@ -831,396 +845,286 @@ export function MemberManagement({
     );
   }
 
+  const roleOptions: { v: Member['role']; l: string }[] = [
+    { v: 'member', l: '一般' },
+    { v: 'admin', l: '管理者' },
+    { v: 'accountant', l: '会計' },
+    { v: 'secretary', l: '書記' },
+    { v: 'attendance_manager', l: '一般(出席管理)' },
+  ];
+  const roleLabel = (r: Member['role']) => r === 'admin' ? '管理者' : r === 'accountant' ? '会計' : r === 'secretary' ? '書記' : r === 'attendance_manager' ? '出席管理' : '一般';
+  const rolePillClass = (r: Member['role']) => r === 'admin' ? 'is-info' : r === 'accountant' ? 'is-ok' : r === 'secretary' ? 'is-wait' : '';
+
+  const actionTarget = members.find(m => m.id === lastActionId.current);
+  const roleTarget = members.find(m => m.id === lastRoleId.current);
+  const positionTarget = members.find(m => m.id === lastPositionId.current);
+  const clearFilters = () => { setFilterDepartment(''); setFilterRole(''); setFilterName(''); };
+
+  const statItems = [
+    { l: '総メンバー', n: members.length },
+    { l: '管理者', n: adminCount },
+    { l: '会計', n: accountantCount },
+    { l: '一般', n: memberCount },
+  ];
+
   return (
-    <div className="space-y-6" ref={listRootRef}>
-      {/* ヘッダー */}
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <button
-          onClick={onBack}
-          className="flex items-center gap-2 text-gray-600 hover:text-gray-900 mb-4 transition-colors"
-        >
-          <ArrowLeft className="w-5 h-5" />
-          ダッシュボードに戻る
-        </button>
-        <div className="flex flex-col gap-4">
-          <div>
-            <h2 className="text-gray-900">メンバー管理</h2>
-            <p className="text-gray-600 mt-1 text-sm sm:text-base">
-              {organizationName}のメンバーを管理
-            </p>
-          </div>
+    <div className="kw kw-enter" style={rootStyle} ref={listRootRef}>
+      <header className="kw-top is-sub">
+        {backBtn}
+        <h1>メンバー管理</h1>
+        {hasDepartments ? (
+          <button className="kw-icon-btn" aria-label="絞り込み" onClick={() => setShowFilterSheet(true)}>
+            <SlidersHorizontal />
+            {(!!filterDepartment || !!filterRole) && <span className="kw-dot" />}
+          </button>
+        ) : (
+          <span className="kw-top-space" />
+        )}
+      </header>
 
-          {/* 管理者のみ部門管理ボタンを表示（全団体共通） */}
-          {currentUserRole === 'admin' && (
-            <button
-              onClick={() => setShowDepartmentManagement(true)}
-              className="group flex items-center gap-3 w-full sm:w-auto px-4 py-3 bg-purple-50 hover:bg-purple-100 border-2 border-purple-200 hover:border-purple-400 rounded-xl transition-all text-left"
-            >
-              <div className="w-10 h-10 bg-purple-200 rounded-lg flex items-center justify-center flex-shrink-0">
-                <Building2 className="w-5 h-5 text-purple-700" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-bold text-purple-900">部門管理</p>
-                <p className="text-xs text-purple-700 mt-0.5">部門の作成・所属の管理</p>
-              </div>
-              <ChevronRight className="w-5 h-5 text-purple-600 group-hover:translate-x-0.5 transition-transform flex-shrink-0" />
-            </button>
-          )}
+      <main className="kw-body" style={{ gap: 14 }}>
+        <p className="kw-sub" style={{ padding: '0 4px' }}>{organizationName}</p>
 
-          {/* 管理者・出席管理担当: 全イベント出席マトリクスの Excel 出力 */}
-          {canExportMatrix && (
-            <button
-              onClick={() => setShowMatrixCustomize(true)}
-              className="group flex items-center gap-3 w-full sm:w-auto px-4 py-3 rounded-xl transition-all text-left text-white"
-              style={{ backgroundColor: '#059669' }}
-            >
-              <div className="w-10 h-10 bg-white/20 rounded-lg flex items-center justify-center flex-shrink-0">
-                <Download className="w-5 h-5 text-white" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-bold">出席マトリクス出力</p>
-                <p className="text-xs text-white/80 mt-0.5">全イベントの出欠をExcelで</p>
-              </div>
-              <ChevronRight className="w-5 h-5 text-white/90 group-hover:translate-x-0.5 transition-transform flex-shrink-0" />
-            </button>
-          )}
-
-          <p className="text-xs text-gray-500">
-            招待コード・招待リンクは設定画面から生成できます
-          </p>
-        </div>
-      </div>
-
-      {/* 統計情報 (コンパクト横並びチップ)
-         旧 3 列カードはスペースを取りすぎていたため、1 行に圧縮。
-         会計権限のカウントも追加。 */}
-      <div className="bg-white rounded-xl shadow-md px-3 py-2.5 sm:px-4 sm:py-3 flex items-center justify-around gap-2 sm:gap-3 flex-wrap">
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="w-7 h-7 sm:w-8 sm:h-8 bg-blue-100 rounded-lg flex items-center justify-center flex-shrink-0">
-            <Users className="w-4 h-4 text-blue-600" />
-          </div>
-          <div className="leading-tight">
-            <p className="text-[10px] sm:text-xs text-gray-500">総メンバー</p>
-            <p className="text-base sm:text-lg font-semibold text-gray-900">{members.length}</p>
-          </div>
+        <div className="kw-stats" style={{ gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
+          {statItems.map(s => (
+            <div key={s.l} className="kw-stat" style={{ padding: '12px 6px', alignItems: 'center' }}>
+              <span>{s.l}</span>
+              <b className="kw-num" style={{ fontSize: 18 }}>{s.n}</b>
+            </div>
+          ))}
         </div>
 
-        <div className="w-px h-8 bg-gray-200" aria-hidden />
-
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="w-7 h-7 sm:w-8 sm:h-8 bg-purple-100 rounded-lg flex items-center justify-center flex-shrink-0">
-            <Shield className="w-4 h-4 text-purple-600" />
-          </div>
-          <div className="leading-tight">
-            <p className="text-[10px] sm:text-xs text-gray-500">管理者</p>
-            <p className="text-base sm:text-lg font-semibold text-gray-900">{adminCount}</p>
-          </div>
-        </div>
-
-        <div className="w-px h-8 bg-gray-200" aria-hidden />
-
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="w-7 h-7 sm:w-8 sm:h-8 bg-amber-100 rounded-lg flex items-center justify-center flex-shrink-0">
-            <Wallet className="w-4 h-4 text-amber-600" />
-          </div>
-          <div className="leading-tight">
-            <p className="text-[10px] sm:text-xs text-gray-500">会計</p>
-            <p className="text-base sm:text-lg font-semibold text-gray-900">{accountantCount}</p>
-          </div>
-        </div>
-
-        <div className="w-px h-8 bg-gray-200" aria-hidden />
-
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="w-7 h-7 sm:w-8 sm:h-8 bg-green-100 rounded-lg flex items-center justify-center flex-shrink-0">
-            <Users className="w-4 h-4 text-green-600" />
-          </div>
-          <div className="leading-tight">
-            <p className="text-[10px] sm:text-xs text-gray-500">一般</p>
-            <p className="text-base sm:text-lg font-semibold text-gray-900">{memberCount}</p>
-          </div>
-        </div>
-      </div>
-
-      {/* メンバーリスト */}
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
-          <h3 className="text-gray-900">
-            メンバー一覧
-            {isFiltering && (
-              <span className="ml-2 text-sm text-gray-500 font-normal">
-                {filteredMembers.length} / {members.length}件
-              </span>
-            )}
-          </h3>
-        </div>
-
-        {/* 名前検索 (全団体共通)
-           注:
-           - プリコンパイル済み Tailwind に pl-9 / pr-9 / pr-10 が含まれていない
-             ため、左は pl-10 クラス、右パディングはインラインスタイルで指定する。
-           - font-size を 16px (1rem) にしているのは iOS Safari の入力フォーカス時
-             自動ズームを防ぐため。Safari は 16px 未満の input にフォーカスすると
-             視認性のためにビューポートをズームしてしまう。 */}
-        <div className="relative mb-3">
-          <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <div className="kw-search">
+          <Search />
           <input
             type="text"
             value={filterName}
             onChange={(e) => setFilterName(e.target.value)}
             placeholder="名前で検索"
-            className="w-full pl-10 py-2 border border-gray-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-            style={{
-              paddingRight: filterName ? '2.5rem' : '0.75rem',
-              fontSize: '16px',
-            }}
           />
           {filterName && (
-            <button
-              type="button"
-              onClick={() => setFilterName('')}
-              className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-gray-400 hover:text-gray-600 rounded"
-              aria-label="検索をクリア"
-            >
-              <X className="w-4 h-4" />
+            <button type="button" onClick={() => setFilterName('')} aria-label="検索をクリア" style={{ display: 'grid', placeItems: 'center' }}>
+              <X style={{ width: 18, height: 18 }} />
             </button>
           )}
         </div>
 
-        {/* 絞り込みフィルタ (部門が登録されている団体のみ) */}
-        {hasDepartments && (
-          <div className="mb-4 p-3 bg-purple-50 border border-purple-100 rounded-lg">
-            <div className="flex items-center gap-2 mb-2">
-              <Filter className="w-4 h-4 text-purple-600" />
-              <span className="text-sm font-bold text-purple-900">絞り込み</span>
-              {(filterDepartment || filterRole) && (
-                <button
-                  type="button"
-                  onClick={() => { setFilterDepartment(''); setFilterRole(''); }}
-                  className="ml-auto text-xs text-purple-700 hover:text-purple-900 underline"
-                >
-                  クリア
-                </button>
-              )}
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {/* 部門フィルタ */}
-              <div>
-                <label className="block text-xs text-gray-600 mb-1">部門</label>
-                <select
-                  value={filterDepartment}
-                  onChange={(e) => setFilterDepartment(e.target.value)}
-                  className="w-full px-3 py-2 border-2 border-gray-200 rounded-lg text-sm bg-white focus:border-purple-400 focus:outline-none"
-                >
-                  <option value="">すべての部門</option>
-                  {availableDepartments.map(d => (
-                    <option key={d} value={d}>{d}</option>
-                  ))}
-                  <option value="__none__">部門未所属</option>
-                </select>
-              </div>
-              {/* 権限フィルタ */}
-              <div>
-                <label className="block text-xs text-gray-600 mb-1">権限</label>
-                <select
-                  value={filterRole}
-                  onChange={(e) => setFilterRole(e.target.value)}
-                  className="w-full px-3 py-2 border-2 border-gray-200 rounded-lg text-sm bg-white focus:border-purple-400 focus:outline-none"
-                >
-                  <option value="">すべての権限</option>
-                  <option value="admin">管理者</option>
-                  <option value="accountant">会計</option>
-                  <option value="secretary">書記</option>
-                  <option value="attendance_manager">一般メンバー(出席管理)</option>
-                  <option value="member">一般メンバー</option>
-                </select>
-              </div>
-            </div>
+        <section className="kw-sec">
+          <div className="kw-sec-h">
+            <h2>メンバー一覧</h2>
+            {isFiltering && <span className="kw-sub kw-num">{filteredMembers.length} / {members.length}件</span>}
           </div>
-        )}
 
-        {members.length === 0 ? (
-          <p className="text-center text-gray-500 py-8">
-            メンバーがいません
-          </p>
-        ) : filteredMembers.length === 0 ? (
-          <div className="text-center py-8">
-            <p className="text-gray-500 text-sm">条件に一致するメンバーが見つかりません</p>
-            <button
-              type="button"
-              onClick={() => { setFilterDepartment(''); setFilterRole(''); setFilterName(''); }}
-              className="mt-2 text-sm text-purple-700 hover:text-purple-900 underline"
-            >
-              絞り込みをクリア
-            </button>
-          </div>
-        ) : (
-          <div className="space-y-4">
-            {filteredMembers.map((member) => (
-              <div
-                key={member.id}
-                className="border-2 border-gray-200 rounded-lg p-4 hover:border-blue-300 transition-colors cursor-pointer"
-                onClick={() => openMemberDetail({ id: member.id, name: member.name })}
-              >
-                <div className="flex flex-col lg:flex-row lg:items-center gap-4">
-                  {/* プロフィール画像 */}
-                  <div className="flex-shrink-0">
+          {members.length === 0 ? (
+            <div className="kw-card" style={{ alignItems: 'center' }}>
+              <p className="kw-sub">メンバーがいません</p>
+            </div>
+          ) : filteredMembers.length === 0 ? (
+            <div className="kw-card" style={{ alignItems: 'center' }}>
+              <p className="kw-sub">条件に一致するメンバーが見つかりません</p>
+              <button type="button" className="kw-btn is-tonal is-sm" onClick={clearFilters}>絞り込みをクリア</button>
+            </div>
+          ) : (
+            <div className="kw-group kw-swap" key={`${filterName}|${filterDepartment}|${filterRole}`}>
+              {filteredMembers.map((member) => {
+                const isSelf = member.id === currentUserId;
+                const canRole = currentUserRole === 'admin' && !isSelf;
+                const canPos = currentUserRole === 'admin';
+                const canDel = currentUserRole === 'admin' || isSelf;
+                const actionCount = (canRole ? 1 : 0) + (canPos ? 1 : 0) + (canDel ? 1 : 0);
+                const depts = hasDepartments ? (departmentMap.get(member.id) || []) : [];
+                return (
+                  <div
+                    key={member.id}
+                    className="kw-row kw-press"
+                    role="button"
+                    tabIndex={0}
+                    style={{ cursor: 'pointer', alignItems: 'flex-start' }}
+                    onClick={() => openMemberDetail({ id: member.id, name: member.name })}
+                    onKeyDown={(e) => { if (e.key === 'Enter') openMemberDetail({ id: member.id, name: member.name }); }}
+                  >
                     {member.profileImageUrl ? (
-                      <img
-                        src={member.profileImageUrl}
-                        alt={member.name}
-                        className="w-12 h-12 rounded-full object-cover"
-                      />
+                      <img src={member.profileImageUrl} alt={member.name} style={{ width: 40, height: 40, borderRadius: '50%', objectFit: 'cover', flex: 'none', marginTop: 2 }} />
                     ) : (
-                      <div className="w-12 h-12 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center">
-                        <User className="w-6 h-6 text-white" />
-                      </div>
+                      <span className="kw-avatar" style={{ marginTop: 2 }}>{(member.name || '?').charAt(0)}</span>
                     )}
-                  </div>
-
-                  {/* メンバー情報 */}
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 mb-2">
-                      <h4 className="text-gray-900">{member.name}</h4>
-                      {member.id === currentUserId && (
-                        <span className="px-2 py-1 bg-blue-100 text-blue-700 rounded text-xs">
-                          あなた
+                    <span className="kw-row-main">
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', color: 'var(--kw-text)', fontSize: 15 }}>
+                        <b>{member.name}</b>
+                        {isSelf && <span className="kw-pill is-info">あなた</span>}
+                        <span className={`kw-pill ${rolePillClass(member.role)}`}>{roleLabel(member.role)}</span>
+                      </span>
+                      <span className="kw-ellip">
+                        {member.position || '一般メンバー'}
+                        {depts.length > 0 ? ` ・ ${depts.join('、')}` : ''}
+                      </span>
+                      <span className="kw-ellip">{member.email}</span>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <span>参加日 {new Date(member.joinedDate).toLocaleDateString('ja-JP')}</span>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                          <span style={{ display: 'inline-flex', gap: 2 }} aria-hidden>
+                            {[1, 2, 3, 4, 5].map(i => (
+                              <i key={i} style={{ width: 10, height: 5, borderRadius: 3, background: i <= member.busynessLevel ? '#6B7280' : '#D9DDE4' }} />
+                            ))}
+                          </span>
+                          忙しさ {getBusynessLabel(member.busynessLevel)}
                         </span>
-                      )}
-                      <span
-                        className={`px-2 py-1 rounded text-xs ${
-                          member.role === 'admin'
-                            ? 'bg-purple-100 text-purple-700'
-                            : member.role === 'accountant'
-                            ? 'bg-emerald-100 text-emerald-700'
-                            : member.role === 'secretary'
-                            ? 'bg-blue-100 text-blue-700'
-                            : 'bg-gray-100 text-gray-700'
-                        }`}
-                        style={member.role === 'attendance_manager' ? { backgroundColor: '#ffedd5', color: '#c2410c' } : undefined}
-                      >
-                        {member.role === 'admin' ? '管理者' : member.role === 'accountant' ? '会計' : member.role === 'secretary' ? '書記' : member.role === 'attendance_manager' ? '出席管理' : '一般'}
                       </span>
-                    </div>
-                    <p className="text-gray-600 text-sm mb-2">{member.email}</p>
-
-                    {/* 役職表示・編集 */}
-                    <div className="flex items-center gap-2 mb-2" onClick={(e) => e.stopPropagation()}>
-                      <Briefcase className="w-4 h-4 text-gray-400" />
-                      {editingPositionId === member.id ? (
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="text"
-                            value={editingPositionValue}
-                            onChange={(e) => setEditingPositionValue(e.target.value)}
-                            className="px-2 py-1 text-sm border border-gray-300 rounded focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                            placeholder="役職名を入力"
-                            autoFocus
-                          />
-                          <button
-                            onClick={() => savePosition(member.id)}
-                            disabled={isSavingPosition}
-                            className="p-1 text-green-600 hover:bg-green-50 rounded transition-colors"
-                            title="保存"
-                          >
-                            {isSavingPosition ? (
-                              <Loader2 className="w-4 h-4 animate-spin" />
-                            ) : (
-                              <Check className="w-4 h-4" />
-                            )}
-                          </button>
-                          <button
-                            onClick={cancelEditingPosition}
-                            disabled={isSavingPosition}
-                            className="p-1 text-gray-600 hover:bg-gray-100 rounded transition-colors"
-                            title="キャンセル"
-                          >
-                            <X className="w-4 h-4" />
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="flex items-center gap-2">
-                          <span className="text-gray-600 text-sm">
-                            {member.position || '一般メンバー'}
-                          </span>
-                          {currentUserRole === 'admin' && (
-                            <button
-                              onClick={() => startEditingPosition(member)}
-                              className="text-blue-500 hover:text-blue-700 text-xs underline"
-                            >
-                              編集
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    <p className="text-gray-500 text-xs">
-                      参加日: {new Date(member.joinedDate).toLocaleDateString('ja-JP')}
-                    </p>
-
-                    {/* 所属部門バッジ */}
-                    {hasDepartments && (departmentMap.get(member.id) || []).length > 0 && (
-                      <div className="flex flex-wrap gap-1 mt-1.5">
-                        {(departmentMap.get(member.id) || []).map(dept => (
-                          <span
-                            key={dept}
-                            className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 bg-purple-100 text-purple-700 rounded font-medium"
-                          >
-                            <Building2 className="w-2.5 h-2.5" />
-                            {dept}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* 忙しさメーター */}
-                  <div className="flex-shrink-0">
-                    <div className="flex items-center gap-2">
-                      <Activity className="w-4 h-4 text-gray-500" />
-                      <span className="text-gray-600 text-sm">忙しさ:</span>
-                      <span
-                        className={`px-3 py-1 bg-gradient-to-r ${getBusynessColor(
-                          member.busynessLevel
-                        )} text-white rounded-lg text-sm shadow-sm`}
-                      >
-                        {getBusynessLabel(member.busynessLevel)}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* アクション */}
-                  <div className="flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
-                    {currentUserRole === 'admin' && member.id !== currentUserId && (
-                      <select
-                        value={member.role}
-                        onChange={(e) => handleChangeRole(member.id, e.target.value as 'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager')}
-                        className="px-3 py-1 border-2 border-purple-500 text-purple-500 rounded-lg hover:bg-purple-50 transition-colors text-sm bg-white"
-                      >
-                        <option value="member">一般</option>
-                        <option value="admin">管理者</option>
-                        <option value="accountant">会計</option>
-                        <option value="secretary">書記</option>
-                        <option value="attendance_manager">一般(出席管理)</option>
-                      </select>
-                    )}
-                    {(currentUserRole === 'admin' || member.id === currentUserId) && (
+                    </span>
+                    {actionCount > 1 && (
                       <button
-                        onClick={() => handleDeleteMember(member.id, member.name)}
-                        className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                        title={member.id === currentUserId ? '退出する' : 'メンバーを削除'}
+                        className="kw-icon-btn is-bare"
+                        aria-label={`${member.name}の操作`}
+                        onClick={(e) => { e.stopPropagation(); setActionId(member.id); }}
                       >
-                        <Trash2 className="w-4 h-4" />
+                        <MoreHorizontal />
+                      </button>
+                    )}
+                    {actionCount === 1 && canDel && (
+                      <button
+                        className="kw-icon-btn is-bare"
+                        style={{ color: 'var(--kw-ng)' }}
+                        aria-label={isSelf ? '退出する' : 'メンバーを削除'}
+                        onClick={(e) => { e.stopPropagation(); handleDeleteMember(member.id, member.name); }}
+                      >
+                        <Trash2 />
                       </button>
                     )}
                   </div>
-                </div>
-              </div>
-            ))}
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {(currentUserRole === 'admin' || canExportMatrix) && (
+          <div className="kw-group">
+            {currentUserRole === 'admin' && (
+              <button className="kw-row" onClick={() => setShowDepartmentManagement(true)}>
+                <span className="kw-ic"><Building2 /></span>
+                <span className="kw-row-main"><b>部門管理</b></span>
+                <ChevronRight className="kw-chev" />
+              </button>
+            )}
+            {canExportMatrix && (
+              <button className="kw-row" onClick={() => setShowMatrixCustomize(true)}>
+                <span className="kw-ic"><Download /></span>
+                <span className="kw-row-main"><b>出席マトリクス出力</b></span>
+                <ChevronRight className="kw-chev" />
+              </button>
+            )}
           </div>
         )}
-      </div>
+
+        <p className="kw-sub" style={{ padding: '0 4px' }}>招待コード・招待リンクは設定画面から生成できます</p>
+      </main>
+
+      {/* 絞り込み */}
+      <KwSheet modal={filterSheet} title="絞り込み" footer={
+        <div style={{ display: 'flex', gap: 10 }}>
+          <button className="kw-btn is-secondary is-block" onClick={() => { setFilterDepartment(''); setFilterRole(''); }}>クリア</button>
+          <button className="kw-btn is-primary is-block" onClick={filterSheet.requestClose}>この条件で表示</button>
+        </div>
+      }>
+        <div className="kw-field">
+          <div className="kw-label">部門</div>
+          <div className="kw-chips">
+            {[{ v: '', l: 'すべて' }, ...availableDepartments.map(d => ({ v: d, l: d })), { v: '__none__', l: '部門未所属' }].map(o => (
+              <button key={o.v || 'all'} className={`kw-chip${filterDepartment === o.v ? ' is-on' : ''}`} aria-pressed={filterDepartment === o.v} onClick={() => setFilterDepartment(o.v)}>{o.l}</button>
+            ))}
+          </div>
+        </div>
+        <div className="kw-field">
+          <div className="kw-label">権限</div>
+          <div className="kw-chips">
+            {[{ v: '', l: 'すべて' }, { v: 'admin', l: '管理者' }, { v: 'accountant', l: '会計' }, { v: 'secretary', l: '書記' }, { v: 'attendance_manager', l: '一般メンバー(出席管理)' }, { v: 'member', l: '一般メンバー' }].map(o => (
+              <button key={o.v || 'all'} className={`kw-chip${filterRole === o.v ? ' is-on' : ''}`} aria-pressed={filterRole === o.v} onClick={() => setFilterRole(o.v)}>{o.l}</button>
+            ))}
+          </div>
+        </div>
+      </KwSheet>
+
+      {/* メンバーの操作 */}
+      <KwSheet modal={actionSheet} title={actionTarget?.name || '操作'}>
+        {actionTarget && (
+          <div className="kw-group">
+            {currentUserRole === 'admin' && actionTarget.id !== currentUserId && (
+              <button className="kw-row" onClick={() => {
+                setRoleDraft(actionTarget.role);
+                setRoleSheetId(actionTarget.id);
+                setActionId(null);
+              }}>
+                <span className="kw-ic"><Shield /></span>
+                <span className="kw-row-main"><b>権限を変更</b></span>
+              </button>
+            )}
+            {currentUserRole === 'admin' && (
+              <button className="kw-row" onClick={() => {
+                startEditingPosition(actionTarget);
+                setActionId(null);
+              }}>
+                <span className="kw-ic"><Briefcase /></span>
+                <span className="kw-row-main"><b>役職を編集</b></span>
+              </button>
+            )}
+            {(currentUserRole === 'admin' || actionTarget.id === currentUserId) && (
+              <button className="kw-row" style={{ color: 'var(--kw-ng)' }} onClick={() => {
+                const t = actionTarget;
+                setActionId(null);
+                handleDeleteMember(t.id, t.name);
+              }}>
+                <span className="kw-ic is-ng"><Trash2 /></span>
+                <span className="kw-row-main"><b>{actionTarget.id === currentUserId ? '退出する' : 'メンバーを削除'}</b></span>
+              </button>
+            )}
+          </div>
+        )}
+      </KwSheet>
+
+      {/* 権限を変更 */}
+      <KwSheet modal={roleSheet} title="権限を変更" footer={
+        <button
+          className="kw-btn is-primary is-block"
+          disabled={!roleTarget || roleDraft === roleTarget.role}
+          onClick={() => {
+            if (!roleTarget) return;
+            handleChangeRole(roleTarget.id, roleDraft);
+            setRoleSheetId(null);
+          }}
+        >
+          変更
+        </button>
+      }>
+        <div className="kw-group">
+          {roleOptions.map(o => (
+            <button key={o.v} className="kw-row" onClick={() => setRoleDraft(o.v)}>
+              <span className="kw-row-main"><b>{o.l}</b></span>
+              <span className={`kw-radio${roleDraft === o.v ? ' is-on' : ''}`} />
+            </button>
+          ))}
+        </div>
+      </KwSheet>
+
+      {/* 役職を編集 */}
+      <KwSheet modal={positionSheet} title="役職を編集" footer={
+        <button
+          className="kw-btn is-primary is-block"
+          disabled={isSavingPosition || !positionTarget}
+          onClick={() => positionTarget && savePosition(positionTarget.id)}
+        >
+          {isSavingPosition && <Loader2 className="animate-spin" />}
+          保存
+        </button>
+      }>
+        <input
+          type="text"
+          className="kw-input"
+          value={editingPositionValue}
+          onChange={(e) => setEditingPositionValue(e.target.value)}
+          placeholder="役職名を入力"
+          autoFocus
+        />
+      </KwSheet>
 
       {/* 権限変更確認ダイアログ */}
       <ConfirmDialog
@@ -1245,186 +1149,176 @@ export function MemberManagement({
         onCancel={cancelRoleChange}
       />
 
-      {/* 出席マトリクス出力 カスタマイズモーダル */}
-      {matrixCustomizeModal.render && createPortal(
-        <div
-          className={`fixed inset-0 flex items-end sm:items-center justify-center p-4 bg-black/50 ${matrixCustomizeModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
-          style={{ zIndex: 1000, backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
-          onClick={() => !matrixExporting && matrixCustomizeModal.requestClose()}
-        >
-          <div
-            className={`bg-white w-full max-w-md sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden ${matrixCustomizeModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
-            style={{ maxHeight: '85vh' }}
-            onClick={e => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between p-4 border-b flex-shrink-0">
-              <h3 className="font-bold text-gray-900 flex items-center gap-2">
-                <SlidersHorizontal className="w-4 h-4 text-gray-600" />
-                出席マトリクスの出力
-              </h3>
-              <button onClick={() => !matrixExporting && matrixCustomizeModal.requestClose()} className="p-1 hover:bg-gray-100 rounded">
-                <X className="w-5 h-5 text-gray-500" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-4 space-y-5">
-              <p className="text-xs text-gray-400">名前・各回の出欠（⚫/×/△/空欄）・出席集計は常に出力されます。</p>
-
-              {/* 対象イベント */}
-              <div>
-                <p className="text-sm font-bold text-gray-700 mb-2">対象イベント</p>
-                <div className="space-y-1.5">
-                  {[{ k: 'ended', l: '開催済みのみ' }, { k: 'all', l: 'すべて' }].map(o => {
-                    const active = matrixEventScope === o.k;
-                    return (
-                      <label key={o.k} className={`flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer ${active ? 'bg-indigo-50 border-indigo-300' : 'bg-gray-50 border-gray-200'}`}>
-                        <input type="radio" name="matrixScope" checked={active} onChange={() => setMatrixEventScope(o.k as any)} />
-                        <span className="text-sm text-gray-800">{o.l}</span>
-                      </label>
-                    );
-                  })}
-                </div>
-                <label className="flex items-center gap-2 mt-2 px-1 cursor-pointer">
-                  <input type="checkbox" checked={matrixOnlyWithParticipants} onChange={() => setMatrixOnlyWithParticipants(v => !v)} />
-                  <span className="text-sm text-gray-700">参加者がいない回を除外する</span>
-                </label>
-              </div>
-
-              {/* 列にするイベントの選択 */}
-              <div>
-                <div className="flex items-center gap-2 mb-2">
-                  <p className="text-sm font-bold text-gray-700">列にするイベント</p>
-                  {matrixDataLoading && <Loader2 className="w-3.5 h-3.5 animate-spin text-gray-400" />}
-                </div>
-                {(() => {
-                  const events = matrixData?.events || [];
-                  const candidates = events
-                    .filter((e: any) => (matrixEventScope === 'ended' ? e.ended : true))
-                    .filter((e: any) => matrixOnlyWithParticipants ? (e.participantCount || 0) > 0 : true)
-                    .sort((a: any, b: any) => (a.eventDate || '').localeCompare(b.eventDate || ''));
-                  if (candidates.length === 0) {
-                    return <p className="text-xs text-gray-400 py-2">{matrixDataLoading ? 'イベントを読み込み中...' : '対象となるイベントがありません'}</p>;
-                  }
-                  const candidateIds = candidates.map((e: any) => e.id);
-                  const selectedCount = candidateIds.filter((id: string) => !matrixExcludedEventIds.includes(id)).length;
-                  return (
-                    <>
-                      <div className="flex items-center justify-between mb-1.5">
-                        <span className="text-xs text-gray-500">{selectedCount}/{candidates.length} 件を選択中</span>
-                        <div className="flex gap-3">
-                          <button type="button" onClick={() => setMatrixExcludedEventIds([])} className="text-xs text-blue-600 hover:underline">全選択</button>
-                          <button type="button" onClick={() => setMatrixExcludedEventIds(candidateIds)} className="text-xs text-gray-500 hover:underline">全解除</button>
-                        </div>
-                      </div>
-                      <div className="max-h-48 overflow-y-auto border border-gray-200 rounded-lg divide-y divide-gray-100">
-                        {candidates.map((e: any) => {
-                          const checked = !matrixExcludedEventIds.includes(e.id);
-                          const md = (e.eventDate || '').substring(5).replace('-', '/');
-                          return (
-                            <label key={e.id} className="flex items-center gap-2 px-3 py-2 cursor-pointer hover:bg-gray-50">
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                onChange={() => setMatrixExcludedEventIds(prev => checked ? [...prev, e.id] : prev.filter(id => id !== e.id))}
-                              />
-                              <span className="text-xs text-gray-400 flex-shrink-0" style={{ width: '2.6rem' }}>{md}</span>
-                              <span className="text-sm text-gray-800 truncate flex-1">{e.title || '(無題)'}</span>
-                            </label>
-                          );
-                        })}
-                      </div>
-                      <p className="text-xs text-gray-400 mt-1.5">チェックしたイベントだけが列として出力されます。</p>
-                    </>
-                  );
-                })()}
-              </div>
-
-              {/* 参加希望の表示 */}
-              <div>
-                <p className="text-sm font-bold text-gray-700 mb-2">参加希望</p>
-                <label className="flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer bg-gray-50 border-gray-200">
-                  <input type="checkbox" checked={matrixShowHopeful} onChange={() => setMatrixShowHopeful(v => !v)} />
-                  <span className="text-sm text-gray-800">参加希望者を△で表示する</span>
-                </label>
-                <p className="text-xs text-gray-400 mt-1.5">担当者ではないが参加希望に登録されたメンバーを各回の列に△で表示します。</p>
-              </div>
-
-              {/* 並び順 */}
-              <div>
-                <p className="text-sm font-bold text-gray-700 mb-2">メンバーの並び順</p>
-                <div className="space-y-1.5">
-                  {[{ k: 'grade', l: '学年順' }, { k: 'academic', l: '学科順' }, { k: 'name', l: '名前順' }, { k: 'rateDesc', l: '出席率が高い順' }, { k: 'rateAsc', l: '出席率が低い順' }].map(o => {
-                    const active = matrixSort === o.k;
-                    return (
-                      <label key={o.k} className={`flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer ${active ? 'bg-indigo-50 border-indigo-300' : 'bg-gray-50 border-gray-200'}`}>
-                        <input type="radio" name="matrixSort" checked={active} onChange={() => setMatrixSort(o.k as any)} />
-                        <span className="text-sm text-gray-800">{o.l}</span>
-                      </label>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* シートの分け方 */}
-              <div>
-                <p className="text-sm font-bold text-gray-700 mb-2">シートの分け方</p>
-                <div className="space-y-1.5">
-                  {[{ k: 'none', l: '分けない（全体のみ）' }, { k: 'department', l: '部門ごと' }, { k: 'grade', l: '学年ごと' }, { k: 'academic', l: '学科ごと' }].map(o => {
-                    const active = matrixGroupBy === o.k;
-                    return (
-                      <label key={o.k} className={`flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer ${active ? 'bg-indigo-50 border-indigo-300' : 'bg-gray-50 border-gray-200'}`}>
-                        <input type="radio" name="matrixGroup" checked={active} onChange={() => setMatrixGroupBy(o.k as any)} />
-                        <span className="text-sm text-gray-800">{o.l}</span>
-                      </label>
-                    );
-                  })}
-                </div>
-                <p className="text-xs text-gray-400 mt-1.5">「全体」シートは常に出力されます</p>
-              </div>
-
-              {/* 追加する列 */}
-              <div>
-                <p className="text-sm font-bold text-gray-700 mb-2">追加する列</p>
-                <div className="grid grid-cols-2 gap-2">
-                  {[
-                    { k: 'position', l: '役職' }, { k: 'grade', l: '学年' }, { k: 'faculty', l: '学部' },
-                    { k: 'academic', l: '学科' }, { k: 'course', l: 'コース' }, { k: 'living', l: '生活状況' },
-                    { k: 'dept', l: '部門' }, { k: 'email', l: 'メール' },
-                  ].map(o => {
-                    const checked = (matrixCols as any)[o.k];
-                    return (
-                      <label key={o.k} className={`flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer ${checked ? 'bg-indigo-50 border-indigo-300 text-indigo-700' : 'bg-gray-50 border-gray-200 text-gray-700'}`}>
-                        <input type="checkbox" checked={checked} onChange={() => setMatrixCols(prev => ({ ...prev, [o.k]: !checked }))} />
-                        <span className="text-sm">{o.l}</span>
-                      </label>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-
-            <div className="p-4 border-t flex-shrink-0 flex gap-2">
-              <button
-                onClick={() => matrixCustomizeModal.requestClose()}
-                disabled={matrixExporting}
-                className="flex-1 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 text-sm font-medium disabled:opacity-50"
-              >
-                閉じる
-              </button>
-              <button
-                onClick={() => { matrixCustomizeModal.requestClose(); handleExportMatrix(); }}
-                disabled={matrixExporting}
-                className="flex-1 py-2 text-white rounded-lg disabled:opacity-50 text-sm font-bold flex items-center justify-center gap-1.5"
-                style={{ backgroundColor: '#059669' }}
-              >
-                {matrixExporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-                この設定で出力
-              </button>
-            </div>
+      {/* 出席マトリクス出力 カスタマイズ */}
+      <KwSheet
+        modal={matrixCustomizeModal}
+        title="出席マトリクスの出力"
+        locked={matrixExporting}
+        footer={
+          <div style={{ display: 'flex', gap: 10 }}>
+            <button className="kw-btn is-secondary is-block" disabled={matrixExporting} onClick={() => matrixCustomizeModal.requestClose()}>閉じる</button>
+            <button
+              className="kw-btn is-primary is-block"
+              disabled={matrixExporting}
+              onClick={() => { matrixCustomizeModal.requestClose(); handleExportMatrix(); }}
+            >
+              {matrixExporting ? <Loader2 className="animate-spin" /> : <Download />}
+              この設定で出力
+            </button>
           </div>
-        </div>,
-        document.body
-      )}
+        }
+      >
+        {/* 対象イベント */}
+        <div className="kw-field">
+          <div className="kw-label">対象イベント</div>
+          <div className="kw-group">
+            {[{ k: 'ended', l: '開催済みのみ' }, { k: 'all', l: 'すべて' }].map(o => (
+              <button key={o.k} className="kw-row" onClick={() => setMatrixEventScope(o.k as 'ended' | 'all')}>
+                <span className="kw-row-main"><b>{o.l}</b></span>
+                <span className={`kw-radio${matrixEventScope === o.k ? ' is-on' : ''}`} />
+              </button>
+            ))}
+            <button className="kw-row" onClick={() => setMatrixOnlyWithParticipants(v => !v)}>
+              <span className="kw-row-main"><b>参加者がいない回を除外する</b></span>
+              <span className={`kw-check${matrixOnlyWithParticipants ? ' is-on' : ''}`}>{matrixOnlyWithParticipants && <Check />}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* 列にするイベントの選択 */}
+        <div className="kw-field">
+          <div className="kw-label">
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              列にするイベント
+              {matrixDataLoading && <Loader2 className="animate-spin" style={{ width: 14, height: 14 }} />}
+            </span>
+          </div>
+          {(() => {
+            const events = matrixData?.events || [];
+            const candidates = events
+              .filter((e: any) => (matrixEventScope === 'ended' ? e.ended : true))
+              .filter((e: any) => matrixOnlyWithParticipants ? (e.participantCount || 0) > 0 : true)
+              .sort((a: any, b: any) => (a.eventDate || '').localeCompare(b.eventDate || ''));
+            if (candidates.length === 0) {
+              return <p className="kw-sub" style={{ padding: '0 4px' }}>{matrixDataLoading ? 'イベントを読み込み中...' : '対象となるイベントがありません'}</p>;
+            }
+            const candidateIds = candidates.map((e: any) => e.id);
+            const selectedCount = candidateIds.filter((id: string) => !matrixExcludedEventIds.includes(id)).length;
+            return (
+              <>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 4px' }}>
+                  <span className="kw-sub kw-num">{selectedCount}/{candidates.length} 件を選択中</span>
+                  <div style={{ display: 'flex', gap: 4 }}>
+                    <button type="button" className="kw-btn is-text" onClick={() => setMatrixExcludedEventIds([])}>全選択</button>
+                    <button type="button" className="kw-btn is-text is-sub" onClick={() => setMatrixExcludedEventIds(candidateIds)}>全解除</button>
+                  </div>
+                </div>
+                <div className="kw-group" style={{ maxHeight: 240, overflowY: 'auto' }}>
+                  {candidates.map((e: any) => {
+                    const checked = !matrixExcludedEventIds.includes(e.id);
+                    const md = (e.eventDate || '').substring(5).replace('-', '/');
+                    return (
+                      <button
+                        key={e.id}
+                        className="kw-row"
+                        style={{ minHeight: 52 }}
+                        onClick={() => setMatrixExcludedEventIds(prev => checked ? [...prev, e.id] : prev.filter(id => id !== e.id))}
+                      >
+                        <span className={`kw-check${checked ? ' is-on' : ''}`}>{checked && <Check />}</span>
+                        <span className="kw-sub kw-num" style={{ width: 44, flex: 'none' }}>{md}</span>
+                        <span className="kw-row-main"><b className="kw-ellip" style={{ fontWeight: 500 }}>{e.title || '(無題)'}</b></span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            );
+          })()}
+        </div>
+
+        {/* 参加希望の表示 */}
+        <div className="kw-field">
+          <div className="kw-label">参加希望</div>
+          <div className="kw-group">
+            <button className="kw-row" onClick={() => setMatrixShowHopeful(v => !v)}>
+              <span className="kw-row-main"><b>参加希望者を△で表示する</b></span>
+              <span className={`kw-switch${matrixShowHopeful ? ' is-on' : ''}`} />
+            </button>
+          </div>
+        </div>
+
+        {/* 並び順 */}
+        <div className="kw-field">
+          <div className="kw-label">メンバーの並び順</div>
+          <div className="kw-group">
+            {[{ k: 'grade', l: '学年順' }, { k: 'academic', l: '学科順' }, { k: 'name', l: '名前順' }, { k: 'rateDesc', l: '出席率が高い順' }, { k: 'rateAsc', l: '出席率が低い順' }].map(o => (
+              <button key={o.k} className="kw-row" onClick={() => setMatrixSort(o.k as typeof matrixSort)}>
+                <span className="kw-row-main"><b>{o.l}</b></span>
+                <span className={`kw-radio${matrixSort === o.k ? ' is-on' : ''}`} />
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* シートの分け方 */}
+        <div className="kw-field">
+          <div className="kw-label">シートの分け方</div>
+          <div className="kw-group">
+            {[{ k: 'none', l: '分けない（全体のみ）' }, { k: 'department', l: '部門ごと' }, { k: 'grade', l: '学年ごと' }, { k: 'academic', l: '学科ごと' }].map(o => (
+              <button key={o.k} className="kw-row" onClick={() => setMatrixGroupBy(o.k as typeof matrixGroupBy)}>
+                <span className="kw-row-main"><b>{o.l}</b></span>
+                <span className={`kw-radio${matrixGroupBy === o.k ? ' is-on' : ''}`} />
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* 追加する列 */}
+        <div className="kw-field">
+          <div className="kw-label">追加する列</div>
+          <div className="kw-chips">
+            {[
+              { k: 'position', l: '役職' }, { k: 'grade', l: '学年' }, { k: 'faculty', l: '学部' },
+              { k: 'academic', l: '学科' }, { k: 'course', l: 'コース' }, { k: 'living', l: '生活状況' },
+              { k: 'dept', l: '部門' }, { k: 'email', l: 'メール' },
+            ].map(o => {
+              const checked = (matrixCols as any)[o.k] as boolean;
+              return (
+                <button key={o.k} className={`kw-chip${checked ? ' is-on' : ''}`} aria-pressed={checked} onClick={() => setMatrixCols(prev => ({ ...prev, [o.k]: !checked }))}>
+                  {o.l}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </KwSheet>
     </div>
+  );
+}
+
+/** 下から出る窓 (body へ portal)。中身は縦スクロール、下のボタンは固定 */
+function KwSheet({ modal, title, footer, locked, children }: {
+  modal: { render: boolean; closing: boolean; requestClose: () => void };
+  title: string;
+  footer?: React.ReactNode;
+  locked?: boolean;
+  children?: React.ReactNode;
+}) {
+  if (!modal.render) return null;
+  const close = () => { if (!locked) modal.requestClose(); };
+  return createPortal(
+    <div className={`kw${modal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'transparent' }}>
+      <button className="kw-scrim" aria-label="閉じる" onClick={close} />
+      <div className="kw-sheet" style={{ gap: 16, maxHeight: '90%', paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+        <span className="kw-grab" />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <h2 style={{ flex: 1, minWidth: 0 }} className="kw-ellip">{title}</h2>
+          <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={close}><X /></button>
+        </div>
+        <div className="kw-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>{children}</div>
+        {footer}
+      </div>
+    </div>,
+    document.body
   );
 }

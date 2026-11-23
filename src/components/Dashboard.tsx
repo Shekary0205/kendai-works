@@ -2032,7 +2032,7 @@ export function Dashboard({
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'survey' && (
-        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 16px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <Survey
             organizationName={organizationName}
             organizationId={organizationId}
@@ -2057,7 +2057,7 @@ export function Dashboard({
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'equipment' && (
-        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 16px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <EquipmentManagement
             organizationName={organizationName}
             organizationId={organizationId}
@@ -2068,12 +2068,8 @@ export function Dashboard({
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'manual' && (
-        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
-          <div className="px-4 py-4">
-            <button onClick={() => window.history.back()} className="mb-3 flex items-center text-gray-600 hover:text-gray-900 text-sm">
-              <ArrowLeft className="w-4 h-4 mr-1" />戻る
-            </button>
-            <ManualManagement
+        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+          <ManualManagement
               organizationName={organizationName}
               organizationId={organizationId}
               organizationMembers={members}
@@ -2081,16 +2077,11 @@ export function Dashboard({
               currentUserRole={currentUserRole}
               onModalOpenChange={setInManualModal}
             />
-          </div>
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'schedule' && (
-        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
-          <div className="px-4 py-4">
-            <button onClick={() => window.history.back()} className="mb-3 flex items-center text-gray-600 hover:text-gray-900 text-sm">
-              <ArrowLeft className="w-4 h-4 mr-1" />戻る
-            </button>
-            <ScheduleAdjustment
+        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+          <ScheduleAdjustment
               organizationName={organizationName}
               organizationId={organizationId}
               currentUserId={userId}
@@ -2098,7 +2089,6 @@ export function Dashboard({
               currentUserRole={currentUserRole}
               onBack={() => window.history.back()}
             />
-          </div>
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'drive' && (
@@ -2144,7 +2134,7 @@ export function Dashboard({
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'members' && (
-        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 16px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <MemberManagement
             organizationName={organizationName}
             organizationId={organizationId}
@@ -2158,7 +2148,7 @@ export function Dashboard({
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'settings' && (
-        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 16px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <SettingsComponent
             organizationName={organizationName}
             organizationId={organizationId}
@@ -2173,7 +2163,7 @@ export function Dashboard({
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'adminSettings' && currentUserRole === 'admin' && (
-        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 16px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <SettingsComponent
             mode="admin"
             organizationName={organizationName}
@@ -2191,9 +2181,8 @@ export function Dashboard({
 
       {/* 議事録機能（全団体共通、フルスクリーンオーバーレイ） */}
       {showMeetingMinutes && (
-        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
-          <div className="px-4 py-4">
-            <MeetingMinutes
+        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+          <MeetingMinutes
               organizationId={organizationId}
               organizationName={organizationName}
               currentUserId={userId}
@@ -2201,20 +2190,17 @@ export function Dashboard({
               onBack={() => window.history.back()}
               onModalOpenChange={setInMeetingMinutesModal}
             />
-          </div>
         </div>
       )}
 
       {/* 部門別メンバー一覧（部門が1つ以上登録されている団体、フルスクリーンオーバーレイ） */}
       {showDeptMembers && (
-        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
-          <div className="px-4 py-4">
-            <DepartmentMembers
+        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+          <DepartmentMembers
               organizationId={organizationId}
               onBack={() => window.history.back()}
               onModalOpenChange={setInDeptMembersSubView}
             />
-          </div>
         </div>
       )}
     </div>

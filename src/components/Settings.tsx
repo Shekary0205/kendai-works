@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X, Target, Calendar, Trash2, AlertTriangle, Link, Palette, Check } from 'lucide-react';
+import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X, Target, Calendar, Trash2, AlertTriangle, Link, Palette, Check, ChevronLeft, ChevronRight, FileText, Shield, RefreshCw } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import { ThemeId, applyTheme, getAppliedTheme, saveUserTheme, getAvailableThemes, subscribeTheme, markThemeChosen } from '../utils/theme';
 import {
   isPushNotificationSupported,
@@ -35,6 +36,8 @@ interface DeleteRequest {
   approvals: string[];
   status: 'pending' | 'ready';
 }
+
+type SettingsPage = 'profile' | 'theme' | 'orgs' | 'goal' | 'busy' | 'notify' | 'join';
 
 interface SettingsProps {
   organizationName: string;
@@ -253,127 +256,6 @@ export function Settings({
   const [externalOrganizations, setExternalOrganizations] = useState<string[]>([]);
   const [newExternalOrg, setNewExternalOrg] = useState('');
 
-  // 他団体との接続（接続コード方式）。以前はチャット機能内にあったが、
-  // チャット廃止に伴い設定画面へ移設。
-  const [connections, setConnections] = useState<{ id: string; name: string; connectedAt?: string }[]>([]);
-  const [generatedConnectionCode, setGeneratedConnectionCode] = useState<string | null>(null);
-  const [isGeneratingConnCode, setIsGeneratingConnCode] = useState(false);
-  const [connectionCodeCopied, setConnectionCodeCopied] = useState(false);
-  const [connectCodeInput, setConnectCodeInput] = useState('');
-  const [isConnecting, setIsConnecting] = useState(false);
-  const [connectionError, setConnectionError] = useState<string | null>(null);
-
-  // 接続済み団体を取得
-  const fetchConnections = async () => {
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-      const res = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/connections`,
-        { headers: { Authorization: `Bearer ${session.access_token}` } }
-      );
-      const result = await res.json();
-      if (res.ok && result.success) setConnections(result.connections || []);
-    } catch (error) {
-      console.error('Failed to fetch connections:', error);
-    }
-  };
-
-  useEffect(() => {
-    fetchConnections();
-  }, [organizationId]);
-
-  // 接続コードを生成（管理者）。相手の管理者に渡して接続してもらう。
-  const handleGenerateConnectionCode = async () => {
-    try {
-      setIsGeneratingConnCode(true);
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-      const res = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/connection-code`,
-        { method: 'POST', headers: { Authorization: `Bearer ${session.access_token}` } }
-      );
-      const result = await res.json();
-      if (res.ok && result.success) {
-        setGeneratedConnectionCode(result.connectionCode);
-        setConnectionCodeCopied(false);
-      } else {
-        alert(result.error || '接続コードの生成に失敗しました');
-      }
-    } catch (error) {
-      console.error('Generate connection code error:', error);
-      alert('接続コードの生成に失敗しました');
-    } finally {
-      setIsGeneratingConnCode(false);
-    }
-  };
-
-  const handleCopyConnectionCode = async () => {
-    if (!generatedConnectionCode) return;
-    try {
-      await navigator.clipboard.writeText(generatedConnectionCode);
-      setConnectionCodeCopied(true);
-      setTimeout(() => setConnectionCodeCopied(false), 2000);
-    } catch {
-      // クリップボード非対応環境では無視
-    }
-  };
-
-  // 接続コードで他団体と接続（管理者）
-  const handleConnectWithCode = async () => {
-    const code = connectCodeInput.trim();
-    if (!code) return;
-    try {
-      setIsConnecting(true);
-      setConnectionError(null);
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-      const res = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/connect`,
-        {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ connectionCode: code }),
-        }
-      );
-      const result = await res.json();
-      if (res.ok && result.success) {
-        setConnectCodeInput('');
-        await fetchConnections();
-        alert(result.message || '団体と接続しました');
-      } else {
-        setConnectionError(result.error || '接続に失敗しました');
-      }
-    } catch (error) {
-      console.error('Connect error:', error);
-      setConnectionError('接続に失敗しました');
-    } finally {
-      setIsConnecting(false);
-    }
-  };
-
-  // 接続解除（管理者）
-  const handleDisconnectOrg = async (targetOrgId: string, name: string) => {
-    if (!confirm(`「${name}」との接続を解除しますか？`)) return;
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-      const res = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/connections/${targetOrgId}`,
-        { method: 'DELETE', headers: { Authorization: `Bearer ${session.access_token}` } }
-      );
-      const result = await res.json();
-      if (res.ok && result.success) {
-        setConnections(prev => prev.filter(o => o.id !== targetOrgId));
-      } else {
-        alert(result.error || '接続の解除に失敗しました');
-      }
-    } catch (error) {
-      console.error('Disconnect error:', error);
-      alert('接続の解除に失敗しました');
-    }
-  };
-
   // 目標・やりたいこと
   const [goals, setGoals] = useState<string>('');
   const [isSavingGoals, setIsSavingGoals] = useState(false);
@@ -399,6 +281,10 @@ export function Settings({
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   // モーダル開閉アニメーション
   const timetableModal = useAnimatedModal(showTimetable, () => setShowTimetable(false));
+  // 新デザイン: 設定の各ページ（全画面）。戻るボタンでも閉じる
+  const [page, setPage] = useState<SettingsPage | null>(null);
+  const lastPageRef = useRef<SettingsPage | null>(null);
+  const pageModal = useAnimatedModal(page !== null, () => setPage(null));
   const deleteOrgModal = useAnimatedModal(showDeleteModal, () => setShowDeleteModal(false));
   const [deleteRequest, setDeleteRequest] = useState<DeleteRequest | null>(null);
   const [isLoadingDeleteStatus, setIsLoadingDeleteStatus] = useState(false);
@@ -1409,114 +1295,69 @@ export function Settings({
     return labels[level - 1];
   };
 
-  const getBusynessColor = (level: number) => {
-    const colors = [
-      'from-green-400 to-green-600',
-      'from-blue-400 to-blue-600',
-      'from-yellow-400 to-yellow-600',
-      'from-orange-400 to-orange-600',
-      'from-red-400 to-red-600',
-    ];
-    return colors[level - 1];
-  };
+  const setRoot: React.CSSProperties = { overflow: 'visible', minHeight: '100%', maxWidth: 672, margin: '0 auto', background: 'transparent' };
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center py-12">
-        <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
+      <div className="kw" style={{ ...setRoot, display: 'grid', placeItems: 'center', color: 'var(--kw-sub)' }}>
+        <Loader2 className="animate-spin" />
       </div>
     );
   }
 
-  return (
-    <div className="space-y-6">
-      {/* ヘッダー */}
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <button
-          onClick={onBack}
-          className="flex items-center gap-2 text-gray-600 hover:text-gray-900 mb-4 transition-colors"
-        >
-          <ArrowLeft className="w-5 h-5" />
-          ダッシュボードに戻る
-        </button>
-        <div>
-          <h2 className="text-gray-900">{mode === 'admin' ? '管理者設定' : '設定'}</h2>
-          <p className="text-gray-600 mt-1 text-sm sm:text-base">
-            {mode === 'admin' ? '招待コードや団体の管理（管理者のみ）' : 'アカウント情報と通知設定を管理'}
-          </p>
-        </div>
-      </div>
+  const shownPage = page ?? lastPageRef.current;
+  const openPage = (p: SettingsPage) => { lastPageRef.current = p; setPage(p); };
+  const pageTitles: Record<SettingsPage, string> = {
+    profile: 'プロフィール設定', theme: 'テーマ・外観', orgs: '所属団体', goal: '目標・やりたいこと',
+    busy: '忙しさメーター', notify: 'プッシュ通知', join: '他の団体に参加',
+  };
+  const chev = <ChevronRight style={{ width: 18, height: 18, color: '#A3A9B5', flex: 'none' }} />;
+  const navRow = (icon: React.ReactNode, label: string, onClick: () => void, value?: React.ReactNode, danger?: boolean) => (
+    <button type="button" className="kw-row" style={{ width: '100%', textAlign: 'left', color: danger ? 'var(--kw-ng)' : undefined }} onClick={onClick}>
+      <span style={{ display: 'grid', placeItems: 'center', width: 24, flex: 'none', color: danger ? 'var(--kw-ng)' : 'var(--kw-sub)' }}>{icon}</span>
+      <span className="kw-row-main"><b>{label}</b></span>
+      {value != null && <span className="kw-sub kw-ellip" style={{ fontSize: 14, maxWidth: '45%' }}>{value}</span>}
+      {!danger && chev}
+    </button>
+  );
+  const ic = { width: 20, height: 20 };
+  const stickyBar: React.CSSProperties = { position: 'sticky', bottom: 0, zIndex: 2, background: 'linear-gradient(to top, var(--kw-bg) 70%, transparent)', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' };
+  const copyBtn = (label: string, onClick: () => void) => (
+    <button type="button" className="kw-btn is-tonal is-sm" style={{ flex: 'none' }} onClick={onClick}><Copy />{label}</button>
+  );
 
-      {/* ===== 通常の設定（mode === 'user'）===== */}
-      {mode === 'user' && (
+  // ===== 各設定ページの中身 =====
+  const renderPage = (p: SettingsPage) => {
+    if (p === 'profile') return (
       <>
-      {/* プロフィール設定 */}
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
-            <User className="w-5 h-5 text-white" />
-          </div>
-          <div>
-            <h3 className="text-gray-900">プロフィール設定</h3>
-            <p className="text-gray-600 text-sm mt-1">全ての団体で共通の設定です</p>
-          </div>
-        </div>
-
-        <div className="space-y-6">
+        <main className="kw-body" style={{ gap: 16, overflowY: 'auto', minHeight: 0, maxWidth: 672, width: '100%', margin: '0 auto' }}>
           {/* プロフィール画像 */}
-          <div>
-            <label className="block text-gray-700 mb-3">プロフィール画像</label>
-            <div className="flex items-center gap-4">
-              <div className="relative">
-                <div className="w-20 h-20 rounded-full bg-gradient-to-r from-blue-500 to-indigo-600 flex items-center justify-center overflow-hidden">
-                  {profileImage ? (
-                    <img src={profileImage} alt="Profile" className="w-full h-full object-cover" />
-                  ) : (
-                    <User className="w-10 h-10 text-white" />
-                  )}
-                </div>
-                <label className="absolute bottom-0 right-0 w-7 h-7 bg-white rounded-full shadow-lg flex items-center justify-center cursor-pointer hover:bg-gray-50 transition-colors border-2 border-gray-200">
-                  <Camera className="w-4 h-4 text-gray-600" />
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={handleImageUpload}
-                    className="hidden"
-                  />
-                </label>
+          <div style={{ display: 'grid', placeItems: 'center', padding: '8px 0' }}>
+            <div style={{ position: 'relative' }}>
+              <div style={{ width: 96, height: 96, borderRadius: '50%', background: '#E3E7EE', color: '#333A47', display: 'grid', placeItems: 'center', overflow: 'hidden' }}>
+                {profileImage ? <img src={profileImage} alt="プロフィール画像" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <User style={{ width: 44, height: 44 }} />}
               </div>
-              <div className="text-sm text-gray-600">
-                <p>クリックして画像を変更</p>
-                <p className="text-xs text-gray-500 mt-1">推奨: 正方形の画像</p>
-              </div>
+              <label aria-label="プロフィール画像を変更" style={{ position: 'absolute', right: -4, bottom: -4, width: 36, height: 36, borderRadius: '50%', background: 'var(--kw-p)', color: '#fff', display: 'grid', placeItems: 'center', border: '3px solid var(--kw-bg)', cursor: 'pointer' }}>
+                <Camera style={{ width: 16, height: 16 }} />
+                <input type="file" accept="image/*" onChange={handleImageUpload} hidden />
+              </label>
             </div>
           </div>
-
-          {/* 名前 */}
-          <div>
-            <label className="block text-gray-700 mb-2">表示名</label>
-            <input
-              type="text"
-              value={userName}
-              onChange={(e) => setUserName(e.target.value)}
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              placeholder="名前を入力"
-            />
-          </div>
-
-          {/* 所属団体 */}
-          <div>
-            <label className="block text-gray-700 mb-2">現在の団体</label>
-            <div className="px-4 py-2 bg-gray-100 rounded-lg text-gray-700">
-              {organizationName}
+          <div className="kw-form">
+            <div className="kw-form-row">
+              <label htmlFor="set-name">表示名</label>
+              <input id="set-name" type="text" value={userName} onChange={(e) => setUserName(e.target.value)} placeholder="名前を入力" />
+            </div>
+            <div className="kw-form-row">
+              <label>現在の団体</label>
+              <span className="kw-ellip" style={{ flex: 1, textAlign: 'right', color: 'var(--kw-sub)' }}>{organizationName}</span>
             </div>
           </div>
-
-          {/* 学部・学科・コース */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-gray-700 mb-2">学部</label>
+          <div className="kw-form">
+            <div className="kw-form-row">
+              <label htmlFor="set-faculty">学部</label>
               <select
+                id="set-faculty"
                 value={faculty}
                 onChange={(e) => {
                   const newFaculty = e.target.value;
@@ -1527,48 +1368,31 @@ export function Settings({
                     setGrade('');
                   }
                 }}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
               >
                 <option value="">選択してください</option>
                 {faculties.map((f) => (
                   <option key={f} value={f}>{f}</option>
                 ))}
               </select>
+              {chev}
             </div>
-            <div>
-              <label className="block text-gray-700 mb-2">学科</label>
-              <select
-                value={department}
-                onChange={(e) => setDepartment(e.target.value)}
-                disabled={!faculty}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:bg-gray-100 disabled:text-gray-500"
-              >
+            <div className="kw-form-row">
+              <label htmlFor="set-dept">学科</label>
+              <select id="set-dept" value={department} onChange={(e) => setDepartment(e.target.value)} disabled={!faculty}>
                 <option value="">選択してください</option>
                 {faculty && facultyDepartments[faculty]?.map((d) => (
                   <option key={d} value={d}>{d}</option>
                 ))}
               </select>
+              {chev}
             </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-gray-700 mb-2">コース（任意）</label>
-              <input
-                type="text"
-                value={course}
-                onChange={(e) => setCourse(e.target.value)}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                placeholder="コース名を入力"
-              />
+            <div className="kw-form-row">
+              <label htmlFor="set-course">コース</label>
+              <input id="set-course" type="text" value={course} onChange={(e) => setCourse(e.target.value)} placeholder="任意" />
             </div>
-            <div>
-              <label className="block text-gray-700 mb-2">学年</label>
-              <select
-                value={grade}
-                onChange={(e) => setGrade(e.target.value)}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              >
+            <div className="kw-form-row">
+              <label htmlFor="set-grade">学年</label>
+              <select id="set-grade" value={grade} onChange={(e) => setGrade(e.target.value)}>
                 <option value="">選択してください</option>
                 <option value="1">1年</option>
                 <option value="2">2年</option>
@@ -1581,68 +1405,38 @@ export function Settings({
                   </>
                 )}
               </select>
+              {chev}
             </div>
-
-            <div>
-              <label className="block text-gray-700 mb-2">生活状況</label>
-              <select
-                value={livingSituation}
-                onChange={(e) => setLivingSituation(e.target.value)}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              >
+          </div>
+          <div className="kw-form">
+            <div className="kw-form-row">
+              <label htmlFor="set-living">生活状況</label>
+              <select id="set-living" value={livingSituation} onChange={(e) => setLivingSituation(e.target.value)}>
                 <option value="">選択してください</option>
                 <option value="一人暮らし">一人暮らし</option>
                 <option value="実家暮らし">実家暮らし</option>
                 <option value="寮生活">寮生活</option>
               </select>
+              {chev}
             </div>
-
-            <div>
-              <label className="block text-gray-700 mb-2">誕生日（任意）</label>
-              {/* 日付入力は iOS Safari で大きく描画されがちなので、高さ・幅を明示して他の入力欄と揃える */}
-              <input
-                type="date"
-                value={birthday}
-                onChange={(e) => setBirthday(e.target.value)}
-                max="9999-12-31"
-                className="block px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                style={{ width: '100%', maxWidth: '190px', height: '40px', minHeight: 0, lineHeight: '1.25', WebkitAppearance: 'none', appearance: 'none', boxSizing: 'border-box' }}
-              />
-              <p className="text-gray-500 text-xs mt-1">団体のメンバー詳細画面に表示されます</p>
+            <div className="kw-form-row">
+              <label htmlFor="set-birthday">誕生日</label>
+              {/* 日付入力は iOS Safari で大きく描画されがちなので、独自の見た目を外して他の入力欄と揃える */}
+              <input id="set-birthday" type="date" value={birthday} onChange={(e) => setBirthday(e.target.value)} max="9999-12-31" style={{ WebkitAppearance: 'none', appearance: 'none', minWidth: 0, flex: '0 1 auto', marginLeft: 'auto', textAlign: 'right' }} />
             </div>
           </div>
-
-          <button
-            onClick={handleSaveProfile}
-            disabled={isSavingProfile}
-            className="w-full sm:w-auto px-6 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg disabled:opacity-50 flex items-center justify-center gap-2"
-          >
-            {isSavingProfile ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                保存中...
-              </>
-            ) : (
-              'プロフィールを保存'
-            )}
+        </main>
+        <div className="kw-actionbar" style={{ maxWidth: 672, width: '100%', margin: '0 auto', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' }}>
+          <button className="kw-btn is-primary" onClick={handleSaveProfile} disabled={isSavingProfile}>
+            {isSavingProfile ? <><Loader2 className="animate-spin" />保存中...</> : 'プロフィールを保存'}
           </button>
         </div>
-      </div>
+      </>
+    );
 
-      {/* テーマ・外観 (着せ替え) */}
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <div className="flex items-center gap-3 mb-4">
-          <div className="w-10 h-10 flex-shrink-0 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
-            <Palette className="w-5 h-5 text-white" />
-          </div>
-          <div className="min-w-0">
-            <h3 className="text-gray-900">テーマ・外観</h3>
-            {/* プロフィール設定の「全ての団体で共通の設定です」と対になる、適用範囲の一行説明 */}
-            <p className="text-gray-600 text-sm mt-1 break-words">「{organizationName}」だけの設定です（あなたの画面のみ）</p>
-          </div>
-        </div>
-
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: '12px' }}>
+    if (p === 'theme') return (
+      <main className="kw-body" style={{ gap: 16, overflowY: 'auto', minHeight: 0, maxWidth: 672, width: '100%', margin: '0 auto' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 12 }}>
           {/* 団体専用テーマは、所属団体 (全団体) のいずれかが条件を満たす場合、
               またはプロフィール設定「団体を追加」で該当団体名を登録している場合のみ表示。
               公開保留 (hidden) のテーマは出さないが、適用中のものだけは選択状態が分かるよう残す */}
@@ -1656,1236 +1450,512 @@ export function Settings({
                 onClick={() => handleSelectTheme(t.id)}
                 disabled={!!savingTheme}
                 aria-pressed={active}
-                className="relative text-left rounded-xl overflow-hidden transition-all"
-                style={{
-                  padding: 0,
-                  background: '#ffffff',
-                  border: `2px solid ${active ? t.colors.primary : '#e5e7eb'}`,
-                  boxShadow: active ? `0 0 0 3px ${t.colors.primary}33` : 'none',
-                  cursor: savingTheme ? 'default' : 'pointer',
-                }}
+                style={{ position: 'relative', textAlign: 'left', borderRadius: 20, overflow: 'hidden', padding: 0, background: '#ffffff', boxShadow: active ? `inset 0 0 0 3px ${t.colors.primary}` : 'none', cursor: savingTheme ? 'default' : 'pointer' }}
               >
                 {/* 配色プレビュー */}
                 {/* キャラクター画像付きのテーマは下側に余白を足し、画像がバー/色見本に被らず「床」に立つように見せる */}
-                <div className="relative" style={{ padding: t.previewImage ? '10px 10px 24px' : '10px', background: `linear-gradient(135deg, ${t.colors.soft} 0%, #ffffff 100%)` }}>
-                  <div style={{ height: '14px', borderRadius: '6px', marginBottom: '8px', background: `linear-gradient(to right, ${t.colors.primary}, ${t.colors.secondary})` }} />
-                  <div style={{ display: 'flex', gap: '6px' }}>
-                    <span style={{ width: '22px', height: '22px', borderRadius: '6px', background: t.colors.primary }} />
-                    <span style={{ width: '22px', height: '22px', borderRadius: '6px', background: t.colors.secondary }} />
-                    <span style={{ width: '22px', height: '22px', borderRadius: '6px', background: t.colors.accent }} />
-                    <span style={{ flex: 1, height: '22px', borderRadius: '6px', background: t.colors.soft, border: `1px solid ${t.colors.primary}33` }} />
+                <div style={{ position: 'relative', margin: 3, borderRadius: '17px 17px 0 0', padding: t.previewImage ? '12px 12px 26px' : '12px', background: `linear-gradient(135deg, ${t.colors.soft} 0%, #ffffff 100%)` }}>
+                  <div style={{ height: 14, borderRadius: 7, marginBottom: 8, background: `linear-gradient(to right, ${t.colors.primary}, ${t.colors.secondary})` }} />
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <span style={{ width: 22, height: 22, borderRadius: 7, background: t.colors.primary }} />
+                    <span style={{ width: 22, height: 22, borderRadius: 7, background: t.colors.secondary }} />
+                    <span style={{ width: 22, height: 22, borderRadius: 7, background: t.colors.accent }} />
+                    <span style={{ flex: 1, height: 22, borderRadius: 7, background: t.colors.soft }} />
                   </div>
                   {t.previewImage && (
-                    <img
-                      src={t.previewImage}
-                      alt=""
-                      aria-hidden="true"
-                      style={{ position: 'absolute', right: '8px', bottom: '0px', height: '50px', width: 'auto', pointerEvents: 'none' }}
-                    />
+                    <img src={t.previewImage} alt="" aria-hidden="true" style={{ position: 'absolute', right: 8, bottom: 0, height: 50, width: 'auto', pointerEvents: 'none' }} />
                   )}
                 </div>
-                <div style={{ padding: '8px 10px 10px' }}>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="flex items-center gap-2 min-w-0">
-                      <span className="text-gray-900 text-sm" style={{ fontWeight: 700 }}>{t.name}</span>
-                      {t.restrictedLabel && (
-                        <span
-                          className="rounded-full flex-shrink-0"
-                          style={{ fontSize: '10px', fontWeight: 700, padding: '1px 7px', background: t.colors.soft, color: t.colors.secondary, border: `1px solid ${t.colors.primary}55` }}
-                        >
-                          {t.restrictedLabel}
-                        </span>
-                      )}
-                    </span>
-                    {active && (
-                      saving ? (
-                        <Loader2 className="w-4 h-4 animate-spin" style={{ color: t.colors.primary }} />
-                      ) : (
-                        <span
-                          className="flex items-center justify-center rounded-full flex-shrink-0"
-                          style={{ width: '18px', height: '18px', background: t.colors.primary }}
-                        >
-                          <Check className="w-3 h-3 text-white" />
-                        </span>
-                      )
+                <div style={{ padding: '10px 14px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flexWrap: 'wrap' }}>
+                    <b style={{ fontSize: 14 }}>{t.name}</b>
+                    {t.restrictedLabel && (
+                      <span style={{ fontSize: 10, fontWeight: 700, padding: '1px 7px', borderRadius: 999, background: t.colors.soft, color: t.colors.secondary, flex: 'none' }}>{t.restrictedLabel}</span>
                     )}
-                  </div>
+                  </span>
+                  {active && (
+                    saving ? (
+                      <Loader2 className="animate-spin" style={{ width: 18, height: 18, color: t.colors.primary, flex: 'none' }} />
+                    ) : (
+                      <span style={{ width: 20, height: 20, borderRadius: '50%', background: t.colors.primary, color: '#fff', display: 'grid', placeItems: 'center', flex: 'none' }}>
+                        <Check style={{ width: 13, height: 13, strokeWidth: 3 }} />
+                      </span>
+                    )
+                  )}
                 </div>
               </button>
             );
           })}
         </div>
-
         {themeMessage && (
-          <p
-            className="break-words"
-            style={{
-              marginTop: '12px',
-              padding: '8px 12px',
-              borderRadius: '8px',
-              fontSize: '12px',
-              background: themeMessage.type === 'ok' ? 'var(--color-blue-50)' : '#fffbeb',
-              color: themeMessage.type === 'ok' ? 'var(--color-blue-800)' : '#b45309',
-              border: `1px solid ${themeMessage.type === 'ok' ? 'var(--color-blue-200)' : '#fde68a'}`,
-            }}
-          >
-            {themeMessage.text}
-          </p>
+          <div className={`kw-note${themeMessage.type === 'ok' ? ' is-info' : ''}`} style={{ overflowWrap: 'anywhere' }}>{themeMessage.text}</div>
         )}
+      </main>
+    );
 
-        <p className="text-gray-500 break-words" style={{ fontSize: '12px', marginTop: '12px' }}>
-          ここで選んだテーマはあなたの画面だけに適用され、団体の他のメンバーには影響しません。団体ごとに別のテーマを選べます（団体を選ぶ画面には、最後に開いた団体のテーマが表示されます）。「KPAL限定」などの団体専用テーマは、その団体に所属していれば、どの団体を開いているときでも選べます。
-        </p>
-      </div>
-
-      {/* 時間割設定 */}
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <div className="flex items-center gap-3 mb-4">
-          <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
-            <Calendar className="w-5 h-5 text-white" />
-          </div>
-          <div>
-            <h3 className="text-gray-900">時間割</h3>
-            <p className="text-gray-600 text-sm mt-1">授業スケジュールを設定</p>
-          </div>
-        </div>
-        <button
-          onClick={() => setShowTimetable(true)}
-          className="w-full px-6 py-3 bg-white border-2 border-blue-500 text-blue-600 rounded-lg hover:bg-blue-50 active:bg-blue-100 transition-all flex items-center justify-center gap-2"
-        >
-          <Calendar className="w-5 h-5" />
-          時間割を設定する
-        </button>
-      </div>
-
-      {/* 時間割設定モーダル
-          - 親 (Dashboard) には onModalOpenChange でタブバーを隠してもらう
-          - キーボード表示時でも下まで見えるよう、画面の「上部にピン留め」する
-            (中央寄せではなく上揃えにする)。これにより、見えなくなるのは
-            画面下のキーボードの背後で、モーダル上部とヘッダーは常に見える。
-          - 内側カードはヘッダー固定 + 残り領域スクロールの 2 段構造にし、
-            画面に収まらないコンテンツは内部スクロールで到達可能。
-          - 高さは dvh ベース (キーボード表示で縮む可視領域) に揃え、未対応
-            ブラウザは vh にフォールバック。 */}
-      {timetableModal.render && (
-        <div
-          className={`fixed top-0 left-0 right-0 bg-black/50 flex items-start justify-center z-[60] p-2 sm:p-4 h-screen ${timetableModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
-          style={{ height: '100dvh' }}
-        >
-          <div
-            className={`bg-white rounded-2xl shadow-2xl w-full max-w-4xl flex flex-col max-h-[95vh] overflow-hidden ${timetableModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
-            style={{
-              maxHeight: '95dvh',
-              // safe-area-inset-top 分だけ天面を空ける (ノッチや時刻バー回避)
-              marginTop: 'max(0px, env(safe-area-inset-top))',
-            }}
-          >
-            <div className="flex flex-col flex-1 min-h-0">
-              {/* 固定ヘッダー */}
-              <div className="flex items-center justify-between p-3 sm:p-6 pb-3 flex-shrink-0 border-b border-gray-100">
-                <div className="flex items-center gap-2 sm:gap-3">
-                  <div className="w-8 h-8 sm:w-10 sm:h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
-                    <Calendar className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-                  </div>
-                  <div>
-                    <h3 className="text-gray-900 font-semibold text-base sm:text-lg">時間割設定</h3>
-                    <p className="text-gray-600 text-xs sm:text-sm">月〜金の講義科目を設定</p>
-                  </div>
-                </div>
-                <button
-                  onClick={() => setShowTimetable(false)}
-                  className="p-2 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              {/* スクロール可能な中央領域 (テーブル + ヒント)
-                  flex-1 + overflow-y-auto でフッターとヘッダーは常時画面内に残し、
-                  入りきらない時間割は内側スクロールでアクセス可能 */}
-              <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-3">
-              {/* 時間割テーブル */}
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse" style={{ minWidth: '320px' }}>
-                  <thead>
-                    <tr>
-                      <th className="w-10 sm:w-16 p-1 sm:p-2 bg-gray-100 border border-gray-300 text-gray-700 text-xs sm:text-sm"></th>
-                      {days.map(day => (
-                        <th key={day} className="p-1 sm:p-2 bg-gray-100 border border-gray-300 text-gray-700 text-xs sm:text-sm min-w-[50px] sm:min-w-[80px]">
-                          {day}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {periods.map(period => (
-                      <tr key={period}>
-                        <td className="p-1 sm:p-2 bg-gray-50 border border-gray-300 text-center text-gray-700 font-medium text-xs sm:text-sm">
-                          {period}
-                        </td>
-                        {days.map(day => {
-                          const cellKey = `${day}-${period}`;
-                          const isEditing = editingCell === cellKey;
-                          const value = timetable[cellKey] || '';
-
-                          return (
-                            <td
-                              key={cellKey}
-                              className="p-0.5 sm:p-1 border border-gray-300 cursor-pointer hover:bg-blue-50 active:bg-blue-100 transition-colors"
-                              onClick={() => !isEditing && handleCellClick(day, period)}
-                            >
-                              {isEditing ? (
-                                <input
-                                  type="text"
-                                  value={editValue}
-                                  onChange={(e) => setEditValue(e.target.value)}
-                                  onBlur={handleCellBlur}
-                                  onKeyDown={handleCellKeyDown}
-                                  onFocus={(e) => {
-                                    // キーボード表示でフッターに飛ばされる問題対策:
-                                    // 描画後にスクロール位置を入力欄に合わせる
-                                    requestAnimationFrame(() => {
-                                      try {
-                                        e.currentTarget.scrollIntoView({ block: 'center', behavior: 'smooth' });
-                                      } catch { /* ignore */ }
-                                    });
-                                  }}
-                                  autoFocus
-                                  // iOS Safari は input の font-size が 16px 未満だと
-                                  // フォーカス時に自動ズームする。これでフッターまで
-                                  // 飛んで入力欄が見えなくなるため fontSize: 16px を強制。
-                                  // 視覚的に大きすぎないよう、スマホでは transform で
-                                  // 実際の表示は小さくする (87.5% ≒ 14px 相当)。
-                                  style={{ fontSize: '16px' }}
-                                  className="w-full px-1 sm:px-2 py-1 border border-blue-500 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
-                                  placeholder="科目名"
-                                />
-                              ) : (
-                                <div className="min-h-[36px] sm:min-h-[40px] px-1 py-1 flex items-center justify-center">
-                                  {value ? (
-                                    <span className="text-gray-900 text-xs sm:text-sm text-center break-all leading-tight">{value}</span>
-                                  ) : (
-                                    <span className="text-gray-300 text-xs">+</span>
-                                  )}
-                                </div>
-                              )}
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              <p className="text-gray-500 text-xs mt-3 sm:hidden">※ セルをタップして科目名を入力</p>
-              </div>
-              {/* / スクロール領域ここまで */}
-
-              {/* 固定フッター (キャンセル / 保存) */}
-              <div className="flex flex-col sm:flex-row gap-2 sm:gap-3 justify-end p-3 sm:p-6 pt-3 flex-shrink-0 border-t border-gray-100 bg-white">
-                <button
-                  onClick={() => setShowTimetable(false)}
-                  className="px-4 sm:px-6 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors text-sm sm:text-base"
-                >
-                  キャンセル
-                </button>
-                <button
-                  onClick={async () => {
-                    await handleSaveTimetable();
-                    setShowTimetable(false);
-                  }}
-                  disabled={isSavingTimetable}
-                  className="px-4 sm:px-6 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg disabled:opacity-50 flex items-center justify-center gap-2 text-sm sm:text-base"
-                >
-                  {isSavingTimetable ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      保存中...
-                    </>
-                  ) : (
-                    '時間割を保存'
-                  )}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 所属団体 */}
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
-            <Building2 className="w-5 h-5 text-white" />
-          </div>
-          <div>
-            <h3 className="text-gray-900">所属団体</h3>
-            <p className="text-gray-600 text-sm mt-1">参加している団体を管理</p>
-          </div>
-        </div>
-
-        <div className="space-y-4">
-          {/* 所属団体一覧 */}
-          {(userOrganizations.length > 0 || externalOrganizations.length > 0) ? (
-            <div className="space-y-2">
-              {/* アプリ内団体 */}
-              {userOrganizations.map((org) => (
-                <div key={`app-${org.id}`} className="flex items-center gap-3 px-4 py-3 bg-gray-50 rounded-lg">
-                  <Building2 className="w-5 h-5 text-blue-500" />
-                  <span className="text-gray-900">{org.name}</span>
-                </div>
-              ))}
-              {/* 外部団体 */}
-              {externalOrganizations.map((org) => (
-                <div key={`ext-${org}`} className="flex items-center justify-between px-4 py-3 bg-gray-50 rounded-lg">
-                  <div className="flex items-center gap-3">
-                    <Building2 className="w-5 h-5 text-blue-500" />
-                    <span className="text-gray-900">{org}</span>
-                  </div>
-                  <button
-                    onClick={() => handleRemoveExternalOrg(org)}
-                    className="p-1 text-gray-400 hover:text-red-500 transition-colors"
-                    title="削除"
-                  >
-                    <X className="w-5 h-5" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-gray-500 text-sm px-4 py-3 bg-gray-50 rounded-lg">
-              所属団体はありません
-            </p>
+    if (p === 'orgs') return (
+      <main className="kw-body" style={{ gap: 16, overflowY: 'auto', minHeight: 0, maxWidth: 672, width: '100%', margin: '0 auto' }}>
+        <div className="kw-group">
+          {userOrganizations.length === 0 && externalOrganizations.length === 0 && (
+            <div className="kw-row"><span className="kw-row-main"><span>所属団体はありません</span></span></div>
           )}
-
-          {/* 団体追加フォーム */}
-          <div>
-            <p className="text-gray-500 text-sm mb-2">団体を追加</p>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={newExternalOrg}
-                onChange={(e) => setNewExternalOrg(e.target.value)}
-                onKeyPress={(e) => e.key === 'Enter' && handleAddExternalOrg()}
-                placeholder="団体名を入力"
-                className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              />
-              <button
-                onClick={handleAddExternalOrg}
-                disabled={!newExternalOrg.trim()}
-                className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1"
-              >
-                <Plus className="w-4 h-4" />
-                追加
-              </button>
+          {/* アプリ内団体 */}
+          {userOrganizations.map((org) => (
+            <div key={`app-${org.id}`} className="kw-row">
+              <Building2 style={{ ...ic, color: 'var(--kw-sub)', flex: 'none' }} />
+              <span className="kw-row-main"><b style={{ overflowWrap: 'anywhere' }}>{org.name}</b></span>
             </div>
-          </div>
-
+          ))}
+          {/* 外部団体 */}
+          {externalOrganizations.map((org) => (
+            <div key={`ext-${org}`} className="kw-row" style={{ paddingRight: 8 }}>
+              <Building2 style={{ ...ic, color: 'var(--kw-sub)', flex: 'none' }} />
+              <span className="kw-row-main"><b style={{ overflowWrap: 'anywhere' }}>{org}</b></span>
+              <button type="button" className="kw-icon-btn is-bare" aria-label={`${org}を削除`} onClick={() => handleRemoveExternalOrg(org)}><X /></button>
+            </div>
+          ))}
         </div>
-      </div>
-
-      {/* 他団体との接続 */}
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
-            <Link className="w-5 h-5 text-white" />
-          </div>
-          <div>
-            <h3 className="text-gray-900">他団体との接続</h3>
-            <p className="text-gray-600 text-sm mt-1">接続すると、プロジェクトやスケジュールで他団体のメンバーと連携できます</p>
-          </div>
-        </div>
-
-        <div className="space-y-4">
-          {/* 接続済み団体一覧 */}
-          <div>
-            <p className="text-gray-500 text-sm mb-2">接続済みの団体</p>
-            {connections.length > 0 ? (
-              <div className="space-y-2">
-                {connections.map((org) => (
-                  <div key={org.id} className="flex items-center justify-between px-4 py-3 bg-gray-50 rounded-lg">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <Building2 className="w-5 h-5 text-blue-500 flex-shrink-0" />
-                      <span className="text-gray-900 truncate">{org.name}</span>
-                    </div>
-                    {isAdmin && (
-                      <button
-                        onClick={() => handleDisconnectOrg(org.id, org.name)}
-                        className="px-3 py-1 text-xs border border-gray-300 rounded-lg hover:bg-gray-100 transition-colors flex-shrink-0"
-                        style={{ color: '#dc2626' }}
-                      >
-                        解除
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-gray-500 text-sm px-4 py-3 bg-gray-50 rounded-lg">接続済みの団体はありません</p>
-            )}
-          </div>
-
-          {isAdmin ? (
-            <>
-              {/* 接続コードを入力して接続 */}
-              <div>
-                <p className="text-gray-500 text-sm mb-2">接続コードを入力して接続</p>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={connectCodeInput}
-                    onChange={(e) => { setConnectCodeInput(e.target.value); setConnectionError(null); }}
-                    onKeyPress={(e) => e.key === 'Enter' && handleConnectWithCode()}
-                    placeholder="接続コードを入力"
-                    className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                  />
-                  <button
-                    onClick={handleConnectWithCode}
-                    disabled={!connectCodeInput.trim() || isConnecting}
-                    className="px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-1"
-                  >
-                    {isConnecting ? <Loader2 className="w-4 h-4 animate-spin" /> : '接続する'}
-                  </button>
-                </div>
-                {connectionError && <p className="text-sm mt-2" style={{ color: '#dc2626' }}>{connectionError}</p>}
-              </div>
-
-              {/* 接続コードを生成して相手に渡す */}
-              <div>
-                <p className="text-gray-500 text-sm mb-2">接続コードを生成して相手の管理者に渡す</p>
-                {generatedConnectionCode ? (
-                  <div className="flex items-center justify-between px-4 py-3 bg-gray-50 rounded-lg gap-2">
-                    <span className="text-gray-900" style={{ fontFamily: 'monospace', letterSpacing: '0.1em' }}>{generatedConnectionCode}</span>
-                    <button
-                      onClick={handleCopyConnectionCode}
-                      className="px-3 py-1 text-xs text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-100 transition-colors flex items-center gap-1 flex-shrink-0"
-                    >
-                      {connectionCodeCopied ? (
-                        <><CheckCircle2 className="w-4 h-4" style={{ color: '#16a34a' }} />コピー済み</>
-                      ) : (
-                        <><Copy className="w-4 h-4" />コピー</>
-                      )}
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    onClick={handleGenerateConnectionCode}
-                    disabled={isGeneratingCode}
-                    className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors disabled:opacity-50 flex items-center gap-1"
-                  >
-                    {isGeneratingConnCode ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-                    接続コードを生成
-                  </button>
-                )}
-                <p className="text-gray-400 text-xs mt-2">コードは24時間有効です。相手の管理者がこのコードを入力すると接続されます。</p>
-              </div>
-            </>
-          ) : (
-            <p className="text-gray-400 text-xs">接続の追加・解除は管理者のみ行えます。</p>
-          )}
-        </div>
-      </div>
-
-      {/* 目標・やりたいこと */}
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
-            <Target className="w-5 h-5 text-white" />
-          </div>
-          <div>
-            <h3 className="text-gray-900">目標・やりたいこと</h3>
-            <p className="text-gray-600 text-sm mt-1">あなたの目標や挑戦したいことを設定</p>
+        {/* 団体追加フォーム */}
+        <div className="kw-field">
+          <div className="kw-label">団体を追加</div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <input type="text" className="kw-input" aria-label="団体名" style={{ flex: 1, minWidth: 0 }} value={newExternalOrg} onChange={(e) => setNewExternalOrg(e.target.value)} onKeyPress={(e) => e.key === 'Enter' && handleAddExternalOrg()} placeholder="団体名を入力" />
+            <button type="button" className="kw-btn is-tonal" style={{ flex: 'none' }} onClick={handleAddExternalOrg} disabled={!newExternalOrg.trim()}><Plus />追加</button>
           </div>
         </div>
+      </main>
+    );
 
-        <div className="space-y-4">
-          <textarea
-            value={goals}
-            onChange={(e) => setGoals(e.target.value)}
-            placeholder="ここに入力してください"
-            rows={4}
-            className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none"
-          />
-          <button
-            onClick={handleSaveGoals}
-            disabled={isSavingGoals}
-            className="w-full sm:w-auto px-6 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg disabled:opacity-50 flex items-center justify-center gap-2"
-          >
-            {isSavingGoals ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                保存中...
-              </>
-            ) : (
-              '目標を保存'
-            )}
+    if (p === 'goal') return (
+      <>
+        <main className="kw-body" style={{ gap: 16, overflowY: 'auto', minHeight: 0, maxWidth: 672, width: '100%', margin: '0 auto' }}>
+          <textarea className="kw-input" aria-label="目標・やりたいこと" value={goals} onChange={(e) => setGoals(e.target.value)} placeholder="ここに入力してください" rows={8} style={{ height: 'auto', padding: '16px 18px', lineHeight: 1.7 }} />
+        </main>
+        <div className="kw-actionbar" style={{ maxWidth: 672, width: '100%', margin: '0 auto', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' }}>
+          <button className="kw-btn is-primary" onClick={handleSaveGoals} disabled={isSavingGoals}>
+            {isSavingGoals ? <><Loader2 className="animate-spin" />保存中...</> : '目標を保存'}
           </button>
         </div>
-      </div>
+      </>
+    );
 
-      {/* 忙しさメーター */}
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
-            <Activity className="w-5 h-5 text-white" />
+    if (p === 'busy') return (
+      <main className="kw-body" style={{ gap: 16, overflowY: 'auto', minHeight: 0, maxWidth: 672, width: '100%', margin: '0 auto' }}>
+        <div className="kw-card" style={{ gap: 18 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+            <span className="kw-sub">現在のレベル</span>
+            <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              {isSavingBusyness && <Loader2 className="animate-spin" style={{ width: 16, height: 16, color: 'var(--kw-sub)' }} />}
+              <b style={{ fontSize: 20 }}>{getBusynessLabel(busynessLevel)}</b>
+            </span>
           </div>
-          <div className="flex items-center gap-2">
-            <h3 className="text-gray-900">忙しさメーター</h3>
-            {isSavingBusyness && (
-              <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
-            )}
+          <div className="kw-seg" role="group" aria-label="忙しさ">
+            {[1, 2, 3, 4, 5].map(n => (
+              <button key={n} type="button" className={busynessLevel === n ? 'is-on' : ''} aria-pressed={busynessLevel === n} aria-label={getBusynessLabel(n)} onClick={() => handleSaveBusyness(n)}>{n}</button>
+            ))}
           </div>
-        </div>
-
-        <div className="space-y-4">
-          <p className="text-gray-600 text-sm sm:text-base">
-            現在の大学生活の忙しさを設定してください。メンバーがあなたの状況を理解するのに役立ちます。
-          </p>
-
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-gray-700">現在のレベル:</span>
-              <span className={`px-4 py-2 bg-gradient-to-r ${getBusynessColor(busynessLevel)} text-white rounded-lg shadow-md`}>
-                {getBusynessLabel(busynessLevel)}
-              </span>
-            </div>
-
-            <input
-              type="range"
-              min="1"
-              max="5"
-              value={busynessLevel}
-              onChange={(e) => handleSaveBusyness(Number(e.target.value))}
-              className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer slider"
-              style={{
-                background: `linear-gradient(to right,
-                  #10b981 0%,
-                  #3b82f6 25%,
-                  #eab308 50%,
-                  #f97316 75%,
-                  #ef4444 100%)`
-              }}
-            />
-
-            <div className="flex justify-between text-xs text-gray-500">
-              <span>余裕</span>
-              <span>普通</span>
-              <span>忙しい</span>
-            </div>
+          <div className="kw-sub" style={{ display: 'flex', justifyContent: 'space-between' }}>
+            <span>余裕</span>
+            <span>普通</span>
+            <span>忙しい</span>
           </div>
         </div>
-      </div>
+      </main>
+    );
 
-      {/* プッシュ通知設定 */}
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
-            <Smartphone className="w-5 h-5 text-white" />
-          </div>
-          <div>
-            <h3 className="text-gray-900">プッシュ通知</h3>
-            <p className="text-gray-500 text-sm">アプリを開いていなくても通知を受け取れます（全団体共通）</p>
-          </div>
-        </div>
-
+    if (p === 'notify') return (
+      <main className="kw-body" style={{ gap: 16, overflowY: 'auto', minHeight: 0, maxWidth: 672, width: '100%', margin: '0 auto' }}>
         {!pushNotificationSupported ? (
-          <div className="p-4 bg-yellow-50 border border-yellow-200 rounded-lg">
-            <p className="text-yellow-800 text-sm">
-              お使いのブラウザはプッシュ通知に対応していません。
-              Chrome、Firefox、Edgeなどの最新ブラウザをご利用ください。
-            </p>
-          </div>
+          <div className="kw-note">お使いのブラウザはプッシュ通知に対応していません</div>
         ) : (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between p-4 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors">
-              <div className="flex-1">
-                <p className="text-gray-900">プッシュ通知を受け取る</p>
-                <p className="text-gray-600 text-sm mt-1">
-                  オンにすると、アプリを閉じていてもお知らせを受け取れます（所属する全団体共通）。
-                </p>
-              </div>
-              <button
-                onClick={handleTogglePushNotification}
-                disabled={isTogglingPush}
-                className={`relative w-12 h-6 rounded-full transition-colors ${
-                  pushNotificationEnabled ? 'bg-blue-500' : 'bg-gray-300'
-                } ${isTogglingPush ? 'opacity-50' : ''}`}
-              >
-                {isTogglingPush ? (
-                  <div className="absolute inset-0 flex items-center justify-center">
-                    <Loader2 className="w-4 h-4 animate-spin text-white" />
-                  </div>
-                ) : (
-                  <div
-                    className={`absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full transition-transform ${
-                      pushNotificationEnabled ? 'transform translate-x-6' : ''
-                    }`}
-                  />
-                )}
-              </button>
+          <div className="kw-group">
+            <div className="kw-row">
+              <span className="kw-row-main"><b>プッシュ通知を受け取る</b><span>所属する全団体共通</span></span>
+              {isTogglingPush && <Loader2 className="animate-spin" style={{ width: 18, height: 18, color: 'var(--kw-sub)' }} />}
+              <button type="button" role="switch" aria-checked={pushNotificationEnabled} aria-label="プッシュ通知を受け取る" className={`kw-switch${pushNotificationEnabled ? ' is-on' : ''}`} onClick={handleTogglePushNotification} disabled={isTogglingPush} style={{ opacity: isTogglingPush ? 0.5 : 1 }} />
             </div>
-
-            {/* ネイティブアプリではこの警告は表示しない（Web Notification APIに依存するため） */}
-            {!isNativeApp() && getNotificationPermission() === 'denied' && (
-              <div className="p-4 bg-red-50 border border-red-200 rounded-lg">
-                <p className="text-red-800 text-sm">
-                  通知がブロックされています。ブラウザの設定から通知を許可してください。
-                </p>
-              </div>
-            )}
-
           </div>
         )}
-
+        {/* ネイティブアプリではこの警告は表示しない（Web Notification APIに依存するため） */}
+        {pushNotificationSupported && !isNativeApp() && getNotificationPermission() === 'denied' && (
+          <div className="kw-note">通知がブロックされています。ブラウザの設定から許可してください</div>
+        )}
         {/* 機能ごとの通知オン/オフ */}
-        <div className="mt-4 pt-4 border-t border-gray-100">
-          <p className="text-gray-900 mb-1">通知する機能</p>
-          <p className="text-gray-600 text-sm mb-3">
-            オフにした機能は、アプリ内のお知らせもプッシュ通知も届かなくなります。
-          </p>
-          <div className="space-y-2">
+        <section className="kw-sec">
+          <div className="kw-sec-h"><h2>通知する機能</h2></div>
+          <div className="kw-group">
             {NOTIF_FEATURES.map(f => (
-              <div key={f.key} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
-                <span className="text-gray-800 text-sm">{f.label}</span>
-                <button
-                  onClick={() => handleToggleNotifPref(f.key)}
-                  disabled={savingNotifKey === f.key}
-                  className={`relative w-12 h-6 rounded-full transition-colors flex-shrink-0 ${
-                    notifPrefs[f.key] ? 'bg-blue-500' : 'bg-gray-300'
-                  } ${savingNotifKey === f.key ? 'opacity-50' : ''}`}
-                >
-                  <div
-                    className={`absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full transition-transform ${
-                      notifPrefs[f.key] ? 'transform translate-x-6' : ''
-                    }`}
-                  />
-                </button>
+              <div key={f.key} className="kw-row" style={{ minHeight: 58 }}>
+                <span className="kw-row-main"><b>{f.label}</b></span>
+                <button type="button" role="switch" aria-checked={!!notifPrefs[f.key]} aria-label={f.label} className={`kw-switch${notifPrefs[f.key] ? ' is-on' : ''}`} onClick={() => handleToggleNotifPref(f.key)} disabled={savingNotifKey === f.key} style={{ opacity: savingNotifKey === f.key ? 0.5 : 1 }} />
               </div>
             ))}
           </div>
-        </div>
-      </div>
+        </section>
+      </main>
+    );
 
-      {/* セキュリティ */}
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
-            <Lock className="w-5 h-5 text-white" />
+    // 他の団体に参加
+    return (
+      <>
+        <main className="kw-body" style={{ gap: 16, overflowY: 'auto', minHeight: 0, maxWidth: 672, width: '100%', margin: '0 auto' }}>
+          <div className="kw-field">
+            <div className="kw-label">招待コード</div>
+            <input type="text" className="kw-input" aria-label="招待コード" value={joinInviteCode} onChange={(e) => setJoinInviteCode(e.target.value.toUpperCase())} placeholder="招待コードを入力" maxLength={8} autoCapitalize="characters" autoComplete="off" style={{ textTransform: 'uppercase', letterSpacing: '0.12em', fontWeight: 600 }} />
           </div>
-          <h3 className="text-gray-900">セキュリティ</h3>
+        </main>
+        <div className="kw-actionbar" style={{ maxWidth: 672, width: '100%', margin: '0 auto', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' }}>
+          <button className="kw-btn is-primary" onClick={handleJoinOrganization} disabled={isJoining || !joinInviteCode.trim()}>{isJoining ? '参加中...' : '参加'}</button>
         </div>
-
-        <div className="space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-gray-50 rounded-lg">
-            <div>
-              <p className="text-gray-900">パスワード</p>
-              <p className="text-gray-600 text-sm mt-1">
-                パスワードを変更してアカウントのセキュリティを強化
-              </p>
-            </div>
-            <button
-              onClick={handlePasswordReset}
-              disabled={isResettingPassword}
-              className="px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 whitespace-nowrap flex items-center gap-2"
-            >
-              {isResettingPassword ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  送信中...
-                </>
-              ) : (
-                'パスワードリセット'
-              )}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* 他の団体に参加 */}
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
-            <UserPlus className="w-5 h-5 text-white" />
-          </div>
-          <h3 className="text-gray-900">他の団体に参加</h3>
-        </div>
-
-        <div className="space-y-4">
-          <p className="text-gray-600 text-sm">
-            招待コードを入力して、新しい団体に参加できます
-          </p>
-          <div className="flex flex-col sm:flex-row gap-2">
-            <input
-              type="text"
-              value={joinInviteCode}
-              onChange={(e) => setJoinInviteCode(e.target.value.toUpperCase())}
-              placeholder="招待コードを入力"
-              maxLength={8}
-              className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent uppercase"
-            />
-            <button
-              onClick={handleJoinOrganization}
-              disabled={isJoining || !joinInviteCode.trim()}
-              className="px-6 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
-            >
-              {isJoining ? '参加中...' : '参加'}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* アカウント削除（危険操作） */}
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 border border-red-100">
-        <div className="flex items-center gap-3 mb-4">
-          <div className="w-10 h-10 bg-red-100 rounded-xl flex items-center justify-center">
-            <Trash2 className="w-5 h-5 text-red-600" />
-          </div>
-          <div>
-            <h3 className="text-gray-900">アカウント削除</h3>
-            <p className="text-gray-600 text-sm mt-1">アカウントとデータを完全に削除します</p>
-          </div>
-        </div>
-        <div className="p-4 bg-red-50 rounded-lg mb-4">
-          <p className="text-red-800 text-sm">
-            この操作は取り消せません。プロフィール・所属・通知などのデータが完全に削除され、すべての団体から退出します。
-          </p>
-        </div>
-        <button
-          onClick={() => { setDeleteAccountConfirmText(''); setShowDeleteAccountModal(true); }}
-          className="px-4 py-2 text-white rounded-lg transition-colors"
-          style={{ backgroundColor: '#dc2626' }}
-        >
-          アカウントを削除
-        </button>
-      </div>
-
-      {/* アカウント削除 確認モーダル */}
-      {showDeleteAccountModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50"
-          onClick={() => !isDeletingAccount && setShowDeleteAccountModal(false)}
-        >
-          <div
-            className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center gap-3 mb-4">
-              <div className="w-10 h-10 bg-red-100 rounded-full flex items-center justify-center">
-                <AlertTriangle className="w-5 h-5 text-red-600" />
-              </div>
-              <h3 className="text-gray-900 font-bold">本当に削除しますか？</h3>
-            </div>
-            <p className="text-gray-600 text-sm mb-4">
-              この操作は取り消せません。続行するには、下の入力欄に「削除」と入力してください。
-            </p>
-            <input
-              type="text"
-              value={deleteAccountConfirmText}
-              onChange={(e) => setDeleteAccountConfirmText(e.target.value)}
-              placeholder="削除"
-              className="block w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-red-500 focus:border-red-500 outline-none mb-4"
-              style={{ fontSize: '16px' }}
-            />
-            <div className="flex gap-3">
-              <button
-                onClick={() => setShowDeleteAccountModal(false)}
-                disabled={isDeletingAccount}
-                className="flex-1 px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors disabled:opacity-50"
-              >
-                キャンセル
-              </button>
-              <button
-                onClick={handleDeleteAccount}
-                disabled={isDeletingAccount || deleteAccountConfirmText.trim() !== '削除'}
-                className="flex-1 px-4 py-2 text-white rounded-lg transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
-                style={{ backgroundColor: '#dc2626' }}
-              >
-                {isDeletingAccount ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    削除中...
-                  </>
-                ) : (
-                  '削除する'
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
       </>
-      )}
-      {/* ===== ここまで通常の設定 ===== */}
+    );
+  };
 
-      {/* ===== 管理者設定（mode === 'admin' のみ）===== */}
-      {/* 管理者設定: 招待コード・招待リンク */}
-      {mode === 'admin' && isAdmin && (
-        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-          <div className="flex items-center gap-3 mb-6">
-            <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
-              <Key className="w-5 h-5 text-white" />
-            </div>
-            <h3 className="text-gray-900">管理者設定</h3>
+  const permanentCode = inviteCodes.find((c: any) => c.permanent);
+  const tempCodes = inviteCodes.filter((c: any) => !c.permanent && !(c.expiresAt && new Date(c.expiresAt) < new Date()));
+  const permanentLink = inviteLinks.find((l: any) => l.permanent);
+  const permUrl = permanentLink ? `${window.location.origin}${window.location.pathname}?invite=${permanentLink.token}` : '';
+  const tempLinks = inviteLinks.filter((link: any) => !link.permanent && !(link.expiresAt && new Date(link.expiresAt) < new Date()));
+
+  return (
+    <div className="kw kw-enter" style={setRoot}>
+      <header className="kw-top is-sub">
+        <button className="kw-icon-btn" aria-label="戻る" onClick={onBack}><ChevronLeft /></button>
+        <h1>{mode === 'admin' ? '管理者設定' : '設定'}</h1>
+        <span className="kw-top-space" />
+      </header>
+
+      {/* ===== 通常の設定（mode === 'user'）===== */}
+      {mode === 'user' && (
+        <main className="kw-body" style={{ gap: 20 }}>
+          {/* プロフィール */}
+          <button type="button" className="kw-card kw-press" style={{ flexDirection: 'row', alignItems: 'center', gap: 16, textAlign: 'left', background: 'var(--kw-surface)' }} onClick={() => openPage('profile')}>
+            <span style={{ width: 60, height: 60, borderRadius: '50%', background: '#E3E7EE', color: '#333A47', display: 'grid', placeItems: 'center', overflow: 'hidden', flex: 'none' }}>
+              {profileImage ? <img src={profileImage} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <User style={{ width: 28, height: 28 }} />}
+            </span>
+            <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+              <b className="kw-ellip" style={{ fontSize: 18 }}>{userName || currentUser}</b>
+              <span className="kw-sub kw-ellip">{organizationName}</span>
+            </span>
+            {chev}
+          </button>
+
+          <div className="kw-group">
+            {navRow(<User style={ic} />, 'プロフィール設定', () => openPage('profile'))}
+            {navRow(<Palette style={ic} />, 'テーマ・外観', () => openPage('theme'))}
+            {navRow(<Calendar style={ic} />, '時間割', () => setShowTimetable(true))}
+            {navRow(<Building2 style={ic} />, '所属団体', () => openPage('orgs'), userOrganizations.length + externalOrganizations.length)}
+            {navRow(<Target style={ic} />, '目標・やりたいこと', () => openPage('goal'))}
+            {navRow(<Activity style={ic} />, '忙しさメーター', () => openPage('busy'), getBusynessLabel(busynessLevel))}
           </div>
 
-          <div className="space-y-4">
-            {/* 無期限(永続)招待コード */}
-            <div className="p-4 bg-indigo-50 rounded-lg">
-              <div className="flex items-center gap-2 mb-1">
-                <Key className="w-4 h-4 text-indigo-600" />
-                <p className="text-gray-900">無期限の招待コード</p>
-              </div>
-              <p className="text-gray-600 text-sm mb-3">
-                任意の英数字（4〜12文字）で、何度でも無期限に使える招待コードを設定できます。
-              </p>
-              {(() => {
-                const current = inviteCodes.find((c: any) => c.permanent);
-                return current ? (
-                  <div className="flex items-center justify-between p-3 bg-white rounded-lg border border-indigo-200 mb-3">
-                    <div>
-                      <p className="text-xs text-gray-500">現在のコード</p>
-                      <p className="text-lg font-mono font-bold tracking-widest text-indigo-700">{current.code}</p>
-                    </div>
-                    <button
-                      onClick={() => handleCopyCode(current.code)}
-                      className="px-3 py-2 bg-indigo-600 text-white rounded-lg text-sm hover:bg-indigo-700 transition-colors whitespace-nowrap"
-                    >
-                      {copiedCode === current.code ? 'コピー済み' : 'コピー'}
-                    </button>
-                  </div>
-                ) : (
-                  <p className="text-sm text-gray-500 mb-3">まだ設定されていません</p>
-                );
-              })()}
-              <div className="flex flex-col sm:flex-row gap-2">
-                <input
-                  type="text"
-                  value={permanentCodeInput}
-                  onChange={(e) => setPermanentCodeInput(e.target.value.toUpperCase())}
-                  placeholder="例: ABC123"
-                  maxLength={12}
-                  autoCapitalize="characters"
-                  autoComplete="off"
-                  className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 tracking-widest font-mono"
-                  style={{ fontSize: '16px' }}
-                  disabled={settingPermanent}
-                />
-                <button
-                  onClick={handleSetPermanentCode}
-                  disabled={settingPermanent || !permanentCodeInput.trim()}
-                  className="px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md disabled:opacity-50 whitespace-nowrap"
-                >
-                  {settingPermanent ? '設定中...' : '設定する'}
-                </button>
-              </div>
-            </div>
+          <div className="kw-group">
+            {navRow(<Smartphone style={ic} />, 'プッシュ通知', () => openPage('notify'), pushNotificationSupported ? (pushNotificationEnabled ? 'オン' : 'オフ') : undefined)}
+            <button type="button" className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={handlePasswordReset} disabled={isResettingPassword}>
+              <span style={{ display: 'grid', placeItems: 'center', width: 24, flex: 'none', color: 'var(--kw-sub)' }}><Lock style={ic} /></span>
+              <span className="kw-row-main"><b>パスワードリセット</b></span>
+              {isResettingPassword ? <Loader2 className="animate-spin" style={{ width: 18, height: 18, color: 'var(--kw-sub)' }} /> : chev}
+            </button>
+            {navRow(<UserPlus style={ic} />, '他の団体に参加', () => openPage('join'))}
+          </div>
 
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-gray-50 rounded-lg">
-              <div>
-                <p className="text-gray-900">招待コード生成（30日間）</p>
-                <p className="text-gray-600 text-sm mt-1">
-                  新しいメンバーを招待するための使い切りコードを生成
-                </p>
-              </div>
-              <button
-                onClick={handleGenerateInviteCode}
-                className="px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg"
-                disabled={isGeneratingCode}
-              >
-                {isGeneratingCode ? '生成中...' : '招待コード生成'}
-              </button>
-            </div>
+          {/* 規約・ポリシー */}
+          <div className="kw-group">
+            {navRow(<FileText style={ic} />, '利用規約', () => setOpenLegalDoc('terms'))}
+            {navRow(<Shield style={ic} />, 'プライバシーポリシー', () => setOpenLegalDoc('privacy'))}
+          </div>
 
-            <div className="space-y-2">
-              {inviteCodes.filter((c: any) => !c.permanent && !(c.expiresAt && new Date(c.expiresAt) < new Date())).map((code) => (
-                <div key={code.code} className="flex items-center justify-between p-4 bg-gray-50 rounded-lg">
-                  <div>
-                    <p className="text-gray-900">コード: {code.code}</p>
-                    <p className="text-gray-600 text-sm mt-1">
-                      有効期限: {formatDate(code.expiresAt)}
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => handleCopyCode(code.code)}
-                    className="px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg"
-                  >
-                    {copiedCode === code.code ? 'コピーしました' : 'コピー'}
-                  </button>
-                </div>
-              ))}
-            </div>
+          {/* アカウント削除（危険操作） */}
+          <div className="kw-group">
+            {navRow(<Trash2 style={ic} />, 'アカウントを削除', () => { setDeleteAccountConfirmText(''); setShowDeleteAccountModal(true); }, undefined, true)}
+          </div>
+        </main>
+      )}
 
-            {/* 無期限の招待リンク（団体ごとに1つ・何度でも使用可） */}
-            <div className="border-t border-gray-200 pt-4 mt-4">
-              {(() => {
-                const permanentLink = inviteLinks.find((l: any) => l.permanent);
-                const permUrl = permanentLink ? `${window.location.origin}${window.location.pathname}?invite=${permanentLink.token}` : '';
-                return (
+      {/* ===== 管理者設定（mode === 'admin' のみ）: 招待コード・招待リンク・団体削除 ===== */}
+      {mode === 'admin' && isAdmin && (
+        <main className="kw-body" style={{ gap: 24 }}>
+          {/* 無期限(永続)招待コード */}
+          <section className="kw-sec">
+            <div className="kw-sec-h"><h2>無期限の招待コード</h2></div>
+            <div className="kw-card" style={{ gap: 14 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                {permanentCode ? (
                   <>
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-lg" style={{ backgroundColor: '#ecfdf5' }}>
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <Link className="w-4 h-4" style={{ color: '#059669' }} />
-                          <p className="text-gray-900">無期限の招待リンク</p>
-                        </div>
-                        <p className="text-gray-600 text-sm mt-1">
-                          有効期限なし・何度でも使えるリンクです（団体につき1つ）。
-                        </p>
-                      </div>
-                      <button
-                        onClick={handleGeneratePermanentLink}
-                        disabled={isGeneratingPermanentLink}
-                        className="px-4 py-2 text-white rounded-lg transition-all shadow-md hover:shadow-lg whitespace-nowrap disabled:opacity-50"
-                        style={{ backgroundColor: '#059669' }}
-                      >
-                        {isGeneratingPermanentLink ? '生成中...' : (permanentLink ? '再生成' : 'リンクを生成')}
-                      </button>
-                    </div>
-                    {permanentLink && (
-                      <div className="flex items-center justify-between gap-3 p-4 bg-gray-50 rounded-lg mt-2">
-                        <p className="text-gray-900 text-sm truncate min-w-0 flex-1" title={permUrl}>{permUrl}</p>
-                        <button
-                          onClick={() => handleCopyLink(permanentLink.token)}
-                          className="px-4 py-2 text-white rounded-lg transition-all shadow-md hover:shadow-lg whitespace-nowrap flex-shrink-0"
-                          style={{ backgroundColor: '#059669' }}
-                        >
-                          {copiedLink === permanentLink.token ? 'コピー済み' : 'コピー'}
-                        </button>
-                      </div>
-                    )}
+                    <b className="kw-num" style={{ fontSize: 24, letterSpacing: '0.14em', overflowWrap: 'anywhere', minWidth: 0 }}>{permanentCode.code}</b>
+                    {copyBtn(copiedCode === permanentCode.code ? 'コピー済み' : 'コピー', () => handleCopyCode(permanentCode.code))}
                   </>
-                );
-              })()}
-            </div>
-
-            {/* 招待リンク生成 */}
-            <div className="border-t border-gray-200 pt-4 mt-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-green-50 rounded-lg">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <Link className="w-4 h-4 text-green-600" />
-                    <p className="text-gray-900">一時的な招待リンク</p>
-                  </div>
-                  <p className="text-gray-600 text-sm mt-1">
-                    24時間有効・何度でも使用可能なリンクを生成
-                  </p>
-                </div>
-                <button
-                  onClick={handleGenerateInviteLink}
-                  className="px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-600 text-white rounded-lg hover:from-green-600 hover:to-emerald-700 transition-all shadow-md hover:shadow-lg whitespace-nowrap"
-                  disabled={isGeneratingLink}
-                >
-                  {isGeneratingLink ? '生成中...' : '招待リンク生成'}
-                </button>
+                ) : (
+                  <span className="kw-sub">まだ設定されていません</span>
+                )}
               </div>
+              <div style={{ display: 'flex', gap: 8, paddingTop: 14, borderTop: '1px solid var(--kw-line)' }}>
+                <input type="text" className="kw-input" aria-label="無期限の招待コード（英数字4〜12文字）" style={{ flex: 1, minWidth: 0, letterSpacing: '0.12em', fontWeight: 600 }} value={permanentCodeInput} onChange={(e) => setPermanentCodeInput(e.target.value.toUpperCase())} placeholder="英数字4〜12文字" maxLength={12} autoCapitalize="characters" autoComplete="off" disabled={settingPermanent} />
+                <button type="button" className="kw-btn is-tonal" style={{ flex: 'none' }} onClick={handleSetPermanentCode} disabled={settingPermanent || !permanentCodeInput.trim()}>{settingPermanent ? '設定中...' : '設定する'}</button>
+              </div>
+            </div>
+          </section>
 
-              <div className="space-y-2 mt-2">
-                {inviteLinks.filter((link: any) => !link.permanent && !(link.expiresAt && new Date(link.expiresAt) < new Date())).map((link) => (
-                  <div key={link.token} className="flex items-center justify-between p-4 bg-gray-50 rounded-lg">
-                    <div className="min-w-0 flex-1 mr-3">
-                      <p className="text-gray-900 text-sm truncate">
-                        ...?invite={link.token.slice(0, 8)}...
-                      </p>
-                      <p className="text-gray-600 text-sm mt-1">
-                        有効期限: {formatDate(link.expiresAt)}
-                      </p>
-                    </div>
-                    <button
-                      onClick={() => handleCopyLink(link.token)}
-                      className="px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-600 text-white rounded-lg hover:from-green-600 hover:to-emerald-700 transition-all shadow-md hover:shadow-lg whitespace-nowrap flex-shrink-0"
-                    >
-                      {copiedLink === link.token ? 'コピー済み' : 'コピー'}
-                    </button>
+          {/* 使い切りの招待コード（30日間） */}
+          <section className="kw-sec">
+            <div className="kw-sec-h">
+              <h2>招待コード（30日間）</h2>
+              <button type="button" className="kw-btn is-text" onClick={handleGenerateInviteCode} disabled={isGeneratingCode}><Plus />{isGeneratingCode ? '生成中...' : '招待コード生成'}</button>
+            </div>
+            {tempCodes.length > 0 && (
+              <div className="kw-group">
+                {tempCodes.map((code) => (
+                  <div key={code.code} className="kw-row">
+                    <span className="kw-row-main">
+                      <b className="kw-num" style={{ letterSpacing: '0.1em' }}>{code.code}</b>
+                      <span>有効期限 {formatDate(code.expiresAt)}</span>
+                    </span>
+                    {copyBtn(copiedCode === code.code ? 'コピー済み' : 'コピー', () => handleCopyCode(code.code))}
                   </div>
                 ))}
               </div>
-            </div>
-          </div>
-        </div>
-      )}
+            )}
+          </section>
 
-      {/* 団体削除（管理者のみ） */}
-      {mode === 'admin' && isAdmin && (
-        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-          <div className="flex items-center gap-3 mb-6">
-            <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
-              <Trash2 className="w-5 h-5 text-white" />
+          {/* 無期限の招待リンク（団体ごとに1つ・何度でも使用可） */}
+          <section className="kw-sec">
+            <div className="kw-sec-h">
+              <h2>無期限の招待リンク</h2>
+              <button type="button" className="kw-btn is-text" onClick={handleGeneratePermanentLink} disabled={isGeneratingPermanentLink}>
+                {permanentLink ? <RefreshCw /> : <Plus />}{isGeneratingPermanentLink ? '生成中...' : (permanentLink ? '再生成' : 'リンクを生成')}
+              </button>
             </div>
-            <h3 className="text-gray-900">団体削除</h3>
-          </div>
-
-          <div className="space-y-4">
-            <div className="p-4 bg-blue-50 rounded-lg">
-              <div className="flex items-start gap-3">
-                <AlertTriangle className="w-5 h-5 text-blue-600 flex-shrink-0 mt-0.5" />
-                <div>
-                  <p className="text-blue-800 font-medium">この操作は取り消せません</p>
-                  <p className="text-blue-600 text-sm mt-1">
-                    団体を削除すると、すべてのタスク、プロジェクト、チャット履歴、備品情報など、
-                    この団体に関連するすべてのデータが完全に削除されます。
-                  </p>
+            {permanentLink && (
+              <div className="kw-group">
+                <div className="kw-row">
+                  <span className="kw-row-main"><span style={{ overflowWrap: 'anywhere', color: 'var(--kw-text)' }} title={permUrl}>{permUrl}</span></span>
+                  {copyBtn(copiedLink === permanentLink.token ? 'コピー済み' : 'コピー', () => handleCopyLink(permanentLink.token))}
                 </div>
               </div>
-            </div>
+            )}
+          </section>
 
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-gray-50 rounded-lg">
-              <div>
-                <p className="text-gray-900">団体の削除</p>
-                <p className="text-gray-600 text-sm mt-1">
-                  すべての管理者の承認が必要です
-                </p>
+          {/* 一時的な招待リンク（24時間有効・何度でも使用可能） */}
+          <section className="kw-sec">
+            <div className="kw-sec-h">
+              <h2>招待リンク（24時間）</h2>
+              <button type="button" className="kw-btn is-text" onClick={handleGenerateInviteLink} disabled={isGeneratingLink}><Plus />{isGeneratingLink ? '生成中...' : '招待リンク生成'}</button>
+            </div>
+            {tempLinks.length > 0 && (
+              <div className="kw-group">
+                {tempLinks.map((link) => (
+                  <div key={link.token} className="kw-row">
+                    <span className="kw-row-main">
+                      <b className="kw-ellip">...?invite={link.token.slice(0, 8)}...</b>
+                      <span>有効期限 {formatDate(link.expiresAt)}</span>
+                    </span>
+                    {copyBtn(copiedLink === link.token ? 'コピー済み' : 'コピー', () => handleCopyLink(link.token))}
+                  </div>
+                ))}
               </div>
-              <button
-                onClick={() => {
-                  setShowDeleteModal(true);
-                  fetchDeleteStatus();
-                }}
-                className="px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all whitespace-nowrap"
-              >
-                削除手続きを開始
+            )}
+          </section>
+
+          {/* 団体削除（すべての管理者の承認が必要） */}
+          <div className="kw-group">
+            {navRow(<Trash2 style={ic} />, '団体を削除', () => { setShowDeleteModal(true); fetchDeleteStatus(); }, undefined, true)}
+          </div>
+        </main>
+      )}
+
+      {/* 各設定ページ（全画面。戻るボタンでも閉じる） */}
+      {pageModal.render && shownPage && createPortal(
+        <div className="kw kw-enter" style={{ position: 'fixed', inset: 0, zIndex: 45, paddingTop: 'env(safe-area-inset-top, 0px)', opacity: pageModal.closing ? 0 : 1, transition: 'opacity .2s ease' }}>
+          <header className="kw-top is-sub">
+            <button className="kw-icon-btn" aria-label="戻る" onClick={pageModal.requestClose}><ChevronLeft /></button>
+            <h1>{pageTitles[shownPage]}</h1>
+            <span className="kw-top-space" />
+          </header>
+          {renderPage(shownPage)}
+        </div>, document.body)}
+
+      {/* 時間割設定（全画面。キーボード表示時も上部のヘッダーと下の保存ボタンは残り、表だけが内側でスクロールする） */}
+      {timetableModal.render && createPortal(
+        <div className="kw kw-enter" style={{ position: 'fixed', top: 0, left: 0, right: 0, height: '100dvh', zIndex: 60, paddingTop: 'env(safe-area-inset-top, 0px)', opacity: timetableModal.closing ? 0 : 1, transition: 'opacity .2s ease' }}>
+          <header className="kw-top is-sub">
+            <button className="kw-icon-btn" aria-label="閉じる" onClick={() => setShowTimetable(false)}><X /></button>
+            <h1>時間割設定</h1>
+            <span className="kw-top-space" />
+          </header>
+          <main className="kw-body" style={{ gap: 16, overflowY: 'auto', minHeight: 0, maxWidth: 672, width: '100%', margin: '0 auto', padding: '10px 12px 24px' }}>
+            <div className="kw-card" style={{ padding: 10, overflowX: 'auto' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: `28px repeat(${days.length}, minmax(52px, 1fr))`, gap: 4, minWidth: 300 }}>
+                <span />
+                {days.map(day => (
+                  <span key={day} className="kw-sub" style={{ textAlign: 'center', fontWeight: 700, padding: '4px 0' }}>{day}</span>
+                ))}
+                {periods.map(period => (
+                  <React.Fragment key={period}>
+                    <span className="kw-sub kw-num" style={{ display: 'grid', placeItems: 'center', fontWeight: 700 }}>{period}</span>
+                    {days.map(day => {
+                      const cellKey = `${day}-${period}`;
+                      const isEditing = editingCell === cellKey;
+                      const value = timetable[cellKey] || '';
+                      return isEditing ? (
+                        <input
+                          key={cellKey}
+                          type="text"
+                          value={editValue}
+                          onChange={(e) => setEditValue(e.target.value)}
+                          onBlur={handleCellBlur}
+                          onKeyDown={handleCellKeyDown}
+                          onFocus={(e) => {
+                            // キーボード表示で入力欄が隠れないよう、描画後にスクロール位置を入力欄に合わせる
+                            const el = e.currentTarget;
+                            requestAnimationFrame(() => {
+                              try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch { /* ignore */ }
+                            });
+                          }}
+                          autoFocus
+                          aria-label={`${day}曜 ${period}限`}
+                          placeholder="科目名"
+                          // iOS Safari は input の文字が 16px 未満だとフォーカス時に自動で拡大するため 16px にする
+                          style={{ fontSize: 16, minWidth: 0, width: '100%', minHeight: 52, borderRadius: 12, border: 0, outline: 0, padding: '0 6px', textAlign: 'center', background: 'var(--kw-surface)', boxShadow: 'inset 0 0 0 2px var(--kw-p)' }}
+                        />
+                      ) : (
+                        <button key={cellKey} type="button" aria-label={`${day}曜 ${period}限 ${value || '未設定'}`} onClick={() => handleCellClick(day, period)} style={{ minHeight: 52, borderRadius: 12, background: value ? 'var(--kw-p-soft)' : 'var(--kw-soft)', color: value ? 'var(--kw-text)' : '#B4BAC4', fontSize: 12, fontWeight: 600, lineHeight: 1.3, padding: '4px 3px', wordBreak: 'break-all', minWidth: 0 }}>
+                          {value || '+'}
+                        </button>
+                      );
+                    })}
+                  </React.Fragment>
+                ))}
+              </div>
+            </div>
+          </main>
+          <div className="kw-actionbar" style={{ maxWidth: 672, width: '100%', margin: '0 auto', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' }}>
+            <button className="kw-btn is-primary" onClick={async () => { await handleSaveTimetable(); setShowTimetable(false); }} disabled={isSavingTimetable}>
+              {isSavingTimetable ? <><Loader2 className="animate-spin" />保存中...</> : '時間割を保存'}
+            </button>
+          </div>
+        </div>, document.body)}
+
+      {/* アカウント削除 確認 */}
+      {showDeleteAccountModal && createPortal(
+        <div className="kw" style={{ position: 'fixed', inset: 0, zIndex: 70, background: 'transparent', display: 'grid', placeItems: 'center', padding: 24 }}>
+          <button className="kw-scrim" aria-label="閉じる" onClick={() => !isDeletingAccount && setShowDeleteAccountModal(false)} />
+          <div className="kw-dialog" role="alertdialog" aria-label="アカウント削除の確認" style={{ position: 'relative', width: '100%', maxWidth: 360, background: 'var(--kw-surface)', borderRadius: 28, padding: 24, display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <h2 style={{ fontSize: 19, fontWeight: 700 }}>本当に削除しますか？</h2>
+            <p style={{ fontSize: 14, lineHeight: 1.7, color: 'var(--kw-sub)' }}>この操作は取り消せません。すべての団体から退出し、データが完全に削除されます。続けるには「削除」と入力してください。</p>
+            <input type="text" className="kw-input" aria-label="確認のため「削除」と入力" style={{ background: 'var(--kw-soft)' }} value={deleteAccountConfirmText} onChange={(e) => setDeleteAccountConfirmText(e.target.value)} placeholder="削除" />
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button className="kw-btn is-secondary" style={{ flex: 1 }} onClick={() => setShowDeleteAccountModal(false)} disabled={isDeletingAccount}>キャンセル</button>
+              <button className="kw-btn is-danger" style={{ flex: 1 }} onClick={handleDeleteAccount} disabled={isDeletingAccount || deleteAccountConfirmText.trim() !== '削除'}>
+                {isDeletingAccount ? <><Loader2 className="animate-spin" />削除中...</> : '削除する'}
               </button>
             </div>
           </div>
-        </div>
-      )}
+        </div>, document.body)}
 
-      {/* 団体削除モーダル */}
-      {deleteOrgModal.render && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div
-            className={`absolute inset-0 bg-black bg-opacity-50 ${deleteOrgModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
-            onClick={() => !isExecutingDelete && setShowDeleteModal(false)}
-          />
-          <div className={`bg-white rounded-2xl shadow-2xl max-w-lg w-full relative z-10 max-h-[90vh] overflow-y-auto ${deleteOrgModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}>
-            <div className="p-6 border-b border-gray-200">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center">
-                  <Trash2 className="w-5 h-5 text-white" />
-                </div>
-                <div>
-                  <h3 className="text-lg font-bold text-gray-900">団体削除</h3>
-                  <p className="text-gray-500 text-sm">{organizationName}</p>
-                </div>
+      {/* 団体削除 */}
+      {deleteOrgModal.render && createPortal(
+        <div className={`kw${deleteOrgModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 60, background: 'transparent' }}>
+          <button className="kw-scrim" aria-label="閉じる" onClick={() => !isExecutingDelete && setShowDeleteModal(false)} />
+          <div className="kw-sheet" style={{ gap: 16, maxHeight: '92%', paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+            <span className="kw-grab" />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <h2>団体削除</h2>
+                <span className="kw-sub kw-ellip" style={{ display: 'block' }}>{organizationName}</span>
               </div>
+              <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={() => setShowDeleteModal(false)} disabled={isExecutingDelete}><X /></button>
             </div>
-
-            <div className="p-6 space-y-6">
+            <div className="kw-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
               {isLoadingDeleteStatus ? (
-                <div className="flex items-center justify-center py-8">
-                  <Loader2 className="w-6 h-6 animate-spin text-indigo-600" />
-                </div>
+                <div style={{ display: 'grid', placeItems: 'center', padding: 32, color: 'var(--kw-sub)' }}><Loader2 className="animate-spin" /></div>
               ) : deleteRequest ? (
                 <>
-                  {/* 削除リクエスト状態表示 */}
-                  <div className="bg-blue-50 rounded-lg p-4">
-                    <p className="text-blue-800 font-medium mb-2">削除リクエスト進行中</p>
-                    <p className="text-blue-700 text-sm">
+                  {/* 削除リクエストの状態と承認状況 */}
+                  <div className="kw-card" style={{ background: 'var(--kw-soft)', gap: 12 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                       {deleteRequest.status === 'ready'
-                        ? '全員の承認が完了しました。削除を実行できます。'
-                        : `承認待ち: ${deleteRequest.approvals.length}/${deleteRequest.requiredApprovals.length}人が承認済み`}
-                    </p>
-                    {deleteRequest.expiresAt && (
-                      <p className="text-blue-600 text-sm mt-2 flex items-center gap-1">
-                        <Clock className="w-4 h-4" />
-                        有効期限: {new Date(deleteRequest.expiresAt).toLocaleString('ja-JP', {
-                          month: 'numeric',
-                          day: 'numeric',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}まで（24時間以内に全員の承認が必要）
-                      </p>
-                    )}
-                  </div>
-
-                  {/* 承認状況 */}
-                  <div className="space-y-2">
-                    <p className="text-gray-700 font-medium">承認状況:</p>
-                    {approverNames.length > 0 && (
-                      <div className="flex flex-wrap gap-2">
-                        {approverNames.map((name, i) => (
-                          <span key={i} className="px-3 py-1 bg-green-100 text-green-700 rounded-full text-sm flex items-center gap-1">
-                            <CheckCircle2 className="w-4 h-4" />
-                            {name}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                    {pendingApproverNames.length > 0 && (
-                      <div className="flex flex-wrap gap-2">
-                        {pendingApproverNames.map((name, i) => (
-                          <span key={i} className="px-3 py-1 bg-gray-100 text-gray-600 rounded-full text-sm flex items-center gap-1">
-                            <Clock className="w-4 h-4" />
-                            {name}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* 承認ボタン（まだ承認していない場合） */}
-                  {!hasUserApproved && deleteRequest.status !== 'ready' && (
-                    <button
-                      onClick={handleApproveDelete}
-                      disabled={isApprovingDelete}
-                      className="w-full px-4 py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
-                    >
-                      {isApprovingDelete ? (
-                        <>
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                          承認中...
-                        </>
-                      ) : (
-                        '削除を承認する'
+                        ? <span className="kw-pill is-ok">全員の承認が完了</span>
+                        : <span className="kw-pill is-wait">承認待ち {deleteRequest.approvals.length}/{deleteRequest.requiredApprovals.length}人</span>}
+                      {deleteRequest.expiresAt && (
+                        <span className="kw-sub kw-num">
+                          期限 {new Date(deleteRequest.expiresAt).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                        </span>
                       )}
-                    </button>
-                  )}
+                    </div>
+                    {(approverNames.length > 0 || pendingApproverNames.length > 0) && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                        {approverNames.map((name, i) => (
+                          <span key={`a${i}`} className="kw-pill is-ok" style={{ gap: 4 }}><CheckCircle2 style={{ width: 14, height: 14 }} />{name}</span>
+                        ))}
+                        {pendingApproverNames.map((name, i) => (
+                          <span key={`p${i}`} className="kw-pill" style={{ gap: 4 }}><Clock style={{ width: 14, height: 14 }} />{name}</span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
 
                   {/* 削除実行（全員承認済みの場合） */}
                   {deleteRequest.status === 'ready' && (
-                    <div className="space-y-4 pt-4 border-t border-gray-200">
-                      <div className="bg-red-50 border border-red-300 rounded-lg p-4 space-y-3">
-                        <p className="text-red-800 font-bold">削除すると元に戻せません</p>
-                        <p className="text-red-700 text-sm">
-                          会計の記録（予算・支出伺い・収入）や領収書の画像、議事録、マニュアル、チャットなど、団体のすべてのデータが完全に削除されます。
-                        </p>
-                        <p className="text-red-700 text-sm font-medium">
-                          削除する前に、会計画面から支出伺い票などの Excel・PDF をダウンロードして、会計データの控えを保存してください。
-                        </p>
-                        <label className="flex items-start gap-2 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={accountingBackupConfirmed}
-                            onChange={(e) => setAccountingBackupConfirmed(e.target.checked)}
-                            disabled={isExecutingDelete}
-                            className="mt-1 w-4 h-4"
-                          />
-                          <span className="text-sm text-red-800">会計データの控えを保存しました</span>
-                        </label>
+                    <>
+                      <div className="kw-note" style={{ alignItems: 'flex-start', background: 'var(--kw-ng-soft)', color: 'var(--kw-ng)' }}>
+                        <AlertTriangle style={{ flex: 'none', marginTop: 2 }} />
+                        <span>削除すると元に戻せません。先に会計画面から Excel・PDF を保存してください</span>
                       </div>
-                      <div className="bg-blue-50 rounded-lg p-4">
-                        <p className="text-blue-800 font-medium mb-2">最終確認</p>
-                        <p className="text-blue-600 text-sm">
-                          削除を実行するには、団体名「{organizationName}」を入力してください。
-                        </p>
-                      </div>
-                      <input
-                        type="text"
-                        value={deleteConfirmText}
-                        onChange={(e) => setDeleteConfirmText(e.target.value)}
-                        placeholder={`「${organizationName}」と入力`}
-                        className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                      />
-                      <button
-                        onClick={handleExecuteDelete}
-                        disabled={isExecutingDelete || deleteConfirmText !== organizationName || !accountingBackupConfirmed}
-                        className="w-full px-4 py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
-                      >
-                        {isExecutingDelete ? (
-                          <>
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                            削除中...
-                          </>
-                        ) : (
-                          '団体を完全に削除する'
-                        )}
+                      <button type="button" className="kw-row" role="checkbox" aria-checked={accountingBackupConfirmed} disabled={isExecutingDelete} onClick={() => setAccountingBackupConfirmed(!accountingBackupConfirmed)} style={{ width: '100%', textAlign: 'left', background: 'var(--kw-soft)', borderRadius: 16 }}>
+                        <span className={`kw-check${accountingBackupConfirmed ? ' is-on' : ''}`}>{accountingBackupConfirmed && <Check />}</span>
+                        <span className="kw-row-main"><b>会計データの控えを保存しました</b></span>
                       </button>
-                    </div>
+                      <div className="kw-field">
+                        <div className="kw-label">団体名「{organizationName}」を入力</div>
+                        <input type="text" className="kw-input" aria-label="確認のため団体名を入力" value={deleteConfirmText} onChange={(e) => setDeleteConfirmText(e.target.value)} placeholder={organizationName} />
+                      </div>
+                    </>
                   )}
-
-                  {/* キャンセルボタン */}
-                  <div className="flex gap-3 pt-4 border-t border-gray-200">
-                    <button
-                      onClick={handleCancelDelete}
-                      disabled={isCancellingDelete || isExecutingDelete}
-                      className="flex-1 px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors disabled:opacity-50"
-                    >
-                      {isCancellingDelete ? '処理中...' : '削除リクエストをキャンセル'}
-                    </button>
-                    <button
-                      onClick={() => setShowDeleteModal(false)}
-                      disabled={isExecutingDelete}
-                      className="flex-1 px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 transition-colors disabled:opacity-50"
-                    >
-                      閉じる
-                    </button>
-                  </div>
                 </>
               ) : (
                 <>
                   {/* 削除リクエスト開始 */}
-                  <div className="bg-blue-50 rounded-lg p-4">
-                    <div className="flex items-start gap-3">
-                      <AlertTriangle className="w-5 h-5 text-blue-600 flex-shrink-0 mt-0.5" />
-                      <div>
-                        <p className="text-blue-800 font-medium">この操作は取り消せません</p>
-                        <p className="text-blue-600 text-sm mt-1">
-                          団体「{organizationName}」を削除すると、会計の記録・領収書の画像を含むすべてのデータが完全に失われ、元に戻せません。事前に会計画面から会計データの控え（Excel・PDF）を保存してください。
-                        </p>
-                      </div>
+                  <div className="kw-note" style={{ alignItems: 'flex-start', background: 'var(--kw-ng-soft)', color: 'var(--kw-ng)' }}>
+                    <AlertTriangle style={{ flex: 'none', marginTop: 2 }} />
+                    <span>会計の記録や領収書の画像を含むすべてのデータが消え、元に戻せません</span>
+                  </div>
+                  <div className="kw-card" style={{ background: 'var(--kw-soft)', gap: 0, paddingBottom: 4 }}>
+                    <div className="kw-steps">
+                      {['削除リクエストを作成', 'すべての管理者が承認', '団体名を入力して削除を実行'].map((label, i) => (
+                        <div key={label} className="kw-step">
+                          <span className="kw-step-mark"><span className="kw-step-dot" style={{ display: 'grid', placeItems: 'center', fontSize: 11, fontWeight: 700, color: 'var(--kw-sub)' }}>{i + 1}</span><span className="kw-step-line" /></span>
+                          <span className="kw-step-body"><b>{label}</b></span>
+                        </div>
+                      ))}
                     </div>
-                  </div>
-
-                  <div className="bg-indigo-50 rounded-lg p-4">
-                    <p className="text-indigo-800 font-medium mb-2">削除の流れ</p>
-                    <ol className="text-indigo-700 text-sm space-y-1 list-decimal list-inside">
-                      <li>削除リクエストを作成</li>
-                      <li>すべての管理者が承認</li>
-                      <li>団体名を入力して削除を実行</li>
-                    </ol>
-                  </div>
-
-                  <div className="flex gap-3">
-                    <button
-                      onClick={() => setShowDeleteModal(false)}
-                      className="flex-1 px-4 py-3 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
-                    >
-                      キャンセル
-                    </button>
-                    <button
-                      onClick={handleRequestDelete}
-                      disabled={isRequestingDelete}
-                      className="flex-1 px-4 py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
-                    >
-                      {isRequestingDelete ? (
-                        <>
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                          処理中...
-                        </>
-                      ) : (
-                        '削除リクエストを作成'
-                      )}
-                    </button>
                   </div>
                 </>
               )}
             </div>
+            {!isLoadingDeleteStatus && (deleteRequest ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {/* 承認ボタン（まだ承認していない場合） */}
+                {!hasUserApproved && deleteRequest.status !== 'ready' && (
+                  <button className="kw-btn is-primary is-block" onClick={handleApproveDelete} disabled={isApprovingDelete}>
+                    {isApprovingDelete ? <><Loader2 className="animate-spin" />承認中...</> : '削除を承認する'}
+                  </button>
+                )}
+                {deleteRequest.status === 'ready' && (
+                  <button className="kw-btn is-danger is-block" onClick={handleExecuteDelete} disabled={isExecutingDelete || deleteConfirmText !== organizationName || !accountingBackupConfirmed}>
+                    {isExecutingDelete ? <><Loader2 className="animate-spin" />削除中...</> : '団体を完全に削除する'}
+                  </button>
+                )}
+                <button className="kw-btn is-secondary is-block" onClick={handleCancelDelete} disabled={isCancellingDelete || isExecutingDelete}>
+                  {isCancellingDelete ? '処理中...' : '削除リクエストをキャンセル'}
+                </button>
+              </div>
+            ) : (
+              <button className="kw-btn is-danger is-block" onClick={handleRequestDelete} disabled={isRequestingDelete}>
+                {isRequestingDelete ? <><Loader2 className="animate-spin" />処理中...</> : '削除リクエストを作成'}
+              </button>
+            ))}
           </div>
-        </div>
-      )}
-
-      {/* 規約・ポリシー（通常設定のみ） */}
-      {mode === 'user' && (
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <h3 className="text-gray-900 mb-4">規約・ポリシー</h3>
-        <div className="space-y-2">
-          <button
-            type="button"
-            onClick={() => setOpenLegalDoc('terms')}
-            className="w-full text-left p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors text-gray-900"
-          >
-            利用規約
-          </button>
-          <button
-            type="button"
-            onClick={() => setOpenLegalDoc('privacy')}
-            className="w-full text-left p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors text-gray-900"
-          >
-            プライバシーポリシー
-          </button>
-        </div>
-      </div>
-      )}
+        </div>, document.body)}
 
       {openLegalDoc && (
         <LegalDocumentModal type={openLegalDoc} onClose={() => setOpenLegalDoc(null)} />

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Plus, X, Trash2, Link2, Calendar, ArrowLeft, Loader2, Clock, Lock, Unlock, ChevronLeft, ChevronRight, Pencil, AlertCircle, CheckCircle, Share2 } from 'lucide-react';
+import { Plus, X, Trash2, Link2, Calendar, Loader2, Clock, Lock, Unlock, ChevronLeft, ChevronRight, Pencil, CheckCircle, Share2, MoreHorizontal } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId, publicAnonKey } from '../utils/supabase/info';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
@@ -42,8 +42,9 @@ const base = `https://${projectId}.supabase.co/functions/v1/make-server-04680042
 const shareUrl = (token: string) => `${window.location.origin}/s/${token}`;
 const canNativeShare = typeof navigator !== 'undefined' && typeof (navigator as any).share === 'function';
 
-// 編集・削除の小さなテキストボタン（タップ領域を40px確保）
-const rowButtonStyle: React.CSSProperties = { minHeight: '40px', textDecoration: 'underline' };
+// 画面の土台（灰色の背景・スクロール・safe-area は Dashboard 側の包みが持つ）
+const root: React.CSSProperties = { overflow: 'visible', minHeight: '100%', maxWidth: 672, margin: '0 auto', background: 'transparent' };
+const actionbarStyle: React.CSSProperties = { position: 'sticky', bottom: 0, zIndex: 2, background: 'linear-gradient(to top, var(--kw-bg) 70%, transparent)', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' };
 
 // 共有URLの表示。1行の input だとスマホで末尾が切れて読めないため、折り返して全体を見せる。
 // タップで全選択できるようにして、コピーしやすくする。
@@ -60,7 +61,6 @@ function ShareUrlText({ url, size = '13px' }: { url: string; size?: string }) {
   return (
     <div
       onClick={(e) => selectAll(e.currentTarget)}
-      className="text-gray-900"
       style={{
         wordBreak: 'break-all', lineHeight: 1.5, fontSize: size,
         userSelect: 'all', WebkitUserSelect: 'all', cursor: 'text', minWidth: 0,
@@ -108,24 +108,22 @@ function CandidateCalendar({
   }, [year, m]);
 
   return (
-    <div className="border border-gray-200 rounded-xl" style={{ padding: '10px' }}>
-      <div className="flex items-center justify-between mb-2">
-        <button type="button" onClick={() => onMonthChange(new Date(year, m - 1, 1))} className="rounded-lg hover:bg-gray-100 text-gray-600 flex items-center justify-center" style={{ width: '40px', height: '40px' }} aria-label="前の月">
-          <ChevronLeft className="w-5 h-5" />
+    <div className="kw-card" style={{ padding: 12, gap: 8 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <button type="button" onClick={() => onMonthChange(new Date(year, m - 1, 1))} className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="前の月">
+          <ChevronLeft />
         </button>
-        <span className="text-sm text-gray-800" style={{ fontWeight: 700 }}>{year}年{m + 1}月</span>
-        <button type="button" onClick={() => onMonthChange(new Date(year, m + 1, 1))} className="rounded-lg hover:bg-gray-100 text-gray-600 flex items-center justify-center" style={{ width: '40px', height: '40px' }} aria-label="次の月">
-          <ChevronRight className="w-5 h-5" />
+        <span style={{ fontWeight: 700, fontSize: 16 }}>{year}年{m + 1}月</span>
+        <button type="button" onClick={() => onMonthChange(new Date(year, m + 1, 1))} className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="次の月">
+          <ChevronRight />
         </button>
       </div>
-      <div className="grid grid-cols-7 gap-1 mb-1">
+      <div className="kw-cal">
         {WEEKDAY_JA.map((w, i) => (
-          <div key={w} className="text-center py-1" style={{ fontSize: '11px', fontWeight: 600, color: i === 0 ? '#dc2626' : i === 6 ? '#2563eb' : '#6b7280' }}>{w}</div>
+          <span key={w} className="is-head" style={{ color: i === 0 ? 'var(--kw-ng)' : i === 6 ? 'var(--kw-p)' : undefined }}>{w}</span>
         ))}
-      </div>
-      <div className="grid grid-cols-7 gap-1">
         {cells.map((d, i) => {
-          if (!d) return <div key={`e-${i}`} className="h-10" />;
+          if (!d) return <span key={`e-${i}`} />;
           const key = toDateKey(d);
           const times = timesByDate[key] || [];
           const count = times.length;
@@ -135,26 +133,23 @@ function CandidateCalendar({
           const isPast = key < todayKey;
           const dow = d.getDay();
           const timesLabel = times.map(t => t || '終日').join('、');
+          const cls = [isPast ? 'is-out' : dow === 0 ? 'is-sun' : dow === 6 ? 'is-sat' : '', hasOther ? 'is-sel' : '', isToday && !matchesCurrent ? 'is-today' : ''].filter(Boolean).join(' ');
           return (
             <button
               key={key}
               type="button"
               onClick={() => onPick(key)}
-              className="h-10 rounded-lg text-sm relative transition-colors"
-              style={{
-                backgroundColor: matchesCurrent ? 'var(--color-indigo-600)' : hasOther ? 'var(--color-indigo-50, #e0e7ff)' : '#fff',
-                color: matchesCurrent ? '#fff' : hasOther ? 'var(--color-indigo-700, #3730a3)' : isPast ? '#9ca3af' : dow === 0 ? '#dc2626' : dow === 6 ? '#2563eb' : '#1f2937',
-                fontWeight: count > 0 || isToday ? 700 : 400,
-                border: matchesCurrent ? '1px solid var(--color-indigo-600)' : hasOther ? '1px solid var(--color-indigo-300, #a5b4fc)' : isToday ? '2px solid var(--color-indigo-500, #6366f1)' : '1px solid #e5e7eb',
-                WebkitTapHighlightColor: 'transparent',
-              }}
+              className={cls}
+              style={matchesCurrent
+                ? { background: 'var(--kw-p)', color: '#fff', fontWeight: 700, WebkitTapHighlightColor: 'transparent' }
+                : { fontWeight: count > 0 || isToday ? 700 : 400, WebkitTapHighlightColor: 'transparent' }}
               aria-pressed={matchesCurrent}
               aria-label={`${m + 1}月${d.getDate()}日${count > 0 ? `（候補: ${timesLabel}）` : ''}`}
               title={count > 0 ? `候補: ${timesLabel}` : undefined}
             >
               {d.getDate()}
               {count > 1 && (
-                <span className="absolute" style={{ top: '2px', right: '4px', fontSize: '9px', lineHeight: 1 }}>{count}</span>
+                <span style={{ position: 'absolute', top: 3, right: 6, width: 'auto', height: 'auto', fontSize: 10, lineHeight: 1 }}>{count}</span>
               )}
             </button>
           );
@@ -184,6 +179,9 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
   const [createdPoll, setCreatedPoll] = useState<Poll | null>(null);
   const doneModal = useAnimatedModal(!!createdPoll, () => setCreatedPoll(null));
   const [doneCopied, setDoneCopied] = useState(false);
+  // 結果画面の「…」操作シート
+  const [showMenu, setShowMenu] = useState(false);
+  const menuModal = useAnimatedModal(showMenu, () => setShowMenu(false));
 
   // 結果
   const [selected, setSelected] = useState<Poll | null>(null);
@@ -272,6 +270,7 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
     activePollIdRef.current = null;
     setView('list');
     setSelected(null);
+    setShowMenu(false);
     setShowRespond(false);
     setEditingResponse(null);
   };
@@ -459,296 +458,310 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
       else { setEditingResponse(null); setShowRespond(v => !v); }
     };
     return (
-      <div className="space-y-4 animate-view-enter">
-        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-          <button onClick={backToList} className="flex items-center gap-1 text-gray-600 hover:text-gray-900 text-sm mb-3">
-            <ArrowLeft className="w-4 h-4" />一覧に戻る
-          </button>
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <h2 className="text-gray-900 font-bold truncate">{selected.title}</h2>
-              {selected.description && <p className="text-gray-600 text-sm mt-1 whitespace-pre-wrap">{selected.description}</p>}
-              <p className="text-gray-400 text-xs mt-2">{responses.length}人が回答 ・ {closed ? '締め切り済み' : '受付中'}</p>
+      <div className="kw kw-enter" style={root}>
+        <header className="kw-top is-sub">
+          <button className="kw-icon-btn" aria-label="戻る" onClick={backToList}><ChevronLeft /></button>
+          <h1 />
+          {canManage ? (
+            <button className="kw-icon-btn" aria-label="この日程調整の操作" onClick={() => setShowMenu(true)}><MoreHorizontal /></button>
+          ) : <span className="kw-top-space" />}
+        </header>
+        <main className="kw-body" style={{ gap: 16 }}>
+          <div style={{ padding: '0 4px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <h2 className="kw-title" style={{ fontSize: 22, wordBreak: 'break-word' }}>{selected.title}</h2>
+            {selected.description && <p style={{ whiteSpace: 'pre-wrap', fontSize: 15, color: 'var(--kw-sub)' }}>{selected.description}</p>}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span className="kw-sub kw-num" style={{ fontSize: 14 }}>{responses.length}人が回答</span>
+              <span className={`kw-pill ${closed ? '' : 'is-ok'}`}>{closed ? '締め切り済み' : '受付中'}</span>
             </div>
           </div>
-          <div className="flex flex-wrap gap-2 mt-3">
-            <button onClick={() => handleCopy(selected)} className="flex items-center gap-2 px-3 py-1.5 text-xs font-bold rounded-lg text-white" style={{ backgroundColor: 'var(--color-indigo-600)' }}>
-              <Link2 className="w-4 h-4" />{copiedId === selected.id ? 'コピー済み' : 'リンクをコピー'}
-            </button>
-            <button onClick={openMyResponse} disabled={closed} className="flex items-center gap-2 px-3 py-1.5 text-xs rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-50" style={{ fontWeight: 700 }}>
-              {myResponses.length > 0 ? <><Pencil className="w-4 h-4" />自分の回答を編集</> : <><Plus className="w-4 h-4" />自分の回答を追加</>}
-            </button>
-            {canManage && (
-              <>
-                <button onClick={() => handleToggleStatus(selected)} className="flex items-center gap-2 px-3 py-1.5 text-xs font-bold rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50">
-                  {selected.status === 'active' ? <><Lock className="w-4 h-4" />締め切る</> : <><Unlock className="w-4 h-4" />再開する</>}
-                </button>
-                <button onClick={() => handleDeletePoll(selected)} className="flex items-center gap-2 px-3 py-1.5 text-xs font-bold rounded-lg border" style={{ borderColor: '#fecaca', color: '#dc2626' }}>
-                  <Trash2 className="w-4 h-4" />削除
-                </button>
-              </>
-            )}
-          </div>
-          {/* 共有URL（タップで全選択） */}
-          <div className="flex items-center gap-2 rounded-lg px-3 py-2" style={{ marginTop: '12px', backgroundColor: '#f9fafb', border: '1px solid #e5e7eb' }}>
-            <Link2 className="w-4 h-4 flex-shrink-0" style={{ color: '#9ca3af' }} />
-            <div className="w-full" style={{ minWidth: 0 }}>
-              <ShareUrlText url={shareUrl(selected.public_token)} size="12px" />
+
+          {/* この更新より前に公開リンクからこの端末で送信した回答への案内 */}
+          {legacyResponse && !isMine(legacyResponse) && (
+            <div className="kw-note">
+              <span>この端末から送信した「{legacyResponse.name}」の回答は編集できません。{canManage ? '下の一覧から削除して回答し直してください。' : '作成者に削除を依頼してください。'}</span>
             </div>
-            {canNativeShare && (
-              <button onClick={() => shareLink(selected)} aria-label="共有" className="flex-shrink-0 rounded-lg flex items-center justify-center text-gray-600" style={{ width: '36px', height: '36px' }}>
-                <Share2 className="w-4 h-4" />
-              </button>
-            )}
-          </div>
-        </div>
+          )}
 
-        {/* この更新より前に公開リンクからこの端末で送信した回答への案内 */}
-        {legacyResponse && !isMine(legacyResponse) && (
-          <div className="rounded-2xl p-4 flex items-start gap-2 text-sm" style={{ backgroundColor: '#fffbeb', color: '#92400e', border: '1px solid #fde68a' }}>
-            <AlertCircle className="w-4 h-4 flex-shrink-0" style={{ marginTop: '2px' }} />
-            <span>この端末から送信した「{legacyResponse.name}」の回答は、仕様変更により本人確認ができないため編集できません。{canManage ? '不要なら下の一覧から削除して、新しく回答し直してください。' : '内容を変えたい場合は新しく回答するか、作成者に古い回答の削除を依頼してください。'}</span>
-          </div>
-        )}
+          {showRespond && (
+            <div ref={respondFormRef} className="kw-card" style={{ scrollMarginTop: 12 }}>
+              <h2 style={{ fontSize: 17, fontWeight: 700 }}>{editingResponse ? '自分の回答を編集' : '回答を追加'}</h2>
+              <ScheduleResponseForm
+                key={editingResponse?.id || 'new'}
+                candidates={selected.candidates}
+                initial={editingResponse ? { name: editingResponse.name, comment: editingResponse.comment, marks: editingResponse.marks } : (currentUserName ? { name: currentUserName, marks: {} } : null)}
+                submitting={submittingResp}
+                submitLabel={editingResponse ? '更新する' : '回答する'}
+                onSubmit={submitResponse}
+                onCancel={() => { setShowRespond(false); setEditingResponse(null); }}
+              />
+              {editingResponse && (
+                <button onClick={() => { setEditingResponse(null); setShowRespond(true); }} className="kw-btn is-text is-sub" style={{ alignSelf: 'flex-start' }}>
+                  別の回答として新しく追加する
+                </button>
+              )}
+            </div>
+          )}
 
-        {showRespond && (
-          <div ref={respondFormRef} className="bg-white rounded-2xl shadow-lg p-4 sm:p-6" style={{ scrollMarginTop: '12px' }}>
-            <h3 className="text-gray-900 mb-3" style={{ fontWeight: 700 }}>{editingResponse ? '自分の回答を編集' : '回答を追加'}</h3>
-            <ScheduleResponseForm
-              key={editingResponse?.id || 'new'}
-              candidates={selected.candidates}
-              initial={editingResponse ? { name: editingResponse.name, comment: editingResponse.comment, marks: editingResponse.marks } : (currentUserName ? { name: currentUserName, marks: {} } : null)}
-              submitting={submittingResp}
-              submitLabel={editingResponse ? '更新する' : '回答する'}
-              onSubmit={submitResponse}
-              onCancel={() => { setShowRespond(false); setEditingResponse(null); }}
-            />
-            {editingResponse && (
-              <button onClick={() => { setEditingResponse(null); setShowRespond(true); }} className="mt-2 text-xs text-gray-500" style={rowButtonStyle}>
-                別の回答として新しく追加する
-              </button>
-            )}
-          </div>
-        )}
-
-        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-          {resultsLoading ? (
-            <div className="flex justify-center py-8"><Loader2 className="w-6 h-6 animate-spin text-indigo-600" /></div>
-          ) : (
-            <>
+          <div className="kw-card" style={{ padding: '12px 16px' }}>
+            {resultsLoading ? (
+              <div style={{ display: 'flex', justifyContent: 'center', padding: '32px 0', color: 'var(--kw-p)' }}><Loader2 className="animate-spin" /></div>
+            ) : (
               <ScheduleResultsMatrix candidates={selected.candidates} responses={responses} mineIds={mineIds} />
-              {responses.length > 0 && (
-                <div className="mt-4" style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  {manageHint && <p className="text-xs text-gray-400">{manageHint}</p>}
+            )}
+          </div>
+
+          {!showRespond && (
+            <button onClick={openMyResponse} disabled={closed} className="kw-btn is-white is-block">
+              {myResponses.length > 0 ? <><Pencil />自分の回答を編集</> : <><Plus />自分の回答を追加</>}
+            </button>
+          )}
+
+          {!resultsLoading && responses.length > 0 && (
+            <section className="kw-sec">
+              <div className="kw-sec-h"><h2>一人ずつの回答</h2></div>
+              {manageHint && <span className="kw-sub" style={{ padding: '0 4px' }}>{manageHint}</span>}
+              {manageableResponses.length > 0 && (
+                <div className="kw-group">
                   {manageableResponses.map(r => {
                     const mine = isMine(r);
                     return (
-                      <div key={r.id} className="flex items-center justify-between gap-2 px-3 py-1 rounded-lg" style={{ backgroundColor: mine ? '#eef2ff' : '#f9fafb' }}>
-                        <span className="text-sm text-gray-800 truncate">
-                          {r.name}{mine && <span style={{ fontSize: '10px', marginLeft: '4px', color: '#4f46e5' }}>(あなた)</span>}
+                      <div key={r.id} className="kw-row" style={{ minHeight: 56, background: mine ? 'var(--kw-p-soft)' : undefined }}>
+                        <span className="kw-row-main">
+                          <b className="kw-ellip">{r.name}{mine && <span style={{ fontSize: 12, marginLeft: 6, color: 'var(--kw-p)', fontWeight: 600 }}>(あなた)</span>}</b>
                         </span>
-                        <div className="flex gap-2 flex-shrink-0">
-                          {mine && !closed && (
-                            <button onClick={() => { setEditingResponse(r); setShowRespond(true); }} className="inline-flex items-center gap-1 px-2 py-2 text-xs text-blue-600" style={rowButtonStyle}>
-                              <Pencil className="w-3 h-3" />編集
-                            </button>
-                          )}
-                          {(canManage || (mine && !closed)) && (
-                            <button onClick={() => deleteResponse(r)} className="inline-flex items-center gap-1 px-2 py-2 text-xs text-gray-500" style={rowButtonStyle}>
-                              <Trash2 className="w-3 h-3" />削除
-                            </button>
-                          )}
-                        </div>
+                        {mine && !closed && (
+                          <button onClick={() => { setEditingResponse(r); setShowRespond(true); }} className="kw-btn is-text">
+                            編集
+                          </button>
+                        )}
+                        {(canManage || (mine && !closed)) && (
+                          <button onClick={() => deleteResponse(r)} className="kw-btn is-text is-sub">
+                            削除
+                          </button>
+                        )}
                       </div>
                     );
                   })}
                 </div>
               )}
-            </>
+            </section>
           )}
-        </div>
+
+          {/* 共有URL（タップで全選択） */}
+          <div className="kw-group">
+            <div className="kw-row" style={{ minHeight: 56 }}>
+              <span className="kw-ic"><Link2 /></span>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <ShareUrlText url={shareUrl(selected.public_token)} size="13px" />
+              </div>
+              {canNativeShare && (
+                <button onClick={() => shareLink(selected)} aria-label="共有" className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }}>
+                  <Share2 />
+                </button>
+              )}
+            </div>
+          </div>
+        </main>
+
+        {!showRespond && (
+          <div className="kw-actionbar" style={actionbarStyle}>
+            <button onClick={() => handleCopy(selected)} className="kw-btn is-primary">
+              <Link2 />{copiedId === selected.id ? 'コピー済み' : '回答リンクをコピー'}
+            </button>
+          </div>
+        )}
+
+        {/* 「…」の操作シート */}
+        {menuModal.render && createPortal(
+          <div className={`kw${menuModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'transparent' }}>
+            <button className="kw-scrim" aria-label="閉じる" onClick={menuModal.requestClose} />
+            <div className="kw-sheet" style={{ gap: 16, maxHeight: '90%', paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+              <span className="kw-grab" />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <h2 style={{ flex: 1 }}>日程調整の操作</h2>
+                <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={menuModal.requestClose}><X /></button>
+              </div>
+              <div className="kw-group">
+                <button className="kw-row" onClick={() => { menuModal.requestClose(); handleToggleStatus(selected); }}>
+                  <span className="kw-ic is-plain" style={{ background: 'var(--kw-surface)' }}>{selected.status === 'active' ? <Lock /> : <Unlock />}</span>
+                  <span className="kw-row-main"><b>{selected.status === 'active' ? '締め切る' : '再開する'}</b></span>
+                </button>
+                <button className="kw-row" style={{ color: 'var(--kw-ng)' }} onClick={() => { menuModal.requestClose(); handleDeletePoll(selected); }}>
+                  <span className="kw-ic is-ng"><Trash2 /></span>
+                  <span className="kw-row-main"><b>削除</b></span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
       </div>
     );
   }
 
   // ===== 一覧ビュー =====
+  const openCreate = () => { resetCreate(); setShowCreate(true); };
   return (
-    <div className="space-y-4 animate-view-enter">
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-gray-900 font-bold">日程調整</h2>
-            <p className="text-gray-600 mt-1 text-sm">候補日時を作成し、リンクで参加可否を集めます</p>
-          </div>
-          <button onClick={() => { resetCreate(); setShowCreate(true); }} className="flex items-center gap-2 px-4 py-2 text-white rounded-lg shadow-md" style={{ backgroundColor: 'var(--color-indigo-600)' }}>
-            <Plus className="w-5 h-5" /><span className="hidden sm:inline">作成</span>
-          </button>
-        </div>
-      </div>
-
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
+    <div className="kw kw-enter" style={root}>
+      <header className="kw-top is-sub">
+        <button className="kw-icon-btn" aria-label="戻る" onClick={onBack}><ChevronLeft /></button>
+        <h1>日程調整</h1>
+        <span className="kw-top-space" />
+      </header>
+      <main className="kw-body" style={{ gap: 14 }}>
         {loading ? (
-          <div className="flex justify-center py-10"><Loader2 className="w-6 h-6 animate-spin text-indigo-600" /></div>
+          <div style={{ display: 'flex', justifyContent: 'center', padding: '40px 0', color: 'var(--kw-p)' }}><Loader2 className="animate-spin" /></div>
         ) : polls.length === 0 ? (
-          <div className="text-center py-12">
-            <Calendar className="w-14 h-14 text-gray-300 mx-auto mb-3" />
-            <p className="text-gray-500 text-sm">日程調整はまだありません</p>
-            <button onClick={() => { resetCreate(); setShowCreate(true); }} className="mt-4 px-4 py-2 text-white rounded-lg text-sm" style={{ backgroundColor: 'var(--color-indigo-600)' }}>最初の日程調整を作成</button>
+          <div className="kw-card" style={{ alignItems: 'center', textAlign: 'center', padding: '40px 20px' }}>
+            <span className="kw-ic" style={{ width: 56, height: 56 }}><Calendar /></span>
+            <p className="kw-sub" style={{ fontSize: 15 }}>日程調整はまだありません</p>
+            <button onClick={openCreate} className="kw-btn is-tonal">最初の日程調整を作成</button>
           </div>
         ) : (
-          <div className="space-y-3">
+          <div className="kw-group">
             {polls.map(poll => (
-              <div key={poll.id} className="border border-gray-200 rounded-xl p-4 hover:border-indigo-300 transition-colors">
-                <div className="flex items-start justify-between gap-2">
-                  <button onClick={() => openResults(poll)} className="flex-1 min-w-0 text-left">
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-gray-900 font-medium truncate">{poll.title}</h3>
-                      {poll.status === 'closed' && <span className="text-[10px] px-1.5 py-0.5 rounded-full flex-shrink-0" style={{ backgroundColor: '#f3f4f6', color: '#6b7280' }}>締切</span>}
-                    </div>
-                    <p className="text-gray-500 text-xs mt-1 flex items-center gap-2 flex-wrap">
-                      <span className="inline-flex items-center gap-1"><Clock className="w-3 h-3" />{poll.candidates?.length || 0}候補</span>
-                      <span>・ {poll.responseCount || 0}人回答</span>
-                    </p>
+              <div key={poll.id}>
+                <div className="kw-row">
+                  <button onClick={() => openResults(poll)} className="kw-row-main" style={{ textAlign: 'left', flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+                    <span className="kw-ic"><Clock /></span>
+                    <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
+                      <b className="kw-ellip" style={{ fontSize: 15, fontWeight: 600 }}>{poll.title}</b>
+                      <span className="kw-sub kw-num">候補 {poll.candidates?.length || 0}件 ・ {poll.responseCount || 0}人が回答</span>
+                    </span>
+                    {poll.status === 'closed' && <span className="kw-pill">締切</span>}
                   </button>
-                  <div className="flex items-center gap-1 flex-shrink-0">
-                    <button onClick={() => handleCopy(poll)} title="リンクをコピー" className="p-2 text-gray-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg">
-                      <Link2 className="w-4 h-4" />
+                  <button onClick={() => handleCopy(poll)} title="リンクをコピー" aria-label="リンクをコピー" className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }}>
+                    <Link2 />
+                  </button>
+                  {(poll.isOwner || poll.created_by === currentUserId || isAdmin) && (
+                    <button onClick={() => handleDeletePoll(poll)} title="削除" aria-label="削除" className="kw-icon-btn" style={{ background: 'var(--kw-soft)', color: 'var(--kw-ng)' }}>
+                      <Trash2 />
                     </button>
-                    {(poll.isOwner || poll.created_by === currentUserId || isAdmin) && (
-                      <button onClick={() => handleDeletePoll(poll)} title="削除" className="p-2 text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-lg">
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    )}
-                  </div>
+                  )}
                 </div>
-                {copiedId === poll.id && <p className="text-xs mt-2" style={{ color: '#16a34a' }}>リンクをコピーしました</p>}
+                {copiedId === poll.id && <p className="kw-sub" style={{ padding: '0 18px 12px', color: 'var(--kw-ok)', fontWeight: 600 }}>リンクをコピーしました</p>}
               </div>
             ))}
           </div>
         )}
-      </div>
+      </main>
 
-      {/* 作成モーダル */}
+      {polls.length > 0 && (
+        <div className="kw-actionbar" style={actionbarStyle}>
+          <button onClick={openCreate} className="kw-btn is-primary"><Plus />作成</button>
+        </div>
+      )}
+
+      {/* 作成の全画面フォーム */}
       {createModal.render && createPortal(
         <div
-          className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/50 ${createModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
-          style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)', backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
-          onClick={() => createModal.requestClose()}
+          className={`kw${createModal.closing ? ' is-closing' : ''} kw-enter`}
+          style={{ position: 'fixed', inset: 0, zIndex: 50, paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', opacity: createModal.closing ? 0 : undefined, transition: 'opacity .2s ease' }}
         >
-          <div
-            className={`bg-white w-full sm:w-[560px] sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden h-[92vh] sm:h-auto sm:max-h-[90vh] ${createModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between p-4 border-b flex-shrink-0">
-              <h3 className="font-bold text-gray-900">日程調整を作成</h3>
-              <button onClick={() => createModal.requestClose()} className="p-1 hover:bg-gray-100 rounded"><X className="w-5 h-5 text-gray-500" /></button>
+          <header className="kw-top is-sub" style={{ flex: 'none', maxWidth: 672, width: '100%', margin: '0 auto' }}>
+            <button type="button" className="kw-icon-btn" aria-label="キャンセル" onClick={() => createModal.requestClose()}><X /></button>
+            <h1>日程調整を作成</h1>
+            <span className="kw-top-space" />
+          </header>
+          <main className="kw-body" style={{ gap: 16, overflowY: 'auto', overscrollBehavior: 'contain', minHeight: 0, maxWidth: 672, width: '100%', margin: '0 auto' }}>
+            <div className="kw-field">
+              <div className="kw-label">タイトル<span className="kw-req">*</span></div>
+              <input type="text" className="kw-input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="例：6月定例会議" aria-label="タイトル" />
             </div>
-            <div className="flex-1 overflow-y-auto p-4 space-y-4">
-              <div>
-                <label className="block text-sm text-gray-700 mb-1">タイトル <span style={{ color: '#ef4444' }}>*</span></label>
-                <input type="text" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="例：6月定例会議" className="w-full px-3 py-2 border border-gray-300 rounded-lg" style={{ fontSize: '16px' }} />
-              </div>
-              <div>
-                <label className="block text-sm text-gray-700 mb-1">説明（任意）</label>
-                <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={2} placeholder="補足事項など" className="w-full px-3 py-2 border border-gray-300 rounded-lg" style={{ fontSize: '16px' }} />
-              </div>
+            <div className="kw-field">
+              <div className="kw-label">説明（任意）</div>
+              <textarea className="kw-input" value={description} onChange={(e) => setDescription(e.target.value)} rows={2} placeholder="補足事項など" aria-label="説明" style={{ height: 96, padding: '14px 18px' }} />
+            </div>
 
-              {/* 候補日時（調整さん風）: 時間帯を入力 → カレンダーの日付をタップで追加 */}
-              <div>
-                <label className="block text-sm text-gray-700 mb-1">時間帯（任意）</label>
+            {/* 候補日時（調整さん風）: 時間帯を入力 → カレンダーの日付をタップで追加 */}
+            <div className="kw-form">
+              <div className="kw-form-row">
+                <label>時間帯</label>
                 <input
                   type="text"
                   value={timeText}
                   onChange={(e) => setTimeText(e.target.value)}
                   onBlur={() => setTimeText(normalizeTimeText(timeText))}
-                  placeholder="例：19:00〜21:00"
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg"
-                  style={{ fontSize: '16px' }}
+                  placeholder="例：19:00〜21:00（任意）"
+                  aria-label="時間帯"
                 />
-                <p className="text-xs text-gray-400 mt-1">開始〜終了を1つの欄に入力します（空欄なら日付のみ）。下のカレンダーで日付をタップすると、この時間帯で候補に追加されます。同じ時間帯のままもう一度タップすると解除できます。</p>
               </div>
-              <div>
-                <label className="block text-sm text-gray-700 mb-1">候補日時 <span style={{ color: '#ef4444' }}>*</span></label>
-                <CandidateCalendar month={calMonth} onMonthChange={setCalMonth} timesByDate={timesByDate} currentTime={currentTime} onPick={pickDate} />
-                {draftCandidates.length > 0 ? (
-                  <div style={{ marginTop: '12px' }}>
-                    <p className="text-xs text-gray-500 mb-1">追加済みの候補（{draftCandidates.length}件）</p>
-                    <div className="flex flex-wrap gap-2">
-                      {draftCandidates.map(cd => (
-                        <span key={cd.id} className="inline-flex items-center gap-1 rounded-lg text-xs" style={{ backgroundColor: 'var(--color-indigo-50)', color: 'var(--color-indigo-700)', paddingLeft: '8px' }}>
-                          <span style={{ lineHeight: 1.25 }}>{cd.label.replace('\n', ' ')}</span>
-                          <button type="button" onClick={() => removeCandidate(cd.id)} aria-label="候補を削除" className="flex items-center justify-center" style={{ width: '28px', height: '28px' }}>
-                            <X style={{ width: '14px', height: '14px' }} />
-                          </button>
-                        </span>
-                      ))}
+            </div>
+            <div className="kw-field">
+              <div className="kw-label">候補日時<span className="kw-req">*</span></div>
+              <CandidateCalendar month={calMonth} onMonthChange={setCalMonth} timesByDate={timesByDate} currentTime={currentTime} onPick={pickDate} />
+            </div>
+            {draftCandidates.length > 0 ? (
+              <div className="kw-field">
+                <div className="kw-label">追加済みの候補（{draftCandidates.length}件）</div>
+                <div className="kw-form">
+                  {draftCandidates.map(cd => (
+                    <div key={cd.id} className="kw-form-row">
+                      <span className="kw-val">
+                        <span style={{ lineHeight: 1.3 }}>{cd.label.replace('\n', ' ')}</span>
+                        <button type="button" onClick={() => removeCandidate(cd.id)} aria-label="候補を削除" style={{ color: '#A3A9B5', display: 'inline-flex', width: 44, height: 44, alignItems: 'center', justifyContent: 'center', margin: '0 -10px 0 0' }}>
+                          <X style={{ width: 18, height: 18 }} />
+                        </button>
+                      </span>
                     </div>
-                  </div>
-                ) : (
-                  <p className="text-xs text-gray-400 mt-2">まだ候補がありません。カレンダーの日付をタップして追加してください。</p>
-                )}
+                  ))}
+                </div>
               </div>
-            </div>
-            <div className="p-4 border-t flex-shrink-0 flex gap-2">
-              <button onClick={() => createModal.requestClose()} className="flex-1 py-2 border border-gray-300 text-gray-700 rounded-lg text-sm font-medium hover:bg-gray-50">キャンセル</button>
-              <button onClick={handleCreate} disabled={creating || !title.trim() || draftCandidates.length === 0} className="flex-1 py-2 text-white rounded-lg text-sm font-bold disabled:opacity-50 flex items-center justify-center gap-2" style={{ backgroundColor: 'var(--color-indigo-600)' }}>
-                {creating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}作成する
-              </button>
-            </div>
+            ) : (
+              <span className="kw-sub" style={{ padding: '0 4px' }}>カレンダーの日付をタップして候補を追加</span>
+            )}
+          </main>
+          <div className="kw-actionbar" style={{ flex: 'none', marginTop: 0, paddingBottom: 16, maxWidth: 672, width: '100%', marginLeft: 'auto', marginRight: 'auto' }}>
+            <button onClick={handleCreate} disabled={creating || !title.trim() || draftCandidates.length === 0} className="kw-btn is-primary">
+              {creating ? <Loader2 className="animate-spin" /> : <Plus />}作成する
+            </button>
           </div>
         </div>,
         document.body
       )}
 
-      {/* 作成完了モーダル: 共有URLを見やすく表示 */}
+      {/* 作成完了シート: 共有URLを見やすく表示 */}
       {doneModal.render && createdPoll && createPortal(
-        <div
-          className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/50 ${doneModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
-          style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)', backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
-          onClick={() => doneModal.requestClose()}
-        >
-          <div
-            className={`bg-white w-full sm:rounded-2xl rounded-t-2xl overflow-hidden ${doneModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
-            style={{ maxWidth: '480px' }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="p-4">
-              <div className="flex items-center gap-2 mb-3">
-                <div className="rounded-xl flex items-center justify-center flex-shrink-0" style={{ width: '36px', height: '36px', backgroundColor: '#dcfce7' }}>
-                  <CheckCircle className="w-5 h-5" style={{ color: '#16a34a' }} />
-                </div>
-                <div className="min-w-0">
-                  <h3 className="text-gray-900" style={{ fontWeight: 700 }}>日程調整を作成しました</h3>
-                  <p className="text-xs text-gray-500 truncate">{createdPoll.title}</p>
-                </div>
+        <div className={`kw${doneModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'transparent' }}>
+          <button className="kw-scrim" aria-label="閉じる" onClick={doneModal.requestClose} />
+          <div className="kw-sheet" style={{ gap: 16, maxHeight: '90%', paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+            <span className="kw-grab" />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <span className="kw-ic is-ok"><CheckCircle /></span>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <h2>日程調整を作成しました</h2>
+                <p className="kw-sub kw-ellip">{createdPoll.title}</p>
               </div>
-              <p className="text-sm text-gray-700 mb-2">このリンクを共有して参加可否を集めてください</p>
-              <div className="rounded-xl border border-gray-300 px-3 py-2" style={{ backgroundColor: '#f9fafb' }}>
+              <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={doneModal.requestClose}><X /></button>
+            </div>
+            <div className="kw-scroll" style={{ gap: 8 }}>
+              <div style={{ borderRadius: 16, background: 'var(--kw-soft)', padding: '12px 16px' }}>
                 <ShareUrlText url={shareUrl(createdPoll.public_token)} />
               </div>
-              <p className="text-xs mt-1" style={{ color: doneCopied ? '#16a34a' : '#9ca3af', minHeight: '16px' }}>
+              <span className="kw-sub" style={{ padding: '0 4px', minHeight: 20, color: doneCopied ? 'var(--kw-ok)' : undefined, fontWeight: doneCopied ? 600 : undefined }}>
                 {doneCopied ? 'リンクをコピーしました' : 'URLをタップすると全選択できます'}
-              </p>
-              <div className="flex gap-2 mt-4">
-                <button
-                  onClick={async () => {
-                    const ok = await copyText(shareUrl(createdPoll.public_token));
-                    setDoneCopied(ok);
-                    if (!ok) alert('コピーに失敗しました。URLを長押しして選択・コピーしてください');
-                  }}
-                  className="flex-1 py-3 text-white rounded-xl text-sm flex items-center justify-center gap-2"
-                  style={{ backgroundColor: 'var(--color-indigo-600)', fontWeight: 700 }}
-                >
-                  <Link2 className="w-4 h-4" />リンクをコピー
-                </button>
-                {canNativeShare && (
-                  <button onClick={() => shareLink(createdPoll)} className="flex-1 py-3 rounded-xl text-sm border border-gray-300 text-gray-700 flex items-center justify-center gap-2" style={{ fontWeight: 700 }}>
-                    <Share2 className="w-4 h-4" />共有
-                  </button>
-                )}
-              </div>
-              <button onClick={() => doneModal.requestClose()} className="w-full mt-2 py-3 text-sm text-gray-600" style={{ minHeight: '44px' }}>閉じる</button>
+              </span>
             </div>
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button
+                onClick={async () => {
+                  const ok = await copyText(shareUrl(createdPoll.public_token));
+                  setDoneCopied(ok);
+                  if (!ok) alert('コピーに失敗しました。URLを長押しして選択・コピーしてください');
+                }}
+                className="kw-btn is-primary"
+                style={{ flex: 1 }}
+              >
+                <Link2 />リンクをコピー
+              </button>
+              {canNativeShare && (
+                <button onClick={() => shareLink(createdPoll)} className="kw-btn is-secondary" style={{ flex: 1 }}>
+                  <Share2 />共有
+                </button>
+              )}
+            </div>
+            <button onClick={() => doneModal.requestClose()} className="kw-btn is-text is-sub is-block">閉じる</button>
           </div>
         </div>,
         document.body

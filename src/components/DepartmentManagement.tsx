@@ -8,9 +8,11 @@
  */
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { ArrowLeft, Search, Users, Loader2, Check, Building2, Plus, Trash2, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { ChevronLeft, Search, Loader2, Check, Building2, Plus, Trash2, X } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
+import { useAnimatedModal } from '../hooks/useAnimatedModal';
 
 interface Member {
   id: string;
@@ -52,6 +54,8 @@ export function DepartmentManagement({ organizationId, organizationName, current
   // 部門削除
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deletingDeptId, setDeletingDeptId] = useState<string | null>(null);
+  const createModal = useAnimatedModal(showCreateModal, () => { if (!creating) setShowCreateModal(false); });
+  const deleteModal = useAnimatedModal(showDeleteModal, () => { if (!deletingDeptId) setShowDeleteModal(false); });
   const supabase = createClient();
   const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
   const isAdmin = currentUserRole === 'admin';
@@ -254,328 +258,225 @@ export function DepartmentManagement({ organizationId, organizationName, current
     }
   };
 
+  const root: React.CSSProperties = { overflow: 'visible', minHeight: '100%', maxWidth: 672, margin: '0 auto', background: 'transparent' };
+  const sheetStyle: React.CSSProperties = { gap: 16, maxHeight: '90%', paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' };
+
   return (
-    <div className="space-y-6">
-      {/* ヘッダー */}
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <button
-          onClick={onBack}
-          className="flex items-center gap-2 text-gray-600 hover:text-gray-900 mb-4 transition-colors"
-        >
-          <ArrowLeft className="w-5 h-5" />
-          メンバー管理に戻る
-        </button>
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 bg-purple-100 rounded-lg flex items-center justify-center">
-            <Building2 className="w-5 h-5 text-purple-600" />
-          </div>
-          <div>
-            <h2 className="text-gray-900">部門管理</h2>
-            <p className="text-gray-600 text-sm">{organizationName} の部門所属を管理</p>
-          </div>
-        </div>
-      </div>
-
-      {/* 部門選択 */}
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-          <h3 className="text-gray-900 font-bold">部門を選択</h3>
-          {isAdmin && (
-            <div className="flex items-center gap-2 flex-shrink-0">
-              <button
-                onClick={() => { setNewDeptName(''); setShowCreateModal(true); }}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-bold bg-blue-600 text-white rounded-lg shadow-sm hover:bg-blue-700 active:bg-blue-800 transition-colors"
-              >
-                <Plus className="w-4 h-4" />
-                部門を作成
-              </button>
-              <button
-                onClick={() => setShowDeleteModal(true)}
-                disabled={departments.length === 0}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-bold bg-white text-red-600 border-2 border-red-200 rounded-lg hover:bg-red-50 active:bg-red-100 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                <Trash2 className="w-4 h-4" />
-                部門を削除
-              </button>
-            </div>
-          )}
-        </div>
-
-        {loading && departments.length === 0 ? (
-          <div className="flex items-center justify-center py-8">
-            <Loader2 className="w-6 h-6 animate-spin text-blue-500" />
-          </div>
-        ) : departments.length === 0 ? (
-          <div className="text-center py-10 px-4">
-            <Building2 className="w-12 h-12 text-gray-300 mx-auto mb-3" />
-            <p className="text-gray-500 text-sm">
-              部門が登録されていません{isAdmin ? '。「部門を作成」から追加してください' : ''}
-            </p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-            {departments.map(dept => {
-              const count = deptCountMap.get(dept.name) || 0;
-              const isSelected = selectedDept === dept.name;
-              return (
-                <button
-                  key={dept.id}
-                  onClick={() => setSelectedDept(dept.name)}
-                  className={`flex flex-col items-center justify-center gap-1 px-3 py-4 rounded-xl border-2 transition-all ${
-                    isSelected
-                      ? 'bg-purple-50 border-purple-500 shadow-md'
-                      : 'bg-white border-gray-200 hover:border-purple-300 hover:bg-purple-50/50'
-                  }`}
-                >
-                  <span className={`text-sm font-bold text-center break-words leading-tight ${isSelected ? 'text-purple-900' : 'text-gray-800'}`}>
-                    {dept.name}
-                  </span>
-                  <span className={`text-xs ${isSelected ? 'text-purple-600' : 'text-gray-400'}`}>
-                    {count}名
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* メンバー一覧 */}
-      {selectedDept && (
-        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-          <div className="flex items-center justify-between mb-3">
-            <div className="flex items-center gap-2">
-              <Users className="w-5 h-5 text-purple-600" />
-              <h3 className="text-gray-900 font-medium">{selectedDept} のメンバー</h3>
-              <span className="text-xs text-gray-500">（{deptCountMap.get(selectedDept) || 0}名所属中）</span>
-            </div>
-          </div>
-
-          {/* 検索バー */}
-          <div className="relative mb-3">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="名前で検索..."
-              className="w-full pl-10 pr-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent text-sm text-gray-900 placeholder:text-gray-400"
-            />
-          </div>
-
-          {/* メンバーリスト */}
-          {loading ? (
-            <div className="flex items-center justify-center py-8">
-              <Loader2 className="w-6 h-6 animate-spin text-purple-500" />
-            </div>
-          ) : filteredMembers.length === 0 ? (
-            <div className="text-center py-8 text-gray-400 text-sm">
-              {searchQuery ? '該当するメンバーがいません' : 'メンバーがいません'}
-            </div>
+    <div className="kw" style={{ background: 'transparent', overflow: 'visible' }}>
+      <div className="kw kw-enter" style={root}>
+        <header className="kw-top is-sub">
+          <button className="kw-icon-btn" aria-label="戻る" onClick={onBack}><ChevronLeft /></button>
+          <h1>部門管理</h1>
+          {isAdmin ? (
+            <button
+              className="kw-icon-btn"
+              aria-label="部門を作成"
+              onClick={() => { setNewDeptName(''); setShowCreateModal(true); }}
+            ><Plus /></button>
           ) : (
-            <div className="space-y-1.5 max-h-96 overflow-y-auto">
-              {filteredMembers.map(member => {
-                const memberDepts = userDeptMap.get(member.id) || [];
-                const isInThisDept = memberDepts.includes(selectedDept);
-                const updating = updatingUserIds.has(member.id);
-                return (
-                  <button
-                    key={member.id}
-                    onClick={() => toggleMemberDepartment(member.id, selectedDept)}
-                    disabled={updating}
-                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg border-2 transition-colors text-left disabled:opacity-50 ${
-                      isInThisDept
-                        ? 'bg-purple-50 border-purple-400 hover:bg-purple-100'
-                        : 'bg-white border-gray-200 hover:border-purple-200 hover:bg-gray-50'
-                    }`}
-                  >
-                    {/* チェックボックス的UI */}
-                    <div className={`w-5 h-5 rounded flex items-center justify-center flex-shrink-0 border-2 ${
-                      isInThisDept ? 'bg-purple-100 border-purple-600' : 'bg-gray-50 border-gray-300'
-                    }`}>
-                      {isInThisDept && <Check className="w-3.5 h-3.5 text-purple-700" strokeWidth={3} />}
-                    </div>
-
-                    {/* アバター */}
-                    {member.profileImageUrl ? (
-                      <img src={member.profileImageUrl} alt={member.name} className="w-8 h-8 rounded-full object-cover flex-shrink-0" />
-                    ) : (
-                      <div className="w-8 h-8 bg-purple-200 rounded-full flex items-center justify-center flex-shrink-0">
-                        <span className="text-purple-700 text-xs font-bold">{member.name.charAt(0)}</span>
-                      </div>
-                    )}
-
-                    {/* 名前 + 所属部門 */}
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm text-gray-900 truncate">{member.name}</span>
-                        {member.role === 'admin' && (
-                          <span className="text-[10px] px-1.5 py-0.5 bg-blue-100 text-blue-700 rounded">管理者</span>
-                        )}
-                      </div>
-                      {memberDepts.length > 0 && (
-                        <div className="flex flex-wrap gap-1 mt-1">
-                          {memberDepts.map(d => (
-                            <span
-                              key={d}
-                              className={`text-[10px] px-1.5 py-0.5 rounded ${
-                                d === selectedDept ? 'bg-purple-200 text-purple-800 font-medium' : 'bg-gray-100 text-gray-600'
-                              }`}
-                            >
-                              {d}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    {updating && <Loader2 className="w-4 h-4 animate-spin text-purple-500 flex-shrink-0" />}
-                  </button>
-                );
-              })}
-            </div>
+            <span className="kw-top-space" />
           )}
-        </div>
-      )}
+        </header>
 
-      {!selectedDept && departments.length > 0 && (
-        <div className="bg-white rounded-2xl shadow-lg p-8 text-center">
-          <Building2 className="w-12 h-12 text-gray-300 mx-auto mb-3" />
-          <p className="text-gray-500 text-sm">部門を選択してメンバーを管理してください</p>
-        </div>
-      )}
+        <main className="kw-body" style={{ gap: 16 }}>
+          <p className="kw-sub kw-ellip" style={{ padding: '0 4px' }}>{organizationName}</p>
 
-      {/* 部門作成モーダル */}
-      {showCreateModal && (
-        <div
-          className="fixed inset-0 bg-black/50 flex items-center justify-center p-4"
-          style={{ zIndex: 200 }}
-          onClick={() => !creating && setShowCreateModal(false)}
-        >
-          <div
-            className="bg-white rounded-2xl shadow-xl w-full max-w-sm p-6"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between mb-5">
-              <h3 className="text-gray-900 font-bold flex items-center gap-2">
-                <span className="w-8 h-8 bg-blue-100 rounded-lg flex items-center justify-center">
-                  <Plus className="w-4 h-4 text-blue-600" />
-                </span>
-                部門を作成
-              </h3>
-              <button
-                onClick={() => !creating && setShowCreateModal(false)}
-                className="p-1.5 -mr-1.5 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
-              >
-                <X className="w-5 h-5" />
-              </button>
+          {/* 部門選択 */}
+          <section className="kw-sec">
+            <div className="kw-sec-h">
+              <h2>部門を選択</h2>
+              {isAdmin && (
+                <button
+                  className="kw-more"
+                  onClick={() => setShowDeleteModal(true)}
+                  disabled={departments.length === 0}
+                  style={{ color: 'var(--kw-ng)', opacity: departments.length === 0 ? 0.4 : 1 }}
+                >
+                  部門を削除
+                </button>
+              )}
             </div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">部門名</label>
-            <input
-              type="text"
-              value={newDeptName}
-              onChange={(e) => setNewDeptName(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') handleCreateDepartment(); }}
-              maxLength={30}
-              autoFocus
-              placeholder="例: 広報、企画 など"
-              className="w-full px-3.5 py-2.5 border-2 border-gray-200 rounded-lg focus:ring-2 focus:ring-blue-200 focus:border-blue-500 focus:outline-none text-sm text-gray-900 placeholder:text-gray-400"
-            />
-            <p className="text-[11px] text-gray-400 mt-1.5">30文字以内</p>
-            <div className="flex gap-3 mt-6">
-              <button
-                onClick={() => !creating && setShowCreateModal(false)}
-                className="flex-1 px-5 py-3 text-sm font-bold text-gray-700 bg-gray-100 rounded-xl hover:bg-gray-200 transition-colors"
-              >
-                キャンセル
-              </button>
-              <button
-                onClick={handleCreateDepartment}
-                disabled={creating || !newDeptName.trim()}
-                className="flex-1 px-5 py-3 text-sm font-bold text-white bg-blue-600 rounded-xl shadow-sm hover:bg-blue-700 active:bg-blue-800 transition-colors disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
-              >
-                {creating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-                作成
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 部門削除モーダル (現在の部門一覧から選んで削除) */}
-      {showDeleteModal && (
-        <div
-          className="fixed inset-0 bg-black/50 flex items-center justify-center p-4"
-          style={{ zIndex: 200 }}
-          onClick={() => !deletingDeptId && setShowDeleteModal(false)}
-        >
-          <div
-            className="bg-white rounded-2xl shadow-xl w-full max-w-sm p-6 flex flex-col"
-            style={{ maxHeight: '80vh' }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between mb-5">
-              <h3 className="text-gray-900 font-bold flex items-center gap-2">
-                <span className="w-8 h-8 bg-red-100 rounded-lg flex items-center justify-center">
-                  <Trash2 className="w-4 h-4 text-red-600" />
-                </span>
-                部門を削除
-              </h3>
-              <button
-                onClick={() => !deletingDeptId && setShowDeleteModal(false)}
-                className="p-1.5 -mr-1.5 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {departments.length === 0 ? (
-              <div className="text-center py-8">
-                <Building2 className="w-10 h-10 text-gray-300 mx-auto mb-2" />
-                <p className="text-gray-500 text-sm">削除できる部門がありません</p>
+            {loading && departments.length === 0 ? (
+              <div style={{ display: 'flex', justifyContent: 'center', padding: 24 }}>
+                <Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} />
+              </div>
+            ) : departments.length === 0 ? (
+              <div className="kw-card" style={{ alignItems: 'center', textAlign: 'center' }}>
+                <Building2 style={{ color: '#A3A9B5' }} />
+                <p className="kw-sub">
+                  部門が登録されていません{isAdmin ? '。「部門を作成」から追加してください' : ''}
+                </p>
               </div>
             ) : (
-              <>
-                <p className="text-xs text-gray-500 mb-3">
-                  削除する部門の「削除」を押してください。所属している割り当ても解除されます。
+              <div className="kw-chips">
+                {departments.map(dept => {
+                  const count = deptCountMap.get(dept.name) || 0;
+                  const isSelected = selectedDept === dept.name;
+                  return (
+                    <button
+                      key={dept.id}
+                      className={`kw-chip${isSelected ? ' is-on' : ''}`}
+                      style={isSelected ? undefined : { background: 'var(--kw-surface)' }}
+                      onClick={() => setSelectedDept(dept.name)}
+                    >
+                      {dept.name}
+                      <span className="kw-sub kw-num" style={{ color: 'inherit', opacity: 0.7 }}>{count}名</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* メンバー一覧 */}
+          {selectedDept && (
+            <section className="kw-sec kw-swap" key={selectedDept}>
+              <div className="kw-sec-h">
+                <h2>{selectedDept} のメンバー</h2>
+                <span className="kw-pill is-info">{deptCountMap.get(selectedDept) || 0}名所属中</span>
+              </div>
+
+              <label className="kw-search">
+                <Search />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="名前で検索..."
+                />
+              </label>
+
+              {loading ? (
+                <div style={{ display: 'flex', justifyContent: 'center', padding: 24 }}>
+                  <Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} />
+                </div>
+              ) : filteredMembers.length === 0 ? (
+                <p className="kw-sub" style={{ textAlign: 'center', padding: 24 }}>
+                  {searchQuery ? '該当するメンバーがいません' : 'メンバーがいません'}
                 </p>
-                <div className="flex-1 overflow-y-auto -mx-1 px-1 space-y-2">
+              ) : (
+                <div className="kw-group">
+                  {filteredMembers.map(member => {
+                    const memberDepts = userDeptMap.get(member.id) || [];
+                    const isInThisDept = memberDepts.includes(selectedDept);
+                    const updating = updatingUserIds.has(member.id);
+                    const others = memberDepts.filter(d => d !== selectedDept);
+                    return (
+                      <button
+                        key={member.id}
+                        className="kw-row"
+                        onClick={() => toggleMemberDepartment(member.id, selectedDept)}
+                        disabled={updating}
+                        style={{ textAlign: 'left', opacity: updating ? 0.6 : 1 }}
+                      >
+                        {member.profileImageUrl ? (
+                          <img src={member.profileImageUrl} alt={member.name} style={{ width: 40, height: 40, borderRadius: '50%', objectFit: 'cover', flex: 'none' }} />
+                        ) : (
+                          <span className="kw-avatar">{member.name.charAt(0)}</span>
+                        )}
+                        <span className="kw-row-main">
+                          <b className="kw-ellip">
+                            {member.name}
+                            {member.role === 'admin' && (
+                              <span className="kw-pill is-info" style={{ marginLeft: 8, verticalAlign: 'middle' }}>管理者</span>
+                            )}
+                          </b>
+                          {others.length > 0 && <span className="kw-ellip">{others.join('・')}</span>}
+                        </span>
+                        {updating && <Loader2 className="animate-spin" style={{ width: 18, height: 18, color: 'var(--kw-p)' }} />}
+                        <span className={`kw-check${isInThisDept ? ' is-on' : ''}`}>
+                          {isInThisDept && <Check />}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+
+          {!selectedDept && departments.length > 0 && (
+            <p className="kw-sub" style={{ textAlign: 'center', padding: 16 }}>部門を選択してメンバーを管理してください</p>
+          )}
+        </main>
+      </div>
+
+      {/* 部門作成シート */}
+      {createModal.render && createPortal(
+        <div className={`kw${createModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 200, background: 'transparent' }}>
+          <button className="kw-scrim" aria-label="閉じる" onClick={createModal.requestClose} />
+          <div className="kw-sheet" style={sheetStyle}>
+            <span className="kw-grab" />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <h2 style={{ flex: 1 }}>部門を作成</h2>
+              <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={createModal.requestClose}><X /></button>
+            </div>
+            <div className="kw-field">
+              <div className="kw-label">部門名</div>
+              <input
+                type="text"
+                className="kw-input"
+                value={newDeptName}
+                onChange={(e) => setNewDeptName(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') handleCreateDepartment(); }}
+                maxLength={30}
+                autoFocus
+                placeholder="例: 広報、企画 など"
+              />
+              <div className="kw-hint">30文字以内</div>
+            </div>
+            <button
+              className="kw-btn is-primary is-block"
+              onClick={handleCreateDepartment}
+              disabled={creating || !newDeptName.trim()}
+            >
+              {creating ? <Loader2 className="animate-spin" /> : <Plus />}
+              作成
+            </button>
+          </div>
+        </div>, document.body)}
+
+      {/* 部門削除シート (現在の部門一覧から選んで削除) */}
+      {deleteModal.render && createPortal(
+        <div className={`kw${deleteModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 200, background: 'transparent' }}>
+          <button className="kw-scrim" aria-label="閉じる" onClick={deleteModal.requestClose} />
+          <div className="kw-sheet" style={sheetStyle}>
+            <span className="kw-grab" />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <h2 style={{ flex: 1 }}>部門を削除</h2>
+              <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={deleteModal.requestClose}><X /></button>
+            </div>
+            {departments.length === 0 ? (
+              <p className="kw-sub" style={{ textAlign: 'center', padding: 16 }}>削除できる部門がありません</p>
+            ) : (
+              <div className="kw-scroll">
+                <div className="kw-group">
                   {departments.map(dept => {
                     const count = deptCountMap.get(dept.name) || 0;
                     const isDeleting = deletingDeptId === dept.id;
                     return (
-                      <div
-                        key={dept.id}
-                        className="flex items-center justify-between gap-3 px-3.5 py-3 bg-gray-50 border border-gray-200 rounded-xl"
-                      >
-                        <div className="min-w-0">
-                          <p className="text-sm font-bold text-gray-800 truncate">{dept.name}</p>
-                          <p className="text-xs text-gray-400 mt-0.5">{count}名所属</p>
-                        </div>
+                      <div key={dept.id} className="kw-row">
+                        <span className="kw-row-main">
+                          <b className="kw-ellip">{dept.name}</b>
+                          <span>{count}名所属</span>
+                        </span>
                         <button
+                          className="kw-btn is-danger is-sm"
                           onClick={() => handleDeleteDepartment(dept)}
                           disabled={!!deletingDeptId}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-bold text-red-600 bg-white border-2 border-red-200 rounded-lg hover:bg-red-50 active:bg-red-100 transition-colors disabled:opacity-40 flex-shrink-0"
                         >
-                          {isDeleting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+                          {isDeleting ? <Loader2 className="animate-spin" /> : <Trash2 />}
                           削除
                         </button>
                       </div>
                     );
                   })}
                 </div>
-              </>
+              </div>
             )}
-
-            <button
-              onClick={() => !deletingDeptId && setShowDeleteModal(false)}
-              className="mt-5 w-full px-5 py-3 text-sm font-bold text-gray-700 bg-gray-100 rounded-xl hover:bg-gray-200 transition-colors"
-            >
-              閉じる
-            </button>
+            <button className="kw-btn is-secondary is-block" onClick={deleteModal.requestClose}>閉じる</button>
           </div>
-        </div>
-      )}
+        </div>, document.body)}
     </div>
   );
 }

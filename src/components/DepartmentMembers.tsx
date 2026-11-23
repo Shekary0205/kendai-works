@@ -7,7 +7,7 @@
  */
 import { useState, useEffect, useCallback } from 'react';
 import {
-  ArrowLeft, Users, Loader2, ChevronRight, CheckCircle2, XCircle, ListChecks, Calendar,
+  ChevronLeft, Users, Loader2, ChevronRight, CheckCircle2, XCircle, ListChecks, Calendar,
 } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -180,44 +180,27 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
   // ===================== 部門選択画面 =====================
   if (view === 'select') {
     return (
-      <div key="dept-select" className="max-w-4xl mx-auto space-y-4 animate-view-enter">
-        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-          <button
-            onClick={onBack}
-            className="flex items-center gap-2 text-gray-600 hover:text-gray-900 mb-4 transition-colors text-sm"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            ホームに戻る
-          </button>
-          <div className="flex items-center gap-3 mb-2">
-            <div className="w-10 h-10 bg-blue-50 rounded-lg flex items-center justify-center border border-blue-200">
-              <Users className="w-5 h-5 text-blue-500" />
-            </div>
-            <div>
-              <h2 className="text-gray-900 font-bold text-lg">部門別メンバー一覧</h2>
-              <p className="text-gray-500 text-xs">部門を選択して所属メンバーを確認</p>
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-white rounded-2xl shadow-lg p-4">
+      <div key="dept-select" className="kw kw-enter" style={rootStyle}>
+        <header className="kw-top is-sub">
+          <button className="kw-icon-btn" aria-label="戻る" onClick={onBack}><ChevronLeft /></button>
+          <h1>部門別メンバー一覧</h1>
+          <span className="kw-top-space" />
+        </header>
+        <main className="kw-body" style={{ gap: 16 }}>
           {departments.length === 0 ? (
-            <p className="text-center text-gray-400 text-sm py-8">部門が登録されていません</p>
+            <p className="kw-sub" style={{ textAlign: 'center', padding: 32 }}>部門が登録されていません</p>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="kw-group">
               {departments.map(d => (
-                <button
-                  key={d}
-                  onClick={() => handleSelectDept(d)}
-                  className="flex items-center justify-between gap-2 px-4 py-3 bg-gradient-to-br from-blue-50 to-indigo-50 hover:from-blue-100 hover:to-indigo-100 border-2 border-blue-200 hover:border-blue-300 text-blue-800 rounded-xl transition-all font-bold text-sm shadow-sm hover:shadow-md"
-                >
-                  <span>{d}</span>
-                  <ChevronRight className="w-4 h-4 text-blue-500" />
+                <button key={d} className="kw-row" onClick={() => handleSelectDept(d)} style={{ textAlign: 'left' }}>
+                  <span className="kw-ic is-p"><Users /></span>
+                  <span className="kw-row-main"><b className="kw-ellip">{d}</b></span>
+                  <ChevronRight className="kw-chev" />
                 </button>
               ))}
             </div>
           )}
-        </div>
+        </main>
       </div>
     );
   }
@@ -253,99 +236,73 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
 
   // ===================== メンバー一覧画面 =====================
   return (
-    <div ref={scrollMemoryRef} key="dept-list" className="max-w-4xl mx-auto space-y-4 animate-view-enter">
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <button
-          onClick={() => window.history.back()}
-          className="flex items-center gap-2 text-gray-600 hover:text-gray-900 mb-4 transition-colors text-sm"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          部門選択に戻る
-        </button>
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-blue-50 rounded-lg flex items-center justify-center border border-blue-200">
-              <Users className="w-5 h-5 text-blue-500" />
-            </div>
-            <div>
-              <h2 className="text-gray-900 font-bold text-lg">{selectedDept}</h2>
-              <p className="text-gray-500 text-xs">{members.length}名のメンバー</p>
-            </div>
-          </div>
+    <div ref={scrollMemoryRef} key="dept-list" className="kw kw-enter" style={rootStyle}>
+      <header className="kw-top is-sub">
+        <button className="kw-icon-btn" aria-label="戻る" onClick={() => window.history.back()}><ChevronLeft /></button>
+        <h1>{selectedDept}</h1>
+        <span className="kw-top-space" />
+      </header>
+      <main className="kw-body" style={{ gap: 16 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <span className="kw-pill is-info">{members.length}名のメンバー</span>
+          <span style={{ flex: 1 }} />
           <button
+            className="kw-btn is-tonal is-sm"
             onClick={() => {
               navTo('attendance');
               fetchAttendance(selectedDept);
             }}
-            className="flex items-center justify-center gap-2 px-4 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 border-2 border-blue-200 rounded-lg transition-colors font-bold text-sm"
           >
-            <ListChecks className="w-4 h-4" />
+            <ListChecks />
             出席状況
           </button>
         </div>
-      </div>
 
-      <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
         {loadingMembers ? (
-          <div className="flex items-center justify-center py-12">
-            <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
+          <div style={{ display: 'flex', justifyContent: 'center', padding: 40 }}>
+            <Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} />
           </div>
         ) : members.length === 0 ? (
-          <div className="text-center py-12 px-4 bg-blue-50/40">
-            <div className="w-16 h-16 bg-blue-50 rounded-2xl flex items-center justify-center mx-auto mb-3 border border-blue-100">
-              <Users className="w-8 h-8 text-blue-300" />
-            </div>
-            <p className="text-gray-700 font-medium text-sm">メンバーがまだいません</p>
-            <p className="text-gray-500 text-xs mt-1">部門管理から部門所属を設定してください</p>
+          <div className="kw-card" style={{ alignItems: 'center', textAlign: 'center' }}>
+            <span className="kw-ic"><Users /></span>
+            <p style={{ fontWeight: 600 }}>メンバーがまだいません</p>
+            <p className="kw-sub">部門管理から部門所属を設定してください</p>
           </div>
         ) : (
-          <ul className="divide-y divide-gray-100">
+          <div className="kw-group">
             {members.map(m => (
-              <li
+              <button
                 key={m.id}
+                className="kw-row"
+                style={{ textAlign: 'left' }}
                 onClick={() => {
                   setSelectedMember({ id: m.id, name: m.name });
                   navTo('profile');
                 }}
-                className="flex items-center gap-3 p-4 hover:bg-blue-50/50 active:bg-blue-100/50 cursor-pointer transition-colors"
               >
-                {/* アイコン */}
                 {m.profileImageUrl ? (
-                  <img
-                    src={m.profileImageUrl}
-                    alt={m.name}
-                    className="w-12 h-12 rounded-full object-cover border border-gray-200 flex-shrink-0"
-                  />
+                  <img src={m.profileImageUrl} alt={m.name} style={{ width: 40, height: 40, borderRadius: '50%', objectFit: 'cover', flex: 'none' }} />
                 ) : (
-                  <div className="w-12 h-12 rounded-full bg-gradient-to-br from-blue-400 to-indigo-500 flex items-center justify-center text-white font-bold text-base flex-shrink-0">
-                    {m.name.charAt(0)}
-                  </div>
+                  <span className="kw-avatar">{m.name.charAt(0)}</span>
                 )}
-                {/* 名前 / 学年 / 学部学科 */}
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-baseline gap-2 flex-wrap">
-                    <p className="text-gray-900 font-bold text-sm sm:text-base truncate">{m.name}</p>
-                    {m.grade && (
-                      <span className="px-2 py-0.5 text-[10px] bg-blue-50 text-blue-700 rounded-full font-bold border border-blue-200 flex-shrink-0">
-                        {m.grade}年
-                      </span>
-                    )}
-                  </div>
+                <span className="kw-row-main">
+                  <b className="kw-ellip">{m.name}</b>
                   {(m.faculty || m.department) && (
-                    <p className="text-xs text-gray-500 mt-0.5 truncate">
-                      {[m.faculty, m.department].filter(Boolean).join(' / ')}
-                    </p>
+                    <span className="kw-ellip">{[m.faculty, m.department].filter(Boolean).join(' / ')}</span>
                   )}
-                </div>
-                <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
-              </li>
+                </span>
+                {m.grade && <span className="kw-pill is-info">{m.grade}年</span>}
+                <ChevronRight className="kw-chev" />
+              </button>
             ))}
-          </ul>
+          </div>
         )}
-      </div>
+      </main>
     </div>
   );
 }
+
+const rootStyle: React.CSSProperties = { overflow: 'visible', minHeight: '100%', maxWidth: 672, margin: '0 auto', background: 'transparent' };
 
 // ===================== 出席状況詳細ビュー =====================
 function AttendanceView({ department, loading, data, onBack }: {
@@ -362,120 +319,77 @@ function AttendanceView({ department, loading, data, onBack }: {
   };
 
   return (
-    <div key="dept-attendance" className="max-w-4xl mx-auto space-y-4 animate-view-enter">
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <button
-          onClick={onBack}
-          className="flex items-center gap-2 text-gray-600 hover:text-gray-900 mb-4 transition-colors text-sm"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          メンバー一覧に戻る
-        </button>
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 bg-blue-50 rounded-lg flex items-center justify-center border border-blue-200">
-            <ListChecks className="w-5 h-5 text-blue-500" />
-          </div>
-          <div>
-            <h2 className="text-gray-900 font-bold text-lg">{department} の出席状況</h2>
-            <p className="text-gray-500 text-xs">メンバーをタップして詳細を確認</p>
-          </div>
-        </div>
-      </div>
-
-      <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
+    <div key="dept-attendance" className="kw kw-enter" style={rootStyle}>
+      <header className="kw-top is-sub">
+        <button className="kw-icon-btn" aria-label="戻る" onClick={onBack}><ChevronLeft /></button>
+        <h1>{department} の出席状況</h1>
+        <span className="kw-top-space" />
+      </header>
+      <main className="kw-body" style={{ gap: 16 }}>
         {loading ? (
-          <div className="flex items-center justify-center py-12">
-            <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
+          <div style={{ display: 'flex', justifyContent: 'center', padding: 40 }}>
+            <Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} />
           </div>
         ) : data.length === 0 ? (
-          <div className="text-center py-12 px-4 bg-blue-50/40">
-            <div className="w-16 h-16 bg-blue-50 rounded-2xl flex items-center justify-center mx-auto mb-3 border border-blue-100">
-              <Calendar className="w-8 h-8 text-blue-300" />
-            </div>
-            <p className="text-gray-700 font-medium text-sm">出席状況のデータがまだありません</p>
-            <p className="text-gray-500 text-xs mt-1">過去のイベントが記録されると表示されます</p>
+          <div className="kw-card" style={{ alignItems: 'center', textAlign: 'center' }}>
+            <span className="kw-ic"><Calendar /></span>
+            <p style={{ fontWeight: 600 }}>出席状況のデータがまだありません</p>
+            <p className="kw-sub">過去のイベントが記録されると表示されます</p>
           </div>
         ) : (
-          <ul className="divide-y divide-gray-100">
+          <div className="kw-group">
             {data.map(m => {
               const isOpen = expandedId === m.id;
-              const rate = m.totalCount > 0 ? Math.round((m.attendedCount / m.totalCount) * 100) : 0;
               return (
-                <li key={m.id}>
-                  {/* メンバーヘッダー (タップで展開) */}
+                <div key={m.id} style={{ display: 'flex', flexDirection: 'column' }}>
                   <button
+                    className="kw-row"
+                    style={{ textAlign: 'left' }}
                     onClick={() => setExpandedId(isOpen ? null : m.id)}
-                    className="w-full flex items-center gap-3 p-4 hover:bg-blue-50/50 active:bg-blue-100/50 transition-colors text-left"
                   >
                     {m.profileImageUrl ? (
-                      <img
-                        src={m.profileImageUrl}
-                        alt={m.name}
-                        className="w-10 h-10 rounded-full object-cover border border-gray-200 flex-shrink-0"
-                      />
+                      <img src={m.profileImageUrl} alt={m.name} style={{ width: 40, height: 40, borderRadius: '50%', objectFit: 'cover', flex: 'none' }} />
                     ) : (
-                      <div className="w-10 h-10 rounded-full bg-gradient-to-br from-blue-400 to-indigo-500 flex items-center justify-center text-white font-bold text-sm flex-shrink-0">
-                        {m.name.charAt(0)}
-                      </div>
+                      <span className="kw-avatar">{m.name.charAt(0)}</span>
                     )}
-                    <div className="flex-1 min-w-0">
-                      <p className="text-gray-900 font-bold text-sm truncate">{m.name}</p>
+                    <span className="kw-row-main">
+                      <b className="kw-ellip">{m.name}</b>
                       {m.totalCount > 0 ? (
-                        <div className="flex items-center gap-2 mt-0.5 text-xs">
-                          <span className="text-emerald-700 font-medium">出席 {m.attendedCount}</span>
-                          <span className="text-gray-300">/</span>
-                          <span className="text-rose-700 font-medium">欠席 {m.absentCount}</span>
-                          <span className="text-gray-400">({rate}%)</span>
-                        </div>
+                        <span>出席 {m.attendedCount} / 欠席 {m.absentCount}</span>
                       ) : (
-                        <p className="text-xs text-gray-400 mt-0.5">参加対象イベントなし</p>
+                        <span>参加対象イベントなし</span>
                       )}
-                    </div>
-                    <ChevronRight
-                      className={`w-4 h-4 text-gray-400 flex-shrink-0 transition-transform ${isOpen ? 'rotate-90' : ''}`}
-                    />
+                    </span>
+                    <ChevronRight className="kw-chev" style={{ transform: isOpen ? 'rotate(90deg)' : undefined }} />
                   </button>
 
-                  {/* 展開: イベント別出席状況 */}
                   {isOpen && (
-                    <div className="px-4 pb-3 bg-gray-50/40">
+                    <div className="kw-swap" style={{ padding: '0 16px 14px' }}>
                       {m.events.length === 0 ? (
-                        <p className="text-xs text-gray-500 py-2">参加対象のイベントがありません</p>
+                        <p className="kw-sub" style={{ padding: '4px 2px' }}>参加対象のイベントがありません</p>
                       ) : (
-                        <ul className="space-y-1.5">
+                        <div className="kw-group" style={{ background: 'var(--kw-soft)' }}>
                           {m.events.map(ev => (
-                            <li
-                              key={ev.id}
-                              className={`flex items-center justify-between gap-3 px-3 py-2 rounded-lg border ${
-                                ev.attended
-                                  ? 'bg-emerald-50 border-emerald-200'
-                                  : 'bg-rose-50 border-rose-200'
-                              }`}
-                            >
-                              <div className="flex items-center gap-2 min-w-0 flex-1">
-                                {ev.attended ? (
-                                  <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
-                                ) : (
-                                  <XCircle className="w-4 h-4 text-rose-600 flex-shrink-0" />
-                                )}
-                                <span className="text-sm text-gray-900 font-medium truncate">{ev.title}</span>
-                              </div>
-                              <div className="flex items-center gap-1 flex-shrink-0">
-                                <Calendar className="w-3 h-3 text-gray-400" />
-                                <span className="text-xs text-gray-600">{formatDate(ev.eventDate)}</span>
-                              </div>
-                            </li>
+                            <div key={ev.id} className="kw-row" style={{ minHeight: 52, gap: 10 }}>
+                              {ev.attended ? (
+                                <CheckCircle2 style={{ width: 20, height: 20, color: 'var(--kw-ok)' }} />
+                              ) : (
+                                <XCircle style={{ width: 20, height: 20, color: 'var(--kw-ng)' }} />
+                              )}
+                              <span className="kw-row-main"><b className="kw-ellip" style={{ fontSize: 14 }}>{ev.title}</b></span>
+                              <span className="kw-sub kw-num">{formatDate(ev.eventDate)}</span>
+                            </div>
                           ))}
-                        </ul>
+                        </div>
                       )}
                     </div>
                   )}
-                </li>
+                </div>
               );
             })}
-          </ul>
+          </div>
         )}
-      </div>
+      </main>
     </div>
   );
 }

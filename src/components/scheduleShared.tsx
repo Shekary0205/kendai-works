@@ -20,9 +20,9 @@ export interface PollResponse {
 }
 
 export const MARKS: { key: Mark; symbol: string; color: string; bg: string }[] = [
-  { key: 'maru', symbol: '○', color: '#16a34a', bg: '#dcfce7' },
-  { key: 'sankaku', symbol: '△', color: '#ca8a04', bg: '#fef9c3' },
-  { key: 'batsu', symbol: '×', color: '#9ca3af', bg: '#f3f4f6' },
+  { key: 'maru', symbol: '○', color: '#147A3D', bg: '#E8F6EE' },
+  { key: 'sankaku', symbol: '△', color: '#A14B06', bg: '#FFF3E0' },
+  { key: 'batsu', symbol: '×', color: '#6B7280', bg: '#ECEEF2' },
 ];
 
 export const markSymbol = (m?: Mark) =>
@@ -186,72 +186,77 @@ export function bestCandidateId(candidates: Candidate[], responses: PollResponse
   return bestMaru > 0 ? bestId : null;
 }
 
+// このファイルの部品は .kw の外 (公開回答ページなど) からも使われるため、
+// 一番外側を透明な .kw で包み、どこから使っても同じ見た目にする。
+const kwWrap: React.CSSProperties = { background: 'transparent', overflow: 'visible' };
+const markColor = (m?: Mark) => (m === 'maru' ? '#147A3D' : m === 'sankaku' ? '#A14B06' : '#8A909C');
+
 // 結果マトリクス（横スクロール・名前列は固定）
 // mineIds に含まれる回答は「自分の回答」として行を強調表示する
 export function ScheduleResultsMatrix({ candidates, responses, mineIds }: { candidates: Candidate[]; responses: PollResponse[]; mineIds?: Set<string> }) {
   const bestId = bestCandidateId(candidates, responses);
   const stickyName: React.CSSProperties = { position: 'sticky', left: 0, zIndex: 1 };
+  const rowLine = '1px solid var(--kw-line)';
 
   return (
-    <div className="overflow-x-auto -mx-1 px-1">
-      <table className="border-collapse text-sm" style={{ minWidth: '100%' }}>
-        <thead>
-          <tr>
-            <th className="px-3 py-3 text-left border border-gray-200" style={{ ...stickyName, backgroundColor: '#f9fafb', minWidth: '108px' }}>
-              <span className="text-xs text-gray-500">名前</span>
-            </th>
-            {candidates.map(cand => (
-              <th key={cand.id} className="px-3 py-3 text-center border border-gray-200 align-bottom"
-                style={{ minWidth: '78px', backgroundColor: bestId === cand.id ? '#ecfdf5' : '#f9fafb' }}>
-                <div className="text-gray-700" style={{ whiteSpace: 'pre-line', fontSize: '11px', lineHeight: 1.25 }}>{cand.label}</div>
-                {(() => {
-                  const t = tallyCandidate(cand.id, responses);
-                  return (
-                    <div className="mt-1" style={{ fontSize: '10px', lineHeight: 1.25 }}>
-                      <div style={{ color: '#16a34a', fontWeight: 700 }}>○{t.maru}</div>
-                      <div style={{ color: '#ca8a04' }}>△{t.sankaku}</div>
-                      <div style={{ color: '#9ca3af' }}>×{t.batsu}</div>
-                    </div>
-                  );
-                })()}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {responses.length === 0 ? (
+    <div className="kw" style={kwWrap}>
+      <div style={{ overflowX: 'auto' }}>
+        <table style={{ borderCollapse: 'collapse', fontSize: 15, minWidth: '100%' }}>
+          <thead>
             <tr>
-              <td colSpan={candidates.length + 1} className="px-3 py-8 text-center text-gray-400 border border-gray-200">
-                まだ回答がありません
-              </td>
+              <th style={{ ...stickyName, background: 'var(--kw-surface)', minWidth: 108, padding: '12px 12px 12px 4px', textAlign: 'left', borderBottom: rowLine }}>
+                <span className="kw-sub" style={{ fontWeight: 600 }}>名前</span>
+              </th>
+              {candidates.map(cand => {
+                const t = tallyCandidate(cand.id, responses);
+                const best = bestId === cand.id;
+                return (
+                  <th key={cand.id} style={{ minWidth: 78, padding: '12px 8px', textAlign: 'center', verticalAlign: 'bottom', background: best ? 'var(--kw-ok-soft)' : 'var(--kw-surface)', borderBottom: rowLine }}>
+                    <div style={{ whiteSpace: 'pre-line', fontSize: 12, lineHeight: 1.3, fontWeight: 600 }}>{cand.label}</div>
+                    <div className="kw-num" style={{ marginTop: 6, fontSize: 12, lineHeight: 1.35 }}>
+                      <div style={{ color: '#147A3D', fontWeight: 700 }}>○{t.maru}</div>
+                      <div style={{ color: '#A14B06' }}>△{t.sankaku}</div>
+                      <div style={{ color: '#8A909C' }}>×{t.batsu}</div>
+                    </div>
+                  </th>
+                );
+              })}
             </tr>
-          ) : responses.map(r => {
-            const mine = !!mineIds?.has(r.id);
-            return (
-              <tr key={r.id}>
-                <td className="px-3 py-3 text-gray-800 border border-gray-200"
-                  style={{ ...stickyName, backgroundColor: mine ? '#eef2ff' : '#fff', maxWidth: '160px', fontWeight: mine ? 700 : 400 }}
-                  title={r.comment ? `${r.name}\n${r.comment}` : r.name}>
-                  {/* 名前が長くても「(あなた)」が切れないよう、省略は名前側だけに掛ける */}
-                  <span className="flex items-center" style={{ minWidth: 0 }}>
-                    <span className="truncate" style={{ minWidth: 0 }}>{r.name}</span>
-                    {mine && <span className="flex-shrink-0" style={{ fontSize: '10px', marginLeft: '4px', color: '#4f46e5', fontWeight: 400 }}>(あなた)</span>}
-                  </span>
+          </thead>
+          <tbody>
+            {responses.length === 0 ? (
+              <tr>
+                <td colSpan={candidates.length + 1} className="kw-sub" style={{ padding: '32px 12px', textAlign: 'center' }}>
+                  まだ回答がありません
                 </td>
-                {candidates.map(cand => {
-                  const m = r.marks?.[cand.id];
-                  return (
-                    <td key={cand.id} className="px-3 py-3 text-center border border-gray-200"
-                      style={{ backgroundColor: mine ? '#f5f7ff' : undefined, color: m === 'maru' ? '#16a34a' : m === 'sankaku' ? '#ca8a04' : '#9ca3af', fontWeight: m === 'maru' ? 700 : 400 }}>
-                      {markSymbol(m) || '・'}
-                    </td>
-                  );
-                })}
               </tr>
-            );
-          })}
-        </tbody>
-      </table>
+            ) : responses.map(r => {
+              const mine = !!mineIds?.has(r.id);
+              return (
+                <tr key={r.id}>
+                  <td
+                    style={{ ...stickyName, background: mine ? 'var(--kw-p-soft)' : 'var(--kw-surface)', maxWidth: 160, padding: '12px 12px 12px 4px', fontWeight: mine ? 700 : 500, borderBottom: rowLine }}
+                    title={r.comment ? `${r.name}\n${r.comment}` : r.name}>
+                    {/* 名前が長くても「(あなた)」が切れないよう、省略は名前側だけに掛ける */}
+                    <span style={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
+                      <span className="kw-ellip" style={{ minWidth: 0 }}>{r.name}</span>
+                      {mine && <span style={{ flex: 'none', fontSize: 12, marginLeft: 4, color: 'var(--kw-p)', fontWeight: 600 }}>(あなた)</span>}
+                    </span>
+                  </td>
+                  {candidates.map(cand => {
+                    const m = r.marks?.[cand.id];
+                    return (
+                      <td key={cand.id} style={{ padding: '12px 8px', textAlign: 'center', background: mine ? 'var(--kw-p-soft)' : undefined, color: markColor(m), fontWeight: m === 'maru' ? 700 : 500, fontSize: 17, borderBottom: rowLine }}>
+                        {markSymbol(m) || '・'}
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
@@ -290,25 +295,29 @@ export function ScheduleResponseForm({
     onSubmit({ name: name.trim(), comment: comment.trim(), marks });
   };
 
+  // 白い面の上でも見えるよう、入力欄は常にうすい灰色にする
+  const soft: React.CSSProperties = { background: 'var(--kw-soft)' };
+
   return (
-    <div className="space-y-5">
-      <div>
-        <label className="block text-sm text-gray-600 mb-2">名前 <span style={{ color: '#ef4444' }}>*</span></label>
+    <div className="kw" style={{ ...kwWrap, gap: 20 }}>
+      <div className="kw-field">
+        <div className="kw-label">名前<span className="kw-req">*</span></div>
         <input
           type="text"
+          className="kw-input"
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="あなたの名前"
-          className="w-full px-3 py-2 border border-gray-300 rounded-lg"
-          style={{ fontSize: '16px' }}
+          aria-label="名前"
+          style={soft}
         />
       </div>
 
-      <div className="space-y-3">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         {candidates.map(cand => (
-          <div key={cand.id} className="flex items-center justify-between gap-3 p-3 border border-gray-200 rounded-xl">
-            <span className="text-sm text-gray-800 flex-1" style={{ whiteSpace: 'pre-line', lineHeight: 1.25 }}>{cand.label}</span>
-            <div className="flex gap-2 flex-shrink-0">
+          <div key={cand.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '10px 10px 10px 16px', borderRadius: 16, background: 'var(--kw-soft)' }}>
+            <span style={{ flex: 1, minWidth: 0, whiteSpace: 'pre-line', lineHeight: 1.35, fontSize: 15, fontWeight: 600 }}>{cand.label}</span>
+            <div style={{ display: 'flex', gap: 8, flex: 'none' }}>
               {MARKS.map(mk => {
                 const active = marks[cand.id] === mk.key;
                 return (
@@ -316,12 +325,13 @@ export function ScheduleResponseForm({
                     key={mk.key}
                     type="button"
                     onClick={() => setMark(cand.id, mk.key)}
-                    className="rounded-lg font-bold border transition-colors"
+                    aria-pressed={active}
                     style={{
-                      width: '44px', height: '44px', fontSize: '18px',
+                      width: 44, height: 44, borderRadius: '50%', fontSize: 18, fontWeight: 700,
+                      display: 'grid', placeItems: 'center',
                       ...(active
-                        ? { backgroundColor: mk.bg, color: mk.color, borderColor: mk.color }
-                        : { backgroundColor: '#fff', color: '#d1d5db', borderColor: '#e5e7eb' }),
+                        ? { background: mk.bg, color: mk.color, boxShadow: `inset 0 0 0 2px ${mk.color}` }
+                        : { background: 'var(--kw-surface)', color: '#B4B9C4' }),
                     }}
                   >
                     {mk.symbol}
@@ -333,29 +343,31 @@ export function ScheduleResponseForm({
         ))}
       </div>
 
-      <div>
-        <label className="block text-sm text-gray-600 mb-2">コメント（任意）</label>
+      <div className="kw-field">
+        <div className="kw-label">コメント（任意）</div>
         <textarea
+          className="kw-input"
           value={comment}
           onChange={(e) => setComment(e.target.value)}
           placeholder="例：18時以降なら参加可能"
+          aria-label="コメント"
           rows={2}
-          className="w-full px-3 py-2 border border-gray-300 rounded-lg"
-          style={{ fontSize: '16px' }}
+          style={{ ...soft, height: 96, padding: '14px 18px' }}
         />
       </div>
 
-      <div className="flex gap-3 pt-1">
+      <div style={{ display: 'flex', gap: 10 }}>
         {onCancel && (
-          <button onClick={onCancel} className="flex-1 py-3 border border-gray-300 text-gray-700 rounded-xl text-sm font-medium hover:bg-gray-50">
+          <button type="button" onClick={onCancel} className="kw-btn is-secondary" style={{ flex: 1 }}>
             キャンセル
           </button>
         )}
         <button
+          type="button"
           onClick={submit}
           disabled={submitting || !name.trim()}
-          className="flex-1 py-3 text-white rounded-xl text-sm font-bold disabled:opacity-50"
-          style={{ backgroundColor: 'var(--color-indigo-600)' }}
+          className="kw-btn is-primary"
+          style={{ flex: 1 }}
         >
           {submitting ? '送信中...' : submitLabel}
         </button>
