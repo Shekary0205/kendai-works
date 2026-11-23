@@ -1,0 +1,383 @@
+@keyframes enter {
+  from {
+    opacity: var(--tw-enter-opacity, 1);
+    transform: translate3d(var(--tw-enter-translate-x, 0), var(--tw-enter-translate-y, 0), 0) scale3d(var(--tw-enter-scale, 1), var(--tw-enter-scale, 1), var(--tw-enter-scale, 1)) rotate(var(--tw-enter-rotate, 0));
+  }
+}
+
+@keyframes slideUp {
+  from {
+    transform: translateY(100%);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.animate-slide-up {
+  animation: slideUp 0.3s ease-out;
+}
+
+@keyframes modalSlideUp {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes modalFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes modalSlideDown {
+  from {
+    transform: translateY(0);
+    opacity: 1;
+  }
+  to {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+}
+
+@keyframes modalFadeOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+.animate-modal-slide-up {
+  animation: modalSlideUp 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-modal-fade-in {
+  animation: modalFadeIn 0.2s ease-out;
+}
+
+.animate-modal-slide-down {
+  animation: modalSlideDown 0.22s cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+.animate-modal-fade-out {
+  animation: modalFadeOut 0.2s ease-in forwards;
+}
+
+/* Tailwind arbitrary values that aren't pre-compiled */
+.h-\[82vh\] {
+  height: 82vh;
+}
+
+/* dvh (dynamic viewport height) は iOS Safari の URL バーを考慮した
+   実際の表示領域。vh は URL バー込みの大きい viewport を返すため、
+   dvh をサポートしないブラウザ向けの fallback として残す。 */
+.h-\[92vh\] {
+  height: 92vh;
+  height: 92dvh;
+}
+
+.max-h-\[82vh\] {
+  max-height: 82vh;
+  max-height: 82dvh;
+}
+
+.max-h-\[92vh\] {
+  max-height: 92vh;
+  max-height: 92dvh;
+}
+
+@media (min-width: 640px) {
+  .sm\:max-h-\[88vh\] {
+    max-height: 88vh;
+    max-height: 88dvh;
+  }
+  .sm\:max-h-\[85vh\] {
+    max-height: 85vh;
+    max-height: 85dvh;
+  }
+  .sm\:max-h-\[90vh\] {
+    max-height: 90vh;
+    max-height: 90dvh;
+  }
+}
+
+/* 画面遷移用フェード（display:none→可視で再生される） */
+@keyframes viewFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-view-enter {
+  animation: viewFadeIn 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+  /* will-change: transform を入れると containing block が生成されてしまい
+     子要素の position:fixed が viewport ではなくこの要素に対して効くように
+     なるので意図的に外してある (備品詳細モーダルが viewport 全画面に
+     ならない問題への対策) */
+}
+
+/* 軽量フェード（タブ切替など、移動なしで違和感のないフェードのみ） */
+@keyframes viewFadeOnly {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.animate-view-fade {
+  animation: viewFadeOnly 0.18s ease-out;
+  will-change: opacity;
+}
+
+/* ===========================================================
+   セーフエリア対応 (iOS Safari URL バー / ノッチ対応)
+   ----------------------------------------------------------
+   iOS Safari では `position: fixed; inset: 0` の要素が URL バー・ノッチの
+   下に潜り込む。padding-top/bottom で safe-area-inset を確保することで
+   モーダルヘッダーが見えなくなる問題を回避する。
+   .pt-safe / .pb-safe / .py-safe / .pt-safe-extra などを必要に応じて適用。
+   =========================================================== */
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.py-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* iOS Safari (web) でフルスクリーンモーダル (.fixed.inset-0.z-50, z-40 など) の
+   上部が URL バーの裏に隠れないように、自動で padding-top を付与する。
+   既存の inline style で paddingTop が指定されていない要素にだけ効くように
+   :where() で詳細度を 0 に下げる (ユーザの inline style が優先)。 */
+@supports (padding-top: env(safe-area-inset-top)) {
+  :where(.fixed.inset-0.z-40),
+  :where(.fixed.inset-0.z-50),
+  :where(.fixed.inset-0.z-\[60\]),
+  :where(.fixed.inset-0.z-\[100\]),
+  :where(.fixed.inset-0.z-\[200\]) {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+}
+
+/* ===========================================================
+   全モーダル共通アニメーション
+   ----------------------------------------------------------
+   .fixed.inset-0 を持つ要素のうち、モーダル（z-50, z-[60], z-[100],
+   z-[200], z-[9999] など）に自動でフェードインを適用する。
+   z-10/z-20 程度のドロップダウン等は対象外。
+   非モーダルの全画面ビュー（Dashboard 本体・Chatスプラッシュ等）には
+   z-index が無いため影響を受けない。
+   =========================================================== */
+/* :where() で全体を包んで specificity を 0,0,0 に下げる
+   → animate-modal-fade-out / animate-modal-slide-down を持つ
+     明示的な閉じるアニメが上書きできるようにする */
+:where(.fixed.inset-0):where(
+  [class*="z-50"],
+  [class~="z-[50]"],
+  [class~="z-[60]"],
+  [class*="z-[60"],
+  [class*="z-[70"],
+  [class*="z-[80"],
+  [class*="z-[100"],
+  [class*="z-[200"],
+  [class*="z-9"]
+):not(.animate-modal-fade-out):not(.animate-modal-fade-in) {
+  animation: modalFadeIn 0.2s ease-out;
+}
+
+/* モーダル内のパネル本体（白背景 / 角丸 / シャドウのいずれかを持つ
+   直接の子div）に対してスライドアップ */
+:where(.fixed.inset-0):where(
+  [class*="z-50"],
+  [class~="z-[50]"],
+  [class~="z-[60]"],
+  [class*="z-[60"],
+  [class*="z-[70"],
+  [class*="z-[80"],
+  [class*="z-[100"],
+  [class*="z-[200"],
+  [class*="z-9"]
+) > :where(div):where(
+  [class*="bg-white"],
+  [class*="rounded-2xl"],
+  [class*="rounded-xl"],
+  [class*="rounded-lg"],
+  [class*="shadow-2xl"],
+  [class*="shadow-xl"]
+):not([class*="absolute inset-0"]):not([class*="bg-black"]):not(.animate-modal-slide-down):not(.animate-modal-slide-up) {
+  animation: modalSlideUp 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: opacity, transform;
+}
+
+/* 追加カラー (灰色 / 淡色系)
+ * このファイルは事前ビルドされた Tailwind v4 CSS のため、新しい
+ * bg-* クラスはスキャナで自動生成されない。スケジュール / 全体通知の
+ * カラー選択肢に追加した classes をここで明示的に定義する。
+ */
+.bg-slate-400 { background-color: oklch(70.4% 0.04 256.788); }
+.bg-stone-400 { background-color: oklch(70.9% 0.01 56.259); }
+.bg-sky-300   { background-color: oklch(82.8% 0.111 230.318); }
+.bg-rose-300  { background-color: oklch(81% 0.117 11.638); }
+.bg-teal-300  { background-color: oklch(83.5% 0.121 178.503); }
+
+/* カレンダーの日セル内のスクロールバーを目立たせない (mobile / desktop)
+ * - WebKit (Safari, Chrome): 4px の細いバー、ホバー時のみ濃く表示
+ * - Firefox: scrollbar-width: thin
+ */
+.calendar-day-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(99, 102, 241, 0.25) transparent;
+}
+.calendar-day-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+.calendar-day-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.calendar-day-scroll::-webkit-scrollbar-thumb {
+  background-color: rgba(99, 102, 241, 0.25);
+  border-radius: 2px;
+}
+.calendar-day-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(99, 102, 241, 0.5);
+}
+
+/* タイムライン(その日のイベント一覧)のイベント領域の横スクロール。
+   iOS では通常スクロールバーが隠れて「横に続きがある」ことに気付きにくいため、
+   常時見える太め(8px)の青いバーにする。端のフェード＋矢印・◀▶ボタンと併用。 */
+.calendar-day-hscroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(37, 99, 235, 0.55) rgba(37, 99, 235, 0.08);
+}
+.calendar-day-hscroll::-webkit-scrollbar {
+  height: 8px;
+}
+.calendar-day-hscroll::-webkit-scrollbar-track {
+  background: rgba(37, 99, 235, 0.08);
+  border-radius: 4px;
+}
+.calendar-day-hscroll::-webkit-scrollbar-thumb {
+  background-color: rgba(37, 99, 235, 0.55);
+  border-radius: 4px;
+}
+.calendar-day-hscroll::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(37, 99, 235, 0.8);
+}
+
+/* ===========================================================
+   Drive ブラウザ内の階層移動アニメーション
+   - forward (深く入る): 右からスライドイン
+   - back (上の階層へ戻る): 左からスライドイン
+   - 短め(0.22s) のイージングで iOS 標準のページトランジションっぽさ
+   =========================================================== */
+@keyframes driveSlideInRight {
+  from { opacity: 0; transform: translateX(24px); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+@keyframes driveSlideInLeft {
+  from { opacity: 0; transform: translateX(-24px); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+.animate-drive-forward {
+  animation: driveSlideInRight 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+  will-change: transform, opacity;
+}
+.animate-drive-back {
+  animation: driveSlideInLeft 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+  will-change: transform, opacity;
+}
+
+/* ===========================================================
+   Drive ピン留めアイテム / ピンボタンのアニメーション
+   - pinAppear: ピン留めセクションに新たに追加されたアイテムが
+     ふわっと現れる
+   - pinPulse: ピンボタンのトグル時に一瞬だけ膨らむフィードバック
+   =========================================================== */
+@keyframes pinAppear {
+  from { opacity: 0; transform: translateY(-4px) scale(0.96); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+.animate-pin-appear {
+  animation: pinAppear 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+  will-change: transform, opacity;
+}
+@keyframes pinPulse {
+  0%   { transform: scale(1); }
+  35%  { transform: scale(1.25); }
+  100% { transform: scale(1); }
+}
+.animate-pin-pulse {
+  animation: pinPulse 0.32s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+/* ===========================================================
+   案件のタスク一覧 開閉アニメーション
+   - grid-template-rows を 0fr → 1fr に補間して高さを測らずに
+     滑らかに開閉する。中身は overflow:hidden で切り取る。
+   =========================================================== */
+.collapsible {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.32s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.collapsible.is-open {
+  grid-template-rows: 1fr;
+}
+.collapsible > .collapsible-inner {
+  overflow: hidden;
+  min-height: 0;
+  opacity: 0;
+  transform: translateY(-4px);
+  transition: opacity 0.28s ease, transform 0.28s ease;
+}
+.collapsible.is-open > .collapsible-inner {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* 完了トグル時の一瞬の膨らみフィードバック（pinPulse を流用） */
+.animate-complete-pulse {
+  animation: pinPulse 0.32s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+/* サブタスクの追加/削除アニメーション */
+@keyframes subtaskExit {
+  from { opacity: 1; transform: translateX(0) scale(1); }
+  to   { opacity: 0; transform: translateX(16px) scale(0.96); }
+}
+.animate-subtask-exit {
+  animation: subtaskExit 0.22s ease forwards;
+}
+
+/* === モーダル背景の統一 ===
+   プリコンパイル済み index.css に bg-black/50・bg-opacity-50 が未収録のため、
+   全モーダルのオーバーレイ背景を「半透明黒 + ぼかし」で明示的に統一する。
+   （bg-black/50 が無効で透明＝そのまま表示、bg-black bg-opacity-50 が不透明＝真っ黒
+   になっていた不具合を解消し見た目を統一）。画像ビューア等の不透明 .bg-black 単体には適用しない。 */
+.bg-black\/50,
+.bg-black.bg-opacity-50,
+.bg-black.opacity-50 {
+  background-color: rgba(0, 0, 0, 0.4) !important;
+  opacity: 1 !important;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
