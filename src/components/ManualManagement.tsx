@@ -94,6 +94,11 @@ export function ManualManagement({
   const [showMenu, setShowMenu] = useState(false);
   const [menuTarget, setMenuTarget] = useState<Manual | null>(null);
   const menuModal = useAnimatedModal(showMenu, () => setShowMenu(false));
+  // 詳細画面
+  const [showDetail, setShowDetail] = useState(false);
+  const [detailTarget, setDetailTarget] = useState<Manual | null>(null);
+  const detailModal = useAnimatedModal(showDetail, () => setShowDetail(false));
+  const openDetail = (manual: Manual) => { setDetailTarget(manual); setShowDetail(true); };
   const supabaseRef = useRef<ReturnType<typeof createClient> | null>(null);
 
   // supabaseクライアントを遅延初期化
@@ -104,9 +109,9 @@ export function ManualManagement({
 
   // モーダル/カテゴリ管理表示中はタブバーを非表示にする (Dashboard 経由)
   useEffect(() => {
-    const anyOpen = showAddModal || showCategoryModal;
+    const anyOpen = showAddModal || showCategoryModal || showDetail;
     onModalOpenChange?.(anyOpen);
-  }, [showAddModal, showCategoryModal, onModalOpenChange]);
+  }, [showAddModal, showCategoryModal, showDetail, onModalOpenChange]);
 
   useEffect(() => {
     return () => onModalOpenChange?.(false);
@@ -395,59 +400,6 @@ export function ManualManagement({
       console.error('Failed to delete category:', error);
       alert('カテゴリの削除に失敗しました');
       return false;
-    }
-  };
-
-  // スマホかどうかを判定
-  const isMobile = () => {
-    return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
-  };
-
-  // マニュアルクリック時の処理 - PCのみダウンロード、スマホは何もしない（ダウンロードボタンを使う）
-  const handleManualClick = async (manual: Manual) => {
-    // スマホの場合は何もしない（ダウンロードボタンを使ってもらう）
-    if (isMobile()) {
-      return;
-    }
-
-    // PCの場合のみダウンロード
-    try {
-      setDownloading(manual.id);
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) {
-        setDownloading(null);
-        return;
-      }
-
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/manuals/${organizationId}/${manual.id}/download`,
-        {
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-          },
-        }
-      );
-
-      const result = await response.json();
-      if (response.ok && result.success) {
-        const fileResponse = await fetch(result.downloadUrl);
-        const blob = await fileResponse.blob();
-        const url = window.URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = result.fileName;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        window.URL.revokeObjectURL(url);
-      } else {
-        alert(result.error || 'ファイルを開けませんでした');
-      }
-    } catch (error) {
-      console.error('Failed to open manual:', error);
-      alert('ファイルを開けませんでした');
-    } finally {
-      setDownloading(null);
     }
   };
 
@@ -756,7 +708,7 @@ export function ManualManagement({
                   const categoryInfo = getCategoryInfo(manual.category);
                   const shareLabel = SHARE_TYPES.find(t => t.value === manual.share_type)?.label;
                   return (
-                    <tr key={manual.id} onClick={() => handleManualClick(manual)}>
+                    <tr key={manual.id} onClick={() => openDetail(manual)}>
                       <td>
                         <b style={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{manual.title}</b>
                         {manual.description && (
@@ -800,7 +752,7 @@ export function ManualManagement({
                 <div
                   key={manual.id}
                   className="kw-row kw-press"
-                  onClick={() => handleManualClick(manual)}
+                  onClick={() => openDetail(manual)}
                   style={{ cursor: 'pointer', alignItems: 'flex-start' }}
                 >
                   <span className="kw-ic" style={{ background: `${categoryInfo.color}22`, color: categoryInfo.color }}>
@@ -841,6 +793,29 @@ export function ManualManagement({
         <button className="kw-btn is-primary" onClick={() => setShowAddModal(true)}><Plus />マニュアルを追加</button>
       </div>
       )}
+
+      {/* マニュアル詳細 */}
+      {detailModal.render && detailTarget && (() => {
+        const dm = manuals.find(m => m.id === detailTarget.id) || detailTarget;
+        return (
+          <ManualDetail
+            manual={dm}
+            closing={detailModal.closing}
+            categoryInfo={getCategoryInfo(dm.category)}
+            canDelete={dm.created_by === currentUserId || currentUserRole === 'admin'}
+            busy={downloading === dm.id}
+            formatDate={formatDate}
+            formatFileSize={formatFileSize}
+            onClose={detailModal.requestClose}
+            onView={() => handleViewPdf(dm)}
+            onDownload={() => handleDownload(dm)}
+            onDelete={() => {
+              detailModal.requestClose();
+              setTimeout(() => { setDeleteTarget(dm); setShowDeleteConfirm(true); }, 260);
+            }}
+          />
+        );
+      })()}
 
       {/* 「…」の操作: PDF表示・ダウンロード・削除 */}
       {menuModal.render && menuManual && createPortal(
@@ -926,6 +901,102 @@ export function ManualManagement({
         }}
       />
     </div>
+  );
+}
+
+// マニュアル詳細（全画面。PC では中央の窓）
+interface ManualDetailProps {
+  manual: Manual;
+  closing: boolean;
+  categoryInfo: { name: string; color: string };
+  canDelete: boolean;
+  busy: boolean;
+  formatDate: (d: string) => string;
+  formatFileSize: (b: number) => string;
+  onClose: () => void;
+  onView: () => void;
+  onDownload: () => void;
+  onDelete: () => void;
+}
+
+function ManualDetail({ manual, closing, categoryInfo, canDelete, busy, formatDate, formatFileSize, onClose, onView, onDownload, onDelete }: ManualDetailProps) {
+  const share = SHARE_TYPES.find(t => t.value === manual.share_type);
+  const ShareIcon = share?.icon;
+  const kv = (label: string, value: React.ReactNode) => (
+    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, fontSize: 15 }}>
+      <span style={{ color: 'var(--kw-sub)', flex: 'none' }}>{label}</span>
+      <b className="kw-num" style={{ fontWeight: 600, textAlign: 'right', minWidth: 0, overflowWrap: 'anywhere' }}>{value}</b>
+    </div>
+  );
+  return createPortal(
+    <div
+      className="kw kw-full kw-enter"
+      style={{
+        position: 'fixed', inset: 0, zIndex: 50, overflow: 'hidden',
+        paddingTop: 'env(safe-area-inset-top, 0px)',
+        opacity: closing ? 0 : 1, transition: 'opacity .2s ease',
+      }}
+    >
+      <div style={{ display: 'flex', flexDirection: 'column', width: '100%', maxWidth: 672, margin: '0 auto', flex: 1, minHeight: 0 }}>
+        <header className="kw-top is-sub">
+          <button type="button" className="kw-icon-btn" aria-label="戻る" onClick={onClose}><ChevronLeft /></button>
+          <h1>マニュアル詳細</h1>
+          <span className="kw-top-space" />
+        </header>
+
+        <main className="kw-body" style={{ gap: 16, overflowY: 'auto', minHeight: 0, overscrollBehavior: 'contain' }}>
+          <div className="kw-card" style={{ gap: 16 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start' }}>
+              <span className="kw-pill" style={{ background: `${categoryInfo.color}22`, color: categoryInfo.color }}>{categoryInfo.name}</span>
+              <h2 style={{ fontSize: 22, lineHeight: 1.4, overflowWrap: 'anywhere' }}>{manual.title}</h2>
+            </div>
+            <div>
+              <div style={{ marginBottom: 6, fontSize: 13, color: 'var(--kw-sub)', fontWeight: 600 }}>説明</div>
+              {manual.description ? (
+                <p style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', overflowWrap: 'anywhere', fontSize: 15, lineHeight: 1.7, margin: 0 }}>{manual.description}</p>
+              ) : (
+                <span className="kw-sub">説明はありません</span>
+              )}
+            </div>
+          </div>
+
+          <div className="kw-card" style={{ gap: 10 }}>
+            {kv('ファイル名', manual.file_name)}
+            {kv('サイズ', formatFileSize(manual.file_size))}
+            {kv('追加した人', manual.createdByName)}
+            {kv('追加日', formatDate(manual.created_at))}
+            {kv('公開範囲', (
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                {ShareIcon && <ShareIcon style={{ width: 16, height: 16 }} />}{share?.label}
+              </span>
+            ))}
+            {manual.share_type === 'specific' && (
+              <div style={{ paddingTop: 10, borderTop: '1px solid var(--kw-line)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <span style={{ color: 'var(--kw-sub)', fontSize: 13 }}>見られるメンバー（{manual.sharedMembers?.length || 0}人）</span>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {(manual.sharedMembers || []).map(m => (
+                    <span key={m.id} className="kw-pill is-info" style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' }}>{m.name}</span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </main>
+
+        <div className="kw-actionbar" style={{ flexDirection: 'column', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' }}>
+          <button type="button" className="kw-btn is-primary" style={{ flex: 'none' }} disabled={busy} onClick={onView}>
+            {busy ? <Loader2 className="animate-spin" /> : <Eye />}PDFを表示
+          </button>
+          <div style={{ display: 'flex', gap: 10, flex: 'none' }}>
+            <button type="button" className="kw-btn is-secondary" style={{ flex: 1 }} disabled={busy} onClick={onDownload}><Download />ダウンロード</button>
+            {canDelete && (
+              <button type="button" className="kw-btn is-danger" style={{ flex: 1 }} onClick={onDelete}><Trash2 />削除</button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>,
+    document.body
   );
 }
 
