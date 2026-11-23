@@ -98,6 +98,16 @@ export function Dashboard({
   const [inBoardDetail, setInBoardDetail] = useState(false);
   // 年度（会計・案件・議事録で共通の「いま見ている年度」）
   const fiscal = useFiscalYears(organizationId);
+  // スケジュール・案件の作り直し用の key。今の年度を見ている間は、年度の読み込み完了(null→数字)で
+  // key を変えない(変えると開いていた画面や入力途中の内容が消える)。過去の年度へ切り替えたときと、
+  // ほかの管理者が新しい年度を始めて今の年度が進んだときだけ作り直す。
+  const baseCurrentYearRef = useRef<{ org: string; year: number } | null>(null);
+  if (fiscal.currentYear !== null && baseCurrentYearRef.current?.org !== organizationId) {
+    baseCurrentYearRef.current = { org: organizationId, year: fiscal.currentYear };
+  }
+  const yearViewKey = fiscal.isPast && fiscal.viewYear !== null
+    ? `y${fiscal.viewYear}`
+    : (fiscal.currentYear === null || fiscal.currentYear === baseCurrentYearRef.current?.year ? 'now' : `now${fiscal.currentYear}`);
   const reloadFiscal = fiscal.reload;
   const [showFiscalYear, setShowFiscalYear] = useState(false);
   const openFiscalYear = () => setShowFiscalYear(true);
@@ -1717,7 +1727,7 @@ export function Dashboard({
         <div style={{ display: activeTab === 'calendar' ? 'flex' : 'none' }} className="h-full flex-col overflow-y-auto animate-view-fade">
           <div className="px-4 py-4">
             <SharedCalendar
-              key={`calendar-${fiscal.viewYear ?? 'now'}`}
+              key={`calendar-${yearViewKey}`}
               fiscal={fiscal}
               onOpenFiscalYear={openFiscalYear}
               organizationName={organizationName}
@@ -1737,7 +1747,7 @@ export function Dashboard({
         <div style={{ display: activeTab === 'projects' ? 'flex' : 'none' }} className="h-full flex-col overflow-y-auto animate-view-fade">
           <div className="px-4 py-4">
             <ProjectManagement
-              key={`projects-${fiscal.viewYear ?? 'now'}`}
+              key={`projects-${yearViewKey}`}
               fiscal={fiscal}
               onOpenFiscalYear={openFiscalYear}
               organizationName={organizationName}

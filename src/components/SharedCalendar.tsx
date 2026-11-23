@@ -618,7 +618,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     } catch {}
 
     return { eventsRaw: eventsRawVisible, sharedEventsRaw: sharedEventsRawVisible };
-  }, [organizationId, supabase, currentUserId]);
+  }, [organizationId, supabase, currentUserId, listFiscalYear]);
 
   // 当該月のイベント取得（state 更新）
   const fetchEvents = useCallback(async () => {
