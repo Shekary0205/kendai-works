@@ -3037,6 +3037,34 @@ app.delete("/make-server-04680042/meeting-minute-categories/:organizationId/:cat
       return c.json({ error: 'カテゴリの削除は管理者のみ可能です' }, 403);
     }
 
+    // カテゴリ名を取得し、このカテゴリを使っている議事録があれば削除させない
+    // (議事録はカテゴリ名の文字列で紐付くため、削除すると一覧から開けなくなる)
+    const { data: category, error: categoryError } = await supabase
+      .from('meeting_minute_categories')
+      .select('name')
+      .eq('id', categoryId)
+      .eq('organization_id', organizationId)
+      .maybeSingle();
+    if (categoryError) {
+      console.error('Fetch category error:', categoryError);
+      return c.json({ error: 'カテゴリの削除に失敗しました' }, 500);
+    }
+    if (!category) return c.json({ error: 'カテゴリが見つかりません' }, 404);
+
+    const { data: minutesUsingCategory, error: usageError } = await supabase
+      .from('meeting_minutes')
+      .select('id')
+      .eq('organization_id', organizationId)
+      .eq('department', category.name)
+      .limit(1);
+    if (usageError) {
+      console.error('Check category usage error:', usageError);
+      return c.json({ error: 'カテゴリの削除に失敗しました' }, 500);
+    }
+    if (minutesUsingCategory && minutesUsingCategory.length > 0) {
+      return c.json({ error: 'このカテゴリを使用している議事録があるため削除できません' }, 400);
+    }
+
     const { error } = await supabase
       .from('meeting_minute_categories')
       .delete()
@@ -3900,7 +3928,7 @@ app.delete("/make-server-04680042/meeting-minutes/:organizationId/:minuteId", as
     if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
 
     const { data: minute } = await supabase
-      .from('meeting_minutes').select('created_by, pdf_path')
+      .from('meeting_minutes').select('created_by, pdf_path, image_paths')
       .eq('id', minuteId).eq('organization_id', organizationId).maybeSingle();
     if (!minute) return c.json({ error: '議事録が見つかりません' }, 404);
     // 作成者または管理者のみ削除可
@@ -3908,15 +3936,27 @@ app.delete("/make-server-04680042/meeting-minutes/:organizationId/:minuteId", as
       return c.json({ error: '削除権限がありません' }, 403);
     }
 
-    if (minute.pdf_path) {
-      await supabase.storage.from('meeting-minutes').remove([minute.pdf_path]);
-    }
+    // 先に DB 行を削除する (失敗したときに PDF だけ失われないように)
     const { error: delErr } = await supabase
       .from('meeting_minutes').delete()
       .eq('id', minuteId).eq('organization_id', organizationId);
     if (delErr) {
       console.error('Delete minute error:', delErr);
       return c.json({ error: '削除に失敗しました' }, 500);
+    }
+
+    // 行を消した後に PDF と添付画像を Storage から削除する。失敗はログのみで、リクエストは失敗させない
+    const storagePaths: string[] = [
+      ...(minute.pdf_path ? [minute.pdf_path] : []),
+      ...(Array.isArray(minute.image_paths) ? (minute.image_paths as string[]) : []),
+    ].filter((p) => typeof p === 'string' && p);
+    if (storagePaths.length > 0) {
+      try {
+        const { error: removeErr } = await supabase.storage.from('meeting-minutes').remove(storagePaths);
+        if (removeErr) console.error('[Minutes] storage remove error:', removeErr, storagePaths);
+      } catch (e) {
+        console.error('[Minutes] storage remove exception:', e, storagePaths);
+      }
     }
     return c.json({ success: true });
   } catch (error: any) {
