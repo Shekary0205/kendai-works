@@ -201,3 +201,49 @@
 .kw-cal span.is-sel{background:var(--kw-p-soft);color:var(--kw-p);font-weight:700}
 .kw-cal span.has-ev::after{content:"";position:absolute;bottom:5px;width:5px;height:5px;border-radius:50%;background:var(--kw-p)}
 .kw-cal span.is-today.has-ev::after{background:#fff}
+
+/* ===== 動き =====
+   決まり: 速く控えめに。窓は下からすべって出る / 画面は進むと右から、戻ると左から / 切り替えは色と位置をなめらかに。
+   端末で「視差効果を減らす」を選んでいる人には動かさない(末尾)。 */
+.kw{--kw-ease:cubic-bezier(.2,.8,.2,1);--kw-fast:.16s;--kw-mid:.26s}
+.kw-btn,.kw-icon-btn,.kw-chip,.kw-tile,.kw-stat,.kw-tab,.kw-seg > *{transition:transform var(--kw-fast) var(--kw-ease),background-color var(--kw-fast) ease,color var(--kw-fast) ease,box-shadow var(--kw-fast) ease,opacity var(--kw-fast) ease}
+.kw-btn:active,.kw-icon-btn:active,.kw-chip:active,.kw-stat:active{transform:scale(.96)}
+.kw-tile:active .kw-tile-ic{transform:scale(.92)}
+.kw-tile-ic,.kw-tab-add{transition:transform var(--kw-fast) var(--kw-ease)}
+.kw-row{transition:background-color var(--kw-fast) ease}
+button.kw-row:active,a.kw-row:active{background:var(--kw-soft)}
+.kw-switch,.kw-switch::after{transition:background-color var(--kw-mid) ease,left var(--kw-mid) var(--kw-ease)}
+.kw-chev{transition:transform var(--kw-mid) var(--kw-ease)}
+
+/* 下から出る窓と、うしろの暗幕 */
+@keyframes kw-sheet-in{from{transform:translateY(100%)}to{transform:none}}
+@keyframes kw-sheet-out{from{transform:none}to{transform:translateY(100%)}}
+@keyframes kw-fade-in{from{opacity:0}to{opacity:1}}
+@keyframes kw-fade-out{from{opacity:1}to{opacity:0}}
+.kw-sheet{animation:kw-sheet-in var(--kw-mid) var(--kw-ease) both}
+.kw-scrim{animation:kw-fade-in var(--kw-mid) ease both}
+.is-closing > .kw-sheet{animation:kw-sheet-out .2s ease-in both}
+.is-closing > .kw-scrim{animation:kw-fade-out .2s ease-in both}
+/* まんなかに出る確認の窓 */
+@keyframes kw-pop-in{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:none}}
+.kw-dialog{animation:kw-pop-in var(--kw-mid) var(--kw-ease) both}
+/* 画面の移動: 進む(右から) / 戻る(左から) / その場で切り替え(絞り込みやタブの中身) */
+@keyframes kw-enter{from{opacity:0;transform:translateX(24px)}to{opacity:1;transform:none}}
+@keyframes kw-back{from{opacity:0;transform:translateX(-24px)}to{opacity:1;transform:none}}
+@keyframes kw-swap{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.kw-enter{animation:kw-enter var(--kw-mid) var(--kw-ease) both}
+.kw-back{animation:kw-back var(--kw-mid) var(--kw-ease) both}
+.kw-swap{animation:kw-swap var(--kw-mid) var(--kw-ease) both}
+
+/* 下のタブ: 選んだ位置へしるしがすべり、アイコンが小さくはずむ */
+.kw-tabbar{position:relative}
+.kw-tab-ind{position:absolute;top:0;left:4px;width:calc((100% - 8px) / 5);height:3px;display:flex;justify-content:center;pointer-events:none;transition:transform .32s var(--kw-ease),opacity var(--kw-fast) ease}
+.kw-tab-ind::after{content:"";width:28px;height:3px;border-radius:0 0 3px 3px;background:var(--kw-text)}
+@keyframes kw-tab-pop{0%{transform:scale(.82)}60%{transform:scale(1.12)}100%{transform:none}}
+.kw-tab.is-on svg{animation:kw-tab-pop .32s var(--kw-ease) both}
+.kw-tab:active svg{transform:scale(.9)}
+.kw-tab.is-add:active .kw-tab-add{transform:scale(.92)}
+
+@media (prefers-reduced-motion: reduce){
+  .kw *,.kw *::before,.kw *::after{animation-duration:1ms !important;transition-duration:1ms !important}
+}

@@ -107,6 +107,12 @@ export function Dashboard({
   // (stale-while-revalidate: マウント後に実データで再検証)
   // 「つくる」シート(下タブ中央の＋)。履歴マーカーは積まず、戻る操作(popstate)で閉じる
   const [showCreateSheet, setShowCreateSheet] = useState(false);
+  // 閉じるときは窓が下へすべり終わってから外す
+  const [createSheetClosing, setCreateSheetClosing] = useState(false);
+  const closeCreateSheet = useCallback((then?: () => void) => {
+    setCreateSheetClosing(true);
+    window.setTimeout(() => { setShowCreateSheet(false); setCreateSheetClosing(false); then?.(); }, 200);
+  }, []);
   useEffect(() => {
     if (!showCreateSheet) return;
     const close = () => setShowCreateSheet(false);
@@ -1772,6 +1778,15 @@ export function Dashboard({
         ? 'hidden' : ''
       }`}>
         <nav className="kw-tabbar" aria-label="メインメニュー" style={{ paddingBottom: 'calc(8px + env(safe-area-inset-bottom, 0px))' }}>
+          {/* 選んでいるタブの上をすべるしるし(案件を開いている間はどのタブでもないので隠す) */}
+          <span
+            className="kw-tab-ind"
+            aria-hidden="true"
+            style={{
+              transform: `translateX(${Math.max(0, tabs.findIndex(t => t.id === activeTab)) * 100}%)`,
+              opacity: tabs.some(t => t.id === activeTab) ? 1 : 0,
+            }}
+          />
           {tabs.map(tab => tab.id === 'create' ? (
             <button key="create" className="kw-tab is-add" aria-label="つくる" onClick={() => setShowCreateSheet(true)}>
               <span className="kw-tab-add"><Plus /></span>
@@ -1793,20 +1808,20 @@ export function Dashboard({
 
       {/* 「つくる」シート。各項目は、いまはその機能の画面を開く(全体通知だけ作成画面を直接開く) */}
       {showCreateSheet && (
-        <div className="kw" style={{ position: 'fixed', inset: 0, zIndex: 60, background: 'transparent' }}>
-          <button className="kw-scrim" aria-label="閉じる" onClick={() => setShowCreateSheet(false)} />
+        <div className={`kw${createSheetClosing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 60, background: 'transparent' }}>
+          <button className="kw-scrim" aria-label="閉じる" onClick={() => closeCreateSheet()} />
           <div className="kw-sheet" style={{ paddingBottom: 'calc(28px + env(safe-area-inset-bottom, 0px))' }}>
             <span className="kw-grab" />
             <h2>つくる</h2>
             <div className="kw-grid">
               {createTiles.map(t => (
-                <button key={t.key} className="kw-tile" onClick={() => { setShowCreateSheet(false); t.onClick(); }}>
+                <button key={t.key} className="kw-tile" onClick={() => closeCreateSheet(t.onClick)}>
                   <span className="kw-tile-ic"><t.icon /></span>
                   {t.label}
                 </button>
               ))}
             </div>
-            <button className="kw-btn is-secondary is-block" onClick={() => setShowCreateSheet(false)}>閉じる</button>
+            <button className="kw-btn is-secondary is-block" onClick={() => closeCreateSheet()}>閉じる</button>
           </div>
         </div>
       )}
