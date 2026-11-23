@@ -1281,15 +1281,19 @@ export function Dashboard({
   };
 
   // 共通ヘッダーの部品(会計の一覧でも同じものを使う)
+  // 押せるのは団体名と矢印の部分だけ (残りの余白は押しても何も起きない)
   const orgSwitchButton = (
+    <>
             <button
               onClick={onBackToOrganizationSelector}
               aria-label="団体を切り替える"
-              style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 4, minHeight: 44, textAlign: 'left' }}
+              style={{ flex: '0 1 auto', minWidth: 0, display: 'flex', alignItems: 'center', gap: 4, minHeight: 44, textAlign: 'left' }}
             >
               <h1 style={{ flex: '0 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{organizationName}</h1>
-              <ChevronDown style={{ width: 20, height: 20 }} />
+              <ChevronDown style={{ width: 20, height: 20, flex: 'none' }} />
             </button>
+            <span style={{ flex: 1 }} />
+    </>
   );
   const headerActions = (
     <>
