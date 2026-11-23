@@ -138,6 +138,9 @@ interface AccountingManagementProps {
   currentUserName: string;
   currentUserRole: 'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager';
   onBack: () => void;
+  /** 一覧の上部に置く、ほかのタブと共通の部品(団体名の切り替え、更新、通知) */
+  headerLeft?: React.ReactNode;
+  headerRight?: React.ReactNode;
   initialExpenseId?: string | null;
   onInitialExpenseHandled?: () => void;
 }
@@ -269,6 +272,8 @@ export function AccountingManagement({
   currentUserName,
   currentUserRole,
   onBack,
+  headerLeft,
+  headerRight,
   initialExpenseId,
   onInitialExpenseHandled,
 }: AccountingManagementProps) {
@@ -2500,15 +2505,15 @@ export function AccountingManagement({
     const canAct = isAccountant || isAdmin;
     return (
       <div ref={scrollMemoryRef} key="acc-list" className="kw kw-enter" style={accRoot}>
-        <header className="kw-top is-sub">
-          <span className="kw-top-space" />
-          <h1>会計管理</h1>
+        <header className="kw-top">
+          {headerLeft ?? <h1>会計管理</h1>}
           {/* 会計設定（カテゴリ管理・予算項目登録）を開く（管理者・会計担当） */}
-          {canManageCategories ? (
+          {canManageCategories && (
             <button type="button" className="kw-icon-btn" aria-label="会計設定" onClick={() => { setSettingsPage('home'); setShowSettingsModal(true); }}>
               <Settings />
             </button>
-          ) : <span className="kw-top-space" />}
+          )}
+          {headerRight}
         </header>
 
         <main className="kw-body" style={{ gap: 20 }}>

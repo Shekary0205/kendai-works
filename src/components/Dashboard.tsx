@@ -1274,14 +1274,8 @@ export function Dashboard({
     setActiveTab(tab);
   };
 
-  return (
-    <div data-app-shell="dashboard" className="fixed inset-0 flex flex-col" style={{ height: isMobile ? `${layoutHeight}px` : '100dvh', background: '#F3F4F6' }}>
-      {/* 共通ヘッダー(新デザイン)。メニューでは画面名、それ以外は団体名(押すと団体の切り替え) */}
-      <div className="kw flex-shrink-0">
-        <header className="kw-top">
-          {activeTab === 'more' ? (
-            <h1>メニュー</h1>
-          ) : (
+  // 共通ヘッダーの部品(会計の一覧でも同じものを使う)
+  const orgSwitchButton = (
             <button
               onClick={onBackToOrganizationSelector}
               aria-label="団体を切り替える"
@@ -1290,7 +1284,9 @@ export function Dashboard({
               <h1 style={{ flex: '0 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{organizationName}</h1>
               <ChevronDown style={{ width: 20, height: 20 }} />
             </button>
-          )}
+  );
+  const headerActions = (
+    <>
           <button className="kw-icon-btn" onClick={handleRefresh} disabled={isRefreshing} aria-label="最新の状態に更新">
             <RefreshCw className={isRefreshing ? 'animate-spin' : ''} />
           </button>
@@ -1298,6 +1294,18 @@ export function Dashboard({
             <Bell />
             {unreadCount > 0 && <span className="kw-dot" />}
           </button>
+    </>
+  );
+
+  return (
+    <div data-app-shell="dashboard" className="fixed inset-0 flex flex-col" style={{ height: isMobile ? `${layoutHeight}px` : '100dvh', background: '#F3F4F6' }}>
+      {/* 共通ヘッダー(新デザイン)。メニューでは画面名、それ以外は団体名(押すと団体の切り替え) */}
+      <div className="kw flex-shrink-0">
+        <header className="kw-top">
+          {activeTab === 'more' ? (
+            <h1>メニュー</h1>
+          ) : orgSwitchButton}
+          {headerActions}
         </header>
       </div>
 
@@ -1934,6 +1942,8 @@ export function Dashboard({
             currentUserName={userName}
             currentUserRole={currentUserRole}
             onBack={() => window.history.back()}
+            headerLeft={orgSwitchButton}
+            headerRight={headerActions}
             initialExpenseId={initialExpenseId}
             onInitialExpenseHandled={() => setInitialExpenseId(null)}
           />
