@@ -105,20 +105,6 @@ export function Dashboard({
   // 部門が1つ以上登録されているか (ホーム画面の部門メンバー一覧カード表示判定)
   // localStorage に前回の結果をキャッシュし、初回ペイントから即座にカードを表示する
   // (stale-while-revalidate: マウント後に実データで再検証)
-  // 「つくる」シート(下タブ中央の＋)。履歴マーカーは積まず、戻る操作(popstate)で閉じる
-  const [showCreateSheet, setShowCreateSheet] = useState(false);
-  // 閉じるときは窓が下へすべり終わってから外す
-  const [createSheetClosing, setCreateSheetClosing] = useState(false);
-  const closeCreateSheet = useCallback((then?: () => void) => {
-    setCreateSheetClosing(true);
-    window.setTimeout(() => { setShowCreateSheet(false); setCreateSheetClosing(false); then?.(); }, 200);
-  }, []);
-  useEffect(() => {
-    if (!showCreateSheet) return;
-    const close = () => setShowCreateSheet(false);
-    window.addEventListener('popstate', close);
-    return () => window.removeEventListener('popstate', close);
-  }, [showCreateSheet]);
   const [hasDepartments, setHasDepartments] = useState<boolean>(() => {
     try { return localStorage.getItem(`kw-hasdept:${organizationId}`) === '1'; } catch { return false; }
   });
@@ -1288,14 +1274,18 @@ export function Dashboard({
 
   const unreadCount = notifications.filter(n => !n.read).length;
 
-  // タブ定義(新デザイン: ホーム / 予定 / つくる(＋) / ボード / メニュー)。
+  // タブ定義(新デザイン: ホーム / ボード / スケジュール / 会計 / メニュー)。
+  // 会計は「メニュー内の機能(moreSubView)」のまま、下タブから直接開けるようにしている。
   // 案件(旧プロジェクトタブ)はホームとメニューの「機能」から開く
-  const tabs: { id: TabType | 'create'; label: string; icon: typeof Home; badge: number }[] = [
+  type NavKey = 'home' | 'board' | 'calendar' | 'accounting' | 'more';
+  const inAccounting = activeTab === 'more' && moreSubView === 'accounting';
+  const currentNav: NavKey | null = inAccounting ? 'accounting' : activeTab === 'projects' ? null : activeTab;
+  const tabs: { id: NavKey; label: string; icon: typeof Home; badge: number }[] = [
     { id: 'home', label: 'ホーム', icon: Home, badge: 0 },
-    { id: 'calendar', label: '予定', icon: Calendar, badge: 0 },
-    { id: 'create', label: 'つくる', icon: Plus, badge: 0 },
     { id: 'board', label: 'ボード', icon: Newspaper, badge: unreadBoardCount },
-    { id: 'more', label: 'メニュー', icon: LayoutGrid, badge: moreBadgeCount + unreadTaskCount },
+    { id: 'calendar', label: 'スケジュール', icon: Calendar, badge: 0 },
+    { id: 'accounting', label: '会計', icon: Wallet, badge: accountingBadgeCount },
+    { id: 'more', label: 'メニュー', icon: LayoutGrid, badge: unreadTaskCount },
   ];
 
   // ホームとメニューに並べる機能の入口
@@ -1311,24 +1301,18 @@ export function Dashboard({
     ...(hasDepartments ? [{ key: 'deptMembers', label: '部門別メンバー', icon: Users, badge: 0, onClick: () => openHomeOverlay('deptMembers') }] : []),
   ];
 
-  // 「つくる」シートの項目
-  const createTiles = [
-    { key: 'expense', label: '支出伺い', icon: Wallet, onClick: () => setMoreSubView('accounting') },
-    { key: 'event', label: 'イベント', icon: Calendar, onClick: () => setActiveTab('calendar') },
-    { key: 'post', label: 'ボード投稿', icon: Newspaper, onClick: () => setActiveTab('board') },
-    { key: 'announce', label: '全体通知', icon: Megaphone, onClick: () => { setActiveTab('home'); setShowAddAnnouncementModal(true); } },
-    { key: 'project', label: '案件', icon: Folder, onClick: () => setActiveTab('projects') },
-    { key: 'survey', label: 'アンケート', icon: ClipboardList, onClick: () => setMoreSubView('survey') },
-    { key: 'schedule', label: '日程調整', icon: Clock, onClick: () => setMoreSubView('schedule') },
-    { key: 'minutes', label: '議事録', icon: FileText, onClick: () => openHomeOverlay('meetingMinutes') },
-  ];
-
-  const handleTabChange = (tab: TabType) => {
+  const handleTabChange = (tab: NavKey) => {
+    if (tab === 'accounting') {
+      if (!inAccounting) setMoreSubView('accounting');
+      return;
+    }
     if (tab === 'more' && activeTab === 'more') {
-      // 既に「その他」タブの場合、サブビューをクリアしてメニューに戻る
+      // 既に「メニュー」タブの場合、サブビューをクリアしてメニューに戻る
       setMoreSubView(null);
       return;
     }
+    // 会計を開いたまま別のタブへ移るときは、会計を閉じてから切り替える
+    if (moreSubView) setMoreSubViewState(null);
     setActiveTab(tab);
   };
 
@@ -1619,7 +1603,7 @@ export function Dashboard({
                   </div>
                   <div className="kw-card">
                     <div className="kw-grid">
-                      {featureTiles.map(t => (
+                      {featureTiles.filter(t => t.key !== 'accounting').map(t => (
                         <button key={t.key} className="kw-tile" onClick={t.onClick}>
                           <span className="kw-tile-ic"><t.icon /></span>
                           {t.label}
@@ -1772,7 +1756,7 @@ export function Dashboard({
         (activeTab === 'board' && inBoardDetail) ||
         (activeTab === 'calendar' && inCalendarModal) ||
         inProjectModal ||
-        (activeTab === 'more' && moreSubView !== null) ||
+        (activeTab === 'more' && moreSubView !== null && !inAccounting) ||
         showMeetingMinutes ||
         showDeptMembers
         ? 'hidden' : ''
@@ -1783,20 +1767,16 @@ export function Dashboard({
             className="kw-tab-ind"
             aria-hidden="true"
             style={{
-              transform: `translateX(${Math.max(0, tabs.findIndex(t => t.id === activeTab)) * 100}%)`,
-              opacity: tabs.some(t => t.id === activeTab) ? 1 : 0,
+              transform: `translateX(${Math.max(0, tabs.findIndex(t => t.id === currentNav)) * 100}%)`,
+              opacity: currentNav ? 1 : 0,
             }}
           />
-          {tabs.map(tab => tab.id === 'create' ? (
-            <button key="create" className="kw-tab is-add" aria-label="つくる" onClick={() => setShowCreateSheet(true)}>
-              <span className="kw-tab-add"><Plus /></span>
-            </button>
-          ) : (
+          {tabs.map(tab => (
             <button
               key={tab.id}
-              className={`kw-tab${activeTab === tab.id ? ' is-on' : ''}`}
-              aria-current={activeTab === tab.id ? 'page' : undefined}
-              onClick={() => handleTabChange(tab.id as TabType)}
+              className={`kw-tab${currentNav === tab.id ? ' is-on' : ''}`}
+              aria-current={currentNav === tab.id ? 'page' : undefined}
+              onClick={() => handleTabChange(tab.id)}
             >
               <tab.icon />
               {tab.label}
@@ -1805,26 +1785,6 @@ export function Dashboard({
           ))}
         </nav>
       </div>
-
-      {/* 「つくる」シート。各項目は、いまはその機能の画面を開く(全体通知だけ作成画面を直接開く) */}
-      {showCreateSheet && (
-        <div className={`kw${createSheetClosing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 60, background: 'transparent' }}>
-          <button className="kw-scrim" aria-label="閉じる" onClick={() => closeCreateSheet()} />
-          <div className="kw-sheet" style={{ paddingBottom: 'calc(28px + env(safe-area-inset-bottom, 0px))' }}>
-            <span className="kw-grab" />
-            <h2>つくる</h2>
-            <div className="kw-grid">
-              {createTiles.map(t => (
-                <button key={t.key} className="kw-tile" onClick={() => closeCreateSheet(t.onClick)}>
-                  <span className="kw-tile-ic"><t.icon /></span>
-                  {t.label}
-                </button>
-              ))}
-            </div>
-            <button className="kw-btn is-secondary is-block" onClick={() => closeCreateSheet()}>閉じる</button>
-          </div>
-        </div>
-      )}
 
       {/* モーダル類 */}
       <ConfirmDialog
@@ -2058,7 +2018,7 @@ export function Dashboard({
           ビューポート基準にならずヘッダーが残るため、議事録/部門メンバーと同階層
           （ルート直下）で描画する。上余白は全機能で「safe-area + 16px」に統一。 */}
       {activeTab === 'more' && moreSubView === 'accounting' && (
-        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 16px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 16px)', bottom: keyboardOpen ? 0 : 'calc(66px + env(safe-area-inset-bottom, 0px))', paddingBottom: keyboardOpen ? 'env(safe-area-inset-bottom, 0px)' : 0, overscrollBehavior: 'contain' }}>
           <AccountingManagement
             organizationName={organizationName}
             organizationId={organizationId}
