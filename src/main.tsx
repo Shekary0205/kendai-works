@@ -9,6 +9,8 @@ import "./global-scroll-fix.css";
 import "./themes.css";
 // 新デザインの共通部品 (.kw の内側だけに効く。themes.css の後に読み込みテーマ色に追従)
 import "./styles/kw.css";
+// PC 版の外枠 (.pc の内側だけに効く)
+import "./styles/pc.css";
 import { initSupabaseStorage } from "./utils/supabase/client";
 import { setupNativePushListeners } from "./utils/nativePushNotification";
 import { applyTheme, getStoredTheme } from "./utils/theme";

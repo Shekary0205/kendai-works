@@ -23,6 +23,8 @@ import { GoogleAuth } from './GoogleAuth';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { useIOSPWA } from '../hooks/useIOSPWA';
+import { usePcLayout } from '../hooks/usePcLayout';
+import { PcSidebar, PcTopbar, type PcNavKey } from './PcShell';
 import { usePullToRefresh } from '../hooks/usePullToRefresh';
 import {
   prefetchDashboardData,
@@ -233,6 +235,8 @@ export function Dashboard({
 
   const [currentUserRole, setCurrentUserRole] = useState<'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager'>('member');
   const { isIOSPWA, layoutHeight, isMobile, keyboardOpen } = useIOSPWA();
+  // 幅 1024px 以上は PC 版の外枠(左メニューと上のバー)に切り替える
+  const isPc = usePcLayout();
 
   // タブ変更時にURL更新
   const setActiveTab = useCallback((tab: TabType) => {
@@ -1280,6 +1284,26 @@ export function Dashboard({
     setActiveTab(tab);
   };
 
+  // PC 版の左メニューの行き先を、今の画面の状態(タブ・機能・重ねて出す画面)に読み替える
+  const pcActive: PcNavKey | null =
+    showMeetingMinutes ? 'minutes'
+    : showDeptMembers ? 'deptMembers'
+    : activeTab === 'more' ? (moreSubView as PcNavKey | null)
+    : activeTab;
+  const pcGo = (key: PcNavKey) => {
+    if (key === pcActive) return;
+    if (key === 'minutes') { openHomeOverlay('meetingMinutes'); return; }
+    if (key === 'deptMembers') { openHomeOverlay('deptMembers'); return; }
+    setShowMeetingMinutes(false);
+    setShowDeptMembers(false);
+    if (key === 'home' || key === 'board' || key === 'calendar' || key === 'projects') {
+      if (moreSubView) setMoreSubViewState(null);
+      setActiveTab(key);
+      return;
+    }
+    setMoreSubView(key);
+  };
+
   // 共通ヘッダーの部品(会計の一覧でも同じものを使う)
   // 押せるのは団体名と矢印の部分だけ (残りの余白は押しても何も起きない)
   const orgSwitchButton = (
@@ -1318,47 +1342,8 @@ export function Dashboard({
     </>
   );
 
-  return (
-    <div data-app-shell="dashboard" className="fixed inset-0 flex flex-col" style={{ height: isMobile ? `${layoutHeight}px` : '100dvh', background: '#F3F4F6' }}>
-      {/* 共通ヘッダー(新デザイン)。メニューでは画面名、それ以外は団体名(押すと団体の切り替え) */}
-      <div className="kw flex-shrink-0">
-        <header className="kw-top">
-          {activeTab === 'more' ? (
-            <h1>メニュー</h1>
-          ) : orgSwitchButton}
-          {headerActions}
-        </header>
-      </div>
-
-      {/* メインコンテンツエリア */}
-      <div ref={ptrRef} className="flex-1 overflow-hidden relative">
-        {/* Pull-to-Refresh インジケータ */}
-        <div
-          className="absolute left-0 right-0 flex justify-center pointer-events-none z-20"
-          style={{
-            top: 0,
-            transform: `translateY(${ptrPull - 44}px)`,
-            opacity: Math.min(1, ptrPull / 60),
-            transition: ptrDragging ? 'none' : 'transform 0.25s ease, opacity 0.25s ease',
-          }}
-        >
-          <div className="mt-2 bg-white shadow-md rounded-full p-2">
-            <RefreshCw
-              className={`w-5 h-5 text-indigo-600 ${ptrRefreshing ? 'animate-spin' : ''}`}
-              style={ptrRefreshing ? undefined : { transform: `rotate(${ptrPull * 3}deg)` }}
-            />
-          </div>
-        </div>
-        <div className="h-full">
-        {/* ホーム */}
-        <div style={{ display: activeTab === 'home' ? 'flex' : 'none' }} className="h-full flex-col animate-view-fade">
-          <div className="flex-1 overflow-y-auto">
-            <div className="px-4 py-4 space-y-4">
-              {/* 出席機能（全団体共通） */}
-              <AttendanceSection organizationId={organizationId} currentUserId={userId} userRole={currentUserRole} />
-
-              {/* やること(件数があるものだけ) */}
-              {(unreadTaskCount > 0 || accountingBadgeCount > 0) && (
+  // ホームの部品。スマホは縦に1列、PC は左に出席・やること・全体通知、右にメールと Drive を並べる
+  const homeTodo = (unreadTaskCount > 0 || accountingBadgeCount > 0) && (
                 <div className="kw" style={{ background: 'transparent', overflow: 'visible' }}>
                   <section className="kw-sec">
                     <div className="kw-sec-h"><h2>やること</h2></div>
@@ -1376,10 +1361,8 @@ export function Dashboard({
                     </div>
                   </section>
                 </div>
-              )}
-
-              {/* 受信メール (Gmail 連携済みなら本日中に届いたメールを表示) */}
-              {gmailConnected && (
+              );
+  const homeGmail = gmailConnected && (
                 <div className="bg-white rounded-xl shadow-sm p-4">
                   <div className="flex items-center justify-between gap-2 mb-3">
                     <div className="flex items-center gap-2">
@@ -1424,10 +1407,8 @@ export function Dashboard({
                     </ul>
                   )}
                 </div>
-              )}
-
-              {/* Drive ピン留め (ピンが1件以上あるときだけ表示) */}
-              {drivePins.length > 0 && (
+              );
+  const homeDrive = drivePins.length > 0 && (
                 <div className="bg-white rounded-xl shadow-sm p-4">
                   <div className="flex items-center justify-between gap-2 mb-3">
                     <div className="flex items-center gap-2">
@@ -1523,10 +1504,8 @@ export function Dashboard({
                     })}
                   </ul>
                 </div>
-              )}
-
-              {/* 全体通知 */}
-              <div className="kw" style={{ background: 'transparent', overflow: 'visible', gap: 28 }}>
+              );
+  const homeAnnouncements = (
                 <section className="kw-sec">
                   <div className="kw-sec-h">
                     <h2>全体通知</h2>
@@ -1581,8 +1560,8 @@ export function Dashboard({
                     </div>
                   )}
                 </section>
-
-                {/* 機能への入口 */}
+  );
+  const homeFeatures = (
                 <section className="kw-sec">
                   <div className="kw-sec-h">
                     <h2>機能</h2>
@@ -1600,8 +1579,106 @@ export function Dashboard({
                     </div>
                   </div>
                 </section>
+  );
+
+  return (
+    <>
+    {isPc && (
+      <>
+        <PcSidebar
+          organizationName={organizationName}
+          active={pcActive}
+          onNavigate={pcGo}
+          onSwitchOrganization={onBackToOrganizationSelector}
+          badges={{ board: unreadBoardCount, accounting: accountingBadgeCount, projects: unreadTaskCount }}
+          isAdmin={currentUserRole === 'admin'}
+          hasDepartments={hasDepartments}
+        />
+        <PcTopbar
+          userName={userName}
+          fiscalYear={fiscal.available && fiscal.viewYear !== null ? { year: fiscal.viewYear, isPast: fiscal.isPast } : null}
+          onOpenFiscalYear={openFiscalYear}
+          onRefresh={handleRefresh}
+          isRefreshing={isRefreshing}
+          unreadCount={unreadCount}
+          onOpenNotifications={() => setShowNotifications(true)}
+          onOpenSettings={() => pcGo('settings')}
+          onLogout={handleLogoutClick}
+        />
+      </>
+    )}
+    {/* PC 版では左メニューと上のバーの分だけ内側に寄せる。transform を付けると、この中の
+        「画面いっぱい(fixed inset-0)」の各機能が、この枠の中だけに広がるようになる */}
+    <div
+      data-app-shell="dashboard"
+      className="fixed inset-0 flex flex-col"
+      style={isPc
+        ? { top: 72, left: 272, transform: 'translateZ(0)', background: '#F3F4F6' }
+        : { height: isMobile ? `${layoutHeight}px` : '100dvh', background: '#F3F4F6' }}
+    >
+      {/* 共通ヘッダー(新デザイン)。メニューでは画面名、それ以外は団体名(押すと団体の切り替え) */}
+      <div className="kw flex-shrink-0" style={isPc ? { display: 'none' } : undefined}>
+        <header className="kw-top">
+          {activeTab === 'more' ? (
+            <h1>メニュー</h1>
+          ) : orgSwitchButton}
+          {headerActions}
+        </header>
+      </div>
+
+      {/* メインコンテンツエリア */}
+      <div ref={ptrRef} className="flex-1 overflow-hidden relative">
+        {/* Pull-to-Refresh インジケータ */}
+        <div
+          className="absolute left-0 right-0 flex justify-center pointer-events-none z-20"
+          style={{
+            top: 0,
+            transform: `translateY(${ptrPull - 44}px)`,
+            opacity: Math.min(1, ptrPull / 60),
+            transition: ptrDragging ? 'none' : 'transform 0.25s ease, opacity 0.25s ease',
+          }}
+        >
+          <div className="mt-2 bg-white shadow-md rounded-full p-2">
+            <RefreshCw
+              className={`w-5 h-5 text-indigo-600 ${ptrRefreshing ? 'animate-spin' : ''}`}
+              style={ptrRefreshing ? undefined : { transform: `rotate(${ptrPull * 3}deg)` }}
+            />
+          </div>
+        </div>
+        <div className="h-full">
+        {/* ホーム */}
+        <div style={{ display: activeTab === 'home' ? 'flex' : 'none' }} className="h-full flex-col animate-view-fade">
+          <div className="flex-1 overflow-y-auto">
+            {isPc ? (
+              <div className="pc-home">
+                <h1 className="pc-home-title">ホーム</h1>
+                <div className="pc-home-cols">
+                  <div className="pc-home-main">
+                    <AttendanceSection organizationId={organizationId} currentUserId={userId} userRole={currentUserRole} />
+                    {homeTodo}
+                    <div className="kw" style={{ background: 'transparent', overflow: 'visible' }}>{homeAnnouncements}</div>
+                  </div>
+                  {(homeGmail || homeDrive) && (
+                    <aside className="pc-home-side">
+                      {homeGmail}
+                      {homeDrive}
+                    </aside>
+                  )}
+                </div>
+              </div>
+            ) : (
+            <div className="px-4 py-4 space-y-4">
+              {/* 出席機能（全団体共通） */}
+              <AttendanceSection organizationId={organizationId} currentUserId={userId} userRole={currentUserRole} />
+              {homeTodo}
+              {homeGmail}
+              {homeDrive}
+              <div className="kw" style={{ background: 'transparent', overflow: 'visible', gap: 28 }}>
+                {homeAnnouncements}
+                {homeFeatures}
               </div>
             </div>
+            )}
           </div>
         </div>
 
@@ -1618,6 +1695,7 @@ export function Dashboard({
             onClearInitialPost={() => setBoardInitialPostId(null)}
             onMessagesRead={() => markNotificationsByTypeAsRead(['board_post', 'board_comment'])}
             onDetailChange={setInBoardDetail}
+            isActive={activeTab === 'board' && !showMeetingMinutes && !showDeptMembers}
             fiscal={fiscal}
             onOpenFiscalYear={openFiscalYear}
           />
@@ -1663,6 +1741,7 @@ export function Dashboard({
                 .map(n => ({ notificationId: n.id, relatedId: n.relatedId! }))}
               onTaskNotificationsRead={(ids) => markNotificationsByIdsAsRead(ids)}
               onModalOpenChange={setInProjectModal}
+              isActive={activeTab === 'projects' && !showMeetingMinutes && !showDeptMembers}
             />
           </div>
         </div>
@@ -1756,7 +1835,7 @@ export function Dashboard({
           - 各タブのモーダル表示中/キーボード表示中も非表示。 */}
       {/* 注意: このタブバーは、これまで効いていなかった Tailwind クラス(h-14 / justify-around /
           アイコン18px / 文字5px など)を外して従来の表示サイズに揃えてある。サイズの再設計はデザイン改修で行う。 */}
-      <div className={`kw flex-shrink-0 ${
+      <div style={isPc ? { display: 'none' } : undefined} className={`kw flex-shrink-0 ${
         keyboardOpen ||
         (activeTab === 'board' && inBoardDetail) ||
         (activeTab === 'calendar' && inCalendarModal) ||
@@ -1977,7 +2056,7 @@ export function Dashboard({
           ビューポート基準にならずヘッダーが残るため、議事録/部門メンバーと同階層
           （ルート直下）で描画する。上余白は全機能で「safe-area + 16px」に統一。 */}
       {activeTab === 'more' && moreSubView === 'accounting' && (
-        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', bottom: keyboardOpen || inAccountingSub ? 0 : 'calc(66px + env(safe-area-inset-bottom, 0px))', paddingBottom: keyboardOpen || inAccountingSub ? 'env(safe-area-inset-bottom, 0px)' : 0, overscrollBehavior: 'contain' }}>
+        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', bottom: isPc || keyboardOpen || inAccountingSub ? 0 : 'calc(66px + env(safe-area-inset-bottom, 0px))', paddingBottom: isPc || keyboardOpen || inAccountingSub ? 'env(safe-area-inset-bottom, 0px)' : 0, overscrollBehavior: 'contain' }}>
           <AccountingManagement
             key={`accounting-${fiscal.viewYear ?? 'now'}`}
             fiscal={fiscal}
@@ -1988,8 +2067,8 @@ export function Dashboard({
             currentUserName={userName}
             currentUserRole={currentUserRole}
             onBack={() => window.history.back()}
-            headerLeft={orgSwitchButton}
-            headerRight={headerActions}
+            headerLeft={isPc ? <h1>会計</h1> : orgSwitchButton}
+            headerRight={isPc ? null : headerActions}
             onModalOpenChange={setInAccountingSub}
             initialExpenseId={initialExpenseId}
             onInitialExpenseHandled={() => setInitialExpenseId(null)}
@@ -2170,5 +2249,6 @@ export function Dashboard({
         </div>
       )}
     </div>
+    </>
   );
 }

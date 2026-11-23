@@ -1,0 +1,109 @@
+/* KENDAI WORKS PC版 共通部品 (pc-)
+   幅 1024px 以上のときだけ使う外枠(左のメニューと上のバー)。色はスマホ版 kw.css と同じ。
+   すべて .pc の内側だけに効く。初期化は :where で書き、部品の指定より強くしない。 */
+.pc{
+  --pc-bg:#F3F4F6; --pc-surface:#FFFFFF; --pc-text:#15171C; --pc-sub:#5A616D;
+  --pc-line:#ECEEF2; --pc-fill:#E9EBF0; --pc-hover:#F7F8FA;
+  --pc-p:var(--color-blue-600,#2563EB); --pc-p-soft:var(--color-blue-50,#EDF3FF);
+  --pc-ng:#C8102E; --pc-badge:#E0243A;
+  box-sizing:border-box; color:var(--pc-text); background:var(--pc-bg);
+  font-family:inherit; font-size:15px; line-height:1.6;
+}
+:where(.pc-side, .pc-util) *{box-sizing:border-box}
+:where(.pc-side, .pc-util) button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer;text-align:inherit}
+:where(.pc-side, .pc-util) svg{width:22px;height:22px;flex:none}
+
+/* 左のメニュー(いつも同じ場所) */
+.pc-side{position:fixed;top:0;left:0;bottom:0;width:272px;z-index:30;display:flex;flex-direction:column;gap:2px;padding:20px 14px 20px 16px;overflow-y:auto}
+.pc-org{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:16px;width:100%;background:var(--pc-surface)}
+.pc-org:hover{background:var(--pc-hover)}
+.pc-logo{width:40px;height:40px;border-radius:12px;background:var(--pc-p);color:#fff;display:grid;place-items:center;font-weight:700;font-size:16px;flex:none}
+.pc-org-text{flex:1;min-width:0}
+.pc-org-name{display:block;font-size:16px;font-weight:700;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pc-org-sub{display:block;font-size:13px;color:var(--pc-sub)}
+.pc-nav{display:flex;flex-direction:column;gap:2px;margin-top:14px}
+.pc-nav.is-rest{margin-top:0}
+.pc-nav.is-foot{margin-top:auto;padding-top:16px}
+.pc-nav-label{font-size:13px;font-weight:700;color:var(--pc-sub);padding:18px 14px 6px}
+.pc-nav-item{display:flex;align-items:center;gap:14px;height:46px;padding:0 14px;border-radius:14px;font-size:15px;font-weight:600;color:#2B303A;width:100%;flex:none}
+.pc-nav-item:hover{background:var(--pc-fill)}
+.pc-nav-item.is-on{background:var(--pc-p);color:#fff}
+.pc-nav-item.is-small{height:40px;font-weight:500}
+.pc-nav-item span{flex:1;min-width:0}
+.pc-count{min-width:24px;height:22px;padding:0 7px;border-radius:999px;background:var(--pc-badge);color:#fff;font-size:13px;font-weight:700;display:inline-grid;place-items:center;font-variant-numeric:tabular-nums;flex:none}
+.pc-nav-item.is-on .pc-count{background:#fff;color:var(--pc-p)}
+
+/* 上のバー(年度・更新・通知・自分) */
+.pc-util{position:fixed;top:0;left:272px;right:0;height:72px;z-index:30;display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:0 40px 0 24px}
+.pc-year{display:inline-flex;align-items:center;gap:6px;height:42px;padding:0 16px;border-radius:999px;background:var(--pc-surface);font-size:14px;font-weight:700}
+.pc-year.is-past{background:var(--pc-text);color:#fff}
+.pc-year svg{width:16px;height:16px;opacity:.6}
+.pc-icon-btn{width:42px;height:42px;border-radius:50%;background:var(--pc-surface);display:grid;place-items:center;position:relative;flex:none}
+.pc-icon-btn:hover{background:var(--pc-fill)}
+.pc-dot{position:absolute;top:8px;right:8px;width:10px;height:10px;border-radius:50%;background:var(--pc-badge);border:2px solid var(--pc-surface)}
+.pc-me{display:inline-flex;align-items:center;gap:10px;height:42px;padding:0 16px 0 5px;border-radius:999px;background:var(--pc-surface);font-size:14px;font-weight:700;max-width:240px}
+.pc-me:hover{background:var(--pc-fill)}
+.pc-me-initial{width:32px;height:32px;border-radius:50%;background:#E3E7EE;display:grid;place-items:center;font-size:14px;flex:none}
+.pc-me-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pc-me-wrap{position:relative}
+.pc-menu{position:absolute;top:50px;right:0;min-width:200px;background:var(--pc-surface);border-radius:16px;padding:8px;box-shadow:0 12px 32px rgba(21,23,28,.16);display:flex;flex-direction:column;gap:2px;z-index:40}
+.pc-menu button{height:44px;padding:0 14px;border-radius:10px;font-size:15px;font-weight:600;display:flex;align-items:center;gap:10px}
+.pc-menu button:hover{background:var(--pc-fill)}
+.pc-menu button.is-danger{color:var(--pc-ng)}
+
+/* ===== ホーム(PC) ===== */
+.pc-home{display:flex;flex-direction:column;gap:24px;max-width:1240px;margin:0 auto;padding:28px 32px 48px;background:transparent}
+.pc-home-title{font-size:28px;font-weight:700;line-height:1.3;margin:0}
+.pc-home-cols{display:flex;align-items:flex-start;gap:28px}
+.pc-home-main{flex:2 1 560px;min-width:0;display:flex;flex-direction:column;gap:28px}
+.pc-home-side{flex:1 1 300px;min-width:0;max-width:400px;display:flex;flex-direction:column;gap:28px}
+@media (max-width:1180px){.pc-home-cols{flex-direction:column;align-items:stretch}.pc-home-main,.pc-home-side{flex:none;max-width:none}}
+
+/* ===== 会計の一覧(PC)。.kw の画面の中で使う ===== */
+.pc-acc-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 16px 14px}
+.pc-acc-head h1{flex:1;min-width:0;font-size:28px;font-weight:700;line-height:1.3}
+.pc-acc-head .kw-btn{height:48px;font-size:15px;padding:0 22px;flex:none}
+.pc-acc-figs{display:flex;align-items:flex-end;flex-wrap:wrap;gap:12px 56px}
+.pc-acc-figs>div{display:flex;flex-direction:column;gap:2px}
+.pc-acc-figs span{font-size:13px;color:var(--kw-sub)}
+.pc-acc-figs b{font-size:22px;font-weight:700;line-height:1.25;font-variant-numeric:tabular-nums}
+.pc-tbl{width:100%;border-collapse:collapse;font-size:15px}
+.pc-tbl th{text-align:left;font-size:13px;font-weight:600;color:var(--kw-sub);padding:14px 20px;border-bottom:1px solid var(--kw-line);white-space:nowrap}
+.pc-tbl td{padding:12px 20px;height:68px;border-bottom:1px solid var(--kw-line);vertical-align:middle}
+.pc-tbl tbody tr:last-child td{border-bottom:0}
+.pc-tbl tbody tr{cursor:pointer}
+.pc-tbl tbody tr:hover{background:#F7F8FA}
+.pc-tbl .is-num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pc-acc-back{display:inline-flex;align-items:center;gap:4px;align-self:flex-start;height:40px;margin:4px 0 0 6px;padding:0 14px 0 8px;border-radius:999px;font-size:15px;font-weight:600;color:var(--kw-sub)}
+.pc-acc-back:hover{background:var(--kw-fill)}
+.pc-acc-back svg{width:20px;height:20px}
+/* 支出伺いの詳細(PC): 中身を順番どおり左右2列に流す。下の主ボタンは右寄せ */
+.pc-acc-detail > .kw-body{display:block;columns:2;column-gap:24px}
+.pc-acc-detail > .kw-body > *{break-inside:avoid;margin-bottom:20px}
+.pc-acc-detail > .kw-actionbar{justify-content:flex-end}
+.pc-acc-detail > .kw-actionbar > *{flex:0 1 240px}
+/* 登録・編集の画面(PC): 下の主ボタンは右寄せ。is-split は左に基本の項目、右に内訳 */
+.pc-acc-form > .kw-actionbar{justify-content:flex-end}
+.pc-acc-form > .kw-actionbar > *{flex:0 1 260px}
+.pc-acc-form.is-split > .kw-body{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);column-gap:28px;align-content:start;align-items:start}
+.pc-acc-form.is-split > .kw-body > *{grid-column:1}
+.pc-acc-form.is-split > .kw-body > section.kw-sec{grid-column:2;grid-row:1 / span 12}
+/* 案件を開いた画面(PC): 左に案件の内容、右にタスク一覧 */
+.pc-proj-head{flex:none;width:100%;max-width:1240px;margin:0 auto;display:flex;flex-direction:column}
+.pc-proj > .kw-body{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);column-gap:28px;align-content:start;align-items:start}
+@media (max-width:1180px){.pc-proj > .kw-body,.pc-acc-form.is-split > .kw-body{display:flex;align-items:stretch}.pc-acc-detail > .kw-body{columns:1}}
+
+/* ===== 左に一覧・右に中身(PC)。ボード・議事録で使う ===== */
+.pc-split{width:440px !important;max-width:100%}
+.pc-pane{position:fixed;top:72px;left:712px;right:0;bottom:0;width:auto;z-index:20;padding:10px 24px 0 8px;background:var(--kw-bg)}
+.pc-pane.is-empty{display:grid;place-items:center;color:var(--kw-sub);font-size:15px}
+.pc-pane-head{flex:none;display:flex;align-items:center;gap:10px;min-height:52px;padding:0 16px}
+@media (max-width:1180px){.pc-split{width:360px !important}.pc-pane{left:632px}}
+
+/* ===== スケジュール(PC): 左に月の表、右に選んだ日の予定 ===== */
+.pc-cal{display:grid !important;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:20px 28px;align-items:start;max-width:1240px;margin:0 auto;padding:12px 16px 32px}
+.pc-cal > *{grid-column:1 / -1;order:-1}
+.pc-cal > .kw-card{grid-column:1;order:0}
+.pc-cal > .kw-sec{grid-column:2;order:0}
+.pc-cal-title{font-size:28px;font-weight:700;line-height:1.3;order:-2 !important}
+@media (max-width:1180px){.pc-cal{grid-template-columns:minmax(0,1fr)}.pc-cal > .kw-card,.pc-cal > .kw-sec{grid-column:1}}

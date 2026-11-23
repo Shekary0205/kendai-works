@@ -8,6 +8,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, MoreHorizontal, X, Plus, Loader2, CheckCircle2, Clock, Trash2, Download, Pencil, RotateCcw, Receipt } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
+import { usePcLayout } from '../hooks/usePcLayout';
+import { PcPageHead, pcWide } from './PcPageHead';
 import { getCached, updateCachedData, writeCache } from '../utils/dataCache';
 import { authedFetch } from '../utils/authedFetch';
 
@@ -428,6 +430,7 @@ export function IncomeListView({ rootRef, incomes, loading, onBack, onAdd, onOpe
   onAdd?: () => void;
   onOpen: (report: IncomeReport) => void;
 }) {
+  const isPc = usePcLayout();
   const [filter, setFilter] = useState<IncomeStatusFilter>('all');
   const pending = incomes.filter(r => r.status === 'pending');
   const pendingCount = pending.length;
@@ -445,12 +448,18 @@ export function IncomeListView({ rootRef, incomes, loading, onBack, onAdd, onOpe
   const summary = summarizeIncomeItems(confirmed.flatMap(r => r.items));
 
   return (
-    <div ref={rootRef} key="acc-incomeList" className="kw kw-enter" style={incRoot}>
+    <div ref={rootRef} key="acc-incomeList" className="kw kw-enter" style={isPc ? pcWide(incRoot) : incRoot}>
+      {isPc ? (
+        <PcPageHead title="収入" backLabel="会計" onBack={onBack}>
+          {onAdd && <button type="button" className="kw-btn is-primary" onClick={onAdd}><Plus />収入登録</button>}
+        </PcPageHead>
+      ) : (
       <header className="kw-top is-sub" style={incTop}>
         <button className="kw-icon-btn" aria-label="戻る" onClick={onBack}><ChevronLeft /></button>
         <h1>収入</h1>
         <span className="kw-top-space" />
       </header>
+      )}
       <main className="kw-body" style={{ gap: 16 }}>
         {/* 入金確認済みの収入（区分別） */}
         <div className="kw-card" style={{ gap: 14 }}>
@@ -472,7 +481,7 @@ export function IncomeListView({ rootRef, incomes, loading, onBack, onAdd, onOpe
               <span className="kw-sub kw-num">{formatYen(pendingTotal)}</span>
             </div>
           )}
-          {onAdd && <button className="kw-btn is-primary is-block" onClick={onAdd}><Plus />収入登録</button>}
+          {onAdd && !isPc && <button className="kw-btn is-primary is-block" onClick={onAdd}><Plus />収入登録</button>}
         </div>
 
         <section className="kw-sec">
@@ -532,6 +541,7 @@ export function IncomeFormView({ form, onChange, editTarget, creatorName, submit
   onBack: () => void;
   onSubmit: () => void;
 }) {
+  const isPc = usePcLayout();
   const setField = <K extends keyof IncomeFormState>(key: K, value: IncomeFormState[K]) => onChange({ ...form, [key]: value });
   const updateItem = (index: number, patch: Partial<IncomeFormItem>) =>
     onChange({ ...form, items: form.items.map((it, i) => (i === index ? { ...it, ...patch } : it)) });
@@ -546,12 +556,14 @@ export function IncomeFormView({ form, onChange, editTarget, creatorName, submit
   const summary = summarizeIncomeItems(countedItems);
 
   return (
-    <div key={editTarget ? 'acc-editIncome' : 'acc-addIncome'} className="kw kw-enter" style={incRoot}>
+    <div key={editTarget ? 'acc-editIncome' : 'acc-addIncome'} className={`kw kw-enter${isPc ? ' pc-acc-form' : ''}`} style={isPc ? pcWide(incRoot, 880) : incRoot}>
+      {isPc ? <PcPageHead title={editTarget ? '収入報告の編集' : '収入登録'} backLabel="キャンセル" onBack={onBack} /> : (
       <header className="kw-top is-sub" style={incTop}>
         <button className="kw-icon-btn" aria-label="閉じる" onClick={onBack}><X /></button>
         <h1>{editTarget ? '収入報告の編集' : '収入登録'}</h1>
         <span className="kw-top-space" />
       </header>
+      )}
       <main className="kw-body" style={{ gap: 16 }}>
         {editTarget?.status === 'confirmed' && (
           <div className="kw-note">保存すると入金確認待ちに戻ります</div>
@@ -827,6 +839,7 @@ export function IncomeDetailView({ rootRef, report, canManage, canEdit, busy, on
   onDownloadReceipt: (receipt: IncomeReceipt) => void;
   onVoidReceipt: (receipt: IncomeReceipt) => void;
 }) {
+  const isPc = usePcLayout();
   const receipts = report.receipts || [];
   const hasSponsorship = report.items.some(it => it.category === 'sponsorship');
   // 編集で明細が消えた領収書（控えは残る）
@@ -840,7 +853,12 @@ export function IncomeDetailView({ rootRef, report, canManage, canEdit, busy, on
   const menuRow: React.CSSProperties = { width: '100%', textAlign: 'left' };
 
   return (
-    <div ref={rootRef} key="acc-incomeDetail" className="kw kw-enter" style={incRoot}>
+    <div ref={rootRef} key="acc-incomeDetail" className={`kw kw-enter${isPc ? ' pc-acc-form' : ''}`} style={isPc ? pcWide(incRoot, 880) : incRoot}>
+      {isPc ? (
+        <PcPageHead title="収入報告" backLabel="収入" onBack={onBack}>
+          {hasMenu && <button type="button" className="kw-btn is-secondary" style={{ background: 'var(--kw-surface)' }} onClick={() => setMenu(true)} disabled={busy}>そのほかの操作</button>}
+        </PcPageHead>
+      ) : (
       <header className="kw-top is-sub" style={incTop}>
         <button className="kw-icon-btn" aria-label="戻る" onClick={onBack}><ChevronLeft /></button>
         <h1>収入報告</h1>
@@ -848,6 +866,7 @@ export function IncomeDetailView({ rootRef, report, canManage, canEdit, busy, on
           <button className="kw-icon-btn" aria-label="操作" onClick={() => setMenu(true)} disabled={busy}><MoreHorizontal /></button>
         ) : <span className="kw-top-space" />}
       </header>
+      )}
       <main className="kw-body" style={{ gap: 16 }}>
         <div className="kw-card" style={{ gap: 14 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

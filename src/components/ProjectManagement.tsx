@@ -9,6 +9,8 @@ import { useMemberFilter } from './MemberFilterBar';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { useIOSPWA } from '../hooks/useIOSPWA';
+import { usePcLayout } from '../hooks/usePcLayout';
+import { PcPageHead } from './PcPageHead';
 import { withFiscalYear, PastYearNote, type FiscalYearState } from './FiscalYear';
 
 interface Assignee {
@@ -109,6 +111,8 @@ interface ProjectManagementProps {
   /** 年度（過去の年度を見ているときは見るだけにする） */
   fiscal?: FiscalYearState | null;
   onOpenFiscalYear?: () => void;
+  /** 案件の画面がいま表に出ているか。PC 版で別の機能へ移ったとき、開いていた案件の画面を重ねたままにしないために使う */
+  isActive?: boolean;
 }
 
 export function ProjectManagement({
@@ -124,8 +128,11 @@ export function ProjectManagement({
   onTaskNotificationsRead,
   onModalOpenChange,
   fiscal,
-  onOpenFiscalYear
+  onOpenFiscalYear,
+  isActive = true,
 }: ProjectManagementProps) {
+  // 幅 1024px 以上では、案件を開いた画面を左メニューと上のバーの内側に収める
+  const isPc = usePcLayout();
   // 過去の年度を見ているか（一覧の取得先に年度を付け、作成や編集の入口を出さない）
   const readOnlyYear = !!fiscal?.isPast;
   const projectsListUrl = withFiscalYear(endpoints.projects(organizationId), fiscal);
@@ -863,15 +870,25 @@ export function ProjectManagement({
     );
     return createPortal((
       <div
-        className="kw kw-enter"
-        style={{ position: 'fixed', inset: 0, zIndex: 40, paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+        className={`kw kw-enter${isPc ? ' pc-proj' : ''}`}
+        style={isPc
+          ? { position: 'fixed', top: 72, left: 272, right: 0, bottom: 0, width: 'auto', zIndex: 20, padding: '18px 16px 0' }
+          : { position: 'fixed', inset: 0, zIndex: 40, paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
       >
+        {isPc ? (
+          <div className="pc-proj-head">
+            <PcPageHead title="案件の詳細" backLabel="案件" onBack={() => setOpenProjectId(null)}>
+              <button type="button" className="kw-btn is-secondary" style={{ background: 'var(--kw-surface)' }} onClick={() => setShowProjActions(true)}>そのほかの操作</button>
+            </PcPageHead>
+          </div>
+        ) : (
         <header className="kw-top is-sub" style={{ flex: 'none', maxWidth: 672, width: '100%', margin: '0 auto' }}>
           <button className="kw-icon-btn" aria-label="戻る" onClick={() => setOpenProjectId(null)}><ChevronLeft /></button>
           <h1></h1>
           <button className="kw-icon-btn" aria-label="この案件の操作" onClick={() => setShowProjActions(true)}><MoreHorizontal /></button>
         </header>
-        <main className="kw-body" style={{ gap: 20, overflowY: 'auto', overscrollBehavior: 'contain', minHeight: 0, maxWidth: 672, width: '100%', margin: '0 auto' }}>
+        )}
+        <main className="kw-body" style={{ gap: 20, overflowY: 'auto', overscrollBehavior: 'contain', minHeight: 0, maxWidth: isPc ? 1240 : 672, width: '100%', margin: '0 auto' }}>
           <div className="kw-card" style={{ gap: 16 }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'flex-start' }}>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', alignSelf: 'stretch' }}>
@@ -1004,12 +1021,16 @@ export function ProjectManagement({
   return (
     <div className="kw" style={{ background: 'transparent', overflow: 'visible', gap: 14 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 48 }}>
-        <h1 style={{ flex: 1, fontSize: 22, fontWeight: 700 }}>案件</h1>
-        {hasDepartments && (
+        <h1 style={{ flex: 1, fontSize: isPc ? 28 : 22, fontWeight: 700 }}>案件</h1>
+        {hasDepartments && (isPc ? (
+          <button className="kw-btn is-secondary" style={{ height: 48, padding: '0 20px', fontSize: 15, flex: 'none', background: selectedDept ? 'var(--kw-p-soft)' : 'var(--kw-surface)', color: selectedDept ? 'var(--kw-p)' : undefined }} onClick={() => setShowDeptSheet(true)}>
+            <SlidersHorizontal />{selectedDept ?? '部門で絞り込む'}
+          </button>
+        ) : (
           <button className="kw-icon-btn" aria-label="部門で絞り込む" onClick={() => setShowDeptSheet(true)} style={selectedDept ? { background: 'var(--kw-p-soft)', color: 'var(--kw-p)' } : undefined}>
             <SlidersHorizontal />
           </button>
-        )}
+        ))}
         {!readOnlyYear && (
           <button className="kw-btn is-primary" style={{ height: 48, padding: '0 18px', fontSize: 15, flex: 'none' }} onClick={() => setShowAddProjectModal(true)}>
             <Plus />新規案件
@@ -1032,7 +1053,7 @@ export function ProjectManagement({
       ) : filteredProjects.length === 0 ? (
         <div style={{ display: 'grid', placeItems: 'center', minHeight: 240, color: 'var(--kw-sub)', fontSize: 15 }}>案件がありません</div>
       ) : (
-        <div className="kw-swap" key={`${filterStatus}:${selectedDept || ''}`} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className="kw-swap" key={`${filterStatus}:${selectedDept || ''}`} style={isPc ? { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(380px, 1fr))', gap: 16, alignItems: 'start' } : { display: 'flex', flexDirection: 'column', gap: 12 }}>
           {filteredProjects.map(project => {
             const { done, total, bar } = progressBar(project);
             const unread = unreadForProject(project);
@@ -1061,7 +1082,7 @@ export function ProjectManagement({
       )}
 
       {/* 案件の詳細 */}
-      {openProject && renderProjectDetail(openProject)}
+      {openProject && (!isPc || isActive) && renderProjectDetail(openProject)}
 
       {/* 部門で絞り込む */}
       {deptSheetModal.render && createPortal(

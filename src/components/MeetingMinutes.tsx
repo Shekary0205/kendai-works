@@ -5,6 +5,8 @@
  * - 議事録登録 (PDF自動生成 + アップロード)
  * - PDFを開く / 削除
  */
+import { usePcLayout } from '../hooks/usePcLayout';
+import { PcPageHead, pcWide } from './PcPageHead';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, Plus, FileText, Loader2, Trash2, Settings, X, Pencil, ImagePlus, ExternalLink, Link2, MoreHorizontal } from 'lucide-react';
@@ -56,6 +58,7 @@ interface MeetingMinutesProps {
 }
 
 export function MeetingMinutes({ organizationId, organizationName, currentUserId, currentUserRole, onBack, onModalOpenChange, fiscal, onOpenFiscalYear }: MeetingMinutesProps) {
+  const isPc = usePcLayout();
   // 過去の年度を見ているか（登録・編集・削除の入口を出さない）
   const readOnlyYear = !!fiscal?.isPast;
   // 年度の情報が取れているときだけ、見ている年度で絞り込む
@@ -518,7 +521,14 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
       setView('create');
     };
     return (
-      <div key="minutes-list" className="kw kw-enter" style={root}>
+      <div key="minutes-list" className="kw kw-enter" style={isPc ? pcWide(root, 960) : root}>
+        {isPc ? (
+          <PcPageHead title="議事録">
+            {canManageCategories && (
+              <button type="button" className="kw-btn is-secondary" style={{ background: 'var(--kw-surface)' }} onClick={() => setShowCategoryManager(true)}><Settings />カテゴリ管理</button>
+            )}
+          </PcPageHead>
+        ) : (
         <header className="kw-top is-sub">
           <button className="kw-icon-btn" aria-label="戻る" onClick={onBack}><ChevronLeft /></button>
           <h1>議事録</h1>
@@ -529,6 +539,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
             <span className="kw-top-space" />
           )}
         </header>
+        )}
 
         <main className="kw-body" style={{ gap: 16 }}>
           <p className="kw-sub kw-ellip" style={{ padding: '0 4px' }}>{organizationName}</p>
