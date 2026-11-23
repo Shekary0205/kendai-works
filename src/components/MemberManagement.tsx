@@ -1,3 +1,5 @@
+import { usePcLayout } from '../hooks/usePcLayout';
+import { PcPageHead, pcWide } from './PcPageHead';
 import React, { useState, useEffect, useMemo, useRef, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Shield, Trash2, Loader2, Briefcase, Check, X, Building2, ChevronRight, ChevronLeft, Search, Download, MoreHorizontal, SlidersHorizontal } from 'lucide-react';
@@ -785,6 +787,7 @@ export function MemberManagement({
 
   const isFiltering = !!filterName || (hasDepartments && (!!filterDepartment || !!filterRole));
 
+  const isPc = usePcLayout();
   const rootStyle: React.CSSProperties = { overflow: 'visible', minHeight: '100%', maxWidth: 672, margin: '0 auto', background: 'transparent' };
   const backBtn = (
     <button className="kw-icon-btn" aria-label="戻る" onClick={onBack}><ChevronLeft /></button>
@@ -868,7 +871,20 @@ export function MemberManagement({
   ];
 
   return (
-    <div className="kw kw-enter" style={rootStyle} ref={listRootRef}>
+    <div className="kw kw-enter" style={isPc ? pcWide(rootStyle) : rootStyle} ref={listRootRef}>
+      {isPc ? (
+        <PcPageHead title="メンバー管理">
+          {hasDepartments && (
+            <button type="button" className="kw-btn is-secondary" style={{ background: (filterDepartment || filterRole) ? 'var(--kw-p-soft)' : 'var(--kw-surface)', color: (filterDepartment || filterRole) ? 'var(--kw-p)' : undefined }} onClick={() => setShowFilterSheet(true)}><SlidersHorizontal />絞り込み</button>
+          )}
+          {currentUserRole === 'admin' && (
+            <button type="button" className="kw-btn is-secondary" style={{ background: 'var(--kw-surface)' }} onClick={() => setShowDepartmentManagement(true)}><Building2 />部門管理</button>
+          )}
+          {canExportMatrix && (
+            <button type="button" className="kw-btn is-secondary" style={{ background: 'var(--kw-surface)' }} onClick={() => setShowMatrixCustomize(true)}><Download />出席マトリクス出力</button>
+          )}
+        </PcPageHead>
+      ) : (
       <header className="kw-top is-sub">
         {backBtn}
         <h1>メンバー管理</h1>
@@ -881,9 +897,10 @@ export function MemberManagement({
           <span className="kw-top-space" />
         )}
       </header>
+      )}
 
       <main className="kw-body" style={{ gap: 14 }}>
-        <p className="kw-sub" style={{ padding: '0 4px' }}>{organizationName}</p>
+        {!isPc && <p className="kw-sub" style={{ padding: '0 4px' }}>{organizationName}</p>}
 
         <div className="kw-stats" style={{ gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
           {statItems.map(s => (
@@ -923,6 +940,55 @@ export function MemberManagement({
             <div className="kw-card" style={{ alignItems: 'center' }}>
               <p className="kw-sub">条件に一致するメンバーが見つかりません</p>
               <button type="button" className="kw-btn is-tonal is-sm" onClick={clearFilters}>絞り込みをクリア</button>
+            </div>
+          ) : isPc ? (
+            <div className="kw-group">
+              <table className="pc-tbl">
+                <thead>
+                  <tr><th>名前</th><th>権限</th><th>役職</th>{hasDepartments && <th>部門</th>}<th>参加日</th><th>忙しさ</th><th style={{ width: 120 }}><span className="sr-only">操作</span></th></tr>
+                </thead>
+                <tbody>
+                  {filteredMembers.map((member) => {
+                    const isSelf = member.id === currentUserId;
+                    const canRole = currentUserRole === 'admin' && !isSelf;
+                    const canPos = currentUserRole === 'admin';
+                    const canDel = currentUserRole === 'admin' || isSelf;
+                    const actionCount = (canRole ? 1 : 0) + (canPos ? 1 : 0) + (canDel ? 1 : 0);
+                    const depts = hasDepartments ? (departmentMap.get(member.id) || []) : [];
+                    const open = () => openMemberDetail({ id: member.id, name: member.name });
+                    return (
+                      <tr key={member.id} role="button" tabIndex={0} onClick={open} onKeyDown={(e) => { if (e.key === 'Enter') open(); }}>
+                        <td>
+                          <span style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                            {member.profileImageUrl ? (
+                              <img src={member.profileImageUrl} alt="" style={{ width: 40, height: 40, borderRadius: '50%', objectFit: 'cover', flex: 'none' }} />
+                            ) : (
+                              <span className="kw-avatar">{(member.name || '?').charAt(0)}</span>
+                            )}
+                            <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                              <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><b>{member.name}</b>{isSelf && <span className="kw-pill is-info">あなた</span>}</span>
+                              <span className="kw-sub kw-ellip">{member.email}</span>
+                            </span>
+                          </span>
+                        </td>
+                        <td><span className={`kw-pill ${rolePillClass(member.role)}`}>{roleLabel(member.role)}</span></td>
+                        <td>{member.position || '一般メンバー'}</td>
+                        {hasDepartments && <td>{depts.join('、')}</td>}
+                        <td style={{ whiteSpace: 'nowrap' }}>{new Date(member.joinedDate).toLocaleDateString('ja-JP')}</td>
+                        <td style={{ whiteSpace: 'nowrap' }}>{getBusynessLabel(member.busynessLevel)}</td>
+                        <td style={{ textAlign: 'right' }}>
+                          {actionCount > 1 && (
+                            <button type="button" className="kw-btn is-secondary is-sm" aria-label={`${member.name}の操作`} onClick={(e) => { e.stopPropagation(); setActionId(member.id); }}>操作</button>
+                          )}
+                          {actionCount === 1 && canDel && (
+                            <button type="button" className="kw-btn is-secondary is-sm" style={{ color: 'var(--kw-ng)' }} onClick={(e) => { e.stopPropagation(); handleDeleteMember(member.id, member.name); }}>{isSelf ? '退出する' : '削除'}</button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           ) : (
             <div className="kw-group kw-swap" key={`${filterName}|${filterDepartment}|${filterRole}`}>
@@ -987,7 +1053,7 @@ export function MemberManagement({
           )}
         </section>
 
-        {(currentUserRole === 'admin' || canExportMatrix) && (
+        {!isPc && (currentUserRole === 'admin' || canExportMatrix) && (
           <div className="kw-group">
             {currentUserRole === 'admin' && (
               <button className="kw-row" onClick={() => setShowDepartmentManagement(true)}>
