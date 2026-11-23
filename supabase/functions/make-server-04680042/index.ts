@@ -2315,6 +2315,322 @@ app.delete("/make-server-04680042/organizations/:organizationId/delete-request",
   }
 });
 
+// =====================
+// 団体削除の実行ロジック
+// 削除対象の台帳 (テーブル / Storage / KV) は docs/data-deletion.md に記載。
+// テーブル・バケット・KV キーを追加したら台帳とこの関数の両方を更新すること。
+// =====================
+
+const ORG_DELETE_CHUNK = 100;
+const ORG_DELETE_PAGE = 1000;
+const ORG_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function orgDeleteChunks<T>(arr: T[], size = ORG_DELETE_CHUNK): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
+  return out;
+}
+
+// 条件に合う行を全件取得する (ページング)。エラーは例外にして呼び出し側で記録する。
+async function orgDeleteSelectAll(supabase: any, table: string, select: string, col: string, vals: string[]): Promise<any[]> {
+  const rows: any[] = [];
+  for (const chunk of orgDeleteChunks(vals)) {
+    for (let from = 0; ; from += ORG_DELETE_PAGE) {
+      const { data, error } = await supabase.from(table).select(select).in(col, chunk).range(from, from + ORG_DELETE_PAGE - 1);
+      if (error) throw new Error(`${table} 取得: ${error.message}`);
+      rows.push(...(data || []));
+      if (!data || data.length < ORG_DELETE_PAGE) break;
+    }
+  }
+  return rows;
+}
+
+async function orgDeleteIds(supabase: any, table: string, col: string, vals: string[]): Promise<string[]> {
+  if (vals.length === 0) return [];
+  return (await orgDeleteSelectAll(supabase, table, 'id', col, vals)).map((r) => r.id);
+}
+
+// col IN (vals) の行を削除する。vals が空なら何もしない。
+async function orgDeleteIn(supabase: any, table: string, col: string, vals: string[]): Promise<void> {
+  for (const chunk of orgDeleteChunks(vals)) {
+    const { error } = await supabase.from(table).delete().in(col, chunk);
+    if (error) throw new Error(`${table} 削除: ${error.message}`);
+  }
+}
+
+// Storage のプレフィックス配下のファイルパスを再帰的に列挙する
+async function orgDeleteListStorage(supabase: any, bucket: string, prefix: string, depth = 0): Promise<string[]> {
+  if (depth > 6) return [];
+  const paths: string[] = [];
+  for (let offset = 0; ; offset += ORG_DELETE_PAGE) {
+    const { data, error } = await supabase.storage.from(bucket).list(prefix, { limit: ORG_DELETE_PAGE, offset });
+    if (error) throw new Error(`${bucket} 一覧取得: ${error.message}`);
+    for (const entry of data || []) {
+      const full = `${prefix}/${entry.name}`;
+      // id が null のエントリはフォルダ
+      if (entry.id === null || entry.id === undefined) {
+        paths.push(...await orgDeleteListStorage(supabase, bucket, full, depth + 1));
+      } else {
+        paths.push(full);
+      }
+    }
+    if (!data || data.length < ORG_DELETE_PAGE) break;
+  }
+  return paths;
+}
+
+async function orgDeleteRemoveStorage(supabase: any, bucket: string, paths: string[]): Promise<void> {
+  for (const chunk of orgDeleteChunks(Array.from(new Set(paths.filter(Boolean))))) {
+    const { error } = await supabase.storage.from(bucket).remove(chunk);
+    if (error) throw new Error(`${bucket} 削除: ${error.message}`);
+  }
+}
+
+// KV の key プレフィックスに一致する行を (key, value) で取得する。LIKE の _ と % はエスケープする。
+async function orgDeleteKvScan(supabase: any, prefix: string): Promise<{ key: string; value: any }[]> {
+  const pattern = prefix.replace(/[\\%_]/g, (m) => `\\${m}`) + '%';
+  const rows: { key: string; value: any }[] = [];
+  for (let from = 0; ; from += ORG_DELETE_PAGE) {
+    const { data, error } = await supabase.from('kv_store_04680042').select('key, value').like('key', pattern).range(from, from + ORG_DELETE_PAGE - 1);
+    if (error) throw new Error(`KV 検索(${prefix}): ${error.message}`);
+    rows.push(...(data || []));
+    if (!data || data.length < ORG_DELETE_PAGE) break;
+  }
+  return rows;
+}
+
+// 団体のデータ (団体本体・メンバー行を除く) をすべて削除する。失敗した項目は failures に追加する。
+// 削除順: 子テーブル → 親テーブル → Storage → KV。
+async function purgeOrganizationData(supabase: any, organizationId: string, failures: string[]): Promise<void> {
+  const org = organizationId;
+  const step = async (label: string, fn: () => Promise<void>) => {
+    try {
+      await fn();
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.error(`[OrgDelete] ${label} 失敗:`, msg);
+      failures.push(`${label} (${msg})`);
+    }
+  };
+  const delEq = async (table: string, col: string, val: string = org) => {
+    const { error } = await supabase.from(table).delete().eq(col, val);
+    if (error) throw new Error(`${table} 削除: ${error.message}`);
+  };
+
+  // --- 0. Storage の削除対象を DB 行が消える前に収集 (プレフィックス外に保存された古いパス対策) ---
+  const explicitPaths: Record<string, string[]> = { 'receipts': [], 'meeting-minutes': [], 'manuals': [], 'chat-files': [] };
+  await step('Storage パス収集', async () => {
+    const fromTable = async (table: string, select: string, bucket: string, pick: (r: any) => (string | null | undefined)[]) => {
+      const rows = await orgDeleteSelectAll(supabase, table, select, 'organization_id', [org]);
+      for (const r of rows) for (const p of pick(r)) if (p) explicitPaths[bucket].push(p);
+    };
+    await fromTable('expense_receipts', 'file_path', 'receipts', (r) => [r.file_path]);
+    await fromTable('meeting_minutes', 'pdf_path, image_paths', 'meeting-minutes', (r) => [r.pdf_path, ...(r.image_paths || [])]);
+    await fromTable('board_posts', 'image_paths', 'meeting-minutes', (r) => r.image_paths || []);
+    await fromTable('manuals', 'file_path', 'manuals', (r) => [r.file_path]);
+    await fromTable('chat_messages', 'file_path', 'chat-files', (r) => [r.file_path]);
+    await fromTable('user_stamps', 'file_path', 'chat-files', (r) => [r.file_path]);
+  });
+
+  // --- 1. 子テーブル → 親テーブル (ID を実クエリで解決してから .in() で削除) ---
+  await step('ToDo 関連', async () => {
+    const todoIds = await orgDeleteIds(supabase, 'todos', 'organization_id', [org]);
+    for (const t of ['todo_comments', 'todo_assignees', 'subtasks']) await orgDeleteIn(supabase, t, 'todo_id', todoIds);
+    await delEq('todo_comments', 'organization_id');
+    await delEq('todos', 'organization_id');
+    await delEq('todo_categories', 'organization_id');
+  });
+
+  await step('プロジェクト関連', async () => {
+    const projectIds = await orgDeleteIds(supabase, 'projects', 'organization_id', [org]);
+    const taskIds = await orgDeleteIds(supabase, 'project_tasks', 'project_id', projectIds);
+    await orgDeleteIn(supabase, 'task_assignees', 'task_id', taskIds);
+    await orgDeleteIn(supabase, 'task_comments', 'task_id', taskIds);
+    await orgDeleteIn(supabase, 'project_tasks', 'project_id', projectIds);
+    const noteIds = await orgDeleteIds(supabase, 'project_notes', 'project_id', projectIds);
+    await orgDeleteIn(supabase, 'project_note_comments', 'note_id', noteIds);
+    await orgDeleteIn(supabase, 'project_notes', 'project_id', projectIds);
+    await orgDeleteIn(supabase, 'project_assignees', 'project_id', projectIds);
+    await orgDeleteIn(supabase, 'project_comments', 'project_id', projectIds);
+    await delEq('projects', 'organization_id');
+  });
+
+  await step('イベント関連', async () => {
+    const eventIds = await orgDeleteIds(supabase, 'events', 'organization_id', [org]);
+    for (const t of ['event_attendance', 'event_comments', 'event_hopefuls', 'event_participants', 'event_shared_organizations', 'event_minute_links']) {
+      await orgDeleteIn(supabase, t, 'event_id', eventIds);
+    }
+    await delEq('event_minute_links', 'organization_id');
+    // 他団体のイベントがこの団体に共有されている行
+    await delEq('event_shared_organizations', 'shared_organization_id');
+    await delEq('events', 'organization_id');
+  });
+
+  await step('議事録', async () => {
+    await delEq('meeting_minute_drafts', 'organization_id');
+    await delEq('meeting_minutes', 'organization_id');
+    await delEq('meeting_minute_categories', 'organization_id');
+  });
+
+  await step('掲示板', async () => {
+    const postIds = await orgDeleteIds(supabase, 'board_posts', 'organization_id', [org]);
+    await orgDeleteIn(supabase, 'board_comments', 'board_post_id', postIds);
+    await orgDeleteIn(supabase, 'board_reactions', 'post_id', postIds);
+    await delEq('board_reactions', 'organization_id');
+    await delEq('board_posts', 'organization_id');
+  });
+
+  await step('お知らせ', async () => {
+    const annIds = await orgDeleteIds(supabase, 'organization_announcements', 'organization_id', [org]);
+    await orgDeleteIn(supabase, 'announcement_reactions', 'announcement_id', annIds);
+    await orgDeleteIn(supabase, 'announcement_reads', 'announcement_id', annIds);
+    await delEq('announcement_reactions', 'organization_id');
+    await delEq('announcement_reads', 'organization_id');
+    await delEq('organization_announcements', 'organization_id');
+  });
+
+  await step('備品', async () => {
+    const eqIds = await orgDeleteIds(supabase, 'equipment', 'organization_id', [org]);
+    await orgDeleteIn(supabase, 'equipment_history', 'equipment_id', eqIds);
+    await delEq('equipment_history', 'organization_id');
+    await delEq('equipment', 'organization_id');
+    await delEq('equipment_categories', 'organization_id');
+  });
+
+  await step('マニュアル', async () => {
+    const manualIds = await orgDeleteIds(supabase, 'manuals', 'organization_id', [org]);
+    await orgDeleteIn(supabase, 'manual_shared_members', 'manual_id', manualIds);
+    await delEq('manuals', 'organization_id');
+    await delEq('manual_categories', 'organization_id');
+  });
+
+  await step('会計 (予算・経費・領収書・収入)', async () => {
+    const expenseIds = await orgDeleteIds(supabase, 'expense_requests', 'organization_id', [org]);
+    await orgDeleteIn(supabase, 'expense_receipts', 'expense_id', expenseIds);
+    await orgDeleteIn(supabase, 'expense_purchases', 'expense_id', expenseIds);
+    await delEq('expense_receipts', 'organization_id');
+    await delEq('expense_purchases', 'organization_id');
+    await delEq('expense_requests', 'organization_id');
+    await delEq('income_receipts', 'organization_id');
+    await delEq('income_receipt_settings', 'organization_id');
+    await delEq('income_reports', 'organization_id');
+    await delEq('budget_items', 'organization_id');
+    await delEq('expense_categories', 'organization_id');
+  });
+
+  await step('チャット', async () => {
+    const msgIds = await orgDeleteIds(supabase, 'chat_messages', 'organization_id', [org]);
+    await orgDeleteIn(supabase, 'chat_message_reactions', 'message_id', msgIds);
+    await delEq('chat_messages', 'organization_id');
+    const groupIds = await orgDeleteIds(supabase, 'chat_groups', 'organization_id', [org]);
+    const gMsgIds = await orgDeleteIds(supabase, 'chat_group_messages', 'group_id', groupIds);
+    await orgDeleteIn(supabase, 'chat_group_message_reactions', 'message_id', gMsgIds);
+    await orgDeleteIn(supabase, 'chat_group_message_reads', 'message_id', gMsgIds);
+    await orgDeleteIn(supabase, 'chat_group_messages', 'group_id', groupIds);
+    await orgDeleteIn(supabase, 'chat_group_members', 'group_id', groupIds);
+    await delEq('chat_groups', 'organization_id');
+  });
+
+  await step('スタンプ', async () => { await delEq('user_stamps', 'organization_id'); });
+
+  await step('日程調整', async () => {
+    const pollIds = await orgDeleteIds(supabase, 'schedule_polls', 'organization_id', [org]);
+    await orgDeleteIn(supabase, 'schedule_poll_responses', 'poll_id', pollIds);
+    await delEq('schedule_polls', 'organization_id');
+  });
+
+  await step('アンケートフォーム (DB)', async () => {
+    const formIds = await orgDeleteIds(supabase, 'survey_forms', 'organization_id', [org]);
+    await orgDeleteIn(supabase, 'survey_form_responses', 'survey_id', formIds);
+    await delEq('survey_form_responses', 'organization_id');
+    await delEq('survey_forms', 'organization_id');
+    await delEq('shared_surveys', 'source_organization_id');
+    await delEq('shared_surveys', 'target_organization_id');
+  });
+
+  await step('Gmail / Drive / ログ', async () => {
+    const approvalIds = await orgDeleteIds(supabase, 'gmail_draft_approvals', 'organization_id', [org]);
+    await orgDeleteIn(supabase, 'gmail_draft_approval_grants', 'approval_id', approvalIds);
+    for (const t of [
+      'gmail_draft_approvals', 'gmail_unreplied_dismissed', 'organization_gmail_tokens',
+      'drive_access_log', 'google_login_records', 'organization_drive_pins', 'organization_drive_settings',
+      'organization_totp_secrets',
+    ]) await delEq(t, 'organization_id');
+  });
+
+  await step('通知 / プッシュ購読', async () => {
+    await delEq('notifications', 'organization_id');
+    await delEq('push_subscriptions', 'organization_id');
+  });
+
+  await step('部署', async () => {
+    await delEq('organization_member_departments', 'organization_id');
+    await delEq('organization_departments', 'organization_id');
+  });
+
+  // 旧 uuid 系テーブル (団体 ID が UUID 形式のときのみ。非 UUID を渡すと型エラーになるため)
+  if (ORG_UUID_RE.test(org)) {
+    await step('旧テーブル (chat_rooms / members / notification_recipients)', async () => {
+      await delEq('notification_recipients', 'org_id');
+      await delEq('chat_rooms', 'org_id');
+      await delEq('members', 'org_id');
+    });
+  }
+
+  // --- 2. Storage (団体 ID プレフィックス配下 + DB に記録されていたパス) ---
+  const buckets = ['receipts', 'meeting-minutes', 'manuals', 'equipment', 'chat-files', 'survey-files'];
+  for (const bucket of buckets) {
+    await step(`Storage(${bucket})`, async () => {
+      const listed = await orgDeleteListStorage(supabase, bucket, org);
+      await orgDeleteRemoveStorage(supabase, bucket, [...listed, ...(explicitPaths[bucket] || [])]);
+    });
+  }
+
+  // --- 3. KV ---
+  await step('KV (アンケート)', async () => {
+    const surveys = (await kv.get(`surveys:${org}`)) || [];
+    const keys: string[] = [`surveys:${org}`];
+    for (const s of Array.isArray(surveys) ? surveys : []) {
+      if (s?.id) keys.push(`survey_responses:${s.id}`);
+      if (s?.public_token) keys.push(`survey_token:${s.public_token}`);
+    }
+    for (const chunk of orgDeleteChunks(keys)) await kv.mdel(chunk);
+  });
+
+  await step('KV (招待コード・招待リンク)', async () => {
+    const keys: string[] = [];
+    const codes = (await kv.get(`org_invite_codes:${org}`)) || [];
+    for (const code of Array.isArray(codes) ? codes : []) keys.push(`invite_code:${code}`);
+    const links = (await kv.get(`org_invite_links:${org}`)) || [];
+    for (const token of Array.isArray(links) ? links : []) keys.push(`invite_link:${token}`);
+    keys.push(`org_invite_codes:${org}`, `org_invite_links:${org}`);
+    for (const chunk of orgDeleteChunks(keys)) await kv.mdel(chunk);
+  });
+
+  await step('KV (団体間接続)', async () => {
+    const targets = (await kv.get(`org_connections:${org}`)) || [];
+    const keys: string[] = [`org_connections:${org}`];
+    for (const t of Array.isArray(targets) ? targets : []) {
+      keys.push(`org_connection:${org}:${t}`, `org_connection:${t}:${org}`);
+      // 相手団体の接続リストからこの団体を外す
+      const list = (await kv.get(`org_connections:${t}`)) || [];
+      if (Array.isArray(list) && list.includes(org)) {
+        await kv.set(`org_connections:${t}`, list.filter((id: string) => id !== org));
+      }
+    }
+    // 接続コード (値の organizationId が一致するもの)
+    for (const row of await orgDeleteKvScan(supabase, 'org_connection_code:')) {
+      if (row.value?.organizationId === org) keys.push(row.key);
+    }
+    for (const chunk of orgDeleteChunks(keys)) await kv.mdel(chunk);
+  });
+
+  await step('KV (タスク履歴)', async () => {
+    const rows = await orgDeleteKvScan(supabase, `task_history:${org}:`);
+    for (const chunk of orgDeleteChunks(rows.map((r) => r.key))) await kv.mdel(chunk);
+  });
+}
+
 // 団体削除実行
 app.post("/make-server-04680042/organizations/:organizationId/delete-execute", async (c) => {
   try {
@@ -2370,126 +2686,80 @@ app.post("/make-server-04680042/organizations/:organizationId/delete-execute", a
       return c.json({ error: 'まだ全員の承認が完了していません' }, 400);
     }
 
-    // 団体に関連するすべてのデータを削除
     console.log(`Starting organization deletion: ${organizationId}`);
 
-    // 1. 団体メンバーのuser_metadataからorganizationIdを削除
-    const { data: members } = await supabase
+    // user_metadata の掃除に使うため、メンバー一覧を先に取得しておく
+    const { data: members, error: membersError } = await supabase
       .from('organization_members')
       .select('user_id')
       .eq('organization_id', organizationId);
-
-    if (members) {
-      for (const member of members) {
-        const { data: { user: memberUser } } = await supabase.auth.admin.getUserById(member.user_id);
-        if (memberUser) {
-          const currentOrgs = memberUser.user_metadata?.organizations || [];
-          const newOrgs = currentOrgs.filter((id: string) => id !== organizationId);
-          await supabase.auth.admin.updateUserById(member.user_id, {
-            user_metadata: {
-              ...memberUser.user_metadata,
-              organizations: newOrgs,
-            },
-          });
-        }
-      }
+    if (membersError) {
+      return c.json({ error: `団体メンバーの取得に失敗したため削除を中止しました: ${membersError.message}` }, 500);
     }
 
-    // 2. todos関連データ削除
-    await supabase.from('todo_comments').delete().eq('todo_id',
-      supabase.from('todos').select('id').eq('organization_id', organizationId)
-    );
-    await supabase.from('todo_assignees').delete().eq('todo_id',
-      supabase.from('todos').select('id').eq('organization_id', organizationId)
-    );
-    await supabase.from('subtasks').delete().eq('todo_id',
-      supabase.from('todos').select('id').eq('organization_id', organizationId)
-    );
-    await supabase.from('todos').delete().eq('organization_id', organizationId);
+    // 団体のデータ (DB・Storage・KV) をすべて削除。失敗項目は failures に集める
+    const failures: string[] = [];
+    await purgeOrganizationData(supabase, organizationId, failures);
 
-    // 3. プロジェクト関連データ削除
-    const { data: projects } = await supabase
-      .from('projects')
-      .select('id')
-      .eq('organization_id', organizationId);
-
-    if (projects) {
-      for (const project of projects) {
-        await supabase.from('task_assignees').delete().eq('task_id',
-          supabase.from('project_tasks').select('id').eq('project_id', project.id)
-        );
-        await supabase.from('task_comments').delete().eq('task_id',
-          supabase.from('project_tasks').select('id').eq('project_id', project.id)
-        );
-        await supabase.from('project_tasks').delete().eq('project_id', project.id);
-      }
+    // 途中で失敗した場合は団体本体とメンバーを残す (管理者が再実行できるように)
+    if (failures.length > 0) {
+      console.error('Organization deletion incomplete:', { organizationId, failures });
+      return c.json({
+        error: `団体データの削除を完了できませんでした。次の項目で失敗しました: ${failures.join(' / ')}。団体は削除されていません。時間をおいて再度お試しください。`,
+        failures,
+      }, 500);
     }
-    await supabase.from('projects').delete().eq('organization_id', organizationId);
 
-    // 4. イベント削除
-    await supabase.from('events').delete().eq('organization_id', organizationId);
+    // 最後にメンバーと団体本体を削除
+    const finalFailures: string[] = [];
+    {
+      const { error } = await supabase.from('organization_members').delete().eq('organization_id', organizationId);
+      if (error) finalFailures.push(`団体メンバー (${error.message})`);
+    }
+    if (finalFailures.length === 0 && ORG_UUID_RE.test(organizationId)) {
+      const { error } = await supabase.from('organizations').delete().eq('id', organizationId);
+      if (error) finalFailures.push(`団体本体 (${error.message})`);
+    }
+    if (finalFailures.length > 0) {
+      console.error('Organization deletion final step failed:', { organizationId, finalFailures });
+      return c.json({
+        error: `団体データの削除を完了できませんでした。次の項目で失敗しました: ${finalFailures.join(' / ')}。時間をおいて再度お試しください。`,
+        failures: finalFailures,
+      }, 500);
+    }
 
-    // 5. 備品削除
-    await supabase.from('equipment').delete().eq('organization_id', organizationId);
-
-    // 6. マニュアル削除
-    await supabase.from('manuals').delete().eq('organization_id', organizationId);
-
-    // 7. アンケート削除
+    // 削除リクエストを削除
     try {
-      const orgSurveys = (await kv.get(`surveys:${organizationId}`)) || [];
-      const surveyKeys: string[] = [`surveys:${organizationId}`];
-      for (const s of orgSurveys) {
-        if (s?.id) surveyKeys.push(`survey_responses:${s.id}`);
-        if (s?.public_token) surveyKeys.push(`survey_token:${s.public_token}`);
-      }
-      await kv.mdel(surveyKeys);
+      await kv.del(deleteRequestKey);
     } catch (e) {
-      console.error('アンケート削除エラー:', e);
+      console.error('削除リクエストの削除に失敗:', e);
     }
 
-    // 8. チャットメッセージ削除
-    await supabase.from('chat_messages').delete().eq('organization_id', organizationId);
-
-    // 9. グループチャット関連削除
-    const { data: groups } = await supabase
-      .from('chat_groups')
-      .select('id')
-      .eq('organization_id', organizationId);
-
-    if (groups) {
-      for (const group of groups) {
-        await supabase.from('chat_group_members').delete().eq('group_id', group.id);
-        await supabase.from('chat_group_messages').delete().eq('group_id', group.id);
+    // 各メンバーの user_metadata から団体 ID を外す (失敗しても団体データは削除済みのため警告として返す)
+    const warnings: string[] = [];
+    for (const member of members || []) {
+      try {
+        const { data: { user: memberUser } } = await supabase.auth.admin.getUserById(member.user_id);
+        if (!memberUser) continue;
+        const currentOrgs = memberUser.user_metadata?.organizations || [];
+        const newOrgs = currentOrgs.filter((id: string) => id !== organizationId);
+        const { error: updateError } = await supabase.auth.admin.updateUserById(member.user_id, {
+          user_metadata: { ...memberUser.user_metadata, organizations: newOrgs },
+        });
+        if (updateError) throw new Error(updateError.message);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        console.error('メンバーのメタデータ更新エラー:', member.user_id, msg);
+        warnings.push(`ユーザー ${member.user_id} のメタデータ更新 (${msg})`);
       }
     }
-    await supabase.from('chat_groups').delete().eq('organization_id', organizationId);
-
-    // 10. 通知削除
-    await supabase.from('notifications').delete().eq('organization_id', organizationId);
-
-    // 11. カテゴリー削除
-    await supabase.from('categories').delete().eq('organization_id', organizationId);
-
-    // 12. 招待コード削除
-    const orgCodesKey = `org_invite_codes:${organizationId}`;
-    const orgCodes = await kv.get(orgCodesKey) || [];
-    for (const code of orgCodes) {
-      await kv.del(`invite_code:${code}`);
-    }
-    await kv.del(orgCodesKey);
-
-    // 13. 団体メンバー削除（最後に実行）
-    await supabase.from('organization_members').delete().eq('organization_id', organizationId);
-
-    // 14. 削除リクエストを削除
-    await kv.del(deleteRequestKey);
 
     console.log(`Organization deleted: ${organizationId}`);
 
     return c.json({
       success: true,
       message: '団体を削除しました',
+      ...(warnings.length > 0 ? { warnings } : {}),
     });
 
   } catch (error) {
