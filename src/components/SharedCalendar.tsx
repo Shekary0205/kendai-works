@@ -32,6 +32,14 @@ interface Participant {
   name: string;
 }
 
+// 予定の色(bg-xxx のクラス名)を、月の表の帯に使う色コードにする
+const EVENT_BAND_COLORS: Record<string, string> = {
+  'bg-blue-500': '#3b82f6', 'bg-purple-500': '#a855f7', 'bg-green-500': '#22c55e', 'bg-red-500': '#ef4444',
+  'bg-yellow-500': '#eab308', 'bg-pink-500': '#ec4899', 'bg-slate-400': '#94a3b8', 'bg-stone-400': '#a8a29e',
+  'bg-sky-300': '#7dd3fc', 'bg-rose-300': '#fda4af', 'bg-teal-300': '#5eead4',
+};
+const eventBandColor = (c?: string) => EVENT_BAND_COLORS[c || ''] || '#3b82f6';
+
 interface Event {
   id: string;
   title: string;
@@ -1098,21 +1106,36 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
             <Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} />
           </div>
         ) : (
-          <div className="kw-cal kw-swap" key={`${currentDate.getFullYear()}-${currentDate.getMonth()}`}>
-            {weekDays.map(day => <span key={day} className="is-head">{day}</span>)}
+          <div className="kw-mcal kw-swap" key={`${currentDate.getFullYear()}-${currentDate.getMonth()}`}>
+            {weekDays.map((day, i) => <span key={day} className={`kw-mcal-head${i === 0 ? ' is-sun' : i === 6 ? ' is-sat' : ''}`}>{day}</span>)}
             {calendarDays.map((date, index) => {
               const inMonth = isCurrentMonth(date);
-              const hasItems = getEventsForDate(date).length > 0 || getTasksForDate(date).length > 0;
+              // 予定名を細い帯で出す(スマホは2件、PCは3件まで。あふれた分は「+N」)
+              const bands: { key: string; title: string; color: string; done?: boolean }[] = [
+                ...getEventsForDate(date).map(ev => ({ key: `e-${ev.id}-${ev.fromOrganizationId || ''}`, title: ev.title, color: eventBandColor(ev.color) })),
+                ...getTasksForDate(date).map(t => ({ key: `t-${t.id}-${t.fromOrganizationId || ''}`, title: t.title, color: t.completed ? '#6b7280' : '#16A34A', done: t.completed })),
+              ];
+              const maxBands = isPc ? 3 : 2;
               const selected = date.toDateString() === dayView.toDateString();
               const cls = [
+                'kw-mcell',
                 !inMonth ? 'is-out' : index % 7 === 0 ? 'is-sun' : index % 7 === 6 ? 'is-sat' : '',
                 isToday(date) ? 'is-today' : '',
                 selected ? 'is-sel' : '',
-                hasItems ? 'has-ev' : '',
               ].filter(Boolean).join(' ');
               return (
-                <button key={index} className={cls} aria-pressed={selected} onClick={() => setDayView(date)}>
-                  {date.getDate()}
+                <button
+                  key={index}
+                  className={cls}
+                  aria-pressed={selected}
+                  aria-label={`${date.getMonth() + 1}月${date.getDate()}日 ${bands.length > 0 ? `予定${bands.length}件` : '予定なし'}`}
+                  onClick={() => setDayView(date)}
+                >
+                  <span className="kw-mnum">{date.getDate()}</span>
+                  {bands.slice(0, maxBands).map(b => (
+                    <span key={b.key} className={`kw-band${b.done ? ' is-done' : ''}`} style={{ '--c': b.color } as React.CSSProperties}>{b.title}</span>
+                  ))}
+                  {bands.length > maxBands && <span className="kw-mcal-more">+{bands.length - maxBands}</span>}
                 </button>
               );
             })}
