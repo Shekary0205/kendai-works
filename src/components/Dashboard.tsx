@@ -1740,6 +1740,7 @@ export function Dashboard({
                 .map(n => ({ notificationId: n.id, relatedId: n.relatedId! }))}
               onTaskNotificationsRead={(ids) => markNotificationsByIdsAsRead(ids)}
               onModalOpenChange={setInProjectModal}
+              isActive={activeTab === 'projects' && !showMeetingMinutes && !showDeptMembers}
             />
           </div>
         </div>

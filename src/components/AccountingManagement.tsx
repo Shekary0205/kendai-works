@@ -6,6 +6,7 @@ import { fetchSWR, getCached, updateCachedData } from '../utils/dataCache';
 import { authedFetch } from '../utils/authedFetch';
 import { useScrollMemory } from '../hooks/useScrollMemory';
 import { usePcLayout } from '../hooks/usePcLayout';
+import { PcPageHead, pcWide } from './PcPageHead';
 import { createPortal } from 'react-dom';
 import { withFiscalYear, PastYearNote, type FiscalYearState } from './FiscalYear';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
@@ -2969,12 +2970,14 @@ export function AccountingManagement({
       : '';
 
     return (
-      <div key={isEditMode ? 'acc-editExpense' : 'acc-addExpense'} className="kw kw-enter" style={accRoot}>
+      <div key={isEditMode ? 'acc-editExpense' : 'acc-addExpense'} className={`kw kw-enter${isPc ? ' pc-acc-form is-split' : ''}`} style={isPc ? pcWide(accRoot) : accRoot}>
+        {isPc ? <PcPageHead title={isEditMode ? '支出伺いの編集' : '支出伺い登録'} backLabel="キャンセル" onBack={() => window.history.back()} /> : (
         <header className="kw-top is-sub" style={accTop}>
           <button className="kw-icon-btn" aria-label="キャンセル" onClick={() => window.history.back()}><X /></button>
           <h1>{isEditMode ? '支出伺いの編集' : '支出伺い登録'}</h1>
           <span className="kw-top-space" />
         </header>
+        )}
         <main className="kw-body" style={{ gap: 16 }}>
           {/* 承認済みを編集すると、承認と業務フローの進捗が戻る */}
           {editTarget && editTargetWasApproved && (
