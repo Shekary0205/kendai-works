@@ -1342,80 +1342,8 @@ export function Dashboard({
     </>
   );
 
-  return (
-    <>
-    {isPc && (
-      <>
-        <PcSidebar
-          organizationName={organizationName}
-          active={pcActive}
-          onNavigate={pcGo}
-          onSwitchOrganization={onBackToOrganizationSelector}
-          badges={{ board: unreadBoardCount, accounting: accountingBadgeCount, projects: unreadTaskCount }}
-          isAdmin={currentUserRole === 'admin'}
-          hasDepartments={hasDepartments}
-        />
-        <PcTopbar
-          userName={userName}
-          fiscalYear={fiscal.available && fiscal.viewYear !== null ? { year: fiscal.viewYear, isPast: fiscal.isPast } : null}
-          onOpenFiscalYear={openFiscalYear}
-          onRefresh={handleRefresh}
-          isRefreshing={isRefreshing}
-          unreadCount={unreadCount}
-          onOpenNotifications={() => setShowNotifications(true)}
-          onOpenSettings={() => pcGo('settings')}
-          onLogout={handleLogoutClick}
-        />
-      </>
-    )}
-    {/* PC 版では左メニューと上のバーの分だけ内側に寄せる。transform を付けると、この中の
-        「画面いっぱい(fixed inset-0)」の各機能が、この枠の中だけに広がるようになる */}
-    <div
-      data-app-shell="dashboard"
-      className="fixed inset-0 flex flex-col"
-      style={isPc
-        ? { top: 72, left: 272, transform: 'translateZ(0)', background: '#F3F4F6' }
-        : { height: isMobile ? `${layoutHeight}px` : '100dvh', background: '#F3F4F6' }}
-    >
-      {/* 共通ヘッダー(新デザイン)。メニューでは画面名、それ以外は団体名(押すと団体の切り替え) */}
-      <div className="kw flex-shrink-0" style={isPc ? { display: 'none' } : undefined}>
-        <header className="kw-top">
-          {activeTab === 'more' ? (
-            <h1>メニュー</h1>
-          ) : orgSwitchButton}
-          {headerActions}
-        </header>
-      </div>
-
-      {/* メインコンテンツエリア */}
-      <div ref={ptrRef} className="flex-1 overflow-hidden relative">
-        {/* Pull-to-Refresh インジケータ */}
-        <div
-          className="absolute left-0 right-0 flex justify-center pointer-events-none z-20"
-          style={{
-            top: 0,
-            transform: `translateY(${ptrPull - 44}px)`,
-            opacity: Math.min(1, ptrPull / 60),
-            transition: ptrDragging ? 'none' : 'transform 0.25s ease, opacity 0.25s ease',
-          }}
-        >
-          <div className="mt-2 bg-white shadow-md rounded-full p-2">
-            <RefreshCw
-              className={`w-5 h-5 text-indigo-600 ${ptrRefreshing ? 'animate-spin' : ''}`}
-              style={ptrRefreshing ? undefined : { transform: `rotate(${ptrPull * 3}deg)` }}
-            />
-          </div>
-        </div>
-        <div className="h-full">
-        {/* ホーム */}
-        <div style={{ display: activeTab === 'home' ? 'flex' : 'none' }} className="h-full flex-col animate-view-fade">
-          <div className="flex-1 overflow-y-auto">
-            <div className="px-4 py-4 space-y-4">
-              {/* 出席機能（全団体共通） */}
-              <AttendanceSection organizationId={organizationId} currentUserId={userId} userRole={currentUserRole} />
-
-              {/* やること(件数があるものだけ) */}
-              {(unreadTaskCount > 0 || accountingBadgeCount > 0) && (
+  // ホームの部品。スマホは縦に1列、PC は左に出席・やること・全体通知、右にメールと Drive を並べる
+  const homeTodo = (unreadTaskCount > 0 || accountingBadgeCount > 0) && (
                 <div className="kw" style={{ background: 'transparent', overflow: 'visible' }}>
                   <section className="kw-sec">
                     <div className="kw-sec-h"><h2>やること</h2></div>
@@ -1433,10 +1361,8 @@ export function Dashboard({
                     </div>
                   </section>
                 </div>
-              )}
-
-              {/* 受信メール (Gmail 連携済みなら本日中に届いたメールを表示) */}
-              {gmailConnected && (
+              );
+  const homeGmail = gmailConnected && (
                 <div className="bg-white rounded-xl shadow-sm p-4">
                   <div className="flex items-center justify-between gap-2 mb-3">
                     <div className="flex items-center gap-2">
@@ -1481,10 +1407,8 @@ export function Dashboard({
                     </ul>
                   )}
                 </div>
-              )}
-
-              {/* Drive ピン留め (ピンが1件以上あるときだけ表示) */}
-              {drivePins.length > 0 && (
+              );
+  const homeDrive = drivePins.length > 0 && (
                 <div className="bg-white rounded-xl shadow-sm p-4">
                   <div className="flex items-center justify-between gap-2 mb-3">
                     <div className="flex items-center gap-2">
@@ -1580,10 +1504,8 @@ export function Dashboard({
                     })}
                   </ul>
                 </div>
-              )}
-
-              {/* 全体通知 */}
-              <div className="kw" style={{ background: 'transparent', overflow: 'visible', gap: 28 }}>
+              );
+  const homeAnnouncements = (
                 <section className="kw-sec">
                   <div className="kw-sec-h">
                     <h2>全体通知</h2>
@@ -1638,8 +1560,8 @@ export function Dashboard({
                     </div>
                   )}
                 </section>
-
-                {/* 機能への入口 */}
+  );
+  const homeFeatures = (
                 <section className="kw-sec">
                   <div className="kw-sec-h">
                     <h2>機能</h2>
@@ -1657,8 +1579,106 @@ export function Dashboard({
                     </div>
                   </div>
                 </section>
+  );
+
+  return (
+    <>
+    {isPc && (
+      <>
+        <PcSidebar
+          organizationName={organizationName}
+          active={pcActive}
+          onNavigate={pcGo}
+          onSwitchOrganization={onBackToOrganizationSelector}
+          badges={{ board: unreadBoardCount, accounting: accountingBadgeCount, projects: unreadTaskCount }}
+          isAdmin={currentUserRole === 'admin'}
+          hasDepartments={hasDepartments}
+        />
+        <PcTopbar
+          userName={userName}
+          fiscalYear={fiscal.available && fiscal.viewYear !== null ? { year: fiscal.viewYear, isPast: fiscal.isPast } : null}
+          onOpenFiscalYear={openFiscalYear}
+          onRefresh={handleRefresh}
+          isRefreshing={isRefreshing}
+          unreadCount={unreadCount}
+          onOpenNotifications={() => setShowNotifications(true)}
+          onOpenSettings={() => pcGo('settings')}
+          onLogout={handleLogoutClick}
+        />
+      </>
+    )}
+    {/* PC 版では左メニューと上のバーの分だけ内側に寄せる。transform を付けると、この中の
+        「画面いっぱい(fixed inset-0)」の各機能が、この枠の中だけに広がるようになる */}
+    <div
+      data-app-shell="dashboard"
+      className="fixed inset-0 flex flex-col"
+      style={isPc
+        ? { top: 72, left: 272, transform: 'translateZ(0)', background: '#F3F4F6' }
+        : { height: isMobile ? `${layoutHeight}px` : '100dvh', background: '#F3F4F6' }}
+    >
+      {/* 共通ヘッダー(新デザイン)。メニューでは画面名、それ以外は団体名(押すと団体の切り替え) */}
+      <div className="kw flex-shrink-0" style={isPc ? { display: 'none' } : undefined}>
+        <header className="kw-top">
+          {activeTab === 'more' ? (
+            <h1>メニュー</h1>
+          ) : orgSwitchButton}
+          {headerActions}
+        </header>
+      </div>
+
+      {/* メインコンテンツエリア */}
+      <div ref={ptrRef} className="flex-1 overflow-hidden relative">
+        {/* Pull-to-Refresh インジケータ */}
+        <div
+          className="absolute left-0 right-0 flex justify-center pointer-events-none z-20"
+          style={{
+            top: 0,
+            transform: `translateY(${ptrPull - 44}px)`,
+            opacity: Math.min(1, ptrPull / 60),
+            transition: ptrDragging ? 'none' : 'transform 0.25s ease, opacity 0.25s ease',
+          }}
+        >
+          <div className="mt-2 bg-white shadow-md rounded-full p-2">
+            <RefreshCw
+              className={`w-5 h-5 text-indigo-600 ${ptrRefreshing ? 'animate-spin' : ''}`}
+              style={ptrRefreshing ? undefined : { transform: `rotate(${ptrPull * 3}deg)` }}
+            />
+          </div>
+        </div>
+        <div className="h-full">
+        {/* ホーム */}
+        <div style={{ display: activeTab === 'home' ? 'flex' : 'none' }} className="h-full flex-col animate-view-fade">
+          <div className="flex-1 overflow-y-auto">
+            {isPc ? (
+              <div className="pc-home">
+                <h1 className="pc-home-title">ホーム</h1>
+                <div className="pc-home-cols">
+                  <div className="pc-home-main">
+                    <AttendanceSection organizationId={organizationId} currentUserId={userId} userRole={currentUserRole} />
+                    {homeTodo}
+                    <div className="kw" style={{ background: 'transparent', overflow: 'visible' }}>{homeAnnouncements}</div>
+                  </div>
+                  {(homeGmail || homeDrive) && (
+                    <aside className="pc-home-side">
+                      {homeGmail}
+                      {homeDrive}
+                    </aside>
+                  )}
+                </div>
+              </div>
+            ) : (
+            <div className="px-4 py-4 space-y-4">
+              {/* 出席機能（全団体共通） */}
+              <AttendanceSection organizationId={organizationId} currentUserId={userId} userRole={currentUserRole} />
+              {homeTodo}
+              {homeGmail}
+              {homeDrive}
+              <div className="kw" style={{ background: 'transparent', overflow: 'visible', gap: 28 }}>
+                {homeAnnouncements}
+                {homeFeatures}
               </div>
             </div>
+            )}
           </div>
         </div>
 

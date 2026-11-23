@@ -9,9 +9,9 @@
   box-sizing:border-box; color:var(--pc-text); background:var(--pc-bg);
   font-family:inherit; font-size:15px; line-height:1.6;
 }
-:where(.pc) *{box-sizing:border-box}
-:where(.pc) button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer;text-align:inherit}
-:where(.pc) svg{width:22px;height:22px;flex:none}
+:where(.pc-side, .pc-util) *{box-sizing:border-box}
+:where(.pc-side, .pc-util) button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer;text-align:inherit}
+:where(.pc-side, .pc-util) svg{width:22px;height:22px;flex:none}
 
 /* 左のメニュー(いつも同じ場所) */
 .pc-side{position:fixed;top:0;left:0;bottom:0;width:272px;z-index:30;display:flex;flex-direction:column;gap:2px;padding:20px 14px 20px 16px;overflow-y:auto}
@@ -50,3 +50,11 @@
 .pc-menu button{height:44px;padding:0 14px;border-radius:10px;font-size:15px;font-weight:600;display:flex;align-items:center;gap:10px}
 .pc-menu button:hover{background:var(--pc-fill)}
 .pc-menu button.is-danger{color:var(--pc-ng)}
+
+/* ===== ホーム(PC) ===== */
+.pc-home{display:flex;flex-direction:column;gap:24px;max-width:1240px;margin:0 auto;padding:28px 32px 48px;background:transparent}
+.pc-home-title{font-size:28px;font-weight:700;line-height:1.3;margin:0}
+.pc-home-cols{display:flex;align-items:flex-start;gap:28px}
+.pc-home-main{flex:2 1 560px;min-width:0;display:flex;flex-direction:column;gap:28px}
+.pc-home-side{flex:1 1 300px;min-width:0;max-width:400px;display:flex;flex-direction:column;gap:28px}
+@media (max-width:1180px){.pc-home-cols{flex-direction:column;align-items:stretch}.pc-home-main,.pc-home-side{flex:none;max-width:none}}
