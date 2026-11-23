@@ -960,6 +960,178 @@ app.use(
   }),
 );
 
+// =====================================================
+// 年度切り替え (migration 044)
+// =====================================================
+// 団体ごとに「今の年度」を持ち、管理者が始めたときだけ次の年度へ進む。
+// 年度で分かれるのは 予算項目・支出伺い(予算項目の年度に従う)・収入報告・案件・議事録。
+// 過去の年度の記録は見るだけ。ただし支出伺いは、決算が済むまで進められる (新規登録はできない)。
+
+// 団体の今の年度 (まだ無い団体は DB 側でその時点の年度を作る)。失敗したら例外。
+async function getCurrentFiscalYear(supabase: any, organizationId: string): Promise<number> {
+  const { data, error } = await supabase.rpc('ensure_fiscal_year', { org: organizationId });
+  if (error) throw error;
+  const year = Number(data);
+  if (!Number.isInteger(year)) throw new Error('fiscal year unavailable');
+  return year;
+}
+
+// 一覧で見る年度。?fiscalYear=2025 の指定があればその年度、無ければ今の年度。形式が正しくなければ null。
+async function resolveListFiscalYear(c: any, supabase: any, organizationId: string): Promise<number | null> {
+  const raw = c.req.query('fiscalYear');
+  if (raw === undefined || raw === null || raw === '') return await getCurrentFiscalYear(supabase, organizationId);
+  if (!/^\d{4}$/.test(String(raw))) return null;
+  return Number(raw);
+}
+
+// 過去の年度の記録への変更を止める。対象は 予算項目・収入報告・案件(タスク・コメントを含む)・議事録。
+// 権限の確認は各ハンドラーが行う。ここでは年度だけを見るので、トークンの無い要求は素通しして 401 に任せる。
+// 年度が取れない (列がまだ無い など) 場合も素通しする。
+const FISCAL_GUARD_TARGETS: Array<{ pattern: RegExp; table: string }> = [
+  { pattern: /\/accounting\/[^/]+\/budget-items\/([^/]+)/, table: 'budget_items' },
+  { pattern: /\/accounting\/[^/]+\/incomes\/([^/]+)/, table: 'income_reports' },
+  { pattern: /\/projects\/[^/]+\/([^/]+)/, table: 'projects' },
+  { pattern: /\/meeting-minutes\/[^/]+\/([^/]+)/, table: 'meeting_minutes' },
+];
+app.use('/make-server-04680042/*', async (c, next) => {
+  const method = c.req.method;
+  if (method === 'GET' || method === 'OPTIONS' || method === 'HEAD') return next();
+  if (!c.req.header('Authorization')) return next();
+  const path = new URL(c.req.url).pathname;
+  for (const target of FISCAL_GUARD_TARGETS) {
+    const match = path.match(target.pattern);
+    if (!match) continue;
+    const id = match[1];
+    if (!UUID_PATTERN.test(id)) break;
+    try {
+      const supabase = createClient(
+        Deno.env.get('SUPABASE_URL') ?? '',
+        Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+      );
+      const { data: row, error } = await supabase
+        .from(target.table)
+        .select('organization_id, fiscal_year')
+        .eq('id', id)
+        .maybeSingle();
+      if (error || !row || row.fiscal_year === null || row.fiscal_year === undefined) break;
+      const currentYear = await getCurrentFiscalYear(supabase, row.organization_id);
+      if (Number(row.fiscal_year) < currentYear) {
+        return c.json({ error: '過去の年度の記録は変更できません' }, 409);
+      }
+    } catch (error) {
+      console.error('fiscal year guard error:', error);
+    }
+    break;
+  }
+  return next();
+});
+
+// 年度の一覧 (メンバー全員)。決算が済んでいない今の年度の支出伺いの件数も返す。
+app.get('/make-server-04680042/organizations/:organizationId/fiscal-years', async (c) => {
+  try {
+    const organizationId = c.req.param('organizationId');
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    if (!accessToken) return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    const role = await getOrgMemberRole(supabase, user.id, organizationId);
+    if (!role) return c.json({ error: '権限がありません' }, 403);
+
+    const currentYear = await getCurrentFiscalYear(supabase, organizationId);
+    const { data: rows, error } = await supabase
+      .from('organization_fiscal_years')
+      .select('fiscal_year, started_at, started_by_name')
+      .eq('organization_id', organizationId)
+      .order('fiscal_year', { ascending: false });
+    if (error) throw error;
+
+    // 今の年度の予算項目にぶら下がる、決算が済んでいない支出伺い
+    const { data: budgetRows, error: budgetError } = await supabase
+      .from('budget_items')
+      .select('id')
+      .eq('organization_id', organizationId)
+      .eq('fiscal_year', currentYear);
+    if (budgetError) throw budgetError;
+    const openExpenses = await selectRowsIn(
+      supabase,
+      'expense_requests',
+      'id, budget_item_id',
+      'budget_item_id',
+      (budgetRows || []).map((b: any) => b.id),
+      (q) => q.in('status', ['pending', 'approved', 'settlement_pending', 'settlement_review']),
+    );
+
+    const { data: calendarYear } = await supabase.rpc('fiscal_year_of', { ts: new Date().toISOString() });
+
+    return c.json({
+      success: true,
+      currentYear,
+      years: (rows || []).map((r: any) => ({
+        year: r.fiscal_year,
+        startedAt: r.started_at,
+        startedByName: r.started_by_name,
+        current: r.fiscal_year === currentYear,
+      })),
+      unsettledExpenseCount: openExpenses.length,
+      // 暦の上の年度の 1 つ先までしか進められない
+      canStartNext: role === 'admin' && Number.isInteger(Number(calendarYear)) && currentYear + 1 <= Number(calendarYear) + 1,
+    });
+  } catch (error) {
+    console.error('Fiscal years fetch error:', error);
+    return c.json({ error: '年度の取得に失敗しました' }, 500);
+  }
+});
+
+// 新しい年度を始める (管理者のみ)。
+//   body: { expectedCurrentYear: number, carryBudgetItems: boolean, carryProjects: boolean }
+app.post('/make-server-04680042/organizations/:organizationId/fiscal-years/start', async (c) => {
+  try {
+    const organizationId = c.req.param('organizationId');
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    if (!accessToken) return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    const role = await getOrgMemberRole(supabase, user.id, organizationId);
+    if (role !== 'admin') return c.json({ error: '新しい年度を始められるのは管理者だけです' }, 403);
+
+    const body = await c.req.json().catch(() => null);
+    const expectedYear = Number(body?.expectedCurrentYear);
+    if (!Number.isInteger(expectedYear)) return c.json({ error: '年度の指定が正しくありません' }, 400);
+
+    const { data, error } = await supabase.rpc('start_fiscal_year', {
+      org: organizationId,
+      expected_year: expectedYear,
+      carry_budget_items: body?.carryBudgetItems === true,
+      carry_projects: body?.carryProjects === true,
+      by_user: user.id,
+      by_name: user.user_metadata?.name || null,
+    });
+    if (error) {
+      const message = String(error.message || '');
+      if (message.includes('fiscal_year_changed')) {
+        return c.json({ error: '年度がすでに切り替わっています。画面を開き直してください' }, 409);
+      }
+      if (message.includes('fiscal_year_too_far')) {
+        return c.json({ error: 'これより先の年度はまだ始められません' }, 409);
+      }
+      throw error;
+    }
+    console.log('Fiscal year started for organization:', organizationId, data);
+    return c.json({ success: true, currentYear: Number(data) });
+  } catch (error) {
+    console.error('Fiscal year start error:', error);
+    return c.json({ error: '新しい年度を始められませんでした' }, 500);
+  }
+});
+
 // >>> batch-helpers (tests extract the code between these markers)
 // .in() で複数の親 id に属する行をまとめて取得する (1 件ずつ .eq() で問い合わせる N+1 の置き換え用)。
 //  - 1 往復あたりの id を IN_QUERY_CHUNK 件に抑える (.in() の URL が長くなりすぎないように)。
@@ -6828,11 +7000,14 @@ app.get("/make-server-04680042/projects/:organizationId", async (c) => {
       return c.json({ error: 'この団体のメンバーではありません' }, 403);
     }
 
-    // プロジェクト取得
+    // プロジェクト取得 (見ている年度のものだけ)
+    const fiscalYear = await resolveListFiscalYear(c, supabase, organizationId);
+    if (fiscalYear === null) return c.json({ error: '年度の指定が正しくありません' }, 400);
     let query = supabase
       .from('projects')
       .select('*')
       .eq('organization_id', organizationId)
+      .eq('fiscal_year', fiscalYear)
       .order('created_at', { ascending: false });
 
     if (status && status !== 'all') {
@@ -17094,11 +17269,14 @@ app.get('/make-server-04680042/accounting/:organizationId/budget-items', async (
         .in('id', ids);
     }
 
-    // 予算項目取得
+    // 予算項目取得 (見ている年度のものだけ)
+    const fiscalYear = await resolveListFiscalYear(c, supabase, organizationId);
+    if (fiscalYear === null) return c.json({ error: '年度の指定が正しくありません' }, 400);
     const { data: items, error } = await supabase
       .from('budget_items')
       .select('*')
       .eq('organization_id', organizationId)
+      .eq('fiscal_year', fiscalYear)
       .order('created_at', { ascending: false });
 
     if (error) throw error;
@@ -17700,6 +17878,19 @@ app.get('/make-server-04680042/accounting/:organizationId/expenses', async (c) =
 
     if (budgetItemId) {
       query = query.eq('budget_item_id', budgetItemId);
+    } else {
+      // 予算項目の指定が無いときは、見ている年度の予算項目の支出伺いだけ
+      const fiscalYear = await resolveListFiscalYear(c, supabase, organizationId);
+      if (fiscalYear === null) return c.json({ error: '年度の指定が正しくありません' }, 400);
+      const { data: yearItems, error: yearItemsError } = await supabase
+        .from('budget_items')
+        .select('id')
+        .eq('organization_id', organizationId)
+        .eq('fiscal_year', fiscalYear);
+      if (yearItemsError) throw yearItemsError;
+      const yearItemIds = (yearItems || []).map((b: any) => b.id);
+      if (yearItemIds.length === 0) return c.json({ expenses: [] });
+      query = query.in('budget_item_id', yearItemIds);
     }
 
     // カテゴリで絞り込み（'none' はカテゴリなしのみ。uuid 以外を DB に投げると 22P02 で 500 になるので先に弾く）
@@ -17816,13 +18007,18 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses', async (c) 
     // 予算項目が承認済みか確認
     const { data: budgetItem } = await supabase
       .from('budget_items')
-      .select('name, status, budget_amount')
+      .select('name, status, budget_amount, fiscal_year')
       .eq('id', budgetItemId)
       .eq('organization_id', organizationId)
       .single();
 
     if (!budgetItem || budgetItem.status !== 'approved') {
       return c.json({ error: '指定された予算項目は利用できません' }, 400);
+    }
+    // 過去の年度の予算項目には、新しい支出伺いを登録できない
+    if (budgetItem.fiscal_year !== null && budgetItem.fiscal_year !== undefined
+      && Number(budgetItem.fiscal_year) < await getCurrentFiscalYear(supabase, organizationId)) {
+      return c.json({ error: '過去の年度の予算項目には登録できません' }, 409);
     }
 
     // カテゴリ（任意）。空文字 / null / undefined は「カテゴリなし」。指定時は団体のカテゴリに存在するか確認する
@@ -20201,6 +20397,8 @@ app.get('/make-server-04680042/accounting/:organizationId/incomes', async (c) =>
 
   try {
     // PostgREST は 1 回の応答を 1000 行で打ち切るので、ページングして全件取る
+    const fiscalYear = await resolveListFiscalYear(c, supabase, organizationId);
+    if (fiscalYear === null) return c.json({ error: '年度の指定が正しくありません' }, 400);
     const PAGE_SIZE = 1000;
     const rows: any[] = [];
     for (let from = 0; ; from += PAGE_SIZE) {
@@ -20208,6 +20406,7 @@ app.get('/make-server-04680042/accounting/:organizationId/incomes', async (c) =>
         .from('income_reports')
         .select('*')
         .eq('organization_id', organizationId)
+        .eq('fiscal_year', fiscalYear)
         .order('report_date', { ascending: false })
         .order('created_at', { ascending: false })
         .order('id', { ascending: true })
