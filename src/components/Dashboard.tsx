@@ -23,6 +23,8 @@ import { GoogleAuth } from './GoogleAuth';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { useIOSPWA } from '../hooks/useIOSPWA';
+import { usePcLayout } from '../hooks/usePcLayout';
+import { PcSidebar, PcTopbar, type PcNavKey } from './PcShell';
 import { usePullToRefresh } from '../hooks/usePullToRefresh';
 import {
   prefetchDashboardData,
@@ -233,6 +235,8 @@ export function Dashboard({
 
   const [currentUserRole, setCurrentUserRole] = useState<'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager'>('member');
   const { isIOSPWA, layoutHeight, isMobile, keyboardOpen } = useIOSPWA();
+  // 幅 1024px 以上は PC 版の外枠(左メニューと上のバー)に切り替える
+  const isPc = usePcLayout();
 
   // タブ変更時にURL更新
   const setActiveTab = useCallback((tab: TabType) => {
@@ -1280,6 +1284,26 @@ export function Dashboard({
     setActiveTab(tab);
   };
 
+  // PC 版の左メニューの行き先を、今の画面の状態(タブ・機能・重ねて出す画面)に読み替える
+  const pcActive: PcNavKey | null =
+    showMeetingMinutes ? 'minutes'
+    : showDeptMembers ? 'deptMembers'
+    : activeTab === 'more' ? (moreSubView as PcNavKey | null)
+    : activeTab;
+  const pcGo = (key: PcNavKey) => {
+    if (key === pcActive) return;
+    if (key === 'minutes') { openHomeOverlay('meetingMinutes'); return; }
+    if (key === 'deptMembers') { openHomeOverlay('deptMembers'); return; }
+    setShowMeetingMinutes(false);
+    setShowDeptMembers(false);
+    if (key === 'home' || key === 'board' || key === 'calendar' || key === 'projects') {
+      if (moreSubView) setMoreSubViewState(null);
+      setActiveTab(key);
+      return;
+    }
+    setMoreSubView(key);
+  };
+
   // 共通ヘッダーの部品(会計の一覧でも同じものを使う)
   // 押せるのは団体名と矢印の部分だけ (残りの余白は押しても何も起きない)
   const orgSwitchButton = (
@@ -1319,9 +1343,42 @@ export function Dashboard({
   );
 
   return (
-    <div data-app-shell="dashboard" className="fixed inset-0 flex flex-col" style={{ height: isMobile ? `${layoutHeight}px` : '100dvh', background: '#F3F4F6' }}>
+    <>
+    {isPc && (
+      <>
+        <PcSidebar
+          organizationName={organizationName}
+          active={pcActive}
+          onNavigate={pcGo}
+          onSwitchOrganization={onBackToOrganizationSelector}
+          badges={{ board: unreadBoardCount, accounting: accountingBadgeCount, projects: unreadTaskCount }}
+          isAdmin={currentUserRole === 'admin'}
+          hasDepartments={hasDepartments}
+        />
+        <PcTopbar
+          userName={userName}
+          fiscalYear={fiscal.available && fiscal.viewYear !== null ? { year: fiscal.viewYear, isPast: fiscal.isPast } : null}
+          onOpenFiscalYear={openFiscalYear}
+          onRefresh={handleRefresh}
+          isRefreshing={isRefreshing}
+          unreadCount={unreadCount}
+          onOpenNotifications={() => setShowNotifications(true)}
+          onOpenSettings={() => pcGo('settings')}
+          onLogout={handleLogoutClick}
+        />
+      </>
+    )}
+    {/* PC 版では左メニューと上のバーの分だけ内側に寄せる。transform を付けると、この中の
+        「画面いっぱい(fixed inset-0)」の各機能が、この枠の中だけに広がるようになる */}
+    <div
+      data-app-shell="dashboard"
+      className="fixed inset-0 flex flex-col"
+      style={isPc
+        ? { top: 72, left: 272, transform: 'translateZ(0)', background: '#F3F4F6' }
+        : { height: isMobile ? `${layoutHeight}px` : '100dvh', background: '#F3F4F6' }}
+    >
       {/* 共通ヘッダー(新デザイン)。メニューでは画面名、それ以外は団体名(押すと団体の切り替え) */}
-      <div className="kw flex-shrink-0">
+      <div className="kw flex-shrink-0" style={isPc ? { display: 'none' } : undefined}>
         <header className="kw-top">
           {activeTab === 'more' ? (
             <h1>メニュー</h1>
@@ -1756,7 +1813,7 @@ export function Dashboard({
           - 各タブのモーダル表示中/キーボード表示中も非表示。 */}
       {/* 注意: このタブバーは、これまで効いていなかった Tailwind クラス(h-14 / justify-around /
           アイコン18px / 文字5px など)を外して従来の表示サイズに揃えてある。サイズの再設計はデザイン改修で行う。 */}
-      <div className={`kw flex-shrink-0 ${
+      <div style={isPc ? { display: 'none' } : undefined} className={`kw flex-shrink-0 ${
         keyboardOpen ||
         (activeTab === 'board' && inBoardDetail) ||
         (activeTab === 'calendar' && inCalendarModal) ||
@@ -1977,7 +2034,7 @@ export function Dashboard({
           ビューポート基準にならずヘッダーが残るため、議事録/部門メンバーと同階層
           （ルート直下）で描画する。上余白は全機能で「safe-area + 16px」に統一。 */}
       {activeTab === 'more' && moreSubView === 'accounting' && (
-        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', bottom: keyboardOpen || inAccountingSub ? 0 : 'calc(66px + env(safe-area-inset-bottom, 0px))', paddingBottom: keyboardOpen || inAccountingSub ? 'env(safe-area-inset-bottom, 0px)' : 0, overscrollBehavior: 'contain' }}>
+        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', bottom: isPc || keyboardOpen || inAccountingSub ? 0 : 'calc(66px + env(safe-area-inset-bottom, 0px))', paddingBottom: isPc || keyboardOpen || inAccountingSub ? 'env(safe-area-inset-bottom, 0px)' : 0, overscrollBehavior: 'contain' }}>
           <AccountingManagement
             key={`accounting-${fiscal.viewYear ?? 'now'}`}
             fiscal={fiscal}
@@ -1988,8 +2045,8 @@ export function Dashboard({
             currentUserName={userName}
             currentUserRole={currentUserRole}
             onBack={() => window.history.back()}
-            headerLeft={orgSwitchButton}
-            headerRight={headerActions}
+            headerLeft={isPc ? <h1>会計</h1> : orgSwitchButton}
+            headerRight={isPc ? null : headerActions}
             onModalOpenChange={setInAccountingSub}
             initialExpenseId={initialExpenseId}
             onInitialExpenseHandled={() => setInitialExpenseId(null)}
@@ -2170,5 +2227,6 @@ export function Dashboard({
         </div>
       )}
     </div>
+    </>
   );
 }
