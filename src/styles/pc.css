@@ -107,3 +107,21 @@
 .pc-cal > .kw-sec{grid-column:2;order:0}
 .pc-cal-title{font-size:28px;font-weight:700;line-height:1.3;order:-2 !important}
 @media (max-width:1180px){.pc-cal{grid-template-columns:minmax(0,1fr)}.pc-cal > .kw-card,.pc-cal > .kw-sec{grid-column:1}}
+
+/* ===== 画面全体に重ねて出す詳細・登録フォーム(.kw-full)。PC では中央の窓にする =====
+   まわりの暗い部分は box-shadow で描き、::before で下の画面を押せないようにする */
+html.pc-layout .kw-full{top:28px !important;bottom:28px !important;left:0 !important;right:0 !important;margin:0 auto !important;width:min(820px,calc(100vw - 64px)) !important;height:auto !important;padding:8px 8px 0 !important;border-radius:24px;box-shadow:0 0 0 100vmax rgba(21,23,28,.45);animation:pc-dialog-in .18s ease both}
+html.pc-layout .kw-full::before{content:'';position:fixed;inset:0;z-index:-1}
+@keyframes pc-dialog-in{from{opacity:0}to{opacity:1}}
+
+/* ===== 下から出る窓(.kw-sheet)。PC では画面の中央に出す ===== */
+html.pc-layout .kw-sheet{left:50%;right:auto;top:50%;bottom:auto;width:min(560px,calc(100vw - 64px));max-height:calc(100dvh - 64px);overflow-y:auto;border-radius:24px;padding:24px !important;transform:translate(-50%,-50%);animation:pc-sheet-in .18s ease both}
+html.pc-layout .is-closing > .kw-sheet{animation:pc-sheet-out .15s ease-in both}
+html.pc-layout .kw-sheet > .kw-grab{display:none}
+@keyframes pc-sheet-in{from{opacity:0;transform:translate(-50%,calc(-50% + 12px))}to{opacity:1;transform:translate(-50%,-50%)}}
+@keyframes pc-sheet-out{from{opacity:1;transform:translate(-50%,-50%)}to{opacity:0;transform:translate(-50%,calc(-50% + 12px))}}
+
+/* ===== まだスマホの並びのままの画面(マニュアル・備品・アンケート・日程調整・設定など)。PC では見出しを左寄せで大きくする ===== */
+html.pc-layout [data-app-shell] .kw-top.is-sub{padding-top:18px}
+html.pc-layout [data-app-shell] .kw-top.is-sub h1{font-size:24px;text-align:left;padding-left:6px}
+html.pc-layout [data-app-shell] .kw-top.is-sub .kw-top-space{display:none}

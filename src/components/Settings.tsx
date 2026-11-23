@@ -1765,7 +1765,7 @@ export function Settings({
 
       {/* 各設定ページ（全画面。戻るボタンでも閉じる） */}
       {pageModal.render && shownPage && createPortal(
-        <div className="kw kw-enter" style={{ position: 'fixed', inset: 0, zIndex: 45, paddingTop: 'env(safe-area-inset-top, 0px)', opacity: pageModal.closing ? 0 : 1, transition: 'opacity .2s ease' }}>
+        <div className="kw kw-full kw-enter" style={{ position: 'fixed', inset: 0, zIndex: 45, paddingTop: 'env(safe-area-inset-top, 0px)', opacity: pageModal.closing ? 0 : 1, transition: 'opacity .2s ease' }}>
           <header className="kw-top is-sub">
             <button className="kw-icon-btn" aria-label="戻る" onClick={pageModal.requestClose}><ChevronLeft /></button>
             <h1>{pageTitles[shownPage]}</h1>
@@ -1776,7 +1776,7 @@ export function Settings({
 
       {/* 時間割設定（全画面。キーボード表示時も上部のヘッダーと下の保存ボタンは残り、表だけが内側でスクロールする） */}
       {timetableModal.render && createPortal(
-        <div className="kw kw-enter" style={{ position: 'fixed', top: 0, left: 0, right: 0, height: '100dvh', zIndex: 60, paddingTop: 'env(safe-area-inset-top, 0px)', opacity: timetableModal.closing ? 0 : 1, transition: 'opacity .2s ease' }}>
+        <div className="kw kw-full kw-enter" style={{ position: 'fixed', top: 0, left: 0, right: 0, height: '100dvh', zIndex: 60, paddingTop: 'env(safe-area-inset-top, 0px)', opacity: timetableModal.closing ? 0 : 1, transition: 'opacity .2s ease' }}>
           <header className="kw-top is-sub">
             <button className="kw-icon-btn" aria-label="閉じる" onClick={() => setShowTimetable(false)}><X /></button>
             <h1>時間割設定</h1>

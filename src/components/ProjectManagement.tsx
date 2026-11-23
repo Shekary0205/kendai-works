@@ -1262,7 +1262,7 @@ function FormScreen({ title, onClose, onSubmit, saving, submitLabel, height, chi
   return (
     <form
       onSubmit={onSubmit}
-      className="kw kw-enter"
+      className="kw kw-full kw-enter"
       style={{ position: 'fixed', inset: 0, zIndex: 50, height, paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
     >
       <header className="kw-top is-sub" style={{ flex: 'none', maxWidth: 672, width: '100%', margin: '0 auto' }}>
@@ -2048,7 +2048,7 @@ function TaskDetailView({
 
   return (
     <div
-      className="kw kw-enter"
+      className="kw kw-full kw-enter"
       style={{ position: 'fixed', inset: 0, zIndex: 50, height: isMobile ? `${viewportHeight}px` : undefined, paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
     >
       <header className="kw-top is-sub" style={{ flex: 'none', ...wide }}>

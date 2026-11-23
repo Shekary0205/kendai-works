@@ -656,7 +656,7 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
       {/* 作成の全画面フォーム */}
       {createModal.render && createPortal(
         <div
-          className={`kw${createModal.closing ? ' is-closing' : ''} kw-enter`}
+          className={`kw kw-full${createModal.closing ? ' is-closing' : ''} kw-enter`}
           style={{ position: 'fixed', inset: 0, zIndex: 50, paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', opacity: createModal.closing ? 0 : undefined, transition: 'opacity .2s ease' }}
         >
           <header className="kw-top is-sub" style={{ flex: 'none', maxWidth: 672, width: '100%', margin: '0 auto' }}>

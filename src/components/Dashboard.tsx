@@ -237,6 +237,11 @@ export function Dashboard({
   const { isIOSPWA, layoutHeight, isMobile, keyboardOpen } = useIOSPWA();
   // 幅 1024px 以上は PC 版の外枠(左メニューと上のバー)に切り替える
   const isPc = usePcLayout();
+  // 画面全体に重ねて出す詳細・登録フォーム(.kw-full)を、PC では中央の窓として出すための目印
+  useEffect(() => {
+    document.documentElement.classList.toggle('pc-layout', isPc);
+    return () => document.documentElement.classList.remove('pc-layout');
+  }, [isPc]);
 
   // タブ変更時にURL更新
   const setActiveTab = useCallback((tab: TabType) => {
