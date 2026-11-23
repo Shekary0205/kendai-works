@@ -13394,7 +13394,20 @@ app.delete("/make-server-04680042/equipment/:organizationId/:equipmentId", async
       return c.json({ error: 'この団体のメンバーではありません' }, 403);
     }
 
-    // 備品を削除
+    // 削除は管理者または登録者のみ（貸出などの日常操作は全メンバー可）
+    const { data: target } = await supabase
+      .from('equipment')
+      .select('created_by')
+      .eq('id', equipmentId)
+      .eq('organization_id', organizationId)
+      .maybeSingle();
+    if (!target) {
+      return c.json({ error: '備品が見つかりません' }, 404);
+    }
+    if (membership.role !== 'admin' && target.created_by !== user.id) {
+      return c.json({ error: '備品を削除できるのは、管理者または登録した本人のみです' }, 403);
+    }
+
     const { error: deleteError } = await supabase
       .from('equipment')
       .delete()
@@ -13556,10 +13569,18 @@ app.delete("/make-server-04680042/equipment/:organizationId/:equipmentId/image",
     // 現在の画像URLを取得
     const { data: equipment } = await supabase
       .from('equipment')
-      .select('image_url')
+      .select('image_url, created_by')
       .eq('id', equipmentId)
       .eq('organization_id', organizationId)
-      .single();
+      .maybeSingle();
+
+    if (!equipment) {
+      return c.json({ error: '備品が見つかりません' }, 404);
+    }
+    // 画像の削除も管理者または登録者のみ
+    if (membership.role !== 'admin' && equipment.created_by !== user.id) {
+      return c.json({ error: '画像を削除できるのは、管理者または登録した本人のみです' }, 403);
+    }
 
     if (equipment?.image_url) {
       const pathMatch = equipment.image_url.match(/\/equipment\/(.+)$/);
