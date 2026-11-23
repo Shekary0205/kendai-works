@@ -15350,6 +15350,99 @@ function surveyUserDisplayName(user: any): string {
   return typeof user?.email === 'string' && user.email ? user.email : 'メンバー';
 }
 
+// ---- アンケート回答の保存 ----
+// 新しい回答は 1 件 1 キー (survey_response:{surveyId}:{responseId}) に単独で保存する。
+// 以前は survey_responses:{surveyId} の配列を読んで書き戻していたため、同時送信で回答が消えていた。
+// 既存の配列 (旧形式) も読めるよう、読み取りは必ず loadSurveyResponses で両方をマージする。
+function surveyResponseKey(surveyId: string, responseId: string): string {
+  return `survey_response:${surveyId}:${responseId}`;
+}
+function surveyResponsePrefix(surveyId: string): string {
+  return `survey_response:${surveyId}:`;
+}
+
+// 旧形式の配列と 1 件 1 キーの回答をマージして返す (id で重複排除。1 件 1 キーを優先)
+async function loadSurveyResponses(surveyId: string): Promise<any[]> {
+  const [legacy, perKey] = await Promise.all([
+    kv.get(`survey_responses:${surveyId}`),
+    kv.getByPrefix(surveyResponsePrefix(surveyId)),
+  ]);
+  const byId = new Map<string, any>();
+  for (const r of Array.isArray(legacy) ? legacy : []) {
+    if (r?.id) byId.set(r.id, r);
+  }
+  for (const r of Array.isArray(perKey) ? perKey : []) {
+    if (r?.id) byId.set(r.id, r);
+  }
+  return Array.from(byId.values());
+}
+
+// 既存の回答を更新する。1 件 1 キーならそのキーを上書きし、旧配列にある回答は 1 件 1 キーへ移行して
+// 旧配列から取り除く (旧配列の書き換えは編集時だけの読み書きで、競合しうる範囲はそこに限る)。
+async function saveEditedSurveyResponse(surveyId: string, updated: any): Promise<void> {
+  await kv.set(surveyResponseKey(surveyId, updated.id), updated);
+  const legacyKey = `survey_responses:${surveyId}`;
+  const legacy = await kv.get(legacyKey);
+  if (Array.isArray(legacy) && legacy.some((r: any) => r?.id === updated.id)) {
+    await kv.set(legacyKey, legacy.filter((r: any) => r?.id !== updated.id));
+  }
+}
+
+// アンケート削除時に、旧配列と 1 件 1 キーの回答をすべて消す
+async function deleteSurveyResponses(surveyId: string): Promise<void> {
+  const perKey = await kv.getByPrefix(surveyResponsePrefix(surveyId));
+  const keys = (Array.isArray(perKey) ? perKey : [])
+    .filter((r: any) => r?.id)
+    .map((r: any) => surveyResponseKey(surveyId, r.id));
+  keys.push(`survey_responses:${surveyId}`);
+  await kv.mdel(keys);
+}
+
+// アンケート一覧 (surveys:{org} の配列) の書き換え。書き込む直前に最新を読み直し、1 件分の変更だけを反映して
+// 長い await をまたいだ古いコピーで他の変更を上書きしないようにする。
+// 注: これは競合の窓を小さくするだけで、根本対応にはアンケートごとの 1 キー化が必要。
+async function mutateSurveyList(key: string, mutate: (list: any[]) => any[]): Promise<void> {
+  const latest = await kv.get(key);
+  await kv.set(key, mutate(Array.isArray(latest) ? latest : []));
+}
+
+// 公開リンクの送信元 IP (基盤が付与するヘッダーを優先)
+function surveyPublicClientIp(c: any): string {
+  const ip = c.req.header('cf-connecting-ip')
+    || (c.req.header('x-forwarded-for') || '').split(',')[0]
+    || '';
+  return ip.trim() || 'unknown';
+}
+
+async function surveySha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+// 公開リンクの送信回数制限 (IP ごと): 10 分あたりアンケートごとに 10 件、1 時間あたり全アンケート合計 60 件。
+// KV のカウンターを窓ごとのキーで持つ。読み書きは分離しているため同時送信では多少超えることがあるが、
+// スパム抑止が目的なので許容する。
+const SURVEY_PUBLIC_RATE_SURVEY_MAX = 10;
+const SURVEY_PUBLIC_RATE_SURVEY_WINDOW_MS = 10 * 60 * 1000;
+const SURVEY_PUBLIC_RATE_IP_MAX = 60;
+const SURVEY_PUBLIC_RATE_IP_WINDOW_MS = 60 * 60 * 1000;
+
+async function surveyPublicRateLimited(c: any, surveyId: string): Promise<{ limited: boolean; commit: () => Promise<void> }> {
+  const ipHash = (await surveySha256Hex(`${Deno.env.get('SURVEY_ANON_SALT') ?? ''}:ip:${surveyPublicClientIp(c)}`)).slice(0, 32);
+  const now = Date.now();
+  const surveyKey = `survey_rl:s:${surveyId}:${ipHash}:${Math.floor(now / SURVEY_PUBLIC_RATE_SURVEY_WINDOW_MS)}`;
+  const ipKey = `survey_rl:ip:${ipHash}:${Math.floor(now / SURVEY_PUBLIC_RATE_IP_WINDOW_MS)}`;
+  const [surveyCount, ipCount] = await Promise.all([kv.get(surveyKey), kv.get(ipKey)]);
+  const sc = Number(surveyCount) || 0;
+  const ic = Number(ipCount) || 0;
+  const limited = sc >= SURVEY_PUBLIC_RATE_SURVEY_MAX || ic >= SURVEY_PUBLIC_RATE_IP_MAX;
+  // 実際に回答を保存できた場合だけカウントする (検証エラーでの失敗では消費しない)
+  const commit = async () => {
+    await Promise.all([kv.set(surveyKey, sc + 1), kv.set(ipKey, ic + 1)]);
+  };
+  return { limited, commit };
+}
+
 // 匿名アンケートの回答者識別子。user_id の代わりに保存する SHA-256 ハッシュで、
 // 二重回答の防止にだけ使う (画面・API には一切返さない)。
 async function surveyAnonymousRespondentHash(surveyId: string, userId: string): Promise<string> {
@@ -15408,8 +15501,7 @@ app.get("/make-server-04680042/surveys/:organizationId", async (c) => {
 
     // 各アンケートの回答数と回答済みかどうかを確認
     const allSurveysWithStats = await Promise.all(surveysData.map(async (survey: any) => {
-      const responsesKey = `survey_responses:${survey.id}`;
-      const responses = await kv.get(responsesKey) || [];
+      const responses = await loadSurveyResponses(survey.id);
       const hasResponded = await hasRespondedToSurvey(survey, responses, user.id);
 
       return {
@@ -15455,8 +15547,7 @@ app.get("/make-server-04680042/surveys/:organizationId", async (c) => {
         for (const sourceSurvey of sourceSurveys) {
           // 共有分にも同じ表示条件を適用する (アプリ内回答の判定と揃える)
           if (sharedSurveyIds.includes(sourceSurvey.id) && isSurveyVisibleToUser(sourceSurvey, user.id)) {
-            const responsesKey = `survey_responses:${sourceSurvey.id}`;
-            const responses = await kv.get(responsesKey) || [];
+            const responses = await loadSurveyResponses(sourceSurvey.id);
             const hasResponded = await hasRespondedToSurvey(sourceSurvey, responses, user.id);
 
             surveysWithStats.push({
@@ -15613,8 +15704,7 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
 
     // KVに保存
     const surveysKey = `surveys:${organizationId}`;
-    const existingSurveys = await kv.get(surveysKey) || [];
-    await kv.set(surveysKey, [newSurvey, ...existingSurveys]);
+    await mutateSurveyList(surveysKey, (list) => [newSurvey, ...list.filter((s: any) => s?.id !== newSurvey.id)]);
 
     // 公開リンク用の逆引き（token -> organizationId/surveyId）
     await kv.set(`survey_token:${newSurvey.public_token}`, { organizationId, surveyId: newSurvey.id });
@@ -15680,12 +15770,10 @@ app.delete("/make-server-04680042/surveys/:organizationId/:surveyId", async (c) 
     }
 
     // アンケートを削除
-    const updatedSurveys = surveys.filter((s: any) => s.id !== surveyId);
-    await kv.set(surveysKey, updatedSurveys);
+    await mutateSurveyList(surveysKey, (list) => list.filter((s: any) => s.id !== surveyId));
 
-    // 回答データも削除
-    const responsesKey = `survey_responses:${surveyId}`;
-    await kv.del(responsesKey);
+    // 回答データも削除 (旧配列と 1 件 1 キーの両方)
+    await deleteSurveyResponses(surveyId);
 
     return c.json({
       success: true,
@@ -15738,9 +15826,9 @@ app.patch("/make-server-04680042/surveys/:organizationId/:surveyId/close", async
       return c.json({ error: '作成者のみ締め切ることができます' }, 403);
     }
 
-    surveys[surveyIndex].is_active = false;
-    surveys[surveyIndex].closed_at = new Date().toISOString();
-    await kv.set(surveysKey, surveys);
+    const closedAt = new Date().toISOString();
+    await mutateSurveyList(surveysKey, (list) =>
+      list.map((s: any) => s.id === surveyId ? { ...s, is_active: false, closed_at: closedAt } : s));
 
     // 締め切ったアンケートに紐づく未読通知を全て既読化する。
     // → ホーム画面の「未回答アンケート」カードや more タブの未読バッジから
@@ -15760,7 +15848,7 @@ app.patch("/make-server-04680042/surveys/:organizationId/:surveyId/close", async
     return c.json({
       success: true,
       message: 'アンケートを締め切りました',
-      closed_at: surveys[surveyIndex].closed_at,
+      closed_at: closedAt,
     });
 
   } catch (error) {
@@ -15861,8 +15949,7 @@ app.post("/make-server-04680042/surveys/:organizationId/:surveyId/respond", asyn
     }
 
     // 既に回答済みかチェック
-    const responsesKey = `survey_responses:${surveyId}`;
-    const responses = await kv.get(responsesKey) || [];
+    const responses = await loadSurveyResponses(surveyId);
     const isAnonymous = survey.anonymous === true;
     const respondentHash = isAnonymous ? await surveyAnonymousRespondentHash(surveyId, user.id) : null;
     const existingResponse = isAnonymous
@@ -15915,7 +16002,8 @@ app.post("/make-server-04680042/surveys/:organizationId/:surveyId/respond", asyn
         submitted_at: new Date().toISOString(),
       };
 
-    await kv.set(responsesKey, [...responses, newResponse]);
+    // 1 件 1 キーで単独保存 (他の回答を読み書きしない)
+    await kv.set(surveyResponseKey(surveyId, newResponse.id), newResponse);
 
     return c.json({
       success: true,
@@ -15969,8 +16057,7 @@ app.get("/make-server-04680042/surveys/:organizationId/:surveyId/responses", asy
     }
 
     // 回答一覧を取得
-    const responsesKey = `survey_responses:${surveyId}`;
-    const responses = await kv.get(responsesKey) || [];
+    const responses = await loadSurveyResponses(surveyId);
 
     // 回答日時の新しい順にソート
     responses.sort((a: any, b: any) =>
@@ -15992,9 +16079,10 @@ app.get("/make-server-04680042/surveys/:organizationId/:surveyId/responses", asy
       });
     }
 
+    // 端末識別用のハッシュは画面・API には返さない
     return c.json({
       success: true,
-      responses,
+      responses: responses.map(({ device_hash: _deviceHash, ...rest }: any) => rest),
     });
 
   } catch (error) {
@@ -16057,8 +16145,8 @@ app.put("/make-server-04680042/surveys/:organizationId/:surveyId/viewers", async
       return c.json({ error: '作成者のみ閲覧者を変更できます' }, 403);
     }
 
-    surveys[surveyIndex].result_viewers = uniqueViewerIds;
-    await kv.set(surveysKey, surveys);
+    await mutateSurveyList(surveysKey, (list) =>
+      list.map((s: any) => s.id === surveyId ? { ...s, result_viewers: uniqueViewerIds } : s));
 
     return c.json({
       success: true,
@@ -16103,9 +16191,13 @@ app.post("/make-server-04680042/surveys/:organizationId/:surveyId/share-link", a
     // 既存トークンが無ければ生成して永続化
     let token = surveys[idx].public_token;
     if (!token) {
-      token = crypto.randomUUID();
-      surveys[idx].public_token = token;
-      await kv.set(surveysKey, surveys);
+      const newToken = crypto.randomUUID();
+      token = newToken;
+      await mutateSurveyList(surveysKey, (list) =>
+        list.map((s: any) => s.id === surveyId && !s.public_token ? { ...s, public_token: newToken } : s));
+      // 同時に別のリクエストが先にトークンを付けていた場合は、そちらを採用する
+      const latest = ((await kv.get(surveysKey)) || []).find((s: any) => s.id === surveyId);
+      if (latest?.public_token) token = latest.public_token;
     }
     // 逆引きを常に最新化
     await kv.set(`survey_token:${token}`, { organizationId, surveyId });
@@ -16199,18 +16291,37 @@ app.post("/make-server-04680042/public-survey/:token/respond", async (c) => {
     const answersError = validateSurveyAnswers(survey, answers);
     if (answersError) return c.json({ error: answersError }, 400);
 
-    const responsesKey = `survey_responses:${ref.surveyId}`;
-    const responses = await kv.get(responsesKey) || [];
+    // 送信元 IP ごとの送信回数制限 (スパム対策)
+    const rate = await surveyPublicRateLimited(c, ref.surveyId);
+    if (rate.limited) {
+      return c.json({ error: '短時間に回答を送信しすぎです。しばらく時間をおいてからもう一度お試しください' }, 429);
+    }
+
+    const responses = await loadSurveyResponses(ref.surveyId);
+
+    // 端末ごとの重複回答防止: フォームが端末に保存した回答者トークンのハッシュが同じ回答があれば拒否する
+    let deviceHash: string | null = null;
+    if (body?.respondentToken !== undefined && body?.respondentToken !== null) {
+      const t = body.respondentToken;
+      if (typeof t !== 'string' || t.length < 16 || t.length > 128) {
+        return c.json({ error: '回答者の識別情報が正しくありません。ページを再読み込みしてください' }, 400);
+      }
+      deviceHash = await surveySha256Hex(`${Deno.env.get('SURVEY_ANON_SALT') ?? ''}:device:${ref.surveyId}:${t}`);
+      if (responses.some((r: any) => r.device_hash === deviceHash)) {
+        return c.json({ error: 'この端末からは既に回答済みです' }, 409);
+      }
+    }
+
     // 認証なしで送れるため、1つのアンケートに保存する回答数と回答全体の大きさに上限を設ける
     if (responses.length >= SURVEY_PUBLIC_RESPONSES_MAX) {
-      return c.json({ error: '回答数の上限に達しました' }, 400);
+      return c.json({ error: `このアンケートは回答数の上限(${SURVEY_PUBLIC_RESPONSES_MAX}件)に達したため、これ以上回答できません` }, 400);
     }
     const answersJsonLength = JSON.stringify(answers).length;
     if (answersJsonLength > SURVEY_PUBLIC_RESPONSE_JSON_MAX) {
       return c.json({ error: '回答の内容が長すぎます' }, 400);
     }
     if (JSON.stringify(responses).length + answersJsonLength > SURVEY_RESPONSES_JSON_BUDGET) {
-      return c.json({ error: '回答数の上限に達しました' }, 400);
+      return c.json({ error: 'このアンケートは回答の保存容量の上限に達したため、これ以上回答できません' }, 400);
     }
     const newResponse = {
       id: crypto.randomUUID(),
@@ -16221,10 +16332,13 @@ app.post("/make-server-04680042/public-survey/:token/respond", async (c) => {
       organization_id: null,
       organization_name: null,
       external: true, // アプリ外（公開リンク）からの回答
+      device_hash: deviceHash,
       answers,
       submitted_at: new Date().toISOString(),
     };
-    await kv.set(responsesKey, [...responses, newResponse]);
+    // 1 件 1 キーで単独保存 (他の回答を読み書きしない)
+    await kv.set(surveyResponseKey(ref.surveyId, newResponse.id), newResponse);
+    await rate.commit();
 
     return c.json({ success: true, message: '回答を送信しました' });
   } catch (error) {

@@ -29,6 +29,22 @@ interface PublicSurvey {
 const base = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
 const authHeader = { Authorization: `Bearer ${publicAnonKey}` };
 
+// 端末ごとの重複回答防止用に、アンケートごとのランダムな回答者トークンを localStorage に保存する
+function getRespondentToken(token: string): string | null {
+  const storageKey = `survey_respondent_token:${token}`;
+  try {
+    let v = localStorage.getItem(storageKey);
+    if (!v) {
+      v = crypto.randomUUID();
+      localStorage.setItem(storageKey, v);
+    }
+    return v;
+  } catch {
+    // localStorage が使えない環境ではトークンなしで送る (IP 制限のみ有効)
+    return null;
+  }
+}
+
 export function SurveyResponse({ token, onExit }: SurveyResponseProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -77,10 +93,12 @@ export function SurveyResponse({ token, onExit }: SurveyResponseProps) {
       const res = await fetch(`${base}/public-survey/${token}/respond`, {
         method: 'POST',
         headers: { ...authHeader, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ respondentName: survey?.anonymous ? '' : name.trim(), answers }),
+        body: JSON.stringify({ respondentName: survey?.anonymous ? '' : name.trim(), answers, respondentToken: getRespondentToken(token) }),
       });
       const r = await res.json();
       if (res.ok && r.success) setSubmitted(true);
+      else if (res.status === 429) alert(r.error || '短時間に回答を送信しすぎです。しばらく時間をおいてからもう一度お試しください');
+      else if (res.status === 409) alert(r.error || 'この端末からは既に回答済みです');
       else alert(r.error || '送信に失敗しました');
     } catch (e) {
       console.error('[SurveyResponse] submit error', e);
