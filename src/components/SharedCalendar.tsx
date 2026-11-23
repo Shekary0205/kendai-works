@@ -1,3 +1,4 @@
+import { usePcLayout } from '../hooks/usePcLayout';
 import React, { useState, useEffect, useCallback, useMemo, useRef, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useMemberFilter } from './MemberFilterBar';
@@ -104,6 +105,8 @@ const ORGANIZATIONS = [
 ];
 
 export function SharedCalendar({ organizationName, organizationId, organizationMembers, currentUserId, userRole = 'member', onNavigateToTask, initialShowTasks = false, onShowTasksChange, onModalOpenChange, fiscal, onOpenFiscalYear }: SharedCalendarProps) {
+  // 幅 1024px 以上では、左に月の表、右に選んだ日の予定を並べる
+  const isPc = usePcLayout();
   // 過去の年度を見るときは、その年度の最後の月 (3 月) から開く
   const [currentDate, setCurrentDate] = useState(() => {
     const now = new Date();
@@ -1076,7 +1079,8 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
   };
 
   return (
-    <div className="kw" style={{ background: 'transparent', overflow: 'visible', gap: 20 }}>
+    <div className={`kw${isPc ? ' pc-cal' : ''}`} style={{ background: 'transparent', overflow: 'visible', gap: 20 }}>
+      {isPc && <h1 className="pc-cal-title">スケジュール</h1>}
       <PastYearNote fiscal={fiscal} onOpen={onOpenFiscalYear} />
       {/* 月のカレンダー。日付を押すと下にその日の予定が出る */}
       <div className="kw-card" style={{ padding: '16px 12px 12px', gap: 8 }}>
