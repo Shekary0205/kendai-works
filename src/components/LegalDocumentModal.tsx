@@ -259,56 +259,43 @@ export function LegalDocumentModal({ type, onClose }: LegalDocumentModalProps) {
 
   const doc = DOCS[type];
 
+  const body: React.CSSProperties = { fontSize: 15, lineHeight: 1.8 };
+
   return createPortal(
     <div
-      className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 ${
-        closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'
-      }`}
-      onClick={requestClose}
+      className="kw kw-enter"
+      style={{ position: 'fixed', top: 0, left: 0, right: 0, height: '100dvh', zIndex: 60, paddingTop: 'env(safe-area-inset-top, 0px)', overflow: 'hidden', opacity: closing ? 0 : 1, transition: 'opacity .2s ease' }}
     >
-      <div
-        className={`bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[85vh] flex flex-col ${
-          closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'
-        }`}
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* ヘッダー */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
-          <h2 className="text-gray-900 font-bold">{doc.title}</h2>
-          <button
-            onClick={requestClose}
-            className="p-2 hover:bg-gray-100 rounded-full transition-colors"
-            aria-label="閉じる"
-          >
-            <X className="w-5 h-5 text-gray-500" />
-          </button>
-        </div>
+      <header className="kw-top is-sub">
+        <button className="kw-icon-btn" aria-label="閉じる" onClick={requestClose}><X /></button>
+        <h1>{doc.title}</h1>
+        <span className="kw-top-space" />
+      </header>
 
-        {/* 本文（スクロール領域） */}
-        <div className="overflow-y-auto px-6 py-4">
-          <p className="text-sm text-gray-500 mb-4">最終更新日: {UPDATED_AT}</p>
-          <p className="text-gray-700 mb-6" style={{ lineHeight: 1.8 }}>
+      <main className="kw-body" style={{ gap: 16, overflowY: 'auto', minHeight: 0, maxWidth: 672, width: '100%', margin: '0 auto', paddingBottom: 'calc(32px + env(safe-area-inset-bottom, 0px))' }}>
+        <div className="kw-card" style={{ gap: 0, padding: '24px 20px' }}>
+          <p className="kw-sub" style={{ marginBottom: 16 }}>最終更新日: {UPDATED_AT}</p>
+          <p style={{ ...body, marginBottom: 24 }}>
             {doc.intro}
           </p>
 
-          <div className="space-y-5">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
             {doc.sections.map((section, i) => (
               <section key={i}>
-                <h3 className="text-gray-900 font-semibold mb-2">{section.heading}</h3>
+                <h3 style={{ fontSize: 17, fontWeight: 700, marginBottom: 8 }}>{section.heading}</h3>
                 {section.body?.map((p, j) => (
-                  <p key={`b${j}`} className="text-gray-700 mb-2" style={{ lineHeight: 1.8 }}>
+                  <p key={`b${j}`} style={{ ...body, marginBottom: 8 }}>
                     {p}
                   </p>
                 ))}
                 {section.list && (
-                  <div className="space-y-2 mt-1">
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
                     {section.list.map((item, k) => (
                       <p
                         key={`l${k}`}
-                        className="text-gray-700 flex gap-2"
-                        style={{ lineHeight: 1.8 }}
+                        style={{ ...body, display: 'flex', gap: 8 }}
                       >
-                        <span className="text-gray-400">・</span>
+                        <span style={{ color: 'var(--kw-sub)' }}>・</span>
                         <span>{item}</span>
                       </p>
                     ))}
@@ -317,8 +304,7 @@ export function LegalDocumentModal({ type, onClose }: LegalDocumentModalProps) {
                 {section.footer?.map((p, j) => (
                   <p
                     key={`f${j}`}
-                    className="text-gray-700 mt-2"
-                    style={{ lineHeight: 1.8 }}
+                    style={{ ...body, marginTop: 8 }}
                   >
                     {p}
                   </p>
@@ -327,9 +313,9 @@ export function LegalDocumentModal({ type, onClose }: LegalDocumentModalProps) {
             ))}
           </div>
 
-          <p className="text-sm text-gray-500 mt-8">{OPERATOR_NAME}</p>
+          <p className="kw-sub" style={{ marginTop: 32 }}>{OPERATOR_NAME}</p>
         </div>
-      </div>
+      </main>
     </div>,
     document.body
   );

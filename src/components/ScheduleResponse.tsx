@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Calendar, Loader2, CheckCircle, Lock, Pencil, Trash2, AlertCircle } from 'lucide-react';
+import { Calendar, Loader2, CheckCircle } from 'lucide-react';
 import { projectId, publicAnonKey } from '../utils/supabase/info';
 import { createClient } from '../utils/supabase/client';
 import {
@@ -38,8 +38,6 @@ async function buildAuthHeader(): Promise<{ Authorization: string }> {
 // 'auto' = 自分の回答があればそれを編集、無ければ新規 / 'new' = 明示的に新規 / それ以外 = 編集中の回答ID
 type FormMode = 'auto' | 'new' | string;
 
-// 編集・削除の小さなテキストボタン（タップ領域を40px確保）
-const rowButtonStyle: React.CSSProperties = { minHeight: '40px', textDecoration: 'underline' };
 
 export function ScheduleResponse({ token, onExit }: ScheduleResponseProps) {
   const [loading, setLoading] = useState(true);
@@ -193,27 +191,28 @@ export function ScheduleResponse({ token, onExit }: ScheduleResponseProps) {
     }
   };
 
+  // Dashboard の外で全画面表示されるので、自分で画面全体を持つ
   const wrap = (children: React.ReactNode) => (
-    <div className="min-h-screen w-full bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50" style={{ minHeight: '100vh' }}>
-      <div className="max-w-2xl mx-auto px-4 py-8 space-y-4">{children}</div>
+    <div className="kw" style={{ minHeight: '100dvh', overflow: 'visible', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+      <main className="kw-body kw-enter" style={{ gap: 16, maxWidth: 672, width: '100%', margin: '0 auto', paddingTop: 20 }}>{children}</main>
     </div>
   );
 
   if (loading) {
     return wrap(
-      <div className="flex items-center justify-center" style={{ minHeight: '70vh' }}>
-        <Loader2 className="w-8 h-8 animate-spin text-indigo-600" />
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '70vh', color: 'var(--kw-p)' }}>
+        <Loader2 className="animate-spin" style={{ width: 32, height: 32 }} />
       </div>
     );
   }
 
   if (error || !poll) {
     return wrap(
-      <div className="bg-white rounded-2xl shadow-lg p-8 text-center mt-10">
-        <Calendar className="w-14 h-14 text-gray-300 mx-auto mb-3" />
-        <p className="text-gray-700 font-bold mb-1">日程調整を開けませんでした</p>
-        <p className="text-gray-500 text-sm">{error || '無効なリンクです'}</p>
-        {onExit && <button onClick={onExit} className="mt-4 px-4 py-2 text-white rounded-lg text-sm" style={{ backgroundColor: 'var(--color-indigo-600)' }}>アプリを開く</button>}
+      <div className="kw-card" style={{ alignItems: 'center', textAlign: 'center', marginTop: 40, padding: 32 }}>
+        <span className="kw-ic" style={{ width: 64, height: 64 }}><Calendar style={{ width: 30, height: 30 }} /></span>
+        <p style={{ fontSize: 17, fontWeight: 700 }}>日程調整を開けませんでした</p>
+        <p className="kw-sub">{error || '無効なリンクです'}</p>
+        {onExit && <button onClick={onExit} className="kw-btn is-tonal">アプリを開く</button>}
       </div>
     );
   }
@@ -228,46 +227,37 @@ export function ScheduleResponse({ token, onExit }: ScheduleResponseProps) {
       : '回答の編集・削除は、回答した本人のみ行えます';
 
   return wrap(
-    <div className="space-y-4">
-      {/* ヘッダー */}
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <div className="flex items-center gap-2 mb-2">
-          <div className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0" style={{ backgroundColor: 'var(--color-indigo-50)' }}>
-            <Calendar className="w-5 h-5" style={{ color: 'var(--color-indigo-600)' }} />
-          </div>
-          <div className="min-w-0">
-            <h1 className="text-gray-900 font-bold truncate">{poll.title}</h1>
-            {poll.organizationName && <p className="text-gray-500 text-xs">{poll.organizationName}</p>}
-          </div>
+    <>
+      {/* 題・説明・回答人数と状態 */}
+      <div style={{ padding: '0 4px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+        {poll.organizationName && <span className="kw-sub">{poll.organizationName}</span>}
+        <h1 className="kw-title" style={{ fontSize: 22, wordBreak: 'break-word' }}>{poll.title}</h1>
+        {poll.description && <p style={{ whiteSpace: 'pre-wrap', fontSize: 15, color: 'var(--kw-sub)' }}>{poll.description}</p>}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span className="kw-sub kw-num" style={{ fontSize: 14 }}>{responses.length}人が回答</span>
+          <span className={`kw-pill ${closed ? '' : 'is-ok'}`}>{closed ? '締め切り済み' : '受付中'}</span>
         </div>
-        {poll.description && <p className="text-gray-700 text-sm whitespace-pre-wrap mt-2">{poll.description}</p>}
-        {closed && (
-          <div className="mt-3 flex items-center gap-2 text-sm" style={{ color: '#6b7280' }}>
-            <Lock className="w-4 h-4" />この日程調整は締め切られました
-          </div>
-        )}
       </div>
 
       {/* この更新より前にこの端末から送信した回答への案内 */}
       {legacyResponse && !isMine(legacyResponse) && (
-        <div className="rounded-2xl p-4 flex items-start gap-2 text-sm" style={{ backgroundColor: '#fffbeb', color: '#92400e', border: '1px solid #fde68a' }}>
-          <AlertCircle className="w-4 h-4 flex-shrink-0" style={{ marginTop: '2px' }} />
-          <span>この端末から送信した「{legacyResponse.name}」の回答は、仕様変更により本人確認ができないため編集できません。{closed ? '' : '内容を変えたい場合は新しく回答するか、'}作成者に古い回答の削除を依頼してください。</span>
+        <div className="kw-note">
+          <span>この端末から送信した「{legacyResponse.name}」の回答は編集できません。{closed ? '' : '新しく回答するか、'}作成者に削除を依頼してください。</span>
         </div>
       )}
 
       {/* 回答フォーム（受付中のみ） */}
       {!closed && (
-        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="text-gray-900" style={{ fontWeight: 700 }}>{editing ? 'あなたの回答を編集' : '参加可否を入力'}</h2>
+        <div className="kw-card">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <h2 style={{ fontSize: 17, fontWeight: 700 }}>{editing ? 'あなたの回答を編集' : '参加可否を入力'}</h2>
             {justSubmitted && (
-              <span className="inline-flex items-center gap-1 text-sm" style={{ color: '#16a34a' }}>
-                <CheckCircle className="w-4 h-4" />送信しました
+              <span className="kw-pill is-ok" style={{ gap: 4 }}>
+                <CheckCircle style={{ width: 14, height: 14 }} />送信しました
               </span>
             )}
           </div>
-          <p className="text-xs text-gray-400 mb-3">○=参加可能 / △=未定 / ×=不可</p>
+          <span className="kw-sub">○=参加可能 / △=未定 / ×=不可</span>
           <ScheduleResponseForm
             key={editing?.id || 'new'}
             candidates={poll.candidates}
@@ -277,12 +267,12 @@ export function ScheduleResponse({ token, onExit }: ScheduleResponseProps) {
             onSubmit={submit}
           />
           {editing && (
-            <button onClick={startNew} className="mt-2 text-xs text-gray-500" style={rowButtonStyle}>
+            <button onClick={startNew} className="kw-btn is-text is-sub" style={{ alignSelf: 'flex-start' }}>
               別の人として新しく回答する
             </button>
           )}
           {!editing && myResponses.length > 0 && (
-            <button onClick={() => startEdit(myResponses[0])} className="mt-2 text-xs text-gray-500" style={rowButtonStyle}>
+            <button onClick={() => startEdit(myResponses[0])} className="kw-btn is-text is-sub" style={{ alignSelf: 'flex-start' }}>
               自分の回答（{myResponses[0].name}）を編集する
             </button>
           )}
@@ -290,49 +280,47 @@ export function ScheduleResponse({ token, onExit }: ScheduleResponseProps) {
       )}
 
       {/* 集計結果 */}
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <h2 className="text-gray-900 mb-3" style={{ fontWeight: 700 }}>みんなの回答（{responses.length}人）</h2>
-        {reloadError && (
-          <div className="mb-3 flex items-center justify-between gap-2 text-xs rounded-lg px-3 py-2" style={{ backgroundColor: '#fef2f2', color: '#b91c1c' }}>
-            <span>{reloadError}</span>
-            <button onClick={() => load()} className="flex-shrink-0 px-2" style={rowButtonStyle}>再読み込み</button>
-          </div>
-        )}
-        <ScheduleResultsMatrix candidates={poll.candidates} responses={responses} mineIds={mineIds} />
-        {responses.length > 0 && (
-          <div className="mt-4" style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            {manageHint && <p className="text-xs text-gray-400">{manageHint}</p>}
-            {manageableResponses.map(r => {
-              const mine = isMine(r);
-              return (
-                <div key={r.id} className="flex items-center justify-between gap-2 px-3 py-1 rounded-lg" style={{ backgroundColor: mine ? '#eef2ff' : '#f9fafb' }}>
-                  <span className="text-sm text-gray-800 truncate">
-                    {r.name}{mine && <span style={{ fontSize: '10px', marginLeft: '4px', color: '#4f46e5' }}>(あなた)</span>}
-                  </span>
-                  <div className="flex gap-2 flex-shrink-0">
-                    {mine && !closed && (
-                      <button onClick={() => startEdit(r)} className="inline-flex items-center gap-1 px-2 py-2 text-xs text-blue-600" style={rowButtonStyle}>
-                        <Pencil className="w-3 h-3" />編集
-                      </button>
-                    )}
-                    {(viewerCanManage || (mine && !closed)) && (
-                      <button onClick={() => deleteResponse(r)} className="inline-flex items-center gap-1 px-2 py-2 text-xs text-gray-500" style={rowButtonStyle}>
-                        <Trash2 className="w-3 h-3" />削除
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {onExit && (
-        <div className="text-center pb-6">
-          <button onClick={onExit} className="text-sm text-gray-500" style={rowButtonStyle}>アプリを開く</button>
+      {reloadError && (
+        <div className="kw-note" style={{ background: 'var(--kw-ng-soft)', color: 'var(--kw-ng)', justifyContent: 'space-between' }}>
+          <span>{reloadError}</span>
+          <button onClick={() => load()} className="kw-btn is-text" style={{ color: 'var(--kw-ng)', flex: 'none' }}>再読み込み</button>
         </div>
       )}
-    </div>
+      <div className="kw-card" style={{ padding: '12px 16px' }}>
+        <ScheduleResultsMatrix candidates={poll.candidates} responses={responses} mineIds={mineIds} />
+      </div>
+
+      {/* 一人ずつの回答 */}
+      {responses.length > 0 && (
+        <section className="kw-sec">
+          <div className="kw-sec-h"><h2>一人ずつの回答</h2></div>
+          {manageHint && <span className="kw-sub" style={{ padding: '0 4px' }}>{manageHint}</span>}
+          {manageableResponses.length > 0 && (
+            <div className="kw-group">
+              {manageableResponses.map(r => {
+                const mine = isMine(r);
+                return (
+                  <div key={r.id} className="kw-row" style={{ minHeight: 56, background: mine ? 'var(--kw-p-soft)' : undefined }}>
+                    <span className="kw-row-main">
+                      <b className="kw-ellip">{r.name}{mine && <span style={{ fontSize: 12, marginLeft: 6, color: 'var(--kw-p)', fontWeight: 600 }}>(あなた)</span>}</b>
+                    </span>
+                    {mine && !closed && (
+                      <button onClick={() => startEdit(r)} className="kw-btn is-text">編集</button>
+                    )}
+                    {(viewerCanManage || (mine && !closed)) && (
+                      <button onClick={() => deleteResponse(r)} className="kw-btn is-text is-sub">削除</button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {onExit && (
+        <button onClick={onExit} className="kw-btn is-white is-block">アプリを開く</button>
+      )}
+    </>
   );
 }

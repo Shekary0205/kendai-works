@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Calendar, ChevronDown, ChevronRight, Bell, LayoutGrid, Newspaper, Users, Settings, LogOut, ArrowLeft, Plus, Folder, BookOpen, Megaphone, X, Check, Trash2, Clock, Loader2, Package, ClipboardList, Building2, Wallet, Home, Menu, FileText, RefreshCw, HardDrive, Mail, ShieldCheck, Eye, KeyRound } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import { ConfirmDialog } from './ConfirmDialog';
 import { SharedCalendar } from './SharedCalendar';
 import { Settings as SettingsComponent } from './Settings';
@@ -1809,181 +1810,138 @@ export function Dashboard({
       )}
 
       {/* 全体通知追加モーダル */}
-      {showAddAnnouncementModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black bg-opacity-50" onClick={() => { setShowAddAnnouncementModal(false); setNewAnnouncementTitle(''); setNewAnnouncementDescription(''); setNewAnnouncementColor('blue'); }} />
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full relative z-10 p-6">
-            <div className="flex items-center gap-3 mb-6">
-              <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
-                <Megaphone className="w-5 h-5 text-white" />
-              </div>
-              <div>
-                <h3 className="text-gray-900 font-bold">通知を追加</h3>
-                {currentUserRole !== 'admin' && <p className="text-gray-500 text-xs">管理者の承認後に公開されます</p>}
-              </div>
+      {showAddAnnouncementModal && createPortal(
+        <div className="kw" style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'transparent' }}>
+          <button className="kw-scrim" aria-label="閉じる" onClick={() => { setShowAddAnnouncementModal(false); setNewAnnouncementTitle(''); setNewAnnouncementDescription(''); setNewAnnouncementColor('blue'); }} />
+          <div className="kw-sheet" style={{ gap: 16, maxHeight: '90%', paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+            <span className="kw-grab" />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <h2 style={{ flex: 1 }}>通知を追加</h2>
+              <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={() => { setShowAddAnnouncementModal(false); setNewAnnouncementTitle(''); setNewAnnouncementDescription(''); setNewAnnouncementColor('blue'); }}><X /></button>
             </div>
-            <div className="space-y-4">
-              <div>
-                <label className="block text-gray-700 text-sm mb-2">通知の色</label>
-                <div className="flex flex-wrap gap-2">
+            <div className="kw-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              {currentUserRole !== 'admin' && <div className="kw-sub">管理者の承認後に公開されます</div>}
+              <div className="kw-field">
+                <div className="kw-label">タイトル</div>
+                <input type="text" className="kw-input" style={{ background: 'var(--kw-soft)' }} value={newAnnouncementTitle} onChange={(e) => setNewAnnouncementTitle(e.target.value)} placeholder="通知のタイトルを入力" maxLength={100} />
+              </div>
+              <div className="kw-field">
+                <div className="kw-label">説明</div>
+                <textarea className="kw-input" style={{ background: 'var(--kw-soft)', resize: 'none', minHeight: 110, height: 'auto', paddingTop: 12, paddingBottom: 12 }} value={newAnnouncementDescription} onChange={(e) => setNewAnnouncementDescription(e.target.value)} placeholder="詳細な説明を入力（任意）" rows={4} maxLength={1000} />
+              </div>
+              <div className="kw-field">
+                <div className="kw-label">通知の色</div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
                   {colorOptions.map(color => (
-                    <button key={color.value} onClick={() => setNewAnnouncementColor(color.value)}
-                      className={`w-8 h-8 ${color.bg} rounded-full transition-all ${newAnnouncementColor === color.value ? 'ring-2 ring-offset-2 ring-blue-500 scale-110' : 'hover:scale-105'}`}
-                      title={color.label} />
+                    <button key={color.value} type="button" onClick={() => setNewAnnouncementColor(color.value)} title={color.label} aria-label={color.label} aria-pressed={newAnnouncementColor === color.value}
+                      style={{ width: 40, height: 40, borderRadius: 999, display: 'grid', placeItems: 'center', boxShadow: newAnnouncementColor === color.value ? '0 0 0 2px var(--kw-p)' : 'none' }}>
+                      <span className={color.bg} style={{ width: 30, height: 30, borderRadius: 999, display: 'block' }} />
+                    </button>
                   ))}
                 </div>
               </div>
-              <div>
-                <label className="block text-gray-700 text-sm mb-2">タイトル <span className="text-red-500">*</span></label>
-                <input type="text" value={newAnnouncementTitle} onChange={(e) => setNewAnnouncementTitle(e.target.value)}
-                  className="w-full p-3 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none" placeholder="通知のタイトルを入力" maxLength={100} />
-              </div>
-              <div>
-                <label className="block text-gray-700 text-sm mb-2">説明</label>
-                <textarea value={newAnnouncementDescription} onChange={(e) => setNewAnnouncementDescription(e.target.value)}
-                  className="w-full p-3 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none resize-none" placeholder="詳細な説明を入力（任意）" rows={4} maxLength={1000} />
-              </div>
-              <div className="flex gap-3 pt-2">
-                <button onClick={() => { setShowAddAnnouncementModal(false); setNewAnnouncementTitle(''); setNewAnnouncementDescription(''); setNewAnnouncementColor('blue'); }}
-                  className="flex-1 px-4 py-2.5 border-2 border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors font-medium">キャンセル</button>
-                <button onClick={handleCreateAnnouncement} disabled={!newAnnouncementTitle.trim() || creatingAnnouncement}
-                  className="flex-1 px-4 py-2.5 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 font-medium flex items-center justify-center gap-2">
-                  {creatingAnnouncement ? (<><Loader2 className="w-4 h-4 animate-spin" />送信中...</>) : currentUserRole === 'admin' ? '追加' : '申請'}
-                </button>
-              </div>
             </div>
+            <button className="kw-btn is-primary is-block" onClick={handleCreateAnnouncement} disabled={!newAnnouncementTitle.trim() || creatingAnnouncement}>
+              {creatingAnnouncement ? (<><Loader2 className="animate-spin" style={{ width: 18, height: 18 }} />送信中...</>) : currentUserRole === 'admin' ? '追加' : '申請'}
+            </button>
           </div>
-        </div>
-      )}
+        </div>, document.body)}
 
       {/* 通知詳細モーダル */}
-      {showAnnouncementDetail && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black bg-opacity-50" onClick={() => setShowAnnouncementDetail(null)} />
-          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full relative z-10 overflow-hidden flex flex-col max-h-[90vh]">
-            <div className={`${getColorClass(showAnnouncementDetail.color)} p-6 flex-shrink-0`}>
-              <div className="flex items-start justify-between">
-                <div className="flex items-center gap-3">
-                  <Megaphone className="w-8 h-8 text-white" />
-                  <div>
-                    <h3 className="text-white font-bold text-lg">{showAnnouncementDetail.title}</h3>
-                    {!showAnnouncementDetail.is_approved && <span className="inline-block mt-1 px-2 py-0.5 bg-white bg-opacity-30 text-white rounded text-xs">承認待ち</span>}
-                  </div>
-                </div>
-                <button onClick={() => setShowAnnouncementDetail(null)} className="p-1 text-white hover:bg-white hover:bg-opacity-20 rounded"><X className="w-5 h-5" /></button>
-              </div>
+      {showAnnouncementDetail && createPortal(
+        <div className="kw" style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'transparent' }}>
+          <button className="kw-scrim" aria-label="閉じる" onClick={() => setShowAnnouncementDetail(null)} />
+          <div className="kw-sheet" style={{ gap: 16, maxHeight: '90%', paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+            <span className="kw-grab" />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <span className={getColorClass(showAnnouncementDetail.color)} style={{ width: 12, height: 12, borderRadius: 999, flex: 'none' }} />
+              <h2 style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{showAnnouncementDetail.title}</h2>
+              <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={() => setShowAnnouncementDetail(null)}><X /></button>
             </div>
-            <div className="p-6 overflow-y-auto flex-1 min-h-0">
-              <div className="mb-4"><p className="text-gray-500 text-sm mb-1">通知者</p><p className="text-gray-900">{showAnnouncementDetail.created_by_name}</p></div>
-              <div className="mb-4"><p className="text-gray-500 text-sm mb-1">投稿日時</p><p className="text-gray-900">{new Date(showAnnouncementDetail.created_at).toLocaleString('ja-JP', { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</p></div>
-              {showAnnouncementDetail.description && <div><p className="text-gray-500 text-sm mb-1">説明</p><p className="text-gray-900 whitespace-pre-wrap break-words">{showAnnouncementDetail.description}</p></div>}
+            <div className="kw-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                {!showAnnouncementDetail.is_approved && <span className="kw-pill is-wait">承認待ち</span>}
+                <span className="kw-sub">{showAnnouncementDetail.created_by_name}・{new Date(showAnnouncementDetail.created_at).toLocaleString('ja-JP', { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+              </div>
+              {showAnnouncementDetail.description && <p style={{ margin: 0, fontSize: 16, lineHeight: 1.7, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{showAnnouncementDetail.description}</p>}
 
               {/* 絵文字リアクション（匿名）— 承認済みの通知のみ */}
               {showAnnouncementDetail.is_approved && (
-              <div className="mt-4 pt-4" style={{ borderTop: '1px solid #e5e7eb' }}>
-                <p className="text-gray-500 text-sm mb-2">リアクション<span className="text-gray-400 ml-2">（匿名）</span></p>
-                {reactionsLoading && !reactionCounts[showAnnouncementDetail.id] ? (
-                  <div className="flex items-center justify-center py-4"><Loader2 className="w-5 h-5 animate-spin text-blue-500" /></div>
-                ) : (
-                <div className="flex items-center flex-wrap" style={{ gap: '8px' }}>
-                  {ANNOUNCEMENT_REACTION_EMOJIS.map(emoji => {
-                    const { count, mine } = getReactionEntry(showAnnouncementDetail.id, emoji);
-                    return (
-                      <button
-                        key={emoji}
-                        onClick={() => toggleAnnouncementReaction(showAnnouncementDetail.id, emoji)}
-                        disabled={!!reactingKey}
-                        aria-pressed={mine}
-                        className="flex items-center rounded-full"
-                        style={{
-                          gap: '5px',
-                          padding: '4px 12px',
-                          border: mine ? '2px solid var(--color-blue-500)' : '2px solid #e5e7eb',
-                          backgroundColor: mine ? 'var(--color-blue-50)' : '#ffffff',
-                          opacity: reactingKey ? 0.6 : 1,
-                          transition: 'background-color 0.15s ease, border-color 0.15s ease',
-                        }}
-                      >
-                        <span style={{ fontSize: '18px', lineHeight: 1.3 }}>{emoji}</span>
-                        <span style={{ fontSize: '13px', lineHeight: 1.3, fontWeight: 700, color: mine ? 'var(--color-blue-600)' : '#9ca3af' }}>{count}</span>
-                      </button>
-                    );
-                  })}
+                <div className="kw-field">
+                  <div className="kw-label">リアクション（匿名）</div>
+                  {reactionsLoading && !reactionCounts[showAnnouncementDetail.id] ? (
+                    <div style={{ display: 'grid', placeItems: 'center', padding: 12 }}><Loader2 className="animate-spin" style={{ width: 20, height: 20, color: 'var(--kw-p)' }} /></div>
+                  ) : (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                      {ANNOUNCEMENT_REACTION_EMOJIS.map(emoji => {
+                        const { count, mine } = getReactionEntry(showAnnouncementDetail.id, emoji);
+                        return (
+                          <button
+                            key={emoji}
+                            onClick={() => toggleAnnouncementReaction(showAnnouncementDetail.id, emoji)}
+                            disabled={!!reactingKey}
+                            aria-pressed={mine}
+                            style={{
+                              display: 'flex', alignItems: 'center', gap: 6, height: 40, padding: '0 14px', borderRadius: 999,
+                              background: mine ? 'var(--kw-p-soft)' : 'var(--kw-soft)',
+                              boxShadow: mine ? 'inset 0 0 0 1.5px var(--kw-p)' : 'none',
+                              opacity: reactingKey ? 0.6 : 1,
+                            }}
+                          >
+                            <span style={{ fontSize: 18, lineHeight: 1.3 }}>{emoji}</span>
+                            <span className="kw-num" style={{ fontSize: 13, fontWeight: 700, color: mine ? 'var(--kw-p)' : 'var(--kw-sub)' }}>{count}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-                )}
-              </div>
               )}
 
               {/* 既読状況（管理者のみ） */}
               {currentUserRole === 'admin' && showAnnouncementDetail.is_approved && (
-                <div className="mt-4 pt-4" style={{ borderTop: '1px solid #e5e7eb' }}>
-                  <div className="flex items-center justify-between mb-2">
-                    <p className="text-gray-500 text-sm">既読状況</p>
+                <div className="kw-field">
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <div className="kw-label">既読状況</div>
                     {readStatus && readStatus.announcementId === showAnnouncementDetail.id && (
-                      <p className="text-gray-900 text-sm">{readStatus.readCount} / {readStatus.totalMembers} 人</p>
+                      <span className="kw-sub kw-num">{readStatus.readCount} / {readStatus.totalMembers} 人</span>
                     )}
                   </div>
                   {readStatusLoading && !readStatus ? (
-                    <div className="flex items-center justify-center py-4"><Loader2 className="w-5 h-5 animate-spin text-blue-500" /></div>
+                    <div style={{ display: 'grid', placeItems: 'center', padding: 12 }}><Loader2 className="animate-spin" style={{ width: 20, height: 20, color: 'var(--kw-p)' }} /></div>
                   ) : !readStatus || readStatus.announcementId !== showAnnouncementDetail.id ? (
-                    <div className="flex items-center justify-between">
-                      <p className="text-gray-500 text-xs">既読状況を取得できませんでした</p>
-                      <button onClick={() => fetchAnnouncementReadStatus(showAnnouncementDetail.id)} className="text-blue-600 text-xs">再読み込み</button>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      <span className="kw-sub">既読状況を取得できませんでした</span>
+                      <button className="kw-btn is-text is-sm" onClick={() => fetchAnnouncementReadStatus(showAnnouncementDetail.id)}>再読み込み</button>
                     </div>
                   ) : (
                     <>
-                      <div className="rounded-full overflow-hidden" style={{ height: '6px', backgroundColor: '#e5e7eb' }}>
-                        <div style={{
-                          height: '100%',
-                          width: `${readStatus.totalMembers > 0 ? Math.round((readStatus.readCount / readStatus.totalMembers) * 100) : 0}%`,
-                          backgroundColor: 'var(--color-blue-500)',
-                          borderRadius: '9999px',
-                          transition: 'width 0.2s ease',
-                        }} />
+                      <div className="kw-seg">
+                        <button className={readStatusTab === 'read' ? 'is-on' : ''} onClick={() => setReadStatusTab('read')}>既読 {readStatus.readCount}</button>
+                        <button className={readStatusTab === 'unread' ? 'is-on' : ''} onClick={() => setReadStatusTab('unread')}>未読 {readStatus.unread.length}</button>
                       </div>
-                      <div className="flex items-center mt-2" style={{ gap: '8px' }}>
-                        <button
-                          onClick={() => setReadStatusTab('read')}
-                          className="rounded-full"
-                          style={{
-                            padding: '4px 12px', fontSize: '12px', lineHeight: 1.4,
-                            backgroundColor: readStatusTab === 'read' ? 'var(--color-blue-500)' : '#f3f4f6',
-                            color: readStatusTab === 'read' ? '#ffffff' : '#6b7280',
-                          }}
-                        >既読 {readStatus.readCount}</button>
-                        <button
-                          onClick={() => setReadStatusTab('unread')}
-                          className="rounded-full"
-                          style={{
-                            padding: '4px 12px', fontSize: '12px', lineHeight: 1.4,
-                            backgroundColor: readStatusTab === 'unread' ? 'var(--color-blue-500)' : '#f3f4f6',
-                            color: readStatusTab === 'unread' ? '#ffffff' : '#6b7280',
-                          }}
-                        >未読 {readStatus.unread.length}</button>
-                      </div>
-                      <div className="mt-2 overflow-y-auto" style={{ maxHeight: '176px' }}>
+                      <div key={readStatusTab} className="kw-swap">
                         {readStatusTab === 'read' ? (
                           readStatus.readers.length === 0 ? (
-                            <p className="text-gray-500 text-xs py-2">まだ誰も読んでいません</p>
+                            <div className="kw-sub" style={{ padding: '8px 0' }}>まだ誰も読んでいません</div>
                           ) : (
-                            <div className="space-y-1">
+                            <div className="kw-group" style={{ background: 'var(--kw-soft)' }}>
                               {readStatus.readers.map(r => (
-                                <div key={r.userId} className="flex items-center justify-between bg-gray-50 rounded-lg px-3" style={{ paddingTop: '6px', paddingBottom: '6px', gap: '8px' }}>
-                                  <span className="text-gray-900 text-sm truncate min-w-0">{r.name}</span>
-                                  <span className="text-gray-400 text-xs flex-shrink-0">{formatAnnouncementTime(r.readAt)}</span>
+                                <div key={r.userId} className="kw-row">
+                                  <div className="kw-row-main"><b className="kw-ellip">{r.name}</b></div>
+                                  <span className="kw-sub" style={{ flex: 'none' }}>{formatAnnouncementTime(r.readAt)}</span>
                                 </div>
                               ))}
                             </div>
                           )
                         ) : (
                           readStatus.unread.length === 0 ? (
-                            <p className="text-gray-500 text-xs py-2">全員が既読です</p>
+                            <div className="kw-sub" style={{ padding: '8px 0' }}>全員が既読です</div>
                           ) : (
-                            <div className="space-y-1">
+                            <div className="kw-group" style={{ background: 'var(--kw-soft)' }}>
                               {readStatus.unread.map(u => (
-                                <div key={u.userId} className="flex items-center bg-gray-50 rounded-lg px-3" style={{ paddingTop: '6px', paddingBottom: '6px', gap: '8px' }}>
-                                  <span className="w-2 h-2 bg-red-500 rounded-full flex-shrink-0"></span>
-                                  <span className="text-gray-900 text-sm truncate min-w-0">{u.name}</span>
+                                <div key={u.userId} className="kw-row">
+                                  <div className="kw-row-main"><b className="kw-ellip">{u.name}</b></div>
                                 </div>
                               ))}
                             </div>
@@ -1995,23 +1953,17 @@ export function Dashboard({
                 </div>
               )}
             </div>
-            <div className="flex gap-2 p-6 pt-4 border-t border-gray-200 flex-shrink-0" style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))' }}>
-              {!showAnnouncementDetail.is_approved && currentUserRole === 'admin' && (
-                <>
-                  <button onClick={() => { handleApproveAnnouncement(showAnnouncementDetail.id); setShowAnnouncementDetail(null); }}
-                    className="flex-1 px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg flex items-center justify-center gap-2"><Check className="w-4 h-4" />承認</button>
-                  <button onClick={() => { handleRejectAnnouncement(showAnnouncementDetail.id); setShowAnnouncementDetail(null); }}
-                    className="flex-1 px-4 py-2 bg-red-500 text-white rounded-lg flex items-center justify-center gap-2"><X className="w-4 h-4" />却下</button>
-                </>
-              )}
-              {showAnnouncementDetail.is_approved && (currentUserRole === 'admin' || showAnnouncementDetail.created_by === userId) && (
-                <button onClick={() => handleDeleteAnnouncement(showAnnouncementDetail.id)} className="px-4 py-2 text-red-600 hover:bg-red-50 rounded-lg flex items-center gap-2"><Trash2 className="w-4 h-4" />削除</button>
-              )}
-              <button onClick={() => setShowAnnouncementDetail(null)} className="flex-1 px-4 py-2 border-2 border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50">閉じる</button>
-            </div>
+            {!showAnnouncementDetail.is_approved && currentUserRole === 'admin' && (
+              <div style={{ display: 'flex', gap: 10 }}>
+                <button className="kw-btn is-danger" style={{ flex: 1 }} onClick={() => { handleRejectAnnouncement(showAnnouncementDetail.id); setShowAnnouncementDetail(null); }}>却下</button>
+                <button className="kw-btn is-primary" style={{ flex: 1 }} onClick={() => { handleApproveAnnouncement(showAnnouncementDetail.id); setShowAnnouncementDetail(null); }}>承認</button>
+              </div>
+            )}
+            {showAnnouncementDetail.is_approved && (currentUserRole === 'admin' || showAnnouncementDetail.created_by === userId) && (
+              <button className="kw-btn is-text is-block" style={{ color: 'var(--kw-ng)' }} onClick={() => handleDeleteAnnouncement(showAnnouncementDetail.id)}><Trash2 style={{ width: 18, height: 18 }} />削除</button>
+            )}
           </div>
-        </div>
-      )}
+        </div>, document.body)}
 
       {/* ===== その他タブの各機能画面（ルート直下のフルスクリーンオーバーレイ） =====
           iOS Safari では will-change/overflow を持つ祖先の内側の position:fixed が

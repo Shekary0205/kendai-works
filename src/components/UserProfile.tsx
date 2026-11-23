@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { User, ArrowLeft, Activity, Mail, GraduationCap, Building2, Target, Loader2, Calendar } from 'lucide-react';
+import { User, ChevronLeft, Mail, Loader2 } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { fetchSWR, getCached } from '../utils/dataCache';
@@ -121,35 +121,32 @@ export function UserProfile({ userId, userName, departments = [], onBack }: User
     return labels[level - 1] || '普通';
   };
 
-  const getBusynessColor = (level: number) => {
-    const colors = [
-      'from-green-400 to-green-600',
-      'from-blue-400 to-blue-600',
-      'from-yellow-400 to-yellow-600',
-      'from-orange-400 to-orange-600',
-      'from-red-400 to-red-600',
-    ];
-    return colors[level - 1] || colors[2];
+  const getBusynessPill = (level: number) => {
+    const classes = ['is-ok', 'is-ok', 'is-info', 'is-wait', 'is-ng'];
+    return classes[level - 1] || classes[2];
   };
+
+
+  const root: React.CSSProperties = { overflow: 'visible', minHeight: '100%', maxWidth: 672, margin: '0 auto', background: 'transparent' };
+
+  const header = (
+    <header className="kw-top is-sub">
+      <button className="kw-icon-btn" aria-label="戻る" onClick={onBack}><ChevronLeft /></button>
+      <h1>プロフィール</h1>
+      <span className="kw-top-space" />
+    </header>
+  );
 
   // エラーかつキャッシュも無い場合だけエラー画面を出す
   // → 既にキャッシュからプロフィールが見えている状態で背景フェッチが失敗しても、
   //   表示中の情報を保持する
   if (error && !profile) {
     return (
-      <div className="space-y-6">
-        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-          <button
-            onClick={onBack}
-            className="flex items-center gap-2 text-gray-600 hover:text-gray-900 mb-4 transition-colors"
-          >
-            <ArrowLeft className="w-5 h-5" />
-            戻る
-          </button>
-          <div className="text-center py-8">
-            <p className="text-red-500">{error}</p>
-          </div>
-        </div>
+      <div className="kw kw-enter" style={root}>
+        {header}
+        <main className="kw-body" style={{ gap: 16 }}>
+          <div className="kw-note is-ng" style={{ background: 'var(--kw-ng-soft)', color: 'var(--kw-ng)' }}>{error}</div>
+        </main>
       </div>
     );
   }
@@ -163,225 +160,145 @@ export function UserProfile({ userId, userName, departments = [], onBack }: User
     ...((profile?.externalOrganizations || []).map(name => ({ name }))),
   ];
 
+  const infoRows: { label: string; value: string }[] = profile ? [
+    profile.faculty ? { label: '学部', value: profile.faculty } : null,
+    profile.department ? { label: '学科', value: profile.department } : null,
+    profile.course ? { label: 'コース', value: profile.course } : null,
+    profile.grade ? { label: '学年', value: `${profile.grade}年` } : null,
+    profile.livingSituation ? { label: '生活状況', value: profile.livingSituation } : null,
+    profile.birthday ? { label: '誕生日', value: formatBirthday(profile.birthday) } : null,
+  ].filter((r): r is { label: string; value: string } => r !== null) : [];
+
   return (
-    <div className="space-y-6">
-      {/* ヘッダー (キャッシュ無しでも即描画) */}
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <button
-          onClick={onBack}
-          className="flex items-center gap-2 text-gray-600 hover:text-gray-900 mb-4 transition-colors"
-        >
-          <ArrowLeft className="w-5 h-5" />
-          メンバー一覧に戻る
-        </button>
-        <div>
-          <h2 className="text-gray-900">プロフィール</h2>
-          <p className="text-gray-600 mt-1 text-sm sm:text-base">
-            {displayName}さんの詳細情報
-          </p>
-        </div>
-      </div>
+    <div className="kw kw-enter" style={root}>
+      {header}
 
-      {/* プロフィール情報 (まだロード中ならスピナーだけ出す) */}
-      {!profile && loading && (
-        <div className="bg-white rounded-2xl shadow-lg p-12 flex items-center justify-center">
-          <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
-        </div>
-      )}
-
-      {profile && <>
-      {/* プロフィール情報 */}
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        {/* アイコンと基本情報 */}
-        <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4 mb-6">
-          <div className="w-16 h-16 rounded-full bg-gradient-to-r from-blue-500 to-indigo-600 flex items-center justify-center overflow-hidden flex-shrink-0">
-            {profile.profileImageUrl ? (
-              <img src={profile.profileImageUrl} alt={profile.name} className="w-full h-full object-cover" />
-            ) : (
-              <User className="w-8 h-8 text-white" />
-            )}
+      <main className="kw-body" style={{ gap: 16 }}>
+        {/* プロフィール情報 (まだロード中ならスピナーだけ出す) */}
+        {!profile && loading && (
+          <div className="kw-card" style={{ alignItems: 'center', padding: 48 }}>
+            <Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} aria-label="読み込み中" />
           </div>
-          <div className="text-center sm:text-left">
-            <h3 className="text-xl font-bold text-gray-900">{profile.name}</h3>
-            <div className="flex items-center justify-center sm:justify-start gap-2 mt-1 text-gray-600">
-              <Mail className="w-4 h-4" />
-              <span className="text-sm">{profile.email}</span>
+        )}
+
+        {profile && <>
+          {/* アイコンと基本情報 */}
+          <div className="kw-card" style={{ alignItems: 'center', textAlign: 'center', gap: 10 }}>
+            <div className="kw-avatar" style={{ width: 72, height: 72, overflow: 'hidden' }}>
+              {profile.profileImageUrl ? (
+                <img src={profile.profileImageUrl} alt={profile.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+              ) : (
+                <User style={{ width: 34, height: 34 }} />
+              )}
+            </div>
+            <h2 style={{ fontSize: 20, fontWeight: 700 }}>{displayName}</h2>
+            <div className="kw-sub" style={{ display: 'flex', alignItems: 'center', gap: 6, maxWidth: '100%' }}>
+              <Mail style={{ width: 16, height: 16 }} />
+              <span className="kw-ellip">{profile.email}</span>
             </div>
           </div>
-        </div>
 
-        {/* 忙しさメーター */}
-        <div className="border-t border-gray-200 pt-6 mb-6">
-          <div className="flex items-center gap-2 mb-3">
-            <Activity className="w-5 h-5 text-blue-500" />
-            <h4 className="font-medium text-gray-900">忙しさ</h4>
-          </div>
-          <span className={`inline-flex items-center gap-2 px-4 py-2 bg-gradient-to-r ${getBusynessColor(profile.busynessLevel)} text-white rounded-lg shadow-md text-sm`}>
-            {getBusynessLabel(profile.busynessLevel)}
-          </span>
-        </div>
+          {/* 忙しさ */}
+          <section className="kw-sec">
+            <div className="kw-sec-h"><h2>忙しさ</h2></div>
+            <div className="kw-group">
+              <div className="kw-row">
+                <span className="kw-row-main"><b>現在の忙しさ</b></span>
+                <span className={`kw-pill ${getBusynessPill(profile.busynessLevel)}`}>{getBusynessLabel(profile.busynessLevel)}</span>
+              </div>
+            </div>
+          </section>
 
-        {/* 詳細情報 */}
-        <div className="space-y-6">
           {/* 学部・学科・コース・学年 */}
-          {(profile.faculty || profile.department || profile.course || profile.grade || profile.livingSituation || profile.birthday) && (
-            <div className="border-t border-gray-200 pt-6">
-              <div className="flex items-center gap-2 mb-4">
-                <GraduationCap className="w-5 h-5 text-blue-500" />
-                <h4 className="font-medium text-gray-900">学籍情報</h4>
+          {infoRows.length > 0 && (
+            <section className="kw-sec">
+              <div className="kw-sec-h"><h2>学籍情報</h2></div>
+              <div className="kw-group">
+                {infoRows.map((r) => (
+                  <div key={r.label} className="kw-row" style={{ minHeight: 56 }}>
+                    <span className="kw-sub" style={{ width: 72, flex: 'none' }}>{r.label}</span>
+                    <b style={{ flex: 1, minWidth: 0, fontSize: 15, fontWeight: 600, textAlign: 'right', wordBreak: 'break-all' }}>{r.value}</b>
+                  </div>
+                ))}
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {profile.faculty && (
-                  <div className="bg-gray-50 rounded-lg p-4">
-                    <p className="text-xs text-gray-500 mb-1">学部</p>
-                    <p className="text-gray-900">{profile.faculty}</p>
-                  </div>
-                )}
-                {profile.department && (
-                  <div className="bg-gray-50 rounded-lg p-4">
-                    <p className="text-xs text-gray-500 mb-1">学科</p>
-                    <p className="text-gray-900">{profile.department}</p>
-                  </div>
-                )}
-                {profile.course && (
-                  <div className="bg-gray-50 rounded-lg p-4">
-                    <p className="text-xs text-gray-500 mb-1">コース</p>
-                    <p className="text-gray-900">{profile.course}</p>
-                  </div>
-                )}
-                {profile.grade && (
-                  <div className="bg-gray-50 rounded-lg p-4">
-                    <p className="text-xs text-gray-500 mb-1">学年</p>
-                    <p className="text-gray-900">{profile.grade}年</p>
-                  </div>
-                )}
-                {profile.livingSituation && (
-                  <div className="bg-gray-50 rounded-lg p-4">
-                    <p className="text-xs text-gray-500 mb-1">生活状況</p>
-                    <p className="text-gray-900">{profile.livingSituation}</p>
-                  </div>
-                )}
-                {profile.birthday && (
-                  <div className="bg-gray-50 rounded-lg p-4">
-                    <p className="text-xs text-gray-500 mb-1">誕生日</p>
-                    <p className="text-gray-900">{formatBirthday(profile.birthday)}</p>
-                  </div>
-                )}
-              </div>
-            </div>
+            </section>
           )}
 
           {/* 所属部門（この団体） */}
           {departments.length > 0 && (
-            <div className="border-t border-gray-200 pt-6">
-              <div className="flex items-center gap-2 mb-4">
-                <Building2 className="w-5 h-5 text-blue-500" />
-                <h4 className="font-medium text-gray-900">所属部門</h4>
+            <section className="kw-sec">
+              <div className="kw-sec-h"><h2>所属部門</h2></div>
+              <div className="kw-card" style={{ padding: 16 }}>
+                <div className="kw-chips">
+                  {departments.map((d) => (
+                    <span key={d} className="kw-chip is-on" style={{ boxShadow: 'none' }}>{d}</span>
+                  ))}
+                </div>
               </div>
-              <div className="flex flex-wrap gap-2">
-                {departments.map((d) => (
-                  <span key={d} className="inline-flex items-center gap-1 px-3 py-1.5 bg-blue-50 text-blue-700 rounded-lg text-sm">
-                    <Building2 className="w-3.5 h-3.5" />{d}
-                  </span>
-                ))}
-              </div>
-            </div>
+            </section>
           )}
 
           {/* 目標・やりたいこと */}
           {profile.goals && (
-            <div className="border-t border-gray-200 pt-6">
-              <div className="flex items-center gap-2 mb-4">
-                <Target className="w-5 h-5 text-blue-500" />
-                <h4 className="font-medium text-gray-900">目標・やりたいこと</h4>
+            <section className="kw-sec">
+              <div className="kw-sec-h"><h2>目標・やりたいこと</h2></div>
+              <div className="kw-card">
+                <p style={{ lineHeight: 1.7, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{profile.goals}</p>
               </div>
-              <div className="bg-gray-50 rounded-lg p-4">
-                <p className="text-gray-700 whitespace-pre-wrap">{profile.goals}</p>
-              </div>
-            </div>
+            </section>
           )}
 
           {/* 所属団体 */}
-          <div className="border-t border-gray-200 pt-6">
-            <div className="flex items-center gap-2 mb-4">
-              <Building2 className="w-5 h-5 text-blue-500" />
-              <h4 className="font-medium text-gray-900">所属団体</h4>
-            </div>
+          <section className="kw-sec">
+            <div className="kw-sec-h"><h2>所属団体</h2></div>
             {allOrganizations.length > 0 ? (
-              <div className="space-y-2">
+              <div className="kw-group">
                 {allOrganizations.map((org, index) => (
-                  <div key={index} className="flex items-center gap-3 px-4 py-3 bg-gray-50 rounded-lg">
-                    <Building2 className="w-5 h-5 text-blue-500" />
-                    <span className="text-gray-900">{org.name}</span>
-                    {org.position && (
-                      <span className="px-2 py-1 bg-blue-100 text-blue-700 rounded text-xs">
-                        {org.position}
-                      </span>
-                    )}
+                  <div key={index} className="kw-row">
+                    <span className="kw-row-main"><b>{org.name}</b></span>
+                    {org.position && <span className="kw-pill is-info">{org.position}</span>}
                   </div>
                 ))}
               </div>
             ) : (
-              <p className="text-gray-500 text-sm px-4 py-3 bg-gray-50 rounded-lg">
-                所属団体は設定されていません
-              </p>
+              <div className="kw-card"><p className="kw-sub">所属団体は設定されていません</p></div>
             )}
-          </div>
+          </section>
 
           {/* 時間割 */}
           {profile.timetable && Object.keys(profile.timetable).length > 0 && (
-            <div className="border-t border-gray-200 pt-6">
-              <div className="flex items-center gap-2 mb-4">
-                <Calendar className="w-5 h-5 text-blue-500" />
-                <h4 className="font-medium text-gray-900">時間割</h4>
+            <section className="kw-sec">
+              <div className="kw-sec-h"><h2>時間割</h2></div>
+              <div className="kw-card" style={{ padding: 10, overflowX: 'auto' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: `28px repeat(${days.length}, minmax(52px, 1fr))`, gap: 4, minWidth: 300 }}>
+                  <span />
+                  {days.map(day => (
+                    <span key={day} className="kw-sub" style={{ textAlign: 'center', fontWeight: 700, padding: '4px 0' }}>{day}</span>
+                  ))}
+                  {periods.map(period => (
+                    <React.Fragment key={period}>
+                      <span className="kw-sub kw-num" style={{ display: 'grid', placeItems: 'center', fontWeight: 700 }}>{period}</span>
+                      {days.map(day => {
+                        const cellKey = `${day}-${period}`;
+                        const value = profile.timetable?.[cellKey] || '';
+                        return (
+                          <div
+                            key={cellKey}
+                            aria-label={`${day}曜 ${period}限 ${value || '未設定'}`}
+                            style={{ minHeight: 52, borderRadius: 12, background: value ? 'var(--kw-p-soft)' : 'var(--kw-soft)', color: value ? 'var(--kw-text)' : '#B4BAC4', fontSize: 12, fontWeight: 600, lineHeight: 1.3, padding: '4px 3px', wordBreak: 'break-all', minWidth: 0, display: 'grid', placeItems: 'center', textAlign: 'center' }}
+                          >
+                            {value || '-'}
+                          </div>
+                        );
+                      })}
+                    </React.Fragment>
+                  ))}
+                </div>
               </div>
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-sm">
-                  <thead>
-                    <tr>
-                      <th className="w-12 p-2 bg-gray-100 border border-gray-300 text-gray-700 text-xs">時限</th>
-                      {days.map(day => (
-                        <th key={day} className="p-2 bg-gray-100 border border-gray-300 text-gray-700 text-xs min-w-[70px]">
-                          {day}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {periods.map(period => (
-                      <tr key={period}>
-                        <td className="p-2 bg-gray-50 border border-gray-300 text-center text-gray-700 font-medium text-xs">
-                          {period}限
-                        </td>
-                        {days.map(day => {
-                          const cellKey = `${day}-${period}`;
-                          const value = profile.timetable?.[cellKey] || '';
-
-                          return (
-                            <td
-                              key={cellKey}
-                              className="p-1 border border-gray-300"
-                            >
-                              <div className="min-h-[32px] px-1 py-1 flex items-center justify-center">
-                                {value ? (
-                                  <span className="text-gray-900 text-xs text-center">{value}</span>
-                                ) : (
-                                  <span className="text-gray-300 text-xs">-</span>
-                                )}
-                              </div>
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            </section>
           )}
-        </div>
-      </div>
-      </>}
+        </>}
+      </main>
     </div>
   );
 }
