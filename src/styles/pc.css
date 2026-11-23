@@ -92,3 +92,10 @@
 .pc-proj-head{flex:none;width:100%;max-width:1240px;margin:0 auto;display:flex;flex-direction:column}
 .pc-proj > .kw-body{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);column-gap:28px;align-content:start;align-items:start}
 @media (max-width:1180px){.pc-proj > .kw-body,.pc-acc-form.is-split > .kw-body{display:flex;align-items:stretch}.pc-acc-detail > .kw-body{columns:1}}
+
+/* ===== 左に一覧・右に中身(PC)。ボード・議事録で使う ===== */
+.pc-split{width:440px !important;max-width:100%}
+.pc-pane{position:fixed;top:72px;left:712px;right:0;bottom:0;width:auto;z-index:20;padding:10px 24px 0 8px;background:var(--kw-bg)}
+.pc-pane.is-empty{display:grid;place-items:center;color:var(--kw-sub);font-size:15px}
+.pc-pane-head{flex:none;display:flex;align-items:center;gap:10px;min-height:52px;padding:0 16px}
+@media (max-width:1180px){.pc-split{width:360px !important}.pc-pane{left:632px}}

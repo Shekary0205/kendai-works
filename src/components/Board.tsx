@@ -16,6 +16,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { useIOSPWA } from '../hooks/useIOSPWA';
+import { usePcLayout } from '../hooks/usePcLayout';
 import { PastYearNote, type FiscalYearState } from './FiscalYear';
 
 interface BoardMember { id: string; name: string }
@@ -31,6 +32,8 @@ interface BoardProps {
   onClearInitialPost?: () => void;
   onMessagesRead?: () => void;
   onDetailChange?: (open: boolean) => void;
+  /** ボードがいま表に出ているか(PC 版で別の機能へ移ったとき、開いていた投稿を重ねたままにしない) */
+  isActive?: boolean;
   /** 年度の切り替え。過去の年度を見ているあいだは見るだけ */
   fiscal?: FiscalYearState | null;
   onOpenFiscalYear?: () => void;
@@ -80,10 +83,13 @@ export function Board({
   onClearInitialPost,
   onMessagesRead,
   onDetailChange,
+  isActive = true,
   fiscal,
   onOpenFiscalYear,
 }: BoardProps) {
   const isAdmin = currentUserRole === 'admin';
+  // 幅 1024px 以上では、左に一覧・右に選んだ投稿の本文を並べる
+  const isPc = usePcLayout();
   const readOnlyYear = !!fiscal?.isPast;
   // サーバーが年度に対応しているときだけ、見ている年度の投稿に絞る
   const listFiscalYear = fiscal?.available ? fiscal.viewYear : null;
@@ -135,7 +141,8 @@ export function Board({
   // ここでは resize/scroll ハンドラ内で DOM の style.height を直接書き換え、
   // ブラウザのキーボード表示と同じフレームで高さを反映させる(iPadでも有効)。
   useEffect(() => {
-    if (!detailPost) return;
+    // PC 版は一覧の右に並べるので、全画面用の高さ合わせとスクロール止めはしない
+    if (!detailPost || isPc) return;
     const vv = window.visualViewport;
     // 高さのみを visualViewport に合わせる（キーボード表示時の縮小に追従）。
     // top は常に 0 に固定する。以前は top=vv.offsetTop も反映していたが、
@@ -159,7 +166,7 @@ export function Board({
       window.removeEventListener('resize', apply);
       document.body.style.overflow = prevBodyOverflow;
     };
-  }, [detailPost]);
+  }, [detailPost, isPc]);
 
   // 作成 / 編集
   const [showForm, setShowForm] = useState(false);
@@ -604,8 +611,7 @@ export function Board({
   };
 
   // ============ 詳細画面 ============
-  if (detailPost) {
-    const p = detailPost;
+  const renderDetail = (p: BoardPost) => {
     const shownEmojis = REACTION_EMOJIS.filter(e => (reactionCounts[e] || 0) > 0 || myReactions.has(e));
     const hasActions = !readOnlyYear && (isAdmin || canEdit(p));
     // 祖先の overflow/スタッキングの影響を受けず確実に全画面オーバーレイに
@@ -613,8 +619,9 @@ export function Board({
     return createPortal((
       <div
         ref={detailContainerRef}
-        className="kw kw-enter"
-        style={{
+        className={isPc ? 'kw pc-pane' : 'kw kw-enter'}
+        key={isPc ? p.id : undefined}
+        style={isPc ? undefined : {
           position: 'fixed', top: 0, left: 0, right: 0, zIndex: 50,
           // 高さは上の useEffect が visualViewport から直接 px を書き込む。
           // 100dvh は初回ペイント用のフォールバック(キーボード非表示時=全画面)。
@@ -623,6 +630,13 @@ export function Board({
           paddingBottom: 'env(safe-area-inset-bottom, 0px)',
         }}
       >
+        {isPc ? (
+          <div className="pc-pane-head">
+            <button type="button" className="pc-acc-back" style={{ margin: 0 }} onClick={() => setDetailPost(null)}><X />閉じる</button>
+            <span style={{ flex: 1 }} />
+            {hasActions && <button type="button" className="kw-btn is-secondary is-sm" style={{ background: 'var(--kw-surface)' }} onClick={() => setShowActions(true)}>そのほかの操作</button>}
+          </div>
+        ) : (
         <header className="kw-top is-sub" style={{ flex: 'none', maxWidth: 672, width: '100%', margin: '0 auto' }}>
           <button className="kw-icon-btn" aria-label="戻る" onClick={() => setDetailPost(null)}><ChevronLeft /></button>
           <h1></h1>
@@ -630,6 +644,7 @@ export function Board({
             ? <button className="kw-icon-btn" aria-label="この投稿の操作" onClick={() => setShowActions(true)}><MoreHorizontal /></button>
             : <span className="kw-top-space" />}
         </header>
+        )}
 
         <main className="kw-body" style={{ gap: 16, overflowY: 'auto', overscrollBehavior: 'contain', minHeight: 0 }}>
           <div className="kw-card" style={{ gap: 18, maxWidth: 640, width: '100%', margin: '0 auto' }}>
@@ -764,7 +779,9 @@ export function Board({
         {showForm && renderForm()}
       </div>
     ), document.body);
-  }
+  };
+  // スマホは投稿を開くと全画面で本文だけを出す。PC は一覧を残したまま右に本文を出す
+  if (detailPost && !isPc) return renderDetail(detailPost);
 
   // ============ 作成 / 編集 ============
   function renderForm() {
@@ -972,7 +989,9 @@ export function Board({
 
   // ============ 一覧画面 ============
   return (
-    <div className="kw" style={{ height: '100%' }}>
+    <div className={`kw${isPc ? ' pc-split' : ''}`} style={{ height: '100%' }}>
+      {isPc && detailPost && isActive && renderDetail(detailPost)}
+      {isPc && !detailPost && createPortal(<div className="kw pc-pane is-empty" style={isActive ? undefined : { display: 'none' }}>投稿を選ぶと、ここに本文が出ます</div>, document.body)}
       {/* 共通ヘッダー(団体名)が上に表示されるため、ボード独自のタイトル行は設けない。
           検索 input のフォントは 16px（16px 未満だと iOS Safari がフォーカス時に自動ズームする）。 */}
       <div style={{ flex: 'none', padding: '10px 16px 0', display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -1081,7 +1100,7 @@ export function Board({
         )}
       </div>
 
-      {showForm && renderForm()}
+      {showForm && !(isPc && detailPost) && renderForm()}
 
       <ConfirmDialog
         isOpen={!!deleteTarget && !detailPost}

@@ -1695,6 +1695,7 @@ export function Dashboard({
             onClearInitialPost={() => setBoardInitialPostId(null)}
             onMessagesRead={() => markNotificationsByTypeAsRead(['board_post', 'board_comment'])}
             onDetailChange={setInBoardDetail}
+            isActive={activeTab === 'board' && !showMeetingMinutes && !showDeptMembers}
             fiscal={fiscal}
             onOpenFiscalYear={openFiscalYear}
           />
