@@ -16034,6 +16034,30 @@ app.get("/make-server-04680042/invite-links/:organizationId", async (c) => {
 // ============================================================
 
 // ヘルパー: 会計権限メンバー全員に通知
+// 本人以外に、指定した役割の承認者が団体内にいるか。
+// 承認できる人が本人しかいない団体では、本人の承認を認める（承認者がいないため手続きが止まるのを防ぐ）。
+// 取得に失敗したときは「いる」とみなし、本人の承認を認めない（安全側）
+async function hasOtherApprover(
+  supabase: any,
+  organizationId: string,
+  userId: string,
+  roles: string[],
+): Promise<boolean> {
+  const { count, error } = await supabase
+    .from('organization_members')
+    .select('user_id', { count: 'exact', head: true })
+    .eq('organization_id', organizationId)
+    .in('role', roles)
+    .neq('user_id', userId);
+  if (error) {
+    console.error('hasOtherApprover error:', error);
+    return true;
+  }
+  return (count ?? 0) > 0;
+}
+
+const ACCOUNTING_APPROVER_ROLES = ['admin', 'accountant'];
+
 async function notifyAccountants(
   supabase: any,
   organizationId: string,
@@ -16501,7 +16525,18 @@ app.get('/make-server-04680042/accounting/:organizationId/budget-items', async (
       };
     });
 
-    return c.json({ items: itemsWithSpent });
+    // 画面で「本人以外に承認できる人がいるか」を判断するための人数（管理者・会計担当）
+    const { data: approverRows } = await supabase
+      .from('organization_members')
+      .select('role')
+      .eq('organization_id', organizationId)
+      .in('role', ACCOUNTING_APPROVER_ROLES);
+    const approvers = {
+      admins: (approverRows || []).filter((r: any) => r.role === 'admin').length,
+      accountants: (approverRows || []).filter((r: any) => r.role === 'accountant').length,
+    };
+
+    return c.json({ items: itemsWithSpent, approvers });
   } catch (error) {
     console.error('Budget items fetch error:', error);
     return c.json({ error: '予算項目の取得に失敗しました' }, 500);
@@ -16619,7 +16654,8 @@ app.post('/make-server-04680042/accounting/:organizationId/budget-items/:itemId/
       .eq('id', itemId)
       .eq('organization_id', organizationId)
       .maybeSingle();
-    if (target && target.created_by === user.id) {
+    if (target && target.created_by === user.id
+      && await hasOtherApprover(supabase, organizationId, user.id, ACCOUNTING_APPROVER_ROLES)) {
       return c.json({ error: '自分が登録した予算項目は承認できません。別の管理者・会計担当が承認する必要があります。', code: 'SELF_APPROVAL' }, 403);
     }
 
@@ -16844,7 +16880,8 @@ app.post('/make-server-04680042/accounting/:organizationId/budget-items/:itemId/
     }
 
     // 削除を申請した本人は承認できない（申請と承認を別の人が行う）
-    if (item.delete_requested_by === user.id) {
+    if (item.delete_requested_by === user.id
+      && await hasOtherApprover(supabase, organizationId, user.id, ['admin'])) {
       return c.json({ error: '自分が出した削除申請は承認できません。別の管理者が承認する必要があります。', code: 'SELF_APPROVAL' }, 403);
     }
 
@@ -17796,7 +17833,8 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/a
     }
 
     // 自分が出した支出伺いは承認できない（申請と承認を別の人が行う）
-    if (expense.created_by === user.id) {
+    if (expense.created_by === user.id
+      && await hasOtherApprover(supabase, organizationId, user.id, ACCOUNTING_APPROVER_ROLES)) {
       return c.json({ error: '自分が出した支出伺いは承認できません。別の管理者・会計担当が承認する必要があります。', code: 'SELF_APPROVAL' }, 403);
     }
 
@@ -18217,7 +18255,8 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/a
     }
 
     // 削除を申請した本人は承認できない（申請と承認を別の人が行う）
-    if (expense.delete_requested_by === user.id) {
+    if (expense.delete_requested_by === user.id
+      && await hasOtherApprover(supabase, organizationId, user.id, ['admin'])) {
       return c.json({ error: '自分が出した削除申請は承認できません。別の管理者が承認する必要があります。', code: 'SELF_APPROVAL' }, 403);
     }
 
@@ -18574,11 +18613,15 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/s
       return c.json({ error: '決算承認待ちの支出伺いが見つかりません' }, 400);
     }
 
-    // 決算報告をした本人、支出伺いを出した本人は承認できない
-    if (expense.settled_by === user.id) {
+    // 決算報告をした本人、支出伺いを出した本人は承認できない（承認できる人が本人しかいない団体を除く）
+    const isSelfSettlement = expense.settled_by === user.id || expense.created_by === user.id;
+    const otherSettlementApprover = isSelfSettlement
+      ? await hasOtherApprover(supabase, organizationId, user.id, ACCOUNTING_APPROVER_ROLES)
+      : true;
+    if (expense.settled_by === user.id && otherSettlementApprover) {
       return c.json({ error: '自分が行った決算は承認できません。別の管理者・会計担当が承認する必要があります。', code: 'SELF_APPROVAL' }, 403);
     }
-    if (expense.created_by === user.id) {
+    if (expense.created_by === user.id && otherSettlementApprover) {
       return c.json({ error: '自分が出した支出伺いの決算は承認できません。別の管理者・会計担当が承認する必要があります。', code: 'SELF_APPROVAL' }, 403);
     }
 
