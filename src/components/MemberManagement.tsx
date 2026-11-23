@@ -959,17 +959,7 @@ export function MemberManagement({
                         {depts.length > 0 ? ` ・ ${depts.join('、')}` : ''}
                       </span>
                       <span className="kw-ellip">{member.email}</span>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <span>参加日 {new Date(member.joinedDate).toLocaleDateString('ja-JP')}</span>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                          <span style={{ display: 'inline-flex', gap: 2 }} aria-hidden>
-                            {[1, 2, 3, 4, 5].map(i => (
-                              <i key={i} style={{ width: 10, height: 5, borderRadius: 3, background: i <= member.busynessLevel ? '#6B7280' : '#D9DDE4' }} />
-                            ))}
-                          </span>
-                          忙しさ {getBusynessLabel(member.busynessLevel)}
-                        </span>
-                      </span>
+                      <span className="kw-ellip">参加日 {new Date(member.joinedDate).toLocaleDateString('ja-JP')} ・ 忙しさ {getBusynessLabel(member.busynessLevel)}</span>
                     </span>
                     {actionCount > 1 && (
                       <button

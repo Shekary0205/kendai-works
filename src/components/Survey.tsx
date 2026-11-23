@@ -1091,7 +1091,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                       survey.has_responded ? (
                         <span className="kw-pill is-ok">回答済み</span>
                       ) : (
-                        <button className="kw-btn is-tonal is-sm" onClick={(e) => { e.stopPropagation(); handleStartRespond(survey); }}>
+                        <button className="kw-btn is-tonal is-sm" style={{ height: 36, padding: '0 14px', flex: 'none' }} onClick={(e) => { e.stopPropagation(); handleStartRespond(survey); }}>
                           回答する
                         </button>
                       )

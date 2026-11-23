@@ -650,11 +650,11 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
         </main>
 
         <div className="kw-actionbar" style={{ position: 'sticky', bottom: 0, zIndex: 2, background: 'linear-gradient(to top, var(--kw-bg) 70%, transparent)', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' }}>
-          <button className="kw-btn is-white" onClick={handleOpenExternalFileModal}>
+          <button className="kw-btn is-white" style={{ padding: '0 10px', fontSize: 14, minWidth: 0, flex: '1 1 0' }} onClick={handleOpenExternalFileModal}>
             <Link2 />
             外部ファイル登録
           </button>
-          <button className="kw-btn is-primary" onClick={startCreate}>
+          <button className="kw-btn is-primary" style={{ padding: '0 10px', fontSize: 14, minWidth: 0, flex: '1 1 0' }} onClick={startCreate}>
             <Plus />
             議事録を登録
           </button>
