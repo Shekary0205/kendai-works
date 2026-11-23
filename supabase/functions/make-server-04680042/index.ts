@@ -941,13 +941,16 @@ app.use('*', async (c, next) => {
 // Capacitorアプリ(https://localhost)など多様なオリジンに対応するため、
 // 環境変数未設定時はリクエスト元のオリジンを動的に許可する
 const ALLOWED_ORIGINS = Deno.env.get('ALLOWED_ORIGINS')?.split(',').map(s => s.trim()).filter(Boolean) || [];
+// 確認用の画面 (Vercel がブランチごとに作るプレビュー)。このプロジェクトのプレビューの URL だけを通す。
+// これが無いと、プレビューからはこの関数を呼べず、会計・案件・年度などが表示されない。
+const PREVIEW_ORIGIN_PATTERN = /^https:\/\/kendai-works-[a-z0-9-]+-shekary0205s-projects\.vercel\.app$/;
 app.use(
   "/*",
   cors({
     origin: (origin) => {
       // 環境変数で明示的に許可オリジンが指定されている場合はそれをチェック
       if (ALLOWED_ORIGINS.length > 0) {
-        return ALLOWED_ORIGINS.includes(origin) ? origin : null;
+        return ALLOWED_ORIGINS.includes(origin) || PREVIEW_ORIGIN_PATTERN.test(origin) ? origin : null;
       }
       // 未指定の場合はリクエスト元オリジンをそのまま返す（認証付きリクエスト対応）
       return origin || '*';
