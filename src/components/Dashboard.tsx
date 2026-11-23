@@ -1729,6 +1729,8 @@ export function Dashboard({
             メンバーと同様にタブバーごと非表示にして機能を全画面で表示する。これに
             より入力時にタブバーが本文へせり上がる問題を根本から回避する。
           - 各タブのモーダル表示中/キーボード表示中も非表示。 */}
+      {/* 注意: このタブバーは、これまで効いていなかった Tailwind クラス(h-14 / justify-around /
+          アイコン18px / 文字5px など)を外して従来の表示サイズに揃えてある。サイズの再設計はデザイン改修で行う。 */}
       <nav className={`bg-white border-t border-gray-200 flex-shrink-0 ${
         keyboardOpen ||
         (activeTab === 'board' && inBoardDetail) ||
@@ -1739,7 +1741,7 @@ export function Dashboard({
         showDeptMembers
         ? 'hidden' : ''
       }`} style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
-        <div className="flex items-center justify-around h-14">
+        <div className="flex items-center">
           {tabs.map(tab => (
             <button
               key={tab.id}
@@ -1749,14 +1751,14 @@ export function Dashboard({
               }`}
             >
               <div className="relative mt-1" style={{ width: '22px', height: '22px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <tab.icon className="w-[18px] h-[18px]" />
+                <tab.icon />
                 {tab.badge > 0 && (
-                  <span className="absolute bg-red-500 text-white rounded-full flex items-center justify-center font-bold" style={{ minWidth: '14px', height: '14px', fontSize: '8px', lineHeight: 1, top: '-4px', right: '-5px', padding: '0 2px' }}>
+                  <span className="absolute bg-red-500 text-white rounded-full flex items-center justify-center" style={{ minWidth: '14px', height: '14px', fontSize: '8px', lineHeight: 1, top: '-4px', right: '-5px', padding: '0 2px' }}>
                     {tab.badge > 9 ? '9+' : tab.badge}
                   </span>
                 )}
               </div>
-              <span className="text-[5px] leading-none mt-0.5 whitespace-nowrap">{tab.label}</span>
+              <span className="mt-0.5 whitespace-nowrap">{tab.label}</span>
             </button>
           ))}
         </div>
