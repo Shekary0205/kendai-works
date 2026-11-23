@@ -16612,6 +16612,17 @@ app.post('/make-server-04680042/accounting/:organizationId/budget-items/:itemId/
   try {
     const approverName = user.user_metadata?.name || 'ユーザー';
 
+    // 自分が登録した予算項目は承認できない（登録と承認を別の人が行う）
+    const { data: target } = await supabase
+      .from('budget_items')
+      .select('created_by')
+      .eq('id', itemId)
+      .eq('organization_id', organizationId)
+      .maybeSingle();
+    if (target && target.created_by === user.id) {
+      return c.json({ error: '自分が登録した予算項目は承認できません。別の管理者・会計担当が承認する必要があります。', code: 'SELF_APPROVAL' }, 403);
+    }
+
     const { data: item, error } = await supabase
       .from('budget_items')
       .update({
@@ -16830,6 +16841,11 @@ app.post('/make-server-04680042/accounting/:organizationId/budget-items/:itemId/
 
     if (!item) {
       return c.json({ error: '削除申請中の予算項目が見つかりません' }, 400);
+    }
+
+    // 削除を申請した本人は承認できない（申請と承認を別の人が行う）
+    if (item.delete_requested_by === user.id) {
+      return c.json({ error: '自分が出した削除申請は承認できません。別の管理者が承認する必要があります。', code: 'SELF_APPROVAL' }, 403);
     }
 
     const { error: deleteError } = await supabase
@@ -17779,6 +17795,11 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/a
       return c.json({ error: '支出伺いが見つからないか、既に処理済みです。' }, 400);
     }
 
+    // 自分が出した支出伺いは承認できない（申請と承認を別の人が行う）
+    if (expense.created_by === user.id) {
+      return c.json({ error: '自分が出した支出伺いは承認できません。別の管理者・会計担当が承認する必要があります。', code: 'SELF_APPROVAL' }, 403);
+    }
+
     // 承認者が見ていた内容の版番号と違えば承認しない（見ていない修正内容を承認させない）
     const expected = await readOptionalBodyKey(c, 'expectedRevision');
     if (expected.provided && !sameRevision(expected.value, expense.revision)) {
@@ -18195,6 +18216,11 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/a
       return c.json({ error: '削除申請中の支出伺いが見つかりません' }, 400);
     }
 
+    // 削除を申請した本人は承認できない（申請と承認を別の人が行う）
+    if (expense.delete_requested_by === user.id) {
+      return c.json({ error: '自分が出した削除申請は承認できません。別の管理者が承認する必要があります。', code: 'SELF_APPROVAL' }, 403);
+    }
+
     // 物理削除
     const { error: deleteError } = await supabase
       .from('expense_requests')
@@ -18548,15 +18574,18 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/s
       return c.json({ error: '決算承認待ちの支出伺いが見つかりません' }, 400);
     }
 
-    // 決算報告をした本人は承認できない
+    // 決算報告をした本人、支出伺いを出した本人は承認できない
     if (expense.settled_by === user.id) {
-      return c.json({ error: '自分が行った決算は承認できません。別の管理者・会計担当が承認する必要があります。' }, 403);
+      return c.json({ error: '自分が行った決算は承認できません。別の管理者・会計担当が承認する必要があります。', code: 'SELF_APPROVAL' }, 403);
+    }
+    if (expense.created_by === user.id) {
+      return c.json({ error: '自分が出した支出伺いの決算は承認できません。別の管理者・会計担当が承認する必要があります。', code: 'SELF_APPROVAL' }, 403);
     }
 
     const approverName = user.user_metadata?.name || 'ユーザー';
     const settledAmount = Number(expense.settled_amount ?? expense.amount);
 
-    const { error: updateError } = await supabase
+    const { data: approvedRows, error: updateError } = await supabase
       .from('expense_requests')
       .update({
         status: 'settled',
@@ -18565,9 +18594,17 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/s
         settlement_approved_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       })
-      .eq('id', expenseId);
+      .eq('id', expenseId)
+      // 取得後に却下・修正などで状態や決算者が変わっていたら承認しない（見ていない決算内容を承認させない）
+      .eq('status', 'settlement_review')
+      .eq('settled_by', expense.settled_by)
+      .eq('settled_amount', expense.settled_amount)
+      .select('id');
 
     if (updateError) throw updateError;
+    if (!approvedRows || approvedRows.length === 0) {
+      return c.json({ error: '決算内容が変わったため承認できませんでした。画面を更新してから再度お試しください', code: 'EXPENSE_CHANGED' }, 409);
+    }
 
     // 作成者・決算者に決算完了通知
     await createNotification(
@@ -19228,7 +19265,7 @@ app.delete('/make-server-04680042/accounting/:organizationId/expenses/:expenseId
   }
 });
 
-// 18. PATCH /accounting/:organizationId/expenses/:expenseId/settle — 決算内容修正（お釣り変更）
+// 18. PATCH /accounting/:organizationId/expenses/:expenseId/settle — 決算内容修正（お釣り変更。修正後は決算承認待ちに戻る）
 app.patch('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/settle', async (c) => {
   const organizationId = c.req.param('organizationId');
   const expenseId = c.req.param('expenseId');
@@ -19290,20 +19327,58 @@ app.patch('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/
       return c.json({ error: 'お釣りが支出金額を超えています' }, 400);
     }
 
-    const settledAmount = Number(expense.amount) - changeAmount;
+    // 買い出し記録がある場合、決算額は記録の合計で決まるので、お釣りの直接修正は受け付けない
+    const { count: purchaseCount } = await supabase
+      .from('expense_purchases')
+      .select('id', { count: 'exact', head: true })
+      .eq('expense_id', expenseId);
+    if ((purchaseCount ?? 0) > 0) {
+      return c.json({ error: '買い出し記録がある支出伺いは、決算額が記録の合計で決まるため、お釣りを直接修正できません' }, 400);
+    }
 
-    const { error: updateError } = await supabase
+    const settledAmount = Number(expense.amount) - changeAmount;
+    const editorName = user.user_metadata?.name || 'ユーザー';
+    const nowIso = new Date().toISOString();
+
+    // 決算済みの内容を変えたら「決算承認待ち」に戻し、修正した本人以外の承認を受け直す
+    // （修正者を決算者として記録するので、決算承認の本人チェックがそのまま効く）
+    const { data: updatedRows, error: updateError } = await supabase
       .from('expense_requests')
       .update({
+        status: 'settlement_review',
         change_amount: changeAmount,
         settled_amount: settledAmount,
-        updated_at: new Date().toISOString(),
+        settled_by: user.id,
+        settled_by_name: editorName,
+        settled_at: nowIso,
+        settlement_approved_by: null,
+        settlement_approved_by_name: null,
+        settlement_approved_at: null,
+        updated_at: nowIso,
       })
-      .eq('id', expenseId);
+      .eq('id', expenseId)
+      .eq('status', 'settled')
+      .eq('revision', Number(expense.revision ?? 0))
+      .select('id');
 
     if (updateError) throw updateError;
+    if (!updatedRows || updatedRows.length === 0) {
+      return c.json({ error: '支出伺いの状態が変わったため修正できませんでした。画面を更新してから再度お試しください', code: 'EXPENSE_CHANGED' }, 409);
+    }
 
-    return c.json({ success: true, settledAmount });
+    const reviewMessage = `支出伺い「${expense.title}」の決算額が${editorName}によって修正されました（¥${Number(expense.settled_amount ?? expense.amount).toLocaleString()} → ¥${settledAmount.toLocaleString()}）。承認をお願いします。`;
+    await notifyAccountants(
+      supabase, organizationId, 'expense_settlement_review',
+      '修正された決算の承認をお願いします', reviewMessage,
+      user.id, editorName, expense.id, 'accounting',
+    );
+    await notifyAdmins(
+      supabase, organizationId, 'expense_settlement_review',
+      '修正された決算の承認をお願いします', reviewMessage,
+      user.id, editorName, expense.id, 'accounting',
+    );
+
+    return c.json({ success: true, settledAmount, status: 'settlement_review' });
   } catch (error) {
     console.error('Settle update error:', error);
     return c.json({ error: '決算内容の修正に失敗しました' }, 500);
