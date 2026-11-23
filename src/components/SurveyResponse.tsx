@@ -22,11 +22,28 @@ interface PublicSurvey {
   sections: Section[];
   is_active: boolean;
   createdByName?: string;
+  anonymous?: boolean;
   organizationName?: string;
 }
 
 const base = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
 const authHeader = { Authorization: `Bearer ${publicAnonKey}` };
+
+// 端末ごとの重複回答防止用に、アンケートごとのランダムな回答者トークンを localStorage に保存する
+function getRespondentToken(token: string): string | null {
+  const storageKey = `survey_respondent_token:${token}`;
+  try {
+    let v = localStorage.getItem(storageKey);
+    if (!v) {
+      v = crypto.randomUUID();
+      localStorage.setItem(storageKey, v);
+    }
+    return v;
+  } catch {
+    // localStorage が使えない環境ではトークンなしで送る (IP 制限のみ有効)
+    return null;
+  }
+}
 
 export function SurveyResponse({ token, onExit }: SurveyResponseProps) {
   const [loading, setLoading] = useState(true);
@@ -61,7 +78,7 @@ export function SurveyResponse({ token, onExit }: SurveyResponseProps) {
   });
 
   const submit = async () => {
-    if (!name.trim()) { alert('お名前を入力してください'); return; }
+    if (!survey?.anonymous && !name.trim()) { alert('お名前を入力してください'); return; }
     // 必須チェック
     for (const sec of survey?.sections || []) {
       for (const q of sec.questions) {
@@ -76,10 +93,12 @@ export function SurveyResponse({ token, onExit }: SurveyResponseProps) {
       const res = await fetch(`${base}/public-survey/${token}/respond`, {
         method: 'POST',
         headers: { ...authHeader, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ respondentName: name.trim(), answers }),
+        body: JSON.stringify({ respondentName: survey?.anonymous ? '' : name.trim(), answers, respondentToken: getRespondentToken(token) }),
       });
       const r = await res.json();
       if (res.ok && r.success) setSubmitted(true);
+      else if (res.status === 429) alert(r.error || '短時間に回答を送信しすぎです。しばらく時間をおいてからもう一度お試しください');
+      else if (res.status === 409) alert(r.error || 'この端末からは既に回答済みです');
       else alert(r.error || '送信に失敗しました');
     } catch (e) {
       console.error('[SurveyResponse] submit error', e);
@@ -144,14 +163,21 @@ export function SurveyResponse({ token, onExit }: SurveyResponseProps) {
 
       {closed ? null : (
         <>
-          {/* 名前 */}
+          {/* 名前（匿名アンケートでは聞かない） */}
           <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-            <label className="block text-sm text-gray-600 mb-2">お名前 <span style={{ color: '#ef4444' }}>*</span></label>
-            <input
-              type="text" value={name} onChange={(e) => setName(e.target.value)} maxLength={100}
-              placeholder="あなたの名前"
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg" style={{ fontSize: '16px' }}
-            />
+            {survey.anonymous ? (
+              <p className="text-sm text-gray-600">この回答は匿名で集計され、名前は保存されません</p>
+            ) : (
+              <>
+                <label className="block text-sm text-gray-600 mb-2">お名前 <span style={{ color: '#ef4444' }}>*</span></label>
+                <input
+                  type="text" value={name} onChange={(e) => setName(e.target.value)} maxLength={100}
+                  placeholder="あなたの名前"
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg" style={{ fontSize: '16px' }}
+                />
+                <p className="text-xs text-gray-500 mt-2">回答者の名前は作成者と閲覧者に表示されます</p>
+              </>
+            )}
           </div>
 
           {/* 設問 */}

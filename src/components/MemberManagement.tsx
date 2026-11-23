@@ -29,6 +29,8 @@ interface MemberManagementProps {
   currentUserId: string;
   currentUserRole: 'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager';
   onBack: () => void;
+  /** 自分が団体から退出した後に呼ぶ (団体一覧から外して団体選択へ戻る) */
+  onLeftOrganization?: () => void;
   onModalOpenChange?: (open: boolean) => void;
 }
 
@@ -39,6 +41,7 @@ export function MemberManagement({
   currentUserId,
   currentUserRole,
   onBack,
+  onLeftOrganization,
   onModalOpenChange,
 }: MemberManagementProps) {
   const [members, setMembers] = useState<Member[]>([]);
@@ -422,7 +425,9 @@ export function MemberManagement({
         setMembers(members.filter(m => m.id !== memberId));
         if (memberId === currentUserId) {
           alert(`${organizationName}から退出しました`);
-          onBack();
+          // 退出した団体のダッシュボードを開いたままにしない
+          if (onLeftOrganization) onLeftOrganization();
+          else onBack();
         } else {
           alert(`${memberName}さんを削除しました`);
         }

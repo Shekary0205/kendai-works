@@ -232,9 +232,14 @@ export async function removeFCMTokenFromServer(): Promise<void> {
   const { data: { session } } = await supabase.auth.getSession();
   if (!session?.access_token) return;
 
+  // この端末のトークンだけを削除する (他の端末のトークンは残す)
+  const getCachedToken = (window as any).__cachedFCMToken;
+  const token = typeof getCachedToken === 'function' ? getCachedToken() : null;
+  const query = token ? `?token=${encodeURIComponent(token)}` : '';
+
   try {
     await fetch(
-      `https://${projectId}.supabase.co/functions/v1/make-server-04680042/push-subscriptions/fcm`,
+      `https://${projectId}.supabase.co/functions/v1/make-server-04680042/push-subscriptions/fcm${query}`,
       {
         method: 'DELETE',
         headers: { 'Authorization': `Bearer ${session.access_token}` },

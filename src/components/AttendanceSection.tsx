@@ -38,6 +38,16 @@ interface AttendanceSectionProps {
   userRole?: 'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager';
 }
 
+// イベントの終了日時 (JST)。終了時刻 <= 開始時刻 (例 22:00〜01:00) は翌日終了として扱う
+function getEventEnd(dateStr: string, startTime?: string, endTime?: string): Date {
+  if (!endTime) return new Date(`${dateStr}T23:59:59+09:00`);
+  const st = (startTime || '').substring(0, 5);
+  const et = endTime.substring(0, 5);
+  const end = new Date(`${dateStr}T${et}:00+09:00`);
+  if (st && et <= st) end.setTime(end.getTime() + 24 * 60 * 60 * 1000);
+  return end;
+}
+
 // イベント配列から自分が参加対象かつ「開催中 / 24h以内開始」のイベントを抽出
 function pickOngoing(rawEvents: any[], currentUserId: string, now: Date): OngoingEvent[] {
   const ongoing: OngoingEvent[] = [];
@@ -48,7 +58,7 @@ function pickOngoing(rawEvents: any[], currentUserId: string, now: Date): Ongoin
     const dateStr = (e.event_date || '').substring(0, 10);
     if (!dateStr) continue;
     const start = new Date(`${dateStr}T${e.start_time || '00:00:00'}+09:00`);
-    const end = new Date(`${dateStr}T${e.end_time || '23:59:59'}+09:00`);
+    const end = getEventEnd(dateStr, e.start_time, e.end_time);
     const isOngoing = now >= start && now <= end;
     const isUpcomingSoon = now < start && (start.getTime() - now.getTime()) <= oneDayMs;
     if (isOngoing || isUpcomingSoon) {
@@ -339,7 +349,7 @@ export function AttendanceSection({ organizationId, currentUserId, userRole = 'm
       setNow(now);
       const crossed = eventsRef.current.some(ev => {
         const start = new Date(`${ev.event_date}T${ev.start_time || '00:00'}:00+09:00`);
-        const end = new Date(`${ev.event_date}T${ev.end_time ? ev.end_time + ':00' : '23:59:59'}+09:00`);
+        const end = getEventEnd(ev.event_date, ev.start_time, ev.end_time);
         return (ev.isUpcoming && now >= start) || (!ev.isUpcoming && now > end);
       });
       if (crossed) {

@@ -1288,6 +1288,99 @@ app.get("/make-server-04680042/health", (c) => {
   return c.json({ status: "ok" });
 });
 
+// ===== 新規登録: メール確認が終わるまで団体のメンバーにしない =====
+// 登録 API は「メール確認前」のアカウントを作るだけにして、団体への所属と既存メンバーへの通知は
+// 確認コードの入力が済んで初めてログインしたとき (GET /users/organizations) に行う。
+// 招待コードを知っているだけで偽のメンバーを作ったり、全員に通知を飛ばしたりできないようにするため。
+const PENDING_MEMBERSHIP_PREFIX = 'pending_membership:';
+// 確認されないまま残っている登録は、この時間が過ぎたら同じ学籍番号での登録で置き換えられる
+// (他人の学籍番号で先に登録されて、本人が登録できなくなるのを防ぐ。確認コードは本人のメールにしか届かない)
+const UNCONFIRMED_SIGNUP_REPLACE_AFTER_MS = 10 * 60 * 1000;
+
+async function findAuthUserByEmail(supabase: any, email: string): Promise<any | null> {
+  const target = email.toLowerCase();
+  for (let page = 1; page <= 20; page++) {
+    const { data, error } = await supabase.auth.admin.listUsers({ page, perPage: 1000 });
+    if (error) throw error;
+    const users = data?.users || [];
+    const hit = users.find((u: any) => (u.email || '').toLowerCase() === target);
+    if (hit) return hit;
+    if (users.length < 1000) break;
+  }
+  return null;
+}
+
+// 未確認アカウントを作る。同じメールの「確認されていない古い登録」があれば消して作り直す。
+async function createUnconfirmedSignupUser(supabase: any, params: { email: string; password: string; user_metadata: Record<string, unknown> }) {
+  const attempt = () => supabase.auth.admin.createUser({ ...params, email_confirm: false });
+  let result = await attempt();
+  if (result.error && /already (been )?registered/i.test(result.error.message || '')) {
+    const existing = await findAuthUserByEmail(supabase, params.email);
+    const createdAt = existing?.created_at ? new Date(existing.created_at).getTime() : Date.now();
+    if (existing && !existing.email_confirmed_at && Date.now() - createdAt > UNCONFIRMED_SIGNUP_REPLACE_AFTER_MS) {
+      console.log('[Signup] replacing stale unconfirmed account:', existing.id);
+      await kv.del(`${PENDING_MEMBERSHIP_PREFIX}${existing.id}`);
+      const { error: delError } = await supabase.auth.admin.deleteUser(existing.id);
+      if (!delError) result = await attempt();
+    }
+  }
+  return result;
+}
+
+// 確認済みのユーザーに、登録時に保留していた団体所属を反映し、既存メンバーへ通知する
+async function finalizePendingMembership(supabase: any, user: any): Promise<void> {
+  if (!user?.email_confirmed_at) return;
+  const key = `${PENDING_MEMBERSHIP_PREFIX}${user.id}`;
+  const pending = await kv.get(key);
+  if (!pending?.organizationId) return;
+
+  const { data: existing } = await supabase
+    .from('organization_members')
+    .select('user_id')
+    .eq('user_id', user.id)
+    .eq('organization_id', pending.organizationId)
+    .maybeSingle();
+
+  if (!existing) {
+    const { error: memberError } = await supabase
+      .from('organization_members')
+      .insert({
+        user_id: user.id,
+        organization_id: pending.organizationId,
+        organization_name: pending.organizationName,
+        role: 'member',
+        invited_by: pending.invitedBy || null,
+      });
+    if (memberError) {
+      // 次回のログインでやり直せるよう、保留情報は残す
+      console.error('[Signup] finalize membership error:', memberError);
+      return;
+    }
+
+    const name = pending.name || user.user_metadata?.name || 'メンバー';
+    const { data: existingMembers } = await supabase
+      .from('organization_members')
+      .select('user_id')
+      .eq('organization_id', pending.organizationId)
+      .neq('user_id', user.id);
+    for (const member of existingMembers || []) {
+      await createNotification(
+        supabase,
+        member.user_id,
+        pending.organizationId,
+        'new_member',
+        '新メンバーが加入しました',
+        `${name}さんが${pending.organizationName}に加入しました`,
+        user.id,
+        name,
+        undefined,
+        '/members'
+      );
+    }
+  }
+  await kv.del(key);
+}
+
 // User registration endpoint
 app.post("/make-server-04680042/auth/signup", async (c) => {
   try {
@@ -1300,11 +1393,8 @@ app.post("/make-server-04680042/auth/signup", async (c) => {
     }
 
     // 大学配布ドメインで終わっているかを念のためサーバー側でも確認
-    // テスト用バックドア: 学籍番号 "shekary02035" のみ @gmail.com を許可
     const expectedDomain = '@takasaki-u.ac.jp';
-    const TEST_BACKDOOR_EMAIL = 'shekary02035@gmail.com';
-    const isBackdoor = email.toLowerCase() === TEST_BACKDOOR_EMAIL;
-    if (!isBackdoor && !email.toLowerCase().endsWith(expectedDomain)) {
+    if (!email.toLowerCase().endsWith(expectedDomain)) {
       return c.json({ error: '学校配布のメールアドレス (学籍番号' + expectedDomain + ') で登録してください' }, 400);
     }
 
@@ -1367,7 +1457,7 @@ app.post("/make-server-04680042/auth/signup", async (c) => {
 
     // ユーザーを作成 (メール認証あり: email_confirm: false で未確認状態にし、
     // フロント側で6桁コードを送信→verifyOtp で本人確認する)
-    const { data, error } = await supabase.auth.admin.createUser({
+    const { data, error } = await createUnconfirmedSignupUser(supabase, {
       email: email,
       password: password,
       user_metadata: {
@@ -1378,7 +1468,6 @@ app.post("/make-server-04680042/auth/signup", async (c) => {
         ...(department ? { department } : {}),
         ...(grade ? { grade } : {}),
       },
-      email_confirm: false,
     });
 
     if (error) {
@@ -1392,47 +1481,14 @@ app.post("/make-server-04680042/auth/signup", async (c) => {
       return c.json({ error: `ユーザー登録エラー: ${error.message}` }, 400);
     }
 
-    // organization_members テーブルに挿入
-    const { error: memberError } = await supabase
-      .from('organization_members')
-      .insert({
-        user_id: data.user.id,
-        organization_id: inviteData.organizationId,
-        organization_name: inviteData.organizationName,
-        role: 'member',
-        invited_by: inviteData.createdBy === 'system' ? null : inviteData.createdBy,
-      });
-
-    if (memberError) {
-      console.error('Member insert error:', memberError);
-      // ユーザーは作成されたが、メンバー登録に失敗した場合も続行
-    }
-
-    // 団体の既存メンバーに新メンバー加入を通知
-    if (!memberError) {
-      const { data: existingMembers } = await supabase
-        .from('organization_members')
-        .select('user_id')
-        .eq('organization_id', inviteData.organizationId)
-        .neq('user_id', data.user.id);
-
-      if (existingMembers && existingMembers.length > 0) {
-        for (const member of existingMembers) {
-          await createNotification(
-            supabase,
-            member.user_id,
-            inviteData.organizationId,
-            'new_member',
-            '新メンバーが加入しました',
-            `${name}さんが${inviteData.organizationName}に加入しました`,
-            data.user.id,
-            name,
-            undefined,
-            '/members'
-          );
-        }
-      }
-    }
+    // 団体への所属と既存メンバーへの通知は、メール確認後の初回ログインで行う (finalizePendingMembership)
+    await kv.set(`${PENDING_MEMBERSHIP_PREFIX}${data.user.id}`, {
+      organizationId: inviteData.organizationId,
+      organizationName: inviteData.organizationName,
+      invitedBy: inviteData.createdBy === 'system' ? null : inviteData.createdBy,
+      name,
+      createdAt: new Date().toISOString(),
+    });
 
     // 招待コードを削除（永続コードは保持）
     if (!inviteData.permanent) {
@@ -2259,6 +2315,323 @@ app.delete("/make-server-04680042/organizations/:organizationId/delete-request",
   }
 });
 
+// =====================
+// 団体削除の実行ロジック
+// 削除対象の台帳 (テーブル / Storage / KV) は docs/data-deletion.md に記載。
+// テーブル・バケット・KV キーを追加したら台帳とこの関数の両方を更新すること。
+// =====================
+
+const ORG_DELETE_CHUNK = 100;
+const ORG_DELETE_PAGE = 1000;
+const ORG_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function orgDeleteChunks<T>(arr: T[], size = ORG_DELETE_CHUNK): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
+  return out;
+}
+
+// 条件に合う行を全件取得する (ページング)。エラーは例外にして呼び出し側で記録する。
+async function orgDeleteSelectAll(supabase: any, table: string, select: string, col: string, vals: string[]): Promise<any[]> {
+  const rows: any[] = [];
+  for (const chunk of orgDeleteChunks(vals)) {
+    for (let from = 0; ; from += ORG_DELETE_PAGE) {
+      const { data, error } = await supabase.from(table).select(select).in(col, chunk).range(from, from + ORG_DELETE_PAGE - 1);
+      if (error) throw new Error(`${table} 取得: ${error.message}`);
+      rows.push(...(data || []));
+      if (!data || data.length < ORG_DELETE_PAGE) break;
+    }
+  }
+  return rows;
+}
+
+async function orgDeleteIds(supabase: any, table: string, col: string, vals: string[]): Promise<string[]> {
+  if (vals.length === 0) return [];
+  return (await orgDeleteSelectAll(supabase, table, 'id', col, vals)).map((r) => r.id);
+}
+
+// col IN (vals) の行を削除する。vals が空なら何もしない。
+async function orgDeleteIn(supabase: any, table: string, col: string, vals: string[]): Promise<void> {
+  for (const chunk of orgDeleteChunks(vals)) {
+    const { error } = await supabase.from(table).delete().in(col, chunk);
+    if (error) throw new Error(`${table} 削除: ${error.message}`);
+  }
+}
+
+// Storage のプレフィックス配下のファイルパスを再帰的に列挙する
+async function orgDeleteListStorage(supabase: any, bucket: string, prefix: string, depth = 0): Promise<string[]> {
+  if (depth > 6) return [];
+  const paths: string[] = [];
+  for (let offset = 0; ; offset += ORG_DELETE_PAGE) {
+    const { data, error } = await supabase.storage.from(bucket).list(prefix, { limit: ORG_DELETE_PAGE, offset });
+    if (error) throw new Error(`${bucket} 一覧取得: ${error.message}`);
+    for (const entry of data || []) {
+      const full = `${prefix}/${entry.name}`;
+      // id が null のエントリはフォルダ
+      if (entry.id === null || entry.id === undefined) {
+        paths.push(...await orgDeleteListStorage(supabase, bucket, full, depth + 1));
+      } else {
+        paths.push(full);
+      }
+    }
+    if (!data || data.length < ORG_DELETE_PAGE) break;
+  }
+  return paths;
+}
+
+async function orgDeleteRemoveStorage(supabase: any, bucket: string, paths: string[]): Promise<void> {
+  for (const chunk of orgDeleteChunks(Array.from(new Set(paths.filter(Boolean))))) {
+    const { error } = await supabase.storage.from(bucket).remove(chunk);
+    if (error) throw new Error(`${bucket} 削除: ${error.message}`);
+  }
+}
+
+// KV の key プレフィックスに一致する行を (key, value) で取得する。LIKE の _ と % はエスケープする。
+async function orgDeleteKvScan(supabase: any, prefix: string): Promise<{ key: string; value: any }[]> {
+  const pattern = prefix.replace(/[\\%_]/g, (m) => `\\${m}`) + '%';
+  const rows: { key: string; value: any }[] = [];
+  for (let from = 0; ; from += ORG_DELETE_PAGE) {
+    const { data, error } = await supabase.from('kv_store_04680042').select('key, value').like('key', pattern).range(from, from + ORG_DELETE_PAGE - 1);
+    if (error) throw new Error(`KV 検索(${prefix}): ${error.message}`);
+    rows.push(...(data || []));
+    if (!data || data.length < ORG_DELETE_PAGE) break;
+  }
+  return rows;
+}
+
+// 団体のデータ (団体本体・メンバー行を除く) をすべて削除する。失敗した項目は failures に追加する。
+// 削除順: 子テーブル → 親テーブル → Storage → KV。
+async function purgeOrganizationData(supabase: any, organizationId: string, failures: string[]): Promise<void> {
+  const org = organizationId;
+  const step = async (label: string, fn: () => Promise<void>) => {
+    try {
+      await fn();
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.error(`[OrgDelete] ${label} 失敗:`, msg);
+      failures.push(`${label} (${msg})`);
+    }
+  };
+  const delEq = async (table: string, col: string, val: string = org) => {
+    const { error } = await supabase.from(table).delete().eq(col, val);
+    if (error) throw new Error(`${table} 削除: ${error.message}`);
+  };
+
+  // --- 0. Storage の削除対象を DB 行が消える前に収集 (プレフィックス外に保存された古いパス対策) ---
+  const explicitPaths: Record<string, string[]> = { 'receipts': [], 'meeting-minutes': [], 'manuals': [], 'chat-files': [] };
+  await step('Storage パス収集', async () => {
+    const fromTable = async (table: string, select: string, bucket: string, pick: (r: any) => (string | null | undefined)[]) => {
+      const rows = await orgDeleteSelectAll(supabase, table, select, 'organization_id', [org]);
+      for (const r of rows) for (const p of pick(r)) if (p) explicitPaths[bucket].push(p);
+    };
+    await fromTable('expense_receipts', 'file_path', 'receipts', (r) => [r.file_path]);
+    await fromTable('meeting_minutes', 'pdf_path, image_paths', 'meeting-minutes', (r) => [r.pdf_path, ...(r.image_paths || [])]);
+    await fromTable('board_posts', 'image_paths', 'meeting-minutes', (r) => r.image_paths || []);
+    await fromTable('manuals', 'file_path', 'manuals', (r) => [r.file_path]);
+    await fromTable('chat_messages', 'file_path', 'chat-files', (r) => [r.file_path]);
+    await fromTable('user_stamps', 'file_path', 'chat-files', (r) => [r.file_path]);
+  });
+
+  // --- 1. 子テーブル → 親テーブル (ID を実クエリで解決してから .in() で削除) ---
+  await step('ToDo 関連', async () => {
+    const todoIds = await orgDeleteIds(supabase, 'todos', 'organization_id', [org]);
+    for (const t of ['todo_comments', 'todo_assignees', 'subtasks']) await orgDeleteIn(supabase, t, 'todo_id', todoIds);
+    await delEq('todo_comments', 'organization_id');
+    await delEq('todos', 'organization_id');
+    await delEq('todo_categories', 'organization_id');
+  });
+
+  await step('プロジェクト関連', async () => {
+    const projectIds = await orgDeleteIds(supabase, 'projects', 'organization_id', [org]);
+    const taskIds = await orgDeleteIds(supabase, 'project_tasks', 'project_id', projectIds);
+    await orgDeleteIn(supabase, 'task_assignees', 'task_id', taskIds);
+    await orgDeleteIn(supabase, 'task_comments', 'task_id', taskIds);
+    await orgDeleteIn(supabase, 'project_tasks', 'project_id', projectIds);
+    const noteIds = await orgDeleteIds(supabase, 'project_notes', 'project_id', projectIds);
+    await orgDeleteIn(supabase, 'project_note_comments', 'note_id', noteIds);
+    await orgDeleteIn(supabase, 'project_notes', 'project_id', projectIds);
+    await orgDeleteIn(supabase, 'project_assignees', 'project_id', projectIds);
+    await orgDeleteIn(supabase, 'project_comments', 'project_id', projectIds);
+    await delEq('projects', 'organization_id');
+  });
+
+  await step('イベント関連', async () => {
+    const eventIds = await orgDeleteIds(supabase, 'events', 'organization_id', [org]);
+    for (const t of ['event_attendance', 'event_comments', 'event_hopefuls', 'event_participants', 'event_shared_organizations', 'event_minute_links']) {
+      await orgDeleteIn(supabase, t, 'event_id', eventIds);
+    }
+    await delEq('event_minute_links', 'organization_id');
+    // 他団体のイベントがこの団体に共有されている行
+    await delEq('event_shared_organizations', 'shared_organization_id');
+    await delEq('events', 'organization_id');
+  });
+
+  await step('議事録', async () => {
+    await delEq('meeting_minute_drafts', 'organization_id');
+    await delEq('meeting_minutes', 'organization_id');
+    await delEq('meeting_minute_categories', 'organization_id');
+  });
+
+  await step('掲示板', async () => {
+    const postIds = await orgDeleteIds(supabase, 'board_posts', 'organization_id', [org]);
+    await orgDeleteIn(supabase, 'board_comments', 'board_post_id', postIds);
+    await orgDeleteIn(supabase, 'board_reactions', 'post_id', postIds);
+    await delEq('board_reactions', 'organization_id');
+    await delEq('board_posts', 'organization_id');
+  });
+
+  await step('お知らせ', async () => {
+    const annIds = await orgDeleteIds(supabase, 'organization_announcements', 'organization_id', [org]);
+    await orgDeleteIn(supabase, 'announcement_reactions', 'announcement_id', annIds);
+    await orgDeleteIn(supabase, 'announcement_reads', 'announcement_id', annIds);
+    await delEq('announcement_reactions', 'organization_id');
+    await delEq('announcement_reads', 'organization_id');
+    await delEq('organization_announcements', 'organization_id');
+  });
+
+  await step('備品', async () => {
+    const eqIds = await orgDeleteIds(supabase, 'equipment', 'organization_id', [org]);
+    await orgDeleteIn(supabase, 'equipment_history', 'equipment_id', eqIds);
+    await delEq('equipment_history', 'organization_id');
+    await delEq('equipment', 'organization_id');
+    await delEq('equipment_categories', 'organization_id');
+  });
+
+  await step('マニュアル', async () => {
+    const manualIds = await orgDeleteIds(supabase, 'manuals', 'organization_id', [org]);
+    await orgDeleteIn(supabase, 'manual_shared_members', 'manual_id', manualIds);
+    await delEq('manuals', 'organization_id');
+    await delEq('manual_categories', 'organization_id');
+  });
+
+  await step('会計 (予算・経費・領収書・収入)', async () => {
+    const expenseIds = await orgDeleteIds(supabase, 'expense_requests', 'organization_id', [org]);
+    await orgDeleteIn(supabase, 'expense_receipts', 'expense_id', expenseIds);
+    await orgDeleteIn(supabase, 'expense_purchases', 'expense_id', expenseIds);
+    await delEq('expense_receipts', 'organization_id');
+    await delEq('expense_purchases', 'organization_id');
+    await delEq('expense_requests', 'organization_id');
+    await delEq('income_receipts', 'organization_id');
+    await delEq('income_receipt_settings', 'organization_id');
+    await delEq('income_reports', 'organization_id');
+    await delEq('budget_items', 'organization_id');
+    await delEq('expense_categories', 'organization_id');
+  });
+
+  await step('チャット', async () => {
+    const msgIds = await orgDeleteIds(supabase, 'chat_messages', 'organization_id', [org]);
+    await orgDeleteIn(supabase, 'chat_message_reactions', 'message_id', msgIds);
+    await delEq('chat_messages', 'organization_id');
+    const groupIds = await orgDeleteIds(supabase, 'chat_groups', 'organization_id', [org]);
+    const gMsgIds = await orgDeleteIds(supabase, 'chat_group_messages', 'group_id', groupIds);
+    await orgDeleteIn(supabase, 'chat_group_message_reactions', 'message_id', gMsgIds);
+    await orgDeleteIn(supabase, 'chat_group_message_reads', 'message_id', gMsgIds);
+    await orgDeleteIn(supabase, 'chat_group_messages', 'group_id', groupIds);
+    await orgDeleteIn(supabase, 'chat_group_members', 'group_id', groupIds);
+    await delEq('chat_groups', 'organization_id');
+  });
+
+  await step('スタンプ', async () => { await delEq('user_stamps', 'organization_id'); });
+
+  await step('日程調整', async () => {
+    const pollIds = await orgDeleteIds(supabase, 'schedule_polls', 'organization_id', [org]);
+    await orgDeleteIn(supabase, 'schedule_poll_responses', 'poll_id', pollIds);
+    await delEq('schedule_polls', 'organization_id');
+  });
+
+  await step('アンケートフォーム (DB)', async () => {
+    const formIds = await orgDeleteIds(supabase, 'survey_forms', 'organization_id', [org]);
+    await orgDeleteIn(supabase, 'survey_form_responses', 'survey_id', formIds);
+    await delEq('survey_form_responses', 'organization_id');
+    await delEq('survey_forms', 'organization_id');
+    await delEq('shared_surveys', 'source_organization_id');
+    await delEq('shared_surveys', 'target_organization_id');
+  });
+
+  await step('Gmail / Drive / ログ', async () => {
+    const approvalIds = await orgDeleteIds(supabase, 'gmail_draft_approvals', 'organization_id', [org]);
+    await orgDeleteIn(supabase, 'gmail_draft_approval_grants', 'approval_id', approvalIds);
+    for (const t of [
+      'gmail_draft_approvals', 'gmail_unreplied_dismissed', 'organization_gmail_tokens',
+      'drive_access_log', 'google_login_records', 'organization_drive_pins', 'organization_drive_settings',
+      'organization_totp_secrets',
+    ]) await delEq(t, 'organization_id');
+  });
+
+  await step('通知 / プッシュ購読', async () => {
+    await delEq('notifications', 'organization_id');
+    await delEq('push_subscriptions', 'organization_id');
+  });
+
+  await step('部署', async () => {
+    await delEq('organization_member_departments', 'organization_id');
+    await delEq('organization_departments', 'organization_id');
+  });
+
+  // 旧 uuid 系テーブル (団体 ID が UUID 形式のときのみ。非 UUID を渡すと型エラーになるため)
+  if (ORG_UUID_RE.test(org)) {
+    await step('旧テーブル (chat_rooms / members / notification_recipients)', async () => {
+      await delEq('notification_recipients', 'org_id');
+      await delEq('chat_rooms', 'org_id');
+      await delEq('members', 'org_id');
+    });
+  }
+
+  // --- 2. Storage (団体 ID プレフィックス配下 + DB に記録されていたパス) ---
+  const buckets = ['receipts', 'meeting-minutes', 'manuals', 'equipment', 'chat-files', 'survey-files'];
+  for (const bucket of buckets) {
+    await step(`Storage(${bucket})`, async () => {
+      const listed = await orgDeleteListStorage(supabase, bucket, org);
+      await orgDeleteRemoveStorage(supabase, bucket, [...listed, ...(explicitPaths[bucket] || [])]);
+    });
+  }
+
+  // --- 3. KV ---
+  await step('KV (アンケート)', async () => {
+    const surveys = (await kv.get(`surveys:${org}`)) || [];
+    const keys: string[] = [`surveys:${org}`];
+    for (const s of Array.isArray(surveys) ? surveys : []) {
+      // 回答は旧配列 (survey_responses:{id}) と 1 件 1 キー (survey_response:{id}:{responseId}) の両方を消す
+      if (s?.id) await deleteSurveyResponses(s.id);
+      if (s?.public_token) keys.push(`survey_token:${s.public_token}`);
+    }
+    for (const chunk of orgDeleteChunks(keys)) await kv.mdel(chunk);
+  });
+
+  await step('KV (招待コード・招待リンク)', async () => {
+    const keys: string[] = [];
+    const codes = (await kv.get(`org_invite_codes:${org}`)) || [];
+    for (const code of Array.isArray(codes) ? codes : []) keys.push(`invite_code:${code}`);
+    const links = (await kv.get(`org_invite_links:${org}`)) || [];
+    for (const token of Array.isArray(links) ? links : []) keys.push(`invite_link:${token}`);
+    keys.push(`org_invite_codes:${org}`, `org_invite_links:${org}`);
+    for (const chunk of orgDeleteChunks(keys)) await kv.mdel(chunk);
+  });
+
+  await step('KV (団体間接続)', async () => {
+    const targets = (await kv.get(`org_connections:${org}`)) || [];
+    const keys: string[] = [`org_connections:${org}`];
+    for (const t of Array.isArray(targets) ? targets : []) {
+      keys.push(`org_connection:${org}:${t}`, `org_connection:${t}:${org}`);
+      // 相手団体の接続リストからこの団体を外す
+      const list = (await kv.get(`org_connections:${t}`)) || [];
+      if (Array.isArray(list) && list.includes(org)) {
+        await kv.set(`org_connections:${t}`, list.filter((id: string) => id !== org));
+      }
+    }
+    // 接続コード (値の organizationId が一致するもの)
+    for (const row of await orgDeleteKvScan(supabase, 'org_connection_code:')) {
+      if (row.value?.organizationId === org) keys.push(row.key);
+    }
+    for (const chunk of orgDeleteChunks(keys)) await kv.mdel(chunk);
+  });
+
+  await step('KV (タスク履歴)', async () => {
+    const rows = await orgDeleteKvScan(supabase, `task_history:${org}:`);
+    for (const chunk of orgDeleteChunks(rows.map((r) => r.key))) await kv.mdel(chunk);
+  });
+}
+
 // 団体削除実行
 app.post("/make-server-04680042/organizations/:organizationId/delete-execute", async (c) => {
   try {
@@ -2314,126 +2687,80 @@ app.post("/make-server-04680042/organizations/:organizationId/delete-execute", a
       return c.json({ error: 'まだ全員の承認が完了していません' }, 400);
     }
 
-    // 団体に関連するすべてのデータを削除
     console.log(`Starting organization deletion: ${organizationId}`);
 
-    // 1. 団体メンバーのuser_metadataからorganizationIdを削除
-    const { data: members } = await supabase
+    // user_metadata の掃除に使うため、メンバー一覧を先に取得しておく
+    const { data: members, error: membersError } = await supabase
       .from('organization_members')
       .select('user_id')
       .eq('organization_id', organizationId);
-
-    if (members) {
-      for (const member of members) {
-        const { data: { user: memberUser } } = await supabase.auth.admin.getUserById(member.user_id);
-        if (memberUser) {
-          const currentOrgs = memberUser.user_metadata?.organizations || [];
-          const newOrgs = currentOrgs.filter((id: string) => id !== organizationId);
-          await supabase.auth.admin.updateUserById(member.user_id, {
-            user_metadata: {
-              ...memberUser.user_metadata,
-              organizations: newOrgs,
-            },
-          });
-        }
-      }
+    if (membersError) {
+      return c.json({ error: `団体メンバーの取得に失敗したため削除を中止しました: ${membersError.message}` }, 500);
     }
 
-    // 2. todos関連データ削除
-    await supabase.from('todo_comments').delete().eq('todo_id',
-      supabase.from('todos').select('id').eq('organization_id', organizationId)
-    );
-    await supabase.from('todo_assignees').delete().eq('todo_id',
-      supabase.from('todos').select('id').eq('organization_id', organizationId)
-    );
-    await supabase.from('subtasks').delete().eq('todo_id',
-      supabase.from('todos').select('id').eq('organization_id', organizationId)
-    );
-    await supabase.from('todos').delete().eq('organization_id', organizationId);
+    // 団体のデータ (DB・Storage・KV) をすべて削除。失敗項目は failures に集める
+    const failures: string[] = [];
+    await purgeOrganizationData(supabase, organizationId, failures);
 
-    // 3. プロジェクト関連データ削除
-    const { data: projects } = await supabase
-      .from('projects')
-      .select('id')
-      .eq('organization_id', organizationId);
-
-    if (projects) {
-      for (const project of projects) {
-        await supabase.from('task_assignees').delete().eq('task_id',
-          supabase.from('project_tasks').select('id').eq('project_id', project.id)
-        );
-        await supabase.from('task_comments').delete().eq('task_id',
-          supabase.from('project_tasks').select('id').eq('project_id', project.id)
-        );
-        await supabase.from('project_tasks').delete().eq('project_id', project.id);
-      }
+    // 途中で失敗した場合は団体本体とメンバーを残す (管理者が再実行できるように)
+    if (failures.length > 0) {
+      console.error('Organization deletion incomplete:', { organizationId, failures });
+      return c.json({
+        error: `団体データの削除を完了できませんでした。次の項目で失敗しました: ${failures.join(' / ')}。団体は削除されていません。時間をおいて再度お試しください。`,
+        failures,
+      }, 500);
     }
-    await supabase.from('projects').delete().eq('organization_id', organizationId);
 
-    // 4. イベント削除
-    await supabase.from('events').delete().eq('organization_id', organizationId);
+    // 最後にメンバーと団体本体を削除
+    const finalFailures: string[] = [];
+    {
+      const { error } = await supabase.from('organization_members').delete().eq('organization_id', organizationId);
+      if (error) finalFailures.push(`団体メンバー (${error.message})`);
+    }
+    if (finalFailures.length === 0 && ORG_UUID_RE.test(organizationId)) {
+      const { error } = await supabase.from('organizations').delete().eq('id', organizationId);
+      if (error) finalFailures.push(`団体本体 (${error.message})`);
+    }
+    if (finalFailures.length > 0) {
+      console.error('Organization deletion final step failed:', { organizationId, finalFailures });
+      return c.json({
+        error: `団体データの削除を完了できませんでした。次の項目で失敗しました: ${finalFailures.join(' / ')}。時間をおいて再度お試しください。`,
+        failures: finalFailures,
+      }, 500);
+    }
 
-    // 5. 備品削除
-    await supabase.from('equipment').delete().eq('organization_id', organizationId);
-
-    // 6. マニュアル削除
-    await supabase.from('manuals').delete().eq('organization_id', organizationId);
-
-    // 7. アンケート削除
+    // 削除リクエストを削除
     try {
-      const orgSurveys = (await kv.get(`surveys:${organizationId}`)) || [];
-      const surveyKeys: string[] = [`surveys:${organizationId}`];
-      for (const s of orgSurveys) {
-        if (s?.id) surveyKeys.push(`survey_responses:${s.id}`);
-        if (s?.public_token) surveyKeys.push(`survey_token:${s.public_token}`);
-      }
-      await kv.mdel(surveyKeys);
+      await kv.del(deleteRequestKey);
     } catch (e) {
-      console.error('アンケート削除エラー:', e);
+      console.error('削除リクエストの削除に失敗:', e);
     }
 
-    // 8. チャットメッセージ削除
-    await supabase.from('chat_messages').delete().eq('organization_id', organizationId);
-
-    // 9. グループチャット関連削除
-    const { data: groups } = await supabase
-      .from('chat_groups')
-      .select('id')
-      .eq('organization_id', organizationId);
-
-    if (groups) {
-      for (const group of groups) {
-        await supabase.from('chat_group_members').delete().eq('group_id', group.id);
-        await supabase.from('chat_group_messages').delete().eq('group_id', group.id);
+    // 各メンバーの user_metadata から団体 ID を外す (失敗しても団体データは削除済みのため警告として返す)
+    const warnings: string[] = [];
+    for (const member of members || []) {
+      try {
+        const { data: { user: memberUser } } = await supabase.auth.admin.getUserById(member.user_id);
+        if (!memberUser) continue;
+        const currentOrgs = memberUser.user_metadata?.organizations || [];
+        const newOrgs = currentOrgs.filter((id: string) => id !== organizationId);
+        const { error: updateError } = await supabase.auth.admin.updateUserById(member.user_id, {
+          user_metadata: { ...memberUser.user_metadata, organizations: newOrgs },
+        });
+        if (updateError) throw new Error(updateError.message);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        console.error('メンバーのメタデータ更新エラー:', member.user_id, msg);
+        warnings.push(`ユーザー ${member.user_id} のメタデータ更新 (${msg})`);
       }
     }
-    await supabase.from('chat_groups').delete().eq('organization_id', organizationId);
-
-    // 10. 通知削除
-    await supabase.from('notifications').delete().eq('organization_id', organizationId);
-
-    // 11. カテゴリー削除
-    await supabase.from('categories').delete().eq('organization_id', organizationId);
-
-    // 12. 招待コード削除
-    const orgCodesKey = `org_invite_codes:${organizationId}`;
-    const orgCodes = await kv.get(orgCodesKey) || [];
-    for (const code of orgCodes) {
-      await kv.del(`invite_code:${code}`);
-    }
-    await kv.del(orgCodesKey);
-
-    // 13. 団体メンバー削除（最後に実行）
-    await supabase.from('organization_members').delete().eq('organization_id', organizationId);
-
-    // 14. 削除リクエストを削除
-    await kv.del(deleteRequestKey);
 
     console.log(`Organization deleted: ${organizationId}`);
 
     return c.json({
       success: true,
       message: '団体を削除しました',
+      ...(warnings.length > 0 ? { warnings } : {}),
     });
 
   } catch (error) {
@@ -2876,8 +3203,11 @@ app.get("/make-server-04680042/organizations/:organizationId/departments/:depart
     const endedEvents = (events || []).filter((e: any) => {
       // 終了時刻が現在より前のもの (= 開催済み) のみ対象
       const dateStr = (e.event_date || '').substring(0, 10);
-      const endIso = `${dateStr}T${e.end_time || '23:59:59'}+09:00`;
-      return new Date(endIso).toISOString() < nowIso;
+      // 終了 <= 開始 の日またぎイベントは翌日終了として扱う
+      const endAt = e.start_time && e.end_time
+        ? getEventWindow(dateStr, e.start_time, e.end_time).end
+        : new Date(`${dateStr}T${e.end_time || '23:59:59'}+09:00`);
+      return endAt.toISOString() < nowIso;
     });
 
     // 限定公開 (participants_only) のイベントは作成者と参加者にだけ見せる (一覧 GET /events/:organizationId の
@@ -3032,6 +3362,34 @@ app.delete("/make-server-04680042/meeting-minute-categories/:organizationId/:cat
     if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
     if (membership.role !== 'admin') {
       return c.json({ error: 'カテゴリの削除は管理者のみ可能です' }, 403);
+    }
+
+    // カテゴリ名を取得し、このカテゴリを使っている議事録があれば削除させない
+    // (議事録はカテゴリ名の文字列で紐付くため、削除すると一覧から開けなくなる)
+    const { data: category, error: categoryError } = await supabase
+      .from('meeting_minute_categories')
+      .select('name')
+      .eq('id', categoryId)
+      .eq('organization_id', organizationId)
+      .maybeSingle();
+    if (categoryError) {
+      console.error('Fetch category error:', categoryError);
+      return c.json({ error: 'カテゴリの削除に失敗しました' }, 500);
+    }
+    if (!category) return c.json({ error: 'カテゴリが見つかりません' }, 404);
+
+    const { data: minutesUsingCategory, error: usageError } = await supabase
+      .from('meeting_minutes')
+      .select('id')
+      .eq('organization_id', organizationId)
+      .eq('department', category.name)
+      .limit(1);
+    if (usageError) {
+      console.error('Check category usage error:', usageError);
+      return c.json({ error: 'カテゴリの削除に失敗しました' }, 500);
+    }
+    if (minutesUsingCategory && minutesUsingCategory.length > 0) {
+      return c.json({ error: 'このカテゴリを使用している議事録があるため削除できません' }, 400);
     }
 
     const { error } = await supabase
@@ -3897,7 +4255,7 @@ app.delete("/make-server-04680042/meeting-minutes/:organizationId/:minuteId", as
     if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
 
     const { data: minute } = await supabase
-      .from('meeting_minutes').select('created_by, pdf_path')
+      .from('meeting_minutes').select('created_by, pdf_path, image_paths')
       .eq('id', minuteId).eq('organization_id', organizationId).maybeSingle();
     if (!minute) return c.json({ error: '議事録が見つかりません' }, 404);
     // 作成者または管理者のみ削除可
@@ -3905,15 +4263,27 @@ app.delete("/make-server-04680042/meeting-minutes/:organizationId/:minuteId", as
       return c.json({ error: '削除権限がありません' }, 403);
     }
 
-    if (minute.pdf_path) {
-      await supabase.storage.from('meeting-minutes').remove([minute.pdf_path]);
-    }
+    // 先に DB 行を削除する (失敗したときに PDF だけ失われないように)
     const { error: delErr } = await supabase
       .from('meeting_minutes').delete()
       .eq('id', minuteId).eq('organization_id', organizationId);
     if (delErr) {
       console.error('Delete minute error:', delErr);
       return c.json({ error: '削除に失敗しました' }, 500);
+    }
+
+    // 行を消した後に PDF と添付画像を Storage から削除する。失敗はログのみで、リクエストは失敗させない
+    const storagePaths: string[] = [
+      ...(minute.pdf_path ? [minute.pdf_path] : []),
+      ...(Array.isArray(minute.image_paths) ? (minute.image_paths as string[]) : []),
+    ].filter((p) => typeof p === 'string' && p);
+    if (storagePaths.length > 0) {
+      try {
+        const { error: removeErr } = await supabase.storage.from('meeting-minutes').remove(storagePaths);
+        if (removeErr) console.error('[Minutes] storage remove error:', removeErr, storagePaths);
+      } catch (e) {
+        console.error('[Minutes] storage remove exception:', e, storagePaths);
+      }
     }
     return c.json({ success: true });
   } catch (error: any) {
@@ -4394,6 +4764,20 @@ app.post("/make-server-04680042/board/:organizationId/:postId/react", async (c) 
   }
 });
 
+// 指定したメンバーが団体の「最後の管理者」かどうか。
+// 管理者が 0 人になると、招待コードの発行・役割変更・団体削除が誰もできず復旧できなくなるため、
+// 退出・除外・降格の前に確認する。
+async function isLastOrgAdmin(supabase: any, organizationId: string, userId: string): Promise<boolean> {
+  const { data: admins, error } = await supabase
+    .from('organization_members')
+    .select('user_id')
+    .eq('organization_id', organizationId)
+    .eq('role', 'admin');
+  if (error) throw error;
+  const list = (admins || []) as Array<{ user_id: string }>;
+  return list.some((a) => a.user_id === userId) && list.length <= 1;
+}
+
 // メンバーロール変更エンドポイント
 app.put("/make-server-04680042/organizations/:organizationId/members/:userId", async (c) => {
   try {
@@ -4443,8 +4827,17 @@ app.put("/make-server-04680042/organizations/:organizationId/members/:userId", a
       .eq('organization_id', organizationId)
       .single();
 
+    if (!targetMembership) {
+      return c.json({ error: 'メンバーが見つかりません' }, 404);
+    }
+
     const oldRole = targetMembership?.role;
     const orgName = targetMembership?.organization_name || '団体';
+
+    // 最後の管理者を管理者以外に変えると、団体を管理できる人がいなくなるので止める
+    if (oldRole === 'admin' && role !== 'admin' && await isLastOrgAdmin(supabase, organizationId, targetUserId)) {
+      return c.json({ error: 'この団体の管理者がいなくなるため、役割を変更できません。先に別のメンバーを管理者にしてください。', code: 'LAST_ADMIN' }, 400);
+    }
 
     // ターゲットユーザーのロールを更新
     const { error: updateError } = await supabase
@@ -4525,6 +4918,16 @@ app.delete("/make-server-04680042/organizations/:organizationId/members/:userId"
       if (!requesterMembership || requesterMembership.role !== 'admin') {
         return c.json({ error: '権限がありません' }, 403);
       }
+    }
+
+    // 最後の管理者は退出・除外できない (団体を管理できる人がいなくなるため。アカウント削除と同じ扱い)
+    if (await isLastOrgAdmin(supabase, organizationId, targetUserId)) {
+      return c.json({
+        error: user.id === targetUserId
+          ? 'あなたはこの団体の唯一の管理者のため退出できません。先に別のメンバーを管理者にしてください。'
+          : 'この団体の唯一の管理者のため削除できません。',
+        code: 'LAST_ADMIN',
+      }, 400);
     }
 
     // organization_members から削除
@@ -4648,6 +5051,13 @@ app.get("/make-server-04680042/users/organizations", async (c) => {
 
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // メール確認後の初回ログイン: 登録時に保留した団体所属を反映する (失敗しても一覧の取得は続ける)
+    try {
+      await finalizePendingMembership(supabase, user);
+    } catch (e) {
+      console.error('[Signup] finalize pending membership failed:', e);
     }
 
     // ユーザーの所属団体を取得
@@ -4977,6 +5387,32 @@ app.get("/make-server-04680042/events/:organizationId", async (c) => {
 });
 
 // イベント作成エンドポイント
+// イベントの入力検証（作成・更新で共通）。問題があればエラーメッセージ、なければ null を返す
+// 終了時刻が開始時刻より前（例 22:00〜01:00）は翌日終了として許可し、開始 = 終了のみ拒否する
+function validateEventFields(title: unknown, date: unknown, startTime: unknown, endTime: unknown): string | null {
+  if (typeof title !== 'string' || !title.trim()) return 'タイトルを入力してください';
+  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return '日付の形式が正しくありません (YYYY-MM-DD)';
+  const d = new Date(`${date}T00:00:00Z`);
+  if (Number.isNaN(d.getTime()) || d.toISOString().substring(0, 10) !== date) return '日付が正しくありません';
+  // DB の値をそのまま送り返す画面もあるため、秒付き (HH:MM:SS) も受け付ける
+  const timeRe = /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/;
+  if (typeof startTime !== 'string' || !timeRe.test(startTime)) return '開始時刻の形式が正しくありません (HH:MM)';
+  if (typeof endTime !== 'string' || !timeRe.test(endTime)) return '終了時刻の形式が正しくありません (HH:MM)';
+  if (startTime.substring(0, 5) === endTime.substring(0, 5)) return '開始時刻と終了時刻が同じです';
+  return null;
+}
+
+// イベントの開始・終了日時（JST）。終了 <= 開始 のときは翌日終了として扱う
+function getEventWindow(eventDate: string, startTime: string, endTime: string): { start: Date; end: Date } {
+  const date = eventDate.substring(0, 10);
+  const st = startTime.substring(0, 5);
+  const et = endTime.substring(0, 5);
+  const start = new Date(`${date}T${st}:00+09:00`);
+  let end = new Date(`${date}T${et}:00+09:00`);
+  if (et <= st) end = new Date(end.getTime() + 24 * 60 * 60 * 1000);
+  return { start, end };
+}
+
 app.post("/make-server-04680042/events/:organizationId", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
@@ -4991,6 +5427,10 @@ app.post("/make-server-04680042/events/:organizationId", async (c) => {
 
     if (!title || !date || !startTime || !endTime) {
       return c.json({ error: '必要な情報が不足しています' }, 400);
+    }
+    const fieldError = validateEventFields(title, date, startTime, endTime);
+    if (fieldError) {
+      return c.json({ error: fieldError }, 400);
     }
 
     const supabase = createClient(
@@ -5068,6 +5508,10 @@ app.post("/make-server-04680042/events/:organizationId", async (c) => {
 
       if (participantError) {
         console.error('Participant insert error:', participantError);
+        // 参加者のいないイベントを残さないよう、作成したイベントごと取り消す
+        await supabase.from('event_participants').delete().eq('event_id', event.id);
+        await supabase.from('events').delete().eq('id', event.id);
+        return c.json({ error: '参加者の登録に失敗したため、イベントを作成できませんでした。もう一度お試しください' }, 500);
       }
     }
 
@@ -5084,6 +5528,11 @@ app.post("/make-server-04680042/events/:organizationId", async (c) => {
 
       if (sharedError) {
         console.error('Shared org insert error:', sharedError);
+        // 共有先の登録に失敗したら、作成したイベントと参加者も取り消す
+        await supabase.from('event_shared_organizations').delete().eq('event_id', event.id);
+        await supabase.from('event_participants').delete().eq('event_id', event.id);
+        await supabase.from('events').delete().eq('id', event.id);
+        return c.json({ error: '共有先の登録に失敗したため、イベントを作成できませんでした。もう一度お試しください' }, 500);
       }
     }
 
@@ -5142,6 +5591,11 @@ app.put("/make-server-04680042/events/:organizationId/:eventId", async (c) => {
       return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
     }
 
+    const fieldError = validateEventFields(title, date, startTime, endTime);
+    if (fieldError) {
+      return c.json({ error: fieldError }, 400);
+    }
+
     const supabase = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
@@ -5185,10 +5639,14 @@ app.put("/make-server-04680042/events/:organizationId/:eventId", async (c) => {
     if (!requestedParticipantIds) {
       return c.json({ error: `参加者は${EVENT_MEMBER_IDS_MAX}人までしか指定できません` }, 400);
     }
-    const { data: currentParticipants } = await supabase
+    const { data: currentParticipants, error: currentParticipantsError } = await supabase
       .from('event_participants')
       .select('user_id')
       .eq('event_id', eventId);
+    if (currentParticipantsError) {
+      console.error('Participants fetch error:', currentParticipantsError);
+      return c.json({ error: 'イベントの更新に失敗しました' }, 500);
+    }
     const validParticipantIds = await filterEventOrgMembers(
       supabase,
       event.organization_id,
@@ -5222,7 +5680,7 @@ app.put("/make-server-04680042/events/:organizationId/:eventId", async (c) => {
     const { error: updateError } = await supabase
       .from('events')
       .update({
-        title,
+        title: title.trim(),
         event_date: date,
         start_time: startTime,
         end_time: endTime,
@@ -5240,38 +5698,87 @@ app.put("/make-server-04680042/events/:organizationId/:eventId", async (c) => {
       return c.json({ error: 'イベントの更新に失敗しました' }, 500);
     }
 
-    // 参加者を更新（既存を削除して再挿入）
-    await supabase
-      .from('event_participants')
-      .delete()
-      .eq('event_id', eventId);
+    // 失敗時はイベント本体を更新前の値に戻す（ベストエフォート）
+    const revertEvent = async () => {
+      try {
+        await supabase.from('events').update({
+          title: event.title,
+          event_date: event.event_date,
+          start_time: event.start_time,
+          end_time: event.end_time,
+          location: event.location,
+          description: event.description,
+          color: event.color,
+          participating_organizations: event.participating_organizations,
+          participants_only: event.participants_only,
+          updated_at: event.updated_at,
+        }).eq('id', eventId);
+      } catch (e) {
+        console.error('Event revert error:', e);
+      }
+    };
 
-    if (validParticipantIds.length > 0) {
-      const participantInserts = validParticipantIds.map((userId: string) => ({
-        event_id: eventId,
-        user_id: userId,
-      }));
+    // 参加者を差分で更新（追加された人だけ insert、外れた人だけ delete）
+    const currentParticipantIds = (currentParticipants || []).map((p: { user_id: string }) => p.user_id);
+    const participantsToAdd = validParticipantIds.filter((id: string) => !currentParticipantIds.includes(id));
+    const participantsToRemove = currentParticipantIds.filter((id: string) => !validParticipantIds.includes(id));
 
-      await supabase
+    if (participantsToAdd.length > 0) {
+      const { error: addError } = await supabase
         .from('event_participants')
-        .insert(participantInserts);
+        .insert(participantsToAdd.map((userId: string) => ({ event_id: eventId, user_id: userId })));
+      if (addError) {
+        console.error('Participant insert error:', addError);
+        await revertEvent();
+        return c.json({ error: '参加者の更新に失敗しました。もう一度お試しください' }, 500);
+      }
+    }
+    if (participantsToRemove.length > 0) {
+      const { error: removeError } = await supabase
+        .from('event_participants')
+        .delete()
+        .eq('event_id', eventId)
+        .in('user_id', participantsToRemove);
+      if (removeError) {
+        console.error('Participant delete error:', removeError);
+        // 追加済みの参加者を取り消してイベントも元に戻す
+        if (participantsToAdd.length > 0) {
+          await supabase.from('event_participants').delete().eq('event_id', eventId).in('user_id', participantsToAdd);
+        }
+        await revertEvent();
+        return c.json({ error: '参加者の更新に失敗しました。もう一度お試しください' }, 500);
+      }
     }
 
-    // 共有団体を更新（既存を削除して再挿入）
-    await supabase
-      .from('event_shared_organizations')
-      .delete()
-      .eq('event_id', eventId);
+    // 共有団体も差分で更新
+    const currentSharedIds = (currentShared || []).map((s: { shared_organization_id: string }) => s.shared_organization_id);
+    const sharedToAdd = validSharedOrgIds.filter((id: string) => !currentSharedIds.includes(id));
+    const sharedToRemove = currentSharedIds.filter((id: string) => !validSharedOrgIds.includes(id));
 
-    if (validSharedOrgIds.length > 0) {
-      const sharedInserts = validSharedOrgIds.map((orgId: string) => ({
-        event_id: eventId,
-        shared_organization_id: orgId,
-      }));
-
-      await supabase
+    if (sharedToAdd.length > 0) {
+      const { error: sharedAddError } = await supabase
         .from('event_shared_organizations')
-        .insert(sharedInserts);
+        .insert(sharedToAdd.map((orgId: string) => ({ event_id: eventId, shared_organization_id: orgId })));
+      if (sharedAddError) {
+        console.error('Shared org insert error:', sharedAddError);
+        await revertEvent();
+        return c.json({ error: '共有先の更新に失敗しました。もう一度お試しください' }, 500);
+      }
+    }
+    if (sharedToRemove.length > 0) {
+      const { error: sharedRemoveError } = await supabase
+        .from('event_shared_organizations')
+        .delete()
+        .eq('event_id', eventId)
+        .in('shared_organization_id', sharedToRemove);
+      if (sharedRemoveError) {
+        console.error('Shared org delete error:', sharedRemoveError);
+        if (sharedToAdd.length > 0) {
+          await supabase.from('event_shared_organizations').delete().eq('event_id', eventId).in('shared_organization_id', sharedToAdd);
+        }
+        await revertEvent();
+        return c.json({ error: '共有先の更新に失敗しました。もう一度お試しください' }, 500);
+      }
     }
 
     console.log('Event updated:', eventId);
@@ -5388,10 +5895,8 @@ app.post("/make-server-04680042/events/:organizationId/:eventId/attend", async (
     // 現在時刻がイベント時間内かチェック（JST基準）
     // Edge FunctionランタイムはUTCのため、JSTに合わせてオフセット +09:00 を付与
     const now = new Date();
-    const eventDate = event.event_date.substring(0, 10);
-    // 開始時刻と終了時刻をJSTとして解釈
-    const startDateTime = new Date(`${eventDate}T${event.start_time}+09:00`);
-    const endDateTime = new Date(`${eventDate}T${event.end_time}+09:00`);
+    // 開始時刻と終了時刻をJSTとして解釈（終了 <= 開始 の日またぎイベントは翌日終了）
+    const { start: startDateTime, end: endDateTime } = getEventWindow(event.event_date, event.start_time, event.end_time);
     if (now < startDateTime) return c.json({ error: 'イベント開始前です' }, 400);
     if (now > endDateTime) return c.json({ error: 'イベントは終了しています' }, 400);
 
@@ -5737,14 +6242,17 @@ app.get("/make-server-04680042/organizations/:organizationId/attendance-matrix",
     const now = new Date();
     const outEvents = events.map((e: any) => {
       const day = (e.event_date || '').substring(0, 10);
-      const endIso = `${day}T${e.end_time || '23:59:59'}+09:00`;
+      // 終了 <= 開始 の日またぎイベントは翌日終了として扱う
+      const endAt = day && e.start_time && e.end_time
+        ? getEventWindow(day, e.start_time, e.end_time).end
+        : new Date(`${day}T${e.end_time || '23:59:59'}+09:00`);
       return {
         id: e.id,
         title: e.title || '',
         eventDate: day,
         startTime: e.start_time || '',
         endTime: e.end_time || '',
-        ended: !!day && new Date(endIso) < now,
+        ended: !!day && endAt < now,
         participantCount: participantCountByEvent.get(e.id) || 0,
       };
     });
@@ -8657,11 +9165,17 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId", async (c) =
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
     const organizationId = c.req.param('organizationId');
     const projectId = c.req.param('projectId');
-    const { title, description, status, priority, startDate, dueDate, assigneeIds, department, departments } = await c.req.json();
+    const body = await c.req.json();
+    const { title, description, status, priority, startDate, dueDate, assigneeIds, department, departments } = body;
     // 担当部門（複数）。後方互換で単一 department も受け付ける
     const deptArray: string[] = Array.isArray(departments)
       ? departments.filter((d: any) => typeof d === 'string' && d)
       : (department ? [department] : []);
+    // 部分更新: リクエストに含まれるフィールドだけを更新する（未指定は既存値を維持）
+    const has = (k: string) => Object.prototype.hasOwnProperty.call(body, k) && body[k] !== undefined;
+    if (has('title') && (typeof title !== 'string' || !title.trim())) {
+      return c.json({ error: 'タイトルを入力してください' }, 400);
+    }
 
     if (!accessToken) {
       return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
@@ -8698,7 +9212,10 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId", async (c) =
     if (uniqueAssigneeIds.length > 200) {
       return c.json({ error: '担当者が多すぎます' }, 400);
     }
-    if (uniqueAssigneeIds.length > 0) {
+    // 担当者は assigneeIds が指定された場合のみ更新対象にする
+    const assigneesProvided = assigneeIds != null;
+    let currentAssigneeIds: string[] = [];
+    if (assigneesProvided) {
       const { data: currentAssignees, error: currentAssigneesError } = await supabase
         .from('project_assignees')
         .select('user_id')
@@ -8707,50 +9224,68 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId", async (c) =
         console.error('Project assignees fetch error:', currentAssigneesError);
         return c.json({ error: 'プロジェクトの更新に失敗しました' }, 500);
       }
+      currentAssigneeIds = (currentAssignees || []).map((a: { user_id: string }) => a.user_id);
+    }
+    if (uniqueAssigneeIds.length > 0) {
       const invalidAssigneeIds = await findInvalidAssigneeIds(
         supabase, access.project.organization_id, uniqueAssigneeIds,
-        (currentAssignees || []).map((a: { user_id: string }) => a.user_id),
+        currentAssigneeIds,
       );
       if (invalidAssigneeIds.length > 0) {
         return c.json({ error: '担当者に指定できないユーザーが含まれています' }, 400);
       }
     }
 
-    // プロジェクト更新
-    const { error: updateError } = await supabase
-      .from('projects')
-      .update({
-        title,
-        description: description || '',
-        status: status || 'in-progress',
-        priority: priority || 'medium',
-        start_date: startDate || null,
-        due_date: dueDate || null,
-        departments: deptArray,
-        department: deptArray[0] || null,
-      })
-      .eq('id', projectId);
-
-    if (updateError) {
-      console.error('Project update error:', updateError);
-      return c.json({ error: 'プロジェクトの更新に失敗しました' }, 500);
+    // プロジェクト更新（指定されたフィールドのみ）
+    const projectUpdate: Record<string, unknown> = {};
+    if (has('title')) projectUpdate.title = title.trim();
+    if (has('description')) projectUpdate.description = description || '';
+    if (has('status')) projectUpdate.status = status;
+    if (has('priority')) projectUpdate.priority = priority;
+    if (has('startDate')) projectUpdate.start_date = startDate || null;
+    if (has('dueDate')) projectUpdate.due_date = dueDate || null;
+    if (has('departments') || has('department')) {
+      projectUpdate.departments = deptArray;
+      projectUpdate.department = deptArray[0] || null;
     }
 
-    // 担当者を更新（既存を削除して再挿入）
-    await supabase
-      .from('project_assignees')
-      .delete()
-      .eq('project_id', projectId);
+    if (Object.keys(projectUpdate).length > 0) {
+      const { error: updateError } = await supabase
+        .from('projects')
+        .update(projectUpdate)
+        .eq('id', projectId);
 
-    if (uniqueAssigneeIds.length > 0) {
-      const assigneeInserts = uniqueAssigneeIds.map((userId: string) => ({
-        project_id: projectId,
-        user_id: userId,
-      }));
+      if (updateError) {
+        console.error('Project update error:', updateError);
+        return c.json({ error: 'プロジェクトの更新に失敗しました' }, 500);
+      }
+    }
 
-      await supabase
-        .from('project_assignees')
-        .insert(assigneeInserts);
+    // 担当者を差分で更新（削除は外れた人のみ、追加は増えた人のみ）
+    if (assigneesProvided) {
+      const toRemove = currentAssigneeIds.filter((id) => !uniqueAssigneeIds.includes(id));
+      const toAdd = uniqueAssigneeIds.filter((id) => !currentAssigneeIds.includes(id));
+
+      if (toAdd.length > 0) {
+        const { error: insertError } = await supabase
+          .from('project_assignees')
+          .insert(toAdd.map((userId: string) => ({ project_id: projectId, user_id: userId })));
+        if (insertError) {
+          console.error('Project assignees insert error:', insertError);
+          return c.json({ error: '担当者の更新に失敗しました' }, 500);
+        }
+      }
+      if (toRemove.length > 0) {
+        const { error: deleteError } = await supabase
+          .from('project_assignees')
+          .delete()
+          .eq('project_id', projectId)
+          .in('user_id', toRemove);
+        if (deleteError) {
+          console.error('Project assignees delete error:', deleteError);
+          return c.json({ error: '担当者の更新に失敗しました' }, 500);
+        }
+      }
     }
 
     console.log('Project updated:', projectId);
@@ -8932,14 +9467,24 @@ app.post("/make-server-04680042/projects/:organizationId/:projectId/tasks", asyn
         task_id: task.id,
         user_id: userId,
       }));
-      await supabase.from('task_assignees').insert(taskAssigneeInserts);
+      const { error: taskAssigneesError } = await supabase.from('task_assignees').insert(taskAssigneeInserts);
 
       // todo_assignees
       const todoAssigneeInserts = uniqueAssigneeIds.map((userId: string) => ({
         todo_id: todo.id,
         user_id: userId,
       }));
-      await supabase.from('todo_assignees').insert(todoAssigneeInserts);
+      const { error: todoAssigneesError } = await supabase.from('todo_assignees').insert(todoAssigneeInserts);
+
+      if (taskAssigneesError || todoAssigneesError) {
+        console.error('Task assignees creation error:', taskAssigneesError || todoAssigneesError);
+        // ベストエフォートでこのリクエストの書き込みを巻き戻す
+        await supabase.from('task_assignees').delete().eq('task_id', task.id);
+        await supabase.from('todo_assignees').delete().eq('todo_id', todo.id);
+        await supabase.from('project_tasks').delete().eq('id', task.id);
+        await supabase.from('todos').delete().eq('id', todo.id);
+        return c.json({ error: 'タスクの担当者の登録に失敗しました。もう一度お試しください' }, 500);
+      }
 
       // 担当者（自分以外）に通知を送信
       // 通知の団体は受信者ごとに決める (接続済み団体の担当者にも、その人が所属する団体の通知として届ける)
@@ -9074,92 +9619,97 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId
     if (dueDate !== undefined) updateData.due_date = dueDate || null;
     if (location !== undefined) updateData.location = location;
 
-    // タスク更新
-    const { error: updateError } = await supabase
-      .from('project_tasks')
-      .update(updateData)
-      .eq('id', taskId);
+    // 失敗時にこのリクエストの書き込みを巻き戻すための取り消し処理（後入れ先出し）
+    const undoStack: Array<() => PromiseLike<unknown>> = [];
+    const rollbackAll = async () => {
+      for (const undo of [...undoStack].reverse()) {
+        try { await undo(); } catch (e) { console.error('Task update rollback error:', e); }
+      }
+    };
+    // 履歴は1リクエストにつき1回だけ KV へ追記する
+    const historyEntries: Array<ReturnType<typeof makeTaskHistoryEntry>> = [];
 
-    if (updateError) {
-      console.error('Task update error:', updateError);
-      return c.json({ error: 'タスクの更新に失敗しました' }, 500);
+    // タスク更新（変更するフィールドがあるときのみ）
+    if (Object.keys(updateData).length > 0) {
+      const { error: updateError } = await supabase
+        .from('project_tasks')
+        .update(updateData)
+        .eq('id', taskId);
+
+      if (updateError) {
+        console.error('Task update error:', updateError);
+        return c.json({ error: 'タスクの更新に失敗しました' }, 500);
+      }
+      const prevTaskValues: Record<string, unknown> = {};
+      for (const k of Object.keys(updateData)) prevTaskValues[k] = (task as Record<string, unknown>)[k];
+      undoStack.push(() => supabase.from('project_tasks').update(prevTaskValues).eq('id', taskId));
     }
 
     // 編集履歴を記録
     if (task) {
       // completedの変更（ステータス変更）
       if (completed !== undefined && task.completed !== completed) {
-        await recordTaskHistory(
-          historyOrgId,
-          historyTodoId,
+        historyEntries.push(makeTaskHistoryEntry(
           'status_change',
           user.id,
           userName,
           'completed',
           String(task.completed),
           String(completed)
-        );
+        ));
       }
 
       // タイトルの変更
       if (title !== undefined && task.title !== title) {
-        await recordTaskHistory(
-          historyOrgId,
-          historyTodoId,
+        historyEntries.push(makeTaskHistoryEntry(
           'edit',
           user.id,
           userName,
           'title',
           task.title || '',
           title
-        );
+        ));
       }
 
       // 説明の変更
       if (description !== undefined && task.description !== description) {
-        await recordTaskHistory(
-          historyOrgId,
-          historyTodoId,
+        historyEntries.push(makeTaskHistoryEntry(
           'edit',
           user.id,
           userName,
           'description',
           task.description || '',
           description
-        );
+        ));
       }
 
       // 期限の変更
       if (dueDate !== undefined && task.due_date !== dueDate) {
-        await recordTaskHistory(
-          historyOrgId,
-          historyTodoId,
+        historyEntries.push(makeTaskHistoryEntry(
           'edit',
           user.id,
           userName,
           'due_date',
           task.due_date?.split('T')[0] || '',
           dueDate || ''
-        );
+        ));
       }
 
       // 場所の変更
       if (location !== undefined && task.location !== location) {
-        await recordTaskHistory(
-          historyOrgId,
-          historyTodoId,
+        historyEntries.push(makeTaskHistoryEntry(
           'edit',
           user.id,
           userName,
           'location',
           task.location || '',
           location
-        );
+        ));
       }
     }
 
     // 紐付けられたTodoも同期更新
-    if (task?.todo_id) {
+    if (task?.todo_id && Object.keys(updateData).length > 0) {
       const todoUpdateData: Record<string, unknown> = {};
       if (title !== undefined) todoUpdateData.title = title;
       if (description !== undefined) todoUpdateData.description = description;
@@ -9167,10 +9717,27 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId
       if (dueDate !== undefined) todoUpdateData.due_date = dueDate || null;
       if (location !== undefined) todoUpdateData.location = location;
 
-      await supabase
+      const { data: prevTodo } = await supabase
+        .from('todos')
+        .select('title, description, completed, due_date, location')
+        .eq('id', task.todo_id)
+        .maybeSingle();
+
+      const { error: todoUpdateError } = await supabase
         .from('todos')
         .update(todoUpdateData)
         .eq('id', task.todo_id);
+
+      if (todoUpdateError) {
+        console.error('Todo sync update error:', todoUpdateError);
+        await rollbackAll();
+        return c.json({ error: 'タスクの更新に失敗しました' }, 500);
+      }
+      if (prevTodo) {
+        const prevTodoValues: Record<string, unknown> = {};
+        for (const k of Object.keys(todoUpdateData)) prevTodoValues[k] = (prevTodo as Record<string, unknown>)[k];
+        undoStack.push(() => supabase.from('todos').update(prevTodoValues).eq('id', task.todo_id));
+      }
     }
 
     // 担当者を更新（assigneeIdsが指定された場合のみ）
@@ -9199,40 +9766,74 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId
       // 担当者が変更されたか確認
       const assigneesChanged = JSON.stringify(existingIds.sort()) !== JSON.stringify([...uniqueAssigneeIds].sort());
 
-      // project_task_assignees
-      await supabase.from('task_assignees').delete().eq('task_id', taskId);
-      if (uniqueAssigneeIds.length > 0) {
-        const taskAssigneeInserts = uniqueAssigneeIds.map((userId: string) => ({
-          task_id: taskId,
-          user_id: userId,
-        }));
-        await supabase.from('task_assignees').insert(taskAssigneeInserts);
+      // 差分で更新（外れた人だけ削除、増えた人だけ追加）
+      const toRemove = existingIds.filter((id) => !uniqueAssigneeIds.includes(id));
+      const toAdd = uniqueAssigneeIds.filter((id) => !existingIds.includes(id));
+
+      if (toAdd.length > 0) {
+        const { error: addTaskErr } = await supabase
+          .from('task_assignees')
+          .insert(toAdd.map((userId: string) => ({ task_id: taskId, user_id: userId })));
+        if (addTaskErr) {
+          console.error('Task assignees insert error:', addTaskErr);
+          await rollbackAll();
+          return c.json({ error: '担当者の更新に失敗しました' }, 500);
+        }
+        undoStack.push(() => supabase.from('task_assignees').delete().eq('task_id', taskId).in('user_id', toAdd));
+      }
+      if (toRemove.length > 0) {
+        const { error: delTaskErr } = await supabase
+          .from('task_assignees')
+          .delete()
+          .eq('task_id', taskId)
+          .in('user_id', toRemove);
+        if (delTaskErr) {
+          console.error('Task assignees delete error:', delTaskErr);
+          await rollbackAll();
+          return c.json({ error: '担当者の更新に失敗しました' }, 500);
+        }
+        undoStack.push(() => supabase.from('task_assignees').insert(toRemove.map((userId: string) => ({ task_id: taskId, user_id: userId }))));
       }
 
       // todo_assignees（紐付けられたTodoがある場合）
       if (task?.todo_id) {
-        await supabase.from('todo_assignees').delete().eq('todo_id', task.todo_id);
-        if (uniqueAssigneeIds.length > 0) {
-          const todoAssigneeInserts = uniqueAssigneeIds.map((userId: string) => ({
-            todo_id: task.todo_id,
-            user_id: userId,
-          }));
-          await supabase.from('todo_assignees').insert(todoAssigneeInserts);
+        const todoId = task.todo_id;
+        if (toAdd.length > 0) {
+          const { error: addTodoErr } = await supabase
+            .from('todo_assignees')
+            .insert(toAdd.map((userId: string) => ({ todo_id: todoId, user_id: userId })));
+          if (addTodoErr) {
+            console.error('Todo assignees insert error:', addTodoErr);
+            await rollbackAll();
+            return c.json({ error: '担当者の更新に失敗しました' }, 500);
+          }
+          undoStack.push(() => supabase.from('todo_assignees').delete().eq('todo_id', todoId).in('user_id', toAdd));
+        }
+        if (toRemove.length > 0) {
+          const { error: delTodoErr } = await supabase
+            .from('todo_assignees')
+            .delete()
+            .eq('todo_id', todoId)
+            .in('user_id', toRemove);
+          if (delTodoErr) {
+            console.error('Todo assignees delete error:', delTodoErr);
+            await rollbackAll();
+            return c.json({ error: '担当者の更新に失敗しました' }, 500);
+          }
+          undoStack.push(() => supabase.from('todo_assignees').insert(toRemove.map((userId: string) => ({ todo_id: todoId, user_id: userId }))));
         }
       }
 
       // 担当者変更の履歴を記録
       if (assigneesChanged) {
-        await recordTaskHistory(
-          historyOrgId,
-          historyTodoId,
+        historyEntries.push(makeTaskHistoryEntry(
           'edit',
           user.id,
           userName,
           'assignees',
           oldAssigneeNames.join(', ') || '(未設定)',
           newAssigneeNames.join(', ') || '(未設定)'
-        );
+        ));
       }
 
       // 新しく追加された担当者に通知を送信
@@ -9261,6 +9862,9 @@ app.put("/make-server-04680042/projects/:organizationId/:projectId/tasks/:taskId
         }
       }
     }
+
+    // 編集履歴を1回の読み書きでまとめて保存
+    await appendTaskHistory(historyOrgId, historyTodoId, historyEntries);
 
     // プロジェクトの進捗を更新
     await updateProjectProgress(supabase, projectId);
@@ -9331,11 +9935,30 @@ app.delete("/make-server-04680042/projects/:organizationId/:projectId/tasks/:tas
       return c.json({ error: 'タスクの削除に失敗しました' }, 500);
     }
 
-    // 紐付けられたTodoも削除
+    // 紐付けられたTodoも削除（サブタスク・コメント・担当者を含む）
+    // project_tasks は削除済みのため、付随データの失敗は記録して継続し、todos の削除失敗のみエラーにする
     if (task?.todo_id) {
-      await supabase.from('todo_assignees').delete().eq('todo_id', task.todo_id);
-      await supabase.from('todo_comments').delete().eq('todo_id', task.todo_id);
-      await supabase.from('todos').delete().eq('id', task.todo_id);
+      const todoCleanupSteps: Array<[string, PromiseLike<{ error: unknown }>]> = [
+        ['subtasks', supabase.from('subtasks').delete().eq('todo_id', task.todo_id)],
+        ['todo_assignees', supabase.from('todo_assignees').delete().eq('todo_id', task.todo_id)],
+        ['todo_comments', supabase.from('todo_comments').delete().eq('todo_id', task.todo_id)],
+      ];
+      for (const [label, q] of todoCleanupSteps) {
+        const { error } = await q;
+        if (error) console.error(`Task delete cleanup error (${label}):`, error);
+      }
+      const { error: todoDeleteError } = await supabase.from('todos').delete().eq('id', task.todo_id);
+      if (todoDeleteError) {
+        console.error('Todo delete error:', todoDeleteError);
+        return c.json({ error: 'タスクの削除は完了しましたが、関連データの削除に失敗しました。画面を更新してください' }, 500);
+      }
+
+      // 編集履歴 (KV) も削除する
+      try {
+        await kv.del(`task_history:${access.project.organization_id}:${task.todo_id}`);
+      } catch (e) {
+        console.error('Task history delete error:', e);
+      }
     }
 
     // プロジェクトの進捗を更新
@@ -10409,22 +11032,45 @@ async function recordTaskHistory(
   oldValue?: string,
   newValue?: string
 ) {
+  await appendTaskHistory(organizationId, todoId, [
+    makeTaskHistoryEntry(action, userId, userName, field, oldValue, newValue),
+  ]);
+}
+
+// 履歴エントリを1件組み立てる（保存はしない）
+function makeTaskHistoryEntry(
+  action: string,
+  userId: string,
+  userName: string,
+  field?: string,
+  oldValue?: string,
+  newValue?: string
+) {
+  return {
+    id: crypto.randomUUID(),
+    action,
+    field,
+    oldValue,
+    newValue,
+    userId,
+    userName,
+    changedAt: new Date().toISOString(),
+  };
+}
+
+// 複数の履歴エントリを1回の読み書き (get → set) でまとめて追記する
+// 1リクエスト内で何度も get/set を繰り返すと同時編集で履歴が欠落するため
+async function appendTaskHistory(
+  organizationId: string,
+  todoId: string,
+  entries: Array<ReturnType<typeof makeTaskHistoryEntry>>
+) {
+  if (entries.length === 0) return;
   try {
     const historyKey = `task_history:${organizationId}:${todoId}`;
     const history = await kv.get(historyKey) || [];
 
-    const newEntry = {
-      id: crypto.randomUUID(),
-      action,
-      field,
-      oldValue,
-      newValue,
-      userId,
-      userName,
-      changedAt: new Date().toISOString(),
-    };
-
-    history.push(newEntry);
+    history.push(...entries);
 
     // 最新100件のみ保持
     const trimmedHistory = history.slice(-100);
@@ -10595,13 +11241,67 @@ app.post("/make-server-04680042/manuals/:organizationId", async (c) => {
     const sharedMemberIds = formData.get('sharedMemberIds') as string || '[]';
     const file = formData.get('file') as File;
 
-    if (!title || !category || !shareType || !file) {
+    if (!title || !category || !shareType || !file || typeof file === 'string') {
       return c.json({ error: '必要な情報が不足しています' }, 400);
     }
 
-    // ファイルをStorageにアップロード
-    const fileExt = file.name.split('.').pop();
-    const fileName = `${organizationId}/${crypto.randomUUID()}.${fileExt}`;
+    // 共有範囲は all / admin / specific のみ
+    if (!['all', 'admin', 'specific'].includes(shareType)) {
+      return c.json({ error: '共有範囲の指定が正しくありません' }, 400);
+    }
+
+    // ファイルはPDFのみ（拡張子と content-type の両方を確認）・20MB以内
+    // (スマホのブラウザは PDF でも content-type を空や octet-stream で送ることがあるため、
+    //  その場合はファイル先頭が %PDF かどうかで判定する)
+    const pdfTypeOk = file.type === 'application/pdf' || file.type === '' || file.type === 'application/octet-stream';
+    const pdfHead = new Uint8Array(await file.slice(0, 5).arrayBuffer());
+    const pdfMagicOk = String.fromCharCode(...pdfHead).startsWith('%PDF-');
+    if (!/\.pdf$/i.test(file.name) || !pdfTypeOk || !pdfMagicOk) {
+      return c.json({ error: 'PDFファイルのみアップロードできます' }, 400);
+    }
+    if (file.size > MANUAL_FILE_MAX_BYTES) {
+      return c.json({ error: 'ファイルサイズは20MB以内にしてください' }, 400);
+    }
+
+    // カテゴリは同じ団体のカテゴリIDのみ
+    const { data: categoryRow } = await supabase
+      .from('manual_categories')
+      .select('id')
+      .eq('id', category)
+      .eq('organization_id', organizationId)
+      .maybeSingle();
+    if (!categoryRow) {
+      return c.json({ error: 'カテゴリの指定が正しくありません' }, 400);
+    }
+
+    // 特定メンバー共有: JSON を先に検証し、団体メンバー以外が含まれていたら拒否（登録前に判定する）
+    let validatedMemberIds: string[] = [];
+    if (shareType === 'specific') {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(sharedMemberIds);
+      } catch {
+        return c.json({ error: '共有メンバーの指定が正しくありません' }, 400);
+      }
+      if (!Array.isArray(parsed) || !parsed.every((id) => typeof id === 'string')) {
+        return c.json({ error: '共有メンバーの指定が正しくありません' }, 400);
+      }
+      validatedMemberIds = Array.from(new Set(parsed as string[]));
+      if (validatedMemberIds.length > 0) {
+        const { data: orgRows } = await supabase
+          .from('organization_members')
+          .select('user_id')
+          .eq('organization_id', organizationId)
+          .in('user_id', validatedMemberIds);
+        const orgIds = new Set((orgRows || []).map((r: any) => r.user_id));
+        if (!validatedMemberIds.every((id) => orgIds.has(id))) {
+          return c.json({ error: '共有メンバーに団体のメンバーでない人が含まれています' }, 400);
+        }
+      }
+    }
+
+    // ファイルをStorageにアップロード（検証済みなので拡張子は pdf 固定）
+    const fileName = `${organizationId}/${crypto.randomUUID()}.pdf`;
     const fileBuffer = await file.arrayBuffer();
 
     const { error: uploadError } = await supabase.storage
@@ -10643,7 +11343,7 @@ app.post("/make-server-04680042/manuals/:organizationId", async (c) => {
     // 特定メンバー共有の場合、共有メンバーを登録
     let notifyMemberIds: string[] = [];
     if (shareType === 'specific') {
-      const memberIds = JSON.parse(sharedMemberIds) as string[];
+      const memberIds = validatedMemberIds;
       if (memberIds.length > 0) {
         const sharedMemberRecords = memberIds.map(memberId => ({
           manual_id: manual.id,
@@ -10981,6 +11681,11 @@ app.get("/make-server-04680042/manual-categories/:organizationId", async (c) => 
 });
 
 // マニュアルカテゴリ作成
+// マニュアルカテゴリで選べる色（ManualManagement.tsx の CATEGORY_COLORS と同じ）
+const MANUAL_CATEGORY_COLORS = ['#3B82F6', '#10B981', '#8B5CF6', '#F59E0B', '#EF4444', '#EC4899', '#06B6D4', '#6366F1'];
+// マニュアルPDFのサイズ上限（20MB）
+const MANUAL_FILE_MAX_BYTES = 20 * 1024 * 1024;
+
 app.post("/make-server-04680042/manual-categories/:organizationId", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
@@ -11012,11 +11717,20 @@ app.post("/make-server-04680042/manual-categories/:organizationId", async (c) =>
       return c.json({ error: 'この団体のメンバーではありません' }, 403);
     }
 
+    // カテゴリの追加は管理者・書記のみ（議事録カテゴリと同じ方針）
+    if (membership.role !== 'admin' && membership.role !== 'secretary') {
+      return c.json({ error: 'カテゴリを追加できるのは管理者・書記のみです' }, 403);
+    }
+
     const body = await c.req.json();
     const { name, color } = body;
 
-    if (!name || !name.trim()) {
+    if (!name || typeof name !== 'string' || !name.trim()) {
       return c.json({ error: 'カテゴリ名を入力してください' }, 400);
+    }
+    // 色はフロントのパレットのいずれか（未指定は既定色）
+    if (color !== undefined && color !== null && (typeof color !== 'string' || !MANUAL_CATEGORY_COLORS.includes(color.toUpperCase()))) {
+      return c.json({ error: 'カテゴリの色が正しくありません' }, 400);
     }
 
     const { data: category, error: insertError } = await supabase
@@ -11024,7 +11738,7 @@ app.post("/make-server-04680042/manual-categories/:organizationId", async (c) =>
       .insert({
         organization_id: organizationId,
         name: name.trim(),
-        color: color || '#3B82F6',
+        color: color ? color.toUpperCase() : '#3B82F6',
         created_by: user.id,
       })
       .select()
@@ -11751,6 +12465,7 @@ async function createNotification(
       'new_member',
       'manual_added',
       'survey',
+      'announcement',
       'expense_submitted',
       'expense_approved',
       'expense_settled',
@@ -11778,6 +12493,38 @@ async function createNotification(
     }
   } catch (error) {
     console.error('Create notification error:', error);
+  }
+}
+
+// 団体メンバー全員（実行者を除く）へ通知する。通知設定は createNotification 側で判定される
+async function notifyOrgMembers(
+  supabase: any,
+  organizationId: string,
+  type: string,
+  title: string,
+  message: string,
+  senderId: string,
+  senderName: string,
+  relatedId?: string,
+  link?: string,
+  onlyUserIds?: string[],
+) {
+  try {
+    const { data: members } = await supabase
+      .from('organization_members')
+      .select('user_id')
+      .eq('organization_id', organizationId);
+    const targets = (members || [])
+      .map((m: any) => m.user_id)
+      .filter((id: string) => id !== senderId && (!onlyUserIds || onlyUserIds.includes(id)));
+    // 逐次 await だと人数が多いときに遅いため、少数ずつ並列で送る
+    for (let i = 0; i < targets.length; i += 10) {
+      await Promise.all(targets.slice(i, i + 10).map((uid: string) =>
+        createNotification(supabase, uid, organizationId, type, title, message, senderId, senderName, relatedId, link)
+      ));
+    }
+  } catch (e) {
+    console.error('notifyOrgMembers error:', e);
   }
 }
 
@@ -12027,7 +12774,13 @@ app.post("/make-server-04680042/users/account/delete", async (c) => {
 
     // KV データを削除
     try { await kv.del(`busyness:${userId}`); } catch (e) {}
-    try { await kv.del(`fcm_token:${userId}`); } catch (e) {}
+    try {
+      // 端末ごとの FCM トークン一覧と逆引きインデックスも削除
+      const tokens = await loadFcmTokens(userId);
+      for (const t of tokens) { try { await kv.del(`fcm_token_owner:${t.token}`); } catch (e) {} }
+      await kv.del(`fcm_tokens:${userId}`);
+      await kv.del(`fcm_token:${userId}`);
+    } catch (e) {}
     try { await kv.del(`notification_prefs:${userId}`); } catch (e) {}
     // 着せ替えテーマ (旧アカウント単位 + 団体ごと。所属団体は上で取得済みの myMemberships を使う)
     try { await kv.del(legacyUserThemeKey(userId)); } catch (e) {}
@@ -12154,6 +12907,46 @@ app.put("/make-server-04680042/notifications/:notificationId/read", async (c) =>
   } catch (error) {
     console.error('Mark notification read error:', error);
     return c.json({ error: `通知更新中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// 通知を削除するエンドポイント（自分宛ての通知のみ）
+app.delete("/make-server-04680042/notifications/:notificationId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const notificationId = c.req.param('notificationId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // user_id で絞るので他人の通知は削除できない
+    const { error: deleteError } = await supabase
+      .from('notifications')
+      .delete()
+      .eq('id', notificationId)
+      .eq('user_id', user.id);
+
+    if (deleteError) {
+      console.error('Delete notification error:', deleteError);
+      return c.json({ error: '通知の削除に失敗しました' }, 500);
+    }
+
+    return c.json({ success: true });
+
+  } catch (error) {
+    console.error('Delete notification error:', error);
+    return c.json({ error: `通知削除中にエラーが発生しました: ${error.message}` }, 500);
   }
 });
 
@@ -12336,6 +13129,13 @@ app.post("/make-server-04680042/announcements/:organizationId", async (c) => {
       return c.json({ error: '通知の作成に失敗しました' }, 500);
     }
 
+    // 通知: 管理者作成（即公開）は全メンバーへ、一般メンバーの申請は管理者へ
+    if (isAdmin) {
+      await notifyOrgMembers(supabase, organizationId, 'announcement', `お知らせ: ${announcement.title}`, announcement.description || '新しいお知らせが公開されました', user.id, creatorName, announcement.id);
+    } else {
+      await notifyAdmins(supabase, organizationId, 'announcement', 'お知らせの承認依頼', `${creatorName}さんがお知らせ「${announcement.title}」を申請しました`, user.id, creatorName, announcement.id);
+    }
+
     return c.json({
       success: true,
       announcement,
@@ -12384,7 +13184,7 @@ app.put("/make-server-04680042/announcements/:organizationId/:announcementId/app
     }
 
     // 通知を承認
-    const { error: updateError } = await supabase
+    const { data: approved, error: updateError } = await supabase
       .from('organization_announcements')
       .update({
         is_approved: true,
@@ -12392,11 +13192,19 @@ app.put("/make-server-04680042/announcements/:organizationId/:announcementId/app
         approved_at: new Date().toISOString(),
       })
       .eq('id', announcementId)
-      .eq('organization_id', organizationId);
+      .eq('organization_id', organizationId)
+      .select('title, description')
+      .maybeSingle();
 
     if (updateError) {
       console.error('Approve announcement error:', updateError);
       return c.json({ error: '通知の承認に失敗しました' }, 500);
+    }
+
+    // 承認されたお知らせを全メンバーへ通知（承認した管理者本人は除く）
+    if (approved) {
+      const approverName = user.user_metadata?.name || user.email;
+      await notifyOrgMembers(supabase, organizationId, 'announcement', `お知らせ: ${approved.title}`, approved.description || '新しいお知らせが公開されました', user.id, approverName, announcementId);
     }
 
     return c.json({
@@ -13126,17 +13934,29 @@ app.patch("/make-server-04680042/equipment/:organizationId/:equipmentId/status",
       updateData.lending_to = null;
     }
 
-    const { data: equipment, error: updateError } = await supabase
+    // 読み取った時点の状態・貸出先のままである場合だけ更新する（同時操作での上書きを防ぐ）
+    let statusUpdate = supabase
       .from('equipment')
       .update(updateData)
       .eq('id', equipmentId)
-      .eq('organization_id', organizationId)
+      .eq('organization_id', organizationId);
+    statusUpdate = oldEquipment.status == null
+      ? statusUpdate.is('status', null)
+      : statusUpdate.eq('status', oldEquipment.status);
+    statusUpdate = oldEquipment.lending_to == null
+      ? statusUpdate.is('lending_to', null)
+      : statusUpdate.eq('lending_to', oldEquipment.lending_to);
+    const { data: equipment, error: updateError } = await statusUpdate
       .select()
-      .single();
+      .maybeSingle();
 
     if (updateError) {
       console.error('Update equipment status error:', updateError);
       return c.json({ error: '状態の更新に失敗しました' }, 500);
+    }
+    if (!equipment) {
+      // 条件に一致する行がない = 他の人が先に状態を変更した
+      return c.json({ error: '他の人が先に状態を変更しました。画面を更新してください' }, 409);
     }
 
     // 履歴を記録
@@ -13273,7 +14093,20 @@ app.delete("/make-server-04680042/equipment/:organizationId/:equipmentId", async
       return c.json({ error: 'この団体のメンバーではありません' }, 403);
     }
 
-    // 備品を削除
+    // 削除は管理者または登録者のみ（貸出などの日常操作は全メンバー可）
+    const { data: target } = await supabase
+      .from('equipment')
+      .select('created_by')
+      .eq('id', equipmentId)
+      .eq('organization_id', organizationId)
+      .maybeSingle();
+    if (!target) {
+      return c.json({ error: '備品が見つかりません' }, 404);
+    }
+    if (membership.role !== 'admin' && target.created_by !== user.id) {
+      return c.json({ error: '備品を削除できるのは、管理者または登録した本人のみです' }, 403);
+    }
+
     const { error: deleteError } = await supabase
       .from('equipment')
       .delete()
@@ -13435,10 +14268,18 @@ app.delete("/make-server-04680042/equipment/:organizationId/:equipmentId/image",
     // 現在の画像URLを取得
     const { data: equipment } = await supabase
       .from('equipment')
-      .select('image_url')
+      .select('image_url, created_by')
       .eq('id', equipmentId)
       .eq('organization_id', organizationId)
-      .single();
+      .maybeSingle();
+
+    if (!equipment) {
+      return c.json({ error: '備品が見つかりません' }, 404);
+    }
+    // 画像の削除も管理者または登録者のみ
+    if (membership.role !== 'admin' && equipment.created_by !== user.id) {
+      return c.json({ error: '画像を削除できるのは、管理者または登録した本人のみです' }, 403);
+    }
 
     if (equipment?.image_url) {
       const pathMatch = equipment.image_url.match(/\/equipment\/(.+)$/);
@@ -13724,6 +14565,50 @@ app.delete("/make-server-04680042/push-subscriptions/all", async (c) => {
 
 // ===== ネイティブアプリ用 FCMトークン管理 =====
 
+// FCM トークンはユーザーごとに端末分の一覧 (fcm_tokens:{userId}) で持つ。最大件数を超えたら古いものから捨てる
+const MAX_FCM_TOKENS_PER_USER = 10;
+type FcmTokenEntry = { token: string; updatedAt: string; platform?: string };
+
+// 旧形式 (fcm_token:{userId} = 単一トークン) も読み込んで一覧にマージする
+async function loadFcmTokens(userId: string): Promise<FcmTokenEntry[]> {
+  const list: FcmTokenEntry[] = [];
+  const stored = await kv.get(`fcm_tokens:${userId}`);
+  if (Array.isArray(stored)) {
+    for (const e of stored) {
+      if (e && typeof e.token === 'string') list.push({ token: e.token, updatedAt: e.updatedAt || '', platform: e.platform });
+    }
+  }
+  const legacy = await kv.get(`fcm_token:${userId}`);
+  if (legacy?.token && !list.some((e) => e.token === legacy.token)) {
+    list.push({ token: legacy.token, updatedAt: legacy.updated_at || '' });
+  }
+  return list;
+}
+
+// 一覧を保存する。旧キーはここで削除して新形式へ移行する
+async function saveFcmTokens(userId: string, list: FcmTokenEntry[]): Promise<void> {
+  if (list.length === 0) {
+    await kv.del(`fcm_tokens:${userId}`);
+  } else {
+    await kv.set(`fcm_tokens:${userId}`, list);
+  }
+  await kv.del(`fcm_token:${userId}`);
+}
+
+// 指定ユーザーの一覧から指定トークンを取り除く (逆引きが自分を指している場合は逆引きも消す)
+async function removeFcmTokens(userId: string, tokens: string[]): Promise<void> {
+  if (tokens.length === 0) return;
+  const list = await loadFcmTokens(userId);
+  const next = list.filter((e) => !tokens.includes(e.token));
+  if (next.length !== list.length) await saveFcmTokens(userId, next);
+  for (const t of tokens) {
+    try {
+      const owner = await kv.get(`fcm_token_owner:${t}`);
+      if (owner === userId) await kv.del(`fcm_token_owner:${t}`);
+    } catch (e) {}
+  }
+}
+
 // FCMトークンを保存（Capacitor Androidネイティブアプリ用）
 app.post("/make-server-04680042/push-subscriptions/fcm", async (c) => {
   try {
@@ -13745,8 +14630,20 @@ app.post("/make-server-04680042/push-subscriptions/fcm", async (c) => {
     const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
     if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
 
-    // KVに保存（user_id → FCMトークン）
-    await kv.set(`fcm_token:${user.id}`, { token: fcmToken, updated_at: new Date().toISOString() });
+    // 共用端末: 別ユーザーが登録済みのトークンなら、前のユーザーの一覧から外す
+    const prevOwner = await kv.get(`fcm_token_owner:${fcmToken}`);
+    if (typeof prevOwner === 'string' && prevOwner !== user.id) {
+      await removeFcmTokens(prevOwner, [fcmToken]);
+    }
+
+    // 一覧に追加 / 更新 (新しい順に並べ、上限を超えた古いものは捨てる)
+    const current = (await loadFcmTokens(user.id)).filter((e) => e.token !== fcmToken);
+    current.unshift({ token: fcmToken, updatedAt: new Date().toISOString(), platform: 'android' });
+    const kept = current.slice(0, MAX_FCM_TOKENS_PER_USER);
+    const dropped = current.slice(MAX_FCM_TOKENS_PER_USER).map((e) => e.token);
+    await saveFcmTokens(user.id, kept);
+    await kv.set(`fcm_token_owner:${fcmToken}`, user.id);
+    for (const t of dropped) { try { await kv.del(`fcm_token_owner:${t}`); } catch (e) {} }
 
     return c.json({ success: true });
   } catch (error) {
@@ -13769,7 +14666,16 @@ app.delete("/make-server-04680042/push-subscriptions/fcm", async (c) => {
     const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
     if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
 
-    await kv.del(`fcm_token:${user.id}`);
+    // ?token= で指定された端末のトークンだけ削除する。未指定 (旧クライアント) の場合は全件削除
+    const target = c.req.query('token');
+    if (target) {
+      await removeFcmTokens(user.id, [target]);
+    } else {
+      const all = (await loadFcmTokens(user.id)).map((e) => e.token);
+      await removeFcmTokens(user.id, all);
+      await kv.del(`fcm_tokens:${user.id}`);
+      await kv.del(`fcm_token:${user.id}`);
+    }
 
     return c.json({ success: true });
   } catch (error) {
@@ -13872,17 +14778,17 @@ async function sendFCMNotification(fcmToken: string, payload: {
   title: string;
   body: string;
   data?: Record<string, unknown>;
-}): Promise<boolean> {
+}): Promise<'ok' | 'invalid' | 'error'> {
   try {
     const serviceAccountJson = Deno.env.get('FCM_SERVICE_ACCOUNT_JSON');
     if (!serviceAccountJson) {
       console.warn('[FCM] FCM_SERVICE_ACCOUNT_JSON not configured');
-      return false;
+      return 'error';
     }
 
     const serviceAccount = JSON.parse(serviceAccountJson);
     const accessToken = await getFCMAccessToken(serviceAccount);
-    if (!accessToken) return false;
+    if (!accessToken) return 'error';
 
     const projectId = serviceAccount.project_id;
     const url = `https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`;
@@ -13936,14 +14842,16 @@ async function sendFCMNotification(fcmToken: string, payload: {
     if (!response.ok) {
       const errBody = await response.text();
       console.error(`[FCM] Send failed (${response.status}):`, errBody);
-      return false;
+      // 無効になったトークン (アンインストール・再発行など) は呼び出し側で一覧から削除する
+      if (response.status === 404 || /UNREGISTERED|INVALID_ARGUMENT/.test(errBody)) return 'invalid';
+      return 'error';
     }
 
     console.log(`[FCM] Notification sent to token ending ...${fcmToken.slice(-8)}`);
-    return true;
+    return 'ok';
   } catch (e) {
     console.error('[FCM] sendFCMNotification error:', e);
-    return false;
+    return 'error';
   }
 }
 
@@ -14022,18 +14930,18 @@ async function sendPushNotification(
     data?: Record<string, unknown>;
   }
 ): Promise<boolean> {
-  // ネイティブアプリ用FCMトークンがあれば FCM 経由で優先送信
-  // FCMが成功した場合は Web Push 送信をスキップ（重複通知防止）
+  // ネイティブアプリ用FCMトークン (端末ごと) の全件に送信する。
+  // アプリと PC ブラウザなど別系統の端末にも届くよう、FCM の成否にかかわらず Web Push も送る
   let fcmSent = false;
   try {
-    const fcmEntry = await kv.get(`fcm_token:${targetUserId}`);
-    if (fcmEntry?.token) {
-      fcmSent = await sendFCMNotification(fcmEntry.token, payload);
-      if (fcmSent) {
-        console.log(`[push] FCM sent successfully for user ${targetUserId}, skipping Web Push`);
-        return true; // ネイティブアプリに届いたのでWeb Pushはスキップ
-      }
+    const entries = await loadFcmTokens(targetUserId);
+    const invalid: string[] = [];
+    for (const entry of entries) {
+      const result = await sendFCMNotification(entry.token, payload);
+      if (result === 'ok') fcmSent = true;
+      else if (result === 'invalid') invalid.push(entry.token);
     }
+    if (invalid.length > 0) await removeFcmTokens(targetUserId, invalid);
   } catch (e) {
     console.error('[push] FCM send error:', e);
   }
@@ -14041,7 +14949,7 @@ async function sendPushNotification(
   // 送信先の endpoint (失敗時に購読を消すために try の外で持つ)
   let sentEndpoint: string | null = null;
   try {
-    // ユーザーの全Web Pushサブスクリプションを取得（FCM未送信の場合のみ）
+    // ユーザーの全Web Pushサブスクリプションを取得
     const { data: allSubs, error: listError } = await supabase
       .from('push_subscriptions')
       .select('endpoint, p256dh, auth, organization_id')
@@ -14115,7 +15023,7 @@ async function sendPushNotification(
       }
     }
 
-    return false;
+    return fcmSent;
   }
 }
 
@@ -14713,6 +15621,117 @@ function surveyUserDisplayName(user: any): string {
   return typeof user?.email === 'string' && user.email ? user.email : 'メンバー';
 }
 
+// ---- アンケート回答の保存 ----
+// 新しい回答は 1 件 1 キー (survey_response:{surveyId}:{responseId}) に単独で保存する。
+// 以前は survey_responses:{surveyId} の配列を読んで書き戻していたため、同時送信で回答が消えていた。
+// 既存の配列 (旧形式) も読めるよう、読み取りは必ず loadSurveyResponses で両方をマージする。
+function surveyResponseKey(surveyId: string, responseId: string): string {
+  return `survey_response:${surveyId}:${responseId}`;
+}
+function surveyResponsePrefix(surveyId: string): string {
+  return `survey_response:${surveyId}:`;
+}
+
+// 旧形式の配列と 1 件 1 キーの回答をマージして返す (id で重複排除。1 件 1 キーを優先)
+async function loadSurveyResponses(surveyId: string): Promise<any[]> {
+  const [legacy, perKey] = await Promise.all([
+    kv.get(`survey_responses:${surveyId}`),
+    kv.getByPrefix(surveyResponsePrefix(surveyId)),
+  ]);
+  const byId = new Map<string, any>();
+  for (const r of Array.isArray(legacy) ? legacy : []) {
+    if (r?.id) byId.set(r.id, r);
+  }
+  for (const r of Array.isArray(perKey) ? perKey : []) {
+    if (r?.id) byId.set(r.id, r);
+  }
+  return Array.from(byId.values());
+}
+
+// 既存の回答を更新する。1 件 1 キーならそのキーを上書きし、旧配列にある回答は 1 件 1 キーへ移行して
+// 旧配列から取り除く (旧配列の書き換えは編集時だけの読み書きで、競合しうる範囲はそこに限る)。
+async function saveEditedSurveyResponse(surveyId: string, updated: any): Promise<void> {
+  await kv.set(surveyResponseKey(surveyId, updated.id), updated);
+  const legacyKey = `survey_responses:${surveyId}`;
+  const legacy = await kv.get(legacyKey);
+  if (Array.isArray(legacy) && legacy.some((r: any) => r?.id === updated.id)) {
+    await kv.set(legacyKey, legacy.filter((r: any) => r?.id !== updated.id));
+  }
+}
+
+// アンケート削除時に、旧配列と 1 件 1 キーの回答をすべて消す
+async function deleteSurveyResponses(surveyId: string): Promise<void> {
+  const perKey = await kv.getByPrefix(surveyResponsePrefix(surveyId));
+  const keys = (Array.isArray(perKey) ? perKey : [])
+    .filter((r: any) => r?.id)
+    .map((r: any) => surveyResponseKey(surveyId, r.id));
+  keys.push(`survey_responses:${surveyId}`);
+  await kv.mdel(keys);
+}
+
+// アンケート一覧 (surveys:{org} の配列) の書き換え。書き込む直前に最新を読み直し、1 件分の変更だけを反映して
+// 長い await をまたいだ古いコピーで他の変更を上書きしないようにする。
+// 注: これは競合の窓を小さくするだけで、根本対応にはアンケートごとの 1 キー化が必要。
+async function mutateSurveyList(key: string, mutate: (list: any[]) => any[]): Promise<void> {
+  const latest = await kv.get(key);
+  await kv.set(key, mutate(Array.isArray(latest) ? latest : []));
+}
+
+// 公開リンクの送信元 IP (基盤が付与するヘッダーを優先)
+function surveyPublicClientIp(c: any): string {
+  const ip = c.req.header('cf-connecting-ip')
+    || (c.req.header('x-forwarded-for') || '').split(',')[0]
+    || '';
+  return ip.trim() || 'unknown';
+}
+
+async function surveySha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+// 公開リンクの送信回数制限 (IP ごと): 10 分あたりアンケートごとに 10 件、1 時間あたり全アンケート合計 60 件。
+// KV のカウンターを窓ごとのキーで持つ。読み書きは分離しているため同時送信では多少超えることがあるが、
+// スパム抑止が目的なので許容する。
+const SURVEY_PUBLIC_RATE_SURVEY_MAX = 10;
+const SURVEY_PUBLIC_RATE_SURVEY_WINDOW_MS = 10 * 60 * 1000;
+const SURVEY_PUBLIC_RATE_IP_MAX = 60;
+const SURVEY_PUBLIC_RATE_IP_WINDOW_MS = 60 * 60 * 1000;
+
+async function surveyPublicRateLimited(c: any, surveyId: string): Promise<{ limited: boolean; commit: () => Promise<void> }> {
+  const ipHash = (await surveySha256Hex(`${Deno.env.get('SURVEY_ANON_SALT') ?? ''}:ip:${surveyPublicClientIp(c)}`)).slice(0, 32);
+  const now = Date.now();
+  const surveyKey = `survey_rl:s:${surveyId}:${ipHash}:${Math.floor(now / SURVEY_PUBLIC_RATE_SURVEY_WINDOW_MS)}`;
+  const ipKey = `survey_rl:ip:${ipHash}:${Math.floor(now / SURVEY_PUBLIC_RATE_IP_WINDOW_MS)}`;
+  const [surveyCount, ipCount] = await Promise.all([kv.get(surveyKey), kv.get(ipKey)]);
+  const sc = Number(surveyCount) || 0;
+  const ic = Number(ipCount) || 0;
+  const limited = sc >= SURVEY_PUBLIC_RATE_SURVEY_MAX || ic >= SURVEY_PUBLIC_RATE_IP_MAX;
+  // 実際に回答を保存できた場合だけカウントする (検証エラーでの失敗では消費しない)
+  const commit = async () => {
+    await Promise.all([kv.set(surveyKey, sc + 1), kv.set(ipKey, ic + 1)]);
+  };
+  return { limited, commit };
+}
+
+// 匿名アンケートの回答者識別子。user_id の代わりに保存する SHA-256 ハッシュで、
+// 二重回答の防止にだけ使う (画面・API には一切返さない)。
+async function surveyAnonymousRespondentHash(surveyId: string, userId: string): Promise<string> {
+  const salt = Deno.env.get('SURVEY_ANON_SALT') ?? '';
+  const data = new TextEncoder().encode(`${salt}:${surveyId}:${userId}`);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+// 回答者が回答済みか (匿名アンケートはハッシュで、記名アンケートは user_id で判定)
+async function hasRespondedToSurvey(survey: any, responses: any[], userId: string): Promise<boolean> {
+  if (survey?.anonymous === true) {
+    const hash = await surveyAnonymousRespondentHash(survey.id, userId);
+    return responses.some((r: any) => r.respondent_hash === hash);
+  }
+  return responses.some((r: any) => r.user_id === userId);
+}
+
 // 回答に付けるプロフィール画像のパスが、アップロード処理が使う profiles/<本人の id>/avatar.<拡張子> の形か。
 // user_metadata.profileImagePath は本人が書き換えられるので、この形以外のパスには service_role で署名しない
 // (他人のファイルの署名 URL を作らせない)。
@@ -14753,9 +15772,8 @@ app.get("/make-server-04680042/surveys/:organizationId", async (c) => {
 
     // 各アンケートの回答数と回答済みかどうかを確認
     const allSurveysWithStats = await Promise.all(surveysData.map(async (survey: any) => {
-      const responsesKey = `survey_responses:${survey.id}`;
-      const responses = await kv.get(responsesKey) || [];
-      const hasResponded = responses.some((r: any) => r.user_id === user.id);
+      const responses = await loadSurveyResponses(survey.id);
+      const hasResponded = await hasRespondedToSurvey(survey, responses, user.id);
 
       return {
         ...survey,
@@ -14800,9 +15818,8 @@ app.get("/make-server-04680042/surveys/:organizationId", async (c) => {
         for (const sourceSurvey of sourceSurveys) {
           // 共有分にも同じ表示条件を適用する (アプリ内回答の判定と揃える)
           if (sharedSurveyIds.includes(sourceSurvey.id) && isSurveyVisibleToUser(sourceSurvey, user.id)) {
-            const responsesKey = `survey_responses:${sourceSurvey.id}`;
-            const responses = await kv.get(responsesKey) || [];
-            const hasResponded = responses.some((r: any) => r.user_id === user.id);
+            const responses = await loadSurveyResponses(sourceSurvey.id);
+            const hasResponded = await hasRespondedToSurvey(sourceSurvey, responses, user.id);
 
             surveysWithStats.push({
               ...sourceSurvey,
@@ -14881,7 +15898,7 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
       return c.json({ error: 'この団体のメンバーではありません' }, 403);
     }
 
-    const { title, description, sections, sharedOrganizations, targetType, targetMembers, allowAppResponse } = await c.req.json();
+    const { title, description, sections, sharedOrganizations, targetType, targetMembers, allowAppResponse, anonymous } = await c.req.json();
 
     if (typeof title !== 'string' || !title.trim() || !Array.isArray(sections) || sections.length === 0) {
       return c.json({ error: 'タイトルとセクションは必須です' }, 400);
@@ -14945,6 +15962,9 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
     // アプリ内回答を受け付けるか（未指定は許可）
     newSurvey.allow_app_response = allowAppResponse !== false;
 
+    // 匿名で回答を集めるか (未指定は記名。作成後は変更できない)
+    newSurvey.anonymous = anonymous === true;
+
     // 送信先タイプを保存
     if (targetType) {
       newSurvey.target_type = targetType;
@@ -14955,12 +15975,19 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
 
     // KVに保存
     const surveysKey = `surveys:${organizationId}`;
-    const existingSurveys = await kv.get(surveysKey) || [];
-    await kv.set(surveysKey, [newSurvey, ...existingSurveys]);
+    await mutateSurveyList(surveysKey, (list) => [newSurvey, ...list.filter((s: any) => s?.id !== newSurvey.id)]);
 
     // 公開リンク用の逆引き（token -> organizationId/surveyId）
     await kv.set(`survey_token:${newSurvey.public_token}`, { organizationId, surveyId: newSurvey.id });
 
+    // 対象メンバー（全員 or 指定メンバー。作成者は除く）へ通知。通知設定（survey）は createNotification 側で判定
+    await notifyOrgMembers(
+      supabase, organizationId, 'survey',
+      `新しいアンケート: ${newSurvey.title}`,
+      `${newSurvey.created_by_name}さんがアンケートを作成しました`,
+      user.id, newSurvey.created_by_name, newSurvey.id, `survey:${newSurvey.id}`,
+      targetType === 'members' ? targetMemberIds : undefined,
+    );
 
     return c.json({
       success: true,
@@ -15014,12 +16041,10 @@ app.delete("/make-server-04680042/surveys/:organizationId/:surveyId", async (c) 
     }
 
     // アンケートを削除
-    const updatedSurveys = surveys.filter((s: any) => s.id !== surveyId);
-    await kv.set(surveysKey, updatedSurveys);
+    await mutateSurveyList(surveysKey, (list) => list.filter((s: any) => s.id !== surveyId));
 
-    // 回答データも削除
-    const responsesKey = `survey_responses:${surveyId}`;
-    await kv.del(responsesKey);
+    // 回答データも削除 (旧配列と 1 件 1 キーの両方)
+    await deleteSurveyResponses(surveyId);
 
     return c.json({
       success: true,
@@ -15072,9 +16097,9 @@ app.patch("/make-server-04680042/surveys/:organizationId/:surveyId/close", async
       return c.json({ error: '作成者のみ締め切ることができます' }, 403);
     }
 
-    surveys[surveyIndex].is_active = false;
-    surveys[surveyIndex].closed_at = new Date().toISOString();
-    await kv.set(surveysKey, surveys);
+    const closedAt = new Date().toISOString();
+    await mutateSurveyList(surveysKey, (list) =>
+      list.map((s: any) => s.id === surveyId ? { ...s, is_active: false, closed_at: closedAt } : s));
 
     // 締め切ったアンケートに紐づく未読通知を全て既読化する。
     // → ホーム画面の「未回答アンケート」カードや more タブの未読バッジから
@@ -15094,7 +16119,7 @@ app.patch("/make-server-04680042/surveys/:organizationId/:surveyId/close", async
     return c.json({
       success: true,
       message: 'アンケートを締め切りました',
-      closed_at: surveys[surveyIndex].closed_at,
+      closed_at: closedAt,
     });
 
   } catch (error) {
@@ -15195,9 +16220,12 @@ app.post("/make-server-04680042/surveys/:organizationId/:surveyId/respond", asyn
     }
 
     // 既に回答済みかチェック
-    const responsesKey = `survey_responses:${surveyId}`;
-    const responses = await kv.get(responsesKey) || [];
-    const existingResponse = responses.find((r: any) => r.user_id === user.id);
+    const responses = await loadSurveyResponses(surveyId);
+    const isAnonymous = survey.anonymous === true;
+    const respondentHash = isAnonymous ? await surveyAnonymousRespondentHash(surveyId, user.id) : null;
+    const existingResponse = isAnonymous
+      ? responses.find((r: any) => r.respondent_hash === respondentHash)
+      : responses.find((r: any) => r.user_id === user.id);
 
     if (existingResponse) {
       return c.json({ error: '既に回答済みです' }, 400);
@@ -15210,7 +16238,9 @@ app.post("/make-server-04680042/surveys/:organizationId/:surveyId/respond", asyn
     // 本人のアバター (profiles/<本人の id>/avatar.<拡張子>) 以外のパスには署名せず、画像なし ('') で保存する
     let userAvatarUrl: string | null = null;
     const profileImagePath = user.user_metadata?.profileImagePath;
-    if (profileImagePath && !isOwnSurveyAvatarPath(profileImagePath, user.id)) {
+    if (isAnonymous) {
+      // 匿名アンケートはプロフィール画像を保存しない
+    } else if (profileImagePath && !isOwnSurveyAvatarPath(profileImagePath, user.id)) {
       userAvatarUrl = '';
     } else if (profileImagePath) {
       const { data: signedUrlData } = await supabase.storage
@@ -15222,19 +16252,29 @@ app.post("/make-server-04680042/surveys/:organizationId/:surveyId/respond", asyn
     }
 
     // 回答を保存
-    const newResponse = {
-      id: crypto.randomUUID(),
-      survey_id: surveyId,
-      user_id: user.id,
-      user_name: surveyUserDisplayName(user),
-      user_avatar_url: userAvatarUrl,
-      organization_id: actualRespondentOrgId,
-      organization_name: respondentOrgName,
-      answers,
-      submitted_at: new Date().toISOString(),
-    };
+    // 匿名アンケートは user_id・名前・アバター・団体を保存せず、ハッシュだけを持つ
+    const newResponse = isAnonymous
+      ? {
+        id: crypto.randomUUID(),
+        survey_id: surveyId,
+        respondent_hash: respondentHash,
+        answers,
+        submitted_at: new Date().toISOString(),
+      }
+      : {
+        id: crypto.randomUUID(),
+        survey_id: surveyId,
+        user_id: user.id,
+        user_name: surveyUserDisplayName(user),
+        user_avatar_url: userAvatarUrl,
+        organization_id: actualRespondentOrgId,
+        organization_name: respondentOrgName,
+        answers,
+        submitted_at: new Date().toISOString(),
+      };
 
-    await kv.set(responsesKey, [...responses, newResponse]);
+    // 1 件 1 キーで単独保存 (他の回答を読み書きしない)
+    await kv.set(surveyResponseKey(surveyId, newResponse.id), newResponse);
 
     return c.json({
       success: true,
@@ -15288,17 +16328,32 @@ app.get("/make-server-04680042/surveys/:organizationId/:surveyId/responses", asy
     }
 
     // 回答一覧を取得
-    const responsesKey = `survey_responses:${surveyId}`;
-    const responses = await kv.get(responsesKey) || [];
+    const responses = await loadSurveyResponses(surveyId);
 
     // 回答日時の新しい順にソート
     responses.sort((a: any, b: any) =>
       new Date(b.submitted_at).getTime() - new Date(a.submitted_at).getTime()
     );
 
+    // 匿名アンケートは回答者を特定できる項目 (ハッシュ・user_id 等) を一切返さない
+    if (survey.anonymous === true) {
+      return c.json({
+        success: true,
+        responses: responses.map((r: any) => ({
+          id: r.id,
+          survey_id: r.survey_id,
+          user_name: '匿名',
+          user_avatar_url: null,
+          answers: r.answers,
+          submitted_at: r.submitted_at,
+        })),
+      });
+    }
+
+    // 端末識別用のハッシュは画面・API には返さない
     return c.json({
       success: true,
-      responses,
+      responses: responses.map(({ device_hash: _deviceHash, ...rest }: any) => rest),
     });
 
   } catch (error) {
@@ -15361,8 +16416,8 @@ app.put("/make-server-04680042/surveys/:organizationId/:surveyId/viewers", async
       return c.json({ error: '作成者のみ閲覧者を変更できます' }, 403);
     }
 
-    surveys[surveyIndex].result_viewers = uniqueViewerIds;
-    await kv.set(surveysKey, surveys);
+    await mutateSurveyList(surveysKey, (list) =>
+      list.map((s: any) => s.id === surveyId ? { ...s, result_viewers: uniqueViewerIds } : s));
 
     return c.json({
       success: true,
@@ -15407,9 +16462,13 @@ app.post("/make-server-04680042/surveys/:organizationId/:surveyId/share-link", a
     // 既存トークンが無ければ生成して永続化
     let token = surveys[idx].public_token;
     if (!token) {
-      token = crypto.randomUUID();
-      surveys[idx].public_token = token;
-      await kv.set(surveysKey, surveys);
+      const newToken = crypto.randomUUID();
+      token = newToken;
+      await mutateSurveyList(surveysKey, (list) =>
+        list.map((s: any) => s.id === surveyId && !s.public_token ? { ...s, public_token: newToken } : s));
+      // 同時に別のリクエストが先にトークンを付けていた場合は、そちらを採用する
+      const latest = ((await kv.get(surveysKey)) || []).find((s: any) => s.id === surveyId);
+      if (latest?.public_token) token = latest.public_token;
     }
     // 逆引きを常に最新化
     await kv.set(`survey_token:${token}`, { organizationId, surveyId });
@@ -15460,6 +16519,7 @@ app.get("/make-server-04680042/public-survey/:token", async (c) => {
           })),
         })),
         is_active: survey.is_active !== false,
+        anonymous: survey.anonymous === true,
         createdByName: survey.created_by_name || '',
         organizationName,
       },
@@ -15475,15 +16535,8 @@ app.post("/make-server-04680042/public-survey/:token/respond", async (c) => {
   try {
     const token = c.req.param('token');
     const body = await c.req.json();
-    // お名前は文字列に限り、長さに上限を設ける (回答一覧にそのまま表示される)
-    if (typeof body?.respondentName !== 'string') return c.json({ error: 'お名前を入力してください' }, 400);
-    const respondentName = body.respondentName.trim();
     const answers = body.answers;
     if (!token) return c.json({ error: 'トークンが必要です' }, 400);
-    if (!respondentName) return c.json({ error: 'お名前を入力してください' }, 400);
-    if (respondentName.length > SURVEY_RESPONDENT_NAME_MAX) {
-      return c.json({ error: `お名前は${SURVEY_RESPONDENT_NAME_MAX}文字以内で入力してください` }, 400);
-    }
 
     const ref = await kv.get(`survey_token:${token}`);
     if (!ref) return c.json({ error: '無効なリンクです' }, 404);
@@ -15492,38 +16545,71 @@ app.post("/make-server-04680042/public-survey/:token/respond", async (c) => {
     const surveys = await kv.get(surveysKey) || [];
     const survey = surveys.find((s: any) => s.id === ref.surveyId);
     if (!survey) return c.json({ error: 'アンケートが見つかりません' }, 404);
+
+    // お名前は文字列に限り、長さに上限を設ける (回答一覧にそのまま表示される)。匿名アンケートは名前を受け取らず保存もしない
+    let respondentName = '';
+    if (survey.anonymous !== true) {
+      if (typeof body?.respondentName !== 'string') return c.json({ error: 'お名前を入力してください' }, 400);
+      respondentName = body.respondentName.trim();
+      if (!respondentName) return c.json({ error: 'お名前を入力してください' }, 400);
+      if (respondentName.length > SURVEY_RESPONDENT_NAME_MAX) {
+        return c.json({ error: `お名前は${SURVEY_RESPONDENT_NAME_MAX}文字以内で入力してください` }, 400);
+      }
+    }
     if (survey.is_active === false) return c.json({ error: 'このアンケートは締め切られています' }, 400);
 
     // 回答はこのアンケートの質問 id → 文字列 / 文字列の配列 の形に限る (アプリ内回答と同じ確認)
     const answersError = validateSurveyAnswers(survey, answers);
     if (answersError) return c.json({ error: answersError }, 400);
 
-    const responsesKey = `survey_responses:${ref.surveyId}`;
-    const responses = await kv.get(responsesKey) || [];
+    // 送信元 IP ごとの送信回数制限 (スパム対策)
+    const rate = await surveyPublicRateLimited(c, ref.surveyId);
+    if (rate.limited) {
+      return c.json({ error: '短時間に回答を送信しすぎです。しばらく時間をおいてからもう一度お試しください' }, 429);
+    }
+
+    const responses = await loadSurveyResponses(ref.surveyId);
+
+    // 端末ごとの重複回答防止: フォームが端末に保存した回答者トークンのハッシュが同じ回答があれば拒否する
+    let deviceHash: string | null = null;
+    if (body?.respondentToken !== undefined && body?.respondentToken !== null) {
+      const t = body.respondentToken;
+      if (typeof t !== 'string' || t.length < 16 || t.length > 128) {
+        return c.json({ error: '回答者の識別情報が正しくありません。ページを再読み込みしてください' }, 400);
+      }
+      deviceHash = await surveySha256Hex(`${Deno.env.get('SURVEY_ANON_SALT') ?? ''}:device:${ref.surveyId}:${t}`);
+      if (responses.some((r: any) => r.device_hash === deviceHash)) {
+        return c.json({ error: 'この端末からは既に回答済みです' }, 409);
+      }
+    }
+
     // 認証なしで送れるため、1つのアンケートに保存する回答数と回答全体の大きさに上限を設ける
     if (responses.length >= SURVEY_PUBLIC_RESPONSES_MAX) {
-      return c.json({ error: '回答数の上限に達しました' }, 400);
+      return c.json({ error: `このアンケートは回答数の上限(${SURVEY_PUBLIC_RESPONSES_MAX}件)に達したため、これ以上回答できません` }, 400);
     }
     const answersJsonLength = JSON.stringify(answers).length;
     if (answersJsonLength > SURVEY_PUBLIC_RESPONSE_JSON_MAX) {
       return c.json({ error: '回答の内容が長すぎます' }, 400);
     }
     if (JSON.stringify(responses).length + answersJsonLength > SURVEY_RESPONSES_JSON_BUDGET) {
-      return c.json({ error: '回答数の上限に達しました' }, 400);
+      return c.json({ error: 'このアンケートは回答の保存容量の上限に達したため、これ以上回答できません' }, 400);
     }
     const newResponse = {
       id: crypto.randomUUID(),
       survey_id: ref.surveyId,
       user_id: null,
-      user_name: respondentName,
+      user_name: survey.anonymous === true ? '' : respondentName,
       user_avatar_url: null,
       organization_id: null,
       organization_name: null,
       external: true, // アプリ外（公開リンク）からの回答
+      device_hash: deviceHash,
       answers,
       submitted_at: new Date().toISOString(),
     };
-    await kv.set(responsesKey, [...responses, newResponse]);
+    // 1 件 1 キーで単独保存 (他の回答を読み書きしない)
+    await kv.set(surveyResponseKey(ref.surveyId, newResponse.id), newResponse);
+    await rate.commit();
 
     return c.json({ success: true, message: '回答を送信しました' });
   } catch (error) {
@@ -15839,11 +16925,8 @@ app.post("/make-server-04680042/auth/signup-with-link", async (c) => {
       return c.json({ error: '必要な情報が不足しています' }, 400);
     }
 
-    // テスト用バックドア: 学籍番号 "shekary02035" のみ @gmail.com を許可
     const expectedDomain = '@takasaki-u.ac.jp';
-    const TEST_BACKDOOR_EMAIL = 'shekary02035@gmail.com';
-    const isBackdoor = email.toLowerCase() === TEST_BACKDOOR_EMAIL;
-    if (!isBackdoor && !email.toLowerCase().endsWith(expectedDomain)) {
+    if (!email.toLowerCase().endsWith(expectedDomain)) {
       return c.json({ error: '学校配布のメールアドレス (学籍番号' + expectedDomain + ') で登録してください' }, 400);
     }
 
@@ -15872,7 +16955,7 @@ app.post("/make-server-04680042/auth/signup-with-link", async (c) => {
 
     // ユーザー作成 (メール認証あり: email_confirm: false で未確認状態にし、
     // フロント側で6桁コードを送信→verifyOtp で本人確認する)
-    const { data, error } = await supabase.auth.admin.createUser({
+    const { data, error } = await createUnconfirmedSignupUser(supabase, {
       email,
       password,
       user_metadata: {
@@ -15883,7 +16966,6 @@ app.post("/make-server-04680042/auth/signup-with-link", async (c) => {
         ...(department ? { department } : {}),
         ...(grade ? { grade } : {}),
       },
-      email_confirm: false,
     });
 
     if (error) {
@@ -15894,46 +16976,14 @@ app.post("/make-server-04680042/auth/signup-with-link", async (c) => {
       return c.json({ error: `ユーザー登録エラー: ${error.message}` }, 400);
     }
 
-    // organization_members に追加
-    const { error: memberError } = await supabase
-      .from('organization_members')
-      .insert({
-        user_id: data.user.id,
-        organization_id: inviteData.organizationId,
-        organization_name: inviteData.organizationName,
-        role: 'member',
-        invited_by: inviteData.createdBy,
-      });
-
-    if (memberError) {
-      console.error('Member insert error:', memberError);
-    }
-
-    // 既存メンバーに通知
-    if (!memberError) {
-      const { data: existingMembers } = await supabase
-        .from('organization_members')
-        .select('user_id')
-        .eq('organization_id', inviteData.organizationId)
-        .neq('user_id', data.user.id);
-
-      if (existingMembers && existingMembers.length > 0) {
-        for (const member of existingMembers) {
-          await createNotification(
-            supabase,
-            member.user_id,
-            inviteData.organizationId,
-            'new_member',
-            '新メンバーが加入しました',
-            `${name}さんが${inviteData.organizationName}に加入しました`,
-            data.user.id,
-            name,
-            undefined,
-            '/members'
-          );
-        }
-      }
-    }
+    // 団体への所属と既存メンバーへの通知は、メール確認後の初回ログインで行う (finalizePendingMembership)
+    await kv.set(`${PENDING_MEMBERSHIP_PREFIX}${data.user.id}`, {
+      organizationId: inviteData.organizationId,
+      organizationName: inviteData.organizationName,
+      invitedBy: inviteData.createdBy || null,
+      name,
+      createdAt: new Date().toISOString(),
+    });
 
     // トークンは削除しない（何度でも使えるため）
 

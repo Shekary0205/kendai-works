@@ -47,6 +47,8 @@ interface DashboardProps {
   onLogout: () => void;
   onPasswordReset: () => void;
   onOrganizationJoined?: (org: Organization) => void;
+  /** 団体を退出した / 団体を削除した後に呼ぶ (団体一覧から外して団体選択へ戻る) */
+  onLeftOrganization?: (organizationId: string) => void;
   pendingNotificationLink?: string | null;
   onClearPendingNotificationLink?: () => void;
 }
@@ -72,9 +74,15 @@ export function Dashboard({
   onLogout,
   onPasswordReset,
   onOrganizationJoined,
+  onLeftOrganization,
   pendingNotificationLink,
   onClearPendingNotificationLink
 }: DashboardProps) {
+  // 退出・削除した団体を一覧から外して団体選択へ戻る (古い呼び出し元では従来どおり画面だけ戻す)
+  const handleLeftOrganization = () => {
+    if (onLeftOrganization) onLeftOrganization(organizationId);
+    else onBackToOrganizationSelector();
+  };
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   // タスクナビゲーション用のstate
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
@@ -1240,8 +1248,23 @@ export function Dashboard({
     } catch (error) { console.error('Failed to mark all notifications as read:', error); }
   };
 
-  const handleDeleteNotification = (id: string) => {
-    setNotifications(notifications.filter(n => n.id !== id));
+  const handleDeleteNotification = async (id: string) => {
+    // 失敗時に戻せるよう、先に画面から消してから サーバーへ反映する
+    const previous = notifications;
+    setNotifications(prev => prev.filter(n => n.id !== id));
+    try {
+      const supabase = createClient();
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) throw new Error('no session');
+      const res = await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/notifications/${id}`, {
+        method: 'DELETE', headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+      if (!res.ok) throw new Error(`status ${res.status}`);
+    } catch (error) {
+      console.error('Failed to delete notification:', error);
+      setNotifications(previous);
+      alert('通知の削除に失敗しました。通信状況を確認してもう一度お試しください。');
+    }
   };
 
   const handleNotificationClick = (notification: Notification) => {
@@ -2130,6 +2153,7 @@ export function Dashboard({
             currentUserId={userId}
             currentUserRole={currentUserRole}
             onBack={() => window.history.back()}
+            onLeftOrganization={handleLeftOrganization}
             onModalOpenChange={setInMembersDetailView}
           />
         </div>
@@ -2144,7 +2168,7 @@ export function Dashboard({
             currentUserRole={currentUserRole}
             onBack={() => window.history.back()}
             onOrganizationJoined={onOrganizationJoined}
-            onOrganizationDeleted={onBackToOrganizationSelector}
+            onOrganizationDeleted={handleLeftOrganization}
             onModalOpenChange={setInSettingsModal}
           />
         </div>
@@ -2160,7 +2184,7 @@ export function Dashboard({
             currentUserRole={currentUserRole}
             onBack={() => window.history.back()}
             onOrganizationJoined={onOrganizationJoined}
-            onOrganizationDeleted={onBackToOrganizationSelector}
+            onOrganizationDeleted={handleLeftOrganization}
             onModalOpenChange={setInSettingsModal}
           />
         </div>

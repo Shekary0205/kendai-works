@@ -42,6 +42,7 @@ interface Equipment {
   image_url: string | null;
   created_at: string;
   updated_at: string;
+  created_by?: string | null;
 }
 
 interface EquipmentHistoryChange {
@@ -122,6 +123,15 @@ export function EquipmentManagement({
   onModalOpenChange,
 }: EquipmentManagementProps) {
   const isAdmin = currentUserRole === 'admin';
+  // 削除は管理者または登録者のみ（サーバー側でも同じ条件で制限している）
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  useEffect(() => {
+    createClient().auth.getSession().then(({ data: { session } }) => {
+      setCurrentUserId(session?.user?.id ?? null);
+    }).catch(() => {});
+  }, []);
+  const canDeleteEquipment = (item: Equipment | null | undefined) =>
+    !!item && (isAdmin || (!!currentUserId && item.created_by === currentUserId));
   const [equipment, setEquipment] = useState<Equipment[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -566,12 +576,19 @@ export function EquipmentManagement({
       const result = await response.json();
 
       if (response.ok && result.equipment) {
-        setEquipment(equipment.map(e =>
+        setEquipment(prev => prev.map(e =>
           e.id === item.id ? result.equipment : e
         ));
         setShowStatusDropdown(null);
         setShowLendingToInput(null);
         setLendingToInput('');
+      } else if (response.status === 409) {
+        // 他の人が先に状態を変更した: メッセージを出して最新の一覧を読み込み直す
+        alert(result.error || '他の人が先に状態を変更しました。画面を更新してください');
+        setShowStatusDropdown(null);
+        setShowLendingToInput(null);
+        setLendingToInput('');
+        await fetchEquipment();
       } else {
         alert(`エラー: ${result.error}`);
       }
@@ -1054,6 +1071,7 @@ export function EquipmentManagement({
                       >
                         <Pencil className="w-4 h-4" />
                       </button>
+                      {canDeleteEquipment(item) && (
                       <button
                         onClick={(e) => openDeleteConfirm(item, e)}
                         className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
@@ -1061,6 +1079,7 @@ export function EquipmentManagement({
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
+                      )}
                     </div>
                   </div>
                   <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
@@ -1222,6 +1241,7 @@ export function EquipmentManagement({
                           >
                             <Pencil className="w-4 h-4" />
                           </button>
+                          {canDeleteEquipment(item) && (
                           <button
                             onClick={(e) => openDeleteConfirm(item, e)}
                             className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
@@ -1229,6 +1249,7 @@ export function EquipmentManagement({
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -1286,6 +1307,7 @@ export function EquipmentManagement({
           onImageSelect={handleImageSelect}
           onClearImage={clearImageSelection}
           onRemoveExistingImage={() => setRemoveExistingImage(true)}
+          canRemoveImage={canDeleteEquipment(selectedEquipment)}
           cameraInputRef={cameraInputRef as React.RefObject<HTMLInputElement>}
           libraryInputRef={libraryInputRef as React.RefObject<HTMLInputElement>}
         />
@@ -1673,6 +1695,7 @@ interface EquipmentModalProps {
   onImageSelect: (e: React.ChangeEvent<HTMLInputElement>) => void;
   onClearImage: () => void;
   onRemoveExistingImage: () => void;
+  canRemoveImage?: boolean;
   cameraInputRef: React.RefObject<HTMLInputElement>;
   libraryInputRef: React.RefObject<HTMLInputElement>;
 }
@@ -1691,6 +1714,7 @@ function EquipmentModal({
   onImageSelect,
   onClearImage,
   onRemoveExistingImage,
+  canRemoveImage = true,
   cameraInputRef,
   libraryInputRef
 }: EquipmentModalProps) {
@@ -1770,6 +1794,8 @@ function EquipmentModal({
                     <ImageIcon className="w-4 h-4" />
                     選択
                   </button>
+                  {/* 既存画像の削除は管理者または登録者のみ（新しく選んだ画像の取り消しは誰でも可） */}
+                  {(canRemoveImage || imagePreview) && (
                   <button
                     type="button"
                     onClick={() => {
@@ -1783,6 +1809,7 @@ function EquipmentModal({
                     <Trash2 className="w-4 h-4" />
                     削除
                   </button>
+                  )}
                 </div>
               </div>
             ) : (

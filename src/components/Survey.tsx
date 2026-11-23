@@ -76,6 +76,8 @@ interface Survey {
   result_viewers?: string[];
   // アプリ内回答を受け付けるか
   allow_app_response?: boolean;
+  // 匿名で回答を集めるか（未設定は記名）
+  anonymous?: boolean;
   // 表示先（'all' = 全員 / 'members' = 指定メンバー）
   target_type?: 'all' | 'orgs' | 'members';
   target_members?: string[];
@@ -205,6 +207,8 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
   const [showCrossOrgTarget, setShowCrossOrgTarget] = useState(false);
   // アプリ内回答を受け付けるか（作成時に選択）
   const [allowAppResponse, setAllowAppResponse] = useState(true);
+  // 匿名で回答を集めるか（作成時のみ選択可能）
+  const [anonymous, setAnonymous] = useState(false);
   // アプリ内回答の送信状態
   const [submittingResponse, setSubmittingResponse] = useState(false);
 
@@ -501,6 +505,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
             sections: newSurveySections,
             survey_type: hasScheduleSection ? 'schedule' : 'general',
             allowAppResponse,
+            anonymous,
             targetType,
             targetMembers: targetType === 'members' ? targetMemberIds : [],
           }),
@@ -706,6 +711,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
     setTargetMemberIds([]);
     setShowCrossOrgTarget(false);
     setAllowAppResponse(true);
+    setAnonymous(false);
     setScheduleCalendarMonths({});
     setScheduleSelectedDates({});
     setScheduleStartTimes({});
@@ -853,6 +859,8 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
   };
 
   // 日程調整セクションを追加
+  // 注意: アンケート内の日程調整は回答手段が無い（アプリ内/公開リンクとも非対応）ため、作成画面からは呼ばない。
+  // 日程調整は別機能「日程調整（schedule_polls）」を使う。既存アンケートの表示・集計用に型と処理だけ残している。
   const addScheduleSection = () => {
     const sectionId = `section-${Date.now()}`;
     const newSection: SurveySection = {
@@ -1014,6 +1022,11 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                           <span className="px-2 py-0.5 bg-green-100 text-green-700 rounded-full text-xs flex items-center gap-1 flex-shrink-0">
                             <Calendar className="w-3 h-3" />
                             日程調整
+                          </span>
+                        )}
+                        {survey.anonymous === true && (
+                          <span className="px-2 py-0.5 bg-gray-800 text-white rounded-full text-xs flex-shrink-0">
+                            匿名
                           </span>
                         )}
                         {survey.is_shared && (
@@ -1467,6 +1480,22 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
               </button>
             </div>
 
+            <div className="flex items-center justify-between">
+              <div className="flex-1 pr-3">
+                <p className="text-gray-900 font-medium text-sm">匿名で回答を集める</p>
+                <p className="text-gray-500 text-xs mt-1">
+                  オンにすると回答者の名前を保存せず、誰が回答したかは作成者にも表示されません（作成後は変更できません）。
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAnonymous(v => !v)}
+                className={`relative w-12 h-6 rounded-full transition-colors flex-shrink-0 ${anonymous ? 'bg-blue-500' : 'bg-gray-300'}`}
+              >
+                <div className={`absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full transition-transform ${anonymous ? 'transform translate-x-6' : ''}`} />
+              </button>
+            </div>
+
             <div>
               <p className="text-gray-900 font-medium text-sm mb-2">表示するメンバー</p>
               <div className="flex gap-2 mb-2">
@@ -1614,6 +1643,12 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                 </p>
               </div>
             )}
+
+            <p className="text-xs text-gray-500">
+              {selectedSurvey.anonymous === true
+                ? 'この回答は匿名で集計され、名前は保存されません'
+                : '回答者の名前は作成者と閲覧者に表示されます'}
+            </p>
 
             <button
               onClick={handleSubmitResponse}

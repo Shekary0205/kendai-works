@@ -410,6 +410,8 @@ export function Settings({
   const [approverNames, setApproverNames] = useState<string[]>([]);
   const [pendingApproverNames, setPendingApproverNames] = useState<string[]>([]);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  // 団体削除前に会計データの控えを保存したことの確認 (未チェックでは削除ボタンを有効にしない)
+  const [accountingBackupConfirmed, setAccountingBackupConfirmed] = useState(false);
 
   // 招待リンク関連
   const [inviteLinks, setInviteLinks] = useState<any[]>([]);
@@ -1194,6 +1196,10 @@ export function Settings({
   const handleExecuteDelete = async () => {
     if (deleteConfirmText !== organizationName) {
       alert('団体名が一致しません');
+      return;
+    }
+    if (!accountingBackupConfirmed) {
+      alert('会計データの控えを保存したことを確認してください');
       return;
     }
 
@@ -2738,6 +2744,25 @@ export function Settings({
                   {/* 削除実行（全員承認済みの場合） */}
                   {deleteRequest.status === 'ready' && (
                     <div className="space-y-4 pt-4 border-t border-gray-200">
+                      <div className="bg-red-50 border border-red-300 rounded-lg p-4 space-y-3">
+                        <p className="text-red-800 font-bold">削除すると元に戻せません</p>
+                        <p className="text-red-700 text-sm">
+                          会計の記録（予算・支出伺い・収入）や領収書の画像、議事録、マニュアル、チャットなど、団体のすべてのデータが完全に削除されます。
+                        </p>
+                        <p className="text-red-700 text-sm font-medium">
+                          削除する前に、会計画面から支出伺い票などの Excel・PDF をダウンロードして、会計データの控えを保存してください。
+                        </p>
+                        <label className="flex items-start gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={accountingBackupConfirmed}
+                            onChange={(e) => setAccountingBackupConfirmed(e.target.checked)}
+                            disabled={isExecutingDelete}
+                            className="mt-1 w-4 h-4"
+                          />
+                          <span className="text-sm text-red-800">会計データの控えを保存しました</span>
+                        </label>
+                      </div>
                       <div className="bg-blue-50 rounded-lg p-4">
                         <p className="text-blue-800 font-medium mb-2">最終確認</p>
                         <p className="text-blue-600 text-sm">
@@ -2753,7 +2778,7 @@ export function Settings({
                       />
                       <button
                         onClick={handleExecuteDelete}
-                        disabled={isExecutingDelete || deleteConfirmText !== organizationName}
+                        disabled={isExecutingDelete || deleteConfirmText !== organizationName || !accountingBackupConfirmed}
                         className="w-full px-4 py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
                       >
                         {isExecutingDelete ? (
@@ -2795,7 +2820,7 @@ export function Settings({
                       <div>
                         <p className="text-blue-800 font-medium">この操作は取り消せません</p>
                         <p className="text-blue-600 text-sm mt-1">
-                          団体「{organizationName}」を削除すると、すべてのデータが完全に失われます。
+                          団体「{organizationName}」を削除すると、会計の記録・領収書の画像を含むすべてのデータが完全に失われ、元に戻せません。事前に会計画面から会計データの控え（Excel・PDF）を保存してください。
                         </p>
                       </div>
                     </div>

@@ -44,13 +44,16 @@ interface ManualManagementProps {
   organizationId: string;
   organizationMembers: Member[];
   currentUserId: string;
-  currentUserRole: 'admin' | 'member';
+  currentUserRole: 'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager';
   onModalOpenChange?: (open: boolean) => void;
 }
 
 const CATEGORY_COLORS = [
   '#3B82F6', '#10B981', '#8B5CF6', '#F59E0B', '#EF4444', '#EC4899', '#06B6D4', '#6366F1',
 ];
+
+// マニュアルPDFのサイズ上限（サーバー側と同じ20MB）
+const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
 const SHARE_TYPES = [
   { value: 'all', label: '全体に公開', icon: Globe, description: '団体の全メンバーが閲覧可能' },
@@ -71,6 +74,8 @@ export function ManualManagement({
   const [loading, setLoading] = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
   const [showCategoryModal, setShowCategoryModal] = useState(false);
+  // カテゴリ追加は管理者・書記のみ
+  const canManageCategories = currentUserRole === 'admin' || currentUserRole === 'secretary';
   const [filterCategory, setFilterCategory] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -677,6 +682,8 @@ export function ManualManagement({
           <p className="text-gray-600 mt-1">{organizationName}の共有文書</p>
         </div>
         <div className="flex gap-2">
+          {/* カテゴリの追加は管理者・書記のみ（サーバー側でも制限） */}
+          {canManageCategories && (
           <button
             onClick={() => setShowCategoryModal(true)}
             className="inline-flex items-center gap-2 px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-all"
@@ -684,6 +691,7 @@ export function ManualManagement({
             <Tag className="w-4 h-4" />
             カテゴリ管理
           </button>
+          )}
           <button
             onClick={() => setShowAddModal(true)}
             className="inline-flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md"
@@ -910,7 +918,7 @@ export function ManualManagement({
 interface CategoryManageModalProps {
   isOpen: boolean;
   categories: ManualCategory[];
-  currentUserRole: 'admin' | 'member';
+  currentUserRole: 'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager';
   onClose: () => void;
   onAdd: (name: string, color: string) => Promise<boolean>;
   onDelete: (category: ManualCategory) => void;
@@ -1077,6 +1085,10 @@ function ManualModal({ isOpen, organizationMembers, categories, onClose, onSave 
         alert('PDFファイルのみアップロード可能です');
         return;
       }
+      if (selectedFile.size > MAX_FILE_BYTES) {
+        alert('ファイルサイズは20MB以内にしてください');
+        return;
+      }
       setFile(selectedFile);
     }
   };
@@ -1088,6 +1100,10 @@ function ManualModal({ isOpen, organizationMembers, categories, onClose, onSave 
     if (droppedFile) {
       if (droppedFile.type !== 'application/pdf') {
         alert('PDFファイルのみアップロード可能です');
+        return;
+      }
+      if (droppedFile.size > MAX_FILE_BYTES) {
+        alert('ファイルサイズは20MB以内にしてください');
         return;
       }
       setFile(droppedFile);

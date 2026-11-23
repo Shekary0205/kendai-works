@@ -277,7 +277,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
     setDeletingCategory(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
+      if (!session) { alert('ログイン状態が切れています。再度ログインしてください'); return; }
       const res = await fetch(`${categoryApiBase}/${deleteCategoryTarget.id}`, {
         method: 'DELETE',
         headers: { 'Authorization': `Bearer ${session.access_token}` },
@@ -290,6 +290,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
       }
     } catch (err) {
       console.error('[Minutes] delete category error:', err);
+      alert('カテゴリの削除に失敗しました。通信状況を確認してもう一度お試しください');
     } finally {
       setDeletingCategory(false);
       setDeleteCategoryTarget(null);
@@ -851,7 +852,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
         <ConfirmDialog
           isOpen={!!deleteCategoryTarget}
           title="カテゴリを削除"
-          message={`カテゴリ「${deleteCategoryTarget?.name}」を削除します。よろしいですか？\n（このカテゴリの議事録は削除されませんが、カテゴリ表示はなくなります）`}
+          message={`カテゴリ「${deleteCategoryTarget?.name}」を削除します。よろしいですか？\n（このカテゴリを使用している議事録がある場合は削除できません。先に議事録を削除するか、別のカテゴリに移してください）`}
           confirmText={deletingCategory ? '削除中...' : '削除'}
           cancelText="キャンセル"
           onConfirm={handleDeleteCategory}
@@ -1323,6 +1324,8 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
   };
   const [images, setImages] = useState<AttachedImage[]>([]);
   const [loadingExistingImages, setLoadingExistingImages] = useState(!!editingMinute?.image_paths?.length);
+  // 読み込みに失敗した既存画像のパス。表示はできないが、保存時に keepImagePaths へ含めてサーバーに消させない
+  const [failedImagePaths, setFailedImagePaths] = useState<string[]>([]);
   // 下書き読込中フラグ・読込完了フラグ（サーバー下書きをフォームへ反映するまで自動保存を止める）
   const [loadingDraft, setLoadingDraft] = useState(!isEditing && !!resumeFromDraft);
   const [draftReady, setDraftReady] = useState(isEditing || !resumeFromDraft);
@@ -1336,17 +1339,18 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
       return;
     }
     let cancelled = false;
+    const loaded: AttachedImage[] = [];
     (async () => {
       try {
         const { data: signed } = await supabase.storage
           .from('meeting-minutes')
           .createSignedUrls(editingMinute.image_paths!, 3600);
         if (cancelled || !signed) return;
-        const loaded: AttachedImage[] = [];
         for (const s of signed) {
           if (!s.path || !s.signedUrl) continue;
           try {
             const r = await fetch(s.signedUrl);
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
             const blob = await r.blob();
             const dataUrl = await new Promise<string>((resolve, reject) => {
               const fr = new FileReader();
@@ -1374,8 +1378,15 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
           }
         }
         if (!cancelled) setImages(loaded);
+      } catch (e) {
+        console.warn('[Minutes] failed to load existing images', e);
       } finally {
-        if (!cancelled) setLoadingExistingImages(false);
+        if (!cancelled) {
+          // 読み込めなかった既存画像は保存時も保持する（サーバーは keepImagePaths に無い画像を削除するため）
+          const loadedPaths = new Set(loaded.map(im => im.existingPath));
+          setFailedImagePaths((editingMinute.image_paths || []).filter(path => !loadedPaths.has(path)));
+          setLoadingExistingImages(false);
+        }
       }
     })();
     return () => { cancelled = true; };
@@ -1875,7 +1886,7 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isValid || submitting) return;
+    if (!isValid || submitting || loadingExistingImages || loadingDraft) return;
     setSubmitting(true);
     try {
       // 1) PDF生成（失敗してもデータ送信は続行）
@@ -1936,7 +1947,10 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
       }
       // 編集時: 保持する既存画像パス一覧
       if (isEditing) {
-        const keep = images.filter(im => im.existingPath).map(im => im.existingPath!);
+        const keep = [
+          ...images.filter(im => im.existingPath).map(im => im.existingPath!),
+          ...failedImagePaths,
+        ];
         fd.append('keepImagePaths', JSON.stringify(keep));
       }
 
@@ -2132,6 +2146,11 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
               </div>
             ) : (
               <>
+                {failedImagePaths.length > 0 && (
+                  <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1 mb-2">
+                    一部の画像（{failedImagePaths.length}枚）を表示できませんでしたが、保存しても削除されず保持されます。
+                  </p>
+                )}
                 {images.length > 0 && (
                   <div className="flex flex-wrap gap-3 mb-2">
                     {images.map(im => {
@@ -2264,9 +2283,9 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
         <button
           type="button"
           onClick={handleSubmit as any}
-          disabled={!isValid || submitting}
+          disabled={!isValid || submitting || loadingExistingImages || loadingDraft}
           className={`flex-1 px-4 py-2 rounded-lg transition-all font-bold flex items-center justify-center gap-2 border-2 ${
-            !isValid || submitting
+            !isValid || submitting || loadingExistingImages || loadingDraft
               ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed'
               : 'bg-blue-50 text-blue-700 border-blue-300 hover:bg-blue-100'
           }`}

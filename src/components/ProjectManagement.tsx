@@ -419,16 +419,8 @@ export function ProjectManagement({
             'Authorization': `Bearer ${session.access_token}`,
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({
-            title: project.title,
-            description: project.description,
-            status: newStatus,
-            priority: project.priority,
-            startDate: project.start_date || '',
-            dueDate: project.due_date || '',
-            assigneeIds: project.assignees.map(a => a.id),
-            departments: getProjectDepartments(project),
-          }),
+          // 状態のみ送る（担当者などを丸ごと上書きしないため）
+          body: JSON.stringify({ status: newStatus }),
         }
       );
       const result = await response.json().catch(() => ({}));
@@ -517,7 +509,24 @@ export function ProjectManagement({
   };
 
   // タスク更新（完了状態のトグル）- 最適化UI
+  // 完了切り替え処理中のタスクID（二重送信防止）
+  const togglingTaskIdsRef = useRef<Set<string>>(new Set());
+  const [togglingTaskIds, setTogglingTaskIds] = useState<Set<string>>(new Set());
+
   const toggleTaskComplete = async (projectIdForTask: string, taskId: string, completed: boolean) => {
+    // 同じタスクの切り替えが処理中なら二重送信しない
+    if (togglingTaskIdsRef.current.has(taskId)) return false;
+    togglingTaskIdsRef.current.add(taskId);
+    setTogglingTaskIds(new Set(togglingTaskIdsRef.current));
+    try {
+      return await toggleTaskCompleteInner(projectIdForTask, taskId, completed);
+    } finally {
+      togglingTaskIdsRef.current.delete(taskId);
+      setTogglingTaskIds(new Set(togglingTaskIdsRef.current));
+    }
+  };
+
+  const toggleTaskCompleteInner = async (projectIdForTask: string, taskId: string, completed: boolean) => {
     // 即座にローカルステートを更新（最適化UI）
     setProjects(prevProjects => prevProjects.map(project => {
       if (project.id !== projectIdForTask) return project;
@@ -551,6 +560,7 @@ export function ProjectManagement({
             : 0;
           return { ...project, tasks: updatedTasks, progress };
         }));
+        alert('ログイン状態が切れています。再度ログインしてください');
         return false;
       }
 
@@ -566,7 +576,7 @@ export function ProjectManagement({
         }
       );
 
-      const result = await response.json();
+      const result = await response.json().catch(() => ({}));
       if (!response.ok || !result.success) {
         // APIエラー時はロールバック
         setProjects(prevProjects => prevProjects.map(project => {
@@ -580,6 +590,7 @@ export function ProjectManagement({
             : 0;
           return { ...project, tasks: updatedTasks, progress };
         }));
+        alert(result?.error || 'タスクの完了状態の更新に失敗しました。もう一度お試しください');
         return false;
       }
       return true;
@@ -597,6 +608,7 @@ export function ProjectManagement({
           : 0;
         return { ...project, tasks: updatedTasks, progress };
       }));
+      alert('タスクの完了状態の更新に失敗しました。通信状況を確認してもう一度お試しください');
       return false;
     }
   };
@@ -1122,6 +1134,7 @@ export function ProjectManagement({
                           <input
                             type="checkbox"
                             checked={task.completed}
+                            disabled={togglingTaskIds.has(task.id)}
                             onChange={(e) => {
                               e.stopPropagation();
                               toggleTaskComplete(project.id, task.id, !task.completed);

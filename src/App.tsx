@@ -13,7 +13,7 @@ import { Calendar, Newspaper, Users, X, Smartphone, Bell, Check } from 'lucide-r
 import logoImage from 'figma:asset/338bfdeb86299bc349401f922f97a4d9c57b8c84.png';
 import { projectId, publicAnonKey } from './utils/supabase/info';
 import { useIOSPWA } from './hooks/useIOSPWA';
-import { prefetchDashboardData } from './utils/dataCache';
+import { prefetchDashboardData, clearUserLocalData } from './utils/dataCache';
 import { setNativePushUserId } from './utils/nativePushNotification';
 import { resyncWebPushSubscription, cleanupWebPushOnLogout, resetWebPushResyncState, finalizeWebPushLogout, discardWebPushPendingLogout } from './utils/pushNotification';
 import { applyTheme, bindThemeScope, fetchUserTheme, getCachedUserTheme, getThemeChoiceSeq, DEFAULT_THEME } from './utils/theme';
@@ -159,7 +159,19 @@ export default function App() {
   useEffect(() => {
     const handlePopState = (event: PopStateEvent) => {
       if (event.state?.screen) {
-        setCurrentScreenState(event.state.screen);
+        const target = event.state.screen as ScreenType;
+        // ログイン後に「戻る」(Android の戻るキー含む) でログイン前の画面の履歴に着地した場合は無視する。
+        // ここで画面を切り替えると、ログイン済みなので認証フォームも団体選択も表示されず真っ白になっていた。
+        if (userDataRef.current && !isRecoveryModeRef.current
+          && ['login', 'register', 'inviteLanding', 'passwordReset'].includes(target)) {
+          return;
+        }
+        // 団体を閉じた後に「進む」でダッシュボードの履歴へ戻った場合は、開く団体が無いので団体選択を出す
+        if (target === 'dashboard' && !selectedOrganizationRef.current) {
+          setCurrentScreenState(userDataRef.current ? 'organizationSelector' : 'login');
+          return;
+        }
+        setCurrentScreenState(target);
       } else {
         // URLからスクリーンを取得
         const params = new URLSearchParams(window.location.search);
@@ -188,6 +200,8 @@ export default function App() {
   // userDataの現在の値を参照するためのref（onAuthStateChange内で使用）
   const userDataRef = useRef<UserData | null>(null);
   userDataRef.current = userData;
+  const selectedOrganizationRef = useRef<Organization | null>(null);
+  selectedOrganizationRef.current = selectedOrganization;
   // 公開回答ページ（アンケート / 日程調整）を開いている間は SIGNED_IN で画面遷移しない
   const currentScreenRef = useRef<ScreenType>(currentScreen);
   currentScreenRef.current = currentScreen;
@@ -775,7 +789,8 @@ export default function App() {
         void finalizeWebPushLogout();
         setUserDataCached(null);
         setSelectedOrganization(null);
-        localStorage.removeItem('selectedOrganization');
+        // API キャッシュ・他の人のプロフィール・受信メールの件名など、この端末に残した前の人のデータを消す
+        clearUserLocalData();
         setCurrentScreenState('login');
         setRecoveryMode(false);
       }
@@ -890,6 +905,17 @@ export default function App() {
     setCurrentScreenState('organizationSelector');
     // URLをクリア
     window.history.pushState({ screen: 'organizationSelector' }, '', window.location.pathname);
+  };
+
+  // 団体を退出した / 削除した: 団体一覧 (端末に保存した分も含む) から外して団体選択へ戻る
+  const handleOrganizationRemoved = (organizationId: string) => {
+    if (userData) {
+      setUserDataCached({
+        ...userData,
+        organizations: userData.organizations.filter(org => org.id !== organizationId),
+      });
+    }
+    handleBackToOrganizationSelector();
   };
 
   const handlePasswordReset = () => {
@@ -1112,7 +1138,9 @@ export default function App() {
   }
 
   // 団体選択画面
-  if (currentScreen === 'organizationSelector') {
+  // (ログイン済みなのに表示する画面が決まらない状態 = 開く団体が無いダッシュボード等 でも
+  //  真っ白にせず団体選択を出す。ダッシュボードは下で先に判定する)
+  if (currentScreen === 'organizationSelector' || !(currentScreen === 'dashboard' && selectedOrganization)) {
     return (
       <>
         <OrganizationSelector
@@ -1143,6 +1171,7 @@ export default function App() {
           onLogout={handleLogout}
           onPasswordReset={handlePasswordReset}
           onOrganizationJoined={handleOrganizationJoined}
+          onLeftOrganization={handleOrganizationRemoved}
           pendingNotificationLink={pendingNotificationLink}
           onClearPendingNotificationLink={() => setPendingNotificationLink(null)}
         />
