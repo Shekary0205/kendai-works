@@ -853,6 +853,8 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
   };
 
   // 日程調整セクションを追加
+  // 注意: アンケート内の日程調整は回答手段が無い（アプリ内/公開リンクとも非対応）ため、作成画面からは呼ばない。
+  // 日程調整は別機能「日程調整（schedule_polls）」を使う。既存アンケートの表示・集計用に型と処理だけ残している。
   const addScheduleSection = () => {
     const sectionId = `section-${Date.now()}`;
     const newSection: SurveySection = {
