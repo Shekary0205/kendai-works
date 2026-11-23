@@ -2081,31 +2081,21 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
 
   return (
     <>
-      <div className="flex items-start gap-3">
-        <div className="w-10 h-10 bg-rose-100 rounded-lg flex items-center justify-center flex-shrink-0">
-          <CheckSquare className="w-5 h-5 text-rose-600" />
-        </div>
-        <div className="flex-1 min-w-0">
-          <p className="text-gray-500 text-sm mb-2">出席状況</p>
-          <button
-            type="button"
-            onClick={() => setShowModal(true)}
-            className="w-full flex items-center justify-between px-3 py-2.5 bg-white border border-rose-200 hover:bg-rose-50 rounded-lg transition-colors"
-          >
-            <div className="flex items-center gap-3 text-sm">
-              <span className="flex items-center gap-1 text-green-700 font-medium">
-                <span className="w-2 h-2 bg-green-500 rounded-full"></span>
-                出席 {attendees.length}名
-              </span>
-              <span className="flex items-center gap-1 text-gray-500 font-medium">
-                <span className="w-2 h-2 bg-gray-400 rounded-full"></span>
-                欠席 {absentees.length}名
-              </span>
-            </div>
-            <span className="text-rose-600 text-xs font-medium">一覧を見る ›</span>
-          </button>
-        </div>
-      </div>
+      <section className="kw-sec">
+        <div className="kw-sec-h"><h2 style={{ fontSize: 17 }}>出席状況</h2></div>
+        <button type="button" className="kw-group" style={{ background: 'var(--kw-soft)', textAlign: 'left' }} onClick={() => setShowModal(true)}>
+          <span className="kw-row">
+            <span className="kw-row-main">
+              <b style={{ display: 'flex', gap: 14 }}>
+                <span style={{ color: 'var(--kw-ok)' }}>出席 {attendees.length}名</span>
+                <span style={{ color: 'var(--kw-sub)' }}>欠席 {absentees.length}名</span>
+              </b>
+            </span>
+            <span className="kw-sub">一覧を見る</span>
+            <ChevronRight className="kw-chev" />
+          </span>
+        </button>
+      </section>
 
       {/* 出席者・欠席者一覧モーダル（Portalで body にレンダー、親のスタッキングコンテキストを回避） */}
       {attendanceModal.render && createPortal(
@@ -2630,144 +2620,69 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
   };
 
   if (!animModal.render) return null;
+  const kvRow = (label: string, value: React.ReactNode) => (
+    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, fontSize: 15 }}>
+      <span style={{ color: 'var(--kw-sub)', flex: 'none' }}>{label}</span>
+      <b style={{ fontWeight: 600, textAlign: 'right', minWidth: 0, overflowWrap: 'anywhere' }}>{value}</b>
+    </div>
+  );
+  // 参加者が団体メンバー全員と一致する場合は「全員」と表示
+  const orgIds = new Set((organizationMembers || []).map(m => m.id));
+  const partIds = new Set((event.participants || []).map(p => p.id));
+  const isEveryone = orgIds.size > 0 && partIds.size >= orgIds.size && [...orgIds].every(id => partIds.has(id));
   return (
-    <div
-      className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/50 ${animModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
-      style={{ backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
-      onClick={handleAnimatedClose}
-    >
-      <div
-        className={`bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-2xl max-h-[90vh] sm:max-h-[90vh] flex flex-col overflow-hidden relative z-10 ${animModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* ヘッダー（イベントカラー・固定） */}
-        <div className={`${event.color} px-4 sm:px-6 py-4 sm:py-6 rounded-t-2xl flex-shrink-0`}>
-          <div className="flex items-start justify-between">
-            <div className="flex-1 min-w-0">
-              <h3 className="text-white text-lg sm:text-xl font-bold truncate">{event.title}</h3>
-              {event.isShared && (
-                <p className="text-white/80 text-sm mt-1">{event.sharedFrom}から共有</p>
-              )}
-              {event.fromOrganizationName && (
-                <p className="text-white/80 text-sm mt-1">{event.fromOrganizationName}のイベント</p>
-              )}
-            </div>
-            <div className="flex items-center gap-2 ml-2">
-              {canEdit && (
-                <button
-                  onClick={onEdit}
-                  className="bg-white p-2 rounded-lg transition-colors shadow-md hover:bg-blue-50"
-                  title="編集"
-                >
-                  <Pencil className="w-5 h-5 text-blue-500" />
-                </button>
-              )}
-              <button onClick={handleAnimatedClose} className="text-white/80 hover:text-white p-1">
-                <X className="w-6 h-6" />
-              </button>
-            </div>
+    <div className={`kw${animModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'transparent' }}>
+      <button className="kw-scrim" aria-label="閉じる" onClick={handleAnimatedClose} />
+      <div className="kw-sheet" style={{ maxHeight: '90vh', gap: 16, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+        <span className="kw-grab" />
+        {/* 見出し（固定） */}
+        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+          <span className={`${event.color}`} style={{ width: 6, alignSelf: 'stretch', minHeight: 28, borderRadius: 3, flex: 'none' }} />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <h2 style={{ overflowWrap: 'anywhere' }}>{event.title}</h2>
+            {event.isShared && <span className="kw-sub">{event.sharedFrom}から共有</span>}
+            {event.fromOrganizationName && <span className="kw-sub">{event.fromOrganizationName}のイベント</span>}
           </div>
+          <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={handleAnimatedClose}><X /></button>
         </div>
 
-        <div
-          className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 sm:space-y-5"
-          style={{ overscrollBehavior: 'contain' }}
-        >
-          {/* 日時 */}
-          <div className="flex items-start gap-3">
-            <div className="w-10 h-10 bg-blue-100 rounded-lg flex items-center justify-center flex-shrink-0">
-              <CalendarIcon className="w-5 h-5 text-blue-600" />
-            </div>
-            <div>
-              <p className="text-gray-500 text-sm">日時</p>
-              <p className="text-gray-900 font-medium">{formatEventDate(event.date)}</p>
-              <p className="text-gray-700">{event.startTime} 〜 {event.endTime}</p>
-            </div>
+        <div style={{ overflowY: 'auto', overscrollBehavior: 'contain', display: 'flex', flexDirection: 'column', gap: 20, minHeight: 0 }}>
+          <div className="kw-card" style={{ background: 'var(--kw-soft)', gap: 12 }}>
+            {kvRow('日付', formatEventDate(event.date))}
+            {kvRow('時間', `${event.startTime} 〜 ${event.endTime}`)}
+            {event.location && kvRow('場所', event.location)}
+            {event.participatingOrganizations && kvRow('参加団体', event.participatingOrganizations)}
+            {event.createdByName && kvRow('作成者', event.createdByName)}
           </div>
-
-          {/* 場所 */}
-          {event.location && (
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 bg-orange-100 rounded-lg flex items-center justify-center flex-shrink-0">
-                <MapPin className="w-5 h-5 text-orange-600" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-gray-500 text-sm">場所</p>
-                <p className="text-gray-900">{event.location}</p>
-              </div>
-            </div>
-          )}
 
           {/* 説明 */}
           {event.description && (
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center flex-shrink-0">
-                <FileText className="w-5 h-5 text-gray-600" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-gray-500 text-sm">説明</p>
-                <p className="text-gray-900 whitespace-pre-wrap">{event.description}</p>
-              </div>
-            </div>
+            <p style={{ fontSize: 15, lineHeight: 1.8, whiteSpace: 'pre-wrap', padding: '0 4px' }}>{event.description}</p>
           )}
 
           {/* 参加者 */}
-          {event.participants && event.participants.length > 0 && (() => {
-            // 参加者が団体メンバー全員と一致する場合は「全員」と表示
-            const orgIds = new Set((organizationMembers || []).map(m => m.id));
-            const partIds = new Set(event.participants.map(p => p.id));
-            const isEveryone =
-              orgIds.size > 0 &&
-              partIds.size >= orgIds.size &&
-              [...orgIds].every(id => partIds.has(id));
-
-            return (
-              <div className="flex items-start gap-3">
-                <div className="w-10 h-10 bg-purple-100 rounded-lg flex items-center justify-center flex-shrink-0">
-                  <UsersIcon className="w-5 h-5 text-purple-600" />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-gray-500 text-sm">参加者（{event.participants.length}名）</p>
-                    {!isEveryone && (
-                      <button
-                        type="button"
-                        onClick={() => setShowParticipants(v => !v)}
-                        className="px-3 py-1 text-xs rounded-full bg-purple-100 text-purple-700 hover:bg-purple-200 transition-colors font-medium whitespace-nowrap"
-                      >
-                        {showParticipants ? '参加者を隠す' : '参加者を見る'}
-                      </button>
-                    )}
-                  </div>
-                  {isEveryone ? (
-                    <div className="flex flex-wrap gap-2 mt-1">
-                      <span className="px-3 py-1 rounded-full text-sm bg-purple-100 text-purple-700 font-medium">
-                        全員
-                      </span>
-                    </div>
-                  ) : (
-                    showParticipants && (
-                      <div className="flex flex-wrap gap-2 mt-2">
-                        {event.participants.map((participant) => (
-                          <span
-                            key={participant.id}
-                            className={`px-3 py-1 rounded-full text-sm ${
-                              participant.id === currentUserId
-                                ? 'bg-blue-100 text-blue-700 font-medium'
-                                : 'bg-gray-100 text-gray-700'
-                            }`}
-                          >
-                            {participant.name}
-                            {participant.id === currentUserId && ' (自分)'}
-                          </span>
-                        ))}
-                      </div>
-                    )
-                  )}
-                </div>
+          {event.participants && event.participants.length > 0 && (
+            <section className="kw-sec">
+              <div className="kw-sec-h">
+                <h2 style={{ fontSize: 17 }}>参加者 {isEveryone ? '全員' : `${event.participants.length}名`}</h2>
+                {!isEveryone && (
+                  <button type="button" className="kw-more" onClick={() => setShowParticipants(v => !v)}>
+                    {showParticipants ? '参加者を隠す' : '参加者を見る'}
+                    <ChevronRight className="kw-chev" style={showParticipants ? { transform: 'rotate(90deg)' } : undefined} />
+                  </button>
+                )}
               </div>
-            );
-          })()}
+              {!isEveryone && showParticipants && (
+                <div className="kw-chips kw-swap">
+                  {event.participants.map(participant => (
+                    <span key={participant.id} className={`kw-pill${participant.id === currentUserId ? ' is-info' : ''}`}>
+                      {participant.name}{participant.id === currentUserId && ' (自分)'}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
 
           {/* 出席状況（参加者がいる場合のみ） */}
           {event.participants && event.participants.length > 0 && (
@@ -2787,26 +2702,6 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
             />
           )}
 
-          {/* 参加団体 */}
-          {event.participatingOrganizations && (
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 bg-green-100 rounded-lg flex items-center justify-center flex-shrink-0">
-                <Building2 className="w-5 h-5 text-green-600" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-gray-500 text-sm">参加団体</p>
-                <p className="text-gray-900">{event.participatingOrganizations}</p>
-              </div>
-            </div>
-          )}
-
-          {/* 作成者 */}
-          {event.createdByName && (
-            <div className="text-sm text-gray-500 border-t pt-3">
-              作成者: {event.createdByName}
-            </div>
-          )}
-
           {/* 関連議事録セクション（他団体イベントは表示しない） */}
           {!event.isShared && !event.fromOrganizationId && (
             <LinkedMinutesSection
@@ -2814,45 +2709,22 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
               organizationId={organizationId}
             />
           )}
-
         </div>
 
-        {/* フッター（固定）: iOSでスクロール領域内だと最下部(padding-bottom)まで
-            スクロールできず途切れるため、ボタンはスクロール外に固定し safe-area 分の
-            下余白を確保する（一覧モーダルと同じ構造） */}
-        <div
-          className="flex-shrink-0 border-t border-gray-200 p-4 sm:px-6"
-          style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))' }}
-        >
-          <div className="flex gap-3">
-            {canEdit && (
-              <>
-                <button
-                  onClick={handleDelete}
-                  disabled={deleting}
-                  className="px-4 py-2 border border-red-500 text-red-600 rounded-lg hover:bg-red-50 transition-colors disabled:opacity-50 flex items-center gap-2"
-                >
-                  <Trash2 className="w-4 h-4" />
-                  削除
-                </button>
-                <button
-                  onClick={onEdit}
-                  className="flex-1 px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md flex items-center justify-center gap-2"
-                >
-                  <Pencil className="w-4 h-4" />
-                  編集
-                </button>
-              </>
-            )}
-            {!canEdit && (
-              <button
-                onClick={handleAnimatedClose}
-                className="flex-1 px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
-              >
-                閉じる
+        {/* フッター（固定）: iOSでスクロール領域内だと最下部まで届かないため、ボタンはスクロールの外に置く */}
+        <div style={{ display: 'flex', gap: 10, flex: 'none' }}>
+          {canEdit ? (
+            <>
+              <button className="kw-btn is-danger" onClick={handleDelete} disabled={deleting}>
+                <Trash2 />削除
               </button>
-            )}
-          </div>
+              <button className="kw-btn is-primary" style={{ flex: 1 }} onClick={onEdit}>
+                <Pencil />編集
+              </button>
+            </>
+          ) : (
+            <button className="kw-btn is-secondary" style={{ flex: 1 }} onClick={handleAnimatedClose}>閉じる</button>
+          )}
         </div>
       </div>
     </div>
@@ -3467,63 +3339,44 @@ function LinkedMinutesSection({ eventId, organizationId }: {
   };
 
   return (
-    <div className="border-t pt-4">
-      <div className="flex items-center justify-between gap-2 mb-3">
-        <div className="flex items-center gap-2">
-          <Link2 className="w-5 h-5 text-blue-600" />
-          <h4 className="text-gray-900 font-medium">関連議事録</h4>
-          {linked.length > 0 && (
-            <span className="px-1.5 py-0.5 text-xs bg-blue-100 text-blue-700 rounded-full">{linked.length}</span>
-          )}
-        </div>
-        <button
-          onClick={handleOpenPicker}
-          className="flex items-center gap-1 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg text-xs font-medium transition-colors"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          議事録を紐付ける
+    <section className="kw-sec">
+      <div className="kw-sec-h">
+        <h2 style={{ fontSize: 17 }}>関連議事録{linked.length > 0 ? ` ${linked.length}` : ''}</h2>
+        <button className="kw-btn is-text" style={{ margin: '-8px -4px -8px 0' }} onClick={handleOpenPicker}>
+          <Plus />議事録を紐付ける
         </button>
       </div>
 
       {/* 紐付け済みリスト */}
       {loadingLinked ? (
-        <div className="flex justify-center py-3">
-          <Loader2 className="w-4 h-4 animate-spin text-gray-400" />
+        <div style={{ display: 'grid', placeItems: 'center', padding: 12 }}>
+          <Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} />
         </div>
-      ) : linked.length === 0 ? (
-        <p className="text-sm text-gray-400 py-2 text-center">紐付けられた議事録はありません</p>
       ) : (
-        <div className="space-y-1.5">
+        <div className="kw-group" style={{ background: 'var(--kw-soft)' }}>
+          {linked.length === 0 && (
+            <div className="kw-row"><span className="kw-row-main"><span>紐付けられた議事録はありません</span></span></div>
+          )}
           {linked.map(m => {
             const isOpenable = !!(m.pdf_url || m.pdf_path || m.external_url);
             const isOpening = openingId === m.minuteId;
             const isUnlinking = unlinkingId === m.minuteId;
             return (
-              <div
-                key={m.linkId}
-                className="flex items-center gap-2 px-3 py-2.5 bg-blue-50/60 border border-blue-100 rounded-xl"
-              >
-                <div
-                  className={`flex-1 min-w-0 flex items-center gap-2 ${isOpenable ? 'cursor-pointer' : ''}`}
+              <div key={m.linkId} className="kw-row">
+                <button
+                  className="kw-row-main"
+                  style={{ textAlign: 'left', flexDirection: 'row', alignItems: 'center', gap: 12 }}
                   onClick={() => isOpenable && !isOpening && handleOpen(m)}
                 >
-                  {m.is_external
-                    ? <ExternalLink className="w-4 h-4 text-emerald-500 flex-shrink-0" />
-                    : <FileText className="w-4 h-4 text-blue-500 flex-shrink-0" />
-                  }
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-gray-900 truncate">{m.title}</p>
-                    <p className="text-xs text-gray-500">{formatDate(m.meeting_date)}　{m.department}</p>
-                  </div>
-                </div>
-                {isOpening && <Loader2 className="w-4 h-4 animate-spin text-blue-500 flex-shrink-0" />}
-                <button
-                  onClick={() => handleUnlink(m.minuteId)}
-                  disabled={isUnlinking}
-                  className="p-1.5 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors flex-shrink-0 disabled:opacity-50"
-                  title="紐付けを解除"
-                >
-                  {isUnlinking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <X className="w-3.5 h-3.5" />}
+                  <span className="kw-ic" style={{ background: 'var(--kw-surface)' }}>{m.is_external ? <ExternalLink /> : <FileText />}</span>
+                  <span className="kw-row-main">
+                    <b className="kw-ellip">{m.title}</b>
+                    <span>{formatDate(m.meeting_date)}　{m.department}</span>
+                  </span>
+                </button>
+                {isOpening && <Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} />}
+                <button className="kw-icon-btn is-bare" aria-label="紐付けを解除" onClick={() => handleUnlink(m.minuteId)} disabled={isUnlinking} style={{ color: '#8A909C', marginRight: -10 }}>
+                  {isUnlinking ? <Loader2 className="animate-spin" /> : <X />}
                 </button>
               </div>
             );
@@ -3633,6 +3486,6 @@ function LinkedMinutesSection({ eventId, organizationId }: {
           </div>
         </div>
       )}
-    </div>
+    </section>
   );
 }

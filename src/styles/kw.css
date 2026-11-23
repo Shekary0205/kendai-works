@@ -259,3 +259,7 @@ button.kw-row:active,a.kw-row:active{background:var(--kw-soft)}
 .kw-cal button.is-today.is-sel{box-shadow:0 0 0 3px var(--kw-surface),0 0 0 5px var(--kw-p);background:var(--kw-text);color:#fff}
 .kw-cal button.has-ev::after{content:"";position:absolute;bottom:5px;width:5px;height:5px;border-radius:50%;background:var(--kw-p)}
 .kw-cal button.is-today.has-ev::after{background:#fff}
+/* 窓の中に置いたまとまり(灰色の面)の行は、左右の余白を保つ */
+.kw-sheet .kw-group{background:var(--kw-soft)}
+.kw-sheet .kw-group .kw-row{padding-left:18px;padding-right:16px}
+.kw-sheet .kw-group .kw-row + .kw-row::before{left:18px}
