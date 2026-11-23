@@ -12503,7 +12503,13 @@ app.post("/make-server-04680042/users/account/delete", async (c) => {
 
     // KV データを削除
     try { await kv.del(`busyness:${userId}`); } catch (e) {}
-    try { await kv.del(`fcm_token:${userId}`); } catch (e) {}
+    try {
+      // 端末ごとの FCM トークン一覧と逆引きインデックスも削除
+      const tokens = await loadFcmTokens(userId);
+      for (const t of tokens) { try { await kv.del(`fcm_token_owner:${t.token}`); } catch (e) {} }
+      await kv.del(`fcm_tokens:${userId}`);
+      await kv.del(`fcm_token:${userId}`);
+    } catch (e) {}
     try { await kv.del(`notification_prefs:${userId}`); } catch (e) {}
     // 着せ替えテーマ (旧アカウント単位 + 団体ごと。所属団体は上で取得済みの myMemberships を使う)
     try { await kv.del(legacyUserThemeKey(userId)); } catch (e) {}
@@ -14288,6 +14294,50 @@ app.delete("/make-server-04680042/push-subscriptions/all", async (c) => {
 
 // ===== ネイティブアプリ用 FCMトークン管理 =====
 
+// FCM トークンはユーザーごとに端末分の一覧 (fcm_tokens:{userId}) で持つ。最大件数を超えたら古いものから捨てる
+const MAX_FCM_TOKENS_PER_USER = 10;
+type FcmTokenEntry = { token: string; updatedAt: string; platform?: string };
+
+// 旧形式 (fcm_token:{userId} = 単一トークン) も読み込んで一覧にマージする
+async function loadFcmTokens(userId: string): Promise<FcmTokenEntry[]> {
+  const list: FcmTokenEntry[] = [];
+  const stored = await kv.get(`fcm_tokens:${userId}`);
+  if (Array.isArray(stored)) {
+    for (const e of stored) {
+      if (e && typeof e.token === 'string') list.push({ token: e.token, updatedAt: e.updatedAt || '', platform: e.platform });
+    }
+  }
+  const legacy = await kv.get(`fcm_token:${userId}`);
+  if (legacy?.token && !list.some((e) => e.token === legacy.token)) {
+    list.push({ token: legacy.token, updatedAt: legacy.updated_at || '' });
+  }
+  return list;
+}
+
+// 一覧を保存する。旧キーはここで削除して新形式へ移行する
+async function saveFcmTokens(userId: string, list: FcmTokenEntry[]): Promise<void> {
+  if (list.length === 0) {
+    await kv.del(`fcm_tokens:${userId}`);
+  } else {
+    await kv.set(`fcm_tokens:${userId}`, list);
+  }
+  await kv.del(`fcm_token:${userId}`);
+}
+
+// 指定ユーザーの一覧から指定トークンを取り除く (逆引きが自分を指している場合は逆引きも消す)
+async function removeFcmTokens(userId: string, tokens: string[]): Promise<void> {
+  if (tokens.length === 0) return;
+  const list = await loadFcmTokens(userId);
+  const next = list.filter((e) => !tokens.includes(e.token));
+  if (next.length !== list.length) await saveFcmTokens(userId, next);
+  for (const t of tokens) {
+    try {
+      const owner = await kv.get(`fcm_token_owner:${t}`);
+      if (owner === userId) await kv.del(`fcm_token_owner:${t}`);
+    } catch (e) {}
+  }
+}
+
 // FCMトークンを保存（Capacitor Androidネイティブアプリ用）
 app.post("/make-server-04680042/push-subscriptions/fcm", async (c) => {
   try {
@@ -14309,8 +14359,20 @@ app.post("/make-server-04680042/push-subscriptions/fcm", async (c) => {
     const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
     if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
 
-    // KVに保存（user_id → FCMトークン）
-    await kv.set(`fcm_token:${user.id}`, { token: fcmToken, updated_at: new Date().toISOString() });
+    // 共用端末: 別ユーザーが登録済みのトークンなら、前のユーザーの一覧から外す
+    const prevOwner = await kv.get(`fcm_token_owner:${fcmToken}`);
+    if (typeof prevOwner === 'string' && prevOwner !== user.id) {
+      await removeFcmTokens(prevOwner, [fcmToken]);
+    }
+
+    // 一覧に追加 / 更新 (新しい順に並べ、上限を超えた古いものは捨てる)
+    const current = (await loadFcmTokens(user.id)).filter((e) => e.token !== fcmToken);
+    current.unshift({ token: fcmToken, updatedAt: new Date().toISOString(), platform: 'android' });
+    const kept = current.slice(0, MAX_FCM_TOKENS_PER_USER);
+    const dropped = current.slice(MAX_FCM_TOKENS_PER_USER).map((e) => e.token);
+    await saveFcmTokens(user.id, kept);
+    await kv.set(`fcm_token_owner:${fcmToken}`, user.id);
+    for (const t of dropped) { try { await kv.del(`fcm_token_owner:${t}`); } catch (e) {} }
 
     return c.json({ success: true });
   } catch (error) {
@@ -14333,7 +14395,16 @@ app.delete("/make-server-04680042/push-subscriptions/fcm", async (c) => {
     const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
     if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
 
-    await kv.del(`fcm_token:${user.id}`);
+    // ?token= で指定された端末のトークンだけ削除する。未指定 (旧クライアント) の場合は全件削除
+    const target = c.req.query('token');
+    if (target) {
+      await removeFcmTokens(user.id, [target]);
+    } else {
+      const all = (await loadFcmTokens(user.id)).map((e) => e.token);
+      await removeFcmTokens(user.id, all);
+      await kv.del(`fcm_tokens:${user.id}`);
+      await kv.del(`fcm_token:${user.id}`);
+    }
 
     return c.json({ success: true });
   } catch (error) {
@@ -14436,17 +14507,17 @@ async function sendFCMNotification(fcmToken: string, payload: {
   title: string;
   body: string;
   data?: Record<string, unknown>;
-}): Promise<boolean> {
+}): Promise<'ok' | 'invalid' | 'error'> {
   try {
     const serviceAccountJson = Deno.env.get('FCM_SERVICE_ACCOUNT_JSON');
     if (!serviceAccountJson) {
       console.warn('[FCM] FCM_SERVICE_ACCOUNT_JSON not configured');
-      return false;
+      return 'error';
     }
 
     const serviceAccount = JSON.parse(serviceAccountJson);
     const accessToken = await getFCMAccessToken(serviceAccount);
-    if (!accessToken) return false;
+    if (!accessToken) return 'error';
 
     const projectId = serviceAccount.project_id;
     const url = `https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`;
@@ -14500,14 +14571,16 @@ async function sendFCMNotification(fcmToken: string, payload: {
     if (!response.ok) {
       const errBody = await response.text();
       console.error(`[FCM] Send failed (${response.status}):`, errBody);
-      return false;
+      // 無効になったトークン (アンインストール・再発行など) は呼び出し側で一覧から削除する
+      if (response.status === 404 || /UNREGISTERED|INVALID_ARGUMENT/.test(errBody)) return 'invalid';
+      return 'error';
     }
 
     console.log(`[FCM] Notification sent to token ending ...${fcmToken.slice(-8)}`);
-    return true;
+    return 'ok';
   } catch (e) {
     console.error('[FCM] sendFCMNotification error:', e);
-    return false;
+    return 'error';
   }
 }
 
@@ -14586,18 +14659,18 @@ async function sendPushNotification(
     data?: Record<string, unknown>;
   }
 ): Promise<boolean> {
-  // ネイティブアプリ用FCMトークンがあれば FCM 経由で優先送信
-  // FCMが成功した場合は Web Push 送信をスキップ（重複通知防止）
+  // ネイティブアプリ用FCMトークン (端末ごと) の全件に送信する。
+  // アプリと PC ブラウザなど別系統の端末にも届くよう、FCM の成否にかかわらず Web Push も送る
   let fcmSent = false;
   try {
-    const fcmEntry = await kv.get(`fcm_token:${targetUserId}`);
-    if (fcmEntry?.token) {
-      fcmSent = await sendFCMNotification(fcmEntry.token, payload);
-      if (fcmSent) {
-        console.log(`[push] FCM sent successfully for user ${targetUserId}, skipping Web Push`);
-        return true; // ネイティブアプリに届いたのでWeb Pushはスキップ
-      }
+    const entries = await loadFcmTokens(targetUserId);
+    const invalid: string[] = [];
+    for (const entry of entries) {
+      const result = await sendFCMNotification(entry.token, payload);
+      if (result === 'ok') fcmSent = true;
+      else if (result === 'invalid') invalid.push(entry.token);
     }
+    if (invalid.length > 0) await removeFcmTokens(targetUserId, invalid);
   } catch (e) {
     console.error('[push] FCM send error:', e);
   }
@@ -14605,7 +14678,7 @@ async function sendPushNotification(
   // 送信先の endpoint (失敗時に購読を消すために try の外で持つ)
   let sentEndpoint: string | null = null;
   try {
-    // ユーザーの全Web Pushサブスクリプションを取得（FCM未送信の場合のみ）
+    // ユーザーの全Web Pushサブスクリプションを取得
     const { data: allSubs, error: listError } = await supabase
       .from('push_subscriptions')
       .select('endpoint, p256dh, auth, organization_id')
@@ -14679,7 +14752,7 @@ async function sendPushNotification(
       }
     }
 
-    return false;
+    return fcmSent;
   }
 }
 
