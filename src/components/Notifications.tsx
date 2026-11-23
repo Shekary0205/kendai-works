@@ -60,7 +60,7 @@ export function Notifications({ notifications, onMarkAsRead, onMarkAllAsRead, on
   const menuItem = menuTarget ? (notifications.find(n => n.id === menuTarget.id) || menuTarget) : null;
 
   return createPortal(
-    <div className="kw kw-enter" style={{ position: 'fixed', top: 0, left: 0, right: 0, height: '100dvh', zIndex: 60, paddingTop: 'env(safe-area-inset-top, 0px)', overflow: 'hidden' }}>
+    <div className="kw kw-full kw-enter" style={{ position: 'fixed', top: 0, left: 0, right: 0, height: '100dvh', zIndex: 60, paddingTop: 'env(safe-area-inset-top, 0px)', overflow: 'hidden' }}>
       <header className="kw-top is-sub">
         <button className="kw-icon-btn" aria-label="戻る" onClick={onClose}><ChevronLeft /></button>
         <h1>通知</h1>

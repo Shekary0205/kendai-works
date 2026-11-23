@@ -179,7 +179,7 @@ export function FiscalYearScreen({ isOpen, onClose, fiscal, onStarted }: FiscalY
 
   return createPortal(
     <div
-      className={`kw kw-enter${m.closing ? ' is-closing' : ''}`}
+      className={`kw kw-full kw-enter${m.closing ? ' is-closing' : ''}`}
       style={{ position: 'fixed', inset: 0, zIndex: 50, paddingTop: 'env(safe-area-inset-top, 0px)' }}
     >
       {page === 'list' ? (

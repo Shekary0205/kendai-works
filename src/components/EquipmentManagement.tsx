@@ -22,6 +22,8 @@ import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
+import { usePcLayout } from '../hooks/usePcLayout';
+import { PcPageHead, pcWide } from './PcPageHead';
 
 interface Equipment {
   id: string;
@@ -129,6 +131,7 @@ export function EquipmentManagement({
   const canDeleteEquipment = (item: Equipment | null | undefined) =>
     !!item && (isAdmin || (!!currentUserId && item.created_by === currentUserId));
   const [equipment, setEquipment] = useState<Equipment[]>([]);
+  const isPc = usePcLayout();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -817,9 +820,12 @@ export function EquipmentManagement({
   };
 
   // ===== 画面の土台 =====
-  const root: React.CSSProperties = { overflow: 'visible', minHeight: '100%', maxWidth: 672, margin: '0 auto', background: 'transparent' };
+  const rootBase: React.CSSProperties = { overflow: 'visible', minHeight: '100%', maxWidth: 672, margin: '0 auto', background: 'transparent' };
+  const root = isPc ? pcWide(rootBase) : rootBase;
 
-  const header = (right?: React.ReactNode) => (
+  const header = (right?: React.ReactNode, pcRight?: React.ReactNode) => isPc ? (
+    <PcPageHead title="備品管理">{pcRight}</PcPageHead>
+  ) : (
     <header className="kw-top is-sub">
       <button className="kw-icon-btn" aria-label="戻る" onClick={onBack}><ChevronLeft /></button>
       <h1>備品管理</h1>
@@ -867,7 +873,15 @@ export function EquipmentManagement({
         <button className="kw-icon-btn" aria-label="絞り込み" onClick={() => setShowFilterDropdown(true)}>
           <SlidersHorizontal />
           {filterActive && <span className="kw-dot" />}
-        </button>
+        </button>,
+        <>
+          <button className="kw-btn is-tonal" onClick={() => setShowFilterDropdown(true)}>
+            <SlidersHorizontal />{filterActive ? '絞り込み中' : '絞り込み'}
+          </button>
+          <button className="kw-btn is-primary" onClick={() => { resetForm(); setShowAddModal(true); }}>
+            <Plus />備品を登録
+          </button>
+        </>
       )}
 
       <main className="kw-body" style={{ gap: 14 }}>
@@ -894,6 +908,48 @@ export function EquipmentManagement({
                 最初の備品を登録
               </button>
             )}
+          </div>
+        ) : isPc ? (
+          <div className="kw-card kw-swap" key={`${categoryFilter}-${statusFilter}`} style={{ padding: 0, overflow: 'hidden' }}>
+            <table className="pc-tbl">
+              <thead>
+                <tr><th style={{ width: '36%' }}>備品名</th><th>カテゴリ</th><th className="is-num">数量</th><th>保管場所</th><th>状態</th></tr>
+              </thead>
+              <tbody>
+                {filteredEquipment.map((item) => (
+                  <tr key={item.id} onClick={() => openDetailModal(item)}>
+                    <td>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
+                        <EquipmentThumb url={item.image_url} size={44} />
+                        <b style={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{item.name}</b>
+                      </span>
+                    </td>
+                    <td>{item.category || ''}</td>
+                    <td className="is-num">{item.quantity}{item.unit}</td>
+                    <td>{item.location || ''}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className={`kw-pill ${statusPill[item.status]}`}
+                        style={{ height: 32, padding: '0 12px' }}
+                        aria-label={`状態を変更（${statusLabels[item.status]}）`}
+                        disabled={isUpdatingStatus}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setShowStatusDropdown(item.id);
+                          setShowLendingToInput(null);
+                        }}
+                      >
+                        {statusLabels[item.status]}
+                      </button>
+                      {item.status === 'lending' && item.lending_to && (
+                        <span style={{ marginLeft: 10, fontSize: 13, color: 'var(--kw-p)' }}>{item.lending_to}</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         ) : (
           <div className="kw-group kw-swap" key={`${categoryFilter}-${statusFilter}`}>
@@ -935,6 +991,7 @@ export function EquipmentManagement({
         )}
       </main>
 
+      {!isPc && (
       <div className="kw-actionbar" style={actionBarStyle}>
         <button
           className="kw-btn is-primary"
@@ -946,6 +1003,7 @@ export function EquipmentManagement({
           <Plus />備品を登録
         </button>
       </div>
+      )}
 
       {/* 追加フォーム */}
       {showAddModal && (
@@ -1271,7 +1329,7 @@ function EquipmentThumb({ url, size }: { url: string | null; size: number }) {
 function FullScreen({ children }: { children: React.ReactNode }) {
   return createPortal(
     <div
-      className="kw kw-enter"
+      className="kw kw-full kw-enter"
       style={{ position: 'fixed', inset: 0, zIndex: 50, overflowX: 'hidden', overflowY: 'auto', overscrollBehavior: 'contain', paddingTop: 'env(safe-area-inset-top, 0px)' }}
     >
       <div style={{ width: '100%', maxWidth: 672, margin: '0 auto', minHeight: '100%', display: 'flex', flexDirection: 'column', flex: 1 }}>

@@ -1767,7 +1767,7 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
   const screen = (
     <div
       key={isEditing ? 'minutes-edit' : 'minutes-create'}
-      className="kw kw-enter"
+      className="kw kw-full kw-enter"
       style={{ position: 'fixed', inset: 0, zIndex: 50, height: lockedHeight ? `${lockedHeight}px` : '100dvh', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
     >
       <header className="kw-top is-sub" style={{ flex: 'none', maxWidth: 672, width: '100%', margin: '0 auto' }}>

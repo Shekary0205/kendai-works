@@ -6,6 +6,8 @@ import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
+import { usePcLayout } from '../hooks/usePcLayout';
+import { PcPageHead, pcWide } from './PcPageHead';
 
 interface Member {
   id: string;
@@ -75,6 +77,7 @@ export function ManualManagement({
 }: ManualManagementProps) {
   const [manuals, setManuals] = useState<Manual[]>([]);
   const [categories, setCategories] = useState<ManualCategory[]>([]);
+  const isPc = usePcLayout();
   const [loading, setLoading] = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
   const [showCategoryModal, setShowCategoryModal] = useState(false);
@@ -685,7 +688,15 @@ export function ManualManagement({
   const closeMenuThen = (fn: () => void) => { setShowMenu(false); fn(); };
 
   return (
-    <div className="kw kw-enter" style={kwRoot}>
+    <div className="kw kw-enter" style={isPc ? pcWide(kwRoot) : kwRoot}>
+      {isPc ? (
+        <PcPageHead title="マニュアル">
+          {canManageCategories && (
+            <button className="kw-btn is-tonal" onClick={() => setShowCategoryModal(true)}><Tag />カテゴリ管理</button>
+          )}
+          <button className="kw-btn is-primary" onClick={() => setShowAddModal(true)}><Plus />マニュアルを追加</button>
+        </PcPageHead>
+      ) : (
       <header className="kw-top is-sub">
         <button className="kw-icon-btn" aria-label="戻る" onClick={() => window.history.back()}><ChevronLeft /></button>
         <h1>マニュアル</h1>
@@ -694,9 +705,10 @@ export function ManualManagement({
           <button className="kw-icon-btn" aria-label="カテゴリ管理" onClick={() => setShowCategoryModal(true)}><Tag /></button>
         ) : <span className="kw-top-space" />}
       </header>
+      )}
 
       <main className="kw-body" style={{ gap: 14 }}>
-        <span className="kw-sub" style={{ padding: '0 4px' }}>{organizationName}の共有文書</span>
+        {!isPc && <span className="kw-sub" style={{ padding: '0 4px' }}>{organizationName}の共有文書</span>}
 
         {/* 検索 */}
         <div className="kw-search">
@@ -711,7 +723,7 @@ export function ManualManagement({
         </div>
 
         {/* カテゴリフィルター */}
-        <div className="kw-chips is-white is-scroll" style={{ marginRight: -16, paddingRight: 16 }}>
+        <div className={`kw-chips is-white${isPc ? '' : ' is-scroll'}`} style={isPc ? { flexWrap: 'wrap' } : { marginRight: -16, paddingRight: 16 }}>
           <button className={`kw-chip${filterCategory === null ? ' is-on' : ''}`} aria-pressed={filterCategory === null} onClick={() => setFilterCategory(null)}>すべて</button>
           {categories.map(cat => (
             <button
@@ -732,6 +744,51 @@ export function ManualManagement({
             <span className="kw-ic"><FileText /></span>
             <b>マニュアルがありません</b>
             <span className="kw-sub">「マニュアルを追加」から追加できます</span>
+          </div>
+        ) : isPc ? (
+          <div className="kw-card" style={{ padding: 0, overflow: 'hidden' }}>
+            <table className="pc-tbl">
+              <thead>
+                <tr><th style={{ width: '38%' }}>タイトル</th><th>カテゴリ</th><th>公開範囲</th><th>追加した人</th><th>追加日</th><th /></tr>
+              </thead>
+              <tbody>
+                {manuals.map(manual => {
+                  const categoryInfo = getCategoryInfo(manual.category);
+                  const shareLabel = SHARE_TYPES.find(t => t.value === manual.share_type)?.label;
+                  return (
+                    <tr key={manual.id} onClick={() => handleManualClick(manual)}>
+                      <td>
+                        <b style={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{manual.title}</b>
+                        {manual.description && (
+                          <span style={{ display: '-webkit-box', WebkitLineClamp: 1, WebkitBoxOrient: 'vertical', overflow: 'hidden', fontSize: 13, color: 'var(--kw-sub)', overflowWrap: 'anywhere' }}>{manual.description}</span>
+                        )}
+                      </td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                          <span className="kw-color" style={{ background: categoryInfo.color }} />{categoryInfo.name}
+                        </span>
+                      </td>
+                      <td style={{ whiteSpace: 'nowrap' }}>{shareLabel}</td>
+                      <td style={{ whiteSpace: 'nowrap' }}>{manual.createdByName}</td>
+                      <td className="kw-num" style={{ whiteSpace: 'nowrap' }}>{formatDate(manual.created_at)}</td>
+                      <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        <button
+                          className="kw-btn is-tonal is-sm"
+                          disabled={downloading === manual.id}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setMenuTarget(manual);
+                            setShowMenu(true);
+                          }}
+                        >
+                          {downloading === manual.id ? <Loader2 className="animate-spin" /> : null}そのほかの操作
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         ) : (
           <div className="kw-group">
@@ -779,9 +836,11 @@ export function ManualManagement({
         )}
       </main>
 
+      {!isPc && (
       <div className="kw-actionbar" style={{ position: 'sticky', bottom: 0, zIndex: 2, background: 'linear-gradient(to top, var(--kw-bg) 70%, transparent)', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' }}>
         <button className="kw-btn is-primary" onClick={() => setShowAddModal(true)}><Plus />マニュアルを追加</button>
       </div>
+      )}
 
       {/* 「…」の操作: PDF表示・ダウンロード・削除 */}
       {menuModal.render && menuManual && createPortal(

@@ -796,7 +796,7 @@ export function Board({
     // 先頭のタイトル入力が隠れないようにする。
     return createPortal((
       <div
-        className="kw kw-enter"
+        className="kw kw-full kw-enter"
         style={{
           position: 'fixed', top: 0, left: 0, right: 0, zIndex: 60,
           // 開いた時点の画面高さで固定し、キーボードが出ても縮めない。

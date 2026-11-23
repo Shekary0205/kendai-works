@@ -44,7 +44,12 @@ interface DepartmentMembersProps {
   onModalOpenChange?: (open: boolean) => void;
 }
 
+import { usePcLayout } from '../hooks/usePcLayout';
+import { PcPageHead, pcWide } from './PcPageHead';
+
 export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }: DepartmentMembersProps) {
+  const isPc = usePcLayout();
+  const pcRoot = pcWide(rootStyle);
   // ビュー: 'select'(部門選択) | 'list'(メンバー一覧) | 'profile'(詳細) | 'attendance'(出席状況)
   const [view, setView] = useState<'select' | 'list' | 'profile' | 'attendance'>('select');
   const [selectedDept, setSelectedDept] = useState<string>('');
@@ -180,12 +185,14 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
   // ===================== 部門選択画面 =====================
   if (view === 'select') {
     return (
-      <div key="dept-select" className="kw kw-enter" style={rootStyle}>
+      <div key="dept-select" className="kw kw-enter" style={isPc ? pcRoot : rootStyle}>
+        {isPc ? <PcPageHead title="部門別メンバー一覧" /> : (
         <header className="kw-top is-sub">
           <button className="kw-icon-btn" aria-label="戻る" onClick={onBack}><ChevronLeft /></button>
           <h1>部門別メンバー一覧</h1>
           <span className="kw-top-space" />
         </header>
+        )}
         <main className="kw-body" style={{ gap: 16 }}>
           {departments.length === 0 ? (
             <p className="kw-sub" style={{ textAlign: 'center', padding: 32 }}>部門が登録されていません</p>
@@ -236,14 +243,29 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
 
   // ===================== メンバー一覧画面 =====================
   return (
-    <div ref={scrollMemoryRef} key="dept-list" className="kw kw-enter" style={rootStyle}>
+    <div ref={scrollMemoryRef} key="dept-list" className="kw kw-enter" style={isPc ? pcRoot : rootStyle}>
+      {isPc ? (
+        <PcPageHead title={selectedDept} backLabel="部門別メンバー一覧" onBack={() => window.history.back()}>
+          <button
+            className="kw-btn is-tonal"
+            onClick={() => {
+              navTo('attendance');
+              fetchAttendance(selectedDept);
+            }}
+          >
+            <ListChecks />
+            出席状況
+          </button>
+        </PcPageHead>
+      ) : (
       <header className="kw-top is-sub">
         <button className="kw-icon-btn" aria-label="戻る" onClick={() => window.history.back()}><ChevronLeft /></button>
         <h1>{selectedDept}</h1>
         <span className="kw-top-space" />
       </header>
+      )}
       <main className="kw-body" style={{ gap: 16 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <div style={{ display: isPc ? 'none' : 'flex', alignItems: 'center', gap: 12 }}>
           <span className="kw-pill is-info">{members.length}名のメンバー</span>
           <span style={{ flex: 1 }} />
           <button
@@ -267,6 +289,32 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
             <span className="kw-ic"><Users /></span>
             <p style={{ fontWeight: 600 }}>メンバーがまだいません</p>
             <p className="kw-sub">部門管理から部門所属を設定してください</p>
+          </div>
+        ) : isPc ? (
+          <div className="kw-card" style={{ padding: 0, overflow: 'hidden' }}>
+            <table className="pc-tbl">
+              <thead>
+                <tr><th>名前（{members.length}名）</th><th>学部・学科</th><th>学年</th></tr>
+              </thead>
+              <tbody>
+                {members.map(m => (
+                  <tr key={m.id} onClick={() => { setSelectedMember({ id: m.id, name: m.name }); navTo('profile'); }}>
+                    <td>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
+                        {m.profileImageUrl ? (
+                          <img src={m.profileImageUrl} alt="" style={{ width: 40, height: 40, borderRadius: '50%', objectFit: 'cover', flex: 'none' }} />
+                        ) : (
+                          <span className="kw-avatar">{m.name.charAt(0)}</span>
+                        )}
+                        <b style={{ fontWeight: 600 }}>{m.name}</b>
+                      </span>
+                    </td>
+                    <td>{[m.faculty, m.department].filter(Boolean).join(' / ')}</td>
+                    <td>{m.grade ? `${m.grade}年` : ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         ) : (
           <div className="kw-group">
