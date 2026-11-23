@@ -22,6 +22,7 @@ interface PublicSurvey {
   sections: Section[];
   is_active: boolean;
   createdByName?: string;
+  anonymous?: boolean;
   organizationName?: string;
 }
 
@@ -61,7 +62,7 @@ export function SurveyResponse({ token, onExit }: SurveyResponseProps) {
   });
 
   const submit = async () => {
-    if (!name.trim()) { alert('お名前を入力してください'); return; }
+    if (!survey?.anonymous && !name.trim()) { alert('お名前を入力してください'); return; }
     // 必須チェック
     for (const sec of survey?.sections || []) {
       for (const q of sec.questions) {
@@ -76,7 +77,7 @@ export function SurveyResponse({ token, onExit }: SurveyResponseProps) {
       const res = await fetch(`${base}/public-survey/${token}/respond`, {
         method: 'POST',
         headers: { ...authHeader, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ respondentName: name.trim(), answers }),
+        body: JSON.stringify({ respondentName: survey?.anonymous ? '' : name.trim(), answers }),
       });
       const r = await res.json();
       if (res.ok && r.success) setSubmitted(true);
@@ -144,14 +145,21 @@ export function SurveyResponse({ token, onExit }: SurveyResponseProps) {
 
       {closed ? null : (
         <>
-          {/* 名前 */}
+          {/* 名前（匿名アンケートでは聞かない） */}
           <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-            <label className="block text-sm text-gray-600 mb-2">お名前 <span style={{ color: '#ef4444' }}>*</span></label>
-            <input
-              type="text" value={name} onChange={(e) => setName(e.target.value)} maxLength={100}
-              placeholder="あなたの名前"
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg" style={{ fontSize: '16px' }}
-            />
+            {survey.anonymous ? (
+              <p className="text-sm text-gray-600">この回答は匿名で集計され、名前は保存されません</p>
+            ) : (
+              <>
+                <label className="block text-sm text-gray-600 mb-2">お名前 <span style={{ color: '#ef4444' }}>*</span></label>
+                <input
+                  type="text" value={name} onChange={(e) => setName(e.target.value)} maxLength={100}
+                  placeholder="あなたの名前"
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg" style={{ fontSize: '16px' }}
+                />
+                <p className="text-xs text-gray-500 mt-2">回答者の名前は作成者と閲覧者に表示されます</p>
+              </>
+            )}
           </div>
 
           {/* 設問 */}

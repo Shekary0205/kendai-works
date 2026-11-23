@@ -15350,6 +15350,24 @@ function surveyUserDisplayName(user: any): string {
   return typeof user?.email === 'string' && user.email ? user.email : 'メンバー';
 }
 
+// 匿名アンケートの回答者識別子。user_id の代わりに保存する SHA-256 ハッシュで、
+// 二重回答の防止にだけ使う (画面・API には一切返さない)。
+async function surveyAnonymousRespondentHash(surveyId: string, userId: string): Promise<string> {
+  const salt = Deno.env.get('SURVEY_ANON_SALT') ?? '';
+  const data = new TextEncoder().encode(`${salt}:${surveyId}:${userId}`);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+// 回答者が回答済みか (匿名アンケートはハッシュで、記名アンケートは user_id で判定)
+async function hasRespondedToSurvey(survey: any, responses: any[], userId: string): Promise<boolean> {
+  if (survey?.anonymous === true) {
+    const hash = await surveyAnonymousRespondentHash(survey.id, userId);
+    return responses.some((r: any) => r.respondent_hash === hash);
+  }
+  return responses.some((r: any) => r.user_id === userId);
+}
+
 // 回答に付けるプロフィール画像のパスが、アップロード処理が使う profiles/<本人の id>/avatar.<拡張子> の形か。
 // user_metadata.profileImagePath は本人が書き換えられるので、この形以外のパスには service_role で署名しない
 // (他人のファイルの署名 URL を作らせない)。
@@ -15392,7 +15410,7 @@ app.get("/make-server-04680042/surveys/:organizationId", async (c) => {
     const allSurveysWithStats = await Promise.all(surveysData.map(async (survey: any) => {
       const responsesKey = `survey_responses:${survey.id}`;
       const responses = await kv.get(responsesKey) || [];
-      const hasResponded = responses.some((r: any) => r.user_id === user.id);
+      const hasResponded = await hasRespondedToSurvey(survey, responses, user.id);
 
       return {
         ...survey,
@@ -15439,7 +15457,7 @@ app.get("/make-server-04680042/surveys/:organizationId", async (c) => {
           if (sharedSurveyIds.includes(sourceSurvey.id) && isSurveyVisibleToUser(sourceSurvey, user.id)) {
             const responsesKey = `survey_responses:${sourceSurvey.id}`;
             const responses = await kv.get(responsesKey) || [];
-            const hasResponded = responses.some((r: any) => r.user_id === user.id);
+            const hasResponded = await hasRespondedToSurvey(sourceSurvey, responses, user.id);
 
             surveysWithStats.push({
               ...sourceSurvey,
@@ -15518,7 +15536,7 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
       return c.json({ error: 'この団体のメンバーではありません' }, 403);
     }
 
-    const { title, description, sections, sharedOrganizations, targetType, targetMembers, allowAppResponse } = await c.req.json();
+    const { title, description, sections, sharedOrganizations, targetType, targetMembers, allowAppResponse, anonymous } = await c.req.json();
 
     if (typeof title !== 'string' || !title.trim() || !Array.isArray(sections) || sections.length === 0) {
       return c.json({ error: 'タイトルとセクションは必須です' }, 400);
@@ -15581,6 +15599,9 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
 
     // アプリ内回答を受け付けるか（未指定は許可）
     newSurvey.allow_app_response = allowAppResponse !== false;
+
+    // 匿名で回答を集めるか (未指定は記名。作成後は変更できない)
+    newSurvey.anonymous = anonymous === true;
 
     // 送信先タイプを保存
     if (targetType) {
@@ -15842,7 +15863,11 @@ app.post("/make-server-04680042/surveys/:organizationId/:surveyId/respond", asyn
     // 既に回答済みかチェック
     const responsesKey = `survey_responses:${surveyId}`;
     const responses = await kv.get(responsesKey) || [];
-    const existingResponse = responses.find((r: any) => r.user_id === user.id);
+    const isAnonymous = survey.anonymous === true;
+    const respondentHash = isAnonymous ? await surveyAnonymousRespondentHash(surveyId, user.id) : null;
+    const existingResponse = isAnonymous
+      ? responses.find((r: any) => r.respondent_hash === respondentHash)
+      : responses.find((r: any) => r.user_id === user.id);
 
     if (existingResponse) {
       return c.json({ error: '既に回答済みです' }, 400);
@@ -15855,7 +15880,9 @@ app.post("/make-server-04680042/surveys/:organizationId/:surveyId/respond", asyn
     // 本人のアバター (profiles/<本人の id>/avatar.<拡張子>) 以外のパスには署名せず、画像なし ('') で保存する
     let userAvatarUrl: string | null = null;
     const profileImagePath = user.user_metadata?.profileImagePath;
-    if (profileImagePath && !isOwnSurveyAvatarPath(profileImagePath, user.id)) {
+    if (isAnonymous) {
+      // 匿名アンケートはプロフィール画像を保存しない
+    } else if (profileImagePath && !isOwnSurveyAvatarPath(profileImagePath, user.id)) {
       userAvatarUrl = '';
     } else if (profileImagePath) {
       const { data: signedUrlData } = await supabase.storage
@@ -15867,17 +15894,26 @@ app.post("/make-server-04680042/surveys/:organizationId/:surveyId/respond", asyn
     }
 
     // 回答を保存
-    const newResponse = {
-      id: crypto.randomUUID(),
-      survey_id: surveyId,
-      user_id: user.id,
-      user_name: surveyUserDisplayName(user),
-      user_avatar_url: userAvatarUrl,
-      organization_id: actualRespondentOrgId,
-      organization_name: respondentOrgName,
-      answers,
-      submitted_at: new Date().toISOString(),
-    };
+    // 匿名アンケートは user_id・名前・アバター・団体を保存せず、ハッシュだけを持つ
+    const newResponse = isAnonymous
+      ? {
+        id: crypto.randomUUID(),
+        survey_id: surveyId,
+        respondent_hash: respondentHash,
+        answers,
+        submitted_at: new Date().toISOString(),
+      }
+      : {
+        id: crypto.randomUUID(),
+        survey_id: surveyId,
+        user_id: user.id,
+        user_name: surveyUserDisplayName(user),
+        user_avatar_url: userAvatarUrl,
+        organization_id: actualRespondentOrgId,
+        organization_name: respondentOrgName,
+        answers,
+        submitted_at: new Date().toISOString(),
+      };
 
     await kv.set(responsesKey, [...responses, newResponse]);
 
@@ -15940,6 +15976,21 @@ app.get("/make-server-04680042/surveys/:organizationId/:surveyId/responses", asy
     responses.sort((a: any, b: any) =>
       new Date(b.submitted_at).getTime() - new Date(a.submitted_at).getTime()
     );
+
+    // 匿名アンケートは回答者を特定できる項目 (ハッシュ・user_id 等) を一切返さない
+    if (survey.anonymous === true) {
+      return c.json({
+        success: true,
+        responses: responses.map((r: any) => ({
+          id: r.id,
+          survey_id: r.survey_id,
+          user_name: '匿名',
+          user_avatar_url: null,
+          answers: r.answers,
+          submitted_at: r.submitted_at,
+        })),
+      });
+    }
 
     return c.json({
       success: true,
@@ -16105,6 +16156,7 @@ app.get("/make-server-04680042/public-survey/:token", async (c) => {
           })),
         })),
         is_active: survey.is_active !== false,
+        anonymous: survey.anonymous === true,
         createdByName: survey.created_by_name || '',
         organizationName,
       },
@@ -16120,15 +16172,8 @@ app.post("/make-server-04680042/public-survey/:token/respond", async (c) => {
   try {
     const token = c.req.param('token');
     const body = await c.req.json();
-    // お名前は文字列に限り、長さに上限を設ける (回答一覧にそのまま表示される)
-    if (typeof body?.respondentName !== 'string') return c.json({ error: 'お名前を入力してください' }, 400);
-    const respondentName = body.respondentName.trim();
     const answers = body.answers;
     if (!token) return c.json({ error: 'トークンが必要です' }, 400);
-    if (!respondentName) return c.json({ error: 'お名前を入力してください' }, 400);
-    if (respondentName.length > SURVEY_RESPONDENT_NAME_MAX) {
-      return c.json({ error: `お名前は${SURVEY_RESPONDENT_NAME_MAX}文字以内で入力してください` }, 400);
-    }
 
     const ref = await kv.get(`survey_token:${token}`);
     if (!ref) return c.json({ error: '無効なリンクです' }, 404);
@@ -16137,6 +16182,17 @@ app.post("/make-server-04680042/public-survey/:token/respond", async (c) => {
     const surveys = await kv.get(surveysKey) || [];
     const survey = surveys.find((s: any) => s.id === ref.surveyId);
     if (!survey) return c.json({ error: 'アンケートが見つかりません' }, 404);
+
+    // お名前は文字列に限り、長さに上限を設ける (回答一覧にそのまま表示される)。匿名アンケートは名前を受け取らず保存もしない
+    let respondentName = '';
+    if (survey.anonymous !== true) {
+      if (typeof body?.respondentName !== 'string') return c.json({ error: 'お名前を入力してください' }, 400);
+      respondentName = body.respondentName.trim();
+      if (!respondentName) return c.json({ error: 'お名前を入力してください' }, 400);
+      if (respondentName.length > SURVEY_RESPONDENT_NAME_MAX) {
+        return c.json({ error: `お名前は${SURVEY_RESPONDENT_NAME_MAX}文字以内で入力してください` }, 400);
+      }
+    }
     if (survey.is_active === false) return c.json({ error: 'このアンケートは締め切られています' }, 400);
 
     // 回答はこのアンケートの質問 id → 文字列 / 文字列の配列 の形に限る (アプリ内回答と同じ確認)
@@ -16160,7 +16216,7 @@ app.post("/make-server-04680042/public-survey/:token/respond", async (c) => {
       id: crypto.randomUUID(),
       survey_id: ref.surveyId,
       user_id: null,
-      user_name: respondentName,
+      user_name: survey.anonymous === true ? '' : respondentName,
       user_avatar_url: null,
       organization_id: null,
       organization_name: null,
