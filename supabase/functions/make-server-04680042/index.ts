@@ -964,7 +964,7 @@ app.use(
 // 年度切り替え (migration 044)
 // =====================================================
 // 団体ごとに「今の年度」を持ち、管理者が始めたときだけ次の年度へ進む。
-// 年度で分かれるのは 予算項目・支出伺い(予算項目の年度に従う)・収入報告・案件・議事録。
+// 年度で分かれるのは 予算項目・支出伺い(予算項目の年度に従う)・収入報告・案件・議事録・予定・ボードの投稿。
 // 過去の年度の記録は見るだけ。ただし支出伺いは、決算が済むまで進められる (新規登録はできない)。
 
 // 団体の今の年度 (まだ無い団体は DB 側でその時点の年度を作る)。失敗したら例外。
@@ -984,7 +984,7 @@ async function resolveListFiscalYear(c: any, supabase: any, organizationId: stri
   return Number(raw);
 }
 
-// 過去の年度の記録への変更を止める。対象は 予算項目・収入報告・案件(タスク・コメントを含む)・議事録。
+// 過去の年度の記録への変更を止める。対象は 予算項目・収入報告・案件(タスク・コメントを含む)・議事録・予定・ボードの投稿。
 // 権限の確認は各ハンドラーが行う。ここでは年度だけを見るので、トークンの無い要求は素通しして 401 に任せる。
 // 年度が取れない (列がまだ無い など) 場合も素通しする。
 const FISCAL_GUARD_TARGETS: Array<{ pattern: RegExp; table: string }> = [
@@ -992,6 +992,9 @@ const FISCAL_GUARD_TARGETS: Array<{ pattern: RegExp; table: string }> = [
   { pattern: /\/accounting\/[^/]+\/incomes\/([^/]+)/, table: 'income_reports' },
   { pattern: /\/projects\/[^/]+\/([^/]+)/, table: 'projects' },
   { pattern: /\/meeting-minutes\/[^/]+\/([^/]+)/, table: 'meeting_minutes' },
+  // migration 045: 予定 (出席・参加希望・関連議事録を含む) とボードの投稿 (ピン留め・リアクションを含む)
+  { pattern: /\/events\/[^/]+\/([^/]+)/, table: 'events' },
+  { pattern: /\/board\/[^/]+\/([^/]+)/, table: 'board_posts' },
 ];
 app.use('/make-server-04680042/*', async (c, next) => {
   const method = c.req.method;
@@ -5434,11 +5437,16 @@ app.get("/make-server-04680042/events/:organizationId", async (c) => {
       return c.json({ error: 'この団体のメンバーではありません' }, 403);
     }
 
+    // 見る年度 (指定が無ければ今の年度)
+    const fiscalYear = await resolveListFiscalYear(c, supabase, organizationId);
+    if (fiscalYear === null) return c.json({ error: '年度の指定が正しくありません' }, 400);
+
     // イベント取得クエリ構築
     let query = supabase
       .from('events')
       .select('*')
-      .eq('organization_id', organizationId);
+      .eq('organization_id', organizationId)
+      .eq('fiscal_year', fiscalYear);
 
     // 期間フィルタ
     if (year && month) {

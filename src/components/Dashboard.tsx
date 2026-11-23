@@ -1293,6 +1293,17 @@ export function Dashboard({
   );
   const headerActions = (
     <>
+          {/* 年度 (どの画面からでも切り替えられる。サーバーが年度に対応しているときだけ出す) */}
+          {fiscal.available && fiscal.viewYear !== null && (
+            <button
+              className={`kw-chip${fiscal.isPast ? ' is-on' : ''}`}
+              style={{ height: 36, padding: '0 12px', background: fiscal.isPast ? undefined : 'var(--kw-surface)' }}
+              onClick={openFiscalYear}
+              aria-label={`年度を切り替える（いまは${fiscal.viewYear}年度）`}
+            >
+              {fiscal.viewYear}年度
+            </button>
+          )}
           <button className="kw-icon-btn" onClick={handleRefresh} disabled={isRefreshing} aria-label="最新の状態に更新">
             <RefreshCw className={isRefreshing ? 'animate-spin' : ''} />
           </button>
@@ -1603,6 +1614,8 @@ export function Dashboard({
             onClearInitialPost={() => setBoardInitialPostId(null)}
             onMessagesRead={() => markNotificationsByTypeAsRead(['board_post', 'board_comment'])}
             onDetailChange={setInBoardDetail}
+            fiscal={fiscal}
+            onOpenFiscalYear={openFiscalYear}
           />
         </div>
 
@@ -1610,6 +1623,9 @@ export function Dashboard({
         <div style={{ display: activeTab === 'calendar' ? 'flex' : 'none' }} className="h-full flex-col overflow-y-auto animate-view-fade">
           <div className="px-4 py-4">
             <SharedCalendar
+              key={`calendar-${fiscal.viewYear ?? 'now'}`}
+              fiscal={fiscal}
+              onOpenFiscalYear={openFiscalYear}
               organizationName={organizationName}
               organizationId={organizationId}
               organizationMembers={members}

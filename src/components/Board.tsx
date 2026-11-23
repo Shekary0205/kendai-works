@@ -16,6 +16,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { useIOSPWA } from '../hooks/useIOSPWA';
+import { PastYearNote, type FiscalYearState } from './FiscalYear';
 
 interface BoardMember { id: string; name: string }
 
@@ -30,6 +31,9 @@ interface BoardProps {
   onClearInitialPost?: () => void;
   onMessagesRead?: () => void;
   onDetailChange?: (open: boolean) => void;
+  /** 年度の切り替え。過去の年度を見ているあいだは見るだけ */
+  fiscal?: FiscalYearState | null;
+  onOpenFiscalYear?: () => void;
 }
 
 type BoardVisibility = 'organization' | 'department' | 'members';
@@ -76,8 +80,13 @@ export function Board({
   onClearInitialPost,
   onMessagesRead,
   onDetailChange,
+  fiscal,
+  onOpenFiscalYear,
 }: BoardProps) {
   const isAdmin = currentUserRole === 'admin';
+  const readOnlyYear = !!fiscal?.isPast;
+  // サーバーが年度に対応しているときだけ、見ている年度の投稿に絞る
+  const listFiscalYear = fiscal?.available ? fiscal.viewYear : null;
   // 個別共有用: 自分以外のメンバー、ID→名前マップ
   const memberNameById = useMemo(() => {
     const m = new Map<string, string>();
@@ -231,11 +240,12 @@ export function Board({
   const fetchPosts = useCallback(async () => {
     try {
       setLoading(true);
-      const { data, error } = await supabase
+      let query = supabase
         .from('board_posts')
         .select('*')
-        .eq('organization_id', organizationId)
-        .order('created_at', { ascending: false });
+        .eq('organization_id', organizationId);
+      if (listFiscalYear !== null) query = query.eq('fiscal_year', listFiscalYear);
+      const { data, error } = await query.order('created_at', { ascending: false });
       if (error) throw error;
 
       const rows = (data || []) as BoardPost[];
@@ -257,7 +267,7 @@ export function Board({
     } finally {
       setLoading(false);
     }
-  }, [organizationId, supabase]);
+  }, [organizationId, supabase, listFiscalYear]);
 
   useEffect(() => { fetchDepartments(); fetchPosts(); }, [fetchDepartments, fetchPosts]);
 
@@ -395,7 +405,7 @@ export function Board({
   }, [detailPost]);
 
   const toggleReaction = async (emoji: string) => {
-    if (!detailPost || reactingEmoji) return;
+    if (!detailPost || reactingEmoji || readOnlyYear) return;
     const willReact = !myReactions.has(emoji);
     setReactingEmoji(emoji);
     // 楽観的更新（自分の集合＋件数を即時反映）
@@ -473,7 +483,7 @@ export function Board({
     setEditingPost(null);
   };
 
-  const canEdit = (post: BoardPost) => post.created_by === currentUserId || isAdmin;
+  const canEdit = (post: BoardPost) => !readOnlyYear && (post.created_by === currentUserId || isAdmin);
 
   const handleSubmitForm = async () => {
     if (submitting) return;
@@ -545,7 +555,7 @@ export function Board({
   const [pulsedPinId, setPulsedPinId] = useState<string | null>(null);
   // ピン留め切替（管理者のみ）。ドライブと同様、即時パルス＋楽観的更新で素早く反映。
   const handleTogglePin = async (post: BoardPost) => {
-    if (!isAdmin) return;
+    if (!isAdmin || readOnlyYear) return;
     const newPinned = !post.pinned;
     const nowIso = new Date().toISOString();
 
@@ -592,7 +602,7 @@ export function Board({
   if (detailPost) {
     const p = detailPost;
     const shownEmojis = REACTION_EMOJIS.filter(e => (reactionCounts[e] || 0) > 0 || myReactions.has(e));
-    const hasActions = isAdmin || canEdit(p);
+    const hasActions = !readOnlyYear && (isAdmin || canEdit(p));
     // 祖先の overflow/スタッキングの影響を受けず確実に全画面オーバーレイに
     // するため body 直下にポータル描画する
     return createPortal((
@@ -666,9 +676,11 @@ export function Board({
                       </button>
                     );
                   })}
-                  <button className="kw-chip" aria-label="リアクションを追加" style={{ color: 'var(--kw-sub)' }} onClick={() => setShowEmoji(true)}>
-                    <SmilePlus style={{ width: 20, height: 20 }} />
-                  </button>
+                  {!readOnlyYear && (
+                    <button className="kw-chip" aria-label="リアクションを追加" style={{ color: 'var(--kw-sub)' }} onClick={() => setShowEmoji(true)}>
+                      <SmilePlus style={{ width: 20, height: 20 }} />
+                    </button>
+                  )}
                 </>
               )}
             </div>
@@ -959,6 +971,7 @@ export function Board({
       {/* 共通ヘッダー(団体名)が上に表示されるため、ボード独自のタイトル行は設けない。
           検索 input のフォントは 16px（16px 未満だと iOS Safari がフォーカス時に自動ズームする）。 */}
       <div style={{ flex: 'none', padding: '10px 16px 0', display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <PastYearNote fiscal={fiscal} onOpen={onOpenFiscalYear} />
         <div style={{ display: 'flex', gap: 10 }}>
           <label className="kw-search" style={{ flex: 1, minWidth: 0 }}>
             <Search />
@@ -970,9 +983,11 @@ export function Board({
               aria-label="投稿を検索"
             />
           </label>
-          <button className="kw-btn is-primary" style={{ height: 48, padding: '0 18px', fontSize: 15, flex: 'none' }} onClick={openCreate}>
-            <Plus />投稿
-          </button>
+          {!readOnlyYear && (
+            <button className="kw-btn is-primary" style={{ height: 48, padding: '0 18px', fontSize: 15, flex: 'none' }} onClick={openCreate}>
+              <Plus />投稿
+            </button>
+          )}
         </div>
 
         {/* 絞り込み（すべて/全体/個別 ＋ 部門があれば部門） */}
@@ -1025,7 +1040,7 @@ export function Board({
                             })()
                           : <span className="kw-pill">全体</span>}
                     </div>
-                    {isAdmin ? (
+                    {isAdmin && !readOnlyYear ? (
                       <button
                         aria-label={p.pinned ? 'ピン留めを解除' : 'ピン留め'}
                         aria-pressed={!!p.pinned}

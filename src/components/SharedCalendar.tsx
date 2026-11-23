@@ -8,6 +8,7 @@ import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { prefetch, endpoints, getCached, writeCache } from '../utils/dataCache';
 import { compareAcademic, academicRank } from '../utils/academicOrder';
+import { PastYearNote, withFiscalYear, type FiscalYearState } from './FiscalYear';
 
 // 日付文字列（YYYY-MM-DD または ISO形式）をローカルタイムゾーンのDateオブジェクトに変換
 const parseDateString = (dateString: string): Date => {
@@ -88,6 +89,9 @@ interface SharedCalendarProps {
   initialShowTasks?: boolean;
   onShowTasksChange?: (show: boolean) => void;
   onModalOpenChange?: (open: boolean) => void;
+  /** 年度の切り替え。過去の年度を見ているあいだは見るだけ */
+  fiscal?: FiscalYearState | null;
+  onOpenFiscalYear?: () => void;
 }
 
 // 団体リスト（共有先選択用）
@@ -99,12 +103,25 @@ const ORGANIZATIONS = [
   { id: 'org-005', name: '部長会' },
 ];
 
-export function SharedCalendar({ organizationName, organizationId, organizationMembers, currentUserId, userRole = 'member', onNavigateToTask, initialShowTasks = false, onShowTasksChange, onModalOpenChange }: SharedCalendarProps) {
-  const [currentDate, setCurrentDate] = useState(new Date());
+export function SharedCalendar({ organizationName, organizationId, organizationMembers, currentUserId, userRole = 'member', onNavigateToTask, initialShowTasks = false, onShowTasksChange, onModalOpenChange, fiscal, onOpenFiscalYear }: SharedCalendarProps) {
+  // 過去の年度を見るときは、その年度の最後の月 (3 月) から開く
+  const [currentDate, setCurrentDate] = useState(() => {
+    const now = new Date();
+    if (fiscal?.isPast && fiscal.viewYear !== null) {
+      const lastMonth = new Date(fiscal.viewYear + 1, 2, 1);
+      if (lastMonth < now) return lastMonth;
+    }
+    return now;
+  });
+  const readOnlyYear = !!fiscal?.isPast;
+  // サーバーが年度に対応しているときだけ、見ている年度の予定に絞る
+  const listFiscalYear = fiscal?.available ? fiscal.viewYear : null;
+  // 月ごとの予定の控えの名前 (過去の年度を見ているときは年度つきにして、今の年度の控えと混ざらないようにする)
+  const eventsCacheUrl = (y: number, m: number) => withFiscalYear(endpoints.events(organizationId, y, m), fiscal);
 
   // 現在月のキャッシュから初期events/sharedEventsを同期取得
   const buildInitialFromCache = (date: Date) => {
-    const cache = getCached<any>(endpoints.events(organizationId, date.getFullYear(), date.getMonth() + 1));
+    const cache = getCached<any>(eventsCacheUrl(date.getFullYear(), date.getMonth() + 1));
     if (!cache?.data?.success) return { events: [], sharedEvents: [], hasCache: false };
     const result = cache.data;
     const evs = (result.events || []).map((e: any) => ({
@@ -434,13 +451,14 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     const endDate = `${year}-${String(month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
 
     // 1. 自団体のイベント
-    const { data: ownEvents } = await supabase
+    let ownQuery = supabase
       .from('events')
       .select('*')
       .eq('organization_id', organizationId)
       .gte('event_date', startDate)
-      .lte('event_date', endDate)
-      .order('event_date', { ascending: true });
+      .lte('event_date', endDate);
+    if (listFiscalYear !== null) ownQuery = ownQuery.eq('fiscal_year', listFiscalYear);
+    const { data: ownEvents } = await ownQuery.order('event_date', { ascending: true });
 
     // 2. 自団体に共有されたイベントの id を取得
     const { data: sharedRel } = await supabase
@@ -584,7 +602,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     // 次回同じ月に戻ってきた時 (および buildInitialFromCache が読む時) に
     // 同期で events / sharedEvents 状態を復元できる。
     try {
-      writeCache(endpoints.events(organizationId, year, month), {
+      writeCache(eventsCacheUrl(year, month), {
         success: true,
         events: eventsRawVisible,
         sharedEvents: sharedEventsRawVisible,
@@ -663,7 +681,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     const next = new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 1);
 
     const prefetchIfMissing = (date: Date) => {
-      const url = endpoints.events(organizationId, date.getFullYear(), date.getMonth() + 1);
+      const url = eventsCacheUrl(date.getFullYear(), date.getMonth() + 1);
       if (getCached<any>(url)) return; // 既にキャッシュ済み
       // 失敗してもユーザ操作には影響しないので catch で握りつぶす
       loadMonthDataRaw(date).catch(() => {});
@@ -1054,6 +1072,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
 
   return (
     <div className="kw" style={{ background: 'transparent', overflow: 'visible', gap: 20 }}>
+      <PastYearNote fiscal={fiscal} onOpen={onOpenFiscalYear} />
       {/* 月のカレンダー。日付を押すと下にその日の予定が出る */}
       <div className="kw-card" style={{ padding: '16px 12px 12px', gap: 8 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 4px' }}>
@@ -1106,9 +1125,11 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       <section className="kw-sec">
         <div className="kw-sec-h">
           <h2>{dayView.getMonth() + 1}月{dayView.getDate()}日({weekDays[dayView.getDay()]})</h2>
-          <button className="kw-btn is-text" style={{ margin: '-8px -4px -8px 0' }} onClick={() => handleOpenCreate(dayView)}>
-            <Plus />イベント追加
-          </button>
+          {!readOnlyYear && (
+            <button className="kw-btn is-text" style={{ margin: '-8px -4px -8px 0' }} onClick={() => handleOpenCreate(dayView)}>
+              <Plus />イベント追加
+            </button>
+          )}
         </div>
         <div className="kw-group kw-swap" key={dayView.toDateString()}>
           {dayEvents.length === 0 && dayTasks.length === 0 && (
@@ -1209,6 +1230,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
           organizationMembers={organizationMembers}
           currentUserId={currentUserId}
           userRole={userRole}
+          readOnly={readOnlyYear}
           onClose={() => {
             setShowEventDetail(false);
             setSelectedEvent(null);
@@ -1338,6 +1360,8 @@ interface EventDetailModalProps {
   organizationMembers: Member[];
   currentUserId: string;
   userRole: 'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager';
+  /** 過去の年度の予定 (見るだけ) */
+  readOnly?: boolean;
   onClose: () => void;
   onEdit: () => void;
   onDelete: (eventId: string) => Promise<void>;
@@ -2166,7 +2190,7 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
   );
 }
 
-function EventDetailModal({ event, organizationId, organizationName, organizationMembers, currentUserId, userRole, onClose, onEdit, onDelete }: EventDetailModalProps) {
+function EventDetailModal({ event, organizationId, organizationName, organizationMembers, currentUserId, userRole, readOnly = false, onClose, onEdit, onDelete }: EventDetailModalProps) {
   // モーダル開閉アニメ（mountと同時に表示、requestCloseでアニメ後に親へonClose通知）
   const animModal = useAnimatedModal(true, onClose);
   const handleAnimatedClose = animModal.requestClose;
@@ -2177,7 +2201,7 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
   const supabase = createClient();
 
   // 共有イベントでなく、他団体のイベントでなく、作成者が自分かadminの場合は編集可能
-  const canEdit = !event.isShared && !event.fromOrganizationId && (!event.createdBy || event.createdBy === currentUserId || userRole === 'admin' || userRole === 'attendance_manager');
+  const canEdit = !readOnly && !event.isShared && !event.fromOrganizationId && (!event.createdBy || event.createdBy === currentUserId || userRole === 'admin' || userRole === 'attendance_manager');
 
   // 日付フォーマット
   const formatEventDate = (date: Date) => {
@@ -2272,7 +2296,7 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
               eventEndTime={event.endTime}
               // 共有・他団体のイベントは閲覧のみ（出席の修正・参加希望者の登録はイベントの団体の画面から行う。
               // サーバーもイベントの団体での役割で判定する）
-              userRole={event.isShared || event.fromOrganizationId ? 'member' : userRole}
+              userRole={readOnly || event.isShared || event.fromOrganizationId ? 'member' : userRole}
             />
           )}
 
@@ -2281,6 +2305,7 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
             <LinkedMinutesSection
               eventId={event.id}
               organizationId={organizationId}
+              readOnly={readOnly}
             />
           )}
         </div>
@@ -2587,9 +2612,10 @@ interface MinuteSummary {
   is_external?: boolean;
 }
 
-function LinkedMinutesSection({ eventId, organizationId }: {
+function LinkedMinutesSection({ eventId, organizationId, readOnly = false }: {
   eventId: string;
   organizationId: string;
+  readOnly?: boolean;
 }) {
   const supabase = createClient();
   const linkedApiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}/${eventId}/linked-minutes`;
@@ -2754,9 +2780,11 @@ function LinkedMinutesSection({ eventId, organizationId }: {
     <section className="kw-sec">
       <div className="kw-sec-h">
         <h2 style={{ fontSize: 17 }}>関連議事録{linked.length > 0 ? ` ${linked.length}` : ''}</h2>
-        <button className="kw-btn is-text" style={{ margin: '-8px -4px -8px 0' }} onClick={handleOpenPicker}>
-          <Plus />議事録を紐付ける
-        </button>
+        {!readOnly && (
+          <button className="kw-btn is-text" style={{ margin: '-8px -4px -8px 0' }} onClick={handleOpenPicker}>
+            <Plus />議事録を紐付ける
+          </button>
+        )}
       </div>
 
       {/* 紐付け済みリスト */}
@@ -2787,9 +2815,11 @@ function LinkedMinutesSection({ eventId, organizationId }: {
                   </span>
                 </button>
                 {isOpening && <Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} />}
-                <button className="kw-icon-btn is-bare" aria-label="紐付けを解除" onClick={() => handleUnlink(m.minuteId)} disabled={isUnlinking} style={{ color: '#8A909C', marginRight: -10 }}>
-                  {isUnlinking ? <Loader2 className="animate-spin" /> : <X />}
-                </button>
+                {!readOnly && (
+                  <button className="kw-icon-btn is-bare" aria-label="紐付けを解除" onClick={() => handleUnlink(m.minuteId)} disabled={isUnlinking} style={{ color: '#8A909C', marginRight: -10 }}>
+                    {isUnlinking ? <Loader2 className="animate-spin" /> : <X />}
+                  </button>
+                )}
               </div>
             );
           })}

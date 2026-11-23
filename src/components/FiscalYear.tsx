@@ -3,7 +3,7 @@
  * - useFiscalYears: 団体の年度の一覧と「いま見ている年度」を持つ
  * - FiscalYearScreen: 年度を選ぶ画面と、新しい年度を始める画面（管理者のみ）
  *
- * 年度で分かれるのは 会計・案件・議事録。過去の年度は見るだけ
+ * 年度で分かれるのは 会計・案件・議事録・スケジュール・ボード。過去の年度は見るだけ
  * （支出伺いだけは、決算が済むまで進められる）。
  */
 import React, { useCallback, useEffect, useState } from 'react';
