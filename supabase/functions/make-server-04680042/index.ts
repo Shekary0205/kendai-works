@@ -5060,10 +5060,11 @@ function validateEventFields(title: unknown, date: unknown, startTime: unknown, 
   if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return '日付の形式が正しくありません (YYYY-MM-DD)';
   const d = new Date(`${date}T00:00:00Z`);
   if (Number.isNaN(d.getTime()) || d.toISOString().substring(0, 10) !== date) return '日付が正しくありません';
-  const timeRe = /^([01]\d|2[0-3]):[0-5]\d$/;
+  // DB の値をそのまま送り返す画面もあるため、秒付き (HH:MM:SS) も受け付ける
+  const timeRe = /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/;
   if (typeof startTime !== 'string' || !timeRe.test(startTime)) return '開始時刻の形式が正しくありません (HH:MM)';
   if (typeof endTime !== 'string' || !timeRe.test(endTime)) return '終了時刻の形式が正しくありません (HH:MM)';
-  if (startTime === endTime) return '開始時刻と終了時刻が同じです';
+  if (startTime.substring(0, 5) === endTime.substring(0, 5)) return '開始時刻と終了時刻が同じです';
   return null;
 }
 
