@@ -5,7 +5,9 @@
 // を受け持つ。
 // ※ index.css は静的ビルド済みで未収録のクラスは無音で効かないため、色・太さ等は既存の会計画面と同じクラスか inline style で指定する
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Plus, Loader2, CheckCircle2, Clock, Trash2, Download, Pencil, HandCoins, RotateCcw, Receipt } from 'lucide-react';
+import { ChevronLeft, MoreHorizontal, X, Plus, Loader2, CheckCircle2, Clock, Trash2, Download, Pencil, RotateCcw, Receipt } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { getCached, updateCachedData, writeCache } from '../utils/dataCache';
 import { authedFetch } from '../utils/authedFetch';
 
@@ -334,26 +336,17 @@ export function buildIncomePayload(form: IncomeFormState): IncomePayload | null 
 // ===== 表示部品 =====
 
 export function IncomeStatusBadge({ status }: { status: IncomeReport['status'] }) {
-  return status === 'confirmed' ? (
-    <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-green-100 text-green-700 whitespace-nowrap flex-shrink-0">
-      <CheckCircle2 className="w-3 h-3" />入金確認済み
-    </span>
-  ) : (
-    <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-yellow-100 text-yellow-700 whitespace-nowrap flex-shrink-0">
-      <Clock className="w-3 h-3" />入金確認待ち
-    </span>
-  );
+  return status === 'confirmed'
+    ? <span className="kw-pill is-ok" style={{ flex: 'none' }}>入金確認済み</span>
+    : <span className="kw-pill is-wait" style={{ flex: 'none' }}>入金確認待ち</span>;
 }
 
-// 区分のラベル（会計カテゴリのチップと同じ見た目。色クラスが無いので inline style）
+// 区分のラベル（会計カテゴリのチップと同じ見た目）
 function IncomeCategoryChip({ category }: { category: IncomeCategory }) {
   const opt = categoryOption(category);
   return (
-    <span
-      className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs whitespace-nowrap flex-shrink-0"
-      style={{ backgroundColor: `${opt.color}1A`, border: `1px solid ${opt.color}66`, color: '#374151' }}
-    >
-      <span className="rounded-full flex-shrink-0" style={{ width: 8, height: 8, backgroundColor: opt.color }} />
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, height: 24, padding: '0 10px', borderRadius: 999, fontSize: 12, fontWeight: 700, backgroundColor: `${opt.color}1F`, color: '#2B303A', whiteSpace: 'nowrap', flex: 'none' }}>
+      <span style={{ width: 8, height: 8, borderRadius: '50%', backgroundColor: opt.color, flex: 'none' }} />
       {opt.summaryLabel}
     </span>
   );
@@ -363,12 +356,20 @@ function IncomeCategoryChip({ category }: { category: IncomeCategory }) {
 const itemsHeadline = (items: IncomeItem[]) =>
   items.length === 0 ? '—' : items.length === 1 ? items[0].source : `${items[0].source} ほか${items.length - 1}件`;
 
-// 日付入力の見た目。iOS Safari は日付入力を端末独自の見た目で描き、width:100% を無視して固有の幅・高さになる
-// （記入日が枠の外へ伸びる、入金日が隣の金額欄に重なる）。独自の見た目を外して幅を明示すると、高さも隣の
-// 文字入力欄と同じ（余白＋1行分）になる。議事録の日時入力と同じ対処
+// 画面の土台（会計管理と同じ）
+const incRoot: React.CSSProperties = { overflow: 'visible', minHeight: '100%', maxWidth: 672, margin: '0 auto', background: 'transparent' };
+const incBar: React.CSSProperties = { position: 'sticky', bottom: 0, background: 'linear-gradient(to top, var(--kw-bg) 70%, transparent)', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))', zIndex: 2 };
+const incKv = (label: string, value: React.ReactNode) => (
+  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, fontSize: 15 }}>
+    <span style={{ color: 'var(--kw-sub)', flex: 'none' }}>{label}</span>
+    <b className="kw-num" style={{ fontWeight: 600, textAlign: 'right', minWidth: 0, overflowWrap: 'anywhere' }}>{value}</b>
+  </div>
+);
+
+// 日付入力の見た目。iOS Safari は日付入力を端末独自の見た目で描き、幅の指定を無視して固有の幅・高さになるため、
+// 独自の見た目を外して幅を明示する。議事録の日時入力と同じ対処
 const DATE_INPUT_STYLE: React.CSSProperties = {
-  display: 'block', width: '100%', maxWidth: '100%', minWidth: 0, boxSizing: 'border-box',
-  WebkitAppearance: 'none', appearance: 'none', textAlign: 'left',
+  minWidth: 0, boxSizing: 'border-box', WebkitAppearance: 'none', appearance: 'none', textAlign: 'right', flex: '0 1 auto', marginLeft: 'auto',
 };
 
 // 選択式のボタン群（支出伺いフォームの「支払方法」と同じ見た目）
@@ -378,19 +379,9 @@ function SegmentedButtons<T extends string>({ options, value, onChange }: {
   onChange: (v: T) => void;
 }) {
   return (
-    <div className="flex gap-2">
+    <div className="kw-seg">
       {options.map(opt => (
-        <button
-          key={opt.value}
-          type="button"
-          onClick={() => onChange(opt.value)}
-          aria-pressed={value === opt.value}
-          className={`flex-1 py-2 px-2 rounded-lg border-2 text-sm font-medium transition-colors whitespace-nowrap ${
-            value === opt.value
-              ? 'border-blue-500 bg-blue-50 text-blue-700'
-              : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300'
-          }`}
-        >
+        <button key={opt.value} type="button" className={value === opt.value ? 'is-on' : ''} onClick={() => onChange(opt.value)} aria-pressed={value === opt.value}>
           {opt.label}
         </button>
       ))}
@@ -403,59 +394,20 @@ function IncomeCategorySummaryTable({ items }: { items: IncomeItem[] }) {
   const summary = summarizeIncomeItems(items);
   const total = items.reduce((s, it) => s + (Number(it.amount) || 0), 0);
   return (
-    <div className="bg-white border border-gray-200 rounded-lg overflow-hidden">
-      <div className="flex items-center bg-gray-50 border-b border-gray-200 px-3 py-2 text-gray-500 text-xs">
-        <span className="flex-1">区分</span>
-        <span className="text-right" style={{ width: 48 }}>件数</span>
-        <span className="text-right" style={{ width: 104 }}>金額</span>
-      </div>
+    <div className="kw-group">
       {INCOME_CATEGORY_OPTIONS.map(opt => (
-        <div key={opt.value} className="flex items-center px-3 py-2 border-b border-gray-100 text-sm">
-          <span className="flex-1 text-gray-700">{opt.summaryLabel}</span>
-          <span className="text-right text-gray-700" style={{ width: 48 }}>{summary[opt.value].count}</span>
-          <span className="text-right text-gray-900" style={{ width: 104 }}>{formatYen(summary[opt.value].amount)}</span>
+        <div key={opt.value} className="kw-row" style={{ minHeight: 54 }}>
+          <span style={{ width: 8, height: 8, borderRadius: '50%', backgroundColor: opt.color, flex: 'none' }} />
+          <span className="kw-row-main"><b>{opt.summaryLabel}</b></span>
+          <span className="kw-sub kw-num">{summary[opt.value].count}件</span>
+          <b className="kw-num" style={{ width: 104, textAlign: 'right', flex: 'none' }}>{formatYen(summary[opt.value].amount)}</b>
         </div>
       ))}
-      <div className="flex items-center px-3 py-2 bg-gray-50 text-sm">
-        <span className="flex-1 text-gray-700 font-medium">合計</span>
-        <span className="text-right text-gray-700" style={{ width: 48 }}>{items.length}</span>
-        <span className="text-right text-gray-900 font-bold" style={{ width: 104 }}>{formatYen(total)}</span>
+      <div className="kw-row" style={{ minHeight: 54 }}>
+        <span className="kw-row-main"><b>合計</b></span>
+        <span className="kw-sub kw-num">{items.length}件</span>
+        <b className="kw-num" style={{ width: 104, textAlign: 'right', flex: 'none', fontSize: 17 }}>{formatYen(total)}</b>
       </div>
-    </div>
-  );
-}
-
-// 入金確認済みの収入の区分別合計（収入一覧の上部）
-function ConfirmedIncomeTotals({ incomes }: { incomes: IncomeReport[] }) {
-  const confirmed = incomes.filter(r => r.status === 'confirmed');
-  const summary = summarizeIncomeItems(confirmed.flatMap(r => r.items));
-  return (
-    <div className="grid grid-cols-3 gap-3">
-      {INCOME_CATEGORY_OPTIONS.map(opt => (
-        <div key={opt.value} className="text-center">
-          <p className="text-gray-500 text-xs mb-1">{opt.summaryLabel}</p>
-          <p className="text-gray-900 font-bold text-lg">{formatYen(summary[opt.value].amount)}</p>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-// 入金確認済みの合計と、確認待ちの件数・金額の行
-function IncomeTotalsFooter({ incomes }: { incomes: IncomeReport[] }) {
-  const confirmedTotal = incomes.filter(r => r.status === 'confirmed').reduce((s, r) => s + (Number(r.total_amount) || 0), 0);
-  const pending = incomes.filter(r => r.status === 'pending');
-  const pendingTotal = pending.reduce((s, r) => s + (Number(r.total_amount) || 0), 0);
-  return (
-    <div className="flex items-center justify-between gap-2 border-t border-gray-100" style={{ marginTop: 12, paddingTop: 12 }}>
-      {pending.length > 0 ? (
-        <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-yellow-100 text-yellow-700 whitespace-nowrap">
-          <Clock className="w-3 h-3" />入金確認待ち {pending.length}件（{formatYen(pendingTotal)}）
-        </span>
-      ) : <span />}
-      <p className="text-right whitespace-nowrap" style={{ fontWeight: 700, color: '#16a34a' }}>
-        <span className="text-gray-500 text-xs" style={{ fontWeight: 400, marginRight: 4 }}>合計</span>{formatYen(confirmedTotal)}
-      </p>
     </div>
   );
 }
@@ -464,7 +416,7 @@ function IncomeTotalsFooter({ incomes }: { incomes: IncomeReport[] }) {
 
 type IncomeStatusFilter = 'all' | 'pending' | 'confirmed';
 
-export function IncomeListView({ rootRef, organizationName, incomes, loading, onBack, onAdd, onOpen }: {
+export function IncomeListView({ rootRef, incomes, loading, onBack, onAdd, onOpen }: {
   rootRef: React.Ref<HTMLDivElement>;
   organizationName: string;
   incomes: IncomeReport[];
@@ -474,122 +426,94 @@ export function IncomeListView({ rootRef, organizationName, incomes, loading, on
   onOpen: (report: IncomeReport) => void;
 }) {
   const [filter, setFilter] = useState<IncomeStatusFilter>('all');
-  const pendingCount = incomes.filter(r => r.status === 'pending').length;
+  const pending = incomes.filter(r => r.status === 'pending');
+  const pendingCount = pending.length;
   const confirmedCount = incomes.length - pendingCount;
   const filtered = incomes.filter(r => filter === 'all' || r.status === filter);
-  // 「すべて」等のチップの色（会計の予算項目詳細の絞り込みチップと同じ）
-  const chipStyle = (selected: boolean): React.CSSProperties =>
-    selected
-      ? { backgroundColor: '#111827', color: '#ffffff', borderColor: '#111827' }
-      : { backgroundColor: '#ffffff', color: '#4b5563', borderColor: '#d1d5db' };
-  const filters: { value: IncomeStatusFilter; label: string }[] = [
-    { value: 'all', label: `すべて ${incomes.length}` },
-    { value: 'pending', label: `入金確認待ち ${pendingCount}` },
-    { value: 'confirmed', label: `入金確認済み ${confirmedCount}` },
+  const filters: { value: IncomeStatusFilter; label: string; count: number }[] = [
+    { value: 'all', label: 'すべて', count: incomes.length },
+    { value: 'pending', label: '入金確認待ち', count: pendingCount },
+    { value: 'confirmed', label: '入金確認済み', count: confirmedCount },
   ];
+  // 入金確認済みの合計と区分別の内訳、確認待ちの件数・金額
+  const confirmed = incomes.filter(r => r.status === 'confirmed');
+  const confirmedTotal = confirmed.reduce((s, r) => s + (Number(r.total_amount) || 0), 0);
+  const pendingTotal = pending.reduce((s, r) => s + (Number(r.total_amount) || 0), 0);
+  const summary = summarizeIncomeItems(confirmed.flatMap(r => r.items));
 
   return (
-    <div ref={rootRef} key="acc-incomeList" className="max-w-4xl mx-auto animate-view-enter">
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 mb-6">
-        <div className="flex items-center gap-3 mb-4">
-          <button onClick={onBack} className="p-2 hover:bg-gray-100 rounded-lg transition-colors" aria-label="戻る">
-            <ArrowLeft className="w-5 h-5 text-gray-600" />
-          </button>
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-gradient-to-r from-green-500 to-emerald-600 rounded-xl flex items-center justify-center">
-              <HandCoins className="w-5 h-5 text-white" />
-            </div>
-            <div>
-              <h2 className="text-gray-900 font-bold">収入</h2>
-              <p className="text-gray-500 text-sm">{organizationName}</p>
-            </div>
+    <div ref={rootRef} key="acc-incomeList" className="kw kw-enter" style={incRoot}>
+      <header className="kw-top is-sub">
+        <button className="kw-icon-btn" aria-label="戻る" onClick={onBack}><ChevronLeft /></button>
+        <h1>収入</h1>
+        <span className="kw-top-space" />
+      </header>
+      <main className="kw-body" style={{ gap: 16 }}>
+        {/* 入金確認済みの収入（区分別） */}
+        <div className="kw-card" style={{ gap: 14 }}>
+          <div>
+            <span className="kw-sub">入金確認済みの収入</span>
+            <div className="kw-amount">{formatYen(confirmedTotal)}</div>
           </div>
+          <div style={{ display: 'flex', gap: 8, paddingTop: 14, borderTop: '1px solid var(--kw-line)' }}>
+            {INCOME_CATEGORY_OPTIONS.map(opt => (
+              <div key={opt.value} style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                <span className="kw-sub" style={{ fontWeight: 600 }}>{opt.summaryLabel}</span>
+                <b className="kw-num" style={{ fontSize: 15 }}>{formatYen(summary[opt.value].amount)}</b>
+              </div>
+            ))}
+          </div>
+          {pendingCount > 0 && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span className="kw-pill is-wait">入金確認待ち {pendingCount}件</span>
+              <span className="kw-sub kw-num">{formatYen(pendingTotal)}</span>
+            </div>
+          )}
+          <button className="kw-btn is-primary is-block" onClick={onAdd}><Plus />収入登録</button>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <button
-            onClick={onAdd}
-            className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-600 text-white rounded-lg hover:from-green-600 hover:to-emerald-700 transition-all text-sm"
-          >
-            <HandCoins className="w-4 h-4" />
-            収入登録
-          </button>
-        </div>
-      </div>
 
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 mb-6">
-        <p className="text-gray-500 text-sm mb-3">入金確認済みの収入（区分別）</p>
-        <ConfirmedIncomeTotals incomes={incomes} />
-        <IncomeTotalsFooter incomes={incomes} />
-      </div>
-
-      <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
-        <div className="px-4 sm:px-6 py-4 border-b border-gray-200">
-          <h3 className="text-gray-900" style={{ fontWeight: 700 }}>収入報告一覧</h3>
+        <section className="kw-sec">
+          <div className="kw-sec-h"><h2>収入報告一覧</h2></div>
           {incomes.length > 0 && (
-            <div className="flex items-center gap-2 overflow-x-auto mt-2 whitespace-nowrap" style={{ paddingTop: 4, paddingBottom: 4 }}>
+            <div className="kw-chips is-white is-scroll" style={{ margin: '0 -16px', padding: '2px 16px' }}>
               {filters.map(f => (
-                <button
-                  key={f.value}
-                  type="button"
-                  onClick={() => setFilter(f.value)}
-                  className="px-3 py-1 rounded-full text-xs border flex-shrink-0 transition-colors"
-                  style={chipStyle(filter === f.value)}
-                  aria-pressed={filter === f.value}
-                >
-                  {f.label}
+                <button key={f.value} type="button" className={`kw-chip${filter === f.value ? ' is-on' : ''}`} aria-pressed={filter === f.value} onClick={() => setFilter(f.value)}>
+                  {f.label}<span className="kw-num">{f.count}</span>
                 </button>
               ))}
             </div>
           )}
-        </div>
-        {loading && incomes.length === 0 ? (
-          <div className="flex items-center justify-center py-12">
-            <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
-          </div>
-        ) : filtered.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-12 px-4">
-            <div className="p-4 bg-gray-100 rounded-full mb-4">
-              <HandCoins className="w-8 h-8 text-gray-400" />
-            </div>
-            <p className="text-gray-600 text-center">
-              {incomes.length === 0 ? '収入の登録はありません' : '該当する収入報告はありません'}
-            </p>
-            {incomes.length === 0 && (
-              <p className="text-gray-400 text-sm mt-1 text-center">協賛金や企画売上が入ったら「収入登録」から登録してください</p>
-            )}
-          </div>
-        ) : (
-          <div>
-            {filtered.map(report => {
-              const categories = INCOME_CATEGORY_OPTIONS.filter(opt => report.items.some(it => it.category === opt.value));
-              return (
-                <div
-                  key={report.id}
-                  onClick={() => onOpen(report)}
-                  className="p-4 border-b border-gray-100 cursor-pointer hover:bg-gray-50 transition-colors"
-                >
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <span className="font-medium truncate text-gray-900">{report.title || '収入報告'}</span>
-                    <IncomeStatusBadge status={report.status} />
-                  </div>
-                  <p className="text-gray-600 text-sm truncate mb-2">{itemsHeadline(report.items)}</p>
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1 flex-wrap min-w-0">
-                      {categories.map(opt => <IncomeCategoryChip key={opt.value} category={opt.value} />)}
-                      <span className="text-gray-400 text-xs whitespace-nowrap">
-                        {formatDateJa(report.report_date)}・{report.created_by_name || '—'}
-                      </span>
-                    </div>
-                    <span className="whitespace-nowrap flex-shrink-0" style={{ fontWeight: 700, color: '#16a34a' }}>
-                      {formatYen(report.total_amount)}
+          {loading && incomes.length === 0 ? (
+            <div style={{ display: 'grid', placeItems: 'center', padding: 32, color: 'var(--kw-sub)' }}><Loader2 className="animate-spin" /></div>
+          ) : (
+            <div className="kw-group kw-swap" key={filter}>
+              {filtered.length === 0 ? (
+                <div className="kw-row"><span className="kw-row-main"><span>{incomes.length === 0 ? '収入の登録はありません' : '該当する収入報告はありません'}</span></span></div>
+              ) : filtered.map(report => {
+                const categories = INCOME_CATEGORY_OPTIONS.filter(opt => report.items.some(it => it.category === opt.value));
+                return (
+                  <button key={report.id} type="button" className="kw-row" style={{ width: '100%', textAlign: 'left', alignItems: 'flex-start', paddingTop: 14, paddingBottom: 14 }} onClick={() => onOpen(report)}>
+                    <span className="kw-row-main" style={{ gap: 3 }}>
+                      <b style={{ overflowWrap: 'anywhere' }}>{report.title || '収入報告'}</b>
+                      <span className="kw-ellip">{itemsHeadline(report.items)}</span>
+                      <span>{formatDateJa(report.report_date)} ・ {report.created_by_name || '—'}</span>
+                      {categories.length > 0 && (
+                        <span style={{ marginTop: 3, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          {categories.map(opt => <IncomeCategoryChip key={opt.value} category={opt.value} />)}
+                        </span>
+                      )}
                     </span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
+                    <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4, flex: 'none' }}>
+                      <b className="kw-num">{formatYen(report.total_amount)}</b>
+                      <IncomeStatusBadge status={report.status} />
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </main>
     </div>
   );
 }
@@ -617,198 +541,102 @@ export function IncomeFormView({ form, onChange, editTarget, creatorName, submit
     .map(it => ({ date: it.date, category: it.category, source: it.source, method: it.method, amount: Number(it.amount), note: it.note }));
   const total = countedItems.reduce((s, it) => s + it.amount, 0);
   const summary = summarizeIncomeItems(countedItems);
-  const inputClass = 'w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none';
-  const smallInputClass = 'w-full px-2 py-2 border border-gray-200 rounded focus:border-blue-500 focus:outline-none text-sm';
 
   return (
-    <div key={editTarget ? 'acc-editIncome' : 'acc-addIncome'} className="max-w-lg mx-auto animate-view-enter">
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <div className="flex items-center gap-3 mb-6">
-          <button onClick={onBack} className="p-2 hover:bg-gray-100 rounded-lg transition-colors" aria-label="戻る">
-            <ArrowLeft className="w-5 h-5 text-gray-600" />
-          </button>
-          <h2 className="text-gray-900 font-bold">{editTarget ? '収入報告の編集' : '収入登録'}</h2>
+    <div key={editTarget ? 'acc-editIncome' : 'acc-addIncome'} className="kw kw-enter" style={incRoot}>
+      <header className="kw-top is-sub">
+        <button className="kw-icon-btn" aria-label="閉じる" onClick={onBack}><X /></button>
+        <h1>{editTarget ? '収入報告の編集' : '収入登録'}</h1>
+        <span className="kw-top-space" />
+      </header>
+      <main className="kw-body" style={{ gap: 16 }}>
+        {editTarget?.status === 'confirmed' && (
+          <div className="kw-note">保存すると入金確認待ちに戻ります</div>
+        )}
+
+        <div className="kw-form">
+          <div className="kw-form-row">
+            <input type="text" aria-label="タイトル" value={form.title} onChange={(e) => setField('title', e.target.value)} placeholder="タイトル" maxLength={100} style={{ textAlign: 'left', fontWeight: 600 }} />
+          </div>
+          <div className="kw-form-row">
+            <label>記入日</label>
+            <input type="date" aria-label="記入日" value={form.reportDate} onChange={(e) => setField('reportDate', e.target.value)} style={DATE_INPUT_STYLE} />
+          </div>
+          <div className="kw-form-row">
+            <label>記入者</label>
+            <span className="kw-ellip" style={{ flex: 1, textAlign: 'right', color: 'var(--kw-sub)' }}>{creatorName || '—'}</span>
+          </div>
         </div>
 
-        <div className="space-y-4">
-          {editTarget?.status === 'confirmed' && (
-            <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
-              <p className="text-blue-700 text-sm">
-                入金確認済みの収入報告です。保存すると入金確認待ちに戻り、会計担当の再確認が必要になります。
-              </p>
-            </div>
-          )}
-
-          <div>
-            <label className="block text-gray-700 mb-2">タイトル <span className="text-red-500">*</span></label>
-            <input
-              type="text"
-              value={form.title}
-              onChange={(e) => setField('title', e.target.value)}
-              className={inputClass}
-              placeholder="例: 協賛金（10月分）"
-              maxLength={100}
-            />
+        {/* １．収入明細 */}
+        <section className="kw-sec">
+          <div className="kw-sec-h">
+            <h2>収入明細</h2>
+            <button type="button" className="kw-btn is-text" style={{ margin: '-8px -4px -8px 0' }} onClick={addItem}><Plus />明細を追加</button>
           </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div className="min-w-0">
-              <label className="block text-gray-700 mb-2">記入日 <span className="text-red-500">*</span></label>
-              {/* 狭いスマホでも日付が欠けないよう、左右の余白を他の欄より少し詰める */}
-              <input
-                type="date"
-                value={form.reportDate}
-                onChange={(e) => setField('reportDate', e.target.value)}
-                className={`${inputClass} bg-white`}
-                style={{ ...DATE_INPUT_STYLE, paddingLeft: 12, paddingRight: 12 }}
-              />
-            </div>
-            <div className="min-w-0">
-              <label className="block text-gray-700 mb-2">記入者</label>
-              {/* 記入日の入力欄と同じ高さ（44px）の中で縦中央に置く */}
-              <p className="text-gray-600 truncate" style={{ lineHeight: '44px' }}>{creatorName || '—'}</p>
-            </div>
-          </div>
-
-          {/* １．収入明細 */}
-          <div>
-            <label className="block text-gray-700 mb-2">収入明細 <span className="text-red-500">*</span></label>
-            <div className="space-y-3">
-              {form.items.map((item, index) => {
-                const opt = categoryOption(item.category);
-                return (
-                  <div key={index} className="border-2 border-gray-200 rounded-lg p-3 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-gray-500 text-xs" style={{ fontWeight: 700 }}>明細 {index + 1}</span>
-                      <button
-                        type="button"
-                        onClick={() => removeItem(index)}
-                        disabled={form.items.length <= 1}
-                        className="p-1 text-gray-400 hover:text-red-500 disabled:opacity-30"
-                        aria-label={`明細${index + 1}を削除`}
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div className="min-w-0">
-                        <p className="text-gray-500 text-xs mb-1">入金日</p>
-                        <input
-                          type="date"
-                          value={item.date}
-                          onChange={(e) => updateItem(index, { date: e.target.value })}
-                          className={`${smallInputClass} bg-white`}
-                          style={DATE_INPUT_STYLE}
-                        />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-gray-500 text-xs mb-1">金額（円）</p>
-                        <div className="relative">
-                          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 text-sm">¥</span>
-                          {/* pl-* の一部は index.css に無いので ¥ の分の左余白は inline で指定 */}
-                          <input
-                            type="number"
-                            inputMode="numeric"
-                            value={item.amount}
-                            onChange={(e) => updateItem(index, { amount: e.target.value })}
-                            className={`${smallInputClass} text-right`}
-                            style={{ paddingLeft: 24, minWidth: 0 }}
-                            placeholder="0"
-                            min="1"
-                            step="1"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                    <div>
-                      <p className="text-gray-500 text-xs mb-1">区分</p>
-                      <SegmentedButtons
-                        options={INCOME_CATEGORY_OPTIONS.map(o => ({ value: o.value, label: o.label }))}
-                        value={item.category}
-                        onChange={(v) => updateItem(index, { category: v })}
-                      />
-                      <p className="text-gray-400 text-xs mt-1">{opt.hint}</p>
-                    </div>
-                    <div>
-                      <p className="text-gray-500 text-xs mb-1">内容・入金元（企画名／企業・団体名）</p>
-                      <input
-                        type="text"
-                        value={item.source}
-                        onChange={(e) => updateItem(index, { source: e.target.value })}
-                        className={smallInputClass}
-                        placeholder={opt.placeholder}
-                        maxLength={100}
-                      />
-                    </div>
-                    <div>
-                      <p className="text-gray-500 text-xs mb-1">入金方法</p>
-                      <SegmentedButtons
-                        options={INCOME_METHOD_OPTIONS}
-                        value={item.method}
-                        onChange={(v) => updateItem(index, { method: v })}
-                      />
-                    </div>
-                    <div>
-                      <p className="text-gray-500 text-xs mb-1">備考</p>
-                      <input
-                        type="text"
-                        value={item.note}
-                        onChange={(e) => updateItem(index, { note: e.target.value })}
-                        className={smallInputClass}
-                        // 様式の注意書き: 振込による入金は振込日・振込名義を備考欄に記入する
-                        placeholder={item.method === 'transfer' ? '振込日・振込名義を記入' : '任意'}
-                        maxLength={100}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-            <div className="flex items-center justify-between mt-2">
-              <button
-                type="button"
-                onClick={addItem}
-                className="flex items-center gap-1 text-blue-600 hover:text-blue-700 text-sm py-2"
-              >
-                <Plus className="w-4 h-4" />
-                明細を追加
-              </button>
-              <p className="text-gray-900">
-                <span className="text-gray-500 text-sm" style={{ marginRight: 6 }}>合計</span>
-                <span style={{ fontWeight: 700 }}>{formatYen(total)}</span>
-              </p>
+          {form.items.map((item, index) => {
+            const opt = categoryOption(item.category);
+            return (
+              <div key={index} className="kw-form">
+                <div className="kw-form-row" style={{ paddingRight: 6 }}>
+                  <input type="text" aria-label="内容・入金元" value={item.source} onChange={(e) => updateItem(index, { source: e.target.value })} placeholder={opt.placeholder} maxLength={100} style={{ textAlign: 'left', fontWeight: 600 }} />
+                  <button type="button" className="kw-icon-btn is-bare" aria-label={`明細${index + 1}を削除`} onClick={() => removeItem(index)} disabled={form.items.length <= 1}>
+                    <Trash2 />
+                  </button>
+                </div>
+                <div className="kw-form-row">
+                  <label>入金日</label>
+                  <input type="date" aria-label="入金日" value={item.date} onChange={(e) => updateItem(index, { date: e.target.value })} style={DATE_INPUT_STYLE} />
+                </div>
+                <div className="kw-form-row">
+                  <label>金額</label>
+                  <input type="number" inputMode="numeric" aria-label="金額（円）" value={item.amount} onChange={(e) => updateItem(index, { amount: e.target.value })} placeholder="0" min="1" step="1" />
+                </div>
+                <div style={{ padding: '12px 18px', display: 'flex', flexDirection: 'column', gap: 8, borderTop: '1px solid var(--kw-line)' }}>
+                  <span style={{ fontSize: 14, fontWeight: 600 }}>区分</span>
+                  <SegmentedButtons
+                    options={INCOME_CATEGORY_OPTIONS.map(o => ({ value: o.value, label: o.label }))}
+                    value={item.category}
+                    onChange={(v) => updateItem(index, { category: v })}
+                  />
+                </div>
+                <div style={{ padding: '12px 18px', display: 'flex', flexDirection: 'column', gap: 8, borderTop: '1px solid var(--kw-line)' }}>
+                  <span style={{ fontSize: 14, fontWeight: 600 }}>入金方法</span>
+                  <SegmentedButtons options={INCOME_METHOD_OPTIONS} value={item.method} onChange={(v) => updateItem(index, { method: v })} />
+                </div>
+                <div className="kw-form-row" style={{ borderTop: '1px solid var(--kw-line)' }}>
+                  <label>備考</label>
+                  {/* 様式の注意書き: 振込による入金は振込日・振込名義を備考欄に記入する */}
+                  <input type="text" aria-label="備考" value={item.note} onChange={(e) => updateItem(index, { note: e.target.value })} placeholder={item.method === 'transfer' ? '振込日・振込名義' : '任意'} maxLength={100} />
+                </div>
+              </div>
+            );
+          })}
+          <div className="kw-card" style={{ gap: 8, padding: '16px 18px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+              <span className="kw-sub">合計</span>
+              <b className="kw-num" style={{ fontSize: 22 }}>{formatYen(total)}</b>
             </div>
             {/* ２．区分別集計（入力中の内訳） */}
-            {countedItems.length > 0 && (
-              <p className="text-gray-500 text-xs text-right">
-                {INCOME_CATEGORY_OPTIONS.filter(o => summary[o.value].count > 0)
-                  .map(o => `${o.summaryLabel} ${formatYen(summary[o.value].amount)}（${summary[o.value].count}件）`)
-                  .join('　')}
-              </p>
-            )}
+            {countedItems.length > 0 && INCOME_CATEGORY_OPTIONS.filter(o => summary[o.value].count > 0).map(o => (
+              <div key={o.value} className="kw-sub kw-num" style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+                <span>{o.summaryLabel} {summary[o.value].count}件</span>
+                <span>{formatYen(summary[o.value].amount)}</span>
+              </div>
+            ))}
           </div>
+        </section>
 
-          {/* ３．特記事項 */}
-          <div>
-            <label className="block text-gray-700 mb-2">特記事項</label>
-            <textarea
-              value={form.remarks}
-              onChange={(e) => setField('remarks', e.target.value)}
-              className={`${inputClass} resize-none`}
-              rows={3}
-              maxLength={1000}
-              placeholder="任意"
-            />
-          </div>
-
-          <button
-            onClick={onSubmit}
-            disabled={submitting}
-            className="w-full py-3 bg-gradient-to-r from-green-500 to-emerald-600 text-white rounded-lg hover:from-green-600 hover:to-emerald-700 transition-all disabled:opacity-50"
-          >
-            {editTarget ? (submitting ? '保存中...' : '保存する') : (submitting ? '登録中...' : '収入を登録')}
-          </button>
+        {/* ３．特記事項 */}
+        <div className="kw-field">
+          <div className="kw-label">特記事項</div>
+          <textarea className="kw-input" value={form.remarks} onChange={(e) => setField('remarks', e.target.value)} rows={3} maxLength={1000} placeholder="任意" style={{ background: 'var(--kw-surface)', resize: 'none', height: 'auto', padding: '14px 16px', lineHeight: 1.7 }} />
         </div>
+      </main>
+      <div className="kw-actionbar" style={incBar}>
+        <button className="kw-btn is-primary" onClick={onSubmit} disabled={submitting}>
+          {editTarget ? (submitting ? '保存中...' : '保存する') : (submitting ? '登録中...' : '収入を登録')}
+        </button>
       </div>
     </div>
   );
@@ -875,42 +703,28 @@ export function ReceiptNumberSettings({ apiBase }: { apiBase: string }) {
   };
 
   return (
-    <section>
-      <div className="flex items-center gap-2 mb-1">
-        <Receipt className="w-4 h-4 text-blue-600" />
-        <h4 className="text-gray-900" style={{ fontWeight: 700 }}>協賛金領収書</h4>
-      </div>
-      <p className="text-gray-500 text-sm mb-3">収入報告の協賛金明細から発行する領収書の番号です。発行するたびに自動で1つずつ進みます。</p>
-      <div className="bg-gray-50 rounded-lg p-3 space-y-2">
-        <p className="text-gray-700 text-sm">
-          次に発行する番号: <span style={{ fontWeight: 700 }}>{info ? info.nextNumber : '…'}</span>
-        </p>
-        {info?.lastNumber && <p className="text-gray-400 text-xs">アプリで最後に発行した番号: {info.lastNumber}</p>}
-        <div className="flex items-center gap-2">
-          <span className="text-gray-600 text-sm flex-shrink-0">{fiscalYear}-</span>
+    <div className="kw-field">
+      <div className="kw-label">協賛金領収書の次の番号</div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div className="kw-input" style={{ flex: 1, minWidth: 0, gap: 4, justifyContent: 'flex-start' }}>
+          <span className="kw-num" style={{ color: 'var(--kw-sub)', flex: 'none' }}>{fiscalYear}-</span>
           <input
             type="number"
             inputMode="numeric"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            className="flex-1 min-w-0 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none bg-white"
-            style={{ fontSize: '16px' }}
+            style={{ flex: 1, minWidth: 0, border: 0, outline: 0, background: 'none', font: 'inherit', fontSize: 16, color: 'inherit' }}
             min="1"
             aria-label="次に発行する領収書番号"
           />
-          <button
-            type="button"
-            onClick={save}
-            disabled={saving || !info || input === String(info.nextSeq)}
-            className="px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 flex items-center gap-1 whitespace-nowrap flex-shrink-0"
-          >
-            {saving && <Loader2 className="w-4 h-4 animate-spin" />}
-            変更
-          </button>
         </div>
-        <p className="text-gray-400 text-xs">手作業で発行した領収書がある場合は、その次の番号に変更してください。</p>
+        <button type="button" className="kw-btn is-tonal" style={{ flex: 'none' }} onClick={save} disabled={saving || !info || input === String(info.nextSeq)}>
+          {saving && <Loader2 className="animate-spin" />}
+          変更
+        </button>
       </div>
-    </section>
+      {info?.lastNumber && <span className="kw-sub kw-num" style={{ padding: '0 4px' }}>最後に発行した番号 {info.lastNumber}</span>}
+    </div>
   );
 }
 
@@ -950,88 +764,42 @@ function SponsorshipReceiptSection({ item, receipts, confirmed, canIssue, canVoi
   };
 
   return (
-    <div className="mt-2 space-y-2">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 12, borderTop: '1px solid var(--kw-line)' }}>
       {active && (
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-green-100 text-green-700 whitespace-nowrap">
-            <Receipt className="w-3 h-3" />領収書 {active.receipt_number} 発行済み
-          </span>
-          <div className="flex items-center gap-3">
-            <button onClick={() => onDownload(active)} className="flex items-center gap-1 text-blue-600 hover:text-blue-700 text-xs">
-              <Download className="w-3 h-3" />PDF
-            </button>
-            {canVoid && (
-              <button onClick={() => onVoid(active)} disabled={busy} className="text-gray-400 hover:text-red-600 text-xs disabled:opacity-50">
-                取り消す
-              </button>
-            )}
-          </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <span className="kw-pill is-ok">領収書 {active.receipt_number}</span>
+          <span style={{ flex: 1 }} />
+          {canVoid && (
+            <button className="kw-btn is-text is-sub" onClick={() => onVoid(active)} disabled={busy}>取り消す</button>
+          )}
+          <button className="kw-btn is-text" onClick={() => onDownload(active)}><Download />PDF</button>
         </div>
       )}
       {canShowIssue && !open && (
-        <button
-          onClick={() => setOpen(true)}
-          className="flex items-center gap-1 px-3 py-1 rounded-lg border border-blue-200 bg-blue-50 text-blue-700 text-xs"
-        >
-          <Receipt className="w-3 h-3" />領収書を発行
-        </button>
+        <button className="kw-btn is-tonal is-sm" onClick={() => setOpen(true)}><Receipt />領収書を発行</button>
       )}
       {canShowIssue && open && (
-        <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 space-y-3">
-          <div>
-            <p className="text-gray-500 text-xs mb-1">宛名</p>
-            <input
-              type="text"
-              value={recipient}
-              onChange={(e) => setRecipient(e.target.value)}
-              className="w-full px-2 py-2 border border-gray-200 rounded focus:border-blue-500 focus:outline-none text-sm bg-white"
-              maxLength={60}
-            />
+        <div className="kw-swap" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className="kw-field">
+            <div className="kw-label">宛名</div>
+            <input type="text" className="kw-input" aria-label="宛名" value={recipient} onChange={(e) => setRecipient(e.target.value)} maxLength={60} />
           </div>
-          {/* 敬称（ボタン 2 つ分）と発行日を横に並べる。狭いスマホで発行日の幅が日付 1 つ分（8.75rem）に
-              足りないときは、発行日を次の行へ折り返して日付が欠けないようにする */}
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-            <div style={{ flex: '0 0 6.5rem' }}>
-              <p className="text-gray-500 text-xs mb-1">敬称</p>
-              <SegmentedButtons options={RECEIPT_HONORIFIC_OPTIONS} value={honorific} onChange={setHonorific} />
-            </div>
-            <div style={{ flex: '1 1 8.75rem', minWidth: 0 }}>
-              <p className="text-gray-500 text-xs mb-1">発行日</p>
-              <input
-                type="date"
-                value={issuedDate}
-                onChange={(e) => setIssuedDate(e.target.value)}
-                className="w-full px-2 py-2 border border-gray-200 rounded focus:border-blue-500 focus:outline-none text-sm bg-white"
-                style={DATE_INPUT_STYLE}
-              />
-            </div>
+          <div className="kw-field">
+            <div className="kw-label">敬称</div>
+            <SegmentedButtons options={RECEIPT_HONORIFIC_OPTIONS} value={honorific} onChange={setHonorific} />
           </div>
-          <p className="text-gray-600 text-xs">
-            金額 {formatYen(item.amount)}・受領日 {formatDateJa(item.date)}・受領方法 {methodLabel(item.method)}。領収書番号は発行時に自動で付きます。
-          </p>
-          <div className="flex gap-2">
-            <button
-              onClick={() => setOpen(false)}
-              disabled={busy}
-              className="flex-1 py-2 bg-white border border-gray-300 text-gray-600 rounded-lg text-sm disabled:opacity-50"
-            >
-              キャンセル
-            </button>
-            <button
-              onClick={submit}
-              disabled={busy || !recipient.trim() || !issuedDate}
-              className="flex-1 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all text-sm disabled:opacity-50 flex items-center justify-center gap-1"
-            >
-              <Download className="w-4 h-4" />
-              PDFで発行
-            </button>
+          <div className="kw-field">
+            <div className="kw-label">発行日</div>
+            <input type="date" className="kw-input" aria-label="発行日" value={issuedDate} onChange={(e) => setIssuedDate(e.target.value)} style={{ ...DATE_INPUT_STYLE, textAlign: 'left', flex: undefined, marginLeft: undefined }} />
+          </div>
+          <div style={{ display: 'flex', gap: 10 }}>
+            <button className="kw-btn is-secondary is-sm" style={{ flex: 1 }} onClick={() => setOpen(false)} disabled={busy}>キャンセル</button>
+            <button className="kw-btn is-tonal is-sm" style={{ flex: 1 }} onClick={submit} disabled={busy || !recipient.trim() || !issuedDate}><Download />PDFで発行</button>
           </div>
         </div>
       )}
       {voided.map(v => (
-        <p key={v.id} className="text-gray-400 text-xs">
-          取消済み {v.receipt_number}（{v.recipient} {v.honorific}）
-        </p>
+        <span key={v.id} className="kw-sub">取消済み {v.receipt_number}（{v.recipient} {v.honorific}）</span>
       ))}
     </div>
   );
@@ -1061,172 +829,134 @@ export function IncomeDetailView({ rootRef, report, canManage, canEdit, busy, on
   // 編集で明細が消えた領収書（控えは残る）
   const orphanReceipts = receipts.filter(r => !r.voided_at && !report.items.some(it => it.id && it.id === r.item_id));
 
+  const [menu, setMenu] = useState(false);
+  const menuModal = useAnimatedModal(menu, () => setMenu(false));
+  const canUnconfirm = canManage && report.status === 'confirmed';
+  const hasMenu = canUnconfirm || canEdit;
+  const closeMenuThen = (fn: () => void) => { setMenu(false); fn(); };
+  const menuRow: React.CSSProperties = { width: '100%', textAlign: 'left' };
+
   return (
-    <div ref={rootRef} key="acc-incomeDetail" className="max-w-lg mx-auto animate-view-enter">
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <div className="flex items-center gap-3 mb-6">
-          <button onClick={onBack} className="p-2 hover:bg-gray-100 rounded-lg transition-colors" aria-label="戻る">
-            <ArrowLeft className="w-5 h-5 text-gray-600" />
-          </button>
-          <h2 className="text-gray-900 font-bold">収入報告</h2>
-          {busy && <Loader2 className="w-4 h-4 animate-spin text-blue-500 ml-auto" />}
+    <div ref={rootRef} key="acc-incomeDetail" className="kw kw-enter" style={incRoot}>
+      <header className="kw-top is-sub">
+        <button className="kw-icon-btn" aria-label="戻る" onClick={onBack}><ChevronLeft /></button>
+        <h1>収入報告</h1>
+        {hasMenu ? (
+          <button className="kw-icon-btn" aria-label="操作" onClick={() => setMenu(true)} disabled={busy}><MoreHorizontal /></button>
+        ) : <span className="kw-top-space" />}
+      </header>
+      <main className="kw-body" style={{ gap: 16 }}>
+        <div className="kw-card" style={{ gap: 14 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <IncomeStatusBadge status={report.status} />
+            {busy && <Loader2 className="animate-spin" style={{ width: 16, height: 16, color: 'var(--kw-sub)' }} />}
+          </div>
+          <h2 style={{ fontSize: 20, fontWeight: 700, lineHeight: 1.4, overflowWrap: 'anywhere' }}>{report.title || '収入報告'}</h2>
+          <div className="kw-amount">{formatYen(report.total_amount)}</div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 14, borderTop: '1px solid var(--kw-line)' }}>
+            {incKv('記入日', formatDateJa(report.report_date))}
+            {incKv('記入者', report.created_by_name || '—')}
+            {incKv('入金確認者', report.confirmed_by_name || '—')}
+            {report.confirmed_at && incKv('確認日', formatDateJa(toDateInputValue(new Date(report.confirmed_at))))}
+          </div>
         </div>
 
-        <div className="space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="font-bold text-lg min-w-0 break-words text-gray-900">{report.title || '収入報告'}</h3>
-            <IncomeStatusBadge status={report.status} />
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 p-4 bg-gray-50 rounded-lg">
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <p className="text-gray-500 text-sm">記入日</p>
-                <p className="text-gray-900">{formatDateJa(report.report_date)}</p>
+        {/* １．収入明細 */}
+        <section className="kw-sec">
+          <div className="kw-sec-h"><h2>収入明細</h2></div>
+          {report.items.map((item, i) => (
+            <div key={i} className="kw-card" style={{ gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
+                <b style={{ fontSize: 16, minWidth: 0, overflowWrap: 'anywhere' }}>{item.source}</b>
+                <b className="kw-num" style={{ fontSize: 16, flex: 'none' }}>{formatYen(item.amount)}</b>
               </div>
-              <div>
-                <p className="text-gray-500 text-sm">記入者</p>
-                <p className="text-gray-900">{report.created_by_name || '—'}</p>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <IncomeCategoryChip category={item.category} />
+                <span className="kw-sub">入金日 {formatMonthDay(item.date)} ・ {methodLabel(item.method)}</span>
               </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <p className="text-gray-500 text-sm">入金確認者</p>
-                <p className="text-gray-900">{report.confirmed_by_name || '—'}</p>
-              </div>
-              {report.confirmed_at && (
-                <div>
-                  <p className="text-gray-500 text-sm">確認日</p>
-                  <p className="text-gray-900">{formatDateJa(toDateInputValue(new Date(report.confirmed_at)))}</p>
-                </div>
+              {item.note && <span className="kw-sub" style={{ overflowWrap: 'anywhere' }}>備考 {item.note}</span>}
+              {receiptsEnabled && item.category === 'sponsorship' && item.id && (
+                <SponsorshipReceiptSection
+                  item={item}
+                  receipts={receipts.filter(r => r.item_id === item.id)}
+                  confirmed={report.status === 'confirmed'}
+                  canIssue={canIssueReceipt}
+                  canVoid={canManage}
+                  busy={busy}
+                  onIssue={onIssueReceipt}
+                  onDownload={onDownloadReceipt}
+                  onVoid={onVoidReceipt}
+                />
               )}
             </div>
-
-            {/* １．収入明細 */}
-            <div>
-              <p className="text-gray-500 text-sm mb-2">収入明細</p>
-              {receiptsEnabled && hasSponsorship && report.status === 'pending' && (
-                <p className="text-gray-400 text-xs mb-2">入金確認後、協賛金の明細から領収書（PDF）を発行できます</p>
-              )}
-              <div className="bg-white border border-gray-200 rounded-lg overflow-hidden">
-                {report.items.map((item, i) => (
-                  <div key={i} className="px-3 py-3 border-b border-gray-100">
-                    <div className="flex items-start justify-between gap-2 mb-2">
-                      <span className="text-gray-900 text-sm font-medium min-w-0 break-words">{item.source}</span>
-                      <span className="text-gray-900 text-sm whitespace-nowrap flex-shrink-0" style={{ fontWeight: 700 }}>{formatYen(item.amount)}</span>
-                    </div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <IncomeCategoryChip category={item.category} />
-                      <span className="text-gray-500 text-xs">入金日 {formatMonthDay(item.date)}</span>
-                      <span className="text-gray-500 text-xs">{methodLabel(item.method)}</span>
-                    </div>
-                    {item.note && (
-                      <p className="text-gray-600 text-xs mt-1 break-words">
-                        <span className="text-gray-400" style={{ marginRight: 4 }}>備考</span>{item.note}
-                      </p>
-                    )}
-                    {receiptsEnabled && item.category === 'sponsorship' && item.id && (
-                      <SponsorshipReceiptSection
-                        item={item}
-                        receipts={receipts.filter(r => r.item_id === item.id)}
-                        confirmed={report.status === 'confirmed'}
-                        canIssue={canIssueReceipt}
-                        canVoid={canManage}
-                        busy={busy}
-                        onIssue={onIssueReceipt}
-                        onDownload={onDownloadReceipt}
-                        onVoid={onVoidReceipt}
-                      />
-                    )}
-                  </div>
-                ))}
-                {orphanReceipts.map(r => (
-                  <div key={r.id} className="px-3 py-3 border-b border-gray-100 flex items-center justify-between gap-2">
-                    <span className="text-gray-500 text-xs min-w-0 break-words">
-                      領収書 {r.receipt_number}（{r.recipient} {r.honorific}・{formatYen(r.amount)}）※明細は削除済み
-                    </span>
-                    <button onClick={() => onDownloadReceipt(r)} className="flex items-center gap-1 text-blue-600 hover:text-blue-700 text-xs flex-shrink-0">
-                      <Download className="w-3 h-3" />PDF
-                    </button>
-                  </div>
-                ))}
-                <div className="px-3 py-3 bg-gray-50 flex items-center justify-between">
-                  <span className="text-gray-700 text-sm font-medium">合計</span>
-                  <span className="text-sm" style={{ fontWeight: 700, color: '#16a34a' }}>{formatYen(report.total_amount)}</span>
+          ))}
+          {orphanReceipts.length > 0 && (
+            <div className="kw-group">
+              {orphanReceipts.map(r => (
+                <div key={r.id} className="kw-row">
+                  <span className="kw-row-main">
+                    <b>領収書 {r.receipt_number}</b>
+                    <span style={{ overflowWrap: 'anywhere' }}>{r.recipient} {r.honorific} ・ {formatYen(r.amount)} ・ 明細は削除済み</span>
+                  </span>
+                  <button className="kw-btn is-text" onClick={() => onDownloadReceipt(r)}><Download />PDF</button>
                 </div>
-              </div>
+              ))}
             </div>
+          )}
+        </section>
 
-            {/* ２．区分別集計 */}
-            <div>
-              <p className="text-gray-500 text-sm mb-2">区分別集計</p>
-              <IncomeCategorySummaryTable items={report.items} />
-            </div>
+        {/* ２．区分別集計 */}
+        <section className="kw-sec">
+          <div className="kw-sec-h"><h2>区分別集計</h2></div>
+          <IncomeCategorySummaryTable items={report.items} />
+        </section>
 
-            {/* ３．特記事項 */}
-            <div>
-              <p className="text-gray-500 text-sm">特記事項</p>
-              <p className="text-gray-900 whitespace-pre-wrap break-words">{report.remarks || 'なし'}</p>
-            </div>
+        {/* ３．特記事項 */}
+        <section className="kw-sec">
+          <div className="kw-sec-h"><h2>特記事項</h2></div>
+          <div className="kw-card">
+            <p style={{ fontSize: 15, lineHeight: 1.8, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{report.remarks || 'なし'}</p>
           </div>
+        </section>
 
-          {/* 会計担当・管理者の入金確認 */}
-          {canManage && report.status === 'pending' && (
-            <button
-              onClick={onConfirm}
-              disabled={busy}
-              className="w-full py-3 bg-green-500 text-white rounded-lg hover:bg-green-600 transition-colors font-medium flex items-center justify-center gap-2 disabled:opacity-50"
-            >
-              <CheckCircle2 className="w-4 h-4" />
-              入金を確認する
-            </button>
-          )}
-          {!canManage && report.status === 'pending' && (
-            <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
-              <p className="text-blue-700 text-sm">会計担当の入金確認をお待ちください。</p>
-            </div>
-          )}
+        {!canManage && report.status === 'pending' && (
+          <div className="kw-note"><Clock />会計担当の入金確認待ちです</div>
+        )}
+      </main>
 
-          {/* 右下の小さな操作: 入金確認の取り消し・編集・削除（支出伺い詳細と同じく目立たないアイコン） */}
-          {((canManage && report.status === 'confirmed') || canEdit) && (
-            <div className="flex justify-end items-center gap-2 mt-2">
-              {canManage && report.status === 'confirmed' && (
-                <button
-                  onClick={onUnconfirm}
-                  disabled={busy}
-                  className="flex items-center gap-1 p-1 text-gray-400 hover:text-blue-600 transition-colors text-xs disabled:opacity-50"
-                  title="入金確認を取り消す"
-                >
-                  <RotateCcw className="w-4 h-4" />
-                  確認を取り消す
+      {/* 会計担当・管理者の入金確認 */}
+      {canManage && report.status === 'pending' && (
+        <div className="kw-actionbar" style={incBar}>
+          <button className="kw-btn is-primary" onClick={onConfirm} disabled={busy}><CheckCircle2 />入金を確認する</button>
+        </div>
+      )}
+
+      {/* 「…」の操作: 入金確認の取り消し・編集・削除 */}
+      {menuModal.render && createPortal(
+        <div className={`kw${menuModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'transparent' }}>
+          <button className="kw-scrim" aria-label="閉じる" onClick={menuModal.requestClose} />
+          <div className="kw-sheet" style={{ gap: 16, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+            <span className="kw-grab" />
+            <div className="kw-group" style={{ background: 'var(--kw-soft)' }}>
+              {canUnconfirm && (
+                <button type="button" className="kw-row" style={menuRow} onClick={() => closeMenuThen(onUnconfirm)}>
+                  <RotateCcw style={{ width: 20, height: 20, flex: 'none' }} /><span className="kw-row-main"><b>入金確認を取り消す</b></span>
                 </button>
               )}
               {canEdit && (
-                <>
-                  <button
-                    onClick={onEdit}
-                    disabled={busy}
-                    className="p-1 text-gray-400 hover:text-blue-600 transition-colors disabled:opacity-50"
-                    title="編集"
-                    aria-label="収入報告を編集"
-                  >
-                    <Pencil className="w-4 h-4" />
-                  </button>
-                  <button
-                    onClick={onDelete}
-                    disabled={busy}
-                    className="p-1 text-red-400 hover:text-red-600 transition-colors disabled:opacity-50"
-                    title="削除"
-                    aria-label="収入報告を削除"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </>
+                <button type="button" className="kw-row" style={menuRow} onClick={() => closeMenuThen(onEdit)}>
+                  <Pencil style={{ width: 20, height: 20, flex: 'none' }} /><span className="kw-row-main"><b>編集</b></span>
+                </button>
+              )}
+              {canEdit && (
+                <button type="button" className="kw-row" style={{ ...menuRow, color: 'var(--kw-ng)' }} onClick={() => closeMenuThen(onDelete)}>
+                  <Trash2 style={{ width: 20, height: 20, flex: 'none' }} /><span className="kw-row-main"><b>削除</b></span>
+                </button>
               )}
             </div>
-          )}
+          </div>
         </div>
-      </div>
+      , document.body)}
     </div>
   );
 }
