@@ -1248,8 +1248,23 @@ export function Dashboard({
     } catch (error) { console.error('Failed to mark all notifications as read:', error); }
   };
 
-  const handleDeleteNotification = (id: string) => {
-    setNotifications(notifications.filter(n => n.id !== id));
+  const handleDeleteNotification = async (id: string) => {
+    // 失敗時に戻せるよう、先に画面から消してから サーバーへ反映する
+    const previous = notifications;
+    setNotifications(prev => prev.filter(n => n.id !== id));
+    try {
+      const supabase = createClient();
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) throw new Error('no session');
+      const res = await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/notifications/${id}`, {
+        method: 'DELETE', headers: { 'Authorization': `Bearer ${session.access_token}` },
+      });
+      if (!res.ok) throw new Error(`status ${res.status}`);
+    } catch (error) {
+      console.error('Failed to delete notification:', error);
+      setNotifications(previous);
+      alert('通知の削除に失敗しました。通信状況を確認してもう一度お試しください。');
+    }
   };
 
   const handleNotificationClick = (notification: Notification) => {

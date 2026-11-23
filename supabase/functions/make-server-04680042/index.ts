@@ -11784,6 +11784,7 @@ async function createNotification(
       'new_member',
       'manual_added',
       'survey',
+      'announcement',
       'expense_submitted',
       'expense_approved',
       'expense_settled',
@@ -11811,6 +11812,38 @@ async function createNotification(
     }
   } catch (error) {
     console.error('Create notification error:', error);
+  }
+}
+
+// 団体メンバー全員（実行者を除く）へ通知する。通知設定は createNotification 側で判定される
+async function notifyOrgMembers(
+  supabase: any,
+  organizationId: string,
+  type: string,
+  title: string,
+  message: string,
+  senderId: string,
+  senderName: string,
+  relatedId?: string,
+  link?: string,
+  onlyUserIds?: string[],
+) {
+  try {
+    const { data: members } = await supabase
+      .from('organization_members')
+      .select('user_id')
+      .eq('organization_id', organizationId);
+    const targets = (members || [])
+      .map((m: any) => m.user_id)
+      .filter((id: string) => id !== senderId && (!onlyUserIds || onlyUserIds.includes(id)));
+    // 逐次 await だと人数が多いときに遅いため、少数ずつ並列で送る
+    for (let i = 0; i < targets.length; i += 10) {
+      await Promise.all(targets.slice(i, i + 10).map((uid: string) =>
+        createNotification(supabase, uid, organizationId, type, title, message, senderId, senderName, relatedId, link)
+      ));
+    }
+  } catch (e) {
+    console.error('notifyOrgMembers error:', e);
   }
 }
 
@@ -12190,6 +12223,46 @@ app.put("/make-server-04680042/notifications/:notificationId/read", async (c) =>
   }
 });
 
+// 通知を削除するエンドポイント（自分宛ての通知のみ）
+app.delete("/make-server-04680042/notifications/:notificationId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const notificationId = c.req.param('notificationId');
+
+    if (!accessToken) {
+      return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) {
+      return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // user_id で絞るので他人の通知は削除できない
+    const { error: deleteError } = await supabase
+      .from('notifications')
+      .delete()
+      .eq('id', notificationId)
+      .eq('user_id', user.id);
+
+    if (deleteError) {
+      console.error('Delete notification error:', deleteError);
+      return c.json({ error: '通知の削除に失敗しました' }, 500);
+    }
+
+    return c.json({ success: true });
+
+  } catch (error) {
+    console.error('Delete notification error:', error);
+    return c.json({ error: `通知削除中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
 // 全通知を既読にするエンドポイント
 app.put("/make-server-04680042/notifications/:organizationId/read-all", async (c) => {
   try {
@@ -12369,6 +12442,13 @@ app.post("/make-server-04680042/announcements/:organizationId", async (c) => {
       return c.json({ error: '通知の作成に失敗しました' }, 500);
     }
 
+    // 通知: 管理者作成（即公開）は全メンバーへ、一般メンバーの申請は管理者へ
+    if (isAdmin) {
+      await notifyOrgMembers(supabase, organizationId, 'announcement', `お知らせ: ${announcement.title}`, announcement.description || '新しいお知らせが公開されました', user.id, creatorName, announcement.id);
+    } else {
+      await notifyAdmins(supabase, organizationId, 'announcement', 'お知らせの承認依頼', `${creatorName}さんがお知らせ「${announcement.title}」を申請しました`, user.id, creatorName, announcement.id, 'dashboard');
+    }
+
     return c.json({
       success: true,
       announcement,
@@ -12417,7 +12497,7 @@ app.put("/make-server-04680042/announcements/:organizationId/:announcementId/app
     }
 
     // 通知を承認
-    const { error: updateError } = await supabase
+    const { data: approved, error: updateError } = await supabase
       .from('organization_announcements')
       .update({
         is_approved: true,
@@ -12425,11 +12505,19 @@ app.put("/make-server-04680042/announcements/:organizationId/:announcementId/app
         approved_at: new Date().toISOString(),
       })
       .eq('id', announcementId)
-      .eq('organization_id', organizationId);
+      .eq('organization_id', organizationId)
+      .select('title, description')
+      .maybeSingle();
 
     if (updateError) {
       console.error('Approve announcement error:', updateError);
       return c.json({ error: '通知の承認に失敗しました' }, 500);
+    }
+
+    // 承認されたお知らせを全メンバーへ通知（承認した管理者本人は除く）
+    if (approved) {
+      const approverName = user.user_metadata?.name || user.email;
+      await notifyOrgMembers(supabase, organizationId, 'announcement', `お知らせ: ${approved.title}`, approved.description || '新しいお知らせが公開されました', user.id, approverName, announcementId);
     }
 
     return c.json({
@@ -14994,6 +15082,14 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
     // 公開リンク用の逆引き（token -> organizationId/surveyId）
     await kv.set(`survey_token:${newSurvey.public_token}`, { organizationId, surveyId: newSurvey.id });
 
+    // 対象メンバー（全員 or 指定メンバー。作成者は除く）へ通知。通知設定（survey）は createNotification 側で判定
+    await notifyOrgMembers(
+      supabase, organizationId, 'survey',
+      `新しいアンケート: ${newSurvey.title}`,
+      `${newSurvey.created_by_name}さんがアンケートを作成しました`,
+      user.id, newSurvey.created_by_name, newSurvey.id, `survey:${newSurvey.id}`,
+      targetType === 'members' ? targetMemberIds : undefined,
+    );
 
     return c.json({
       success: true,

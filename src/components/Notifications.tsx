@@ -180,14 +180,14 @@ export function Notifications({ notifications, onMarkAsRead, onMarkAllAsRead, on
                         <div className="flex items-center gap-2">
                           {!notification.read && (
                             <button
-                              onClick={() => onMarkAsRead(notification.id)}
+                              onClick={(e) => { e.stopPropagation(); onMarkAsRead(notification.id); }}
                               className="text-blue-600 hover:text-blue-700 text-xs"
                             >
                               既読にする
                             </button>
                           )}
                           <button
-                            onClick={() => onDelete(notification.id)}
+                            onClick={(e) => { e.stopPropagation(); onDelete(notification.id); }}
                             className="p-1 text-gray-400 hover:text-red-600 transition-colors"
                           >
                             <Trash2 className="w-4 h-4" />
