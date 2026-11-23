@@ -126,3 +126,13 @@ html.pc-layout .kw-sheet > .kw-grab{display:none}
 html.pc-layout [data-app-shell] .kw-top.is-sub{padding-top:18px}
 html.pc-layout [data-app-shell] .kw-top.is-sub h1{font-size:24px;text-align:left;padding-left:6px}
 html.pc-layout [data-app-shell] .kw-top.is-sub .kw-top-space{display:none}
+
+/* ---- 窓の中の見出し: アイコンだけのボタンに文字を付ける ---- */
+html.pc-layout .kw-full .kw-top .kw-icon-btn[aria-label],html.pc-layout .kw-sheet .kw-icon-btn[aria-label="閉じる"]{width:auto;display:inline-flex;align-items:center;gap:6px;padding:0 16px 0 12px;border-radius:999px;font-size:14px;font-weight:600;white-space:nowrap}
+html.pc-layout .kw-full .kw-top .kw-icon-btn[aria-label]::after,html.pc-layout .kw-sheet .kw-icon-btn[aria-label="閉じる"]::after{content:attr(aria-label)}
+html.pc-layout .kw-full .kw-top .kw-icon-btn svg,html.pc-layout .kw-sheet .kw-icon-btn[aria-label="閉じる"] svg{width:20px;height:20px}
+html.pc-layout .kw-full .kw-top.is-sub h1{text-align:left;padding-left:8px;font-size:20px}
+html.pc-layout .kw-full .kw-top .kw-top-space{display:none}
+
+/* 左のメニューで足りる「ホームに戻る」は PC では出さない */
+html.pc-layout .kw-pc-hide{display:none}

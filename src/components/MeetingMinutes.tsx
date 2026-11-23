@@ -90,6 +90,8 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
   const [actionMinute, setActionMinute] = useState<Minute | null>(null);
   const [showActions, setShowActions] = useState(false);
   const [openingPdfId, setOpeningPdfId] = useState<string | null>(null);
+  // PC 版: 右に本文を出す議事録
+  const [pcSelectedId, setPcSelectedId] = useState<string | null>(null);
   // 外部ファイル登録モーダル
   const [showExternalFileModal, setShowExternalFileModal] = useState(false);
   const [extFileDept, setExtFileDept] = useState('');
@@ -520,8 +522,66 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
       setResumeFromDraft(false);
       setView('create');
     };
+    // PC 版: 右側に本文を出す（外部ファイルの議事録は開くボタンだけ）
+    const renderPcPane = () => {
+      const m = minutes.find(x => x.id === pcSelectedId && x.department === activeTab) || null;
+      if (!m) {
+        return createPortal(<div className="kw pc-pane is-empty">議事録を選ぶと、ここに本文が出ます</div>, document.body);
+      }
+      const isOpenable = !!m.pdf_url || !!m.external_url;
+      const canEdit = !readOnlyYear && (m.created_by === currentUserId || canEditAnyMinute);
+      const canDelete = !readOnlyYear && (m.created_by === currentUserId || currentUserRole === 'admin');
+      const sections: [string, string | undefined][] = m.is_external ? [] : [
+        ['今日の内容', m.today_content],
+        ['完了した仕事', m.completed_work],
+        ['進行中の仕事', m.in_progress_work],
+        ['次回やること', m.next_actions],
+        ['周知事項', m.announcements],
+        ['質問・アイデア・やりたいこと', m.questions_ideas],
+        ['自由記述', m.free_text],
+      ];
+      const shown = sections.filter(([, v]) => !!v && !!v.trim());
+      return createPortal((
+        <div className="kw pc-pane" key={m.id}>
+          <div className="pc-pane-head">
+            <button type="button" className="pc-acc-back" style={{ margin: 0 }} onClick={() => setPcSelectedId(null)}><X />閉じる</button>
+            <span style={{ flex: 1 }} />
+            {canDelete && (
+              <button type="button" className="kw-btn is-text is-sm" style={{ color: 'var(--kw-ng)' }} onClick={() => setDeleteTarget(m)}><Trash2 />削除</button>
+            )}
+            {canEdit && (
+              <button type="button" className="kw-btn is-secondary is-sm" style={{ background: 'var(--kw-surface)' }} onClick={() => startEdit(m)}><Pencil />編集</button>
+            )}
+            {isOpenable && (
+              <button type="button" className="kw-btn is-primary is-sm" disabled={openingPdfId === m.id} onClick={() => handleOpenPdf(m)}>
+                <ExternalLink />{m.is_external ? 'ファイルを開く' : 'PDFを開く'}
+              </button>
+            )}
+          </div>
+          <main className="kw-body" style={{ gap: 16, overflowY: 'auto', overscrollBehavior: 'contain', minHeight: 0 }}>
+            <div className="kw-card" style={{ gap: 20, maxWidth: 720, width: '100%', margin: '0 auto' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <h2 style={{ fontSize: 22, fontWeight: 700, lineHeight: 1.4, overflowWrap: 'anywhere' }}>{m.title}</h2>
+                <span className="kw-sub kw-num">
+                  {formatDate(m.meeting_date)}{m.location ? ` ・ ${m.location}` : ''}{m.created_by_name ? ` ・ 作成者: ${m.created_by_name}` : ''}
+                </span>
+              </div>
+              {shown.map(([label, value]) => (
+                <section key={label} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <h3 style={{ fontSize: 14, fontWeight: 700, color: 'var(--kw-sub)' }}>{label}</h3>
+                  <p style={{ fontSize: 16, lineHeight: 1.8, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{value}</p>
+                </section>
+              ))}
+              {m.is_external && <span className="kw-sub">外部ファイルとして登録された議事録です</span>}
+              {!m.is_external && !!m.image_paths?.length && <span className="kw-sub">写真 {m.image_paths.length}枚はPDFで見られます</span>}
+            </div>
+          </main>
+        </div>
+      ), document.body);
+    };
     return (
-      <div key="minutes-list" className="kw kw-enter" style={isPc ? pcWide(root, 960) : root}>
+      <div key="minutes-list" className={`kw kw-enter${isPc ? ' pc-split' : ''}`} style={isPc ? { ...pcWide(root), margin: 0 } : root}>
+        {isPc && renderPcPane()}
         {isPc ? (
           <PcPageHead title="議事録">
             {canManageCategories && (
@@ -542,7 +602,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
         )}
 
         <main className="kw-body" style={{ gap: 16 }}>
-          <p className="kw-sub kw-ellip" style={{ padding: '0 4px' }}>{organizationName}</p>
+          {!isPc && <p className="kw-sub kw-ellip" style={{ padding: '0 4px' }}>{organizationName}</p>}
           <PastYearNote fiscal={fiscal} onOpen={onOpenFiscalYear} />
 
           {/* 途中から再開 (下書きがあるときだけ) */}
@@ -617,13 +677,18 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                     role="button"
                     tabIndex={0}
                     className="kw-row"
-                    style={{ cursor: isOpenable ? 'pointer' : 'default', opacity: isOpenable ? 1 : 0.7 }}
+                    style={isPc
+                      ? { cursor: 'pointer', background: pcSelectedId === m.id ? 'var(--kw-p-soft)' : undefined }
+                      : { cursor: isOpenable ? 'pointer' : 'default', opacity: isOpenable ? 1 : 0.7 }}
+                    aria-current={isPc && pcSelectedId === m.id ? 'true' : undefined}
                     onClick={() => {
+                      if (isPc) { setPcSelectedId(m.id); return; }
                       if (isOpenable && !isOpening) handleOpenPdf(m);
                     }}
                     onKeyDown={(e) => {
                       if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
                         e.preventDefault();
+                        if (isPc) { setPcSelectedId(m.id); return; }
                         if (isOpenable && !isOpening) handleOpenPdf(m);
                       }
                     }}
@@ -639,7 +704,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                       {m.created_by_name && <span className="kw-ellip">作成者: {m.created_by_name}</span>}
                     </div>
                     {!hasPdf && !hasExternal && <span className="kw-pill">PDF未生成</span>}
-                    {canDelete ? (
+                    {isPc ? null : canDelete ? (
                       <button
                         className="kw-icon-btn is-bare"
                         aria-label="操作"

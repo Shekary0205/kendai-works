@@ -517,7 +517,7 @@ export function GoogleAuth({
       <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
         <button
           onClick={onBack}
-          className="flex items-center gap-2 text-gray-600 hover:text-gray-900 mb-4 transition-colors text-sm"
+          className="flex items-center gap-2 text-gray-600 hover:text-gray-900 mb-4 transition-colors text-sm kw-pc-hide"
         >
           <ArrowLeft className="w-4 h-4" />
           ホームに戻る
