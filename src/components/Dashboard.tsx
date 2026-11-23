@@ -3,6 +3,7 @@ import { Calendar, ChevronDown, ChevronRight, Bell, LayoutGrid, Newspaper, Users
 import { createPortal } from 'react-dom';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useFiscalYears, FiscalYearScreen } from './FiscalYear';
+import { FiscalYearNotice } from './FiscalYearNotice';
 import { SharedCalendar } from './SharedCalendar';
 import { Settings as SettingsComponent } from './Settings';
 import { MemberManagement } from './MemberManagement';
@@ -1905,6 +1906,7 @@ export function Dashboard({
       )}
 
       <FiscalYearScreen isOpen={showFiscalYear} onClose={() => setShowFiscalYear(false)} fiscal={fiscal} />
+      <FiscalYearNotice organizationId={organizationId} fiscal={fiscal} isPc={isPc} onOpenFiscalYear={openFiscalYear} />
 
       {/* 全体通知追加モーダル */}
       {showAddAnnouncementModal && createPortal(

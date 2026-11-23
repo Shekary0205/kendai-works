@@ -77,7 +77,7 @@ export function useFiscalYears(organizationId: string): FiscalYearState {
       const res = await fetch(base, { headers: { Authorization: `Bearer ${session.access_token}` } });
       const result = await res.json().catch(() => null);
       if (!res.ok || !result?.success) {
-        if (loadedRef.current !== base) setAvailable(false);
+        if (loadedRef.current !== base || res.status === 404) setAvailable(false);
         return;
       }
       setYears(result.years || []);
