@@ -13,7 +13,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Loader2, MapPin, Clock, Users, CheckCircle2, X } from 'lucide-react';
+import { Loader2, CheckCircle2, X, ChevronRight } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { getCached, endpoints } from '../utils/dataCache';
@@ -93,6 +93,8 @@ function isNearTodayJst(dateStr: string): boolean {
 }
 
 export function AttendanceSection({ organizationId, currentUserId, userRole = 'member' }: AttendanceSectionProps) {
+  // 出席者一覧の窓を閉じるとき、下へすべり終わるまで残す
+  const [attendanceListClosing, setAttendanceListClosing] = useState(false);
   // 出席の訂正は管理者に加え「一般メンバー(出席管理)」も可能
   const isAdmin = userRole === 'admin' || userRole === 'attendance_manager';
   // キャッシュから初期表示を作る (即時 paint で長いロードを回避)
@@ -623,154 +625,130 @@ export function AttendanceSection({ organizationId, currentUserId, userRole = 'm
     }
   };
 
+  // 開催中を大きなカードで先に、開始前は行で下に並べる
+  const ongoingEvents = events.filter(ev => !ev.isUpcoming);
+  const upcomingEvents = events.filter(ev => !!ev.isUpcoming);
+  const closeAttendanceList = () => {
+    setAttendanceListClosing(true);
+    window.setTimeout(() => { setAttendanceListEventId(null); setAttendanceListClosing(false); }, 200);
+  };
+
   return (
     <>
-      <div className="bg-white rounded-xl shadow-sm p-4">
-        <div className="flex items-center gap-2 mb-3">
-          <div className="w-8 h-8 bg-rose-100 rounded-lg flex items-center justify-center">
-            <CheckCircle2 className="w-4 h-4 text-rose-600" />
-          </div>
-          <h3 className="text-gray-900 font-bold text-sm">出席</h3>
-          <span className="text-xs text-gray-500">直近のイベント</span>
-        </div>
-
-        {loading ? (
-          <div className="flex items-center justify-center py-6">
-            <Loader2 className="w-5 h-5 animate-spin text-blue-500" />
-          </div>
-        ) : events.length === 0 ? (
-          <div className="text-center py-6 text-sm text-gray-500">
-            あなたが参加するイベントは現在ありません
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {events.map(ev => {
-              const hasAttended = !!attendingMap[ev.id];
-              const isUpcoming = !!ev.isUpcoming;
-              return (
-                <div key={ev.id} className={`border rounded-lg p-3 ${isUpcoming ? 'border-gray-200 bg-gray-50' : 'border-rose-200 bg-rose-50'}`}>
-                  <div className="flex items-start justify-between gap-2 mb-2">
-                    <div className="flex-1 min-w-0">
-                      <h4 className="text-gray-900 font-bold text-sm flex items-center gap-2">
-                        {ev.title}
-                        {isUpcoming && (
-                          <span className="px-1.5 py-0.5 text-[10px] bg-gray-200 text-gray-600 rounded">予定</span>
-                        )}
-                        {!isUpcoming && (
-                          <span className="px-1.5 py-0.5 text-[10px] bg-rose-200 text-rose-700 rounded animate-pulse">開催中</span>
-                        )}
-                      </h4>
-                      <div className="flex items-center gap-3 mt-1 text-xs text-gray-600">
-                        <span className="flex items-center gap-0.5"><Clock className="w-3 h-3" />{ev.start_time}〜{ev.end_time}</span>
-                        {ev.location && <span className="flex items-center gap-0.5"><MapPin className="w-3 h-3" />{ev.location}</span>}
-                      </div>
+      <div className="kw" style={{ background: 'transparent', overflow: 'visible' }}>
+        <section className="kw-sec">
+          {loading ? (
+            <div className="kw-card" style={{ alignItems: 'center' }}>
+              <Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} />
+            </div>
+          ) : events.length === 0 ? (
+            <div className="kw-group">
+              <div className="kw-row"><span className="kw-row-main"><span>あなたが参加するイベントは現在ありません</span></span></div>
+            </div>
+          ) : (
+            <>
+              {ongoingEvents.map(ev => {
+                const hasAttended = !!attendingMap[ev.id];
+                return (
+                  <div key={ev.id} className="kw-card kw-swap">
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <span className="kw-pill is-ng">開催中</span>
+                      <button className="kw-more" onClick={() => handleShowAttendance(ev.id)}>出席者<ChevronRight /></button>
                     </div>
-                  </div>
-                  <div className="flex items-center gap-2">
+                    <div>
+                      <b style={{ fontSize: 20, lineHeight: 1.4, display: 'block' }}>{ev.title}</b>
+                      <span className="kw-sub" style={{ fontSize: 14 }}>
+                        {ev.start_time}〜{ev.end_time}{ev.location ? ` ・ ${ev.location}` : ''}
+                      </span>
+                    </div>
                     {hasAttended ? (
-                      <div className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 bg-green-100 text-green-700 rounded-lg text-sm font-medium">
-                        <CheckCircle2 className="w-4 h-4" />
-                        出席済み
+                      <div className="kw-btn is-block" style={{ background: 'var(--kw-ok-soft)', color: 'var(--kw-ok)' }}>
+                        <CheckCircle2 />出席済み
                       </div>
                     ) : (
-                      <button
-                        onClick={() => handleAttend(ev.id)}
-                        disabled={submittingId === ev.id || isUpcoming}
-                        className={`flex-1 px-3 py-2 rounded-lg text-sm font-bold disabled:opacity-50 transition-all border-2 flex items-center justify-center gap-1.5 ${
-                          isUpcoming
-                            ? 'bg-gray-100 text-gray-500 border-gray-300 cursor-not-allowed'
-                            : 'bg-rose-100 text-rose-700 border-rose-500 hover:bg-rose-200 shadow-sm'
-                        }`}
-                      >
-                        {!isUpcoming && submittingId !== ev.id && <CheckCircle2 className="w-4 h-4" />}
-                        {isUpcoming ? '開始までお待ちください' : (submittingId === ev.id ? '登録中...' : '出席する')}
+                      <button className="kw-btn is-primary is-block" onClick={() => handleAttend(ev.id)} disabled={submittingId === ev.id}>
+                        {submittingId === ev.id ? '登録中...' : '出席する'}
                       </button>
                     )}
-                    <button
-                      onClick={() => handleShowAttendance(ev.id)}
-                      className="px-3 py-2 bg-white text-rose-600 border border-rose-300 rounded-lg text-sm hover:bg-rose-50 transition-colors flex items-center gap-1"
-                    >
-                      <Users className="w-4 h-4" />
-                      出席者
-                    </button>
                   </div>
+                );
+              })}
+              {upcomingEvents.length > 0 && (
+                <div className="kw-group">
+                  {upcomingEvents.map(ev => (
+                    <button key={ev.id} className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => handleShowAttendance(ev.id)}>
+                      <span className="kw-row-main">
+                        <b className="kw-ellip">{ev.title}</b>
+                        <span>{ev.start_time}〜{ev.end_time}{ev.location ? ` ・ ${ev.location}` : ''}</span>
+                      </span>
+                      <span className="kw-pill">{attendingMap[ev.id] ? '出席済み' : '開始前'}</span>
+                      <ChevronRight className="kw-chev" />
+                    </button>
+                  ))}
                 </div>
-              );
-            })}
-          </div>
-        )}
+              )}
+            </>
+          )}
+        </section>
       </div>
 
-      {/* 出席者一覧モーダル（createPortalでoverflow:hidden/will-change親のクリップ・
-          下部タブバー被りを回避。下端アンカーなので safe-area 分の下余白も確保する） */}
+      {/* 出席者一覧(下から出る窓)。createPortal で overflow:hidden/will-change 親のクリップと
+          下部タブバー被りを回避。下端アンカーなので safe-area 分の下余白も確保する */}
       {attendanceListEventId && createPortal(
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4 bg-black/50" style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))' }} onClick={() => setAttendanceListEventId(null)}>
-          <div className="bg-white w-full max-w-md sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden" style={{ maxHeight: '80vh' }} onClick={e => e.stopPropagation()}>
-            <div className="flex items-center justify-between p-4 border-b">
-              <h3 className="font-bold text-gray-900">出席状況</h3>
-              <button onClick={() => setAttendanceListEventId(null)} className="p-1 hover:bg-gray-100 rounded">
-                <X className="w-5 h-5 text-gray-500" />
-              </button>
+        <div className={`kw${attendanceListClosing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'transparent' }}>
+          <button className="kw-scrim" aria-label="閉じる" onClick={closeAttendanceList} />
+          <div className="kw-sheet" style={{ maxHeight: '80vh', paddingBottom: 'calc(28px + env(safe-area-inset-bottom, 0px))' }}>
+            <span className="kw-grab" />
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <h2>出席状況</h2>
+              <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={closeAttendanceList}><X /></button>
             </div>
-            <div className="flex-1 overflow-y-auto p-4">
+            <div style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 20, minHeight: 0 }}>
               {!attendanceList ? (
-                <div className="flex items-center justify-center py-6">
-                  <Loader2 className="w-5 h-5 animate-spin text-blue-500" />
+                <div style={{ display: 'grid', placeItems: 'center', padding: 24 }}>
+                  <Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} />
                 </div>
               ) : (
                 <>
-                  {isAdmin && (
-                    <p className="text-xs text-gray-400 mb-3">管理者: 名前の右のボタンで出席/欠席を修正できます</p>
-                  )}
-                  <div className="mb-4">
-                    <h4 className="text-sm font-bold text-green-700 mb-2 flex items-center gap-1">
-                      <CheckCircle2 className="w-4 h-4" />
-                      出席済み（{attendanceList.attendees.length}人）
-                    </h4>
-                    {attendanceList.attendees.length === 0 ? (
-                      <p className="text-gray-400 text-xs">まだ出席者はいません</p>
-                    ) : (
-                      <ul className="space-y-1">
-                        {attendanceList.attendees.map(a => (
-                          <li key={a.id} className="flex items-center justify-between gap-2 px-3 py-2 bg-green-50 rounded-lg text-sm text-gray-800">
-                            <span className="truncate">{a.name}</span>
-                            {isAdmin && (
-                              <button
-                                onClick={() => handleCorrectAttendance(a.id, a.name, false)}
-                                disabled={correctingId === a.id}
-                                className="flex-shrink-0 px-2 py-1 text-xs rounded-md border border-gray-300 text-gray-600 hover:bg-gray-100 disabled:opacity-50"
-                              >
-                                {correctingId === a.id ? '...' : '欠席にする'}
-                              </button>
-                            )}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                  <div>
-                    <h4 className="text-sm font-bold text-gray-500 mb-2">未出席（{attendanceList.absentees.length}人）</h4>
-                    {attendanceList.absentees.length === 0 ? (
-                      <p className="text-gray-400 text-xs">全員出席しています</p>
-                    ) : (
-                      <ul className="space-y-1">
-                        {attendanceList.absentees.map(a => (
-                          <li key={a.id} className="flex items-center justify-between gap-2 px-3 py-2 bg-gray-50 rounded-lg text-sm text-gray-600">
-                            <span className="truncate">{a.name}</span>
-                            {isAdmin && (
-                              <button
-                                onClick={() => handleCorrectAttendance(a.id, a.name, true)}
-                                disabled={correctingId === a.id}
-                                className="flex-shrink-0 px-2 py-1 text-xs rounded-md border border-green-300 text-green-700 hover:bg-green-50 disabled:opacity-50"
-                              >
-                                {correctingId === a.id ? '...' : '出席にする'}
-                              </button>
-                            )}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
+                  <section className="kw-sec">
+                    <div className="kw-label">出席済み {attendanceList.attendees.length}人</div>
+                    <div>
+                      {attendanceList.attendees.length === 0 && (
+                        <div className="kw-row"><span className="kw-row-main"><span>まだ出席者はいません</span></span></div>
+                      )}
+                      {attendanceList.attendees.map(a => (
+                        <div key={a.id} className="kw-row">
+                          <span className="kw-avatar">{(a.name || '').trim().charAt(0)}</span>
+                          <span className="kw-row-main"><b className="kw-ellip">{a.name}</b></span>
+                          {/* 出席の訂正は管理者・出席管理のみ */}
+                          {isAdmin && (
+                            <button className="kw-btn is-secondary is-sm" onClick={() => handleCorrectAttendance(a.id, a.name, false)} disabled={correctingId === a.id}>
+                              {correctingId === a.id ? '...' : '欠席にする'}
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                  <section className="kw-sec">
+                    <div className="kw-label">未出席 {attendanceList.absentees.length}人</div>
+                    <div>
+                      {attendanceList.absentees.length === 0 && (
+                        <div className="kw-row"><span className="kw-row-main"><span>全員出席しています</span></span></div>
+                      )}
+                      {attendanceList.absentees.map(a => (
+                        <div key={a.id} className="kw-row">
+                          <span className="kw-avatar">{(a.name || '').trim().charAt(0)}</span>
+                          <span className="kw-row-main"><b className="kw-ellip">{a.name}</b></span>
+                          {isAdmin && (
+                            <button className="kw-btn is-tonal is-sm" onClick={() => handleCorrectAttendance(a.id, a.name, true)} disabled={correctingId === a.id}>
+                              {correctingId === a.id ? '...' : '出席にする'}
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </section>
                 </>
               )}
             </div>
