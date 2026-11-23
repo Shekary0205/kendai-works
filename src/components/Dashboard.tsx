@@ -2068,8 +2068,16 @@ export function Dashboard({
           （ルート直下）で描画する。上余白は全機能で「safe-area + 16px」に統一。 */}
       {activeTab === 'more' && moreSubView === 'accounting' && (
         <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', bottom: isPc || keyboardOpen || inAccountingSub ? 0 : 'calc(66px + env(safe-area-inset-bottom, 0px))', paddingBottom: isPc || keyboardOpen || inAccountingSub ? 'env(safe-area-inset-bottom, 0px)' : 0, overscrollBehavior: 'contain' }}>
+          {/* 年度が決まるまでは会計を描かない。描いてから年度が決まると key が変わって作り直しになり、
+              通知から開いた支出伺いの詳細や入力途中のフォームが消えるため。年度が決まった後は、
+              年度を切り替えたときだけ作り直す（取り直しの一時的な失敗では key を変えない: useFiscalYears） */}
+          {fiscal.loading && !fiscal.available ? (
+            <div style={{ display: 'grid', placeItems: 'center', minHeight: '50vh' }}>
+              <Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} aria-label="読み込み中" />
+            </div>
+          ) : (
           <AccountingManagement
-            key={`accounting-${fiscal.viewYear ?? 'now'}`}
+            key={`accounting-${fiscal.available && fiscal.viewYear !== null ? fiscal.viewYear : 'now'}`}
             fiscal={fiscal}
             onOpenFiscalYear={openFiscalYear}
             organizationName={organizationName}
@@ -2084,6 +2092,7 @@ export function Dashboard({
             initialExpenseId={initialExpenseId}
             onInitialExpenseHandled={() => setInitialExpenseId(null)}
           />
+          )}
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'survey' && (

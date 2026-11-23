@@ -4,9 +4,10 @@
  * - FiscalYearScreen: 年度を選ぶ画面と、新しい年度を始める画面（管理者のみ）
  *
  * 年度で分かれるのは 会計・案件・議事録・スケジュール・ボード。過去の年度は見るだけ
- * （支出伺いだけは、決算が済むまで進められる）。
+ * （会計は途中のものを最後まで進められる: 支出伺いは決算まで、予算項目は承認・却下・削除の承認まで、
+ *  収入報告は入金確認・取り消し・協賛金領収書の発行と取り消しまで。新しい登録と内容の編集はできない）。
  */
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Loader2, X } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
@@ -44,6 +45,16 @@ export function withFiscalYear(url: string, fiscal?: Pick<FiscalYearState, 'isPa
   return `${url}${url.includes('?') ? '&' : '?'}fiscalYear=${fiscal.viewYear}`;
 }
 
+/**
+ * 一覧の取得先とキャッシュのキーに、見ている年度を数字で付ける（今の年度でも付ける）。
+ * 今の年度を「年度なし」の URL で取ると、年度が切り替わった前後でキャッシュのキーが同じになり、
+ * 前の年度の一覧が「今の年度」として出てしまうため。年度がまだ分からない（サーバーが未対応・取得失敗）ときは付けない。
+ */
+export function withExplicitFiscalYear(url: string, fiscal?: Pick<FiscalYearState, 'available' | 'viewYear'> | null): string {
+  if (!fiscal || !fiscal.available || fiscal.viewYear === null) return url;
+  return `${url}${url.includes('?') ? '&' : '?'}fiscalYear=${fiscal.viewYear}`;
+}
+
 export function useFiscalYears(organizationId: string): FiscalYearState {
   const [available, setAvailable] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -54,6 +65,9 @@ export function useFiscalYears(organizationId: string): FiscalYearState {
   const [canStartNext, setCanStartNext] = useState(false);
 
   const base = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/fiscal-years`;
+  // この団体の年度を一度でも取れたか。取れた後の取り直しが一時的に失敗しても、年度の表示（と、年度ごとに
+  // 作り直す会計などの画面）を「年度なし」へ戻さない（戻すと開いていた画面や入力途中のフォームが消える）
+  const loadedRef = useRef<string | null>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -63,7 +77,7 @@ export function useFiscalYears(organizationId: string): FiscalYearState {
       const res = await fetch(base, { headers: { Authorization: `Bearer ${session.access_token}` } });
       const result = await res.json().catch(() => null);
       if (!res.ok || !result?.success) {
-        setAvailable(false);
+        if (loadedRef.current !== base) setAvailable(false);
         return;
       }
       setYears(result.years || []);
@@ -71,8 +85,9 @@ export function useFiscalYears(organizationId: string): FiscalYearState {
       setUnsettledExpenseCount(result.unsettledExpenseCount || 0);
       setCanStartNext(!!result.canStartNext);
       setAvailable(true);
+      loadedRef.current = base;
     } catch {
-      setAvailable(false);
+      if (loadedRef.current !== base) setAvailable(false);
     } finally {
       setLoading(false);
     }
@@ -81,6 +96,10 @@ export function useFiscalYears(organizationId: string): FiscalYearState {
   useEffect(() => {
     setViewYearState(null);
     setLoading(true);
+    // 団体を切り替えたら、前の団体の年度を出さない
+    setAvailable(false);
+    setYears([]);
+    setCurrentYear(null);
     reload();
   }, [reload]);
 
@@ -120,11 +139,12 @@ export function useFiscalYears(organizationId: string): FiscalYearState {
 }
 
 /** 過去の年度を見ているときに、画面の上に出す 1 行 */
-export function PastYearNote({ fiscal, onOpen }: { fiscal?: FiscalYearState | null; onOpen?: () => void }) {
+// label: 年度の後ろに付ける説明。会計は途中のもの（承認待ち・入金確認待ちなど）を進められるので「見るだけ」と言わない
+export function PastYearNote({ fiscal, onOpen, label = '見るだけ' }: { fiscal?: FiscalYearState | null; onOpen?: () => void; label?: string }) {
   if (!fiscal || !fiscal.isPast) return null;
   return (
     <button type="button" className="kw-note is-info" style={{ width: '100%', textAlign: 'left' }} onClick={onOpen}>
-      <span style={{ flex: 1 }}>{fiscal.viewYear}年度（見るだけ）</span>
+      <span style={{ flex: 1 }}>{fiscal.viewYear}年度（{label}）</span>
       {onOpen && <ChevronRight />}
     </button>
   );
@@ -256,7 +276,7 @@ export function FiscalYearScreen({ isOpen, onClose, fiscal, onStarted }: FiscalY
       <ConfirmDialog
         isOpen={confirming}
         title={`${nextYear}年度を始めますか`}
-        message={`${fiscal.currentYear}年度は見るだけになります。元には戻せません。`}
+        message={`${fiscal.currentYear}年度は見るだけになります（途中の支出伺い・承認待ちの予算項目・入金確認待ちの収入は、そのまま最後まで進められます）。元には戻せません。`}
         confirmText="始める"
         danger
         onConfirm={handleStart}
