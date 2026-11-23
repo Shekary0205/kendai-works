@@ -3315,7 +3315,18 @@ export function AccountingManagement({
       </div>
     );
     return (
-      <div ref={scrollMemoryRef} key="acc-expenseDetail" className="kw kw-enter" style={accRoot}>
+      <div ref={scrollMemoryRef} key="acc-expenseDetail" className={`kw kw-enter${isPc ? ' pc-acc-detail' : ''}`} style={isPc ? { ...accRoot, maxWidth: 1240, padding: '18px 16px 0' } : accRoot}>
+        {isPc ? (
+          <>
+            <button type="button" className="pc-acc-back" onClick={() => window.history.back()}><ChevronLeft />戻る</button>
+            <header className="pc-acc-head">
+              <h1>支出伺い詳細</h1>
+              {hasMenu && (
+                <button type="button" className="kw-btn is-secondary" style={{ background: 'var(--kw-surface)' }} onClick={() => setExpenseMenu(true)}>そのほかの操作</button>
+              )}
+            </header>
+          </>
+        ) : (
         <header className="kw-top is-sub" style={accTop}>
           <button className="kw-icon-btn" aria-label="戻る" onClick={() => window.history.back()}><ChevronLeft /></button>
           <h1>支出伺い詳細</h1>
@@ -3323,6 +3334,7 @@ export function AccountingManagement({
             <button className="kw-icon-btn" aria-label="操作" onClick={() => setExpenseMenu(true)}><MoreHorizontal /></button>
           ) : <span className="kw-top-space" />}
         </header>
+        )}
         <main className="kw-body" style={{ gap: 16 }}>
           {/* 概要 */}
           <div className="kw-card" style={{ gap: 14 }}>
