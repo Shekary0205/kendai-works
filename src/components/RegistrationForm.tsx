@@ -4,16 +4,6 @@ import { createClient } from '../utils/supabase/client';
 
 // 高崎健康福祉大学の学校配布メールアドレスドメイン
 const SCHOOL_EMAIL_DOMAIN = '@takasaki-u.ac.jp';
-
-// テスト用バックドア: この学籍番号だけ @gmail.com を許可する (本番テスト用)
-const TEST_BACKDOOR_STUDENT_ID = 'shekary02035';
-const TEST_BACKDOOR_DOMAIN = '@gmail.com';
-
-const resolveEmailDomain = (studentId: string): string => {
-  return studentId === TEST_BACKDOOR_STUDENT_ID
-    ? TEST_BACKDOOR_DOMAIN
-    : SCHOOL_EMAIL_DOMAIN;
-};
 import { projectId, publicAnonKey } from '../utils/supabase/info';
 import { isPushNotificationSupported, registerServiceWorker, requestNotificationPermission } from '../utils/pushNotification';
 import { LegalDocumentModal, LegalDocType } from './LegalDocumentModal';
@@ -152,8 +142,7 @@ export function RegistrationForm({ onSwitchToLogin, pendingVerifyEmail, inviteLi
         : `https://${projectId}.supabase.co/functions/v1/make-server-04680042/auth/signup`;
 
       // 学籍番号からフルメールアドレスを構築
-      // (テスト用バックドアの学籍番号の場合のみ @gmail.com を付ける)
-      const fullEmail = `${studentId}${resolveEmailDomain(studentId)}`;
+      const fullEmail = `${studentId}${SCHOOL_EMAIL_DOMAIN}`;
 
       const requestBody = inviteLinkData
         ? {
@@ -476,26 +465,16 @@ export function RegistrationForm({ onSwitchToLogin, pendingVerifyEmail, inviteLi
                   required
                 />
               </div>
-              <span className={`inline-flex items-center px-3 py-3 border border-l-0 text-sm rounded-r-lg select-none whitespace-nowrap ${
-                resolveEmailDomain(formData.studentId.trim()) === TEST_BACKDOOR_DOMAIN
-                  ? 'border-amber-300 bg-amber-50 text-amber-700'
-                  : 'border-gray-300 bg-gray-50 text-gray-600'
-              }`}>
-                {resolveEmailDomain(formData.studentId.trim())}
+              <span className="inline-flex items-center px-3 py-3 border border-l-0 text-sm rounded-r-lg select-none whitespace-nowrap border-gray-300 bg-gray-50 text-gray-600">
+                {SCHOOL_EMAIL_DOMAIN}
               </span>
             </div>
             {errors.studentId && (
               <p className="mt-1 text-red-500">{errors.studentId}</p>
             )}
-            {resolveEmailDomain(formData.studentId.trim()) === TEST_BACKDOOR_DOMAIN ? (
-              <p className="mt-1 text-sm text-amber-700">
-                テストモード: {TEST_BACKDOOR_DOMAIN} で登録されます
-              </p>
-            ) : (
-              <p className="mt-1 text-sm text-gray-500">
-                大学配布のメールアドレス (学籍番号{SCHOOL_EMAIL_DOMAIN}) として登録されます
-              </p>
-            )}
+            <p className="mt-1 text-sm text-gray-500">
+              大学配布のメールアドレス (学籍番号{SCHOOL_EMAIL_DOMAIN}) として登録されます
+            </p>
           </div>
 
           {/* 招待リンクモード: 団体名バナー / 通常モード: 招待コード入力 */}
