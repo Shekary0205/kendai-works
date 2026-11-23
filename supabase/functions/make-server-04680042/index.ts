@@ -1,6 +1,6 @@
-import { Hono } from "npm:hono";
-import { cors } from "npm:hono/cors";
-import { createClient as _createSupabaseClient } from "npm:@supabase/supabase-js@2";
+import { Hono } from "npm:hono@4.13.20";
+import { cors } from "npm:hono@4.13.20/cors";
+import { createClient as _createSupabaseClient } from "npm:@supabase/supabase-js@2.119.2";
 import webpush from "npm:web-push@3.6.7";
 import * as kv from "./kv_store.ts";
 
