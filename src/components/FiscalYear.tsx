@@ -6,7 +6,7 @@
  * 年度で分かれるのは 会計・案件・議事録・スケジュール・ボード。過去の年度は見るだけ
  * （支出伺いだけは、決算が済むまで進められる）。
  */
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Loader2, X } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
@@ -54,6 +54,8 @@ export function useFiscalYears(organizationId: string): FiscalYearState {
   const [canStartNext, setCanStartNext] = useState(false);
 
   const base = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/fiscal-years`;
+  // いちど読めたあとの読み直し(定期)が一時的に失敗しても、年度の表示を消さない
+  const loadedOnce = useRef(false);
 
   const reload = useCallback(async () => {
     try {
@@ -63,16 +65,17 @@ export function useFiscalYears(organizationId: string): FiscalYearState {
       const res = await fetch(base, { headers: { Authorization: `Bearer ${session.access_token}` } });
       const result = await res.json().catch(() => null);
       if (!res.ok || !result?.success) {
-        setAvailable(false);
+        if (!loadedOnce.current || res.status === 404) setAvailable(false);
         return;
       }
+      loadedOnce.current = true;
       setYears(result.years || []);
       setCurrentYear(result.currentYear);
       setUnsettledExpenseCount(result.unsettledExpenseCount || 0);
       setCanStartNext(!!result.canStartNext);
       setAvailable(true);
     } catch {
-      setAvailable(false);
+      if (!loadedOnce.current) setAvailable(false);
     } finally {
       setLoading(false);
     }
@@ -81,6 +84,7 @@ export function useFiscalYears(organizationId: string): FiscalYearState {
   useEffect(() => {
     setViewYearState(null);
     setLoading(true);
+    loadedOnce.current = false;
     reload();
   }, [reload]);
 
