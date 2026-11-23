@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useMemberFilter } from './MemberFilterBar';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
-import { ChevronLeft, ChevronRight, Plus, X, Users as UsersIcon, UserPlus, Building2, Send, Pencil, Trash2, Loader2, User, Clock, Calendar as CalendarIcon, MapPin, FileText, CheckSquare, Square, Bell, BellOff, Download, ExternalLink, Link2, Search, SlidersHorizontal } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Plus, X, Users as UsersIcon, UserPlus, Building2, Send, Pencil, Trash2, Loader2, User, Clock, Calendar as CalendarIcon, MapPin, FileText, CheckSquare, Square, Bell, BellOff, Download, ExternalLink, Link2, Search, SlidersHorizontal } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { prefetch, endpoints, getCached, writeCache } from '../utils/dataCache';
@@ -2646,7 +2646,7 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
           <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={handleAnimatedClose}><X /></button>
         </div>
 
-        <div style={{ overflowY: 'auto', overscrollBehavior: 'contain', display: 'flex', flexDirection: 'column', gap: 20, minHeight: 0 }}>
+        <div className="kw-scroll">
           <div className="kw-card" style={{ background: 'var(--kw-soft)', gap: 12 }}>
             {kvRow('日付', formatEventDate(event.date))}
             {kvRow('時間', `${event.startTime} 〜 ${event.endTime}`)}
@@ -2838,315 +2838,152 @@ function EventModal({ date, event, organizationId, organizationName, organizatio
   };
 
   if (!animModal.render) return null;
+  const filteredMembers = organizationMembers.filter(filterMember);
+  const filteredIds = filteredMembers.map(m => m.id);
+  const isAllSelected = filteredIds.length > 0 && filteredIds.every(id => selectedParticipants.includes(id));
   return (
-    <div
-      className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/50 ${animModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
-      style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)', backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}
-      onClick={handleAnimatedClose}
-    >
-      <div
-        className={`bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-2xl max-h-[90vh] sm:max-h-[90vh] overflow-y-auto overscroll-contain relative z-10 ${animModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
-        onClick={(e) => e.stopPropagation()}
+    <div className={`kw${animModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'transparent' }}>
+      <button className="kw-scrim" aria-label="閉じる" onClick={handleAnimatedClose} />
+      <form
+        onSubmit={handleSubmit}
+        className="kw-sheet"
+        style={{ maxHeight: '92vh', gap: 16, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}
       >
-        <div className="sticky top-0 bg-white border-b border-gray-200 px-4 sm:px-6 py-3 sm:py-4 flex items-center justify-between rounded-t-2xl">
-          <h3 className="text-gray-900 text-sm sm:text-base font-medium">
-            {event ? 'イベント編集' : '新規イベント作成'}
-          </h3>
-          <button onClick={handleAnimatedClose} className="text-gray-500 hover:text-gray-700 p-1">
-            <X className="w-5 h-5 sm:w-6 sm:h-6" />
-          </button>
+        <span className="kw-grab" />
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flex: 'none' }}>
+          <h2>{event ? 'イベント編集' : '新規イベント作成'}</h2>
+          <button type="button" className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={handleAnimatedClose}><X /></button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-4 sm:p-6 space-y-3 sm:space-y-4">
-          {/* イベントタイトル */}
-          <div>
-            <label className="block text-gray-700 text-sm sm:text-base mb-1 sm:mb-2">イベント名</label>
-            <input
-              type="text"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              className="w-full px-3 sm:px-4 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              placeholder="イベント名を入力"
-              required
-            />
-          </div>
+        <div className="kw-scroll">
+          {/* イベント名 */}
+          <input
+            type="text"
+            className="kw-input"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="イベント名"
+            aria-label="イベント名"
+            required
+          />
 
-          {/* 日付 */}
-          <div>
-            <label className="block text-gray-700 text-sm sm:text-base mb-1 sm:mb-2">日付</label>
-            <input
-              type="date"
-              value={formatDateToString(eventDate)}
-              onChange={(e) => setEventDate(parseDateString(e.target.value))}
-              className="w-[90%] px-3 sm:px-4 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              required
-            />
-          </div>
-
-          {/* 時間 */}
-          <div className="grid grid-cols-2 gap-2 sm:gap-4 w-[50%]">
-            <div>
-              <label className="block text-gray-700 text-sm sm:text-base mb-1 sm:mb-2">開始時刻</label>
-              <input
-                type="time"
-                value={startTime}
-                onChange={(e) => setStartTime(e.target.value)}
-                className="w-full px-1 sm:px-2 py-1.5 text-sm text-center border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                required
-              />
+          {/* 日付と時間 */}
+          <div className="kw-form">
+            <div className="kw-form-row">
+              <label>日付</label>
+              <input type="date" aria-label="日付" value={formatDateToString(eventDate)} onChange={(e) => setEventDate(parseDateString(e.target.value))} required />
             </div>
-            <div>
-              <label className="block text-gray-700 text-sm sm:text-base mb-1 sm:mb-2">
-                終了時刻
-                {endsNextDay && <span className="text-xs text-gray-500">（翌日）</span>}
-              </label>
-              <input
-                type="time"
-                value={endTime}
-                onChange={(e) => setEndTime(e.target.value)}
-                className="w-full px-1 sm:px-2 py-1.5 text-sm text-center border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                required
-              />
+            <div className="kw-form-row">
+              <label>開始時刻</label>
+              <input type="time" aria-label="開始時刻" value={startTime} onChange={(e) => setStartTime(e.target.value)} required />
+            </div>
+            <div className="kw-form-row">
+              <label>終了時刻{endsNextDay && '（翌日）'}</label>
+              <input type="time" aria-label="終了時刻" value={endTime} onChange={(e) => setEndTime(e.target.value)} required />
             </div>
           </div>
           {sameStartEnd && (
-            <p className="text-xs text-red-600">開始時刻と終了時刻が同じです。終了時刻を変更してください。</p>
+            <p style={{ fontSize: 13, color: 'var(--kw-ng)', padding: '0 4px', marginTop: -12 }}>開始時刻と終了時刻が同じです。終了時刻を変更してください。</p>
           )}
 
           {/* 場所 */}
-          <div>
-            <label className="block text-gray-700 text-sm sm:text-base mb-1 sm:mb-2 flex items-center gap-2">
-              <MapPin className="w-4 h-4" />
-              場所
-            </label>
-            <input
-              type="text"
-              value={location}
-              onChange={(e) => setLocation(e.target.value)}
-              className="w-full px-3 sm:px-4 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              placeholder="開催場所を入力（例：会議室A、体育館）"
-            />
-          </div>
+          <input type="text" className="kw-input" value={location} onChange={(e) => setLocation(e.target.value)} placeholder="場所" aria-label="場所" />
 
           {/* 説明 */}
-          <div>
-            <label className="block text-gray-700 text-sm sm:text-base mb-1 sm:mb-2">説明</label>
-            <textarea
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              className="w-[90%] px-3 sm:px-4 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none"
-              rows={3}
-              placeholder="イベントの詳細を入力"
-            />
-          </div>
+          <textarea className="kw-input is-area" value={description} onChange={(e) => setDescription(e.target.value)} rows={3} placeholder="説明" aria-label="説明" />
 
           {/* カラー選択 */}
-          <div>
-            <label className="block text-gray-700 text-sm sm:text-base mb-1.5 sm:mb-2">カラー</label>
-            <div className="flex gap-2 flex-wrap">
+          <div className="kw-field">
+            <div className="kw-label">カラー</div>
+            <div className="kw-swatches" style={{ gridTemplateColumns: 'repeat(6, minmax(0, 1fr))' }}>
               {colorOptions.map((option) => (
                 <button
                   key={option.value}
                   type="button"
                   onClick={() => setColor(option.value)}
-                  className={`w-8 h-8 sm:w-10 sm:h-10 rounded-lg ${option.value} ${
-                    color === option.value ? 'ring-2 ring-offset-2 ring-gray-400' : ''
-                  }`}
-                  title={option.label}
-                />
+                  className={`kw-swatch${color === option.value ? ' is-on' : ''}`}
+                  aria-label={option.label}
+                  aria-pressed={color === option.value}
+                >
+                  <span className={option.value}>{color === option.value && <Check />}</span>
+                </button>
               ))}
             </div>
           </div>
 
           {/* 参加者選択 */}
-          <div>
-            <div className="flex items-center justify-between mb-1 sm:mb-2">
-              <label className="text-gray-700 text-sm sm:text-base flex items-center gap-2">
-                <UsersIcon className="w-4 h-4" />
-                参加者選択
-              </label>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    // フィルタ済みメンバーに対して全選択/全解除
-                    const filteredIds = organizationMembers.filter(filterMember).map(m => m.id);
-                    const isAllSelected = filteredIds.length > 0 && filteredIds.every(id => selectedParticipants.includes(id));
-                    if (isAllSelected) {
-                      // フィルタ済みのみ解除
-                      setSelectedParticipants(prev => prev.filter(id => !filteredIds.includes(id)));
-                    } else {
-                      // フィルタ済みを追加（既存選択は維持）
-                      setSelectedParticipants(prev => Array.from(new Set([...prev, ...filteredIds])));
-                    }
-                  }}
-                  className="px-3 py-1 text-xs bg-blue-50 text-blue-600 border border-blue-200 rounded hover:bg-blue-100 transition-colors"
-                >
-                  {(() => {
-                    const filteredIds = organizationMembers.filter(filterMember).map(m => m.id);
-                    return filteredIds.length > 0 && filteredIds.every(id => selectedParticipants.includes(id)) ? '全解除' : '全員選択';
-                  })()}
-                </button>
-              </div>
+          <section className="kw-sec">
+            <div className="kw-sec-h">
+              <h2 style={{ fontSize: 17 }}>参加者{selectedParticipants.length > 0 ? ` ${selectedParticipants.length}名` : ''}</h2>
+              <button
+                type="button"
+                className="kw-btn is-text"
+                style={{ margin: '-8px -4px -8px 0' }}
+                onClick={() => {
+                  // フィルタ済みメンバーに対して全選択/全解除
+                  if (isAllSelected) {
+                    // フィルタ済みのみ解除
+                    setSelectedParticipants(prev => prev.filter(id => !filteredIds.includes(id)));
+                  } else {
+                    // フィルタ済みを追加（既存選択は維持）
+                    setSelectedParticipants(prev => Array.from(new Set([...prev, ...filteredIds])));
+                  }
+                }}
+              >
+                {isAllSelected ? '全解除' : '全員選択'}
+              </button>
             </div>
-            <div className="w-[90%]">
-              <FilterBar />
-            </div>
-            <div className="w-[90%] border border-gray-300 rounded-lg p-3 sm:p-4 max-h-36 sm:max-h-48 overflow-y-auto">
-              {organizationMembers.filter(filterMember).map((member) => (
-                <label key={member.id} className="flex items-center py-1.5 sm:py-2 hover:bg-gray-50 rounded px-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={selectedParticipants.includes(member.id)}
-                    onChange={() => toggleParticipant(member.id)}
-                    className="w-4 h-4 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
-                  />
-                  <span className="ml-3 text-gray-700 text-sm sm:text-base">{member.name}</span>
-                </label>
-              ))}
-              {organizationMembers.filter(filterMember).length === 0 && (
-                <p className="text-xs text-gray-400 text-center py-2">該当するメンバーがいません</p>
+            <FilterBar />
+            <div className="kw-group" style={{ maxHeight: 264, overflowY: 'auto' }}>
+              {filteredMembers.map((member) => {
+                const on = selectedParticipants.includes(member.id);
+                return (
+                  <button key={member.id} type="button" className="kw-row" style={{ width: '100%', textAlign: 'left', minHeight: 52 }} aria-pressed={on} onClick={() => toggleParticipant(member.id)}>
+                    <span className="kw-row-main"><b style={{ fontWeight: 500 }}>{member.name}</b></span>
+                    <span className={`kw-check${on ? ' is-on' : ''}`}>{on && <Check />}</span>
+                  </button>
+                );
+              })}
+              {filteredMembers.length === 0 && (
+                <div className="kw-row"><span className="kw-row-main"><span>該当するメンバーがいません</span></span></div>
               )}
             </div>
-            {selectedParticipants.length > 0 && (
-              <div className="mt-1.5 sm:mt-2 text-gray-600 text-sm">
-                選択中: {selectedParticipants.length}名
+          </section>
+
+          <div className="kw-form">
+            {/* 限定公開（参加者にのみ表示）。新規・編集どちらでも表示。デフォルトOFF */}
+            <div className="kw-form-row">
+              <label style={{ width: 'auto', flex: 1 }}>参加者にのみ表示</label>
+              <button type="button" className={`kw-switch${participantsOnly ? ' is-on' : ''}`} aria-label="参加者にのみ表示" aria-pressed={participantsOnly} onClick={() => setParticipantsOnly(!participantsOnly)} />
+            </div>
+            {/* プッシュ通知の送信設定（新規作成時のみ） */}
+            {!event && (
+              <div className="kw-form-row">
+                <label style={{ width: 'auto', flex: 1 }}>参加者へプッシュ通知を送信</label>
+                <button type="button" className={`kw-switch${sendNotification ? ' is-on' : ''}`} aria-label="参加者へプッシュ通知を送信" aria-pressed={sendNotification} onClick={() => setSendNotification(!sendNotification)} />
               </div>
             )}
           </div>
 
-          {/* 限定公開（参加者にのみ表示）。新規・編集どちらでも表示。デフォルトOFF */}
-          <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 sm:p-4">
-            <button
-              type="button"
-              onClick={() => setParticipantsOnly(!participantsOnly)}
-              className="w-full flex items-center justify-between gap-3 text-left"
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className={`w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 ${
-                  participantsOnly ? 'bg-blue-100' : 'bg-gray-200'
-                }`}>
-                  <UsersIcon className={`w-4 h-4 ${participantsOnly ? 'text-blue-600' : 'text-gray-500'}`} />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-gray-900">参加者にのみ表示</p>
-                  <p className="text-xs text-gray-500 mt-0.5">
-                    {participantsOnly
-                      ? '参加者に設定したメンバーのカレンダーにのみ表示されます'
-                      : '団体メンバー全員のカレンダーに表示されます'}
-                  </p>
-                </div>
-              </div>
-              {/* トグルスイッチ（横長ピル + 白丸ノブ）
-                  寸法・位置は inline style で固定する。静的ビルド済みの Tailwind には
-                  top-1 等の位置クラスが無く、白丸がトラック上端にずれて見えていたため。
-                  トラック 48×28px / ノブ 20px / 上下左右 4px で正確に中央に来る。 */}
-              <div
-                className={`relative rounded-full transition-colors duration-200 flex-shrink-0 ${
-                  participantsOnly ? 'bg-blue-600' : 'bg-gray-300'
-                }`}
-                style={{ width: '48px', height: '28px' }}
-                aria-hidden="true"
-              >
-                <span
-                  className="rounded-full bg-white shadow-md transition-transform duration-200"
-                  style={{ position: 'absolute', top: '4px', left: '4px', width: '20px', height: '20px', transform: participantsOnly ? 'translateX(20px)' : 'translateX(0)' }}
-                />
-              </div>
-            </button>
-          </div>
+          {/* 参加団体（複数は読点で区切る） */}
+          <input
+            type="text"
+            className="kw-input"
+            value={participatingOrganizations}
+            onChange={(e) => setParticipatingOrganizations(e.target.value)}
+            placeholder="参加団体（複数は「、」で区切る）"
+            aria-label="参加団体"
+          />
+        </div>
 
-          {/* プッシュ通知の送信設定（新規作成時のみ） */}
-          {!event && (
-            <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 sm:p-4">
-              <button
-                type="button"
-                onClick={() => setSendNotification(!sendNotification)}
-                className="w-full flex items-center justify-between gap-3 text-left"
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className={`w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 ${
-                    sendNotification ? 'bg-blue-100' : 'bg-gray-200'
-                  }`}>
-                    {sendNotification ? (
-                      <Bell className="w-4 h-4 text-blue-600" />
-                    ) : (
-                      <BellOff className="w-4 h-4 text-gray-500" />
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-gray-900">参加者へプッシュ通知を送信</p>
-                    <p className="text-xs text-gray-500 mt-0.5">
-                      {sendNotification
-                        ? selectedParticipants.length > 0
-                          ? `${selectedParticipants.length}名の参加者に通知を送ります`
-                          : '参加者を選択すると通知が送信されます'
-                        : '通知は送信されません'}
-                    </p>
-                  </div>
-                </div>
-                {/* トグルスイッチ（横長ピル + 白丸ノブ）
-                    寸法・位置は inline style で固定（上のトグルと同じ理由）。 */}
-                <div
-                  className={`relative rounded-full transition-colors duration-200 flex-shrink-0 ${
-                    sendNotification ? 'bg-blue-600' : 'bg-gray-300'
-                  }`}
-                  style={{ width: '48px', height: '28px' }}
-                  aria-hidden="true"
-                >
-                  <span
-                    className="rounded-full bg-white shadow-md transition-transform duration-200"
-                    style={{ position: 'absolute', top: '4px', left: '4px', width: '20px', height: '20px', transform: sendNotification ? 'translateX(20px)' : 'translateX(0)' }}
-                  />
-                </div>
-              </button>
-            </div>
-          )}
-
-          {/* 参加団体 */}
-          <div>
-            <label className="block text-gray-700 text-sm sm:text-base mb-1 sm:mb-2 flex items-center gap-2">
-              <Building2 className="w-4 h-4" />
-              参加団体
-            </label>
-            <input
-              type="text"
-              value={participatingOrganizations}
-              onChange={(e) => setParticipatingOrganizations(e.target.value)}
-              placeholder="参加団体名を入力（例：〇〇大学、△△サークル）"
-              className="w-full px-3 sm:px-4 py-2 text-sm sm:text-base border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-            <p className="mt-1 text-xs text-gray-500">
-              複数の場合は読点（、）で区切って入力してください
-            </p>
-          </div>
-
-          {/* ボタン */}
-          <div className="flex gap-2 sm:gap-3 pt-3 sm:pt-4">
-            <button
-              type="button"
-              onClick={handleAnimatedClose}
-              className="flex-1 px-4 sm:px-6 py-2 text-sm sm:text-base border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
-            >
-              キャンセル
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="flex-1 px-4 sm:px-6 py-2 text-sm sm:text-base bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg disabled:opacity-50"
-            >
-              {saving ? (
-                <span className="flex items-center justify-center gap-2">
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span className="hidden sm:inline">保存中...</span>
-                </span>
-              ) : (
-                event ? '更新' : '作成'
-              )}
-            </button>
-          </div>
-        </form>
-      </div>
+        {/* ボタン（スクロールの外に固定） */}
+        <div style={{ display: 'flex', gap: 10, flex: 'none' }}>
+          <button type="button" className="kw-btn is-secondary" onClick={handleAnimatedClose}>キャンセル</button>
+          <button type="submit" className="kw-btn is-primary" style={{ flex: 1 }} disabled={saving}>
+            {saving ? <Loader2 className="animate-spin" /> : (event ? '更新' : '作成')}
+          </button>
+        </div>
+      </form>
     </div>
   );
 }

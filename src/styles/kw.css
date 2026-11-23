@@ -263,3 +263,18 @@ button.kw-row:active,a.kw-row:active{background:var(--kw-soft)}
 .kw-sheet .kw-group{background:var(--kw-soft)}
 .kw-sheet .kw-group .kw-row{padding-left:18px;padding-right:16px}
 .kw-sheet .kw-group .kw-row + .kw-row::before{left:18px}
+
+/* 実際の入力欄(input / textarea)に kw-input を付けたとき */
+input.kw-input,textarea.kw-input{display:block;outline:0;appearance:none;-webkit-appearance:none;transition:box-shadow var(--kw-fast) ease}
+textarea.kw-input{resize:none;line-height:1.6}
+input.kw-input::placeholder,textarea.kw-input::placeholder{color:#9AA0AC}
+input.kw-input:focus,textarea.kw-input:focus{box-shadow:inset 0 0 0 2px var(--kw-p)}
+/* 表の行の右側に置く入力欄(日付・時刻など) */
+.kw-form-row input{flex:1;min-width:0;border:0;outline:0;background:none;font:inherit;font-size:16px;color:var(--kw-text);text-align:right;height:44px;appearance:none;-webkit-appearance:none}
+.kw-form{background:var(--kw-surface)}
+.kw-sheet .kw-form{background:var(--kw-soft)}
+
+/* シートの中でスクロールする本体。中身は縮めない */
+.kw-scroll{overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:20px;min-height:0;margin:0 -20px;padding:2px 20px}
+.kw-scroll > *{flex:none}
+.kw-swatch > span{width:36px;height:36px;border-radius:50%;display:grid;place-items:center}
