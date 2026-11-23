@@ -238,6 +238,23 @@ export function closeModalEntry(id: number): void {
 }
 
 if (typeof window !== 'undefined') {
+  // Esc キー: 開いている一番手前の窓を、戻るボタンと同じ経路(history.back → 下の popstate)で閉じる。
+  // - window の bubble 段階で受ける。document / 各画面の Esc 処理が先に走り、
+  //   preventDefault したものは defaultPrevented で見分けて何もしない(二重に動かさない)。
+  // - IME の変換確定の Esc(isComposing / keyCode 229)は無視。
+  // - マーカーがまだ積まれていないとき(開いた直後)に back すると画面遷移してしまうので何もしない。
+  window.addEventListener('keydown', (e: KeyboardEvent) => {
+    if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    if (stack.length === 0 || !markerPresent || selfBack) return;
+    e.preventDefault();
+    try {
+      window.history.back();
+    } catch {
+      // 何もしない
+    }
+  });
+
   window.addEventListener('popstate', () => {
     if (selfBack) {
       // 自分が呼んだ history.back() による popstate → 1回無視

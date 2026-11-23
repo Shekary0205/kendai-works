@@ -54,8 +54,8 @@ export function DepartmentManagement({ organizationId, organizationName, current
   // 部門削除
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deletingDeptId, setDeletingDeptId] = useState<string | null>(null);
-  const createModal = useAnimatedModal(showCreateModal, () => { if (!creating) setShowCreateModal(false); });
-  const deleteModal = useAnimatedModal(showDeleteModal, () => { if (!deletingDeptId) setShowDeleteModal(false); });
+  const createModal = useAnimatedModal(showCreateModal, () => setShowCreateModal(false));
+  const deleteModal = useAnimatedModal(showDeleteModal, () => setShowDeleteModal(false));
   const supabase = createClient();
   const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
   const isAdmin = currentUserRole === 'admin';
@@ -404,12 +404,12 @@ export function DepartmentManagement({ organizationId, organizationName, current
       {/* 部門作成シート */}
       {createModal.render && createPortal(
         <div className={`kw${createModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 200, background: 'transparent' }}>
-          <button className="kw-scrim" aria-label="閉じる" onClick={createModal.requestClose} />
+          <button className="kw-scrim" aria-label="閉じる" onClick={createModal.requestClose} disabled={creating} />
           <div className="kw-sheet" style={sheetStyle}>
             <span className="kw-grab" />
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <h2 style={{ flex: 1 }}>部門を作成</h2>
-              <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={createModal.requestClose}><X /></button>
+              <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={createModal.requestClose} disabled={creating}><X /></button>
             </div>
             <div className="kw-field">
               <div className="kw-label">部門名</div>
@@ -439,12 +439,12 @@ export function DepartmentManagement({ organizationId, organizationName, current
       {/* 部門削除シート (現在の部門一覧から選んで削除) */}
       {deleteModal.render && createPortal(
         <div className={`kw${deleteModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 200, background: 'transparent' }}>
-          <button className="kw-scrim" aria-label="閉じる" onClick={deleteModal.requestClose} />
+          <button className="kw-scrim" aria-label="閉じる" onClick={deleteModal.requestClose} disabled={!!deletingDeptId} />
           <div className="kw-sheet" style={sheetStyle}>
             <span className="kw-grab" />
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <h2 style={{ flex: 1 }}>部門を削除</h2>
-              <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={deleteModal.requestClose}><X /></button>
+              <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={deleteModal.requestClose} disabled={!!deletingDeptId}><X /></button>
             </div>
             {departments.length === 0 ? (
               <p className="kw-sub" style={{ textAlign: 'center', padding: 16 }}>削除できる部門がありません</p>

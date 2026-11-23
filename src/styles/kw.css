@@ -296,3 +296,29 @@ input.kw-input:focus,textarea.kw-input:focus{box-shadow:inset 0 0 0 2px var(--kw
 .kw-form-row input[type=number]{-moz-appearance:textfield}
 .kw-form-row input[type=number]::-webkit-outer-spin-button,.kw-form-row input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 button.kw-row{width:100%;text-align:left}
+
+/* 月の表(スケジュール): 日付の下に予定名を細い帯で出す */
+.kw-mcal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+.kw-mcal-head{text-align:center;font-size:12px;font-weight:600;color:var(--kw-sub);padding:4px 0}
+.kw-mcal-head.is-sun{color:var(--kw-ng)}.kw-mcal-head.is-sat{color:var(--kw-p)}
+.kw-mcell{min-width:0;min-height:78px;padding:3px;border-top:1px solid var(--kw-line);display:flex;flex-direction:column;align-items:stretch;gap:2px;text-align:left;position:relative;background:transparent;transition:background-color var(--kw-fast) ease}
+.kw-mcell:nth-child(7n+1){border-left:0}
+.kw-mcell:not(:nth-child(7n+8)){border-left:1px solid var(--kw-line)}
+.kw-mcell:active{background:var(--kw-fill)}
+.kw-mnum{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:12px;flex:none;margin-bottom:1px}
+.kw-mcell.is-sun .kw-mnum{color:var(--kw-ng)}
+.kw-mcell.is-sat .kw-mnum{color:var(--kw-p)}
+.kw-mcell.is-out .kw-mnum{color:#8A909C}
+.kw-mcell.is-sel{background:var(--kw-p-soft)}
+.kw-mcell.is-sel .kw-mnum{color:var(--kw-p);font-weight:700}
+.kw-mcell.is-today .kw-mnum{background:var(--kw-text);color:#fff;font-weight:700}
+.kw-mcell.is-today.is-sel .kw-mnum{box-shadow:0 0 0 2px var(--kw-surface),0 0 0 3.5px var(--kw-p)}
+.kw-band{display:block;height:16px;border-radius:4px;border-left:3px solid var(--c);background:color-mix(in srgb,var(--c) 22%,#fff);font-size:10px;line-height:16px;padding:0 3px;white-space:nowrap;overflow:hidden;text-overflow:clip;flex:none;min-width:0;color:#15171C}
+.kw-band.is-done{text-decoration:line-through;opacity:.7}
+.kw-mcal-more{display:block;font-size:10px;color:var(--kw-sub);padding-left:3px;line-height:14px;flex:none}
+html.pc-layout .kw-mcell{min-height:116px}
+html.pc-layout .kw-mnum{width:26px;height:26px;font-size:14px}
+html.pc-layout .kw-mcell:hover{background:var(--kw-fill)}
+html.pc-layout .kw-mcell.is-sel:hover{background:var(--kw-p-soft)}
+html.pc-layout .kw-band{height:22px;line-height:22px;font-size:13px;padding:0 6px;border-radius:5px}
+html.pc-layout .kw-mcal-more{font-size:12px;padding-left:6px}

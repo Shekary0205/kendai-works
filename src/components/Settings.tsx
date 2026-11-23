@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X, Target, Calendar, Trash2, AlertTriangle, Link, Palette, Check, ChevronLeft, ChevronRight, FileText, Shield, RefreshCw } from 'lucide-react';
+import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X, Target, Calendar, Trash2, AlertTriangle, Link, Palette, Check, ChevronLeft, ChevronRight, FileText, Shield, RefreshCw, Download } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { ThemeId, applyTheme, getAppliedTheme, saveUserTheme, getAvailableThemes, subscribeTheme, markThemeChosen } from '../utils/theme';
 import {
@@ -300,6 +300,40 @@ export function Settings({
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   // 団体削除前に会計データの控えを保存したことの確認 (未チェックでは削除ボタンを有効にしない)
   const [accountingBackupConfirmed, setAccountingBackupConfirmed] = useState(false);
+  // 全年度の会計の控え（Excel）の書き出し中の進み具合と、書き出した年度
+  const [archiveProgress, setArchiveProgress] = useState<{ done: number; total: number } | null>(null);
+  const [archivedYears, setArchivedYears] = useState<number[] | null>(null);
+  const handleDownloadAccountingArchive = async () => {
+    if (archiveProgress) return;
+    setArchiveProgress({ done: 0, total: 0 });
+    try {
+      const { downloadAccountingArchive } = await import('../utils/accountingArchive');
+      const years = await downloadAccountingArchive(organizationId, organizationName, setArchiveProgress);
+      setArchivedYears(years);
+    } catch (error) {
+      console.error('Accounting archive export error:', error);
+      alert('会計の控えを書き出せませんでした。通信の状態を確かめて、もう一度お試しください');
+    } finally {
+      setArchiveProgress(null);
+    }
+  };
+  // 団体削除の前に、全年度の会計の控えを書き出すボタン（会計画面は選んだ年度しか出さないため）
+  const accountingArchiveBlock = (
+    <div className="kw-card" style={{ background: 'var(--kw-soft)', gap: 10 }}>
+      <b style={{ fontSize: 15 }}>会計の控え（すべての年度）</b>
+      <span className="kw-sub">予算項目・支出伺い・収入を、年度ごとのシートに分けて 1 つの Excel に書き出します。支出伺い票などの様式と領収書の画像は、会計画面の各詳細から保存してください</span>
+      <button type="button" className="kw-btn is-secondary is-block" style={{ background: 'var(--kw-surface)' }} onClick={handleDownloadAccountingArchive} disabled={!!archiveProgress || isExecutingDelete}>
+        {archiveProgress
+          ? <><Loader2 className="animate-spin" />{archiveProgress.total > 0 ? `書き出し中 ${archiveProgress.done}/${archiveProgress.total}年度` : '書き出し中...'}</>
+          : <><Download />全年度の会計を Excel に書き出す</>}
+      </button>
+      {archivedYears && (
+        <span className="kw-sub kw-num" style={{ color: 'var(--kw-ok)' }}>
+          {archivedYears.length > 0 ? `${archivedYears.join('・')}年度を書き出しました` : '書き出しました'}
+        </span>
+      )}
+    </div>
+  );
 
   // 招待リンク関連
   const [inviteLinks, setInviteLinks] = useState<any[]>([]);
@@ -1278,6 +1312,7 @@ export function Settings({
     if (e.key === 'Enter') {
       handleCellBlur();
     } else if (e.key === 'Escape') {
+      e.preventDefault(); // 窓を閉じる Esc(modalHistory)と二重に動かさない
       setEditingCell(null);
       setEditValue('');
     }
@@ -1605,7 +1640,7 @@ export function Settings({
         <main className="kw-body" style={{ gap: 16, overflowY: 'auto', minHeight: 0, maxWidth: 672, width: '100%', margin: '0 auto' }}>
           <div className="kw-field">
             <div className="kw-label">招待コード</div>
-            <input type="text" className="kw-input" aria-label="招待コード" value={joinInviteCode} onChange={(e) => setJoinInviteCode(e.target.value.toUpperCase())} placeholder="招待コードを入力" maxLength={8} autoCapitalize="characters" autoComplete="off" style={{ textTransform: 'uppercase', letterSpacing: '0.12em', fontWeight: 600 }} />
+            <input type="text" className="kw-input" aria-label="招待コード" value={joinInviteCode} onChange={(e) => setJoinInviteCode(e.target.value.toUpperCase())} placeholder="招待コードを入力" maxLength={12} autoCapitalize="characters" autoComplete="off" style={{ textTransform: 'uppercase', letterSpacing: '0.12em', fontWeight: 600 }} />
           </div>
         </main>
         <div className="kw-actionbar" style={{ maxWidth: 672, width: '100%', margin: '0 auto', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' }}>
@@ -1907,8 +1942,9 @@ export function Settings({
                     <>
                       <div className="kw-note" style={{ alignItems: 'flex-start', background: 'var(--kw-ng-soft)', color: 'var(--kw-ng)' }}>
                         <AlertTriangle style={{ flex: 'none', marginTop: 2 }} />
-                        <span>削除すると元に戻せません。先に会計画面から Excel・PDF を保存してください</span>
+                        <span>削除すると元に戻せません。先に会計の控え（過去の年度の分も）を保存してください</span>
                       </div>
+                      {accountingArchiveBlock}
                       <button type="button" className="kw-row" role="checkbox" aria-checked={accountingBackupConfirmed} disabled={isExecutingDelete} onClick={() => setAccountingBackupConfirmed(!accountingBackupConfirmed)} style={{ width: '100%', textAlign: 'left', background: 'var(--kw-soft)', borderRadius: 16 }}>
                         <span className={`kw-check${accountingBackupConfirmed ? ' is-on' : ''}`}>{accountingBackupConfirmed && <Check />}</span>
                         <span className="kw-row-main"><b>会計データの控えを保存しました</b></span>
@@ -1927,6 +1963,7 @@ export function Settings({
                     <AlertTriangle style={{ flex: 'none', marginTop: 2 }} />
                     <span>会計の記録や領収書の画像を含むすべてのデータが消え、元に戻せません</span>
                   </div>
+                  {accountingArchiveBlock}
                   <div className="kw-card" style={{ background: 'var(--kw-soft)', gap: 0, paddingBottom: 4 }}>
                     <div className="kw-steps">
                       {['削除リクエストを作成', 'すべての管理者が承認', '団体名を入力して削除を実行'].map((label, i) => (
