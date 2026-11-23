@@ -291,3 +291,4 @@ input.kw-input:focus,textarea.kw-input:focus{box-shadow:inset 0 0 0 2px var(--kw
 .kw-btn:disabled,.kw-seg > :disabled,.kw-icon-btn:disabled{opacity:.4;cursor:default}
 .kw-press{transition:transform var(--kw-fast) var(--kw-ease)}
 .kw-press:active{transform:scale(.985)}
+.kw-chips.is-outline .kw-chip:not(.is-on){background:var(--kw-surface);box-shadow:inset 0 0 0 1px var(--kw-line-strong)}

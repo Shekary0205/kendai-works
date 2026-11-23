@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
 
 interface ConfirmDialogProps {
@@ -27,10 +28,11 @@ export function ConfirmDialog({
   if (!render) return null;
   const isDanger = danger ?? confirmText.includes('削除');
 
-  return (
+  // 祖先の重なり順に左右されないよう body 直下に出す
+  return createPortal(
     <div
       className={`kw${closing ? ' is-closing' : ''}`}
-      style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'transparent', display: 'grid', placeItems: 'center', padding: 24 }}
+      style={{ position: 'fixed', inset: 0, zIndex: 1100, background: 'transparent', display: 'grid', placeItems: 'center', padding: 24 }}
     >
       <button className="kw-scrim" aria-label={cancelText} onClick={requestClose} />
       <div
@@ -51,6 +53,7 @@ export function ConfirmDialog({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
