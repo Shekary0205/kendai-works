@@ -918,7 +918,7 @@ export function ManualManagement({
 interface CategoryManageModalProps {
   isOpen: boolean;
   categories: ManualCategory[];
-  currentUserRole: 'admin' | 'member';
+  currentUserRole: 'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager';
   onClose: () => void;
   onAdd: (name: string, color: string) => Promise<boolean>;
   onDelete: (category: ManualCategory) => void;
