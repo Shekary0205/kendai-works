@@ -2876,8 +2876,11 @@ app.get("/make-server-04680042/organizations/:organizationId/departments/:depart
     const endedEvents = (events || []).filter((e: any) => {
       // 終了時刻が現在より前のもの (= 開催済み) のみ対象
       const dateStr = (e.event_date || '').substring(0, 10);
-      const endIso = `${dateStr}T${e.end_time || '23:59:59'}+09:00`;
-      return new Date(endIso).toISOString() < nowIso;
+      // 終了 <= 開始 の日またぎイベントは翌日終了として扱う
+      const endAt = e.start_time && e.end_time
+        ? getEventWindow(dateStr, e.start_time, e.end_time).end
+        : new Date(`${dateStr}T${e.end_time || '23:59:59'}+09:00`);
+      return endAt.toISOString() < nowIso;
     });
 
     // 限定公開 (participants_only) のイベントは作成者と参加者にだけ見せる (一覧 GET /events/:organizationId の
@@ -5010,6 +5013,31 @@ app.get("/make-server-04680042/events/:organizationId", async (c) => {
 });
 
 // イベント作成エンドポイント
+// イベントの入力検証（作成・更新で共通）。問題があればエラーメッセージ、なければ null を返す
+// 終了時刻が開始時刻より前（例 22:00〜01:00）は翌日終了として許可し、開始 = 終了のみ拒否する
+function validateEventFields(title: unknown, date: unknown, startTime: unknown, endTime: unknown): string | null {
+  if (typeof title !== 'string' || !title.trim()) return 'タイトルを入力してください';
+  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return '日付の形式が正しくありません (YYYY-MM-DD)';
+  const d = new Date(`${date}T00:00:00Z`);
+  if (Number.isNaN(d.getTime()) || d.toISOString().substring(0, 10) !== date) return '日付が正しくありません';
+  const timeRe = /^([01]\d|2[0-3]):[0-5]\d$/;
+  if (typeof startTime !== 'string' || !timeRe.test(startTime)) return '開始時刻の形式が正しくありません (HH:MM)';
+  if (typeof endTime !== 'string' || !timeRe.test(endTime)) return '終了時刻の形式が正しくありません (HH:MM)';
+  if (startTime === endTime) return '開始時刻と終了時刻が同じです';
+  return null;
+}
+
+// イベントの開始・終了日時（JST）。終了 <= 開始 のときは翌日終了として扱う
+function getEventWindow(eventDate: string, startTime: string, endTime: string): { start: Date; end: Date } {
+  const date = eventDate.substring(0, 10);
+  const st = startTime.substring(0, 5);
+  const et = endTime.substring(0, 5);
+  const start = new Date(`${date}T${st}:00+09:00`);
+  let end = new Date(`${date}T${et}:00+09:00`);
+  if (et <= st) end = new Date(end.getTime() + 24 * 60 * 60 * 1000);
+  return { start, end };
+}
+
 app.post("/make-server-04680042/events/:organizationId", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
@@ -5024,6 +5052,10 @@ app.post("/make-server-04680042/events/:organizationId", async (c) => {
 
     if (!title || !date || !startTime || !endTime) {
       return c.json({ error: '必要な情報が不足しています' }, 400);
+    }
+    const fieldError = validateEventFields(title, date, startTime, endTime);
+    if (fieldError) {
+      return c.json({ error: fieldError }, 400);
     }
 
     const supabase = createClient(
@@ -5101,6 +5133,10 @@ app.post("/make-server-04680042/events/:organizationId", async (c) => {
 
       if (participantError) {
         console.error('Participant insert error:', participantError);
+        // 参加者のいないイベントを残さないよう、作成したイベントごと取り消す
+        await supabase.from('event_participants').delete().eq('event_id', event.id);
+        await supabase.from('events').delete().eq('id', event.id);
+        return c.json({ error: '参加者の登録に失敗したため、イベントを作成できませんでした。もう一度お試しください' }, 500);
       }
     }
 
@@ -5117,6 +5153,11 @@ app.post("/make-server-04680042/events/:organizationId", async (c) => {
 
       if (sharedError) {
         console.error('Shared org insert error:', sharedError);
+        // 共有先の登録に失敗したら、作成したイベントと参加者も取り消す
+        await supabase.from('event_shared_organizations').delete().eq('event_id', event.id);
+        await supabase.from('event_participants').delete().eq('event_id', event.id);
+        await supabase.from('events').delete().eq('id', event.id);
+        return c.json({ error: '共有先の登録に失敗したため、イベントを作成できませんでした。もう一度お試しください' }, 500);
       }
     }
 
@@ -5175,6 +5216,11 @@ app.put("/make-server-04680042/events/:organizationId/:eventId", async (c) => {
       return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
     }
 
+    const fieldError = validateEventFields(title, date, startTime, endTime);
+    if (fieldError) {
+      return c.json({ error: fieldError }, 400);
+    }
+
     const supabase = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
@@ -5218,10 +5264,14 @@ app.put("/make-server-04680042/events/:organizationId/:eventId", async (c) => {
     if (!requestedParticipantIds) {
       return c.json({ error: `参加者は${EVENT_MEMBER_IDS_MAX}人までしか指定できません` }, 400);
     }
-    const { data: currentParticipants } = await supabase
+    const { data: currentParticipants, error: currentParticipantsError } = await supabase
       .from('event_participants')
       .select('user_id')
       .eq('event_id', eventId);
+    if (currentParticipantsError) {
+      console.error('Participants fetch error:', currentParticipantsError);
+      return c.json({ error: 'イベントの更新に失敗しました' }, 500);
+    }
     const validParticipantIds = await filterEventOrgMembers(
       supabase,
       event.organization_id,
@@ -5255,7 +5305,7 @@ app.put("/make-server-04680042/events/:organizationId/:eventId", async (c) => {
     const { error: updateError } = await supabase
       .from('events')
       .update({
-        title,
+        title: title.trim(),
         event_date: date,
         start_time: startTime,
         end_time: endTime,
@@ -5273,38 +5323,87 @@ app.put("/make-server-04680042/events/:organizationId/:eventId", async (c) => {
       return c.json({ error: 'イベントの更新に失敗しました' }, 500);
     }
 
-    // 参加者を更新（既存を削除して再挿入）
-    await supabase
-      .from('event_participants')
-      .delete()
-      .eq('event_id', eventId);
+    // 失敗時はイベント本体を更新前の値に戻す（ベストエフォート）
+    const revertEvent = async () => {
+      try {
+        await supabase.from('events').update({
+          title: event.title,
+          event_date: event.event_date,
+          start_time: event.start_time,
+          end_time: event.end_time,
+          location: event.location,
+          description: event.description,
+          color: event.color,
+          participating_organizations: event.participating_organizations,
+          participants_only: event.participants_only,
+          updated_at: event.updated_at,
+        }).eq('id', eventId);
+      } catch (e) {
+        console.error('Event revert error:', e);
+      }
+    };
 
-    if (validParticipantIds.length > 0) {
-      const participantInserts = validParticipantIds.map((userId: string) => ({
-        event_id: eventId,
-        user_id: userId,
-      }));
+    // 参加者を差分で更新（追加された人だけ insert、外れた人だけ delete）
+    const currentParticipantIds = (currentParticipants || []).map((p: { user_id: string }) => p.user_id);
+    const participantsToAdd = validParticipantIds.filter((id: string) => !currentParticipantIds.includes(id));
+    const participantsToRemove = currentParticipantIds.filter((id: string) => !validParticipantIds.includes(id));
 
-      await supabase
+    if (participantsToAdd.length > 0) {
+      const { error: addError } = await supabase
         .from('event_participants')
-        .insert(participantInserts);
+        .insert(participantsToAdd.map((userId: string) => ({ event_id: eventId, user_id: userId })));
+      if (addError) {
+        console.error('Participant insert error:', addError);
+        await revertEvent();
+        return c.json({ error: '参加者の更新に失敗しました。もう一度お試しください' }, 500);
+      }
+    }
+    if (participantsToRemove.length > 0) {
+      const { error: removeError } = await supabase
+        .from('event_participants')
+        .delete()
+        .eq('event_id', eventId)
+        .in('user_id', participantsToRemove);
+      if (removeError) {
+        console.error('Participant delete error:', removeError);
+        // 追加済みの参加者を取り消してイベントも元に戻す
+        if (participantsToAdd.length > 0) {
+          await supabase.from('event_participants').delete().eq('event_id', eventId).in('user_id', participantsToAdd);
+        }
+        await revertEvent();
+        return c.json({ error: '参加者の更新に失敗しました。もう一度お試しください' }, 500);
+      }
     }
 
-    // 共有団体を更新（既存を削除して再挿入）
-    await supabase
-      .from('event_shared_organizations')
-      .delete()
-      .eq('event_id', eventId);
+    // 共有団体も差分で更新
+    const currentSharedIds = (currentShared || []).map((s: { shared_organization_id: string }) => s.shared_organization_id);
+    const sharedToAdd = validSharedOrgIds.filter((id: string) => !currentSharedIds.includes(id));
+    const sharedToRemove = currentSharedIds.filter((id: string) => !validSharedOrgIds.includes(id));
 
-    if (validSharedOrgIds.length > 0) {
-      const sharedInserts = validSharedOrgIds.map((orgId: string) => ({
-        event_id: eventId,
-        shared_organization_id: orgId,
-      }));
-
-      await supabase
+    if (sharedToAdd.length > 0) {
+      const { error: sharedAddError } = await supabase
         .from('event_shared_organizations')
-        .insert(sharedInserts);
+        .insert(sharedToAdd.map((orgId: string) => ({ event_id: eventId, shared_organization_id: orgId })));
+      if (sharedAddError) {
+        console.error('Shared org insert error:', sharedAddError);
+        await revertEvent();
+        return c.json({ error: '共有先の更新に失敗しました。もう一度お試しください' }, 500);
+      }
+    }
+    if (sharedToRemove.length > 0) {
+      const { error: sharedRemoveError } = await supabase
+        .from('event_shared_organizations')
+        .delete()
+        .eq('event_id', eventId)
+        .in('shared_organization_id', sharedToRemove);
+      if (sharedRemoveError) {
+        console.error('Shared org delete error:', sharedRemoveError);
+        if (sharedToAdd.length > 0) {
+          await supabase.from('event_shared_organizations').delete().eq('event_id', eventId).in('shared_organization_id', sharedToAdd);
+        }
+        await revertEvent();
+        return c.json({ error: '共有先の更新に失敗しました。もう一度お試しください' }, 500);
+      }
     }
 
     console.log('Event updated:', eventId);
@@ -5421,10 +5520,8 @@ app.post("/make-server-04680042/events/:organizationId/:eventId/attend", async (
     // 現在時刻がイベント時間内かチェック（JST基準）
     // Edge FunctionランタイムはUTCのため、JSTに合わせてオフセット +09:00 を付与
     const now = new Date();
-    const eventDate = event.event_date.substring(0, 10);
-    // 開始時刻と終了時刻をJSTとして解釈
-    const startDateTime = new Date(`${eventDate}T${event.start_time}+09:00`);
-    const endDateTime = new Date(`${eventDate}T${event.end_time}+09:00`);
+    // 開始時刻と終了時刻をJSTとして解釈（終了 <= 開始 の日またぎイベントは翌日終了）
+    const { start: startDateTime, end: endDateTime } = getEventWindow(event.event_date, event.start_time, event.end_time);
     if (now < startDateTime) return c.json({ error: 'イベント開始前です' }, 400);
     if (now > endDateTime) return c.json({ error: 'イベントは終了しています' }, 400);
 
@@ -5770,14 +5867,17 @@ app.get("/make-server-04680042/organizations/:organizationId/attendance-matrix",
     const now = new Date();
     const outEvents = events.map((e: any) => {
       const day = (e.event_date || '').substring(0, 10);
-      const endIso = `${day}T${e.end_time || '23:59:59'}+09:00`;
+      // 終了 <= 開始 の日またぎイベントは翌日終了として扱う
+      const endAt = day && e.start_time && e.end_time
+        ? getEventWindow(day, e.start_time, e.end_time).end
+        : new Date(`${day}T${e.end_time || '23:59:59'}+09:00`);
       return {
         id: e.id,
         title: e.title || '',
         eventDate: day,
         startTime: e.start_time || '',
         endTime: e.end_time || '',
-        ended: !!day && new Date(endIso) < now,
+        ended: !!day && endAt < now,
         participantCount: participantCountByEvent.get(e.id) || 0,
       };
     });

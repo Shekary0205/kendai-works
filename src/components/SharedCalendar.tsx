@@ -133,6 +133,9 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
   const [sharedEvents, setSharedEvents] = useState<Event[]>(initial.sharedEvents);
   const [otherOrgEvents, setOtherOrgEvents] = useState<Event[]>([]);
   const [loading, setLoading] = useState(!initial.hasCache);
+  // 月の読み込み失敗表示用。fetchGenRef は古い月の遅延応答が現在の月を上書きしないための世代番号
+  const [loadError, setLoadError] = useState(false);
+  const fetchGenRef = useRef(0);
   const [showEventModal, setShowEventModal] = useState(false);
   const [showEventDetail, setShowEventDetail] = useState(false);
   // 日付タップで開く「その日のイベント一覧」モーダル
@@ -614,6 +617,8 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
 
   // 当該月のイベント取得（state 更新）
   const fetchEvents = useCallback(async () => {
+    // このリクエストの世代。後から別の取得が始まったら、この結果は捨てる
+    const gen = ++fetchGenRef.current;
     try {
       // 当月に加えて前月・翌月も読み込む。カレンダーの6週グリッドに薄く表示される
       // 隣接月の日付(例: 9月表示中の10月1日)にも、その日のイベントを薄く表示するため。
@@ -653,11 +658,15 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
         participants_only: e.participants_only || false,
       });
 
+      if (gen !== fetchGenRef.current) return;
       setEvents(eventsRaw.map(e => buildEvent(e, false)));
       setSharedEvents(sharedEventsRaw.map(e => buildEvent(e, true)));
+      setLoadError(false);
       setLoading(false);
     } catch (error) {
       console.error('Failed to fetch events:', error);
+      if (gen !== fetchGenRef.current) return;
+      setLoadError(true);
       setLoading(false);
     }
   }, [currentDate, loadMonthDataRaw]);
@@ -1028,7 +1037,8 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     const items: Item[] = evs.map(ev => {
       const s = parseHM(ev.startTime);
       let e = parseHM(ev.endTime);
-      if (e <= s) e = s + 30; // 終了≦開始（未設定含む）は30分とみなす
+      // 終了 < 開始（日またぎ。例 22:00〜01:00）はその日の終わりまで、終了 = 開始（未設定含む）は30分とみなす
+      if (e <= s) e = ev.endTime && e < s ? 24 * 60 : s + 30;
       return { ev, startMin: s, endMin: e };
     }).sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin);
 
@@ -1158,6 +1168,20 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       {loading && (
         <div className="flex justify-center items-center py-8">
           <Loader2 className="w-8 h-8 animate-spin text-blue-500" />
+        </div>
+      )}
+
+      {/* 読み込み失敗表示（表示中の予定が最新でない可能性があるため、再試行を促す） */}
+      {!loading && loadError && (
+        <div className="mb-3 p-3 bg-red-50 border border-red-200 rounded-lg flex items-center justify-between gap-3">
+          <p className="text-sm text-red-700">予定の読み込みに失敗しました。表示中の予定は最新でない可能性があります。</p>
+          <button
+            type="button"
+            onClick={() => { setLoading(true); fetchEvents(); }}
+            className="flex-shrink-0 px-3 py-1.5 text-sm bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors"
+          >
+            再試行
+          </button>
         </div>
       )}
 
@@ -2973,9 +2997,14 @@ function EventModal({ date, event, organizationId, organizationName, organizatio
     }
   };
 
+  // 終了 < 開始 は翌日終了として扱う（ブロックはせず注記のみ）。開始 = 終了は保存不可
+  const endsNextDay = !!startTime && !!endTime && endTime < startTime;
+  const sameStartEnd = !!startTime && startTime === endTime;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
+    if (sameStartEnd) return;
 
     setSaving(true);
     await onSave({
@@ -3063,7 +3092,10 @@ function EventModal({ date, event, organizationId, organizationName, organizatio
               />
             </div>
             <div>
-              <label className="block text-gray-700 text-sm sm:text-base mb-1 sm:mb-2">終了時刻</label>
+              <label className="block text-gray-700 text-sm sm:text-base mb-1 sm:mb-2">
+                終了時刻
+                {endsNextDay && <span className="text-xs text-gray-500">（翌日）</span>}
+              </label>
               <input
                 type="time"
                 value={endTime}
@@ -3073,6 +3105,9 @@ function EventModal({ date, event, organizationId, organizationName, organizatio
               />
             </div>
           </div>
+          {sameStartEnd && (
+            <p className="text-xs text-red-600">開始時刻と終了時刻が同じです。終了時刻を変更してください。</p>
+          )}
 
           {/* 場所 */}
           <div>
