@@ -1006,8 +1006,8 @@ export default function App() {
   if (loading) {
     return (
       <div
-        data-app-shell="auth" className="bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex items-center justify-center"
-        style={{ minHeight: isIOSPWA ? `${viewportHeight}px` : '100vh' }}
+        data-app-shell="auth" className="flex items-center justify-center"
+        style={{ background: '#F3F4F6', minHeight: isIOSPWA ? `${viewportHeight}px` : '100vh' }}
       >
         <div className="text-center">
           <div className="inline-block animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600"></div>
@@ -1041,8 +1041,8 @@ export default function App() {
   if (!userData || currentScreen === 'updatePassword') {
     return (
       <div
-        data-app-shell="auth" className="bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex items-center justify-center p-4"
-        style={{ minHeight: isIOSPWA ? `${viewportHeight}px` : '100vh' }}
+        data-app-shell="auth" className="flex items-center justify-center p-4"
+        style={{ background: '#F3F4F6', minHeight: isIOSPWA ? `${viewportHeight}px` : '100vh' }}
       >
         <div className="w-full max-w-md">
           {/* ロゴとタイトル */}
@@ -1051,7 +1051,7 @@ export default function App() {
               <img src={logoImage} alt="KENDAI WORKS Logo" className="h-20" />
             </div>
             <h1 className="text-gray-900 mb-2">KENDAI WORKS</h1>
-            <p className="text-gray-600">
+            <p className="text-gray-600" style={{ fontSize: 14 }}>
               学生団体のためのスケジュール管理・メッセンジャー
             </p>
           </div>
@@ -1265,130 +1265,71 @@ function FirstLoginGuideModal({ onClose }: { onClose: () => void }) {
     }
   };
 
+  // 「はじめる」を押せる条件:
+  //  - ネイティブアプリ: 通知許可済 (granted) または非対応 (unsupported) のみ
+  //    → スマホアプリではプッシュ通知が体験の核なので必須化
+  //  - サイト版 (Web ブラウザ): 通知の状態に関わらず常に押せる
+  //    → 通知未対応端末でもサイトを使い始められるようにする
+  const canStart = isNative
+    ? (notificationStatus === 'granted' || notificationStatus === 'unsupported')
+    : true;
+  const tile: React.CSSProperties = { width: 40, height: 40, borderRadius: '50%', background: 'var(--kw-p-soft)', color: 'var(--kw-p)', display: 'grid', placeItems: 'center', flex: 'none' };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black bg-opacity-50" />
-      <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full relative z-10 overflow-hidden">
-        {/* ヘッダー */}
-        <div className="bg-gradient-to-r from-blue-500 to-indigo-600 px-6 py-4">
-          <h2 className="text-white text-xl font-bold">ようこそ！</h2>
-          <p className="text-blue-100 text-sm mt-1">KENDAI WORKSをご利用いただきありがとうございます</p>
+    <div className="kw" style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'transparent', display: 'grid', placeItems: 'center', padding: 20 }}>
+      <div className="kw-scrim" />
+      <div className="kw-dialog" role="dialog" aria-label="ようこそ" style={{ position: 'relative', width: '100%', maxWidth: 400, maxHeight: '90%', overflowY: 'auto', background: 'var(--kw-surface)', borderRadius: 28, padding: 24, display: 'flex', flexDirection: 'column', gap: 18 }}>
+        <div>
+          <h2 style={{ fontSize: 22, fontWeight: 700 }}>ようこそ！</h2>
+          <p className="kw-sub" style={{ marginTop: 4 }}>KENDAI WORKSをご利用いただきありがとうございます</p>
         </div>
 
-        {/* コンテンツ */}
-        <div className="p-6 space-y-6">
-          <p className="text-gray-700">
-            快適にご利用いただくため、以下の設定をお願いします。
-          </p>
-
-          {/* ホーム画面への追加（ブラウザのみ） */}
-          {!isNative && (
-            <div className="bg-blue-50 rounded-xl p-4">
-              <div className="flex items-start gap-3">
-                <div className="flex-shrink-0 w-10 h-10 bg-blue-500 rounded-full flex items-center justify-center">
-                  <Smartphone className="w-5 h-5 text-white" />
-                </div>
-                <div className="flex-1">
-                  <h3 className="font-bold text-gray-900 mb-1">ホーム画面に追加</h3>
-                  <p className="text-sm text-gray-600">
-                    このアプリを利用する際には、まず<span className="font-semibold text-blue-600">ホーム画面に本アプリを追加</span>し、そこから起動するようにしてください。
-                  </p>
-                  <p className="text-xs text-gray-500 mt-2">
-                    Safari: 共有ボタン → 「ホーム画面に追加」<br />
-                    Chrome: メニュー → 「ホーム画面に追加」
-                  </p>
-                </div>
-              </div>
+        {/* ホーム画面への追加（ブラウザのみ） */}
+        {!isNative && (
+          <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
+            <span style={tile}><Smartphone style={{ width: 20, height: 20 }} /></span>
+            <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+              <b style={{ fontSize: 15 }}>ホーム画面に追加</b>
+              <span className="kw-sub" style={{ lineHeight: 1.6 }}>
+                Safari: 共有ボタン → 「ホーム画面に追加」<br />
+                Chrome: メニュー → 「ホーム画面に追加」
+              </span>
             </div>
-          )}
+          </div>
+        )}
 
-          {/* プッシュ通知 */}
-          <div className="bg-indigo-50 rounded-xl p-4">
-            <div className="flex items-start gap-3">
-              <div className="flex-shrink-0 w-10 h-10 bg-indigo-500 rounded-full flex items-center justify-center">
-                <Bell className="w-5 h-5 text-white" />
-              </div>
-              <div className="flex-1">
-                <h3 className="font-bold text-gray-900 mb-1">プッシュ通知を有効にする</h3>
-                <p className="text-sm text-gray-600 mb-3">
-                  {isNative
-                    ? 'メッセージやタスクの通知をリアルタイムで受け取るために、通知を有効にしてください。'
-                    : 'メッセージやスケジュールの通知を受け取るために、プッシュ通知を有効にしてください。'}
-                </p>
-
-                {notificationStatus === 'unsupported' ? (
-                  <p className="text-sm text-orange-600">
+        {/* プッシュ通知 */}
+        <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
+          <span style={tile}><Bell style={{ width: 20, height: 20 }} /></span>
+          <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start' }}>
+            <b style={{ fontSize: 15 }}>プッシュ通知を有効にする</b>
+            {notificationStatus === 'unsupported' ? (
+              <span className="kw-sub" style={{ color: 'var(--kw-wait)' }}>
+                {isNative
+                  ? '通知機能の初期化に失敗しました。設定からアプリを再起動してください。'
+                  : 'このブラウザはプッシュ通知に対応していません'}
+              </span>
+            ) : notificationStatus === 'granted' ? (
+              <span className="kw-pill is-ok" style={{ gap: 4 }}><Check style={{ width: 14, height: 14 }} />通知が有効になっています</span>
+            ) : (
+              <>
+                {notificationStatus === 'denied' && (
+                  <span className="kw-sub" style={{ color: 'var(--kw-ng)', lineHeight: 1.6 }}>
                     {isNative
-                      ? '通知機能の初期化に失敗しました。設定からアプリを再起動してください。'
-                      : 'このブラウザはプッシュ通知に対応していません'}
-                  </p>
-                ) : notificationStatus === 'granted' ? (
-                  <div className="flex items-center gap-2 text-green-600">
-                    <Check className="w-5 h-5" />
-                    <span className="text-sm font-medium">通知が有効になっています</span>
-                  </div>
-                ) : (
-                  <>
-                    {notificationStatus === 'denied' && (
-                      <p className="text-xs text-red-600 mb-2">
-                        {isNative
-                          ? '通知がブロックされています。再度「通知を有効にする」を押すか、端末の「設定 → アプリ → KENDAI WORKS → 通知」から許可してください。'
-                          : '通知がブロックされています。ブラウザの設定から許可するか、再度ボタンを押してください。'}
-                      </p>
-                    )}
-                    <button
-                      onClick={requestNotificationPermission}
-                      disabled={requestingPermission}
-                      className="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors text-sm font-medium disabled:opacity-50 shadow-md"
-                    >
-                      {requestingPermission ? '確認中...' : '通知を有効にする'}
-                    </button>
-                  </>
+                      ? '通知がブロックされています。再度「通知を有効にする」を押すか、端末の「設定 → アプリ → KENDAI WORKS → 通知」から許可してください。'
+                      : '通知がブロックされています。ブラウザの設定から許可するか、再度ボタンを押してください。'}
+                  </span>
                 )}
-              </div>
-            </div>
+                <button className="kw-btn is-tonal is-sm" onClick={requestNotificationPermission} disabled={requestingPermission}>
+                  {requestingPermission ? '確認中...' : '通知を有効にする'}
+                </button>
+              </>
+            )}
           </div>
         </div>
 
-        {/* フッター */}
-        <div className="px-6 py-4 bg-gray-50 border-t border-gray-200">
-          {(() => {
-            // 「はじめる」を押せる条件:
-            //  - ネイティブアプリ: 通知許可済 (granted) または非対応 (unsupported) のみ
-            //    → スマホアプリではプッシュ通知が体験の核なので必須化
-            //  - サイト版 (Web ブラウザ): 通知の状態に関わらず常に押せる
-            //    → 通知未対応端末でもサイトを使い始められるようにする
-            const canStart = isNative
-              ? (notificationStatus === 'granted' || notificationStatus === 'unsupported')
-              : true;
-            return (
-              <>
-                <button
-                  onClick={onClose}
-                  disabled={!canStart}
-                  className={`w-full py-3 rounded-lg transition-all font-medium ${
-                    canStart
-                      ? 'bg-gradient-to-r from-blue-500 to-indigo-600 text-white hover:from-blue-600 hover:to-indigo-700 shadow-md'
-                      : 'bg-gray-200 text-gray-400 cursor-not-allowed'
-                  }`}
-                >
-                  はじめる
-                </button>
-                {!canStart && (
-                  <p className="text-xs text-gray-500 mt-2 text-center">
-                    通知を有効にしてからはじめられます
-                  </p>
-                )}
-                {/* サイト版で通知未許可のまま開始する場合の補足案内 */}
-                {!isNative && canStart && notificationStatus !== 'granted' && notificationStatus !== 'unsupported' && (
-                  <p className="text-xs text-gray-500 mt-2 text-center">
-                    通知は後から設定画面で有効にできます
-                  </p>
-                )}
-              </>
-            );
-          })()}
-        </div>
+        <button className={`kw-btn is-block ${canStart ? 'is-primary' : 'is-off'}`} onClick={onClose} disabled={!canStart}>はじめる</button>
+        {!canStart && <span className="kw-sub" style={{ textAlign: 'center' }}>通知を有効にしてからはじめられます</span>}
       </div>
     </div>
   );

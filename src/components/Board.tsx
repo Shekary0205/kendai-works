@@ -7,14 +7,16 @@
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Plus, Loader2, X, Search, MessageSquare, Trash2, Pencil, ImagePlus,
-  Globe, Users, User, ArrowLeft, Calendar, AlertCircle, Pin,
+  Plus, Loader2, X, Search, Trash2, Pencil, ImagePlus, Image as ImageIcon,
+  ChevronLeft, MoreHorizontal, SmilePlus, Check, Pin,
 } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
+import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { useIOSPWA } from '../hooks/useIOSPWA';
+import { PastYearNote, type FiscalYearState } from './FiscalYear';
 
 interface BoardMember { id: string; name: string }
 
@@ -29,6 +31,9 @@ interface BoardProps {
   onClearInitialPost?: () => void;
   onMessagesRead?: () => void;
   onDetailChange?: (open: boolean) => void;
+  /** 年度の切り替え。過去の年度を見ているあいだは見るだけ */
+  fiscal?: FiscalYearState | null;
+  onOpenFiscalYear?: () => void;
 }
 
 type BoardVisibility = 'organization' | 'department' | 'members';
@@ -75,8 +80,13 @@ export function Board({
   onClearInitialPost,
   onMessagesRead,
   onDetailChange,
+  fiscal,
+  onOpenFiscalYear,
 }: BoardProps) {
   const isAdmin = currentUserRole === 'admin';
+  const readOnlyYear = !!fiscal?.isPast;
+  // サーバーが年度に対応しているときだけ、見ている年度の投稿に絞る
+  const listFiscalYear = fiscal?.available ? fiscal.viewYear : null;
   // 個別共有用: 自分以外のメンバー、ID→名前マップ
   const memberNameById = useMemo(() => {
     const m = new Map<string, string>();
@@ -170,6 +180,12 @@ export function Board({
   // フッター(キャンセル/投稿)を画面下端に留めて本文だけスクロールさせる。
   const [lockedFormHeight, setLockedFormHeight] = useState<number | null>(null);
 
+  // 詳細画面の「この投稿の操作」と「リアクションを選ぶ」の窓
+  const [showActions, setShowActions] = useState(false);
+  const [showEmoji, setShowEmoji] = useState(false);
+  const actionsModal = useAnimatedModal(showActions, () => setShowActions(false));
+  const emojiModal = useAnimatedModal(showEmoji, () => setShowEmoji(false));
+
   const [deleteTarget, setDeleteTarget] = useState<BoardPost | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -224,11 +240,17 @@ export function Board({
   const fetchPosts = useCallback(async () => {
     try {
       setLoading(true);
-      const { data, error } = await supabase
+      const base = () => supabase
         .from('board_posts')
         .select('*')
-        .eq('organization_id', organizationId)
-        .order('created_at', { ascending: false });
+        .eq('organization_id', organizationId);
+      let { data, error } = listFiscalYear !== null
+        ? await base().eq('fiscal_year', listFiscalYear).order('created_at', { ascending: false })
+        : await base().order('created_at', { ascending: false });
+      // データベースがまだ年度の列を持たないあいだ (列が無いというエラー) は、絞り込まずに取り直す
+      if (error && listFiscalYear !== null && error.code === '42703') {
+        ({ data, error } = await base().order('created_at', { ascending: false }));
+      }
       if (error) throw error;
 
       const rows = (data || []) as BoardPost[];
@@ -250,7 +272,7 @@ export function Board({
     } finally {
       setLoading(false);
     }
-  }, [organizationId, supabase]);
+  }, [organizationId, supabase, listFiscalYear]);
 
   useEffect(() => { fetchDepartments(); fetchPosts(); }, [fetchDepartments, fetchPosts]);
 
@@ -324,6 +346,21 @@ export function Board({
     return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   };
 
+  // 一覧用の短い日時（今日は「◯分前/◯時間前」、それより前は日付）
+  const formatWhen = (iso: string) => {
+    const d = new Date(iso);
+    const now = new Date();
+    const min = Math.floor((now.getTime() - d.getTime()) / 60000);
+    if (min < 1) return 'たった今';
+    if (min < 60) return `${min}分前`;
+    if (min < 60 * 24 && d.getDate() === now.getDate()) return `${Math.floor(min / 60)}時間前`;
+    const y = new Date(now); y.setDate(now.getDate() - 1);
+    if (d.toDateString() === y.toDateString()) return '昨日';
+    return d.getFullYear() === now.getFullYear()
+      ? `${d.getMonth() + 1}月${d.getDate()}日`
+      : `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
+  };
+
   const authHeader = async () => {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) throw new Error('未ログイン');
@@ -373,7 +410,7 @@ export function Board({
   }, [detailPost]);
 
   const toggleReaction = async (emoji: string) => {
-    if (!detailPost || reactingEmoji) return;
+    if (!detailPost || reactingEmoji || readOnlyYear) return;
     const willReact = !myReactions.has(emoji);
     setReactingEmoji(emoji);
     // 楽観的更新（自分の集合＋件数を即時反映）
@@ -451,7 +488,7 @@ export function Board({
     setEditingPost(null);
   };
 
-  const canEdit = (post: BoardPost) => post.created_by === currentUserId || isAdmin;
+  const canEdit = (post: BoardPost) => !readOnlyYear && (post.created_by === currentUserId || isAdmin);
 
   const handleSubmitForm = async () => {
     if (submitting) return;
@@ -523,7 +560,7 @@ export function Board({
   const [pulsedPinId, setPulsedPinId] = useState<string | null>(null);
   // ピン留め切替（管理者のみ）。ドライブと同様、即時パルス＋楽観的更新で素早く反映。
   const handleTogglePin = async (post: BoardPost) => {
-    if (!isAdmin) return;
+    if (!isAdmin || readOnlyYear) return;
     const newPinned = !post.pinned;
     const nowIso = new Date().toISOString();
 
@@ -566,17 +603,19 @@ export function Board({
     setFormNewImages(prev => [...prev, ...arr]);
   };
 
-  // ============ 詳細（コメント）画面 ============
+  // ============ 詳細画面 ============
   if (detailPost) {
     const p = detailPost;
+    const shownEmojis = REACTION_EMOJIS.filter(e => (reactionCounts[e] || 0) > 0 || myReactions.has(e));
+    const hasActions = !readOnlyYear && (isAdmin || canEdit(p));
     // 祖先の overflow/スタッキングの影響を受けず確実に全画面オーバーレイに
-    // するため body 直下にポータル描画する（戻るボタンが共通ヘッダーに
-    // 隠れる問題への対処）
+    // するため body 直下にポータル描画する
     return createPortal((
       <div
         ref={detailContainerRef}
-        className="fixed inset-0 z-50 bg-gray-50 flex flex-col animate-view-fade"
+        className="kw kw-enter"
         style={{
+          position: 'fixed', top: 0, left: 0, right: 0, zIndex: 50,
           // 高さは上の useEffect が visualViewport から直接 px を書き込む。
           // 100dvh は初回ペイント用のフォールバック(キーボード非表示時=全画面)。
           height: '100dvh',
@@ -584,111 +623,131 @@ export function Board({
           paddingBottom: 'env(safe-area-inset-bottom, 0px)',
         }}
       >
-        {/* ヘッダー（本文・入力欄と同じ max-w-2xl で中央寄せし、PCで
-            戻る/編集/削除ボタンが画面端に張り付かないようにする） */}
-        <div className="flex-shrink-0 bg-white border-b border-gray-200 px-3 py-3">
-          <div className="max-w-2xl mx-auto w-full flex items-center gap-2">
-            <button onClick={() => setDetailPost(null)} className="p-2 hover:bg-gray-100 rounded-lg">
-              <ArrowLeft className="w-5 h-5 text-gray-700" />
-            </button>
-            <h2 className="flex-1 text-gray-900 font-bold truncate">投稿</h2>
-            {isAdmin && (
-              <button
-                onClick={() => handleTogglePin(p)}
-                className={`p-2 rounded-lg ${p.pinned ? 'text-amber-600 bg-amber-50 hover:bg-amber-100' : 'text-gray-500 hover:bg-gray-100'}`}
-                title={p.pinned ? 'ピン留めを解除' : 'ピン留め'}
-              >
-                <Pin className={`w-4 h-4 ${pulsedPinId === p.id ? 'animate-pin-pulse' : ''}`} style={p.pinned ? { fill: 'currentColor' } : undefined} />
-              </button>
-            )}
-            {canEdit(p) && (
-              <>
-                <button onClick={() => openEdit(p)} className="p-2 text-blue-500 hover:bg-blue-50 rounded-lg" title="編集">
-                  <Pencil className="w-4 h-4" />
-                </button>
-                <button onClick={() => setDeleteTarget(p)} className="p-2 text-red-500 hover:bg-red-50 rounded-lg" title="削除">
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </>
-            )}
-          </div>
-        </div>
+        <header className="kw-top is-sub" style={{ flex: 'none', maxWidth: 672, width: '100%', margin: '0 auto' }}>
+          <button className="kw-icon-btn" aria-label="戻る" onClick={() => setDetailPost(null)}><ChevronLeft /></button>
+          <h1></h1>
+          {hasActions
+            ? <button className="kw-icon-btn" aria-label="この投稿の操作" onClick={() => setShowActions(true)}><MoreHorizontal /></button>
+            : <span className="kw-top-space" />}
+        </header>
 
-        {/* 本文＋コメント（スクロール領域） */}
-        <div className="flex-1 overflow-y-auto" style={{ overscrollBehavior: 'contain' }}>
-          <div className="max-w-2xl mx-auto">
-            {/* 投稿本文 */}
-            <div className="bg-white px-4 py-4 border-b border-gray-200">
-              <div className="flex items-center gap-1.5 flex-wrap mb-2">
+        <main className="kw-body" style={{ gap: 16, overflowY: 'auto', overscrollBehavior: 'contain', minHeight: 0 }}>
+          <div className="kw-card" style={{ gap: 18, maxWidth: 640, width: '100%', margin: '0 auto' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'flex-start' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', alignSelf: 'stretch' }}>
                 {p.visibility === 'department'
-                  ? getPostDepartments(p).map(d => (
-                      <span key={d} className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] bg-amber-100 text-amber-700 rounded-full"><Users className="w-3 h-3" />{d}</span>
-                    ))
+                  ? getPostDepartments(p).map(d => <span key={d} className="kw-pill is-info">{d}</span>)
                   : p.visibility === 'members'
-                    ? getPostMemberIds(p).map(id => (
-                        <span key={id} className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] bg-purple-100 text-purple-700 rounded-full"><User className="w-3 h-3" />{memberNameById.get(id) || 'メンバー'}</span>
-                      ))
-                    : <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] bg-blue-100 text-blue-700 rounded-full"><Globe className="w-3 h-3" />全体</span>}
+                    ? getPostMemberIds(p).map(id => <span key={id} className="kw-pill is-wait">{memberNameById.get(id) || 'メンバー'}</span>)
+                    : <span className="kw-pill">全体</span>}
+                {p.pinned && (
+                  <span style={{ marginLeft: 'auto', color: 'var(--kw-p)', display: 'inline-flex' }} aria-label="ピン留め中">
+                    <Pin className={pulsedPinId === p.id ? 'animate-pin-pulse' : ''} style={{ width: 18, height: 18, fill: 'currentColor' }} />
+                  </span>
+                )}
               </div>
-              <h1 className="text-lg font-bold text-gray-900 mb-1 break-words">{p.title}</h1>
-              <div className="flex items-center gap-3 text-xs text-gray-500 mb-3">
-                <span>{p.created_by_name || 'メンバー'}</span>
-                <span className="flex items-center gap-1"><Calendar className="w-3 h-3" />{formatDate(p.created_at)}</span>
-              </div>
-              {p.content && (
-                <p className="text-sm text-gray-800 whitespace-pre-wrap break-words">{p.content}</p>
-              )}
-              {p.image_urls && p.image_urls.length > 0 && (
-                <div className="mt-3 grid grid-cols-2 gap-2">
-                  {p.image_urls.map((u, i) => (
-                    <a key={i} href={u} target="_blank" rel="noopener noreferrer" className="block">
-                      <img src={u} alt="" className="w-full h-32 object-cover rounded-lg border border-gray-200" />
-                    </a>
-                  ))}
-                </div>
-              )}
+              <h2 style={{ fontSize: 20, fontWeight: 700, lineHeight: 1.45, overflowWrap: 'anywhere' }}>{p.title}</h2>
+              <span className="kw-sub">{p.created_by_name || 'メンバー'} ・ {formatDate(p.created_at)}</span>
             </div>
-
+            {p.content && (
+              <p style={{ fontSize: 16, lineHeight: 1.8, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{p.content}</p>
+            )}
+            {p.image_urls && p.image_urls.length > 0 && (
+              <div style={{ display: 'grid', gridTemplateColumns: p.image_urls.length === 1 ? '1fr' : '1fr 1fr', gap: 8 }}>
+                {p.image_urls.map((u, i) => (
+                  <a key={i} href={u} target="_blank" rel="noopener noreferrer" style={{ display: 'block' }}>
+                    <img src={u} alt="" style={{ width: '100%', height: p.image_urls!.length === 1 ? 220 : 150, objectFit: 'cover', borderRadius: 14, display: 'block', background: 'var(--kw-fill)' }} />
+                  </a>
+                ))}
+              </div>
+            )}
             {/* 絵文字リアクション（匿名） */}
-            <div className="px-4 py-6">
-              <p className="text-xs font-medium text-gray-500 mb-3">
-                リアクション<span className="ml-1.5 text-gray-400">（匿名）</span>
-              </p>
+            <div className="kw-chips" style={{ minHeight: 40, alignItems: 'center' }}>
               {loadingReactions ? (
-                <div className="flex justify-center py-4"><Loader2 className="w-5 h-5 animate-spin text-blue-500" /></div>
+                <Loader2 className="animate-spin" style={{ width: 20, height: 20, color: 'var(--kw-sub)' }} />
               ) : (
-                <div className="grid grid-cols-3 gap-3">
-                  {REACTION_EMOJIS.map(emoji => {
+                <>
+                  {shownEmojis.map(emoji => {
                     const mine = myReactions.has(emoji);
-                    const count = reactionCounts[emoji] || 0;
-                    const busy = reactingEmoji === emoji;
                     return (
                       <button
                         key={emoji}
-                        onClick={() => toggleReaction(emoji)}
-                        disabled={busy}
-                        className="flex flex-col items-center justify-center gap-1 rounded-2xl py-3"
-                        style={{
-                          border: mine ? '2px solid var(--color-blue-600)' : '2px solid #e5e7eb',
-                          backgroundColor: mine ? 'var(--color-blue-50)' : '#ffffff',
-                          opacity: busy ? 0.6 : 1,
-                          transition: 'background-color 0.15s ease, border-color 0.15s ease',
-                        }}
+                        className={`kw-chip${mine ? ' is-on' : ''}`}
                         aria-pressed={mine}
+                        disabled={reactingEmoji === emoji}
+                        onClick={() => toggleReaction(emoji)}
                       >
-                        <span style={{ fontSize: '30px', lineHeight: 1 }}>{emoji}</span>
-                        <span className="text-sm font-bold" style={{ color: mine ? 'var(--color-blue-600)' : '#6b7280' }}>{count}</span>
+                        {emoji} <span className="kw-num">{reactionCounts[emoji] || 0}</span>
                       </button>
                     );
                   })}
-                </div>
+                  {!readOnlyYear && (
+                    <button className="kw-chip" aria-label="リアクションを追加" style={{ color: 'var(--kw-sub)' }} onClick={() => setShowEmoji(true)}>
+                      <SmilePlus style={{ width: 20, height: 20 }} />
+                    </button>
+                  )}
+                </>
               )}
-              <p className="text-[11px] text-gray-400 mt-3 text-center">
-                タップしてリアクションできます。<br />誰が押したかは表示されません。
-              </p>
             </div>
           </div>
-        </div>
+        </main>
+
+        {/* この投稿の操作 */}
+        {actionsModal.render && (
+          <div className={`kw${actionsModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 55, background: 'transparent' }}>
+            <button className="kw-scrim" aria-label="閉じる" onClick={actionsModal.requestClose} />
+            <div className="kw-sheet" style={{ gap: 8, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+              <span className="kw-grab" />
+              <div>
+                {isAdmin && (
+                  <button className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => { setShowActions(false); handleTogglePin(p); }}>
+                    <span className="kw-ic"><Pin /></span>
+                    <span className="kw-row-main"><b>{p.pinned ? 'ピン留めを解除' : 'ピン留め'}</b></span>
+                  </button>
+                )}
+                {canEdit(p) && (
+                  <>
+                    <button className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => { setShowActions(false); openEdit(p); }}>
+                      <span className="kw-ic"><Pencil /></span>
+                      <span className="kw-row-main"><b>編集</b></span>
+                    </button>
+                    <button className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => { setShowActions(false); setDeleteTarget(p); }}>
+                      <span className="kw-ic is-ng"><Trash2 /></span>
+                      <span className="kw-row-main"><b style={{ color: 'var(--kw-ng)' }}>削除</b></span>
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* リアクションを選ぶ */}
+        {emojiModal.render && (
+          <div className={`kw${emojiModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 55, background: 'transparent' }}>
+            <button className="kw-scrim" aria-label="閉じる" onClick={emojiModal.requestClose} />
+            <div className="kw-sheet" style={{ paddingBottom: 'calc(28px + env(safe-area-inset-bottom, 0px))' }}>
+              <span className="kw-grab" />
+              <h2>リアクション</h2>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', justifyItems: 'center' }}>
+                {REACTION_EMOJIS.map(emoji => {
+                  const mine = myReactions.has(emoji);
+                  return (
+                    <button
+                      key={emoji}
+                      aria-label={emoji}
+                      aria-pressed={mine}
+                      onClick={() => { setShowEmoji(false); toggleReaction(emoji); }}
+                      style={{ fontSize: 30, width: 52, height: 52, borderRadius: '50%', background: mine ? 'var(--kw-p-soft)' : 'transparent', boxShadow: mine ? 'inset 0 0 0 1.5px var(--kw-p)' : 'none' }}
+                    >
+                      {emoji}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* 投稿削除確認 */}
         <ConfirmDialog
@@ -707,174 +766,110 @@ export function Board({
     ), document.body);
   }
 
-  // ============ 一覧画面 ============
+  // ============ 作成 / 編集 ============
   function renderForm() {
+    const count = formKeepPaths.length + formNewImages.length;
+    const cannotSubmit = submitting || !formTitle.trim()
+      || (formVisibility === 'department' && formDepts.length === 0)
+      || (formVisibility === 'members' && formMemberIds.length === 0);
+    const thumb: React.CSSProperties = { width: 84, height: 84, borderRadius: 14, objectFit: 'cover', display: 'block', background: 'var(--kw-fill)' };
+    const removeBtn: React.CSSProperties = { position: 'absolute', top: -6, right: -6, width: 26, height: 26, borderRadius: '50%', background: 'var(--kw-text)', color: '#fff', display: 'grid', placeItems: 'center' };
     // body 直下にポータル描画（詳細画面のスタッキング/オーバーフローの影響を
-    // 受けず確実に最前面に出すため）。height は iPad でも isMobile が false に
-    // なる(iPadOSはデスクトップUA)ため、isMobile に依らず常に visualViewport の
-    // viewportHeight に連動させ、キーボード表示時の白抜けを防ぐ。
+    // 受けず確実に最前面に出すため）。上端固定の全画面にして、キーボードが出ても
+    // 先頭のタイトル入力が隠れないようにする。
     return createPortal((
-      // 全画面レイアウト(議事録フォーム/詳細画面と同方式)。中央寄せモーダルだと
-      // キーボード表示で表示領域が縮んだ際にモーダルが再センタリングされて
-      // 上方向に動き、先頭のタイトル入力が隠れてしまうため、上端固定の
-      // 全画面にして header/body/footer を flex で固定する。
       <div
-        className="fixed inset-0 bg-gray-50 flex flex-col animate-view-fade"
+        className="kw kw-enter"
         style={{
+          position: 'fixed', top: 0, left: 0, right: 0, zIndex: 60,
           // 開いた時点の画面高さで固定し、キーボードが出ても縮めない。
-          // これでフッターは画面下端(キーボードの裏)に留まり、本文だけが
+          // これで下のボタンは画面下端(キーボードの裏)に留まり、本文だけが
           // スクロールしてフォーカス中の入力欄がキーボード上に表示される。
           height: `${lockedFormHeight ?? viewportHeight}px`,
-          zIndex: 60,
           paddingTop: 'env(safe-area-inset-top, 0px)',
           paddingBottom: 'env(safe-area-inset-bottom, 0px)',
         }}
       >
-        <div className="max-w-2xl mx-auto w-full flex flex-col flex-1 bg-white" style={{ minHeight: 0 }}>
-          <div className="flex-shrink-0 flex items-center justify-between p-4 border-b border-gray-200">
-            <h3 className="text-gray-900 font-bold flex items-center gap-2">
-              {editingPost ? <Pencil className="w-4 h-4 text-blue-500" /> : <Plus className="w-4 h-4 text-blue-500" />}
-              {editingPost ? '投稿を編集' : '新しい投稿'}
-            </h3>
-            <button onClick={() => closeForm()} className="p-1.5 hover:bg-gray-100 rounded-lg">
-              <X className="w-5 h-5 text-gray-600" />
-            </button>
-          </div>
+        <header className="kw-top is-sub" style={{ flex: 'none', maxWidth: 672, width: '100%', margin: '0 auto' }}>
+          <button className="kw-icon-btn" aria-label="キャンセル" onClick={() => closeForm()} disabled={submitting}><X /></button>
+          <h1>{editingPost ? '投稿を編集' : '新しい投稿'}</h1>
+          <span className="kw-top-space" />
+        </header>
 
-          <div ref={formBodyRef} className="flex-1 overflow-y-auto p-4 space-y-4" style={{ minHeight: 0 }}>
-            {/* タイトル */}
-            <div>
-              <label className="block text-gray-700 font-medium text-sm mb-1.5">タイトル<span className="ml-1 text-red-500">*</span></label>
-              <input
-                type="text"
-                value={formTitle}
-                onChange={e => setFormTitle(e.target.value)}
-                placeholder="例: お昼ご飯食べてます。"
-                maxLength={100}
-                className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none text-gray-900"
-                style={{ fontSize: '16px' }}
-              />
+        <main ref={formBodyRef} className="kw-body" style={{ gap: 16, overflowY: 'auto', overscrollBehavior: 'contain', minHeight: 0, maxWidth: 672, width: '100%', margin: '0 auto' }}>
+          <input
+            type="text"
+            className="kw-input"
+            value={formTitle}
+            onChange={e => setFormTitle(e.target.value)}
+            placeholder="タイトル"
+            aria-label="タイトル"
+            maxLength={100}
+          />
+          <textarea
+            className="kw-input"
+            value={formContent}
+            onChange={e => setFormContent(e.target.value)}
+            placeholder="内容を入力"
+            aria-label="本文"
+            style={{ height: 160, padding: '16px 18px', resize: 'none', lineHeight: 1.7 }}
+          />
+
+          {/* 公開範囲 */}
+          <div className="kw-field">
+            <label>公開範囲</label>
+            <div className="kw-seg">
+              <button type="button" className={formVisibility === 'organization' ? 'is-on' : ''} aria-pressed={formVisibility === 'organization'} onClick={() => setFormVisibility('organization')}>全体</button>
+              <button type="button" className={formVisibility === 'department' ? 'is-on' : ''} aria-pressed={formVisibility === 'department'} disabled={departments.length === 0} onClick={() => setFormVisibility('department')}>部門</button>
+              <button type="button" className={formVisibility === 'members' ? 'is-on' : ''} aria-pressed={formVisibility === 'members'} disabled={selectableMembers.length === 0} onClick={() => setFormVisibility('members')}>個別</button>
             </div>
-            {/* 本文 */}
-            <div>
-              <label className="block text-gray-700 font-medium text-sm mb-1.5">本文</label>
-              <textarea
-                value={formContent}
-                onChange={e => setFormContent(e.target.value)}
-                placeholder="内容を入力..."
-                rows={5}
-                className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none text-gray-900 resize-y"
-                style={{ fontSize: '16px' }}
-              />
-            </div>
-            {/* 公開範囲 */}
-            <div>
-              <label className="block text-gray-700 font-medium text-sm mb-1.5">公開範囲</label>
-              <div className="grid grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setFormVisibility('organization')}
-                  className={`flex items-center justify-center gap-1 px-1 py-2 text-sm font-medium rounded-lg border-2 ${formVisibility === 'organization' ? 'bg-blue-50 text-blue-700 border-blue-500' : 'bg-gray-50 text-gray-700 border-gray-200'}`}
-                  style={{ transition: 'background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease' }}
-                >
-                  <Globe className="w-4 h-4" />全体
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFormVisibility('department')}
-                  disabled={departments.length === 0}
-                  className={`flex items-center justify-center gap-1 px-1 py-2 text-sm font-medium rounded-lg border-2 disabled:opacity-40 ${formVisibility === 'department' ? 'bg-amber-50 text-amber-700 border-amber-300' : 'bg-gray-50 text-gray-700 border-gray-200'}`}
-                  style={{ transition: 'background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease' }}
-                >
-                  <Users className="w-4 h-4" />部門
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFormVisibility('members')}
-                  disabled={selectableMembers.length === 0}
-                  className={`flex items-center justify-center gap-1 px-1 py-2 text-sm font-medium rounded-lg border-2 disabled:opacity-40 ${formVisibility === 'members' ? 'bg-purple-50 text-purple-700 border-purple-400' : 'bg-gray-50 text-gray-700 border-gray-200'}`}
-                  style={{ transition: 'background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease' }}
-                >
-                  <User className="w-4 h-4" />個別
-                </button>
+
+            {/* 部門を選ぶ */}
+            {formVisibility === 'department' && (
+              <div className="kw-chips is-white kw-swap" style={{ marginTop: 4 }}>
+                {departments.map(d => {
+                  const selected = formDepts.includes(d);
+                  return (
+                    <button
+                      key={d}
+                      type="button"
+                      className={`kw-chip${selected ? ' is-on' : ''}`}
+                      aria-pressed={selected}
+                      onClick={() => setFormDepts(prev => prev.includes(d) ? prev.filter(x => x !== d) : [...prev, d])}
+                    >
+                      {d}
+                    </button>
+                  );
+                })}
               </div>
-              {/* 部門セレクタ: 公開範囲切替時に高さ＋フェードで自然に開閉する */}
-              <div
-                style={{
-                  overflow: 'hidden',
-                  maxHeight: formVisibility === 'department' ? '600px' : '0px',
-                  opacity: formVisibility === 'department' ? 1 : 0,
-                  marginTop: formVisibility === 'department' ? '0.5rem' : '0px',
-                  transform: formVisibility === 'department' ? 'translateY(0)' : 'translateY(-4px)',
-                  transition: 'max-height 0.3s ease, opacity 0.25s ease, margin-top 0.3s ease, transform 0.3s ease',
-                }}
-              >
-                <p className="text-xs text-gray-400 mb-1.5">複数選択できます（選んだ部門すべてに共有されます）</p>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  {departments.map(d => {
-                    const selected = formDepts.includes(d);
-                    return (
-                      <button
-                        key={d}
-                        type="button"
-                        tabIndex={formVisibility === 'department' ? 0 : -1}
-                        onClick={() => setFormDepts(prev => prev.includes(d) ? prev.filter(x => x !== d) : [...prev, d])}
-                        className={`px-2 py-2 text-sm font-medium rounded-lg border-2 ${selected ? 'bg-amber-50 text-amber-700 border-amber-300' : 'bg-gray-50 text-gray-700 border-gray-200'}`}
-                        style={{ transition: 'background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease' }}
-                      >
-                        {selected ? '✓ ' : ''}{d}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-              {/* 個別メンバーセレクタ */}
-              <div
-                style={{
-                  overflow: 'hidden',
-                  maxHeight: formVisibility === 'members' ? '3000px' : '0px',
-                  opacity: formVisibility === 'members' ? 1 : 0,
-                  marginTop: formVisibility === 'members' ? '0.5rem' : '0px',
-                  transform: formVisibility === 'members' ? 'translateY(0)' : 'translateY(-4px)',
-                  transition: 'max-height 0.3s ease, opacity 0.25s ease, margin-top 0.3s ease, transform 0.3s ease',
-                }}
-              >
-                <p className="text-xs text-gray-400 mb-1.5">複数選択できます（選んだメンバーにのみ共有されます）{formMemberIds.length > 0 ? ` ・選択中 ${formMemberIds.length}名` : ''}</p>
-                {/* 名前検索 */}
-                <div className="relative mb-2">
-                  <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            )}
+
+            {/* メンバーを選ぶ */}
+            {formVisibility === 'members' && (
+              <div className="kw-swap" style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 4 }}>
+                <div className="kw-search">
+                  <Search />
                   <input
                     type="text"
                     value={memberSearch}
                     onChange={e => setMemberSearch(e.target.value)}
-                    placeholder="メンバーを検索..."
-                    tabIndex={formVisibility === 'members' ? 0 : -1}
-                    className="w-full pl-10 bg-gray-100 rounded-lg text-gray-900 focus:outline-none focus:ring-2 focus:ring-purple-200"
-                    style={{ paddingTop: '0.4rem', paddingBottom: '0.4rem', paddingRight: '0.75rem', fontSize: '16px' }}
+                    placeholder="メンバーを検索"
+                    aria-label="メンバーを検索"
                   />
                 </div>
-                {/* 部門で絞り込み（部門が設定されている場合のみ） */}
                 {departments.length > 0 && (
-                  <div className="flex gap-1.5 overflow-x-auto mb-2" style={{ WebkitOverflowScrolling: 'touch', paddingBottom: '0.25rem' }}>
-                    {['all', ...departments].map(key => {
-                      const active = memberDeptFilter === key;
-                      return (
-                        <button
-                          key={key}
-                          type="button"
-                          tabIndex={formVisibility === 'members' ? 0 : -1}
-                          onClick={() => setMemberDeptFilter(key)}
-                          className="flex-shrink-0 px-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap"
-                          style={{
-                            border: active ? '1px solid var(--color-purple-600)' : '1px solid #e5e7eb',
-                            backgroundColor: active ? 'var(--color-purple-600)' : '#f3f4f6',
-                            color: active ? '#ffffff' : '#374151',
-                          }}
-                        >
-                          {key === 'all' ? 'すべて' : key}
-                        </button>
-                      );
-                    })}
+                  <div className="kw-chips is-white is-scroll">
+                    {['all', ...departments].map(key => (
+                      <button
+                        key={key}
+                        type="button"
+                        className={`kw-chip${memberDeptFilter === key ? ' is-on' : ''}`}
+                        aria-pressed={memberDeptFilter === key}
+                        onClick={() => setMemberDeptFilter(key)}
+                      >
+                        {key === 'all' ? 'すべて' : key}
+                      </button>
+                    ))}
                   </div>
                 )}
                 {(() => {
@@ -883,26 +878,25 @@ export function Board({
                     (!q || m.name.toLowerCase().includes(q))
                     && (memberDeptFilter === 'all' || (memberDeptMap.get(m.id) || []).includes(memberDeptFilter))
                   );
-                  if (filtered.length === 0) {
-                    return <p className="text-center text-xs text-gray-400 py-4">該当するメンバーがいません</p>;
-                  }
                   return (
-                    <div className="grid grid-cols-2 gap-2">
-                      {filtered.map(m => {
+                    <div className="kw-group kw-swap" key={memberDeptFilter}>
+                      {filtered.length === 0 ? (
+                        <div className="kw-row"><span className="kw-row-main"><span>該当するメンバーがいません</span></span></div>
+                      ) : filtered.map(m => {
                         const selected = formMemberIds.includes(m.id);
                         return (
                           <button
                             key={m.id}
                             type="button"
-                            tabIndex={formVisibility === 'members' ? 0 : -1}
+                            role="checkbox"
+                            aria-checked={selected}
+                            className="kw-row"
+                            style={{ width: '100%', textAlign: 'left', minHeight: 60 }}
                             onClick={() => setFormMemberIds(prev => prev.includes(m.id) ? prev.filter(x => x !== m.id) : [...prev, m.id])}
-                            className={`flex items-center gap-1.5 px-2 py-2 text-sm font-medium rounded-lg border-2 text-left ${selected ? 'bg-purple-50 text-purple-700 border-purple-400' : 'bg-gray-50 text-gray-700 border-gray-200'}`}
-                            style={{ transition: 'background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease' }}
                           >
-                            <span className="flex-shrink-0 w-6 h-6 rounded-full flex items-center justify-center text-white text-[11px] font-bold" style={{ backgroundColor: selected ? 'var(--color-purple-600)' : '#9ca3af' }}>
-                              {(m.name || 'メ').charAt(0)}
-                            </span>
-                            <span className="truncate">{m.name}</span>
+                            <span className="kw-avatar">{(m.name || 'メ').charAt(0)}</span>
+                            <span className="kw-row-main"><b className="kw-ellip">{m.name}</b></span>
+                            <span className={`kw-check${selected ? ' is-on' : ''}`}>{selected && <Check />}</span>
                           </button>
                         );
                       })}
@@ -910,201 +904,179 @@ export function Board({
                   );
                 })()}
               </div>
-            </div>
-            {/* 画像 */}
-            <div>
-              <label className="block text-gray-700 font-medium text-sm mb-1.5">画像<span className="ml-1 text-gray-400 text-xs">(任意・最大10枚)</span></label>
-              <div className="grid grid-cols-3 gap-2">
-                {editingPost && formKeepPaths.map((path, i) => (
-                  <div key={`keep-${i}`} className="relative">
-                    <div className="w-full h-20 bg-gray-100 rounded-lg flex items-center justify-center text-[10px] text-gray-400 border border-gray-200 overflow-hidden">
-                      {(editingPost.image_urls && editingPost.image_paths.indexOf(path) >= 0 && editingPost.image_urls[editingPost.image_paths.indexOf(path)])
-                        ? <img src={editingPost.image_urls[editingPost.image_paths.indexOf(path)]} alt="" className="w-full h-full object-cover" />
-                        : '既存画像'}
-                    </div>
-                    <button type="button" onClick={() => setFormKeepPaths(prev => prev.filter(pp => pp !== path))} className="absolute -top-1.5 -right-1.5 p-0.5 bg-white border border-gray-300 rounded-full text-red-500 shadow">
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
-                {formNewImages.map((f, i) => (
-                  <div key={`new-${i}`} className="relative">
-                    <img src={URL.createObjectURL(f)} alt="" className="w-full h-20 object-cover rounded-lg border border-gray-200" />
-                    <button type="button" onClick={() => setFormNewImages(prev => prev.filter((_, idx) => idx !== i))} className="absolute -top-1.5 -right-1.5 p-0.5 bg-white border border-gray-300 rounded-full text-red-500 shadow">
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
-                {(formKeepPaths.length + formNewImages.length) < 10 && (
-                  <label className="w-full h-20 flex flex-col items-center justify-center gap-1 border-2 border-dashed border-gray-300 rounded-lg cursor-pointer hover:border-blue-500 hover:bg-blue-50 text-gray-400">
-                    <ImagePlus className="w-5 h-5" />
-                    <span className="text-[10px]">追加</span>
-                    <input type="file" accept="image/*" multiple className="hidden" onChange={e => { onPickImages(e.target.files); e.target.value = ''; }} />
-                  </label>
-                )}
-              </div>
-            </div>
-
-            {/* 通知の送信ON/OFF（新規投稿時のみ） */}
-            {!editingPost && (
-              <div>
-                <label className="flex items-center justify-between gap-3 px-3 py-2 rounded-lg border-2 border-gray-200 bg-gray-50 cursor-pointer">
-                  <span className="text-sm text-gray-800">
-                    通知を送る
-                    <span className="block text-xs text-gray-400 mt-0.5">公開相手に新着のプッシュ通知を送ります</span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setFormNotify(v => !v)}
-                    className="relative w-12 h-6 rounded-full flex-shrink-0 transition-colors"
-                    style={{ backgroundColor: formNotify ? 'var(--color-blue-600)' : '#d1d5db' }}
-                    aria-pressed={formNotify}
-                  >
-                    <span
-                      className="absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full transition-transform"
-                      style={{ transform: formNotify ? 'translateX(24px)' : 'translateX(0)' }}
-                    />
-                  </button>
-                </label>
-              </div>
             )}
           </div>
 
-          <div className="flex-shrink-0 p-4 border-t border-gray-200 flex gap-3">
-            <button type="button" onClick={() => closeForm()} disabled={submitting} className="flex-1 py-2 border-2 border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 font-medium disabled:opacity-50 text-sm">
-              キャンセル
-            </button>
-            <button
-              type="button"
-              onClick={handleSubmitForm}
-              disabled={submitting || !formTitle.trim() || (formVisibility === 'department' && formDepts.length === 0) || (formVisibility === 'members' && formMemberIds.length === 0)}
-              className={`flex-1 py-2 rounded-lg font-bold flex items-center justify-center gap-2 border-2 text-sm ${submitting || !formTitle.trim() || (formVisibility === 'department' && formDepts.length === 0) || (formVisibility === 'members' && formMemberIds.length === 0) ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed' : 'bg-blue-50 text-blue-700 border-blue-500 hover:bg-blue-100'}`}
-            >
-              {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
-              {submitting ? (editingPost ? '更新中...' : '投稿中...') : (editingPost ? '更新' : '投稿')}
-            </button>
+          {/* 画像 */}
+          <div className="kw-field">
+            <label><span>画像</span><span className="kw-num" style={{ fontWeight: 400 }}>{count} / 10</span></label>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', paddingTop: 6 }}>
+              {editingPost && formKeepPaths.map((path, i) => {
+                const idx = editingPost.image_paths.indexOf(path);
+                const url = idx >= 0 ? editingPost.image_urls?.[idx] : undefined;
+                return (
+                  <span key={`keep-${i}`} style={{ position: 'relative' }}>
+                    {url
+                      ? <img src={url} alt="" style={thumb} />
+                      : <span style={{ ...thumb, display: 'grid', placeItems: 'center', color: '#A3A9B5' }}><ImageIcon /></span>}
+                    <button type="button" aria-label="この画像を外す" style={removeBtn} onClick={() => setFormKeepPaths(prev => prev.filter(pp => pp !== path))}>
+                      <X style={{ width: 14, height: 14, strokeWidth: 3 }} />
+                    </button>
+                  </span>
+                );
+              })}
+              {formNewImages.map((f, i) => (
+                <span key={`new-${i}`} style={{ position: 'relative' }}>
+                  <img src={URL.createObjectURL(f)} alt="" style={thumb} />
+                  <button type="button" aria-label="この画像を外す" style={removeBtn} onClick={() => setFormNewImages(prev => prev.filter((_, idx) => idx !== i))}>
+                    <X style={{ width: 14, height: 14, strokeWidth: 3 }} />
+                  </button>
+                </span>
+              ))}
+              {count < 10 && (
+                <label aria-label="画像を追加" style={{ width: 84, height: 84, borderRadius: 14, background: 'var(--kw-surface)', color: 'var(--kw-p)', display: 'grid', placeItems: 'center', justifyContent: 'center', padding: 0, cursor: 'pointer' }}>
+                  <ImagePlus />
+                  <input type="file" accept="image/*" multiple style={{ display: 'none' }} onChange={e => { onPickImages(e.target.files); e.target.value = ''; }} />
+                </label>
+              )}
+            </div>
           </div>
+
+          {/* 通知の送信ON/OFF（新規投稿時のみ） */}
+          {!editingPost && (
+            <div className="kw-form">
+              <div className="kw-form-row">
+                <label style={{ width: 'auto', flex: 1 }}>プッシュ通知を送る</label>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={formNotify}
+                  aria-label="公開相手に新着のプッシュ通知を送ります"
+                  className={`kw-switch${formNotify ? ' is-on' : ''}`}
+                  onClick={() => setFormNotify(v => !v)}
+                />
+              </div>
+            </div>
+          )}
+        </main>
+
+        <div className="kw-actionbar" style={{ flex: 'none', marginTop: 0, paddingBottom: 16, maxWidth: 672, width: '100%', marginLeft: 'auto', marginRight: 'auto' }}>
+          <button type="button" className="kw-btn is-primary" onClick={handleSubmitForm} disabled={cannotSubmit}>
+            {submitting && <Loader2 className="animate-spin" />}
+            {submitting ? (editingPost ? '更新中...' : '投稿中...') : (editingPost ? '更新' : '投稿')}
+          </button>
         </div>
       </div>
     ), document.body);
   }
 
+  // ============ 一覧画面 ============
   return (
-    <div className="h-full flex flex-col bg-gray-50">
-      {/* ヘッダー: 検索ボックスと「投稿」ボタンを1行に並べる。
-         注:
-         - 共通ヘッダー(団体名)が上に表示されるため、ボード独自のタイトル行は
-           設けない(重複・干渉を避ける)。タブ名は下部ナビで分かる。
-         - 検索 input のフォントは 16px。16px 未満だと iOS Safari がフォーカス時に
-           自動ズームしてレイアウトが崩れるため。
-         - pl-9 はプリコンパイル済み CSS に無いので pl-10 を使う。 */}
-      <div className="flex-shrink-0 bg-white border-b border-gray-200 px-4 py-3">
-        <div className="flex items-center gap-2">
-          <div className="relative flex-1 min-w-0">
-            <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+    <div className="kw" style={{ height: '100%' }}>
+      {/* 共通ヘッダー(団体名)が上に表示されるため、ボード独自のタイトル行は設けない。
+          検索 input のフォントは 16px（16px 未満だと iOS Safari がフォーカス時に自動ズームする）。 */}
+      <div style={{ flex: 'none', padding: '10px 16px 0', display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <PastYearNote fiscal={fiscal} onOpen={onOpenFiscalYear} />
+        <div style={{ display: 'flex', gap: 10 }}>
+          <label className="kw-search" style={{ flex: 1, minWidth: 0 }}>
+            <Search />
             <input
               type="text"
               value={search}
               onChange={e => setSearch(e.target.value)}
-              placeholder="投稿を検索..."
-              className="w-full pl-10 bg-gray-100 rounded-lg text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-200"
-              style={{ paddingTop: '0.5rem', paddingBottom: '0.5rem', paddingRight: '0.75rem', fontSize: '16px' }}
+              placeholder="投稿を検索"
+              aria-label="投稿を検索"
             />
-          </div>
-          <button
-            onClick={openCreate}
-            className="flex items-center gap-1.5 px-3 py-2 bg-blue-600 text-white rounded-lg text-sm font-bold hover:bg-blue-700 flex-shrink-0"
-            style={{ backgroundColor: 'var(--color-blue-600)' }}
-          >
-            <Plus className="w-4 h-4" />投稿
-          </button>
+          </label>
+          {!readOnlyYear && (
+            <button className="kw-btn is-primary" style={{ height: 48, padding: '0 18px', fontSize: 15, flex: 'none' }} onClick={openCreate}>
+              <Plus />投稿
+            </button>
+          )}
         </div>
 
-        {/* 絞り込みタブ（すべて/全体/個別 ＋ 部門があれば部門タブ） */}
-        {(
-          <div className="flex gap-2 overflow-x-auto" style={{ WebkitOverflowScrolling: 'touch', marginTop: '0.75rem', paddingBottom: '0.25rem' }}>
-            {[{ key: 'all', label: 'すべて' }, { key: 'organization', label: '全体' }, { key: 'members', label: '個別' }, ...departments.map(d => ({ key: d, label: d }))].map(opt => {
-              const active = deptFilter === opt.key;
-              return (
-                <button
-                  key={opt.key}
-                  type="button"
-                  onClick={() => setDeptFilter(opt.key)}
-                  className="flex-shrink-0 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap"
-                  style={{
-                    border: active ? '1px solid var(--color-blue-600)' : '1px solid #e5e7eb',
-                    backgroundColor: active ? 'var(--color-blue-600)' : '#f3f4f6',
-                    color: active ? '#ffffff' : '#374151',
-                    transition: 'background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease',
-                  }}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-        )}
+        {/* 絞り込み（すべて/全体/個別 ＋ 部門があれば部門） */}
+        <div className="kw-chips is-white is-scroll" style={{ margin: '0 -16px', padding: '0 16px' }}>
+          {[{ key: 'all', label: 'すべて' }, { key: 'organization', label: '全体' }, { key: 'members', label: '個別' }, ...departments.map(d => ({ key: d, label: d }))].map(opt => (
+            <button
+              key={opt.key}
+              type="button"
+              className={`kw-chip${deptFilter === opt.key ? ' is-on' : ''}`}
+              aria-pressed={deptFilter === opt.key}
+              onClick={() => setDeptFilter(opt.key)}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* 一覧 */}
-      <div ref={listScrollRef} className="flex-1 overflow-y-auto flex flex-col">
+      <div ref={listScrollRef} style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', padding: '14px 16px 32px' }}>
         {(loading || !accessReady) ? (
-          <div className="flex-1 flex items-center justify-center"><Loader2 className="w-6 h-6 animate-spin text-blue-500" /></div>
+          <div style={{ flex: 1, display: 'grid', placeItems: 'center', color: 'var(--kw-sub)' }}><Loader2 className="animate-spin" /></div>
         ) : filteredPosts.length === 0 ? (
-          <div className="flex-1 flex flex-col items-center justify-center text-center px-4">
-            <div className="w-16 h-16 bg-blue-50 rounded-2xl flex items-center justify-center mb-3">
-              <MessageSquare className="w-8 h-8 text-blue-500" />
-            </div>
-            <p className="text-gray-700 font-medium text-sm">{(search || deptFilter !== 'all') ? '該当する投稿がありません' : 'まだ投稿はありません'}</p>
-            {!search && deptFilter === 'all' && <p className="text-gray-500 text-xs mt-1">「投稿」から最初の投稿を作成できます</p>}
+          <div style={{ flex: 1, display: 'grid', placeItems: 'center', color: 'var(--kw-sub)', fontSize: 15 }}>
+            {(search || deptFilter !== 'all') ? '該当する投稿がありません' : 'まだ投稿はありません'}
           </div>
         ) : (
-          <div className="p-3 space-y-3">
-            {filteredPosts.map(p => (
-              <div
-                key={p.id}
-                onClick={() => openDetail(p)}
-                className={`rounded-xl p-4 shadow-sm cursor-pointer active:bg-gray-50 transition-colors ${p.pinned ? 'bg-amber-50/60 ring-1 ring-amber-200' : 'bg-white'}`}
-              >
-                <div className="flex items-start justify-between gap-2 mb-1.5">
-                  <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-                    {p.visibility === 'department'
-                      ? getPostDepartments(p).map(d => (
-                          <span key={d} className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] bg-amber-100 text-amber-700 rounded-full"><Users style={{ width: '11px', height: '11px' }} />{d}</span>
-                        ))
-                      : p.visibility === 'members'
-                        ? (() => {
-                            const ids = getPostMemberIds(p);
-                            const first = ids.length > 0 ? (memberNameById.get(ids[0]) || 'メンバー') : '';
-                            return (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] bg-purple-100 text-purple-700 rounded-full">
-                                <User style={{ width: '11px', height: '11px' }} />個別: {first}{ids.length > 1 ? ` 他${ids.length - 1}名` : ''}
-                              </span>
-                            );
-                          })()
-                        : <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] bg-blue-100 text-blue-700 rounded-full"><Globe style={{ width: '11px', height: '11px' }} />全体</span>}
+          <div className="kw-swap" key={deptFilter} style={{ display: 'flex', flexDirection: 'column', gap: 12, flex: 'none' }}>
+            {filteredPosts.map(p => {
+              const thumbUrl = p.image_urls?.[0];
+              return (
+                <div
+                  key={p.id}
+                  role="button"
+                  tabIndex={0}
+                  className="kw-card kw-press"
+                  style={{ gap: 10, cursor: 'pointer' }}
+                  onClick={() => openDetail(p)}
+                  onKeyDown={e => { if (e.key === 'Enter') openDetail(p); }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, minHeight: 24 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', flex: 1, minWidth: 0 }}>
+                      {p.visibility === 'department'
+                        ? getPostDepartments(p).map(d => <span key={d} className="kw-pill is-info">{d}</span>)
+                        : p.visibility === 'members'
+                          ? (() => {
+                              const ids = getPostMemberIds(p);
+                              const first = ids.length > 0 ? (memberNameById.get(ids[0]) || 'メンバー') : '';
+                              return <span className="kw-pill is-wait">個別: {first}{ids.length > 1 ? ` 他${ids.length - 1}名` : ''}</span>;
+                            })()
+                          : <span className="kw-pill">全体</span>}
+                    </div>
+                    {isAdmin && !readOnlyYear ? (
+                      <button
+                        aria-label={p.pinned ? 'ピン留めを解除' : 'ピン留め'}
+                        aria-pressed={!!p.pinned}
+                        style={{ width: 36, height: 36, margin: '-6px -8px -6px 0', display: 'grid', placeItems: 'center', borderRadius: '50%', color: p.pinned ? 'var(--kw-p)' : '#C1C6CF', flex: 'none' }}
+                        onClick={(e) => { e.stopPropagation(); handleTogglePin(p); }}
+                      >
+                        <Pin className={pulsedPinId === p.id ? 'animate-pin-pulse' : ''} style={{ width: 18, height: 18, fill: p.pinned ? 'currentColor' : 'none' }} />
+                      </button>
+                    ) : p.pinned ? (
+                      <span style={{ color: 'var(--kw-p)', display: 'inline-flex', flex: 'none' }} aria-label="ピン留め中">
+                        <Pin style={{ width: 18, height: 18, fill: 'currentColor' }} />
+                      </span>
+                    ) : null}
                   </div>
-                  {isAdmin && (
-                    <button
-                      onClick={(e) => { e.stopPropagation(); handleTogglePin(p); }}
-                      className={`flex-shrink-0 p-1 rounded-full ${p.pinned ? 'text-amber-600' : 'text-gray-300 hover:text-gray-500'}`}
-                      title={p.pinned ? 'ピン留めを解除' : 'ピン留め'}
-                    >
-                      <Pin className={`w-4 h-4 ${pulsedPinId === p.id ? 'animate-pin-pulse' : ''}`} style={p.pinned ? { fill: 'currentColor' } : undefined} />
-                    </button>
-                  )}
+                  <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start' }}>
+                    <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      <b className="kw-ellip" style={{ fontSize: 16 }}>{p.title}</b>
+                      {p.content && (
+                        <span style={{ fontSize: 14, color: '#414856', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{p.content}</span>
+                      )}
+                    </div>
+                    {thumbUrl ? (
+                      <img src={thumbUrl} alt="" loading="lazy" style={{ width: 64, height: 64, borderRadius: 14, objectFit: 'cover', flex: 'none', background: 'var(--kw-fill)' }} />
+                    ) : (p.image_paths && p.image_paths.length > 0) ? (
+                      <span style={{ width: 64, height: 64, borderRadius: 14, background: 'var(--kw-fill)', color: '#A3A9B5', display: 'grid', placeItems: 'center', flex: 'none' }}><ImageIcon /></span>
+                    ) : null}
+                  </div>
+                  <span className="kw-sub">{p.created_by_name || 'メンバー'} ・ {formatWhen(p.created_at)}</span>
                 </div>
-                <h3 className="text-gray-900 font-bold text-sm mb-1 break-words line-clamp-1">{p.title}</h3>
-                {p.content && <p className="text-xs text-gray-600 mb-2 break-words line-clamp-2 whitespace-pre-wrap">{p.content}</p>}
-                <div className="flex items-center gap-3 text-[11px] text-gray-400">
-                  {p.image_paths && p.image_paths.length > 0 && (
-                    <span className="flex items-center gap-1"><ImagePlus className="w-3 h-3" />{p.image_paths.length}</span>
-                  )}
-                  <span>{p.created_by_name || 'メンバー'}</span>
-                  <span className="flex items-center gap-1"><Calendar className="w-3 h-3" />{formatDate(p.created_at)}</span>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

@@ -68,115 +68,84 @@ export function UpdatePasswordForm({ onSwitchToLogin }: UpdatePasswordFormProps)
     }
   };
 
+  const shell: React.CSSProperties = { background: 'transparent', overflow: 'visible', width: '100%', maxWidth: 480, margin: '0 auto' };
+
   if (isSuccess) {
     return (
-      <div>
-        <div className="text-center mb-6">
-          <h2 className="text-gray-900 mb-2">パスワードを更新しました</h2>
-          <p className="text-gray-600">
-            新しいパスワードでログインしてください
-          </p>
-        </div>
-
-        <div className="bg-white rounded-2xl shadow-xl p-8">
-          <div className="text-center">
-            <div className="inline-flex items-center justify-center w-16 h-16 bg-green-100 rounded-full mb-4">
-              <CheckCircle className="w-8 h-8 text-green-600" />
-            </div>
-            <p className="text-gray-700 mb-6">
-              パスワードが正常に更新されました。
-            </p>
-            <button
-              onClick={onSwitchToLogin}
-              className="w-full bg-gradient-to-r from-blue-500 to-indigo-600 text-white py-3 rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg"
-            >
-              ログイン画面へ
-            </button>
+      <div className="kw" style={shell}>
+        <div className="kw-card" style={{ textAlign: 'center', alignItems: 'center' }}>
+          <div className="kw-ic is-ok" style={{ width: 64, height: 64 }}>
+            <CheckCircle style={{ width: 32, height: 32 }} />
           </div>
+          <h2 style={{ fontSize: 22, fontWeight: 700 }}>パスワードを更新しました</h2>
+          <p className="kw-sub">新しいパスワードでログインしてください</p>
+          <button type="button" onClick={onSwitchToLogin} className="kw-btn is-primary is-block">
+            ログイン画面へ
+          </button>
         </div>
       </div>
     );
   }
 
   return (
-    <div>
-      <div className="text-center mb-6">
-        <h2 className="text-gray-900 mb-2">新しいパスワードを設定</h2>
-        <p className="text-gray-600">
-          新しいパスワードを入力してください
-        </p>
-      </div>
+    <div className="kw" style={shell}>
+      <div className="kw-card">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <h2 style={{ fontSize: 22, fontWeight: 700 }}>新しいパスワードを設定</h2>
+          <p className="kw-sub">新しいパスワードを入力してください（8文字以上）</p>
+        </div>
 
-      <div className="bg-white rounded-2xl shadow-xl p-8">
-        <form onSubmit={handleSubmit} className="space-y-5">
-          <div>
-            <label htmlFor="new-password" className="block text-gray-700 mb-2">
-              新しいパスワード
-            </label>
-            <div className="relative">
-              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                <Lock className="h-5 w-5 text-gray-400" />
+        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div className="kw-field">
+            <label htmlFor="new-password">新しいパスワード</label>
+            <div style={{ position: 'relative' }}>
+              <div style={{ position: 'absolute', left: 16, top: 0, bottom: 0, display: 'flex', alignItems: 'center', pointerEvents: 'none', color: '#A3A9B5' }}>
+                <Lock style={{ width: 20, height: 20 }} />
               </div>
               <input
                 id="new-password"
                 type="password"
                 value={password}
                 onChange={(e) => handleChange('password', e.target.value)}
-                className={`block w-full pl-10 pr-3 py-3 border rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all ${
-                  errors.password ? 'border-red-500' : 'border-gray-300'
-                }`}
+                className="kw-input"
+                style={{ paddingLeft: 48, ...(errors.password ? { boxShadow: 'inset 0 0 0 2px var(--kw-ng)' } : null) }}
                 placeholder="8文字以上"
                 required
               />
             </div>
             {errors.password && (
-              <p className="mt-1 text-red-500">{errors.password}</p>
+              <div className="kw-hint" style={{ color: 'var(--kw-ng)' }}>{errors.password}</div>
             )}
           </div>
-
-          <div>
-            <label htmlFor="confirm-new-password" className="block text-gray-700 mb-2">
-              パスワード（確認）
-            </label>
-            <div className="relative">
-              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                <Lock className="h-5 w-5 text-gray-400" />
+          <div className="kw-field">
+            <label htmlFor="confirm-new-password">パスワード（確認）</label>
+            <div style={{ position: 'relative' }}>
+              <div style={{ position: 'absolute', left: 16, top: 0, bottom: 0, display: 'flex', alignItems: 'center', pointerEvents: 'none', color: '#A3A9B5' }}>
+                <Lock style={{ width: 20, height: 20 }} />
               </div>
               <input
                 id="confirm-new-password"
                 type="password"
                 value={confirmPassword}
                 onChange={(e) => handleChange('confirmPassword', e.target.value)}
-                className={`block w-full pl-10 pr-3 py-3 border rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all ${
-                  errors.confirmPassword ? 'border-red-500' : 'border-gray-300'
-                }`}
+                className="kw-input"
+                style={{ paddingLeft: 48, ...(errors.confirmPassword ? { boxShadow: 'inset 0 0 0 2px var(--kw-ng)' } : null) }}
                 placeholder="パスワードを再入力"
                 required
               />
             </div>
             {errors.confirmPassword && (
-              <p className="mt-1 text-red-500">{errors.confirmPassword}</p>
+              <div className="kw-hint" style={{ color: 'var(--kw-ng)' }}>{errors.confirmPassword}</div>
             )}
           </div>
 
-          <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
-            <p className="text-gray-700">
-              <span className="block mb-1">パスワードの要件：</span>
-              <span className="block">• 8文字以上</span>
-            </p>
-          </div>
-
           {errors.submit && (
-            <div className="bg-red-50 border border-red-200 rounded-lg p-4">
-              <p className="text-red-800">{errors.submit}</p>
+            <div className="kw-note" style={{ background: 'var(--kw-ng-soft)', color: 'var(--kw-ng)' }}>
+              {errors.submit}
             </div>
           )}
 
-          <button
-            type="submit"
-            disabled={isLoading}
-            className="w-full bg-gradient-to-r from-blue-500 to-indigo-600 text-white py-3 rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
-          >
+          <button type="submit" disabled={isLoading} className="kw-btn is-primary is-block">
             {isLoading ? '更新中...' : 'パスワードを更新'}
           </button>
         </form>

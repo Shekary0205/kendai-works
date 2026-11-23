@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { ArrowLeft, Plus, Loader2, Wallet, CheckCircle2, XCircle, Clock, ChevronRight, FileText, Trash2, Download, Camera, ImagePlus, X, Receipt, RotateCcw, AlertTriangle, Settings, Tag, Pencil, HandCoins } from 'lucide-react';
+import { ArrowLeft, Plus, Loader2, Wallet, CheckCircle2, XCircle, Clock, ChevronRight, FileText, Trash2, Download, Camera, ImagePlus, X, Receipt, RotateCcw, AlertTriangle, Settings, Tag, Pencil, HandCoins, ChevronLeft, MoreHorizontal, Check } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { fetchSWR, getCached, updateCachedData } from '../utils/dataCache';
 import { authedFetch } from '../utils/authedFetch';
 import { useScrollMemory } from '../hooks/useScrollMemory';
+import { createPortal } from 'react-dom';
+import { withFiscalYear, PastYearNote, type FiscalYearState } from './FiscalYear';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import {
   useIncomeReports, createIncomeForm, incomeFormFromReport, buildIncomePayload, methodLabel,
@@ -137,6 +139,14 @@ interface AccountingManagementProps {
   currentUserName: string;
   currentUserRole: 'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager';
   onBack: () => void;
+  /** 一覧の上部に置く、ほかのタブと共通の部品(団体名の切り替え、更新、通知) */
+  headerLeft?: React.ReactNode;
+  headerRight?: React.ReactNode;
+  /** 一覧以外の画面を開いているかを親へ知らせる(下のメニューバーを隠すため) */
+  onModalOpenChange?: (open: boolean) => void;
+  /** 年度（過去の年度を見ているときは見るだけにする。支出伺いは決算まで進められる） */
+  fiscal?: FiscalYearState | null;
+  onOpenFiscalYear?: () => void;
   initialExpenseId?: string | null;
   onInitialExpenseHandled?: () => void;
 }
@@ -162,18 +172,30 @@ const CATEGORY_COLOR_PRESETS = ['#3B82F6', '#6366F1', '#8B5CF6', '#EC4899', '#EF
 const DEFAULT_CATEGORY_COLOR = CATEGORY_COLOR_PRESETS[0];
 const isHexColor = (c: unknown): c is string => typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c);
 
-// カテゴリのラベル表示（支出伺い一覧・詳細・設定モーダル共通）
-// ※ index.css は静的ビルド済みでカテゴリごとの色クラスは無いため、色はインライン style で指定する
+// 新デザインの画面の外枠と、ラベル: 値 の1行
+const accRoot: React.CSSProperties = { overflow: 'visible', minHeight: '100%', maxWidth: 672, margin: '0 auto', background: 'transparent' };
+// 画面下に張り付く操作バー
+// 上のバーはスクロールしても上に残す(ほかのタブと同じ)
+const accTop: React.CSSProperties = { position: 'sticky', top: 'env(safe-area-inset-top, 0px)', zIndex: 3, background: 'var(--kw-bg)', boxShadow: '0 -80px 0 0 var(--kw-bg)' };
+const accBar: React.CSSProperties = { position: 'sticky', bottom: 0, background: 'linear-gradient(to top, var(--kw-bg) 70%, transparent)', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))', zIndex: 2 };
+const accKv = (label: string, value: React.ReactNode) => (
+  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, fontSize: 15 }}>
+    <span style={{ color: 'var(--kw-sub)', flex: 'none' }}>{label}</span>
+    <b className="kw-num" style={{ fontWeight: 600, textAlign: 'right', minWidth: 0, overflowWrap: 'anywhere' }}>{value}</b>
+  </div>
+);
+
+// カテゴリのラベル表示（支出伺い一覧・詳細・設定共通）。色はカテゴリごとなのでインライン style で指定する
 function CategoryChip({ name, color, className = '' }: { name: string; color: string; className?: string }) {
   const safe = isHexColor(color) ? color : DEFAULT_CATEGORY_COLOR;
   return (
     <span
-      className={`inline-flex items-center gap-1 px-2 py-1 rounded text-xs min-w-0 ${className}`}
-      style={{ backgroundColor: `${safe}1A`, border: `1px solid ${safe}66`, color: '#374151', maxWidth: '100%' }}
+      className={className}
+      style={{ display: 'inline-flex', alignItems: 'center', gap: 6, height: 24, padding: '0 10px', borderRadius: 999, fontSize: 12, fontWeight: 700, backgroundColor: `${safe}1F`, color: '#2B303A', maxWidth: '100%', minWidth: 0 }}
       title={name}
     >
-      <span className="rounded-full flex-shrink-0" style={{ width: 8, height: 8, backgroundColor: safe }} />
-      <span className="truncate">{name}</span>
+      <span style={{ width: 8, height: 8, borderRadius: '50%', backgroundColor: safe, flex: 'none' }} />
+      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</span>
     </span>
   );
 }
@@ -183,8 +205,9 @@ function CategoryChip({ name, color, className = '' }: { name: string; color: st
 function CategoryColorPicker({ value, onChange }: { value: string; onChange: (color: string) => void }) {
   const current = isHexColor(value) ? value : DEFAULT_CATEGORY_COLOR;
   const isPreset = CATEGORY_COLOR_PRESETS.some(c => c.toLowerCase() === current.toLowerCase());
+  const ring = '0 0 0 3px #fff, 0 0 0 5px #15171C';
   return (
-    <div className="flex items-center gap-2 flex-wrap">
+    <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: 5 }}>
       {CATEGORY_COLOR_PRESETS.map((c) => {
         const selected = c.toLowerCase() === current.toLowerCase();
         return (
@@ -192,26 +215,25 @@ function CategoryColorPicker({ value, onChange }: { value: string; onChange: (co
             key={c}
             type="button"
             onClick={() => onChange(c)}
-            className={`w-6 h-6 rounded-full flex-shrink-0 ${selected ? 'ring-2 ring-offset-2 ring-gray-400' : ''}`}
-            style={{ backgroundColor: c }}
+            style={{ width: 28, height: 28, borderRadius: '50%', flex: 'none', padding: 0, border: 0, cursor: 'pointer', boxShadow: selected ? ring : 'none' }}
             title={c}
             aria-label={`色 ${c}`}
             aria-pressed={selected}
-          />
+          >
+            <span style={{ display: 'block', width: 28, height: 28, borderRadius: '50%', backgroundColor: c }} />
+          </button>
         );
       })}
-      {/* カスタム色: 丸いボタンの上に透明な color input を重ねる（.opacity-0 は index.css に無いので inline） */}
+      {/* カスタム色: 丸いボタンの上に透明な color input を重ねる */}
       <label
-        className={`w-6 h-6 rounded-full flex-shrink-0 relative overflow-hidden cursor-pointer ${!isPreset ? 'ring-2 ring-offset-2 ring-gray-400' : ''}`}
-        style={{ background: !isPreset ? current : 'conic-gradient(#EF4444, #F59E0B, #22C55E, #06B6D4, #6366F1, #EC4899, #EF4444)' }}
+        style={{ width: 28, height: 28, borderRadius: '50%', flex: 'none', position: 'relative', overflow: 'hidden', cursor: 'pointer', boxShadow: !isPreset ? ring : 'none', background: !isPreset ? current : 'conic-gradient(#EF4444, #F59E0B, #22C55E, #06B6D4, #6366F1, #EC4899, #EF4444)' }}
         title="カスタム色"
       >
         <input
           type="color"
           value={current.toLowerCase()}
           onChange={(e) => onChange(e.target.value)}
-          className="absolute inset-0 cursor-pointer"
-          style={{ opacity: 0, width: '100%', height: '100%' }}
+          style={{ position: 'absolute', inset: 0, opacity: 0, width: '100%', height: '100%', cursor: 'pointer' }}
           aria-label="カスタム色を選ぶ"
         />
       </label>
@@ -241,16 +263,11 @@ function ExcelPagesNotice({ docLabel, rowLabel, rowCount, rowsPerPage }: {
     return `${i + 1}枚目: ${start}〜${end}件目`;
   }).join(' ／ ');
   return (
-    <div className="rounded-lg flex items-start gap-2" style={{ backgroundColor: '#fffbeb', border: '1px solid #fcd34d', padding: '12px' }}>
-      <AlertTriangle className="w-4 h-4 flex-shrink-0" style={{ color: '#d97706', marginTop: '2px' }} />
-      <div className="min-w-0">
-        <p style={{ fontSize: '13px', fontWeight: 700, color: '#92400e' }}>
-          {docLabel}は全{pages}枚（シート）に分かれます
-        </p>
-        <p className="break-words" style={{ fontSize: '12px', color: '#78350f', marginTop: '4px', lineHeight: 1.6 }}>
-          {rowLabel}が{rowCount}件あり、1枚に入る{rowsPerPage}件を超えるため、Excelファイルは{pages}枚のシートに分かれて出力されます。2枚目以降のシートも忘れずにご確認・印刷してください。
-        </p>
-        <p className="break-words" style={{ fontSize: '11px', color: '#92400e', marginTop: '4px' }}>{breakdown}</p>
+    <div className="kw-note" style={{ alignItems: 'flex-start' }}>
+      <AlertTriangle style={{ flex: 'none', marginTop: 2 }} />
+      <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+        <b style={{ fontSize: 14 }}>{docLabel}は全{pages}枚に分かれます</b>
+        <span style={{ fontSize: 12, overflowWrap: 'anywhere' }}>{breakdown}</span>
       </div>
     </div>
   );
@@ -263,12 +280,24 @@ export function AccountingManagement({
   currentUserName,
   currentUserRole,
   onBack,
+  headerLeft,
+  headerRight,
+  onModalOpenChange,
+  fiscal,
+  onOpenFiscalYear,
   initialExpenseId,
   onInitialExpenseHandled,
 }: AccountingManagementProps) {
   const [view, setView] = useState<ViewType>('list');
+  // 過去の年度を見ているか（一覧の取得先に年度を付け、登録や編集の入口を出さない）
+  const readOnlyYear = !!fiscal?.isPast;
+  // 一覧から別の画面へ移っている間は、ほかのタブと同じように下のメニューバーを隠してもらう
+  useEffect(() => {
+    onModalOpenChange?.(view !== 'list');
+  }, [view]);
+  useEffect(() => () => onModalOpenChange?.(false), []);
   // 予算項目: キャッシュから初期値を同期取得
-  const budgetItemsCacheUrl = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/accounting/${organizationId}/budget-items`;
+  const budgetItemsCacheUrl = withFiscalYear(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/accounting/${organizationId}/budget-items`, fiscal);
   const initialBudgetItems = (() => {
     const c = getCached<any>(budgetItemsCacheUrl);
     return c?.data?.items || [];
@@ -291,7 +320,13 @@ export function AccountingManagement({
   // 会計設定モーダル（会計管理ヘッダー右上の歯車ボタン）: カテゴリ管理と予算項目登録
   // 'home' = 設定トップ（予算項目登録ボタン＋カテゴリ管理）、'addBudget' = 予算項目登録フォーム
   const [showSettingsModal, setShowSettingsModal] = useState(false);
-  const [settingsPage, setSettingsPage] = useState<'home' | 'addBudget'>('home');
+  const [settingsPage, setSettingsPage] = useState<'home' | 'addBudget' | 'categories'>('home');
+  // 新デザイン: 予算項目の操作（承認・却下・削除申請など）の窓
+  const [budgetSheet, setBudgetSheet] = useState<BudgetItem | null>(null);
+  const budgetSheetModal = useAnimatedModal(!!budgetSheet, () => setBudgetSheet(null));
+  // 新デザイン: 支出伺い詳細の「…」の操作
+  const [expenseMenu, setExpenseMenu] = useState(false);
+  const expenseMenuModal = useAnimatedModal(expenseMenu, () => setExpenseMenu(false));
   // 開閉アニメーション＋戻るボタンで閉じる制御は useAnimatedModal に委譲（独自の pushState は書かない）。
   // 閉じる操作は settingsModal.requestClose() に統一する（閉じアニメ後に onClose が呼ばれ、ページも 'home' に戻る）
   const settingsModal = useAnimatedModal(showSettingsModal, () => {
@@ -350,6 +385,7 @@ export function AccountingManagement({
 
   // 決算終了の確認パネル（お釣り・決算額は買い出し記録から自動算出）
   const [showSettlementForm, setShowSettlementForm] = useState(false);
+  const settleModal = useAnimatedModal(showSettlementForm, () => setShowSettlementForm(false));
   const [settling, setSettling] = useState(false);
 
   // 領収書追加（登録後）
@@ -377,7 +413,7 @@ export function AccountingManagement({
   const isOwnBlocked = (ownerId: string | null | undefined) => ownerId === currentUserId && !noOtherApprover;
   const isOwnDeleteBlocked = (requesterId: string | null | undefined) => requesterId === currentUserId && !noOtherAdmin;
   // カテゴリ（ラベル）の管理と会計設定モーダルを使えるのは管理者と会計担当
-  const canManageCategories = isAdmin || isAccountant;
+  const canManageCategories = (isAdmin || isAccountant) && !readOnlyYear;
   // 支出伺いを編集（修正して再提出）できるか: 管理者・会計担当のみ、かつ編集できる状態のとき
   const canEditExpense = (e: ExpenseRequest) =>
     EDITABLE_EXPENSE_STATUSES.includes(e.status) && (isAdmin || isAccountant);
@@ -437,7 +473,7 @@ export function AccountingManagement({
   const purchaseReceiptCameraRef = useRef<HTMLInputElement>(null);
 
   // 収入（収入報告書）: 一覧と API 呼び出しは useIncomeReports、画面遷移はこのコンポーネントで管理する
-  const incomeApi = useIncomeReports(apiBase);
+  const incomeApi = useIncomeReports(apiBase, withFiscalYear(`${apiBase}/incomes`, fiscal));
   const [selectedIncome, setSelectedIncome] = useState<IncomeReport | null>(null);
   // 収入登録フォームの下書き（登録画面を戻るで離れても入力内容を残す）と、編集中の収入報告・編集フォーム
   const [incomeForm, setIncomeForm] = useState<IncomeFormState>(createIncomeForm);
@@ -471,7 +507,7 @@ export function AccountingManagement({
       };
 
       await fetchSWR<any>(
-        `${apiBase}/budget-items`,
+        budgetItemsCacheUrl,
         init,
         { onCached: apply, onFresh: apply }
       ).then(apply).catch(() => { setLoading(false); });
@@ -491,7 +527,7 @@ export function AccountingManagement({
     setSearchError(false);
     (async () => {
       try {
-        const response = await authedFetch(`${apiBase}/expenses`, { signal: controller.signal });
+        const response = await authedFetch(withFiscalYear(`${apiBase}/expenses`, fiscal), { signal: controller.signal });
         if (!response.ok) throw new Error('Expenses search failed');
         const result = await response.json();
         if (!Array.isArray(result.expenses)) throw new Error('Invalid expenses');
@@ -2014,19 +2050,19 @@ export function AccountingManagement({
   const statusBadge = (status: string) => {
     switch (status) {
       case 'settlement_pending':
-        return <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-blue-100 text-blue-700"><Clock className="w-3 h-3" />決算待ち</span>;
+        return <span className="kw-pill is-info">決算待ち</span>;
       case 'settlement_review':
-        return <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-amber-100 text-amber-700"><Clock className="w-3 h-3" />決算承認待ち</span>;
+        return <span className="kw-pill is-wait">決算承認待ち</span>;
       case 'settled':
-        return <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-purple-100 text-purple-700"><CheckCircle2 className="w-3 h-3" />決算済み</span>;
+        return <span className="kw-pill is-ok">決算済み</span>;
       case 'approved':
-        return <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-green-100 text-green-700"><CheckCircle2 className="w-3 h-3" />承認済</span>;
+        return <span className="kw-pill is-ok">承認済</span>;
       case 'rejected':
-        return <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-red-100 text-red-700"><XCircle className="w-3 h-3" />却下</span>;
+        return <span className="kw-pill is-ng">却下</span>;
       case 'delete_requested':
-        return <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-orange-100 text-orange-700"><Trash2 className="w-3 h-3" />削除待ち</span>;
+        return <span className="kw-pill is-ng">削除待ち</span>;
       default:
-        return <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-yellow-100 text-yellow-700"><Clock className="w-3 h-3" />承認待ち</span>;
+        return <span className="kw-pill is-wait">承認待ち</span>;
     }
   };
 
@@ -2037,19 +2073,19 @@ export function AccountingManagement({
   const expenseStatusBadge = (expense: ExpenseRequest) => {
     // 決算済みで決算報告書を提出済みなら、業務フローの最終段階をステータスとして表示する
     if (expense.status === 'settled' && expense.workflow_stage === 'report_submitted') {
-      return <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs" style={{ backgroundColor: '#e0e7ff', color: '#4338ca' }}><CheckCircle2 className="w-3 h-3" />決算報告提出済み</span>;
+      return <span className="kw-pill is-ok">決算報告提出済み</span>;
     }
     // 編集して再提出された承認待ちは、承認者が分かるよう「（再提出）」を付ける（色は通常の承認待ちと同じ）
     if (expense.status === 'pending' && expense.resubmitted_at) {
-      return <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-yellow-100 text-yellow-700 whitespace-nowrap flex-shrink-0"><Clock className="w-3 h-3" />承認待ち（再提出）</span>;
+      return <span className="kw-pill is-wait">承認待ち（再提出）</span>;
     }
     if (expense.status !== 'settlement_pending') return statusBadge(expense.status);
     if (expense.workflow_stage === 'received') {
-      return <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-green-100 text-green-700"><Receipt className="w-3 h-3" />買い出し中</span>;
+      return <span className="kw-pill is-ok">買い出し中</span>;
     }
     // 段階未設定（旧データ）はフローの先頭「印刷待ち」として扱う
     const label = workflowStageIndex(expense.workflow_stage) >= 0 ? WORKFLOW_STAGES[workflowStageIndex(expense.workflow_stage)].label : '印刷待ち';
-    return <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-blue-100 text-blue-700"><Clock className="w-3 h-3" />{label}</span>;
+    return <span className="kw-pill is-info">{label}</span>;
   };
 
   // 予算項目の支出伺い件数バッジ
@@ -2060,23 +2096,11 @@ export function AccountingManagement({
     const settlementReview = item.settlement_review_count || 0;
     if (pending === 0 && settlementPending === 0 && settlementReview === 0) return null;
     return (
-      <div className="flex items-center gap-1 flex-wrap">
-        {pending > 0 && (
-          <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-yellow-100 text-yellow-700">
-            <Clock className="w-3 h-3" />承認待ち {pending}
-          </span>
-        )}
-        {settlementPending > 0 && (
-          <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-blue-100 text-blue-700">
-            <Clock className="w-3 h-3" />決算待ち {settlementPending}
-          </span>
-        )}
-        {settlementReview > 0 && (
-          <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-amber-100 text-amber-700">
-            <Clock className="w-3 h-3" />決算承認待ち {settlementReview}
-          </span>
-        )}
-      </div>
+      <>
+        {pending > 0 && <span className="kw-pill is-wait">承認待ち {pending}</span>}
+        {settlementPending > 0 && <span className="kw-pill is-info">決算待ち {settlementPending}</span>}
+        {settlementReview > 0 && <span className="kw-pill is-wait">決算承認待ち {settlementReview}</span>}
+      </>
     );
   };
 
@@ -2495,582 +2519,321 @@ export function AccountingManagement({
 
   // ===== ビュー: 予算項目一覧 =====
   if (view === 'list') {
+    const sheetItem = budgetSheet ? (budgetItems.find(b => b.id === budgetSheet.id) || budgetSheet) : null;
+    const canAct = (isAccountant || isAdmin) && !readOnlyYear;
     return (
-      <div ref={scrollMemoryRef} key="acc-list" className="max-w-4xl mx-auto animate-view-enter">
-        {/* ヘッダー */}
-        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 mb-6">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-3">
-              <button onClick={onBack} className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
-                <ArrowLeft className="w-5 h-5 text-gray-600" />
-              </button>
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
-                  <Wallet className="w-5 h-5 text-white" />
-                </div>
-                <div>
-                  <h2 className="text-gray-900 font-bold">会計管理</h2>
-                  <p className="text-gray-500 text-sm">{organizationName}</p>
-                </div>
-              </div>
-            </div>
-            {/* ヘッダー右上の設定（歯車）ボタン: 会計設定モーダル（カテゴリ管理・予算項目登録）を開く（管理者・会計担当） */}
-            {canManageCategories && (
-              <button
-                type="button"
-                onClick={() => { setSettingsPage('home'); setShowSettingsModal(true); }}
-                className="p-2 hover:bg-gray-100 rounded-lg transition-colors flex-shrink-0"
-                title="会計設定（カテゴリ・予算項目登録）"
-                aria-label="会計設定"
-              >
-                <Settings className="w-5 h-5 text-gray-600" />
-              </button>
-            )}
-          </div>
-
-          {/* アクションボタン（予算項目登録はヘッダー右上の設定モーダルへ移動した） */}
-          <div className="flex flex-wrap gap-2">
-            <button
-              onClick={() => { pushAccViewState('addExpense'); setView('addExpense'); }}
-              className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all text-sm"
-            >
-              <FileText className="w-4 h-4" />
-              支出伺い登録
+      <div ref={scrollMemoryRef} key="acc-list" className="kw kw-enter" style={accRoot}>
+        <header className="kw-top" style={accTop}>
+          {headerLeft ?? <h1>会計管理</h1>}
+          {/* 会計設定（カテゴリ管理・予算項目登録）を開く（管理者・会計担当） */}
+          {canManageCategories && (
+            <button type="button" className="kw-icon-btn" aria-label="会計設定" onClick={() => { setSettingsPage('home'); setShowSettingsModal(true); }}>
+              <Settings />
             </button>
-            {/* 収入: 収入一覧を開く。協賛金・企画売上などの登録は一覧の「収入登録」から（AccountingIncome.tsx） */}
-            <button
-              onClick={openIncomeList}
-              className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-600 text-white rounded-lg hover:from-green-600 hover:to-emerald-700 transition-all text-sm"
-            >
-              <HandCoins className="w-4 h-4" />
-              収入
-            </button>
-          </div>
-        </div>
-
-        {/* 団体全体の予算・残高サマリー */}
-        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 mb-6">
-          <p className="text-gray-500 text-sm mb-3">団体全体の予算（承認済み予算項目の合計）</p>
-          <div className="grid grid-cols-3 gap-3">
-            <div className="text-center">
-              <p className="text-gray-500 text-xs mb-1">予算</p>
-              <p className="text-gray-900 font-bold text-lg">¥{orgTotalBudget.toLocaleString()}</p>
-            </div>
-            <div className="text-center">
-              <p className="text-gray-500 text-xs mb-1">支出済</p>
-              <p className="text-gray-900 font-bold text-lg">¥{orgTotalSpent.toLocaleString()}</p>
-            </div>
-            <div className="text-center">
-              <p className="text-gray-500 text-xs mb-1">残高</p>
-              <p className="font-bold text-lg" style={{ color: orgRemaining < 0 ? '#dc2626' : '#16a34a' }}>
-                ¥{orgRemaining.toLocaleString()}
-              </p>
-            </div>
-          </div>
-          {orgTotalBudget > 0 && (
-            <div className="mt-3">
-              <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
-                <div
-                  className="h-full rounded-full"
-                  style={{ width: `${Math.min(100, orgUsageRate)}%`, backgroundColor: orgTotalSpent > orgTotalBudget ? '#dc2626' : 'var(--color-blue-500)' }}
-                />
-              </div>
-              <p className="text-gray-400 text-xs mt-1 text-right">使用率 {orgUsageRate}%</p>
-            </div>
           )}
-        </div>
+          {headerRight}
+        </header>
 
-        {/* 予算項目テーブル */}
-        <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
-          {/* 一覧ヘッダー（設定の歯車ボタンは会計管理ヘッダーの右上にある） */}
-          <div className="flex items-center px-4 sm:px-6 py-3 border-b border-gray-200">
-            <h3 className="text-gray-900" style={{ fontWeight: 700 }}>{searchingExpenses ? '支出伺いの検索結果' : '予算項目一覧'}</h3>
+        <main className="kw-body" style={{ gap: 20 }}>
+          <PastYearNote fiscal={fiscal} onOpen={onOpenFiscalYear} />
+          {/* 団体全体の予算・残高（承認済み予算項目の合計） */}
+          <div className="kw-card" style={{ gap: 14 }}>
+            <div>
+              <span className="kw-sub">残高</span>
+              <div className="kw-amount" style={orgRemaining < 0 ? { color: 'var(--kw-ng)' } : undefined}>¥{orgRemaining.toLocaleString()}</div>
+            </div>
+            <div className="kw-bar"><i style={{ width: `${Math.min(100, orgUsageRate)}%`, background: orgTotalSpent > orgTotalBudget ? 'var(--kw-ng)' : undefined }} /></div>
+            <div className="kw-sub kw-num" style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+              <span>支出済 ¥{orgTotalSpent.toLocaleString()}</span>
+              <span>予算 ¥{orgTotalBudget.toLocaleString()}</span>
+            </div>
+            <div style={{ display: 'flex', gap: 10, marginTop: 4 }}>
+              {!readOnlyYear && (
+                <button className="kw-btn is-primary" style={{ flex: 1, padding: '0 12px' }} onClick={() => { pushAccViewState('addExpense'); setView('addExpense'); }}>支出伺い登録</button>
+              )}
+              {/* 収入: 収入一覧を開く。協賛金・企画売上などの登録は一覧の「収入登録」から（AccountingIncome.tsx） */}
+              <button className="kw-btn is-secondary" style={readOnlyYear ? { flex: 1 } : { padding: '0 28px' }} onClick={openIncomeList}>収入</button>
+            </div>
           </div>
-          <div className="px-4 sm:px-6 py-3 border-b border-gray-200">
-            <ExpenseSearchInput value={expenseQuery} onChange={setExpenseQuery} />
-          </div>
-          {searchingExpenses && (
-            <div className="border-b border-gray-200">
+
+          <ExpenseSearchInput value={expenseQuery} onChange={setExpenseQuery} />
+
+          {searchingExpenses ? (
+            <section className="kw-sec kw-swap">
+              <div className="kw-sec-h"><h2>支出伺いの検索結果</h2></div>
               {searchError ? (
-                <div className="p-4 text-center" role="alert">
-                  <p>支出伺いを取得できませんでした</p>
-                  <button type="button" onClick={() => setSearchRetry(n => n + 1)} className="mt-2 text-blue-600">再試行</button>
+                <div className="kw-group" role="alert">
+                  <div className="kw-row">
+                    <span className="kw-row-main"><b>支出伺いを取得できませんでした</b></span>
+                    <button type="button" className="kw-btn is-tonal is-sm" style={{ height: 40 }} onClick={() => setSearchRetry(n => n + 1)}>再試行</button>
+                  </div>
                 </div>
               ) : searchData?.scope !== searchScope ? (
-                <div className="p-4 flex justify-center" role="status" aria-label="検索中">
-                  <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
+                <div role="status" aria-label="検索中" style={{ display: 'grid', placeItems: 'center', padding: 32, color: 'var(--kw-sub)' }}>
+                  <Loader2 className="animate-spin" />
                 </div>
               ) : (() => {
                 const matches = searchData.expenses.filter(e => matchesExpenseSearch(e, expenseQuery));
                 return (
                   <>
-                    <p className="px-4 py-2 text-sm" role="status">{matches.length ? `${matches.length}件` : '該当する支出伺いはありません'}</p>
-                    <div className="space-y-2 p-4" style={{ backgroundColor: 'var(--color-blue-50, #eff6ff)', maxHeight: 480, overflowY: 'auto' }}>
-                      {matches.map(expense => (
-                        <button key={expense.id} type="button" onClick={() => openExpenseDetail(expense)}
-                          className="w-full p-4 text-left bg-white rounded-lg border border-gray-200 hover:bg-gray-50 flex items-center justify-between gap-3">
-                          <div className="min-w-0 flex-1">
-                            <p className="text-gray-900 font-medium truncate">{expense.title}</p>
-                            <p className="text-sm truncate">{expense.budget_item_name} / {expense.created_by_name}</p>
-                          </div>
-                          <div className="flex-shrink-0 text-right">
-                            <p className="text-gray-900 font-medium">{formatCurrency(expense.amount)}</p>
-                            {expenseStatusBadge(expense)}
-                          </div>
-                          <ChevronRight className="w-4 h-4 flex-shrink-0" />
-                        </button>
-                      ))}
-                    </div>
+                    <p className="kw-sub" role="status" style={{ padding: '0 4px' }}>{matches.length ? `${matches.length}件` : '該当する支出伺いはありません'}</p>
+                    {matches.length > 0 && (
+                      <div className="kw-group">
+                        {matches.map(expense => (
+                          <button key={expense.id} type="button" className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => openExpenseDetail(expense)}>
+                            <span className="kw-row-main">
+                              <b className="kw-ellip">{expense.title}</b>
+                              <span className="kw-ellip">{expense.budget_item_name} / {expense.created_by_name}</span>
+                            </span>
+                            <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4, flex: 'none' }}>
+                              <b className="kw-num">{formatCurrency(expense.amount)}</b>
+                              {expenseStatusBadge(expense)}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </>
                 );
               })()}
-            </div>
-          )}
-          {!searchingExpenses && (loading ? (
-            <div className="flex items-center justify-center py-12">
-              <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
-            </div>
-          ) : budgetItems.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-12 px-4">
-              <div className="p-4 bg-gray-100 rounded-full mb-4">
-                <Wallet className="w-8 h-8 text-gray-400" />
-              </div>
-              <p className="text-gray-600 text-center">予算項目がありません</p>
-              {isAdmin && (
-                <p className="text-gray-400 text-sm mt-1 text-center">画面右上の設定（歯車）ボタンから「予算項目登録」を選んで登録してください</p>
-              )}
-            </div>
+            </section>
           ) : (
-            <>
-              {/* デスクトップテーブル */}
-              <div className="hidden md:block overflow-x-auto">
-                <table className="w-full">
-                  <thead>
-                    <tr className="bg-gray-50 border-b border-gray-200">
-                      <th className="text-left px-4 py-3 text-gray-600 text-sm font-medium">項目名</th>
-                      <th className="text-right px-4 py-3 text-gray-600 text-sm font-medium">予算額</th>
-                      <th className="text-right px-4 py-3 text-gray-600 text-sm font-medium">支出済</th>
-                      <th className="text-right px-4 py-3 text-gray-600 text-sm font-medium">残高</th>
-                      <th className="text-center px-4 py-3 text-gray-600 text-sm font-medium">支出伺い</th>
-                      {(isAccountant || isAdmin) && <th className="text-center px-4 py-3 text-gray-600 text-sm font-medium">操作</th>}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {budgetItems.map((item) => {
-                      const clickable = item.status === 'approved' || item.status === 'delete_requested';
-                      return (
-                      <tr
+            <section className="kw-sec kw-swap">
+              <div className="kw-sec-h"><h2>予算項目</h2></div>
+              {loading ? (
+                <div style={{ display: 'grid', placeItems: 'center', padding: 32, color: 'var(--kw-sub)' }}><Loader2 className="animate-spin" /></div>
+              ) : budgetItems.length === 0 ? (
+                <div className="kw-group"><div className="kw-row"><span className="kw-row-main"><span>予算項目がありません</span></span></div></div>
+              ) : (
+                <div className="kw-group">
+                  {budgetItems.map((item) => {
+                    const clickable = item.status === 'approved' || item.status === 'delete_requested';
+                    const badges = budgetItemBadges(item);
+                    // 承認済みでも管理者・会計担当は削除申請ができるので、操作の窓を開くボタンを出す
+                    const hasMenu = canAct && item.status !== 'pending';
+                    return (
+                      <div
                         key={item.id}
-                        onClick={() => clickable && openBudgetDetail(item)}
-                        className={`border-b border-gray-100 ${clickable ? 'hover:bg-gray-50 cursor-pointer' : ''}`}
+                        role="button"
+                        tabIndex={0}
+                        className="kw-row"
+                        style={{ cursor: 'pointer', paddingRight: hasMenu ? 6 : undefined }}
+                        onClick={() => (clickable ? openBudgetDetail(item) : setBudgetSheet(item))}
+                        onKeyDown={(e) => { if (e.key === 'Enter') (clickable ? openBudgetDetail(item) : setBudgetSheet(item)); }}
                       >
-                        <td className="px-4 py-3">
-                          <div className="flex items-center gap-2">
-                            <span className="text-gray-900">{item.name}</span>
-                            {clickable && <ChevronRight className="w-4 h-4 text-gray-400" />}
-                          </div>
-                        </td>
-                        <td className="px-4 py-3 text-right text-gray-900 font-medium">{formatCurrency(item.budget_amount)}</td>
-                        <td className="px-4 py-3 text-right text-gray-600">{item.status === 'approved' ? formatCurrency(item.spent_amount) : '-'}</td>
-                        <td className={`px-4 py-3 text-right font-medium ${item.status === 'approved' ? (item.remaining < 0 ? 'text-red-600' : 'text-blue-600') : 'text-gray-400'}`}>
-                          {item.status === 'approved' ? formatCurrency(item.remaining) : '-'}
-                        </td>
-                        <td className="px-4 py-3 text-center">{budgetItemBadges(item)}</td>
-                        {(isAccountant || isAdmin) && (
-                          <td className="px-4 py-3 text-center" onClick={(e) => e.stopPropagation()}>
-                            {(isAccountant || isAdmin) && item.status === 'pending' && isOwnBlocked(item.created_by) && (
-                              <span className="text-xs text-gray-500">他の担当者の承認待ち</span>
-                            )}
-                            {(isAccountant || isAdmin) && item.status === 'pending' && !isOwnBlocked(item.created_by) && (
-                              <div className="flex items-center justify-center gap-2">
-                                <button
-                                  onClick={() => handleBudgetAction(item.id, 'approve')}
-                                  className="px-3 py-1 bg-green-500 text-white rounded text-xs hover:bg-green-600"
-                                >
-                                  承認
-                                </button>
-                                <button
-                                  onClick={() => handleBudgetAction(item.id, 'reject')}
-                                  className="px-3 py-1 bg-red-500 text-white rounded text-xs hover:bg-red-600"
-                                >
-                                  却下
-                                </button>
-                              </div>
-                            )}
-                            {(isAccountant || isAdmin) && (item.status === 'approved' || item.status === 'rejected') && (
-                              <button
-                                onClick={() => handleBudgetRequestDelete(item.id)}
-                                className="p-1 text-red-400 hover:text-red-600 transition-colors"
-                                title="削除申請"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            )}
-                            {isAdmin && item.status === 'delete_requested' && (
-                              <div className="flex items-center justify-center gap-2">
-                                {!isOwnDeleteBlocked(item.delete_requested_by) && (
-                                  <button
-                                    onClick={() => handleBudgetDeleteAction(item.id, 'approve-delete')}
-                                    className="px-3 py-1 bg-red-500 text-white rounded text-xs hover:bg-red-600"
-                                  >
-                                    削除承認
-                                  </button>
-                                )}
-                                <button
-                                  onClick={() => handleBudgetDeleteAction(item.id, 'reject-delete')}
-                                  className="px-3 py-1 bg-gray-500 text-white rounded text-xs hover:bg-gray-600"
-                                >
-                                  却下
-                                </button>
-                              </div>
-                            )}
-                          </td>
+                        <span className="kw-row-main" style={{ gap: 3 }}>
+                          <b style={{ overflowWrap: 'anywhere' }}>{item.name}</b>
+                          <span className="kw-num">
+                            {item.status === 'approved'
+                              ? `支出済 ${formatCurrency(item.spent_amount)} / ${formatCurrency(item.budget_amount)}`
+                              : `予算 ${formatCurrency(item.budget_amount)}`}
+                          </span>
+                          {badges && <span style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 3 }}>{badges}</span>}
+                        </span>
+                        {item.status === 'approved' && (
+                          <b className="kw-num" style={{ fontSize: 16, flex: 'none', color: item.remaining < 0 ? 'var(--kw-ng)' : undefined }}>{formatCurrency(item.remaining)}</b>
                         )}
-                      </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-
-              {/* モバイルカード */}
-              <div className="md:hidden divide-y divide-gray-100">
-                {budgetItems.map((item) => {
-                  const clickable = item.status === 'approved' || item.status === 'delete_requested';
-                  return (
-                  <div
-                    key={item.id}
-                    onClick={() => clickable && openBudgetDetail(item)}
-                    className={`p-4 ${clickable ? 'active:bg-gray-50 cursor-pointer' : ''}`}
-                  >
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-gray-900 font-medium">{item.name}</span>
-                      {budgetItemBadges(item)}
-                    </div>
-                    <div className="grid grid-cols-3 gap-2 text-sm">
-                      <div>
-                        <p className="text-gray-500">予算額</p>
-                        <p className="text-gray-900 font-medium">{formatCurrency(item.budget_amount)}</p>
-                      </div>
-                      <div>
-                        <p className="text-gray-500">支出済</p>
-                        <p className="text-gray-600">{item.status === 'approved' ? formatCurrency(item.spent_amount) : '-'}</p>
-                      </div>
-                      <div>
-                        <p className="text-gray-500">残高</p>
-                        <p className={`font-medium ${item.status === 'approved' ? (item.remaining < 0 ? 'text-red-600' : 'text-blue-600') : 'text-gray-400'}`}>
-                          {item.status === 'approved' ? formatCurrency(item.remaining) : '-'}
-                        </p>
-                      </div>
-                    </div>
-                    {(isAccountant || isAdmin) && item.status === 'pending' && isOwnBlocked(item.created_by) && (
-                      <p className="text-xs text-gray-500 mt-3">自分が登録した予算項目は、別の管理者・会計担当が承認します</p>
-                    )}
-                    {(isAccountant || isAdmin) && item.status === 'pending' && !isOwnBlocked(item.created_by) && (
-                      <div className="flex gap-2 mt-3" onClick={(e) => e.stopPropagation()}>
-                        <button
-                          onClick={() => handleBudgetAction(item.id, 'approve')}
-                          className="flex-1 py-2 bg-green-500 text-white rounded-lg text-sm hover:bg-green-600"
-                        >
-                          承認
-                        </button>
-                        <button
-                          onClick={() => handleBudgetAction(item.id, 'reject')}
-                          className="flex-1 py-2 bg-red-500 text-white rounded-lg text-sm hover:bg-red-600"
-                        >
-                          却下
-                        </button>
-                      </div>
-                    )}
-                    {(isAccountant || isAdmin) && (item.status === 'approved' || item.status === 'rejected') && (
-                      <div className="flex justify-end mt-2" onClick={(e) => e.stopPropagation()}>
-                        <button
-                          onClick={() => handleBudgetRequestDelete(item.id)}
-                          className="p-1 text-red-400 hover:text-red-600 transition-colors"
-                          title="削除申請"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    )}
-                    {isAdmin && item.status === 'delete_requested' && (
-                      <div className="flex gap-2 mt-3" onClick={(e) => e.stopPropagation()}>
-                        {!isOwnDeleteBlocked(item.delete_requested_by) && (
-                          <button
-                            onClick={() => handleBudgetDeleteAction(item.id, 'approve-delete')}
-                            className="flex-1 py-2 bg-red-500 text-white rounded-lg text-sm hover:bg-red-600"
-                          >
-                            削除承認
+                        {hasMenu ? (
+                          <button type="button" className="kw-icon-btn is-bare" aria-label={`${item.name} の操作`} style={{ color: '#A3A9B5' }} onClick={(e) => { e.stopPropagation(); setBudgetSheet(item); }}>
+                            <MoreHorizontal style={{ width: 20, height: 20 }} />
                           </button>
+                        ) : (
+                          <ChevronRight style={{ width: 18, height: 18, color: '#A3A9B5' }} />
                         )}
-                        <button
-                          onClick={() => handleBudgetDeleteAction(item.id, 'reject-delete')}
-                          className="flex-1 py-2 bg-gray-500 text-white rounded-lg text-sm hover:bg-gray-600"
-                        >
-                          却下
-                        </button>
                       </div>
-                    )}
-                  </div>
-                  );
-                })}
-              </div>
-            </>
-          ))}
-        </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+        </main>
 
-        {/* 会計設定モーダル（管理者・会計担当）: カテゴリ（ラベル）管理と予算項目登録 */}
-        {settingsModal.render && canManageCategories && (
-          <div
-            className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 ${settingsModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
-            onClick={settingsModal.requestClose}
-          >
-            <div
-              className={`bg-white w-full max-w-md rounded-2xl shadow-2xl max-h-[85vh] flex flex-col ${settingsModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
-                <div className="flex items-center gap-2 min-w-0">
-                  {settingsPage === 'addBudget' ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setSettingsPage('home')}
-                        className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
-                        aria-label="設定トップに戻る"
-                      >
-                        <ArrowLeft className="w-5 h-5 text-gray-600" />
-                      </button>
-                      <h3 className="text-gray-900" style={{ fontWeight: 700 }}>予算項目登録</h3>
-                    </>
-                  ) : (
-                    <>
-                      <Settings className="w-5 h-5 text-blue-600" />
-                      <h3 className="text-gray-900" style={{ fontWeight: 700 }}>会計設定</h3>
-                    </>
+        {/* 予算項目の操作（承認・却下・削除申請・削除承認） */}
+        {budgetSheetModal.render && sheetItem && createPortal(
+          <div className={`kw${budgetSheetModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'transparent' }}>
+            <button className="kw-scrim" aria-label="閉じる" onClick={budgetSheetModal.requestClose} />
+            <div className="kw-sheet" style={{ gap: 16, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+              <span className="kw-grab" />
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+                <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start' }}>
+                  {sheetItem.status !== 'approved' && statusBadge(sheetItem.status)}
+                  <h2 style={{ overflowWrap: 'anywhere' }}>{sheetItem.name}</h2>
+                </div>
+                <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={budgetSheetModal.requestClose}><X /></button>
+              </div>
+              <div className="kw-card" style={{ background: 'var(--kw-soft)', gap: 12 }}>
+                {accKv('予算額', formatCurrency(sheetItem.budget_amount))}
+                {sheetItem.status === 'approved' && accKv('支出済', formatCurrency(sheetItem.spent_amount))}
+                {sheetItem.status === 'approved' && accKv('残高', formatCurrency(sheetItem.remaining))}
+                {sheetItem.created_by_name && accKv('登録者', sheetItem.created_by_name)}
+                {sheetItem.status === 'delete_requested' && sheetItem.delete_requested_by_name && accKv('削除申請', sheetItem.delete_requested_by_name)}
+              </div>
+              {sheetItem.description && <p style={{ fontSize: 15, lineHeight: 1.8, whiteSpace: 'pre-wrap', padding: '0 4px' }}>{sheetItem.description}</p>}
+
+              {canAct && sheetItem.status === 'pending' && isOwnBlocked(sheetItem.created_by) && (
+                <p className="kw-sub" style={{ padding: '0 4px' }}>他の担当者の承認待ち</p>
+              )}
+              {canAct && sheetItem.status === 'pending' && !isOwnBlocked(sheetItem.created_by) && (
+                <div style={{ display: 'flex', gap: 10 }}>
+                  <button className="kw-btn is-secondary" style={{ flex: 1 }} onClick={() => { setBudgetSheet(null); handleBudgetAction(sheetItem.id, 'reject'); }}>却下</button>
+                  <button className="kw-btn is-primary" style={{ flex: 1 }} onClick={() => { setBudgetSheet(null); handleBudgetAction(sheetItem.id, 'approve'); }}>承認</button>
+                </div>
+              )}
+              {canAct && (sheetItem.status === 'approved' || sheetItem.status === 'rejected') && (
+                <button className="kw-btn is-danger" onClick={() => { setBudgetSheet(null); handleBudgetRequestDelete(sheetItem.id); }}>
+                  <Trash2 />削除申請
+                </button>
+              )}
+              {isAdmin && sheetItem.status === 'delete_requested' && (
+                <div style={{ display: 'flex', gap: 10 }}>
+                  <button className="kw-btn is-secondary" style={{ flex: 1 }} onClick={() => { setBudgetSheet(null); handleBudgetDeleteAction(sheetItem.id, 'reject-delete'); }}>却下</button>
+                  {!isOwnDeleteBlocked(sheetItem.delete_requested_by) && (
+                    <button className="kw-btn is-danger" style={{ flex: 1 }} onClick={() => { setBudgetSheet(null); handleBudgetDeleteAction(sheetItem.id, 'approve-delete'); }}>削除承認</button>
                   )}
                 </div>
-                <button
-                  type="button"
-                  onClick={settingsModal.requestClose}
-                  className="p-2 hover:bg-gray-100 rounded-full transition-colors"
-                  aria-label="閉じる"
-                >
-                  <X className="w-5 h-5 text-gray-500" />
-                </button>
-              </div>
-
-              <div className="overflow-y-auto px-6 py-4 flex-1">
-                {settingsPage === 'addBudget' ? (
-                  /* 予算項目登録フォーム（旧 addBudget ビューから移植。管理者のみ） */
-                  <div className="space-y-4">
-                    <div>
-                      <label className="block text-gray-700 mb-2">項目名 <span className="text-red-500">*</span></label>
-                      <input
-                        type="text"
-                        value={budgetForm.name}
-                        onChange={(e) => setBudgetForm({ ...budgetForm, name: e.target.value })}
-                        className="w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none"
-                        placeholder="例: 藤龍祭ステージ費用"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-gray-700 mb-2">予算説明</label>
-                      <textarea
-                        value={budgetForm.description}
-                        onChange={(e) => setBudgetForm({ ...budgetForm, description: e.target.value })}
-                        className="w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none resize-none"
-                        rows={3}
-                        placeholder="予算の用途や詳細を入力..."
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-gray-700 mb-2">予算金額 <span className="text-red-500">*</span></label>
-                      <div className="relative">
-                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500">¥</span>
-                        {/* pl-8 は index.css に無いので ¥ の分の左余白は inline で指定 */}
-                        <input
-                          type="number"
-                          value={budgetForm.budgetAmount}
-                          onChange={(e) => setBudgetForm({ ...budgetForm, budgetAmount: e.target.value })}
-                          className="w-full pr-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none"
-                          style={{ paddingLeft: 32 }}
-                          placeholder="0"
-                          min="0"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
-                      <p className="text-blue-700 text-sm">
-                        登録後、会計担当の承認を経て正式に予算項目として登録されます。
-                      </p>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={handleCreateBudget}
-                      disabled={submitting}
-                      className="w-full py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50"
-                    >
-                      {submitting ? '登録中...' : '予算項目を登録'}
-                    </button>
-                  </div>
-                ) : (
-                  <div className="space-y-6">
-                    {/* 予算項目登録（管理者のみ。会計担当は承認側なので登録ボタンは出さない） */}
-                    {isAdmin && (
-                      <section>
-                        <h4 className="text-gray-900 mb-1" style={{ fontWeight: 700 }}>予算項目</h4>
-                        <p className="text-gray-500 text-sm mb-2">新しい予算項目を登録します（会計担当の承認後に有効になります）。</p>
-                        <button
-                          type="button"
-                          onClick={() => setSettingsPage('addBudget')}
-                          className="w-full py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all flex items-center justify-center gap-2"
-                        >
-                          <Plus className="w-4 h-4" />
-                          予算項目登録
-                        </button>
-                      </section>
-                    )}
-
-                    {/* 協賛金領収書の番号（藤龍祭のみ） */}
-                    {receiptsEnabled && <ReceiptNumberSettings apiBase={apiBase} />}
-
-                    {/* カテゴリ（ラベル）管理 */}
-                    <section>
-                      <div className="flex items-center gap-2 mb-1">
-                        <Tag className="w-4 h-4 text-blue-600" />
-                        <h4 className="text-gray-900" style={{ fontWeight: 700 }}>カテゴリ（ラベル）</h4>
-                      </div>
-                      <p className="text-gray-500 text-sm mb-4">支出伺いに付けるラベルです。支出伺い登録時に選択でき、一覧でカテゴリごとに絞り込めます。</p>
-
-                      {/* 追加フォーム: 名前 ＋ 色 ＋ プレビュー */}
-                      <div className="bg-gray-50 rounded-lg p-3 space-y-3 mb-4">
-                        <div className="flex gap-2">
-                          <input
-                            type="text"
-                            value={newCategoryName}
-                            onChange={(e) => setNewCategoryName(e.target.value)}
-                            onKeyDown={(e) => {
-                              // IME の変換確定 Enter（isComposing / keyCode 229）では送信しない。処理中の連打も無視
-                              if (e.key === 'Enter' && !(e.nativeEvent as any).isComposing && e.keyCode !== 229) {
-                                e.preventDefault();
-                                if (newCategoryName.trim() && !addingCategory) handleAddCategory();
-                              }
-                            }}
-                            placeholder="新しいカテゴリ名"
-                            maxLength={30}
-                            className="flex-1 min-w-0 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none bg-white"
-                            style={{ fontSize: '16px' }}
-                          />
-                          <button
-                            type="button"
-                            onClick={handleAddCategory}
-                            disabled={addingCategory || !newCategoryName.trim()}
-                            className="px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 flex items-center gap-1 whitespace-nowrap flex-shrink-0"
-                          >
-                            {addingCategory ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-                            追加
-                          </button>
-                        </div>
-                        <CategoryColorPicker value={newCategoryColor} onChange={setNewCategoryColor} />
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="text-gray-500 text-xs flex-shrink-0">プレビュー:</span>
-                          <CategoryChip name={newCategoryName.trim() || 'カテゴリ名'} color={newCategoryColor} />
-                        </div>
-                      </div>
-
-                      {/* カテゴリ一覧（編集・削除） */}
-                      {categories.length === 0 ? (
-                        <p className="text-gray-400 text-sm text-center py-4">カテゴリがありません。上の入力欄から追加してください。</p>
-                      ) : (
-                        <div className="space-y-2">
-                          {categories.map((cat) => (
-                            editingCategoryId === cat.id ? (
-                              <div key={cat.id} className="p-3 bg-blue-50 border border-blue-200 rounded-lg space-y-3">
-                                <input
-                                  type="text"
-                                  value={editCategoryName}
-                                  onChange={(e) => setEditCategoryName(e.target.value)}
-                                  onKeyDown={(e) => {
-                                    // IME の変換確定 Enter（isComposing / keyCode 229）では保存しない。処理中の連打も無視
-                                    if (e.key === 'Enter' && !(e.nativeEvent as any).isComposing && e.keyCode !== 229) {
-                                      e.preventDefault();
-                                      if (editCategoryName.trim() && !savingCategory) handleSaveCategory();
-                                    }
-                                    if (e.key === 'Escape') cancelEditCategory();
-                                  }}
-                                  maxLength={30}
-                                  placeholder="カテゴリ名"
-                                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none bg-white"
-                                  style={{ fontSize: '16px' }}
-                                  autoFocus
-                                />
-                                <CategoryColorPicker value={editCategoryColor} onChange={setEditCategoryColor} />
-                                <div className="flex items-center justify-between gap-2">
-                                  <CategoryChip name={editCategoryName.trim() || cat.name} color={editCategoryColor} />
-                                  <div className="flex items-center gap-2 flex-shrink-0">
-                                    <button
-                                      type="button"
-                                      onClick={cancelEditCategory}
-                                      disabled={savingCategory}
-                                      className="px-3 py-1 text-sm text-gray-600 hover:bg-gray-100 rounded-lg transition-colors disabled:opacity-50"
-                                    >
-                                      キャンセル
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={handleSaveCategory}
-                                      disabled={savingCategory || !editCategoryName.trim()}
-                                      className="px-3 py-1 text-sm bg-blue-600 text-white rounded-lg transition-colors disabled:opacity-50 flex items-center gap-1"
-                                    >
-                                      {savingCategory && <Loader2 className="w-3 h-3 animate-spin" />}
-                                      保存
-                                    </button>
-                                  </div>
-                                </div>
-                              </div>
-                            ) : (
-                              <div key={cat.id} className="flex items-center justify-between gap-2 p-3 bg-gray-50 rounded-lg">
-                                <CategoryChip name={cat.name} color={cat.color} />
-                                <div className="flex items-center gap-1 flex-shrink-0">
-                                  <button
-                                    type="button"
-                                    onClick={() => startEditCategory(cat)}
-                                    disabled={deletingCategoryId === cat.id}
-                                    className="p-1 text-gray-400 hover:text-blue-600 transition-colors disabled:opacity-50"
-                                    title="編集"
-                                    aria-label={`${cat.name} を編集`}
-                                  >
-                                    <Pencil className="w-4 h-4" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteCategory(cat)}
-                                    disabled={deletingCategoryId === cat.id}
-                                    className="p-1 text-gray-400 hover:text-red-600 transition-colors disabled:opacity-50"
-                                    title="削除"
-                                    aria-label={`${cat.name} を削除`}
-                                  >
-                                    {deletingCategoryId === cat.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-                                  </button>
-                                </div>
-                              </div>
-                            )
-                          ))}
-                        </div>
-                      )}
-                      <p className="text-gray-400 text-xs mt-4">
-                        カテゴリを削除しても支出伺いは削除されません（カテゴリなしになります）。
-                      </p>
-                    </section>
-                  </div>
-                )}
-              </div>
+              )}
             </div>
           </div>
-        )}
+        , document.body)}
+
+        {/* 会計設定（管理者・会計担当）: カテゴリ（ラベル）管理と予算項目登録 */}
+        {settingsModal.render && canManageCategories && createPortal(
+          <div className={`kw${settingsModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'transparent' }}>
+            <button className="kw-scrim" aria-label="閉じる" onClick={settingsModal.requestClose} />
+            <div className="kw-sheet" style={{ height: '90vh', gap: 16, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+              <span className="kw-grab" />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
+                {settingsPage !== 'home' && (
+                  <button type="button" className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="設定トップに戻る" onClick={() => setSettingsPage('home')}><ChevronLeft /></button>
+                )}
+                <h2 style={{ flex: 1 }}>{settingsPage === 'addBudget' ? '予算項目登録' : settingsPage === 'categories' ? 'カテゴリ' : '会計設定'}</h2>
+                <button type="button" className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={settingsModal.requestClose}><X /></button>
+              </div>
+
+              {settingsPage === 'addBudget' ? (
+                /* 予算項目登録フォーム（管理者のみ） */
+                <>
+                  <div className="kw-scroll kw-enter" style={{ flex: 1 }}>
+                    <input type="text" className="kw-input" value={budgetForm.name} onChange={(e) => setBudgetForm({ ...budgetForm, name: e.target.value })} placeholder="項目名" aria-label="項目名" />
+                    <textarea className="kw-input" value={budgetForm.description} onChange={(e) => setBudgetForm({ ...budgetForm, description: e.target.value })} placeholder="予算説明" aria-label="予算説明" style={{ height: 120, padding: '16px 18px', resize: 'none', lineHeight: 1.7 }} />
+                    <div className="kw-form">
+                      <div className="kw-form-row">
+                        <label>予算金額</label>
+                        <span style={{ color: 'var(--kw-sub)', marginLeft: 'auto' }}>¥</span>
+                        <input type="number" inputMode="numeric" aria-label="予算金額" value={budgetForm.budgetAmount} onChange={(e) => setBudgetForm({ ...budgetForm, budgetAmount: e.target.value })} placeholder="0" min="0" style={{ flex: 'none', width: 140 }} />
+                      </div>
+                    </div>
+                  </div>
+                  <button type="button" className="kw-btn is-primary" style={{ flex: 'none' }} onClick={handleCreateBudget} disabled={submitting}>
+                    {submitting ? '登録中...' : '予算項目を登録'}
+                  </button>
+                </>
+              ) : settingsPage === 'categories' ? (
+                <div className="kw-scroll kw-enter" style={{ flex: 1 }}>
+                  {/* 追加: 名前 ＋ 色 */}
+                  <div className="kw-card" style={{ background: 'var(--kw-soft)', gap: 14 }}>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <input
+                        type="text"
+                        className="kw-input"
+                        value={newCategoryName}
+                        onChange={(e) => setNewCategoryName(e.target.value)}
+                        onKeyDown={(e) => {
+                          // IME の変換確定 Enter（isComposing / keyCode 229）では送信しない。処理中の連打も無視
+                          if (e.key === 'Enter' && !(e.nativeEvent as any).isComposing && e.keyCode !== 229) {
+                            e.preventDefault();
+                            if (newCategoryName.trim() && !addingCategory) handleAddCategory();
+                          }
+                        }}
+                        placeholder="新しいカテゴリ名"
+                        aria-label="新しいカテゴリ名"
+                        maxLength={30}
+                        style={{ background: 'var(--kw-surface)', height: 48, flex: 1, minWidth: 0 }}
+                      />
+                      <button type="button" className="kw-btn is-primary is-sm" style={{ height: 48, flex: 'none' }} onClick={handleAddCategory} disabled={addingCategory || !newCategoryName.trim()}>
+                        {addingCategory ? <Loader2 className="animate-spin" /> : <Plus />}
+                        追加
+                      </button>
+                    </div>
+                    <CategoryColorPicker value={newCategoryColor} onChange={setNewCategoryColor} />
+                    <div><CategoryChip name={newCategoryName.trim() || 'カテゴリ名'} color={newCategoryColor} /></div>
+                  </div>
+
+                  {/* カテゴリ一覧（編集・削除） */}
+                  <div className="kw-group">
+                    {categories.length === 0 && (
+                      <div className="kw-row"><span className="kw-row-main"><span>カテゴリがありません</span></span></div>
+                    )}
+                    {categories.map((cat) => (
+                      editingCategoryId === cat.id ? (
+                        <div key={cat.id} className="kw-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 12, paddingTop: 16, paddingBottom: 16 }}>
+                          <input
+                            type="text"
+                            className="kw-input"
+                            value={editCategoryName}
+                            onChange={(e) => setEditCategoryName(e.target.value)}
+                            onKeyDown={(e) => {
+                              // IME の変換確定 Enter（isComposing / keyCode 229）では保存しない。処理中の連打も無視
+                              if (e.key === 'Enter' && !(e.nativeEvent as any).isComposing && e.keyCode !== 229) {
+                                e.preventDefault();
+                                if (editCategoryName.trim() && !savingCategory) handleSaveCategory();
+                              }
+                              if (e.key === 'Escape') cancelEditCategory();
+                            }}
+                            maxLength={30}
+                            placeholder="カテゴリ名"
+                            aria-label="カテゴリ名"
+                            style={{ background: 'var(--kw-surface)', height: 48 }}
+                            autoFocus
+                          />
+                          <CategoryColorPicker value={editCategoryColor} onChange={setEditCategoryColor} />
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <span style={{ flex: 1, minWidth: 0 }}><CategoryChip name={editCategoryName.trim() || cat.name} color={editCategoryColor} /></span>
+                            <button type="button" className="kw-btn is-white is-sm" style={{ height: 40 }} onClick={cancelEditCategory} disabled={savingCategory}>キャンセル</button>
+                            <button type="button" className="kw-btn is-primary is-sm" style={{ height: 40 }} onClick={handleSaveCategory} disabled={savingCategory || !editCategoryName.trim()}>
+                              {savingCategory && <Loader2 className="animate-spin" />}
+                              保存
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div key={cat.id} className="kw-row" style={{ minHeight: 56, paddingRight: 6 }}>
+                          <span className="kw-row-main" style={{ alignItems: 'flex-start' }}><CategoryChip name={cat.name} color={cat.color} /></span>
+                          <button type="button" className="kw-icon-btn is-bare" aria-label={`${cat.name} を編集`} style={{ color: '#6B7280' }} onClick={() => startEditCategory(cat)} disabled={deletingCategoryId === cat.id}>
+                            <Pencil style={{ width: 20, height: 20 }} />
+                          </button>
+                          <button type="button" className="kw-icon-btn is-bare" aria-label={`${cat.name} を削除`} style={{ color: 'var(--kw-ng)' }} onClick={() => handleDeleteCategory(cat)} disabled={deletingCategoryId === cat.id}>
+                            {deletingCategoryId === cat.id ? <Loader2 className="animate-spin" style={{ width: 20, height: 20 }} /> : <Trash2 style={{ width: 20, height: 20 }} />}
+                          </button>
+                        </div>
+                      )
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="kw-scroll kw-back" style={{ flex: 1 }}>
+                  <div className="kw-group">
+                    {/* 予算項目登録（管理者のみ。会計担当は承認側なので登録ボタンは出さない） */}
+                    {isAdmin && (
+                      <button type="button" className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => setSettingsPage('addBudget')}>
+                        <span className="kw-row-main"><b>予算項目登録</b></span>
+                        <ChevronRight style={{ width: 18, height: 18, color: '#A3A9B5' }} />
+                      </button>
+                    )}
+                    <button type="button" className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => setSettingsPage('categories')}>
+                      <span className="kw-row-main"><b>カテゴリ</b></span>
+                      <span className="kw-sub kw-num" style={{ fontSize: 14 }}>{categories.length}</span>
+                      <ChevronRight style={{ width: 18, height: 18, color: '#A3A9B5' }} />
+                    </button>
+                  </div>
+                  {/* 協賛金領収書の番号（藤龍祭のみ） */}
+                  {receiptsEnabled && <ReceiptNumberSettings apiBase={apiBase} />}
+                </div>
+              )}
+            </div>
+          </div>
+        , document.body)}
       </div>
     );
   }
@@ -3084,7 +2847,7 @@ export function AccountingManagement({
         incomes={incomeApi.incomes}
         loading={incomeApi.loading}
         onBack={() => window.history.back()}
-        onAdd={openAddIncome}
+        onAdd={readOnlyYear ? undefined : openAddIncome}
         onOpen={openIncomeDetail}
       />
     );
@@ -3108,8 +2871,8 @@ export function AccountingManagement({
       <IncomeDetailView
         rootRef={scrollMemoryRef}
         report={selectedIncome}
-        canManage={isAdmin || isAccountant}
-        canEdit={canEditIncome(selectedIncome)}
+        canManage={(isAdmin || isAccountant) && !readOnlyYear}
+        canEdit={canEditIncome(selectedIncome) && !readOnlyYear}
         busy={incomeBusy}
         onBack={() => window.history.back()}
         onConfirm={() => handleConfirmIncome(selectedIncome)}
@@ -3117,7 +2880,7 @@ export function AccountingManagement({
         onEdit={() => startEditIncome(selectedIncome)}
         onDelete={() => handleDeleteIncome(selectedIncome)}
         receiptsEnabled={receiptsEnabled}
-        canIssueReceipt={canIssueReceipt(selectedIncome)}
+        canIssueReceipt={canIssueReceipt(selectedIncome) && !readOnlyYear}
         onIssueReceipt={(input) => handleIssueReceipt(selectedIncome, input)}
         onDownloadReceipt={downloadReceipt}
         onVoidReceipt={handleVoidReceipt}
@@ -3145,44 +2908,24 @@ export function AccountingManagement({
       : '';
 
     return (
-      <div key={isEditMode ? 'acc-editExpense' : 'acc-addExpense'} className="max-w-lg mx-auto animate-view-enter">
-        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-          <div className="flex items-center gap-3 mb-6">
-            <button onClick={() => window.history.back()} className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
-              <ArrowLeft className="w-5 h-5 text-gray-600" />
-            </button>
-            <h2 className="text-gray-900 font-bold">{isEditMode ? '支出伺いの編集' : '支出伺い登録'}</h2>
-          </div>
+      <div key={isEditMode ? 'acc-editExpense' : 'acc-addExpense'} className="kw kw-enter" style={accRoot}>
+        <header className="kw-top is-sub" style={accTop}>
+          <button className="kw-icon-btn" aria-label="キャンセル" onClick={() => window.history.back()}><X /></button>
+          <h1>{isEditMode ? '支出伺いの編集' : '支出伺い登録'}</h1>
+          <span className="kw-top-space" />
+        </header>
+        <main className="kw-body" style={{ gap: 16 }}>
+          {/* 承認済みを編集すると、承認と業務フローの進捗が戻る */}
+          {editTarget && editTargetWasApproved && (
+            <p className="kw-sub" style={{ padding: '0 4px', color: 'var(--kw-wait)' }}>再提出すると承認待ちに戻り、承認と業務フローの進捗はリセットされます</p>
+          )}
+          <input type="text" className="kw-input" value={expenseTitle} onChange={(e) => setExpenseTitle(e.target.value)} placeholder="名目" aria-label="名目" />
 
-          <div className="space-y-4">
-            {/* 編集時の注意: 再提出で承認待ちに戻る（承認済みなら承認・業務フローの進捗がリセットされる） */}
-            {editTarget && (
-              <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
-                <p className="text-blue-700 text-sm">
-                  修正して再提出すると承認待ちに戻り、会計担当の再承認が必要になります。
-                  {editTargetWasApproved && '承認済みのため、承認と業務フロー（印刷〜受取）の進捗はリセットされます。買い出し記録・領収書はそのまま残ります。'}
-                  {editTarget.status === 'rejected' && '却下された内容を修正して再提出できます。'}
-                </p>
-              </div>
-            )}
-            <div>
-              <label className="block text-gray-700 mb-2">名目 <span className="text-red-500">*</span></label>
-              <input
-                type="text"
-                value={expenseTitle}
-                onChange={(e) => setExpenseTitle(e.target.value)}
-                className="w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none"
-                placeholder="例: ステージ装飾用品購入"
-              />
-            </div>
-            <div>
-              <label className="block text-gray-700 mb-2">支出項目 <span className="text-red-500">*</span></label>
-              <select
-                value={expenseBudgetItemId}
-                onChange={(e) => setExpenseBudgetItemId(e.target.value)}
-                className="w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none bg-white"
-              >
-                <option value="">選択してください</option>
+          <div className="kw-form">
+            <div className="kw-form-row">
+              <label>支出項目</label>
+              <select aria-label="支出項目" value={expenseBudgetItemId} onChange={(e) => setExpenseBudgetItemId(e.target.value)}>
+                <option value="">選択</option>
                 {approvedItems.map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.name}（残高: {formatCurrency(item.remaining + addBackAmount(item.id))}）
@@ -3194,24 +2937,13 @@ export function AccountingManagement({
                   </option>
                 )}
               </select>
-              {approvedItems.length === 0 && (
-                <p className="text-orange-600 text-sm mt-1">承認済みの予算項目がありません</p>
-              )}
-              {editTarget && editTargetBudgetUnavailable && expenseBudgetItemId === editTarget.budget_item_id && (
-                <p className="text-orange-600 text-sm mt-1">現在の支出項目は利用できません。別の支出項目を選んでください。</p>
-              )}
+              <ChevronRight />
             </div>
-
-            {/* カテゴリ（ラベル・任意）。未登録なら管理者/会計担当にだけ登録場所を案内し、それ以外は欄ごと非表示。
-                編集時は、カテゴリ一覧に無い現在のカテゴリ（一覧が古い・取得前など）も選択肢に残して、表示と送信内容をそろえる */}
-            {categories.length > 0 || (isEditMode && expenseCategoryId) ? (
-              <div>
-                <label className="block text-gray-700 mb-2">カテゴリ（任意）</label>
-                <select
-                  value={expenseCategoryId}
-                  onChange={(e) => setExpenseCategoryId(e.target.value)}
-                  className="w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none bg-white"
-                >
+            {/* カテゴリ（任意）。編集時は、カテゴリ一覧に無い現在のカテゴリ（一覧が古い・取得前など）も選択肢に残して、表示と送信内容をそろえる */}
+            {(categories.length > 0 || (isEditMode && expenseCategoryId)) && (
+              <div className="kw-form-row">
+                <label>カテゴリ</label>
+                <select aria-label="カテゴリ" value={expenseCategoryId} onChange={(e) => setExpenseCategoryId(e.target.value)}>
                   <option value="">カテゴリなし</option>
                   {categories.map((cat) => (
                     <option key={cat.id} value={cat.id}>{cat.name}</option>
@@ -3222,165 +2954,79 @@ export function AccountingManagement({
                     </option>
                   )}
                 </select>
-                {(() => {
-                  const listed = categories.find(c => c.id === expenseCategoryId);
-                  const chip = listed
-                    ? { name: listed.name, color: listed.color }
-                    : (editTarget && editTarget.category_id === expenseCategoryId && editTarget.category_name)
-                      ? { name: editTarget.category_name, color: editTarget.category_color || DEFAULT_CATEGORY_COLOR }
-                      : null;
-                  return chip ? (
-                    <div className="mt-2">
-                      <CategoryChip name={chip.name} color={chip.color} />
-                    </div>
-                  ) : null;
-                })()}
+                <ChevronRight />
               </div>
-            ) : canManageCategories ? (
-              <p className="text-gray-400 text-xs">カテゴリは会計管理画面の右上の設定（歯車）ボタンから登録できます</p>
-            ) : null}
-
-            {/* 支払方法 */}
-            <div>
-              <label className="block text-gray-700 mb-2">支払方法 <span className="text-red-500">*</span></label>
-              <div className="flex gap-2">
-                {([
-                  { value: 'cash' as const, label: '現金引き出し' },
-                  { value: 'transfer' as const, label: '振込' },
-                  { value: 'remittance' as const, label: '送金' },
-                ]).map((method) => (
-                  <button
-                    key={method.value}
-                    type="button"
-                    onClick={() => setExpensePaymentMethod(method.value)}
-                    className={`flex-1 py-2 px-3 rounded-lg border-2 text-sm font-medium transition-colors ${
-                      expensePaymentMethod === method.value
-                        ? 'border-blue-500 bg-blue-50 text-blue-700'
-                        : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300'
-                    }`}
-                  >
-                    {method.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* 内訳テーブル */}
-            <div>
-              <label className="block text-gray-700 mb-2">内訳 <span className="text-red-500">*</span></label>
-              <div className="border-2 border-gray-200 rounded-lg overflow-hidden">
-                {/* テーブルヘッダー */}
-                <div className="flex items-center bg-gray-50 border-b border-gray-200">
-                  <div className="flex-1 min-w-0 px-3 py-2 text-gray-600 text-sm font-medium">購入品目</div>
-                  <div className="flex-1 min-w-0 px-3 py-2 text-gray-600 text-sm font-medium text-right">単価</div>
-                  <div className="flex-1 min-w-0 px-3 py-2 text-gray-600 text-sm font-medium text-right">個数</div>
-                  <div className="flex-1 min-w-0 px-3 py-2 text-gray-600 text-sm font-medium text-right">金額</div>
-                  <div className="w-10 flex-shrink-0"></div>
-                </div>
-                {/* テーブル行 */}
-                {expenseItems.map((item, index) => (
-                  <div key={index} className="border-b border-gray-100 last:border-b-0">
-                  <div className="flex items-center">
-                    <div className="flex-1 min-w-0 px-2 py-1.5">
-                      <input
-                        type="text"
-                        value={item.name}
-                        onChange={(e) => updateExpenseItem(index, 'name', e.target.value)}
-                        className="w-full px-2 py-1.5 border border-gray-200 rounded focus:border-blue-500 focus:outline-none text-sm"
-                        placeholder="品目名"
-                      />
-                    </div>
-                    <div className="flex-1 min-w-0 px-2 py-1.5">
-                      <input
-                        type="number"
-                        value={item.unitPrice}
-                        onChange={(e) => updateExpenseItem(index, 'unitPrice', e.target.value)}
-                        className="w-full px-2 py-1.5 border border-gray-200 rounded focus:border-blue-500 focus:outline-none text-sm text-right"
-                        placeholder="0"
-                        min="0"
-                      />
-                    </div>
-                    <div className="flex-1 min-w-0 px-2 py-1.5">
-                      <input
-                        type="number"
-                        value={item.quantity}
-                        onChange={(e) => updateExpenseItem(index, 'quantity', e.target.value)}
-                        className="w-full px-2 py-1.5 border border-gray-200 rounded focus:border-blue-500 focus:outline-none text-sm text-right"
-                        placeholder="1"
-                        min="1"
-                      />
-                    </div>
-                    <div className="flex-1 min-w-0 px-2 py-1.5 text-sm text-right text-gray-700">
-                      {formatCurrency(getItemAmount(item))}
-                    </div>
-                    <div className="w-10 flex-shrink-0 flex items-center justify-center">
-                      <button
-                        type="button"
-                        onClick={() => removeExpenseItem(index)}
-                        disabled={expenseItems.length <= 1}
-                        className="p-1 text-gray-400 hover:text-red-500 disabled:opacity-30 disabled:hover:text-gray-400"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                  {/* 摘要 / 備考（購入品目〜金額の列の下に配置。Excelの各明細行の摘要・備考列へ転記される） */}
-                  <div className="flex items-center" style={{ paddingBottom: 6 }}>
-                    <div className="flex-1 min-w-0 px-2 flex items-center gap-2">
-                      <span className="text-gray-500 text-xs flex-shrink-0">{itemNoteLabel}</span>
-                      <input
-                        type="text"
-                        value={item.note}
-                        onChange={(e) => updateExpenseItem(index, 'note', e.target.value)}
-                        className="w-full px-2 py-1.5 border border-gray-200 rounded focus:border-blue-500 focus:outline-none text-sm"
-                        placeholder={isKpalExcelFormat ? '例: 景品用（任意）' : '例: 装飾用（任意）'}
-                      />
-                    </div>
-                    <div className="w-10 flex-shrink-0"></div>
-                  </div>
-                  </div>
-                ))}
-                {/* 行追加ボタン + 合計 */}
-                <div className="flex items-center border-t border-gray-200">
-                  <div className="flex-1 min-w-0 px-3 py-2">
-                    <button
-                      type="button"
-                      onClick={addExpenseItem}
-                      className="flex items-center gap-1 text-blue-600 hover:text-blue-700 text-sm"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      行を追加
-                    </button>
-                  </div>
-                  <div className="flex-1 min-w-0"></div>
-                  <div className="flex-1 min-w-0"></div>
-                  <div className="flex-1 min-w-0 px-3 py-2 text-right font-bold text-gray-900">
-                    {formatCurrency(expenseTotal)}
-                  </div>
-                  <div className="w-10 flex-shrink-0"></div>
-                </div>
-              </div>
-            </div>
-
-            <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
-              <p className="text-blue-700 text-sm">
-                {isEditMode
-                  ? '再提出後、会計担当の再承認を経て予算残高に反映されます。'
-                  : '提出後、会計担当の承認を経て予算残高に反映されます。'}
-              </p>
-            </div>
-
-            {/* 編集画面では（万一編集対象が無くても）新規登録にはしない。handleUpdateExpense は編集対象が無ければ何もしない */}
-            <button
-              onClick={view === 'editExpense' ? handleUpdateExpense : handleCreateExpense}
-              disabled={submitting || approvedItems.length === 0}
-              className="w-full py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50"
-            >
-              {isEditMode
-                ? (submitting ? '再提出中...' : '修正して再提出')
-                : (submitting ? '提出中...' : '支出伺いを提出')}
-            </button>
+            )}
           </div>
+          {approvedItems.length === 0 && (
+            <p className="kw-sub" style={{ padding: '0 4px', color: 'var(--kw-ng)' }}>承認済みの予算項目がありません</p>
+          )}
+          {editTarget && editTargetBudgetUnavailable && expenseBudgetItemId === editTarget.budget_item_id && (
+            <p className="kw-sub" style={{ padding: '0 4px', color: 'var(--kw-ng)' }}>現在の支出項目は利用できません。別の支出項目を選んでください。</p>
+          )}
+
+          {/* 支払方法 */}
+          <div className="kw-field">
+            <div className="kw-label">支払方法</div>
+            <div className="kw-seg">
+              {([
+                { value: 'cash' as const, label: '現金引き出し' },
+                { value: 'transfer' as const, label: '振込' },
+                { value: 'remittance' as const, label: '送金' },
+              ]).map((method) => (
+                <button key={method.value} type="button" className={expensePaymentMethod === method.value ? 'is-on' : ''} aria-pressed={expensePaymentMethod === method.value} onClick={() => setExpensePaymentMethod(method.value)}>
+                  {method.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* 内訳 */}
+          <section className="kw-sec">
+            <div className="kw-sec-h">
+              <h2>内訳</h2>
+              <button type="button" className="kw-btn is-text" style={{ margin: '-8px -4px -8px 0' }} onClick={addExpenseItem}><Plus />行を追加</button>
+            </div>
+            {expenseItems.map((item, index) => (
+              <div key={index} className="kw-form">
+                <div className="kw-form-row" style={{ paddingRight: 6 }}>
+                  <input type="text" aria-label="購入品目" value={item.name} onChange={(e) => updateExpenseItem(index, 'name', e.target.value)} placeholder="購入品目" style={{ textAlign: 'left', fontWeight: 600 }} />
+                  <button type="button" className="kw-icon-btn is-bare" aria-label="この行を削除" onClick={() => removeExpenseItem(index)} disabled={expenseItems.length <= 1}>
+                    <Trash2 />
+                  </button>
+                </div>
+                <div className="kw-form-row">
+                  <label>単価</label>
+                  <input type="number" inputMode="numeric" aria-label="単価" value={item.unitPrice} onChange={(e) => updateExpenseItem(index, 'unitPrice', e.target.value)} placeholder="0" min="0" />
+                </div>
+                <div className="kw-form-row">
+                  <label>個数</label>
+                  <input type="number" inputMode="numeric" aria-label="個数" value={item.quantity} onChange={(e) => updateExpenseItem(index, 'quantity', e.target.value)} placeholder="1" min="1" />
+                </div>
+                {/* 摘要 / 備考（Excelの各明細行の摘要・備考列へ転記される） */}
+                <div className="kw-form-row">
+                  <label>{itemNoteLabel}</label>
+                  <input type="text" aria-label={itemNoteLabel} value={item.note} onChange={(e) => updateExpenseItem(index, 'note', e.target.value)} />
+                </div>
+                <div className="kw-form-row">
+                  <label>金額</label>
+                  <b className="kw-num" style={{ marginLeft: 'auto' }}>{formatCurrency(getItemAmount(item))}</b>
+                </div>
+              </div>
+            ))}
+            <div className="kw-card" style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', padding: '16px 18px' }}>
+              <span className="kw-sub">合計</span>
+              <b className="kw-num" style={{ fontSize: 22 }}>{formatCurrency(expenseTotal)}</b>
+            </div>
+          </section>
+        </main>
+        <div className="kw-actionbar" style={{ position: 'sticky', bottom: 0, background: 'linear-gradient(to top, var(--kw-bg) 70%, transparent)', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' }}>
+          {/* 編集画面では（万一編集対象が無くても）新規登録にはしない。handleUpdateExpense は編集対象が無ければ何もしない */}
+          <button className="kw-btn is-primary" onClick={view === 'editExpense' ? handleUpdateExpense : handleCreateExpense} disabled={submitting || approvedItems.length === 0}>
+            {isEditMode
+              ? (submitting ? '再提出中...' : '修正して再提出')
+              : (submitting ? '提出中...' : '支出伺いを提出')}
+          </button>
         </div>
       </div>
     );
@@ -3424,165 +3070,97 @@ export function AccountingManagement({
     }, 0);
     const filteredRemainingTotal = filteredDetailExpenses.reduce((sum, e) => sum + (expenseRemaining(e) ?? 0), 0);
     const showFilteredTotals = !detailLoading && filteredDetailExpenses.length > 0;
-    // 「すべて」「カテゴリなし」チップの色（bg-gray-900 等は index.css に無いので inline）
-    const plainChipStyle = (selected: boolean): React.CSSProperties =>
-      selected
-        ? { backgroundColor: '#111827', color: '#ffffff', borderColor: '#111827' }
-        : { backgroundColor: '#ffffff', color: '#4b5563', borderColor: '#d1d5db' };
+    const spentRate = selectedBudget.budget_amount > 0 ? Math.min(100, Math.round((selectedBudget.spent_amount / selectedBudget.budget_amount) * 100)) : 0;
     return (
-      <div ref={scrollMemoryRef} key="acc-budgetDetail" className="max-w-4xl mx-auto animate-view-enter">
-        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 mb-6">
-          <div className="flex items-center gap-3 mb-4">
-            <button onClick={() => window.history.back()} className="p-2 hover:bg-gray-100 rounded-lg transition-colors">
-              <ArrowLeft className="w-5 h-5 text-gray-600" />
-            </button>
-            <div>
-              <h2 className="text-gray-900 font-bold">{selectedBudget.name}</h2>
-              {selectedBudget.description && (
-                <p className="text-gray-500 text-sm">{selectedBudget.description}</p>
-              )}
-            </div>
-          </div>
-
+      <div ref={scrollMemoryRef} key="acc-budgetDetail" className="kw kw-enter" style={accRoot}>
+        <header className="kw-top is-sub" style={accTop}>
+          <button className="kw-icon-btn" aria-label="戻る" onClick={() => window.history.back()}><ChevronLeft /></button>
+          <h1 className="kw-ellip">{selectedBudget.name}</h1>
+          <span className="kw-top-space" />
+        </header>
+        <main className="kw-body" style={{ gap: 16 }}>
           {/* 予算サマリー */}
-          <div className="grid grid-cols-3 gap-4 p-4 bg-gray-50 rounded-lg">
-            <div className="text-center">
-              <p className="text-gray-500 text-sm">予算額</p>
-              <p className="text-gray-900 font-bold text-lg">{formatCurrency(selectedBudget.budget_amount)}</p>
+          <div className="kw-card" style={{ gap: 14 }}>
+            <div>
+              <span className="kw-sub">残高</span>
+              <div className="kw-amount" style={selectedBudget.remaining < 0 ? { color: 'var(--kw-ng)' } : undefined}>{formatCurrency(selectedBudget.remaining)}</div>
             </div>
-            <div className="text-center">
-              <p className="text-gray-500 text-sm">支出済</p>
-              <p className="text-gray-900 font-bold text-lg">{formatCurrency(selectedBudget.spent_amount)}</p>
+            <div className="kw-bar"><i style={{ width: `${spentRate}%`, background: selectedBudget.remaining < 0 ? 'var(--kw-ng)' : undefined }} /></div>
+            <div className="kw-sub kw-num" style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+              <span>支出済 {formatCurrency(selectedBudget.spent_amount)}</span>
+              <span>予算額 {formatCurrency(selectedBudget.budget_amount)}</span>
             </div>
-            <div className="text-center">
-              <p className="text-gray-500 text-sm">残高</p>
-              <p className={`font-bold text-lg ${selectedBudget.remaining < 0 ? 'text-red-600' : 'text-blue-600'}`}>
-                {formatCurrency(selectedBudget.remaining)}
-              </p>
-            </div>
-          </div>
-
-        </div>
-
-        {/* 支出伺い一覧 */}
-        <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
-          <div className="px-4 sm:px-6 py-4 border-b border-gray-200">
-            <div className="flex items-start justify-between gap-3">
-              <h3 className="text-gray-900 font-medium">支出伺い一覧</h3>
-              {/* 絞り込み中（すべて／カテゴリ／カテゴリなし）の支出伺いの支出済・残金の合計 */}
-              {showFilteredTotals && (
-                <div className="text-right flex-shrink-0" aria-label={`絞り込み中の合計: 支出済 ${formatCurrency(filteredSpentTotal)} 残金 ${formatCurrency(filteredRemainingTotal)}`}>
-                  <p className="text-gray-900 text-sm" style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>
-                    <span className="text-gray-500 text-xs" style={{ fontWeight: 400, marginRight: 4 }}>支出済</span>{formatCurrency(filteredSpentTotal)}
-                  </p>
-                  <p style={{ fontSize: '11px', fontWeight: 700, color: filteredRemainingTotal < 0 ? '#b91c1c' : '#15803d', whiteSpace: 'nowrap' }}>
-                    残金 {formatCurrency(filteredRemainingTotal)}
-                  </p>
-                </div>
-              )}
-            </div>
-            <div className="mt-3">
-              <ExpenseSearchInput value={detailExpenseQuery} onChange={setDetailExpenseQuery} />
-            </div>
-            {/* カテゴリ絞り込みチップ（横スクロール） */}
-            {showCategoryFilter && (
-              <div className="flex items-center gap-2 overflow-x-auto mt-2 whitespace-nowrap" style={{ paddingTop: 4, paddingBottom: 4 }}>
-                <button
-                  type="button"
-                  onClick={() => setDetailCategoryFilter('all')}
-                  className="px-3 py-1 rounded-full text-xs border flex-shrink-0 transition-colors"
-                  style={plainChipStyle(activeCategoryFilter === 'all')}
-                  aria-pressed={activeCategoryFilter === 'all'}
-                >
-                  すべて
-                </button>
-                {filterCategories.map((cat) => {
-                  const selected = activeCategoryFilter === cat.id;
-                  const safe = isHexColor(cat.color) ? cat.color : DEFAULT_CATEGORY_COLOR;
-                  return (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      onClick={() => setDetailCategoryFilter(cat.id)}
-                      className="rounded flex-shrink-0 inline-flex"
-                      style={{ padding: 0, border: 'none', background: 'transparent', boxShadow: selected ? `0 0 0 2px ${safe}` : 'none', opacity: selected || activeCategoryFilter === 'all' ? 1 : 0.6 }}
-                      title={cat.name}
-                      aria-pressed={selected}
-                    >
-                      <CategoryChip name={cat.name} color={cat.color} />
-                    </button>
-                  );
-                })}
-                {hasUncategorizedExpense && (
-                  <button
-                    type="button"
-                    onClick={() => setDetailCategoryFilter('none')}
-                    className="px-3 py-1 rounded-full text-xs border flex-shrink-0 transition-colors"
-                    style={plainChipStyle(activeCategoryFilter === 'none')}
-                    aria-pressed={activeCategoryFilter === 'none'}
-                  >
-                    カテゴリなし
-                  </button>
-                )}
-              </div>
+            {selectedBudget.description && (
+              <p style={{ fontSize: 15, lineHeight: 1.8, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{selectedBudget.description}</p>
             )}
           </div>
 
-          {detailLoading ? (
-            <div className="flex items-center justify-center py-12">
-              <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
-            </div>
-          ) : detailExpenses.length === 0 ? (
-            <div className="text-center py-12 text-gray-500">
-              支出伺いはまだありません
-            </div>
-          ) : filteredDetailExpenses.length === 0 ? (
-            <div className="text-center py-12 text-gray-500">
-              この条件に合う支出伺いはありません
-            </div>
-          ) : (
-            <div className="divide-y divide-gray-100">
-              {filteredDetailExpenses.map((expense) => (
-                <div
-                  key={expense.id}
-                  onClick={() => openExpenseDetail(expense)}
-                  className="p-4 hover:bg-gray-50 cursor-pointer flex items-center justify-between"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2 mb-1">
-                      <span className="text-gray-900 font-medium truncate">{expense.title}</span>
-                      {/* ステータスは業務フロー段階と統合した1つのバッジで表示 */}
-                      {expenseStatusBadge(expense)}
-                    </div>
-                    <div className="flex items-center gap-2 flex-wrap text-gray-500 text-sm">
-                      {(() => {
-                        const cat = resolveCategory(expense);
-                        return cat ? <CategoryChip name={cat.name} color={cat.color} /> : null;
-                      })()}
-                      <span>{expense.created_by_name} / {formatDate(expense.created_at)}</span>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 flex-shrink-0 ml-3">
-                    <div className="text-right">
-                      <span className="text-gray-900 font-medium">{formatCurrency(expense.amount)}</span>
-                      {(() => {
-                        // 現在の残金: 決算待ちは 予定額−買い出し合計、決算承認待ち/決算済みは 予定額−決算額（＝お釣り）
-                        const remaining = expenseRemaining(expense);
-                        if (remaining === null) return null;
-                        return (
-                          <p style={{ fontSize: '11px', fontWeight: 700, color: remaining < 0 ? '#b91c1c' : '#15803d', whiteSpace: 'nowrap' }}>
-                            残金 {formatCurrency(remaining)}
-                          </p>
-                        );
-                      })()}
-                    </div>
-                    <ChevronRight className="w-4 h-4 text-gray-400" />
-                  </div>
-                </div>
-              ))}
+          <ExpenseSearchInput value={detailExpenseQuery} onChange={setDetailExpenseQuery} />
+
+          {/* カテゴリ絞り込み（横スクロール） */}
+          {showCategoryFilter && (
+            <div className="kw-chips is-white is-scroll" style={{ margin: '0 -16px', padding: '2px 16px' }}>
+              <button type="button" className={`kw-chip${activeCategoryFilter === 'all' ? ' is-on' : ''}`} aria-pressed={activeCategoryFilter === 'all'} onClick={() => setDetailCategoryFilter('all')}>すべて</button>
+              {filterCategories.map((cat) => {
+                const selected = activeCategoryFilter === cat.id;
+                const safe = isHexColor(cat.color) ? cat.color : DEFAULT_CATEGORY_COLOR;
+                return (
+                  <button key={cat.id} type="button" className={`kw-chip${selected ? ' is-on' : ''}`} title={cat.name} aria-pressed={selected} onClick={() => setDetailCategoryFilter(cat.id)}>
+                    <span style={{ width: 8, height: 8, borderRadius: '50%', backgroundColor: safe, flex: 'none' }} />
+                    {cat.name}
+                  </button>
+                );
+              })}
+              {hasUncategorizedExpense && (
+                <button type="button" className={`kw-chip${activeCategoryFilter === 'none' ? ' is-on' : ''}`} aria-pressed={activeCategoryFilter === 'none'} onClick={() => setDetailCategoryFilter('none')}>カテゴリなし</button>
+              )}
             </div>
           )}
-        </div>
+
+          <section className="kw-sec">
+            <div className="kw-sec-h" style={{ alignItems: 'baseline' }}>
+              <h2>支出伺い一覧</h2>
+              {/* 絞り込み中（すべて／カテゴリ／カテゴリなし）の支出伺いの支出済・残金の合計 */}
+              {showFilteredTotals && (
+                <span className="kw-sub kw-num" aria-label={`絞り込み中の合計: 支出済 ${formatCurrency(filteredSpentTotal)} 残金 ${formatCurrency(filteredRemainingTotal)}`}>
+                  支出済 {formatCurrency(filteredSpentTotal)} ・ <span style={{ color: filteredRemainingTotal < 0 ? 'var(--kw-ng)' : 'var(--kw-ok)', fontWeight: 700 }}>残金 {formatCurrency(filteredRemainingTotal)}</span>
+                </span>
+              )}
+            </div>
+            {detailLoading ? (
+              <div style={{ display: 'grid', placeItems: 'center', padding: 32, color: 'var(--kw-sub)' }}><Loader2 className="animate-spin" /></div>
+            ) : (
+              <div className="kw-group kw-swap" key={activeCategoryFilter}>
+                {detailExpenses.length === 0 ? (
+                  <div className="kw-row"><span className="kw-row-main"><span>支出伺いはまだありません</span></span></div>
+                ) : filteredDetailExpenses.length === 0 ? (
+                  <div className="kw-row"><span className="kw-row-main"><span>この条件に合う支出伺いはありません</span></span></div>
+                ) : filteredDetailExpenses.map((expense) => {
+                  const cat = resolveCategory(expense);
+                  // 現在の残金: 決算待ちは 予定額−買い出し合計、決算承認待ち/決算済みは 予定額−決算額（＝お釣り）
+                  const remaining = expenseRemaining(expense);
+                  return (
+                    <button key={expense.id} type="button" className="kw-row" style={{ width: '100%', textAlign: 'left', alignItems: 'flex-start', paddingTop: 14, paddingBottom: 14 }} onClick={() => openExpenseDetail(expense)}>
+                      <span className="kw-row-main" style={{ gap: 3 }}>
+                        <b style={{ overflowWrap: 'anywhere' }}>{expense.title}</b>
+                        <span>{expense.created_by_name} ・ {formatDate(expense.created_at)}</span>
+                        {cat && <span style={{ marginTop: 3, display: 'flex' }}><CategoryChip name={cat.name} color={cat.color} /></span>}
+                      </span>
+                      <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4, flex: 'none' }}>
+                        <b className="kw-num">{formatCurrency(expense.amount)}</b>
+                        {/* ステータスは業務フロー段階と統合した1つのバッジで表示 */}
+                        {expenseStatusBadge(expense)}
+                        {remaining !== null && (
+                          <span className="kw-num" style={{ fontSize: 12, fontWeight: 700, color: remaining < 0 ? 'var(--kw-ng)' : 'var(--kw-ok)' }}>残金 {formatCurrency(remaining)}</span>
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </main>
       </div>
     );
   }
@@ -3595,51 +3173,82 @@ export function AccountingManagement({
     const purchaseTotal = purchases.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
     const purchaseRemaining = Number(selectedExpense.amount) - purchaseTotal;
     const canEditPurchase = (isAccountant || isAdmin || selectedExpense.created_by === currentUserId) && selectedExpense.status === 'settlement_pending';
+    const parsedItems = parseExpenseItems(selectedExpense.items);
+    const hasAmounts = parsedItems.some(item => item.amount > 0);
+    const hasUnitPrice = parsedItems.some(item => item.unitPrice > 0);
+    const canManage = isAccountant || isAdmin;
+    const isOwnerOrManager = canManage || selectedExpense.created_by === currentUserId;
+    // 「…」に入れる操作（元の表示条件のまま）
+    const menuEdit = canManage && canEditExpense(selectedExpense);
+    const menuRequestDelete = canManage && ['pending', 'settlement_pending', 'settled'].includes(selectedExpense.status);
+    const menuCancelApproval = canManage && selectedExpense.status === 'settlement_pending';
+    const menuDeleteRejected = selectedExpense.status === 'rejected' && isOwnerOrManager;
+    const hasMenu = menuEdit || menuRequestDelete || menuCancelApproval || menuDeleteRejected;
+    const closeMenuThen = (fn: () => void) => { setExpenseMenu(false); fn(); };
+    const excelAvailable =
+      ['settlement_pending', 'settlement_review', 'settled'].includes(selectedExpense.status) ||
+      (selectedExpense.status === 'delete_requested' && !!selectedExpense.approved_at);
+    // 画面下の主な操作
+    const canApprove = canManage && selectedExpense.status === 'pending' && !isOwnBlocked(selectedExpense.created_by);
+    const approveBlocked = canManage && selectedExpense.status === 'pending' && isOwnBlocked(selectedExpense.created_by);
+    const canSettle = isOwnerOrManager && selectedExpense.status === 'settlement_pending';
+    const reviewBlocked = canManage && selectedExpense.status === 'settlement_review' && (isOwnBlocked(selectedExpense.settled_by) || isOwnBlocked(selectedExpense.created_by));
+    const canReview = canManage && selectedExpense.status === 'settlement_review' && !reviewBlocked;
+    const canDecideDelete = isAdmin && selectedExpense.status === 'delete_requested';
+    const settleChange = Math.max(0, purchaseRemaining);
+    const noPurchases = purchases.length === 0;
+    const thumb = (r: { id: string; url?: string | null; file_name: string }, size: number, onDelete?: () => void, busy?: boolean) => (
+      <div key={r.id} style={{ position: 'relative', width: size, height: size, flex: 'none' }}>
+        <a href={r.url || '#'} target="_blank" rel="noopener noreferrer" style={{ display: 'grid', placeItems: 'center', width: size, height: size, borderRadius: 12, overflow: 'hidden', background: 'var(--kw-soft)', color: 'var(--kw-sub)' }}>
+          {r.url ? <img src={r.url} alt={r.file_name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <Receipt style={{ width: 22, height: 22 }} />}
+        </a>
+        {onDelete && (
+          <button type="button" onClick={onDelete} disabled={busy} aria-label="この領収書を削除" style={{ position: 'absolute', top: -6, right: -6, width: 24, height: 24, borderRadius: '50%', background: 'var(--kw-text)', color: '#fff', display: 'grid', placeItems: 'center', border: '2px solid var(--kw-surface)' }}>
+            <X style={{ width: 12, height: 12 }} />
+          </button>
+        )}
+      </div>
+    );
     return (
-      <div ref={scrollMemoryRef} key="acc-expenseDetail" className="max-w-lg mx-auto animate-view-enter">
-        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-          <div className="flex items-center gap-3 mb-6">
-            <button
-              onClick={() => window.history.back()}
-              className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
-            >
-              <ArrowLeft className="w-5 h-5 text-gray-600" />
-            </button>
-            <h2 className="text-gray-900 font-bold">支出伺い詳細</h2>
-            {detailLoading && (
-              <Loader2 className="w-4 h-4 animate-spin text-blue-500 ml-auto" />
-            )}
-          </div>
-
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-gray-900 font-bold text-lg">{selectedExpense.title}</h3>
+      <div ref={scrollMemoryRef} key="acc-expenseDetail" className="kw kw-enter" style={accRoot}>
+        <header className="kw-top is-sub" style={accTop}>
+          <button className="kw-icon-btn" aria-label="戻る" onClick={() => window.history.back()}><ChevronLeft /></button>
+          <h1>支出伺い詳細</h1>
+          {hasMenu ? (
+            <button className="kw-icon-btn" aria-label="操作" onClick={() => setExpenseMenu(true)}><MoreHorizontal /></button>
+          ) : <span className="kw-top-space" />}
+        </header>
+        <main className="kw-body" style={{ gap: 16 }}>
+          {/* 概要 */}
+          <div className="kw-card" style={{ gap: 14 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               {expenseStatusBadge(selectedExpense)}
+              {detailLoading && <Loader2 className="animate-spin" style={{ width: 16, height: 16, color: 'var(--kw-sub)' }} />}
             </div>
-
-            <div className="grid grid-cols-1 gap-3 p-4 bg-gray-50 rounded-lg">
-              <div>
-                <p className="text-gray-500 text-sm">支出項目</p>
-                <p className="text-gray-900">{selectedExpense.budget_item_name || '—'}</p>
-              </div>
+            <h2 style={{ fontSize: 20, fontWeight: 700, lineHeight: 1.4, overflowWrap: 'anywhere' }}>{selectedExpense.title}</h2>
+            <div className="kw-amount">{formatCurrency(selectedExpense.amount)}</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 14, borderTop: '1px solid var(--kw-line)' }}>
+              {accKv('支出項目', selectedExpense.budget_item_name || '—')}
               {/* カテゴリ（ラベル）。管理者・会計担当・申請者本人は変更できる */}
-              <div>
-                <p className="text-gray-500 text-sm">カテゴリ</p>
-                {(() => {
-                  const cat = resolveCategory(selectedExpense);
-                  const canChangeCategory = (isAdmin || isAccountant || selectedExpense.created_by === currentUserId) && categories.length > 0;
-                  const currentId = selectedExpense.category_id || '';
-                  const currentInList = !currentId || categories.some(c => c.id === currentId);
-                  return (
-                    <div className="flex items-center gap-2 flex-wrap mt-1">
-                      {cat ? <CategoryChip name={cat.name} color={cat.color} /> : <span className="text-gray-400 text-sm">カテゴリなし</span>}
+              {(() => {
+                const cat = resolveCategory(selectedExpense);
+                const canChangeCategory = isOwnerOrManager && categories.length > 0;
+                const currentId = selectedExpense.category_id || '';
+                const currentInList = !currentId || categories.some(c => c.id === currentId);
+                return (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16, fontSize: 15 }}>
+                    <span style={{ color: 'var(--kw-sub)', flex: 'none' }}>カテゴリ</span>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, position: 'relative' }}>
+                      {updatingExpenseCategory && <Loader2 className="animate-spin" style={{ width: 16, height: 16, color: 'var(--kw-sub)' }} />}
+                      {cat ? <CategoryChip name={cat.name} color={cat.color} /> : <b style={{ fontWeight: 600 }}>カテゴリなし</b>}
+                      {canChangeCategory && <ChevronRight style={{ width: 18, height: 18, color: '#A3A9B5', flex: 'none' }} />}
                       {canChangeCategory && (
                         <select
                           value={currentId}
                           disabled={updatingExpenseCategory}
                           onChange={(e) => handleChangeExpenseCategory(selectedExpense.id, e.target.value || null)}
-                          className="px-2 py-1 border border-gray-300 rounded-lg bg-white text-sm text-gray-700 disabled:opacity-50"
                           aria-label="カテゴリを変更"
+                          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', opacity: 0, fontSize: 16 }}
                         >
                           <option value="">カテゴリなし</option>
                           {categories.map((c) => (
@@ -3649,755 +3258,413 @@ export function AccountingManagement({
                           {!currentInList && <option value={currentId}>{cat?.name || '（不明なカテゴリ）'}</option>}
                         </select>
                       )}
-                      {updatingExpenseCategory && <Loader2 className="w-4 h-4 animate-spin text-blue-500" />}
-                    </div>
-                  );
-                })()}
-              </div>
-              {selectedExpense.payment_method && (
-                <div>
-                  <p className="text-gray-500 text-sm">支払方法</p>
-                  <p className="text-gray-900">{paymentMethodLabels[selectedExpense.payment_method] || selectedExpense.payment_method}</p>
-                </div>
-              )}
-
-              {/* 内訳テーブル */}
-              <div>
-                <p className="text-gray-500 text-sm mb-2">内訳</p>
-                {(() => {
-                  const parsedItems = parseExpenseItems(selectedExpense.items);
-                  const hasAmounts = parsedItems.some(item => item.amount > 0);
-                  const hasUnitPrice = parsedItems.some(item => item.unitPrice > 0);
-                  return (
-                    <div className="bg-white border border-gray-200 rounded-lg overflow-hidden divide-y divide-gray-100">
-                      {parsedItems.map((item, i) => (
-                        <div key={i} className="px-3 py-3.5">
-                          <div className="text-gray-900 text-sm font-medium mb-1.5">{item.name}</div>
-                          {item.note && (
-                            <div className="text-gray-600 text-xs mb-1">
-                              <span className="text-gray-400 mr-1">{itemNoteLabel}</span>{item.note}
-                            </div>
-                          )}
-                          {hasAmounts && (
-                            <div className="flex items-center gap-4">
-                              {hasUnitPrice && item.unitPrice > 0 && (
-                                <span className="text-sm text-gray-900">
-                                  <span className="text-gray-400 text-xs mr-1">単価</span>{formatCurrency(item.unitPrice)}
-                                </span>
-                              )}
-                              {hasUnitPrice && item.quantity > 0 && (
-                                <span className="text-sm text-gray-900">
-                                  <span className="text-gray-400 text-xs mr-1">個数</span>{item.quantity}
-                                </span>
-                              )}
-                              <span className="text-sm text-gray-900 ml-auto font-medium">
-                                <span className="text-gray-400 text-xs mr-1">金額</span>{formatCurrency(item.amount)}
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                      {hasAmounts && (
-                        <div className="px-3 py-3.5 bg-gray-50 flex items-center justify-between">
-                          <span className="text-gray-700 text-sm font-medium">合計</span>
-                          <span className="text-gray-900 text-sm font-bold">{formatCurrency(selectedExpense.amount)}</span>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })()}
-              </div>
-
-              {!parseExpenseItems(selectedExpense.items).some(item => item.amount > 0) && (
-                <div>
-                  <p className="text-gray-500 text-sm">金額</p>
-                  <p className="text-gray-900 font-bold text-xl">{formatCurrency(selectedExpense.amount)}</p>
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <p className="text-gray-500 text-sm">申請者</p>
-                  <p className="text-gray-900">{selectedExpense.created_by_name || '—'}</p>
-                </div>
-                <div>
-                  <p className="text-gray-500 text-sm">申請日</p>
-                  <p className="text-gray-900">{formatDate(selectedExpense.created_at)}</p>
-                </div>
-              </div>
+                    </span>
+                  </div>
+                );
+              })()}
+              {selectedExpense.payment_method && accKv('支払方法', paymentMethodLabels[selectedExpense.payment_method] || selectedExpense.payment_method)}
+              {accKv('申請者', selectedExpense.created_by_name || '—')}
+              {accKv('申請日', formatDate(selectedExpense.created_at))}
               {/* 編集して再提出された場合は、最後に再提出した人と日付 */}
-              {selectedExpense.resubmitted_at && (
-                <p className="text-gray-500 text-sm">
-                  再提出: {selectedExpense.resubmitted_by_name || '—'} / {formatDate(selectedExpense.resubmitted_at)}
-                </p>
-              )}
-              {selectedExpense.approved_by_name && (
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <p className="text-gray-500 text-sm">{selectedExpense.status === 'rejected' ? '却下者' : '承認者'}</p>
-                    <p className="text-gray-900">{selectedExpense.approved_by_name}</p>
-                  </div>
-                  {selectedExpense.approved_at && (
-                    <div>
-                      <p className="text-gray-500 text-sm">{selectedExpense.status === 'rejected' ? '却下日' : '承認日'}</p>
-                      <p className="text-gray-900">{formatDate(selectedExpense.approved_at)}</p>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* 決算情報表示（決算済み・決算承認待ちの場合） */}
-              {(selectedExpense.status === 'settled' || selectedExpense.status === 'settlement_review') && (
-                <div className="border-t border-gray-200 pt-3 mt-1">
-                  <div className="flex items-center justify-between mb-2">
-                    <p className="text-gray-500 text-sm font-medium">
-                      {selectedExpense.status === 'settlement_review' ? '決算報告内容（承認待ち）' : '決算情報'}
-                    </p>
-                    {selectedExpense.status === 'settled' && (selectedExpense.purchases || []).length === 0 && (isAccountant || isAdmin || selectedExpense.created_by === currentUserId) && !showChangeAmountEdit && (
-                      <button
-                        onClick={() => {
-                          setEditChangeAmount(String(selectedExpense.change_amount || 0));
-                          setShowChangeAmountEdit(true);
-                        }}
-                        className="text-blue-600 text-xs hover:text-blue-700"
-                      >
-                        お釣りを修正
-                      </button>
-                    )}
-                  </div>
-                  {showChangeAmountEdit ? (
-                    <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 space-y-3">
-                      <div>
-                        <p className="text-gray-700 text-sm font-medium mb-1">お釣り</p>
-                        <div className="flex items-center gap-2">
-                          <span className="text-gray-500">¥</span>
-                          <input
-                            type="number"
-                            value={editChangeAmount}
-                            onChange={(e) => setEditChangeAmount(e.target.value)}
-                            className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none text-sm"
-                            placeholder="0"
-                            min="0"
-                          />
-                        </div>
-                      </div>
-                      <div className="flex gap-2">
-                        <button
-                          onClick={handleUpdateChangeAmount}
-                          disabled={updatingChangeAmount}
-                          className="flex-1 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors text-sm font-medium disabled:opacity-50"
-                        >
-                          {updatingChangeAmount ? '更新中...' : '更新'}
-                        </button>
-                        <button
-                          onClick={() => setShowChangeAmountEdit(false)}
-                          className="flex-1 py-2 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300 transition-colors text-sm"
-                        >
-                          キャンセル
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="grid grid-cols-2 gap-3">
-                        {selectedExpense.change_amount != null && selectedExpense.change_amount > 0 && (
-                          <div>
-                            <p className="text-gray-500 text-sm">お釣り</p>
-                            <p className="text-gray-900">{formatCurrency(selectedExpense.change_amount)}</p>
-                          </div>
-                        )}
-                        {selectedExpense.settled_amount != null && (
-                          <div>
-                            <p className="text-gray-500 text-sm">決算額</p>
-                            <p className="text-gray-900 font-bold">{formatCurrency(selectedExpense.settled_amount)}</p>
-                          </div>
-                        )}
-                      </div>
-                      <div className="grid grid-cols-2 gap-3 mt-2">
-                        {selectedExpense.settled_by_name && (
-                          <div>
-                            <p className="text-gray-500 text-sm">決算者</p>
-                            <p className="text-gray-900">{selectedExpense.settled_by_name}</p>
-                          </div>
-                        )}
-                        {selectedExpense.settled_at && (
-                          <div>
-                            <p className="text-gray-500 text-sm">{selectedExpense.status === 'settlement_review' ? '決算報告日' : '決算日'}</p>
-                            <p className="text-gray-900">{formatDate(selectedExpense.settled_at)}</p>
-                          </div>
-                        )}
-                      </div>
-                      {selectedExpense.status === 'settled' && selectedExpense.settlement_approved_by_name && (
-                        <div className="grid grid-cols-2 gap-3 mt-2">
-                          <div>
-                            <p className="text-gray-500 text-sm">承認者</p>
-                            <p className="text-gray-900">{selectedExpense.settlement_approved_by_name}</p>
-                          </div>
-                          {selectedExpense.settlement_approved_at && (
-                            <div>
-                              <p className="text-gray-500 text-sm">承認日</p>
-                              <p className="text-gray-900">{formatDate(selectedExpense.settlement_approved_at)}</p>
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </>
-                  )}
-                </div>
-              )}
-
+              {selectedExpense.resubmitted_at && accKv('再提出', `${selectedExpense.resubmitted_by_name || '—'} ・ ${formatDate(selectedExpense.resubmitted_at)}`)}
+              {selectedExpense.approved_by_name && accKv(selectedExpense.status === 'rejected' ? '却下者' : '承認者', selectedExpense.approved_by_name)}
+              {selectedExpense.approved_by_name && selectedExpense.approved_at && accKv(selectedExpense.status === 'rejected' ? '却下日' : '承認日', formatDate(selectedExpense.approved_at))}
             </div>
+          </div>
 
-            {/* 業務フロー（大学への提出〜入金〜決算報告）: 印刷待ち→押印待ち→押印済み→提出済み→受取済み（買い出し中）→（決算終了・決算承認）→決算報告提出済み。
-                ここで設定した段階が支出伺いのステータスとして表示される。最終段階「決算報告提出済み」は決算承認後（決算済み）にだけ設定できる */}
-            {selectedExpense.status !== 'rejected' && selectedExpense.status !== 'delete_requested' && (() => {
-              const isSettled = selectedExpense.status === 'settled';
-              const isAfterBuying = isSettled || selectedExpense.status === 'settlement_review';
-              const storedIdx = workflowStageIndex(selectedExpense.workflow_stage);
-              // 決算終了後は買い出しまでの段階（1〜5）をすべて完了扱いにする（旧データで段階が未設定でも同じ）
-              const curIdx = isAfterBuying ? Math.max(storedIdx, REPORT_SUBMITTED_INDEX - 1) : storedIdx;
-              const canEditWorkflow = isAccountant || isAdmin;
-              // 「現在」の表示: 決算承認待ち／決算済み（報告書 未提出）は status から出す
-              const currentLabel = storedIdx === REPORT_SUBMITTED_INDEX ? WORKFLOW_STAGES[REPORT_SUBMITTED_INDEX].label
-                : selectedExpense.status === 'settlement_review' ? '決算承認待ち'
-                : isSettled ? '決算済み（決算報告書 未提出）'
-                : workflowStageLabel(selectedExpense.workflow_stage);
-              return (
-              <div className="rounded-xl p-4" style={{ border: '1px solid #e5e7eb' }}>
-                <div className="mb-3">
-                  <p className="text-gray-700 font-bold" style={{ fontSize: '13px' }}>業務フロー（大学への提出〜入金〜決算報告）</p>
-                  <p style={{ fontSize: '11px', fontWeight: 700, marginTop: '2px', color: (selectedExpense.workflow_stage || isAfterBuying) ? 'var(--color-blue-700)' : '#9ca3af' }}>現在: {currentLabel}</p>
+          {/* 内訳 */}
+          <section className="kw-sec">
+            <div className="kw-sec-h"><h2>内訳</h2></div>
+            <div className="kw-group">
+              {parsedItems.map((item, i) => (
+                <div key={i} className="kw-row" style={{ alignItems: 'flex-start', paddingTop: 14, paddingBottom: 14 }}>
+                  <span className="kw-row-main" style={{ gap: 3 }}>
+                    <b style={{ overflowWrap: 'anywhere' }}>{item.name}</b>
+                    {item.note && <span style={{ overflowWrap: 'anywhere' }}>{itemNoteLabel} {item.note}</span>}
+                    {hasAmounts && hasUnitPrice && (item.unitPrice > 0 || item.quantity > 0) && (
+                      <span className="kw-num">
+                        {item.unitPrice > 0 && <>単価 {formatCurrency(item.unitPrice)}</>}
+                        {item.unitPrice > 0 && item.quantity > 0 && ' ・ '}
+                        {item.quantity > 0 && <>個数 {item.quantity}</>}
+                      </span>
+                    )}
+                  </span>
+                  {hasAmounts && <b className="kw-num" style={{ flex: 'none' }}>{formatCurrency(item.amount)}</b>}
                 </div>
-                <div className="space-y-2">
-                  {WORKFLOW_STAGES.map((s, i) => {
-                    const isReportStep = i === REPORT_SUBMITTED_INDEX;
-                    const reached = curIdx >= i;
-                    const current = curIdx === i;
-                    // 買い出しまでの段階は決算終了前だけ、決算報告提出済みは決算済みの時だけ変更できる
-                    const editable = canEditWorkflow && (isReportStep ? isSettled : !isAfterBuying);
-                    const locked = isReportStep && !isSettled;
-                    const rowStyle = { padding: '8px 10px', border: current ? '1px solid var(--color-blue-500)' : '1px solid #e5e7eb', backgroundColor: current ? 'var(--color-blue-50)' : '#ffffff' } as const;
-                    const inner = (
-                      <>
-                        <div className="flex items-center justify-center" style={{ width: '24px', height: '24px', borderRadius: '9999px', flexShrink: 0, backgroundColor: reached ? 'var(--color-blue-500)' : '#e5e7eb', color: reached ? '#ffffff' : '#9ca3af', fontSize: '11px', fontWeight: 700 }}>{i + 1}</div>
-                        <span className="flex-1 text-left min-w-0" style={{ fontSize: '13px', fontWeight: current ? 700 : 500, color: reached ? '#1f2937' : '#9ca3af' }}>
-                          {s.label}
-                          {locked && <span className="block" style={{ fontSize: '10px', fontWeight: 400, color: '#9ca3af' }}>決算承認後（決算済み）に設定できます</span>}
-                        </span>
-                        {current ? (
-                          <span style={{ fontSize: '10px', color: 'var(--color-blue-700)', fontWeight: 700 }}>現在</span>
-                        ) : reached ? (
-                          <CheckCircle2 className="w-4 h-4" style={{ color: 'var(--color-blue-500)' }} />
-                        ) : null}
-                      </>
-                    );
-                    return editable ? (
-                      <button
-                        key={s.key}
-                        onClick={() => handleWorkflowStage(selectedExpense.id, current ? (i > 0 ? WORKFLOW_STAGES[i - 1].key : null) : s.key)}
-                        disabled={workflowUpdating}
-                        className="w-full flex items-center gap-2 rounded-lg disabled:opacity-50"
-                        style={rowStyle}
-                      >
-                        {inner}
-                      </button>
-                    ) : (
-                      <div key={s.key} className="w-full flex items-center gap-2 rounded-lg" style={rowStyle}>
-                        {inner}
-                      </div>
-                    );
-                  })}
+              ))}
+              {hasAmounts && (
+                <div className="kw-row" style={{ minHeight: 56 }}>
+                  <span className="kw-row-main"><b>合計</b></span>
+                  <b className="kw-num" style={{ fontSize: 17, flex: 'none' }}>{formatCurrency(selectedExpense.amount)}</b>
                 </div>
-                {canEditWorkflow && (
-                  <p className="text-gray-400 mt-2" style={{ fontSize: '10px' }}>会計・管理者のみ変更可。段階をタップで設定／現在の段階を再タップで取り消し。「決算報告提出済み」は決算承認後に設定できます。</p>
-                )}
-                {selectedExpense.workflow_stage && selectedExpense.workflow_updated_by_name && selectedExpense.workflow_updated_at && (
-                  <p className="text-gray-400 mt-1" style={{ fontSize: '10px' }}>最終更新: {selectedExpense.workflow_updated_by_name} / {formatDate(selectedExpense.workflow_updated_at)}</p>
+              )}
+            </div>
+          </section>
+
+          {/* 決算情報（決算済み・決算承認待ちの場合） */}
+          {(selectedExpense.status === 'settled' || selectedExpense.status === 'settlement_review') && (
+            <section className="kw-sec">
+              <div className="kw-sec-h">
+                <h2>{selectedExpense.status === 'settlement_review' ? '決算報告内容（承認待ち）' : '決算情報'}</h2>
+                {selectedExpense.status === 'settled' && (selectedExpense.purchases || []).length === 0 && isOwnerOrManager && !showChangeAmountEdit && (
+                  <button
+                    className="kw-btn is-text"
+                    onClick={() => {
+                      setEditChangeAmount(String(selectedExpense.change_amount || 0));
+                      setShowChangeAmountEdit(true);
+                    }}
+                  >
+                    お釣りを修正
+                  </button>
                 )}
               </div>
-              );
-            })()}
-
-            {/* 途中決算（買い出し記録）: 決算待ちの間、複数回の買い出しを記録して残金を把握する */}
-            {(selectedExpense.status === 'settlement_pending' || purchases.length > 0) && (
-              <div className="rounded-xl p-4" style={{ border: '1px solid #e5e7eb' }}>
-                <p className="text-gray-700 font-bold mb-1" style={{ fontSize: '13px' }}>買い出し記録（途中決算）</p>
-                <p className="text-gray-400 mb-3" style={{ fontSize: '10px' }}>買い出しごとに使った金額・購入場所・領収書を記録してください。すべて記録し終えたら「決算終了」を押すと、残金がお釣りとして決算承認待ちになります。</p>
-                {/* 予定額 / 使用済み / 残金 */}
-                <div className="flex gap-2 mb-3">
-                  <div className="flex-1" style={{ backgroundColor: '#f9fafb', borderRadius: '8px', padding: '8px' }}>
-                    <p className="text-gray-500" style={{ fontSize: '10px' }}>予定額</p>
-                    <p className="text-gray-900 font-bold" style={{ fontSize: '14px' }}>{formatCurrency(selectedExpense.amount)}</p>
+              {showChangeAmountEdit ? (
+                <>
+                  <div className="kw-form">
+                    <div className="kw-form-row">
+                      <label htmlFor="acc-change-amount">お釣り</label>
+                      <span style={{ color: 'var(--kw-sub)' }}>¥</span>
+                      <input id="acc-change-amount" type="number" inputMode="numeric" value={editChangeAmount} onChange={(e) => setEditChangeAmount(e.target.value)} placeholder="0" min="0" style={{ textAlign: 'right' }} />
+                    </div>
                   </div>
-                  <div className="flex-1" style={{ backgroundColor: 'var(--color-blue-50)', borderRadius: '8px', padding: '8px' }}>
-                    <p style={{ fontSize: '10px', color: 'var(--color-blue-700)' }}>使用済み</p>
-                    <p className="font-bold" style={{ fontSize: '14px', color: 'var(--color-blue-700)' }}>{formatCurrency(purchaseTotal)}</p>
+                  <div style={{ display: 'flex', gap: 10 }}>
+                    <button className="kw-btn is-white is-sm" style={{ flex: 1 }} onClick={() => setShowChangeAmountEdit(false)}>キャンセル</button>
+                    <button className="kw-btn is-tonal is-sm" style={{ flex: 1 }} onClick={handleUpdateChangeAmount} disabled={updatingChangeAmount}>{updatingChangeAmount ? '更新中...' : '更新'}</button>
                   </div>
-                  <div className="flex-1" style={{ backgroundColor: purchaseRemaining < 0 ? '#fef2f2' : '#f0fdf4', borderRadius: '8px', padding: '8px' }}>
-                    <p style={{ fontSize: '10px', color: purchaseRemaining < 0 ? '#b91c1c' : '#15803d' }}>残金</p>
-                    <p className="font-bold" style={{ fontSize: '14px', color: purchaseRemaining < 0 ? '#b91c1c' : '#15803d' }}>{formatCurrency(purchaseRemaining)}</p>
-                  </div>
+                </>
+              ) : (
+                <div className="kw-card" style={{ gap: 12 }}>
+                  {selectedExpense.settled_amount != null && accKv('決算額', formatCurrency(selectedExpense.settled_amount))}
+                  {selectedExpense.change_amount != null && selectedExpense.change_amount > 0 && accKv('お釣り', formatCurrency(selectedExpense.change_amount))}
+                  {selectedExpense.settled_by_name && accKv('決算者', selectedExpense.settled_by_name)}
+                  {selectedExpense.settled_at && accKv(selectedExpense.status === 'settlement_review' ? '決算報告日' : '決算日', formatDate(selectedExpense.settled_at))}
+                  {selectedExpense.status === 'settled' && selectedExpense.settlement_approved_by_name && accKv('承認者', selectedExpense.settlement_approved_by_name)}
+                  {selectedExpense.status === 'settled' && selectedExpense.settlement_approved_by_name && selectedExpense.settlement_approved_at && accKv('承認日', formatDate(selectedExpense.settlement_approved_at))}
                 </div>
-                {/* 登録済み買い出し記録への領収書追加用の隠しinput（追加先は purchaseReceiptTargetRef で指定） */}
-                <input
-                  ref={purchaseReceiptFileRef}
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  className="hidden"
-                  onChange={e => {
-                    const files = Array.from(e.target.files || []) as File[];
-                    const target = purchaseReceiptTargetRef.current;
-                    e.target.value = '';
-                    if (target && files.length > 0) handleAddPurchaseReceipts(target, files);
-                  }}
-                />
-                <input
-                  ref={purchaseReceiptCameraRef}
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  className="hidden"
-                  onChange={e => {
-                    const files = Array.from(e.target.files || []) as File[];
-                    const target = purchaseReceiptTargetRef.current;
-                    e.target.value = '';
-                    if (target && files.length > 0) handleAddPurchaseReceipts(target, files);
-                  }}
-                />
-                {/* 買い出し回リスト */}
-                {purchases.length > 0 ? (
-                  <div className="space-y-2 mb-3">
-                    {purchases.map((p, i) => {
-                      const pReceipts = (selectedExpense.receipts || []).filter(r => r.purchase_id === p.id);
-                      return (
-                        <div key={p.id} className="rounded-lg" style={{ border: '1px solid #e5e7eb', padding: '10px' }}>
-                          <div className="flex items-center justify-between">
-                            <div>
-                              <span className="text-gray-500" style={{ fontSize: '12px' }}>{i + 1}回目</span>
-                              <span className="text-gray-900 font-bold" style={{ fontSize: '15px', marginLeft: '8px' }}>{formatCurrency(p.amount)}</span>
-                            </div>
-                            {canEditPurchase && (
-                              <button onClick={() => handleDeletePurchase(p.id)} disabled={deletingPurchaseId === p.id} className="text-gray-400 hover:text-red-500" style={{ padding: '2px' }} title="削除">
-                                {deletingPurchaseId === p.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <X className="w-4 h-4" />}
-                              </button>
+              )}
+            </section>
+          )}
+
+          {/* 業務フロー（大学への提出〜入金〜決算報告）: 印刷待ち→押印待ち→押印済み→提出済み→受取済み（買い出し中）→（決算終了・決算承認）→決算報告提出済み。
+              ここで設定した段階が支出伺いのステータスとして表示される。最終段階「決算報告提出済み」は決算承認後（決算済み）にだけ設定できる */}
+          {selectedExpense.status !== 'rejected' && selectedExpense.status !== 'delete_requested' && (() => {
+            const isSettled = selectedExpense.status === 'settled';
+            const isAfterBuying = isSettled || selectedExpense.status === 'settlement_review';
+            const storedIdx = workflowStageIndex(selectedExpense.workflow_stage);
+            // 決算終了後は買い出しまでの段階（1〜5）をすべて完了扱いにする（旧データで段階が未設定でも同じ）
+            const curIdx = isAfterBuying ? Math.max(storedIdx, REPORT_SUBMITTED_INDEX - 1) : storedIdx;
+            const canEditWorkflow = canManage;
+            return (
+              <section className="kw-sec">
+                <div className="kw-sec-h"><h2>業務フロー</h2></div>
+                <div className="kw-card" style={{ gap: 0, paddingBottom: 6 }}>
+                  <div className="kw-steps">
+                    {WORKFLOW_STAGES.map((s, i) => {
+                      const isReportStep = i === REPORT_SUBMITTED_INDEX;
+                      const reached = curIdx >= i;
+                      const current = curIdx === i;
+                      // 買い出しまでの段階は決算終了前だけ、決算報告提出済みは決算済みの時だけ変更できる
+                      const editable = canEditWorkflow && (isReportStep ? isSettled : !isAfterBuying);
+                      const cls = `kw-step${current ? ' is-now' : reached ? ' is-done' : ''}`;
+                      const inner = (
+                        <>
+                          <span className="kw-step-mark">
+                            <span className="kw-step-dot">{reached && !current && <Check />}</span>
+                            <span className="kw-step-line" />
+                          </span>
+                          <span className="kw-step-body">
+                            <b style={{ color: reached ? undefined : 'var(--kw-sub)', fontWeight: current ? 700 : undefined }}>{s.label}</b>
+                            {current && selectedExpense.workflow_stage && storedIdx === i && selectedExpense.workflow_updated_by_name && selectedExpense.workflow_updated_at && (
+                              <span>{selectedExpense.workflow_updated_by_name} ・ {formatDate(selectedExpense.workflow_updated_at)}</span>
                             )}
-                          </div>
-                          {p.note && <p className="text-gray-600 mt-1" style={{ fontSize: '12px' }}><span className="text-gray-400" style={{ marginRight: '4px' }}>購入場所</span>{p.note}</p>}
-                          {p.memo && <p className="text-gray-600 mt-1" style={{ fontSize: '12px', whiteSpace: 'pre-wrap' }}><span className="text-gray-400" style={{ marginRight: '4px' }}>備考</span>{p.memo}</p>}
-                          <p className="text-gray-400 mt-1" style={{ fontSize: '10px' }}>{p.created_by_name || '—'} / {formatDate(p.created_at)}</p>
-                          {(() => {
-                            const editable = canEditPurchaseReceipts(p, selectedExpense);
-                            const busy = purchaseReceiptBusyId === p.id;
-                            return (
-                              <>
-                                {pReceipts.length > 0 && (
-                                  <div className="flex gap-2 mt-2" style={{ flexWrap: 'wrap' }}>
-                                    {pReceipts.map(r => (
-                                      <div key={r.id} style={{ position: 'relative', width: '56px', height: '56px' }}>
-                                        <a href={r.url || '#'} target="_blank" rel="noopener noreferrer" style={{ display: 'block', width: '56px', height: '56px', borderRadius: '6px', overflow: 'hidden', border: '1px solid #e5e7eb' }}>
-                                          {r.url ? (
-                                            <img src={r.url} alt={r.file_name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                                          ) : (
-                                            <div className="flex items-center justify-center" style={{ width: '100%', height: '100%', background: '#f3f4f6' }}><Receipt className="w-4 h-4 text-gray-400" /></div>
-                                          )}
-                                        </a>
-                                        {editable && (
-                                          <button
-                                            type="button"
-                                            onClick={() => handleDeletePurchaseReceipt(p.id, r.id)}
-                                            disabled={busy}
-                                            title="この領収書を削除"
-                                            className="flex items-center justify-center disabled:opacity-50"
-                                            style={{ position: 'absolute', top: '-6px', right: '-6px', width: '20px', height: '20px', borderRadius: '9999px', backgroundColor: '#ef4444', color: '#ffffff', border: '2px solid #ffffff' }}
-                                          >
-                                            <X className="w-3 h-3" />
-                                          </button>
-                                        )}
-                                      </div>
-                                    ))}
-                                  </div>
-                                )}
-                                {editable && (
-                                  <div className="flex gap-2 mt-2">
-                                    <button
-                                      type="button"
-                                      disabled={busy}
-                                      onClick={() => { purchaseReceiptTargetRef.current = p.id; purchaseReceiptFileRef.current?.click(); }}
-                                      className="flex-1 py-1.5 bg-white border border-blue-300 text-blue-700 rounded-lg hover:bg-blue-50 transition-colors flex items-center justify-center gap-1 disabled:opacity-50"
-                                      style={{ fontSize: '12px' }}
-                                    >
-                                      {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ImagePlus className="w-3.5 h-3.5" />}領収書を追加
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={busy}
-                                      onClick={() => { purchaseReceiptTargetRef.current = p.id; purchaseReceiptCameraRef.current?.click(); }}
-                                      className="flex-1 py-1.5 bg-white border border-blue-300 text-blue-700 rounded-lg hover:bg-blue-50 transition-colors flex items-center justify-center gap-1 disabled:opacity-50"
-                                      style={{ fontSize: '12px' }}
-                                    >
-                                      <Camera className="w-3.5 h-3.5" />カメラ
-                                    </button>
-                                  </div>
-                                )}
-                              </>
-                            );
-                          })()}
-                        </div>
+                          </span>
+                        </>
+                      );
+                      return editable ? (
+                        <button
+                          key={s.key}
+                          type="button"
+                          className={cls}
+                          style={{ textAlign: 'left', width: '100%' }}
+                          aria-pressed={current}
+                          onClick={() => handleWorkflowStage(selectedExpense.id, current ? (i > 0 ? WORKFLOW_STAGES[i - 1].key : null) : s.key)}
+                          disabled={workflowUpdating}
+                        >
+                          {inner}
+                        </button>
+                      ) : (
+                        <div key={s.key} className={cls}>{inner}</div>
                       );
                     })}
                   </div>
-                ) : (
-                  <p className="text-gray-400 mb-3" style={{ fontSize: '12px' }}>まだ買い出しの記録はありません。</p>
-                )}
-                {/* 追加フォーム（会計・管理者・作成者、決算待ちのみ） */}
-                {canEditPurchase && (
-                  showPurchaseForm ? (
-                    <div className="rounded-lg" style={{ border: '1px solid var(--color-blue-200)', backgroundColor: 'var(--color-blue-50)', padding: '12px' }}>
-                      <div className="flex items-center justify-between mb-2">
-                        <p className="font-bold" style={{ fontSize: '13px', color: 'var(--color-blue-700)' }}>買い出しを追加</p>
-                        <button onClick={() => { setShowPurchaseForm(false); setPurchaseAmount(''); setPurchaseNote(''); setPurchaseMemo(''); setPurchaseFiles([]); }} className="text-gray-400 hover:text-gray-600"><X className="w-4 h-4" /></button>
-                      </div>
-                      <label className="block text-gray-700" style={{ fontSize: '12px', marginBottom: '4px' }}>使った金額</label>
-                      <div className="flex items-center gap-2 mb-2">
-                        <span className="text-gray-500">¥</span>
-                        <input type="number" inputMode="numeric" value={purchaseAmount} onChange={e => setPurchaseAmount(e.target.value)} placeholder="0" min="0" className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none text-sm" />
-                      </div>
-                      <label className="block text-gray-700" style={{ fontSize: '12px', marginBottom: '4px' }}>購入場所 <span className="text-red-500">*</span></label>
-                      <input type="text" value={purchaseNote} onChange={e => setPurchaseNote(e.target.value)} placeholder="例: ○○スーパー 高崎店" className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none text-sm mb-2" />
-                      <label className="block text-gray-700" style={{ fontSize: '12px', marginBottom: '4px' }}>備考（任意）</label>
-                      <input type="text" value={purchaseMemo} onChange={e => setPurchaseMemo(e.target.value)} placeholder="例: 飲み物は別会計、ポイント利用あり" className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none text-sm mb-2" />
-                      <label className="block text-gray-700" style={{ fontSize: '12px', marginBottom: '4px' }}>領収書（任意・複数可）</label>
-                      <div className="flex gap-2 mb-2">
-                        <button type="button" onClick={() => purchaseFileRef.current?.click()} className="flex-1 py-2 bg-white border border-blue-300 text-blue-700 rounded-lg hover:bg-blue-50 transition-colors text-sm flex items-center justify-center gap-1"><ImagePlus className="w-4 h-4" />ライブラリ</button>
-                        <button type="button" onClick={() => purchaseCameraRef.current?.click()} className="flex-1 py-2 bg-white border border-blue-300 text-blue-700 rounded-lg hover:bg-blue-50 transition-colors text-sm flex items-center justify-center gap-1"><Camera className="w-4 h-4" />カメラ</button>
-                        {/* FileList は value='' でクリアされるため、先に配列へコピーしてから state に入れる（遅延評価だと空になる） */}
-                        <input ref={purchaseFileRef} type="file" accept="image/*" multiple onChange={e => { const files = Array.from(e.target.files || []) as File[]; if (files.length > 0) setPurchaseFiles(prev => [...prev, ...files]); e.target.value = ''; }} className="hidden" />
-                        <input ref={purchaseCameraRef} type="file" accept="image/*" capture="environment" onChange={e => { const files = Array.from(e.target.files || []) as File[]; if (files.length > 0) setPurchaseFiles(prev => [...prev, ...files]); e.target.value = ''; }} className="hidden" />
-                      </div>
-                      {purchaseFiles.length > 0 && (
-                        <p className="text-gray-600 mb-2" style={{ fontSize: '11px' }}>選択中の領収書: {purchaseFiles.length}件</p>
-                      )}
-                      <button onClick={handleAddPurchase} disabled={addingPurchase} className="w-full py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors text-sm font-medium disabled:opacity-50 flex items-center justify-center gap-2">
-                        {addingPurchase ? <><Loader2 className="w-4 h-4 animate-spin" />記録中...</> : '買い出しを記録'}
-                      </button>
-                    </div>
-                  ) : (
-                    <button onClick={() => setShowPurchaseForm(true)} className="w-full py-2 bg-white border-2 border-blue-300 text-blue-700 rounded-lg hover:bg-blue-50 transition-colors text-sm font-medium flex items-center justify-center gap-2"><Plus className="w-4 h-4" />買い出しを追加</button>
-                  )
+                </div>
+              </section>
+            );
+          })()}
+
+          {/* 途中決算（買い出し記録）: 決算待ちの間、複数回の買い出しを記録して残金を把握する */}
+          {(selectedExpense.status === 'settlement_pending' || purchases.length > 0) && (
+            <section className="kw-sec">
+              <div className="kw-sec-h">
+                <h2>買い出し記録</h2>
+                {canEditPurchase && !showPurchaseForm && (
+                  <button className="kw-btn is-text" onClick={() => setShowPurchaseForm(true)}><Plus />追加</button>
                 )}
               </div>
-            )}
-
-            {/* 決算承認後（決算済み）に決算報告書を出力（KPAL: KPAL決算報告書 / それ以外: 藤龍祭決算報告書）
-                買い出し記録が 1 枚 (20 件) を超える場合は、ボタンの直上に何枚に分かれるかを案内する */}
-            {selectedExpense.status === 'settled' && (
-              <div className="space-y-2">
-                <ExcelPagesNotice
-                  docLabel="決算報告書"
-                  rowLabel="買い出し記録"
-                  rowCount={Math.max(1, purchases.length)}
-                  rowsPerPage={KPAL_SETTLEMENT_ITEMS_PER_PAGE}
-                />
-                <button
-                  onClick={() => handleExportSettlementExcel(selectedExpense)}
-                  className="w-full py-3 text-white rounded-lg transition-all font-medium flex items-center justify-center gap-2"
-                  style={{ background: 'linear-gradient(to right, #10b981, #0d9488)' }}
-                >
-                  <Download className="w-4 h-4" />
-                  決算報告書を出力
-                </button>
+              {/* 予定額 / 使用済み / 残金 */}
+              <div className="kw-card" style={{ flexDirection: 'row', gap: 8, padding: '16px 12px' }}>
+                {([['予定額', selectedExpense.amount, undefined], ['使用済み', purchaseTotal, undefined], ['残金', purchaseRemaining, purchaseRemaining < 0 ? 'var(--kw-ng)' : 'var(--kw-ok)']] as [string, number, string | undefined][]).map(([label, value, color]) => (
+                  <div key={label} style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2, alignItems: 'center' }}>
+                    <span className="kw-sub" style={{ fontWeight: 600 }}>{label}</span>
+                    <b className="kw-num" style={{ fontSize: 16, color }}>{formatCurrency(value)}</b>
+                  </div>
+                ))}
               </div>
-            )}
-
-            {/* エクセル出力ボタン（明細が 1 枚に収まらない場合は、ボタンの直上に何枚に分かれるかを案内する） */}
-            {/* エクセル出力は支出伺いが承認された後のみ可能（承認待ちは無効表示、却下・未承認の削除待ちは非表示） */}
-            {(() => {
-              const excelAvailable =
-                ['settlement_pending', 'settlement_review', 'settled'].includes(selectedExpense.status) ||
-                (selectedExpense.status === 'delete_requested' && !!selectedExpense.approved_at);
-              if (excelAvailable) {
+              {/* 登録済み買い出し記録への領収書追加用の隠しinput（追加先は purchaseReceiptTargetRef で指定） */}
+              <input
+                ref={purchaseReceiptFileRef}
+                type="file"
+                accept="image/*"
+                multiple
+                hidden
+                onChange={e => {
+                  const files = Array.from(e.target.files || []) as File[];
+                  const target = purchaseReceiptTargetRef.current;
+                  e.target.value = '';
+                  if (target && files.length > 0) handleAddPurchaseReceipts(target, files);
+                }}
+              />
+              <input
+                ref={purchaseReceiptCameraRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                hidden
+                onChange={e => {
+                  const files = Array.from(e.target.files || []) as File[];
+                  const target = purchaseReceiptTargetRef.current;
+                  e.target.value = '';
+                  if (target && files.length > 0) handleAddPurchaseReceipts(target, files);
+                }}
+              />
+              {/* 買い出し回リスト */}
+              {purchases.map((p, i) => {
+                const pReceipts = (selectedExpense.receipts || []).filter(r => r.purchase_id === p.id);
+                const editable = canEditPurchaseReceipts(p, selectedExpense);
+                const busy = purchaseReceiptBusyId === p.id;
                 return (
-                  <div className="space-y-2">
-                    <ExcelPagesNotice
-                      docLabel={isKpalExcelFormat ? '予算案報告書' : '支出伺票'}
-                      rowLabel="内訳"
-                      rowCount={parseExpenseItems(selectedExpense.items).length}
-                      rowsPerPage={isKpalExcelFormat ? KPAL_ITEMS_PER_PAGE : ITEMS_PER_EXCEL_PAGE}
-                    />
-                    <button
-                      onClick={() => handleExportExcel(selectedExpense)}
-                      className="w-full py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all font-medium flex items-center justify-center gap-2"
-                    >
-                      <Download className="w-4 h-4" />
-                      エクセルで出力
-                    </button>
-                  </div>
-                );
-              }
-              if (selectedExpense.status === 'pending') {
-                return (
-                  <button
-                    disabled
-                    className="w-full py-3 rounded-lg font-medium flex items-center justify-center gap-2"
-                    style={{ backgroundColor: '#e5e7eb', color: '#9ca3af', cursor: 'not-allowed' }}
-                    title="支出伺いが承認されるとエクセルで出力できます"
-                  >
-                    <Download className="w-4 h-4" />
-                    エクセル出力は承認後に可能です
-                  </button>
-                );
-              }
-              return null;
-            })()}
-
-            {/* 会計担当・管理者の承認/却下ボタン（自分が出した支出伺いは別の人が承認する） */}
-            {(isAccountant || isAdmin) && selectedExpense.status === 'pending' && isOwnBlocked(selectedExpense.created_by) && (
-              <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 text-gray-700 text-sm flex items-center gap-2">
-                <Clock className="w-4 h-4 flex-shrink-0" />
-                自分が出した支出伺いは、あなた以外の管理者または会計担当が承認します。
-              </div>
-            )}
-            {(isAccountant || isAdmin) && selectedExpense.status === 'pending' && !isOwnBlocked(selectedExpense.created_by) && (
-              <div className="flex gap-3">
-                <button
-                  onClick={() => handleExpenseAction(selectedExpense.id, 'approve')}
-                  className="flex-1 py-3 bg-green-500 text-white rounded-lg hover:bg-green-600 transition-colors font-medium"
-                >
-                  承認する
-                </button>
-                <button
-                  onClick={() => handleExpenseAction(selectedExpense.id, 'reject')}
-                  className="flex-1 py-3 bg-red-500 text-white rounded-lg hover:bg-red-600 transition-colors font-medium"
-                >
-                  却下する
-                </button>
-              </div>
-            )}
-
-            {/* 決算待ち → 決算終了ボタン（管理者・会計・作成者）: 買い出し記録の登録を締め切り、決算承認待ちへ */}
-            {(isAccountant || isAdmin || selectedExpense.created_by === currentUserId) && selectedExpense.status === 'settlement_pending' && !showSettlementForm && (
-              <button
-                onClick={() => setShowSettlementForm(true)}
-                className="w-full py-3 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all font-medium flex items-center justify-center gap-2"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                決算終了
-              </button>
-            )}
-
-            {/* 領収書（表示のみ）: 買い出し記録・決算で登録された領収書をまとめて表示。追加は買い出し記録/決算から行う。承認取り消しの1つ上に配置 */}
-            {selectedExpense.receipts && selectedExpense.receipts.length > 0 && (
-              <div className="space-y-2">
-                <button
-                  onClick={() => setShowReceipts(!showReceipts)}
-                  className="w-full py-3 bg-white border-2 border-gray-200 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors font-medium flex items-center justify-center gap-2"
-                >
-                  <Receipt className="w-4 h-4" />
-                  領収書（{selectedExpense.receipts.length}件）
-                  <ChevronRight className={`w-4 h-4 transition-transform ${showReceipts ? 'rotate-90' : ''}`} />
-                </button>
-                {showReceipts && (
-                  <div className="grid grid-cols-2 gap-2">
-                    {selectedExpense.receipts.map((receipt) => (
-                      <div key={receipt.id} className="border border-gray-200 rounded-lg overflow-hidden">
-                        <a href={receipt.url || '#'} target="_blank" rel="noopener noreferrer" className="block hover:border-blue-300 transition-colors">
-                          {receipt.url ? (
-                            <img src={receipt.url} alt={receipt.file_name} className="w-full h-32 object-cover" />
-                          ) : (
-                            <div className="w-full h-32 bg-gray-100 flex items-center justify-center"><Receipt className="w-8 h-8 text-gray-400" /></div>
-                          )}
-                          <div className="p-1.5"><p className="text-xs text-gray-500 truncate">{receipt.file_name}</p></div>
-                        </a>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* 承認を取り消す（会計・管理者）: 承認済み（決算前）の支出伺いを承認待ちに戻す */}
-            {(isAccountant || isAdmin) && selectedExpense.status === 'settlement_pending' && !showSettlementForm && (
-              <button
-                onClick={() => handleCancelApproval(selectedExpense.id)}
-                className="w-full py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors text-sm flex items-center justify-center gap-2"
-              >
-                <RotateCcw className="w-4 h-4" />
-                承認を取り消す
-              </button>
-            )}
-
-            {/* 決算終了の確認パネル: 買い出し記録の合計から決算額・お釣りを自動算出して表示 */}
-            {(isAccountant || isAdmin || selectedExpense.created_by === currentUserId) && selectedExpense.status === 'settlement_pending' && showSettlementForm && (() => {
-              const settleChange = Math.max(0, purchaseRemaining);
-              const settleAmount = purchaseTotal;
-              const noPurchases = purchases.length === 0;
-              return (
-                <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-blue-900 font-bold text-sm">決算終了の確認</h4>
-                    <button onClick={() => setShowSettlementForm(false)} className="text-gray-400 hover:text-gray-600">
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-                  <p className="text-blue-800" style={{ fontSize: '12px' }}>
-                    領収書とお釣り（買い出し記録）の登録を終了し、決算承認待ちにします。以下の内容で別の管理者または会計担当に承認を依頼します。
-                  </p>
-
-                  {noPurchases ? (
-                    <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-amber-800" style={{ fontSize: '12px' }}>
-                      買い出し記録がありません。先に「買い出しを追加」から使った金額と領収書を記録してから決算終了してください。
-                    </div>
-                  ) : (
-                    <div className="bg-white border border-blue-100 rounded-lg divide-y divide-gray-100">
-                      <div className="flex items-center justify-between px-3 py-2">
-                        <span className="text-gray-500 text-sm">予定額</span>
-                        <span className="text-gray-900 text-sm">{formatCurrency(selectedExpense.amount)}</span>
-                      </div>
-                      <div className="flex items-center justify-between px-3 py-2">
-                        <span className="text-gray-500 text-sm">使った金額（買い出し {purchases.length}回）</span>
-                        <span className="text-gray-900 text-sm">{formatCurrency(purchaseTotal)}</span>
-                      </div>
-                      <div className="flex items-center justify-between px-3 py-2">
-                        <span className="text-gray-700 text-sm font-medium">決算額</span>
-                        <span className="text-gray-900 text-sm font-bold">{formatCurrency(settleAmount)}</span>
-                      </div>
-                      <div className="flex items-center justify-between px-3 py-2">
-                        <span className="text-gray-700 text-sm font-medium">お釣り（残金）</span>
-                        <span className="text-sm font-bold" style={{ color: purchaseRemaining < 0 ? '#b91c1c' : '#15803d' }}>{formatCurrency(settleChange)}</span>
-                      </div>
-                      {purchaseRemaining < 0 && (
-                        <p className="px-3 py-2 text-red-700" style={{ fontSize: '11px' }}>
-                          使った金額が予定額を {formatCurrency(-purchaseRemaining)} 超えています。お釣りは0円として記録されます。
-                        </p>
+                  <div key={p.id} className="kw-card" style={{ gap: 10 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <span className="kw-pill">{i + 1}回目</span>
+                      <b className="kw-num" style={{ fontSize: 18, flex: 1 }}>{formatCurrency(p.amount)}</b>
+                      {canEditPurchase && (
+                        <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)', width: 36, height: 36 }} onClick={() => handleDeletePurchase(p.id)} disabled={deletingPurchaseId === p.id} aria-label="削除">
+                          {deletingPurchaseId === p.id ? <Loader2 className="animate-spin" /> : <Trash2 style={{ width: 18, height: 18 }} />}
+                        </button>
                       )}
                     </div>
-                  )}
-
-                  <button
-                    onClick={() => handleSettle(selectedExpense.id)}
-                    disabled={settling || noPurchases}
-                    className="w-full py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors font-medium disabled:opacity-50 flex items-center justify-center gap-2"
-                  >
-                    {settling ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
-                    {settling ? '処理中...' : '決算を終了して承認待ちにする'}
-                  </button>
-                </div>
-              );
-            })()}
-
-            {/* 決算承認待ち → 承認/却下（決算報告をした本人以外の管理者・会計） */}
-            {(isAccountant || isAdmin) && selectedExpense.status === 'settlement_review' && (
-              (isOwnBlocked(selectedExpense.settled_by) || isOwnBlocked(selectedExpense.created_by)) ? (
-                <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-amber-800 text-sm flex items-center gap-2">
-                  <Clock className="w-4 h-4 flex-shrink-0" />
-                  {selectedExpense.settled_by === currentUserId
-                    ? '決算報告を提出しました。あなた以外の管理者または会計担当の承認をお待ちください。'
-                    : '自分が出した支出伺いの決算は、あなた以外の管理者または会計担当が承認します。'}
-                </div>
-              ) : (
-                <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 space-y-3">
-                  <p className="text-amber-900 font-bold text-sm">この決算報告を承認しますか？</p>
-                  <p className="text-amber-700 text-xs">承認すると決算済みとして反映されます。取り消すと「買い出し中」に戻り、買い出し記録を修正してもう一度「決算終了」を行う必要があります。</p>
-                  <div className="flex gap-3">
-                    <button
-                      onClick={() => handleSettlementReview(selectedExpense.id, 'approve')}
-                      disabled={settling}
-                      className="flex-1 py-3 bg-green-500 text-white rounded-lg hover:bg-green-600 transition-colors font-medium disabled:opacity-50 flex items-center justify-center gap-2"
-                    >
-                      {settling ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
-                      承認する
-                    </button>
-                    <button
-                      onClick={() => handleSettlementReview(selectedExpense.id, 'reject')}
-                      disabled={settling}
-                      className="flex-1 py-3 bg-red-500 text-white rounded-lg hover:bg-red-600 transition-colors font-medium disabled:opacity-50 flex items-center justify-center gap-2"
-                    >
-                      <XCircle className="w-4 h-4" />
-                      取り消す
+                    {p.note && accKv('購入場所', p.note)}
+                    {p.memo && accKv('備考', <span style={{ whiteSpace: 'pre-wrap' }}>{p.memo}</span>)}
+                    <span className="kw-sub">{p.created_by_name || '—'} ・ {formatDate(p.created_at)}</span>
+                    {(pReceipts.length > 0 || editable) && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, paddingTop: 4 }}>
+                        {pReceipts.map(r => thumb(r, 64, editable ? () => handleDeletePurchaseReceipt(p.id, r.id) : undefined, busy))}
+                        {editable && (
+                          <>
+                            <button type="button" disabled={busy} aria-label="領収書を追加" onClick={() => { purchaseReceiptTargetRef.current = p.id; purchaseReceiptFileRef.current?.click(); }} style={{ width: 64, height: 64, borderRadius: 12, background: 'var(--kw-soft)', color: 'var(--kw-sub)', display: 'grid', placeItems: 'center' }}>
+                              {busy ? <Loader2 className="animate-spin" style={{ width: 22, height: 22 }} /> : <ImagePlus style={{ width: 22, height: 22 }} />}
+                            </button>
+                            <button type="button" disabled={busy} aria-label="カメラで領収書を追加" onClick={() => { purchaseReceiptTargetRef.current = p.id; purchaseReceiptCameraRef.current?.click(); }} style={{ width: 64, height: 64, borderRadius: 12, background: 'var(--kw-soft)', color: 'var(--kw-sub)', display: 'grid', placeItems: 'center' }}>
+                              <Camera style={{ width: 22, height: 22 }} />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              {/* 追加フォーム（会計・管理者・作成者、決算待ちのみ） */}
+              {canEditPurchase && showPurchaseForm && (
+                <div className="kw-swap" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div className="kw-form">
+                    <div className="kw-form-row">
+                      <label htmlFor="acc-purchase-amount">使った金額</label>
+                      <span style={{ color: 'var(--kw-sub)' }}>¥</span>
+                      <input id="acc-purchase-amount" type="number" inputMode="numeric" value={purchaseAmount} onChange={e => setPurchaseAmount(e.target.value)} placeholder="0" min="0" style={{ textAlign: 'right' }} />
+                    </div>
+                    <div className="kw-form-row">
+                      <label htmlFor="acc-purchase-note">購入場所</label>
+                      <input id="acc-purchase-note" type="text" value={purchaseNote} onChange={e => setPurchaseNote(e.target.value)} placeholder="例: ○○スーパー 高崎店" style={{ textAlign: 'right' }} />
+                    </div>
+                    <div className="kw-form-row">
+                      <label htmlFor="acc-purchase-memo">備考</label>
+                      <input id="acc-purchase-memo" type="text" value={purchaseMemo} onChange={e => setPurchaseMemo(e.target.value)} placeholder="任意" style={{ textAlign: 'right' }} />
+                    </div>
+                    <div className="kw-form-row">
+                      <label>領収書</label>
+                      <span style={{ flex: 1, textAlign: 'right', color: purchaseFiles.length > 0 ? undefined : '#9AA0AC' }}>{purchaseFiles.length > 0 ? `${purchaseFiles.length}件` : '任意'}</span>
+                      <button type="button" className="kw-icon-btn" style={{ background: 'var(--kw-soft)', width: 40, height: 40 }} aria-label="ライブラリから選ぶ" onClick={() => purchaseFileRef.current?.click()}><ImagePlus /></button>
+                      <button type="button" className="kw-icon-btn" style={{ background: 'var(--kw-soft)', width: 40, height: 40 }} aria-label="カメラで撮る" onClick={() => purchaseCameraRef.current?.click()}><Camera /></button>
+                      {/* FileList は value='' でクリアされるため、先に配列へコピーしてから state に入れる（遅延評価だと空になる） */}
+                      <input ref={purchaseFileRef} type="file" accept="image/*" multiple hidden onChange={e => { const files = Array.from(e.target.files || []) as File[]; if (files.length > 0) setPurchaseFiles(prev => [...prev, ...files]); e.target.value = ''; }} />
+                      <input ref={purchaseCameraRef} type="file" accept="image/*" capture="environment" hidden onChange={e => { const files = Array.from(e.target.files || []) as File[]; if (files.length > 0) setPurchaseFiles(prev => [...prev, ...files]); e.target.value = ''; }} />
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 10 }}>
+                    <button className="kw-btn is-white is-sm" style={{ flex: 1 }} onClick={() => { setShowPurchaseForm(false); setPurchaseAmount(''); setPurchaseNote(''); setPurchaseMemo(''); setPurchaseFiles([]); }}>キャンセル</button>
+                    <button className="kw-btn is-tonal is-sm" style={{ flex: 1 }} onClick={handleAddPurchase} disabled={addingPurchase}>
+                      {addingPurchase ? <><Loader2 className="animate-spin" />記録中...</> : '買い出しを記録'}
                     </button>
                   </div>
                 </div>
-              )
-            )}
+              )}
+            </section>
+          )}
 
-            {/* 右下の小さな操作（会計・管理者）: 編集して再提出（あまり使わないので目立たないアイコン）・削除申請。
-                編集は承認待ち・却下・決算待ちのときだけ（決算承認待ち・決算済み・削除申請中は出さない） */}
-            {(isAccountant || isAdmin) && (canEditExpense(selectedExpense) || ['pending', 'settlement_pending', 'settled'].includes(selectedExpense.status)) && (
-              <div className="flex justify-end items-center gap-2 mt-2">
-                {canEditExpense(selectedExpense) && (
-                  <button
-                    onClick={() => startEditExpense(selectedExpense)}
-                    className="p-1 text-gray-400 hover:text-blue-600 transition-colors"
-                    title="編集して再提出"
-                    aria-label="編集して再提出"
-                  >
-                    <Pencil className="w-4 h-4" />
-                  </button>
-                )}
-                {['pending', 'settlement_pending', 'settled'].includes(selectedExpense.status) && (
-                  <button
-                    onClick={() => handleRequestDelete(selectedExpense.id)}
-                    className="p-1 text-red-400 hover:text-red-600 transition-colors"
-                    title="削除申請"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-            )}
-
-            {/* 削除待ち表示（非管理者向け） */}
-            {selectedExpense.status === 'delete_requested' && !isAdmin && (
-              <div className="bg-orange-50 border border-orange-200 rounded-lg p-3">
-                <p className="text-orange-700 text-sm">
-                  削除申請中です。管理者の承認をお待ちください。
-                </p>
-              </div>
-            )}
-
-            {/* 管理者の削除承認/却下ボタン */}
-            {isAdmin && selectedExpense.status === 'delete_requested' && (
-              <div className="space-y-2">
-                <div className="bg-orange-50 border border-orange-200 rounded-lg p-3">
-                  <p className="text-orange-700 text-sm font-medium">
-                    この支出伺いの削除が申請されています。承認すると支出済み金額から差し引かれます。
-                  </p>
-                </div>
-                {isOwnDeleteBlocked(selectedExpense.delete_requested_by) && (
-                  <p className="text-gray-600 text-xs">自分が出した削除申請は、別の管理者が承認します。</p>
-                )}
-                <div className="flex gap-3">
-                  {!isOwnDeleteBlocked(selectedExpense.delete_requested_by) && (
-                    <button
-                      onClick={() => handleDeleteAction(selectedExpense.id, 'approve-delete')}
-                      className="flex-1 py-3 bg-red-500 text-white rounded-lg hover:bg-red-600 transition-colors font-medium"
-                    >
-                      削除を承認
-                    </button>
-                  )}
-                  <button
-                    onClick={() => handleDeleteAction(selectedExpense.id, 'reject-delete')}
-                    className="flex-1 py-3 bg-gray-500 text-white rounded-lg hover:bg-gray-600 transition-colors font-medium"
-                  >
-                    削除を却下
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* 却下された支出伺い → 削除（作成者・会計・管理者） */}
-            {selectedExpense.status === 'rejected' && (selectedExpense.created_by === currentUserId || isAccountant || isAdmin) && (
-              <button
-                onClick={() => handleDeleteRejectedExpense(selectedExpense.id)}
-                className="w-full py-3 bg-red-500 text-white rounded-lg hover:bg-red-600 transition-colors font-medium flex items-center justify-center gap-2"
-              >
-                <Trash2 className="w-4 h-4" />
-                この支出伺いを削除
+          {/* 領収書（表示のみ）: 買い出し記録・決算で登録された領収書をまとめて表示。追加は買い出し記録/決算から行う */}
+          {selectedExpense.receipts && selectedExpense.receipts.length > 0 && (
+            <div className="kw-group">
+              <button type="button" className="kw-row" style={{ width: '100%', textAlign: 'left' }} aria-expanded={showReceipts} onClick={() => setShowReceipts(!showReceipts)}>
+                <Receipt style={{ width: 20, height: 20, color: 'var(--kw-sub)', flex: 'none' }} />
+                <span className="kw-row-main"><b>領収書</b></span>
+                <span className="kw-sub kw-num">{selectedExpense.receipts.length}件</span>
+                <ChevronRight style={{ width: 18, height: 18, color: '#A3A9B5', flex: 'none', transform: showReceipts ? 'rotate(90deg)' : undefined, transition: 'transform .2s' }} />
               </button>
+              {showReceipts && (
+                <div className="kw-swap" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, padding: '4px 18px 18px' }}>
+                  {selectedExpense.receipts.map((receipt) => thumb(receipt, 84))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 出力: 決算承認後（決算済み）に決算報告書（KPAL: KPAL決算報告書 / それ以外: 藤龍祭決算報告書）。
+              支出伺票のエクセル出力は支出伺いが承認された後のみ可能（承認待ちは無効表示、却下・未承認の削除待ちは非表示） */}
+          {(selectedExpense.status === 'settled' || excelAvailable || selectedExpense.status === 'pending') && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {selectedExpense.status === 'settled' && (
+                <>
+                  <ExcelPagesNotice docLabel="決算報告書" rowLabel="買い出し記録" rowCount={Math.max(1, purchases.length)} rowsPerPage={KPAL_SETTLEMENT_ITEMS_PER_PAGE} />
+                  <button className="kw-btn is-white is-block" onClick={() => handleExportSettlementExcel(selectedExpense)}><Download />決算報告書を出力</button>
+                </>
+              )}
+              {excelAvailable ? (
+                <>
+                  <ExcelPagesNotice
+                    docLabel={isKpalExcelFormat ? '予算案報告書' : '支出伺票'}
+                    rowLabel="内訳"
+                    rowCount={parsedItems.length}
+                    rowsPerPage={isKpalExcelFormat ? KPAL_ITEMS_PER_PAGE : ITEMS_PER_EXCEL_PAGE}
+                  />
+                  <button className="kw-btn is-white is-block" onClick={() => handleExportExcel(selectedExpense)}><Download />エクセルで出力</button>
+                </>
+              ) : selectedExpense.status === 'pending' ? (
+                <button className="kw-btn is-white is-block" disabled title="支出伺いが承認されるとエクセルで出力できます"><Download />エクセルで出力</button>
+              ) : null}
+            </div>
+          )}
+
+          {/* 自分が出した申請は別の人が承認する */}
+          {approveBlocked && <div className="kw-note"><Clock />別の管理者または会計担当の承認待ちです</div>}
+          {reviewBlocked && <div className="kw-note"><Clock />別の管理者または会計担当の承認待ちです</div>}
+          {selectedExpense.status === 'delete_requested' && (!isAdmin || isOwnDeleteBlocked(selectedExpense.delete_requested_by)) && (
+            <div className="kw-note"><Clock />{isAdmin ? '別の管理者の承認待ちです' : '削除申請中です'}</div>
+          )}
+        </main>
+
+        {/* 画面下の主な操作 */}
+        {canApprove && (
+          <div className="kw-actionbar" style={accBar}>
+            <button className="kw-btn is-danger" onClick={() => handleExpenseAction(selectedExpense.id, 'reject')}>却下する</button>
+            <button className="kw-btn is-primary" onClick={() => handleExpenseAction(selectedExpense.id, 'approve')}>承認する</button>
+          </div>
+        )}
+        {/* 決算待ち → 決算終了（管理者・会計・作成者）: 買い出し記録の登録を締め切り、決算承認待ちへ */}
+        {canSettle && (
+          <div className="kw-actionbar" style={accBar}>
+            <button className="kw-btn is-primary" onClick={() => setShowSettlementForm(true)}><CheckCircle2 />決算終了</button>
+          </div>
+        )}
+        {/* 決算承認待ち → 承認/取り消し（決算報告をした本人以外の管理者・会計） */}
+        {canReview && (
+          <div className="kw-actionbar" style={accBar}>
+            <button className="kw-btn is-white" onClick={() => handleSettlementReview(selectedExpense.id, 'reject')} disabled={settling}>取り消す</button>
+            <button className="kw-btn is-primary" onClick={() => handleSettlementReview(selectedExpense.id, 'approve')} disabled={settling}>
+              {settling ? <Loader2 className="animate-spin" /> : null}承認する
+            </button>
+          </div>
+        )}
+        {/* 管理者の削除承認/却下 */}
+        {canDecideDelete && (
+          <div className="kw-actionbar" style={accBar}>
+            <button className="kw-btn is-white" onClick={() => handleDeleteAction(selectedExpense.id, 'reject-delete')}>削除を却下</button>
+            {!isOwnDeleteBlocked(selectedExpense.delete_requested_by) && (
+              <button className="kw-btn is-danger" onClick={() => handleDeleteAction(selectedExpense.id, 'approve-delete')}>削除を承認</button>
             )}
           </div>
-        </div>
+        )}
+
+        {/* 「…」の操作 */}
+        {expenseMenuModal.render && createPortal(
+          <div className={`kw${expenseMenuModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'transparent' }}>
+            <button className="kw-scrim" aria-label="閉じる" onClick={expenseMenuModal.requestClose} />
+            <div className="kw-sheet" style={{ gap: 16, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+              <span className="kw-grab" />
+              <div className="kw-group" style={{ background: 'var(--kw-soft)' }}>
+                {menuEdit && (
+                  <button type="button" className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => closeMenuThen(() => startEditExpense(selectedExpense))}>
+                    <Pencil style={{ width: 20, height: 20, flex: 'none' }} /><span className="kw-row-main"><b>編集して再提出</b></span>
+                  </button>
+                )}
+                {menuCancelApproval && (
+                  <button type="button" className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => closeMenuThen(() => handleCancelApproval(selectedExpense.id))}>
+                    <RotateCcw style={{ width: 20, height: 20, flex: 'none' }} /><span className="kw-row-main"><b>承認を取り消す</b></span>
+                  </button>
+                )}
+                {menuRequestDelete && (
+                  <button type="button" className="kw-row" style={{ width: '100%', textAlign: 'left', color: 'var(--kw-ng)' }} onClick={() => closeMenuThen(() => handleRequestDelete(selectedExpense.id))}>
+                    <Trash2 style={{ width: 20, height: 20, flex: 'none' }} /><span className="kw-row-main"><b>削除申請</b></span>
+                  </button>
+                )}
+                {menuDeleteRejected && (
+                  <button type="button" className="kw-row" style={{ width: '100%', textAlign: 'left', color: 'var(--kw-ng)' }} onClick={() => closeMenuThen(() => handleDeleteRejectedExpense(selectedExpense.id))}>
+                    <Trash2 style={{ width: 20, height: 20, flex: 'none' }} /><span className="kw-row-main"><b>この支出伺いを削除</b></span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        , document.body)}
+
+        {/* 決算終了の確認: 買い出し記録の合計から決算額・お釣りを自動算出して表示 */}
+        {settleModal.render && canSettle && createPortal(
+          <div className={`kw${settleModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'transparent' }}>
+            <button className="kw-scrim" aria-label="閉じる" onClick={settleModal.requestClose} />
+            <div className="kw-sheet" style={{ gap: 16, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+              <span className="kw-grab" />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <h2 style={{ flex: 1 }}>決算終了の確認</h2>
+                <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={settleModal.requestClose}><X /></button>
+              </div>
+              {noPurchases ? (
+                <div className="kw-note"><AlertTriangle />買い出し記録がありません</div>
+              ) : (
+                <div className="kw-card" style={{ background: 'var(--kw-soft)', gap: 12 }}>
+                  {accKv('予定額', formatCurrency(selectedExpense.amount))}
+                  {accKv(`使った金額（買い出し ${purchases.length}回）`, formatCurrency(purchaseTotal))}
+                  {accKv('決算額', formatCurrency(purchaseTotal))}
+                  {accKv('お釣り（残金）', <span style={{ color: purchaseRemaining < 0 ? 'var(--kw-ng)' : 'var(--kw-ok)' }}>{formatCurrency(settleChange)}</span>)}
+                  {purchaseRemaining < 0 && accKv('予定額からの超過', <span style={{ color: 'var(--kw-ng)' }}>{formatCurrency(-purchaseRemaining)}</span>)}
+                </div>
+              )}
+              <button className="kw-btn is-primary is-block" onClick={() => handleSettle(selectedExpense.id)} disabled={settling || noPurchases}>
+                {settling ? <Loader2 className="animate-spin" /> : <CheckCircle2 />}
+                {settling ? '処理中...' : '決算を終了して承認待ちにする'}
+              </button>
+            </div>
+          </div>
+        , document.body)}
       </div>
     );
   }

@@ -1,6 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  MoreHorizontal,
+  SlidersHorizontal,
   Plus,
   Pencil,
   Trash2,
@@ -8,19 +11,12 @@ import {
   Search,
   X,
   Loader2,
-  Filter,
-  ChevronDown,
-  Calendar,
-  MapPin,
-  Tag,
-  Hash,
-  FileText,
-  Building2,
   History,
   Clock,
   Camera,
   Image as ImageIcon
 } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -83,11 +79,11 @@ const statusLabels: Record<Equipment['status'], string> = {
   disposed: '廃棄済み',
 };
 
-const statusColors: Record<Equipment['status'], string> = {
-  available: 'bg-green-100 text-green-700',
-  lending: 'bg-blue-100 text-blue-700',
-  broken: 'bg-red-100 text-red-700',
-  disposed: 'bg-gray-100 text-gray-500',
+const statusPill: Record<Equipment['status'], string> = {
+  available: 'is-ok',
+  lending: 'is-info',
+  broken: 'is-ng',
+  disposed: '',
 };
 
 // 既定カテゴリ（新規団体や未取得時のフォールバック用。実際の一覧はサーバーから取得）
@@ -189,6 +185,15 @@ export function EquipmentManagement({
     setHistoryEquipment(null);
   });
   const categoryModal = useAnimatedModal(showCategoryModal, () => setShowCategoryModal(false));
+  // 絞り込み・状態の変更シート
+  const filterModal = useAnimatedModal(showFilterDropdown, () => setShowFilterDropdown(false));
+  const statusModal = useAnimatedModal(!!(showStatusDropdown || showLendingToInput), () => {
+    setShowStatusDropdown(null);
+    setShowLendingToInput(null);
+    setLendingToInput('');
+  });
+  const lastStatusTargetRef = useRef<string | null>(null);
+  const lastStatusStepRef = useRef<'list' | 'lending'>('list');
 
   // モーダル/詳細表示中はタブバーを非表示にする (Dashboard 経由)
   useEffect(() => {
@@ -753,8 +758,8 @@ export function EquipmentManagement({
     setShowDetailModal(true);
   };
 
-  const openDeleteConfirm = (item: Equipment, e: React.MouseEvent) => {
-    e.stopPropagation();
+  const openDeleteConfirm = (item: Equipment, e?: React.MouseEvent) => {
+    e?.stopPropagation();
     setDeleteTarget(item);
     setShowDeleteConfirm(true);
   };
@@ -766,6 +771,13 @@ export function EquipmentManagement({
     window.history.back();
     // popstate 処理を待ってから edit モーダルを開く
     setTimeout(() => openEditModal(target), 80);
+  };
+
+  const handleDeleteFromDetail = () => {
+    if (!selectedEquipment) return;
+    const target = selectedEquipment;
+    window.history.back();
+    setTimeout(() => openDeleteConfirm(target), 80);
   };
 
   const handleHistoryFromDetail = () => {
@@ -804,464 +816,138 @@ export function EquipmentManagement({
     return `¥${price.toLocaleString()}`;
   };
 
+  // ===== 画面の土台 =====
+  const root: React.CSSProperties = { overflow: 'visible', minHeight: '100%', maxWidth: 672, margin: '0 auto', background: 'transparent' };
+
+  const header = (right?: React.ReactNode) => (
+    <header className="kw-top is-sub">
+      <button className="kw-icon-btn" aria-label="戻る" onClick={onBack}><ChevronLeft /></button>
+      <h1>備品管理</h1>
+      {right ?? <span className="kw-top-space" />}
+    </header>
+  );
+
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-[400px]">
-        <div className="text-center">
-          <Loader2 className="w-8 h-8 animate-spin text-indigo-600 mx-auto mb-2" />
-          <p className="text-gray-600">備品情報を読み込み中...</p>
-        </div>
+      <div className="kw kw-enter" style={root}>
+        {header()}
+        <main className="kw-body" style={{ gap: 16 }}>
+          <div style={{ display: 'grid', placeItems: 'center', padding: 32, color: 'var(--kw-sub)' }}><Loader2 className="animate-spin" /></div>
+        </main>
       </div>
     );
   }
 
   if (error) {
     return (
-      <div className="bg-white rounded-2xl shadow-lg p-6">
-        <button
-          onClick={onBack}
-          className="flex items-center gap-2 text-gray-600 hover:text-gray-900 mb-4 transition-colors"
-        >
-          <ArrowLeft className="w-5 h-5" />
-          ダッシュボードに戻る
-        </button>
-        <div className="text-center py-8">
-          <p className="text-red-600">{error}</p>
-        </div>
+      <div className="kw kw-enter" style={root}>
+        {header()}
+        <main className="kw-body" style={{ gap: 16 }}>
+          <div className="kw-note" style={{ background: 'var(--kw-ng-soft)', color: 'var(--kw-ng)' }}>{error}</div>
+        </main>
       </div>
     );
   }
 
+  const filterActive = categoryFilter !== 'all' || statusFilter !== 'all';
+  const noFilter = !searchQuery && !filterActive;
+
+  // 状態の変更シートの対象（閉じるアニメ中も内容を保つ）
+  const statusTargetId = showStatusDropdown || showLendingToInput;
+  if (statusTargetId) {
+    lastStatusTargetRef.current = statusTargetId;
+    lastStatusStepRef.current = showLendingToInput ? 'lending' : 'list';
+  }
+  const statusTarget = equipment.find(e => e.id === lastStatusTargetRef.current) || null;
+  const statusStep = lastStatusStepRef.current;
+
   return (
-    <div className="space-y-6">
-      {/* ヘッダー */}
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <button
-          onClick={onBack}
-          className="flex items-center gap-2 text-gray-600 hover:text-gray-900 mb-4 transition-colors"
-        >
-          <ArrowLeft className="w-5 h-5" />
-          ダッシュボードに戻る
+    <div className="kw kw-enter" style={root}>
+      {header(
+        <button className="kw-icon-btn" aria-label="絞り込み" onClick={() => setShowFilterDropdown(true)}>
+          <SlidersHorizontal />
+          {filterActive && <span className="kw-dot" />}
         </button>
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h2 className="text-gray-900 text-xl font-bold">備品管理</h2>
-            <p className="text-gray-600 mt-1 text-sm sm:text-base">
-              {organizationName}の備品を管理
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            {isAdmin && (
-              <button
-                onClick={() => setShowCategoryModal(true)}
-                className="flex items-center gap-2 px-4 py-2 bg-white border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors shadow-sm"
-              >
-                <Tag className="w-5 h-5" />
-                <span className="hidden sm:inline">カテゴリ管理</span>
-              </button>
-            )}
-            <button
-              onClick={() => {
-                resetForm();
-                setShowAddModal(true);
-              }}
-              className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md"
-            >
-              <Plus className="w-5 h-5" />
-              備品を登録
-            </button>
-          </div>
+      )}
+
+      <main className="kw-body" style={{ gap: 14 }}>
+        {/* 検索 */}
+        <div className="kw-search">
+          <Search />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="備品名・カテゴリ・保管場所"
+            aria-label="備品を検索"
+          />
         </div>
-      </div>
 
-      {/* 検索・フィルター */}
-      <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-        <div className="flex flex-col sm:flex-row gap-4">
-          {/* 検索 */}
-          <div className="flex-1 relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="備品名、カテゴリ、保管場所で検索..."
-              className="w-full pl-10 pr-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none"
-            />
-          </div>
-
-          {/* フィルター */}
-          <div className="relative">
-            <button
-              onClick={() => setShowFilterDropdown(!showFilterDropdown)}
-              className="w-full sm:w-auto flex items-center justify-center gap-2 px-4 py-2 border-2 border-gray-200 rounded-lg hover:border-gray-300 transition-colors"
-            >
-              <Filter className="w-5 h-5 text-gray-500" />
-              フィルター
-              <ChevronDown className="w-4 h-4 text-gray-500" />
-            </button>
-
-            {showFilterDropdown && (
-              <>
-                {/* モバイル用クリック外しオーバーレイ */}
-                <div
-                  className="fixed inset-0 z-40"
-                  onClick={() => setShowFilterDropdown(false)}
-                />
-                <div className="absolute left-0 right-0 sm:left-auto sm:right-0 sm:w-64 mt-2 bg-white rounded-lg shadow-xl border border-gray-200 z-50 p-4">
-                  <div className="mb-4">
-                    <label className="block text-sm text-gray-600 mb-2">カテゴリ</label>
-                    <select
-                      value={categoryFilter}
-                      onChange={(e) => setCategoryFilter(e.target.value)}
-                      className="w-full px-3 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none"
-                    >
-                      <option value="all">すべて</option>
-                      {categories.map(cat => (
-                        <option key={cat} value={cat}>{cat}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-sm text-gray-600 mb-2">状態</label>
-                    <select
-                      value={statusFilter}
-                      onChange={(e) => setStatusFilter(e.target.value)}
-                      className="w-full px-3 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none"
-                    >
-                      <option value="all">すべて</option>
-                      {Object.entries(statusLabels).map(([key, label]) => (
-                        <option key={key} value={key}>{label}</option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* 備品テーブル */}
-      <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
         {filteredEquipment.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-12 px-4">
-            <div className="p-4 bg-gray-100 rounded-full mb-4">
-              <Package className="w-8 h-8 text-gray-400" />
-            </div>
-            <p className="text-gray-600 text-center">
-              {searchQuery || categoryFilter !== 'all' || statusFilter !== 'all'
-                ? '該当する備品が見つかりません'
-                : '備品が登録されていません'}
-            </p>
-            {!searchQuery && categoryFilter === 'all' && statusFilter === 'all' && (
-              <button
-                onClick={() => {
-                  resetForm();
-                  setShowAddModal(true);
-                }}
-                className="mt-4 px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors"
-              >
+          <div className="kw-card" style={{ alignItems: 'center', textAlign: 'center', padding: '32px 20px' }}>
+            <span className="kw-ic" style={{ width: 56, height: 56 }}><Package /></span>
+            <span className="kw-sub" style={{ fontSize: 15 }}>
+              {!noFilter ? '該当する備品が見つかりません' : '備品が登録されていません'}
+            </span>
+            {noFilter && (
+              <button className="kw-btn is-tonal is-sm" onClick={() => { resetForm(); setShowAddModal(true); }}>
                 最初の備品を登録
               </button>
             )}
           </div>
         ) : (
-          <>
-            {/* スマホ版: カード形式 */}
-            <div className="md:hidden divide-y divide-gray-200">
-              {filteredEquipment.map((item) => (
-                <div
-                  key={item.id}
+          <div className="kw-group kw-swap" key={`${categoryFilter}-${statusFilter}`}>
+            {filteredEquipment.map((item) => (
+              <div key={item.id} className="kw-row">
+                <button
+                  type="button"
+                  className="kw-press"
                   onClick={() => openDetailModal(item)}
-                  className="p-4 hover:bg-gray-50 transition-colors cursor-pointer"
+                  style={{ display: 'flex', alignItems: 'center', gap: 14, flex: 1, minWidth: 0, textAlign: 'left' }}
                 >
-                  <div className="flex items-start justify-between mb-2">
-                    <div className="flex-1 min-w-0">
-                      <p className="text-gray-900 font-medium text-sm truncate">{item.name}</p>
-                      {/* 状態バッジ（クリックでプルダウン表示） */}
-                      <div className="relative inline-block mt-1">
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setShowStatusDropdown(showStatusDropdown === item.id ? null : item.id);
-                            setShowLendingToInput(null);
-                          }}
-                          className={`px-2 py-0.5 rounded text-xs flex items-center gap-1 ${statusColors[item.status]}`}
-                          disabled={isUpdatingStatus}
-                        >
-                          {statusLabels[item.status]}
-                          <ChevronDown className="w-3 h-3" />
-                        </button>
-                        {showStatusDropdown === item.id && (
-                          <div className="absolute top-full left-0 mt-1 bg-white rounded-lg shadow-xl border border-gray-200 z-20 min-w-[180px]">
-                            {Object.entries(statusLabels).map(([key, label]) => (
-                              <button
-                                key={key}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleQuickStatusChange(item, key as Equipment['status']);
-                                }}
-                                className={`w-full text-left px-4 py-2 text-sm hover:bg-gray-50 first:rounded-t-lg last:rounded-b-lg ${
-                                  item.status === key ? 'bg-blue-50 text-blue-600 font-medium' : 'text-gray-700'
-                                }`}
-                              >
-                                {label}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                        {showLendingToInput === item.id && (
-                          <div className="absolute top-full left-0 mt-1 bg-white rounded-lg shadow-xl border border-gray-200 z-20 p-4 w-80">
-                            <p className="text-xs text-gray-600 mb-2">貸し出し先団体</p>
-                            <input
-                              type="text"
-                              value={lendingToInput}
-                              onChange={(e) => setLendingToInput(e.target.value)}
-                              onClick={(e) => e.stopPropagation()}
-                              className="w-full px-2 py-1 border border-gray-300 rounded text-sm mb-2"
-                              placeholder="団体名を入力"
-                              autoFocus
-                            />
-                            <div className="flex gap-2">
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setShowLendingToInput(null);
-                                  setLendingToInput('');
-                                }}
-                                className="flex-1 px-2 py-1 text-xs border border-gray-300 rounded hover:bg-gray-50"
-                              >
-                                キャンセル
-                              </button>
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  if (lendingToInput.trim()) {
-                                    handleQuickStatusChange(item, 'lending', lendingToInput.trim());
-                                  }
-                                }}
-                                className="flex-1 px-2 py-1 text-xs bg-blue-500 text-white rounded hover:bg-blue-600"
-                                disabled={!lendingToInput.trim()}
-                              >
-                                確定
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1 ml-2">
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          fetchHistory(item);
-                        }}
-                        className="p-1.5 text-gray-500 hover:bg-gray-100 rounded-lg transition-colors"
-                        title="履歴"
-                      >
-                        <History className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openEditModal(item);
-                        }}
-                        className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                        title="編集"
-                      >
-                        <Pencil className="w-4 h-4" />
-                      </button>
-                      {canDeleteEquipment(item) && (
-                      <button
-                        onClick={(e) => openDeleteConfirm(item, e)}
-                        className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                        title="削除"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                      )}
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
-                    <div className="flex items-center gap-1">
-                      <span className="text-gray-500">カテゴリ:</span>
-                      <span className="text-gray-700">{item.category || '-'}</span>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <span className="text-gray-500">数量:</span>
-                      <span className="text-gray-700">{item.quantity} {item.unit}</span>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <span className="text-gray-500">保管場所:</span>
-                      <span className="text-gray-700">{item.location || '-'}</span>
-                    </div>
+                  <EquipmentThumb url={item.image_url} size={52} />
+                  <span className="kw-row-main">
+                    <b className="kw-ellip">{item.name}</b>
+                    <span className="kw-ellip">
+                      {[item.category, `${item.quantity}${item.unit}`, item.location].filter(Boolean).join(' ・ ')}
+                    </span>
                     {item.status === 'lending' && item.lending_to && (
-                      <div className="flex items-center gap-1 col-span-2">
-                        <Building2 className="w-3 h-3 text-blue-600" />
-                        <span className="text-blue-600">{item.lending_to}</span>
-                      </div>
+                      <span className="kw-ellip" style={{ color: 'var(--kw-p)' }}>{item.lending_to}</span>
                     )}
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {/* PC版: テーブル形式 */}
-            <div className="hidden md:block overflow-x-auto">
-              <table className="w-full">
-                <thead className="bg-gray-50 border-b border-gray-200">
-                  <tr>
-                    <th className="px-4 py-3 text-left text-sm font-medium text-gray-600">備品名</th>
-                    <th className="px-4 py-3 text-left text-sm font-medium text-gray-600">カテゴリ</th>
-                    <th className="px-4 py-3 text-center text-sm font-medium text-gray-600">数量</th>
-                    <th className="px-4 py-3 text-left text-sm font-medium text-gray-600">保管場所</th>
-                    <th className="px-4 py-3 text-center text-sm font-medium text-gray-600">状態</th>
-                    <th className="px-4 py-3 text-right text-sm font-medium text-gray-600">操作</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-200">
-                  {filteredEquipment.map((item) => (
-                    <tr
-                      key={item.id}
-                      onClick={() => openDetailModal(item)}
-                      className="hover:bg-gray-50 transition-colors cursor-pointer"
-                    >
-                      <td className="px-4 py-4">
-                        <div>
-                          <p className="text-gray-900 font-medium">{item.name}</p>
-                          {item.status === 'lending' && item.lending_to && (
-                            <p className="text-blue-600 text-sm flex items-center gap-1">
-                              <Building2 className="w-3 h-3" />
-                              {item.lending_to}
-                            </p>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-4 py-4 text-gray-600">
-                        {item.category || '-'}
-                      </td>
-                      <td className="px-4 py-4 text-center text-gray-900">
-                        {item.quantity} {item.unit}
-                      </td>
-                      <td className="px-4 py-4 text-gray-600">
-                        {item.location || '-'}
-                      </td>
-                      <td className="px-4 py-4 text-center">
-                        {/* 状態バッジ（クリックでプルダウン表示） */}
-                        <div className="relative inline-block">
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setShowStatusDropdown(showStatusDropdown === item.id ? null : item.id);
-                              setShowLendingToInput(null);
-                            }}
-                            className={`px-2 py-1 rounded text-xs flex items-center gap-1 ${statusColors[item.status]}`}
-                            disabled={isUpdatingStatus}
-                          >
-                            {statusLabels[item.status]}
-                            <ChevronDown className="w-3 h-3" />
-                          </button>
-                          {showStatusDropdown === item.id && (
-                            <div className="absolute top-full left-1/2 -translate-x-1/2 mt-1 bg-white rounded-lg shadow-xl border border-gray-200 z-20 min-w-[180px]">
-                              {Object.entries(statusLabels).map(([key, label]) => (
-                                <button
-                                  key={key}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleQuickStatusChange(item, key as Equipment['status']);
-                                  }}
-                                  className={`w-full text-left px-4 py-2 text-sm hover:bg-gray-50 first:rounded-t-lg last:rounded-b-lg ${
-                                    item.status === key ? 'bg-blue-50 text-blue-600 font-medium' : 'text-gray-700'
-                                  }`}
-                                >
-                                  {label}
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                          {showLendingToInput === item.id && (
-                            <div className="absolute top-full left-1/2 -translate-x-1/2 mt-1 bg-white rounded-lg shadow-xl border border-gray-200 z-20 p-4 w-80">
-                              <p className="text-xs text-gray-600 mb-2">貸し出し先団体</p>
-                              <input
-                                type="text"
-                                value={lendingToInput}
-                                onChange={(e) => setLendingToInput(e.target.value)}
-                                onClick={(e) => e.stopPropagation()}
-                                className="w-full px-2 py-1 border border-gray-300 rounded text-sm mb-2"
-                                placeholder="団体名を入力"
-                                autoFocus
-                              />
-                              <div className="flex gap-2">
-                                <button
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setShowLendingToInput(null);
-                                    setLendingToInput('');
-                                  }}
-                                  className="flex-1 px-2 py-1 text-xs border border-gray-300 rounded hover:bg-gray-50"
-                                >
-                                  キャンセル
-                                </button>
-                                <button
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    if (lendingToInput.trim()) {
-                                      handleQuickStatusChange(item, 'lending', lendingToInput.trim());
-                                    }
-                                  }}
-                                  className="flex-1 px-2 py-1 text-xs bg-blue-500 text-white rounded hover:bg-blue-600"
-                                  disabled={!lendingToInput.trim()}
-                                >
-                                  確定
-                                </button>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-4 py-4 text-right">
-                        <div className="flex items-center justify-end gap-2">
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              fetchHistory(item);
-                            }}
-                            className="p-2 text-gray-500 hover:bg-gray-100 rounded-lg transition-colors"
-                            title="履歴"
-                          >
-                            <History className="w-4 h-4" />
-                          </button>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openEditModal(item);
-                            }}
-                            className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                            title="編集"
-                          >
-                            <Pencil className="w-4 h-4" />
-                          </button>
-                          {canDeleteEquipment(item) && (
-                          <button
-                            onClick={(e) => openDeleteConfirm(item, e)}
-                            className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                            title="削除"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className={`kw-pill ${statusPill[item.status]}`}
+                  style={{ height: 32, padding: '0 12px' }}
+                  aria-label={`状態を変更（${statusLabels[item.status]}）`}
+                  disabled={isUpdatingStatus}
+                  onClick={() => {
+                    setShowStatusDropdown(item.id);
+                    setShowLendingToInput(null);
+                  }}
+                >
+                  {statusLabels[item.status]}
+                </button>
+              </div>
+            ))}
+          </div>
         )}
+      </main>
+
+      <div className="kw-actionbar" style={actionBarStyle}>
+        <button
+          className="kw-btn is-primary"
+          onClick={() => {
+            resetForm();
+            setShowAddModal(true);
+          }}
+        >
+          <Plus />備品を登録
+        </button>
       </div>
 
-      {/* 追加モーダル */}
+      {/* 追加フォーム */}
       {showAddModal && (
         <EquipmentModal
           title="備品を登録"
@@ -1286,7 +972,7 @@ export function EquipmentManagement({
         />
       )}
 
-      {/* 編集モーダル */}
+      {/* 編集フォーム */}
       {showEditModal && (
         <EquipmentModal
           title="備品を編集"
@@ -1313,91 +999,186 @@ export function EquipmentManagement({
         />
       )}
 
-      {/* 詳細モーダル */}
+      {/* 詳細（状態の変更は最新の一覧の値を表示する） */}
       {showDetailModal && selectedEquipment && (
         <DetailModal
-          equipment={selectedEquipment}
+          equipment={equipment.find(e => e.id === selectedEquipment.id) || selectedEquipment}
           onClose={() => {
             setShowDetailModal(false);
             setSelectedEquipment(null);
           }}
           onEdit={handleEditFromDetail}
           onHistory={handleHistoryFromDetail}
+          onDelete={handleDeleteFromDetail}
+          canDelete={canDeleteEquipment(selectedEquipment)}
+          onChangeStatus={() => {
+            setShowStatusDropdown(selectedEquipment.id);
+            setShowLendingToInput(null);
+          }}
           formatDate={formatDate}
           formatPrice={formatPrice}
         />
       )}
 
-      {/* カテゴリ管理モーダル（管理者） */}
-      {categoryModal.render && isAdmin && (
-        <div
-          className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 ${categoryModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
-          onClick={() => setShowCategoryModal(false)}
-        >
-          <div
-            className={`bg-white w-full max-w-md rounded-2xl shadow-2xl max-h-[85vh] flex flex-col ${categoryModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
-              <div className="flex items-center gap-2">
-                <Tag className="w-5 h-5 text-blue-600" />
-                <h3 className="text-gray-900 font-bold">カテゴリ管理</h3>
-              </div>
-              <button onClick={() => setShowCategoryModal(false)} className="p-2 hover:bg-gray-100 rounded-full transition-colors">
-                <X className="w-5 h-5 text-gray-500" />
-              </button>
+      {/* 絞り込みシート */}
+      {filterModal.render && createPortal(
+        <div className={`kw${filterModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 60, background: 'transparent' }}>
+          <button className="kw-scrim" aria-label="閉じる" onClick={filterModal.requestClose} />
+          <div className="kw-sheet" style={{ gap: 16, maxHeight: '90%', paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+            <span className="kw-grab" />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <h2 style={{ flex: 1 }}>絞り込み</h2>
+              <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={filterModal.requestClose}><X /></button>
             </div>
+            <div className="kw-scroll">
+              <div className="kw-field">
+                <div className="kw-label">状態</div>
+                <div className="kw-chips">
+                  {[['all', 'すべて'], ...Object.entries(statusLabels)].map(([key, label]) => (
+                    <button key={key} type="button" className={`kw-chip${statusFilter === key ? ' is-on' : ''}`} aria-pressed={statusFilter === key} onClick={() => setStatusFilter(key)}>{label}</button>
+                  ))}
+                </div>
+              </div>
+              <div className="kw-field">
+                <div className="kw-label">カテゴリ</div>
+                <div className="kw-chips">
+                  {['all', ...categories].map((cat) => (
+                    <button key={cat} type="button" className={`kw-chip${categoryFilter === cat ? ' is-on' : ''}`} aria-pressed={categoryFilter === cat} onClick={() => setCategoryFilter(cat)}>{cat === 'all' ? 'すべて' : cat}</button>
+                  ))}
+                </div>
+              </div>
+              {isAdmin && (
+                <button className="kw-btn is-secondary is-block" onClick={() => setShowCategoryModal(true)}>カテゴリ管理</button>
+              )}
+            </div>
+          </div>
+        </div>
+      , document.body)}
 
-            <div className="overflow-y-auto px-6 py-4 flex-1">
-              {/* 追加フォーム */}
-              <div className="flex gap-2 mb-4">
+      {/* 状態の変更シート */}
+      {statusModal.render && statusTarget && createPortal(
+        <div className={`kw${statusModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 65, background: 'transparent' }}>
+          <button className="kw-scrim" aria-label="閉じる" onClick={statusModal.requestClose} />
+          <div className="kw-sheet" style={{ gap: 16, maxHeight: '90%', paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+            <span className="kw-grab" />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <h2 style={{ flex: 1 }}>状態</h2>
+              <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={statusModal.requestClose}><X /></button>
+            </div>
+            <span className="kw-sub kw-ellip" style={{ marginTop: -8 }}>{statusTarget.name}</span>
+            {statusStep === 'lending' ? (
+              <>
+                <div className="kw-field">
+                  <div className="kw-label">貸し出し先団体</div>
+                  <input
+                    type="text"
+                    className="kw-input"
+                    value={lendingToInput}
+                    onChange={(e) => setLendingToInput(e.target.value)}
+                    placeholder="団体名を入力"
+                    autoFocus
+                  />
+                </div>
+                <div style={{ display: 'flex', gap: 10 }}>
+                  <button
+                    className="kw-btn is-secondary"
+                    style={{ flex: 1 }}
+                    onClick={() => {
+                      setShowLendingToInput(null);
+                      setLendingToInput('');
+                    }}
+                  >
+                    キャンセル
+                  </button>
+                  <button
+                    className="kw-btn is-primary"
+                    style={{ flex: 1 }}
+                    disabled={!lendingToInput.trim() || isUpdatingStatus}
+                    onClick={() => {
+                      if (lendingToInput.trim()) {
+                        handleQuickStatusChange(statusTarget, 'lending', lendingToInput.trim());
+                      }
+                    }}
+                  >
+                    確定
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="kw-group" style={{ background: 'var(--kw-soft)' }}>
+                {Object.entries(statusLabels).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className="kw-row"
+                    style={{ width: '100%', textAlign: 'left' }}
+                    disabled={isUpdatingStatus}
+                    onClick={() => handleQuickStatusChange(statusTarget, key as Equipment['status'])}
+                  >
+                    <span className="kw-row-main"><b>{label}</b></span>
+                    <span className={`kw-radio${statusTarget.status === key ? ' is-on' : ''}`} />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      , document.body)}
+
+      {/* カテゴリ管理シート（管理者） */}
+      {categoryModal.render && isAdmin && createPortal(
+        <div className={`kw${categoryModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 65, background: 'transparent' }}>
+          <button className="kw-scrim" aria-label="閉じる" onClick={categoryModal.requestClose} />
+          <div className="kw-sheet" style={{ gap: 16, maxHeight: '90%', paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+            <span className="kw-grab" />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <h2 style={{ flex: 1 }}>カテゴリ管理</h2>
+              <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={categoryModal.requestClose}><X /></button>
+            </div>
+            <div className="kw-scroll" style={{ gap: 16 }}>
+              <div style={{ display: 'flex', gap: 8 }}>
                 <input
                   type="text"
+                  className="kw-input"
+                  style={{ flex: 1, minWidth: 0 }}
                   value={newCategoryName}
                   onChange={(e) => setNewCategoryName(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') handleAddCategory(); }}
                   placeholder="新しいカテゴリ名"
                   maxLength={30}
-                  className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-                  style={{ fontSize: '16px' }}
+                  aria-label="新しいカテゴリ名"
                 />
                 <button
+                  className="kw-btn is-tonal"
+                  style={{ flex: 'none', height: 56 }}
                   onClick={handleAddCategory}
                   disabled={addingCategory || !newCategoryName.trim()}
-                  className="px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 flex items-center gap-1 whitespace-nowrap"
                 >
-                  <Plus className="w-4 h-4" />
-                  追加
+                  <Plus />追加
                 </button>
               </div>
-
-              {/* カテゴリ一覧 */}
-              {categoryList.length === 0 ? (
-                <p className="text-gray-400 text-sm text-center py-6">カテゴリがありません。上の入力欄から追加してください。</p>
-              ) : (
-                <div className="space-y-2">
-                  {categoryList.map((cat) => (
-                    <div key={cat.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
-                      <span className="text-gray-800">{cat.name}</span>
-                      <button
-                        onClick={() => handleDeleteCategory(cat)}
-                        disabled={deletingCategoryId === cat.id}
-                        className="p-1 text-gray-400 hover:text-red-600 transition-colors disabled:opacity-50"
-                        title="削除"
-                      >
-                        {deletingCategoryId === cat.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-              <p className="text-gray-400 text-xs mt-4">
-                カテゴリを削除しても、既存の備品自体は削除されません。
-              </p>
+              <div className="kw-group" style={{ background: 'var(--kw-soft)' }}>
+                {categoryList.length === 0 ? (
+                  <div className="kw-row"><span className="kw-row-main"><span>カテゴリがありません</span></span></div>
+                ) : categoryList.map((cat) => (
+                  <div key={cat.id} className="kw-row" style={{ minHeight: 56 }}>
+                    <span className="kw-row-main"><b>{cat.name}</b></span>
+                    <button
+                      className="kw-icon-btn is-bare"
+                      style={{ color: 'var(--kw-ng)' }}
+                      aria-label={`カテゴリ「${cat.name}」を削除`}
+                      onClick={() => handleDeleteCategory(cat)}
+                      disabled={deletingCategoryId === cat.id}
+                    >
+                      {deletingCategoryId === cat.id ? <Loader2 className="animate-spin" /> : <Trash2 />}
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
         </div>
-      )}
+      , document.body)}
 
       {/* 削除確認ダイアログ */}
       <ConfirmDialog
@@ -1413,260 +1194,231 @@ export function EquipmentManagement({
         }}
       />
 
-      {/* 履歴モーダル */}
-      {historyModal.render && historyEquipment && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className={`absolute inset-0 bg-black bg-opacity-50 ${historyModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`} onClick={() => {
-            setShowHistoryModal(false);
-            setHistoryEquipment(null);
-            setHistoryData([]);
-          }} />
-          <div className={`bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[90vh] overflow-hidden relative z-10 ${historyModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}>
-            <div className="sticky top-0 bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between">
-              <div>
-                <h3 className="text-lg font-bold text-gray-900">変更履歴</h3>
-                <p className="text-sm text-gray-500 truncate">{historyEquipment.name}</p>
+      {/* 変更履歴シート */}
+      {historyModal.render && historyEquipment && createPortal(
+        <div className={`kw${historyModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 60, background: 'transparent' }}>
+          <button className="kw-scrim" aria-label="閉じる" onClick={historyModal.requestClose} />
+          <div className="kw-sheet" style={{ gap: 16, maxHeight: '90%', paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+            <span className="kw-grab" />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <h2>変更履歴</h2>
+                <div className="kw-sub kw-ellip">{historyEquipment.name}</div>
               </div>
-              <button
-                onClick={() => {
-                  setShowHistoryModal(false);
-                  setHistoryEquipment(null);
-                  setHistoryData([]);
-                }}
-                className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
-              >
-                <X className="w-5 h-5 text-gray-600" />
-              </button>
+              <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={historyModal.requestClose}><X /></button>
             </div>
-
-            <div className="p-6 overflow-y-auto max-h-[calc(90vh-80px)]">
+            <div className="kw-scroll" style={{ gap: 12 }}>
               {loadingHistory ? (
-                <div className="flex items-center justify-center py-12">
-                  <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
-                </div>
+                <div style={{ display: 'grid', placeItems: 'center', padding: 32, color: 'var(--kw-sub)' }}><Loader2 className="animate-spin" /></div>
               ) : historyData.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-12 text-gray-500">
-                  <History className="w-12 h-12 mb-3 text-gray-300" />
-                  <p>変更履歴がありません</p>
+                <div style={{ display: 'grid', placeItems: 'center', gap: 8, padding: 32, color: 'var(--kw-sub)' }}>
+                  <History />
+                  <span>変更履歴がありません</span>
                 </div>
-              ) : (
-                <div className="space-y-4">
-                  {historyData.map((history) => (
-                    <div key={history.id} className="border border-gray-200 rounded-lg p-4">
-                      <div className="flex items-start gap-3 mb-3">
-                        <div className="w-8 h-8 bg-blue-100 rounded-full flex items-center justify-center flex-shrink-0">
-                          <Clock className="w-4 h-4 text-blue-600" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-gray-900">{history.changed_by_name}</p>
-                          <p className="text-xs text-gray-500">
-                            {new Date(history.created_at).toLocaleString('ja-JP')}
-                          </p>
-                        </div>
+              ) : historyData.map((history) => (
+                <div key={history.id} style={{ background: 'var(--kw-soft)', borderRadius: 20, padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <span className="kw-ic is-p"><Clock /></span>
+                    <span className="kw-row-main" style={{ minWidth: 0 }}>
+                      <b style={{ fontSize: 15, fontWeight: 600 }}>{history.changed_by_name}</b>
+                      <span style={{ fontSize: 13, color: 'var(--kw-sub)' }}>{new Date(history.created_at).toLocaleString('ja-JP')}</span>
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {history.changes.map((change, idx) => (
+                      <div key={idx} style={{ fontSize: 14, overflowWrap: 'anywhere' }}>
+                        <b style={{ fontWeight: 600 }}>{change.field_label}</b>
+                        <span style={{ color: 'var(--kw-ng)', textDecoration: 'line-through', marginLeft: 8 }}>{change.old_value}</span>
+                        <span style={{ margin: '0 6px', color: 'var(--kw-sub)' }}>→</span>
+                        <span style={{ color: 'var(--kw-ok)' }}>{change.new_value}</span>
                       </div>
-                      <div className="space-y-2 ml-11">
-                        {history.changes.map((change, idx) => (
-                          <div key={idx} className="text-sm">
-                            <span className="font-medium text-gray-700">{change.field_label}:</span>
-                            <span className="text-red-500 line-through ml-2">{change.old_value}</span>
-                            <span className="mx-2 text-gray-400">→</span>
-                            <span className="text-green-600">{change.new_value}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
-              )}
+              ))}
             </div>
           </div>
         </div>
-      )}
+      , document.body)}
     </div>
   );
 }
 
-// 備品詳細モーダル（全画面）
+// ===== 共通の部品 =====
+
+const actionBarStyle: React.CSSProperties = {
+  position: 'sticky',
+  bottom: 0,
+  zIndex: 2,
+  background: 'linear-gradient(to top, var(--kw-bg) 70%, transparent)',
+  paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))',
+};
+
+// 備品の写真（無いときはアイコン）
+function EquipmentThumb({ url, size }: { url: string | null; size: number }) {
+  return (
+    <span style={{ width: size, height: size, borderRadius: 14, background: 'var(--kw-fill)', color: '#A3A9B5', display: 'grid', placeItems: 'center', flex: 'none', overflow: 'hidden' }}>
+      {url ? (
+        <img src={url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+      ) : (
+        <Package />
+      )}
+    </span>
+  );
+}
+
+// 全画面の画面（詳細・フォーム）。body 直下に出して、画面ごと縦にスクロールする
+function FullScreen({ children }: { children: React.ReactNode }) {
+  return createPortal(
+    <div
+      className="kw kw-enter"
+      style={{ position: 'fixed', inset: 0, zIndex: 50, overflowX: 'hidden', overflowY: 'auto', overscrollBehavior: 'contain', paddingTop: 'env(safe-area-inset-top, 0px)' }}
+    >
+      <div style={{ width: '100%', maxWidth: 672, margin: '0 auto', minHeight: '100%', display: 'flex', flexDirection: 'column', flex: 1 }}>
+        {children}
+      </div>
+    </div>,
+    document.body
+  );
+}
+
+// 備品詳細（全画面）
 interface DetailModalProps {
   equipment: Equipment;
   onClose: () => void;
   onEdit: () => void;
   onHistory: () => void;
+  onDelete: () => void;
+  canDelete: boolean;
+  onChangeStatus: () => void;
   formatDate: (date: string | null) => string;
   formatPrice: (price: number | null) => string;
 }
 
-function DetailModal({ equipment, onClose, onEdit, onHistory, formatDate, formatPrice }: DetailModalProps) {
+function DetailModal({ equipment, onClose, onEdit, onHistory, onDelete, canDelete, onChangeStatus, formatDate, formatPrice }: DetailModalProps) {
   const [showFullImage, setShowFullImage] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const menuModal = useAnimatedModal(menu, () => setMenu(false));
+  // 「…」を閉じて履歴の整合が取れてから、親の「詳細を閉じて次へ進む」処理を呼ぶ
+  const closeMenuThen = (fn: () => void) => {
+    menuModal.requestClose();
+    setTimeout(fn, 260);
+  };
+  const menuRow: React.CSSProperties = { width: '100%', textAlign: 'left' };
+
+  const kv = (label: string, value: React.ReactNode) => (
+    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, fontSize: 15 }}>
+      <span style={{ color: 'var(--kw-sub)', flex: 'none' }}>{label}</span>
+      <b className="kw-num" style={{ fontWeight: 600, textAlign: 'right', minWidth: 0, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>{value}</b>
+    </div>
+  );
 
   return (
-    <div className="fixed inset-0 z-50 bg-white flex flex-col animate-modal-slide-up">
-      {/* ヘッダー */}
-      <div className="bg-white border-b border-gray-200 px-4 py-3 flex items-center justify-between flex-shrink-0">
-        <button
-          onClick={onClose}
-          className="flex items-center gap-2 text-gray-600 hover:text-gray-900 transition-colors"
-        >
-          <ArrowLeft className="w-5 h-5" />
-          <span className="text-sm">戻る</span>
-        </button>
-        <h3 className="text-lg font-bold text-gray-900">備品詳細</h3>
-        <div className="flex gap-2">
-          <button
-            onClick={onHistory}
-            className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
-            title="変更履歴"
-          >
-            <History className="w-5 h-5 text-gray-600" />
-          </button>
-          <button
-            onClick={onEdit}
-            className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
-            title="編集"
-          >
-            <Pencil className="w-5 h-5 text-blue-600" />
-          </button>
-        </div>
-      </div>
+    <FullScreen>
+      <header className="kw-top is-sub">
+        <button className="kw-icon-btn" aria-label="戻る" onClick={onClose}><ChevronLeft /></button>
+        <h1>備品詳細</h1>
+        {canDelete ? (
+          <button className="kw-icon-btn" aria-label="この備品の操作" onClick={() => setMenu(true)}><MoreHorizontal /></button>
+        ) : (
+          <button className="kw-icon-btn" aria-label="編集" onClick={onEdit}><Pencil /></button>
+        )}
+      </header>
 
-      {/* コンテンツ */}
-      <div className="flex-1 overflow-y-auto">
+      <main className="kw-body" style={{ gap: 16 }}>
         {/* 写真 */}
         {equipment.image_url ? (
-          <div
-            className="w-full h-64 bg-gray-100 cursor-pointer"
+          <button
+            type="button"
+            aria-label="写真を拡大"
             onClick={() => setShowFullImage(true)}
+            style={{ height: 220, borderRadius: 20, overflow: 'hidden', background: 'var(--kw-fill)', display: 'block', width: '100%' }}
           >
-            <img
-              src={equipment.image_url}
-              alt={equipment.name}
-              className="w-full h-full object-cover"
-            />
-          </div>
+            <img src={equipment.image_url} alt={equipment.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+          </button>
         ) : (
-          <div className="w-full h-40 bg-gray-50 flex flex-col items-center justify-center">
-            <Package className="w-16 h-16 text-gray-300" />
-            <p className="text-sm text-gray-400 mt-2">写真なし</p>
-          </div>
+          <span style={{ height: 160, borderRadius: 20, background: 'var(--kw-fill)', color: '#A3A9B5', display: 'grid', placeItems: 'center', alignContent: 'center', gap: 6 }}>
+            <Package style={{ width: 48, height: 48, margin: '0 auto' }} />
+            <span className="kw-sub">写真なし</span>
+          </span>
         )}
 
-        <div className="p-6">
-          {/* 備品名とステータス */}
-          <div className="mb-6">
-            <h4 className="text-xl font-bold text-gray-900 mb-2">{equipment.name}</h4>
-            <span className={`px-3 py-1 rounded-lg text-sm ${statusColors[equipment.status]}`}>
-              {statusLabels[equipment.status]}
-            </span>
+        <div className="kw-card" style={{ gap: 16 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start' }}>
+            <span className={`kw-pill ${statusPill[equipment.status]}`}>{statusLabels[equipment.status]}</span>
+            <h2 style={{ fontSize: 22, lineHeight: 1.4, overflowWrap: 'anywhere' }}>{equipment.name}</h2>
           </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {equipment.status === 'lending' && equipment.lending_to && kv('貸し出し先団体', equipment.lending_to)}
+            {kv('カテゴリ', equipment.category || '未設定')}
+            {kv('数量', `${equipment.quantity} ${equipment.unit}`)}
+            {kv('保管場所', equipment.location || '未設定')}
+            {kv('購入日', formatDate(equipment.purchase_date))}
+            {kv('購入価格', formatPrice(equipment.purchase_price))}
+            {equipment.notes && kv('備考', equipment.notes)}
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 14, borderTop: '1px solid var(--kw-line)', fontSize: 13, color: 'var(--kw-sub)' }}>
+            <span>登録日: {formatDate(equipment.created_at)}</span>
+            <span>更新日: {formatDate(equipment.updated_at)}</span>
+          </div>
+        </div>
 
-          {/* 詳細情報 */}
-          <div className="space-y-4">
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center flex-shrink-0">
-                <Tag className="w-5 h-5 text-gray-600" />
-              </div>
-              <div>
-                <p className="text-sm text-gray-500">カテゴリ</p>
-                <p className="text-gray-900">{equipment.category || '未設定'}</p>
-              </div>
-            </div>
+        <div className="kw-group">
+          <button type="button" className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={onHistory}>
+            <span className="kw-ic"><History /></span>
+            <span className="kw-row-main"><b>変更履歴</b></span>
+            <ChevronRight className="kw-chev" />
+          </button>
+        </div>
+      </main>
 
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center flex-shrink-0">
-                <Hash className="w-5 h-5 text-gray-600" />
-              </div>
-              <div>
-                <p className="text-sm text-gray-500">数量</p>
-                <p className="text-gray-900">{equipment.quantity} {equipment.unit}</p>
-              </div>
-            </div>
+      <div className="kw-actionbar" style={actionBarStyle}>
+        <button className="kw-btn is-primary" onClick={onChangeStatus}>状態を変更</button>
+      </div>
 
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center flex-shrink-0">
-                <MapPin className="w-5 h-5 text-gray-600" />
-              </div>
-              <div>
-                <p className="text-sm text-gray-500">保管場所</p>
-                <p className="text-gray-900">{equipment.location || '未設定'}</p>
-              </div>
-            </div>
-
-            {equipment.status === 'lending' && equipment.lending_to && (
-              <div className="flex items-start gap-3">
-                <div className="w-10 h-10 bg-blue-100 rounded-lg flex items-center justify-center flex-shrink-0">
-                  <Building2 className="w-5 h-5 text-blue-600" />
-                </div>
-                <div>
-                  <p className="text-sm text-gray-500">貸し出し先団体</p>
-                  <p className="text-blue-600 font-medium">{equipment.lending_to}</p>
-                </div>
-              </div>
-            )}
-
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center flex-shrink-0">
-                <Calendar className="w-5 h-5 text-gray-600" />
-              </div>
-              <div>
-                <p className="text-sm text-gray-500">購入日</p>
-                <p className="text-gray-900">{formatDate(equipment.purchase_date)}</p>
-              </div>
-            </div>
-
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center flex-shrink-0">
-                <span className="text-gray-600 font-bold">¥</span>
-              </div>
-              <div>
-                <p className="text-sm text-gray-500">購入価格</p>
-                <p className="text-gray-900">{formatPrice(equipment.purchase_price)}</p>
-              </div>
-            </div>
-
-            {equipment.notes && (
-              <div className="flex items-start gap-3">
-                <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center flex-shrink-0">
-                  <FileText className="w-5 h-5 text-gray-600" />
-                </div>
-                <div className="flex-1">
-                  <p className="text-sm text-gray-500">備考</p>
-                  <p className="text-gray-900 whitespace-pre-wrap">{equipment.notes}</p>
-                </div>
-              </div>
-            )}
-
-            <div className="pt-4 border-t border-gray-200 text-sm text-gray-500">
-              <p>登録日: {formatDate(equipment.created_at)}</p>
-              <p>更新日: {formatDate(equipment.updated_at)}</p>
+      {/* 「…」の操作: 編集・削除 */}
+      {menuModal.render && createPortal(
+        <div className={`kw${menuModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 60, background: 'transparent' }}>
+          <button className="kw-scrim" aria-label="閉じる" onClick={menuModal.requestClose} />
+          <div className="kw-sheet" style={{ gap: 16, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+            <span className="kw-grab" />
+            <div className="kw-group" style={{ background: 'var(--kw-soft)' }}>
+              <button type="button" className="kw-row" style={menuRow} onClick={() => closeMenuThen(onEdit)}>
+                <Pencil style={{ width: 20, height: 20, flex: 'none' }} /><span className="kw-row-main"><b>編集</b></span>
+              </button>
+              {canDelete && (
+                <button type="button" className="kw-row" style={{ ...menuRow, color: 'var(--kw-ng)' }} onClick={() => closeMenuThen(onDelete)}>
+                  <Trash2 style={{ width: 20, height: 20, flex: 'none' }} /><span className="kw-row-main"><b>削除</b></span>
+                </button>
+              )}
             </div>
           </div>
         </div>
-      </div>
+      , document.body)}
 
       {/* 画像フルスクリーン表示 */}
-      {showFullImage && equipment.image_url && (
+      {showFullImage && equipment.image_url && createPortal(
         <div
-          className="fixed inset-0 z-[60] bg-black flex items-center justify-center animate-modal-fade-in"
+          className="kw kw-swap"
+          style={{ position: 'fixed', inset: 0, zIndex: 70, background: '#000', display: 'grid', placeItems: 'center' }}
           onClick={() => setShowFullImage(false)}
         >
           <button
             onClick={() => setShowFullImage(false)}
-            className="absolute top-4 right-4 p-2 bg-black bg-opacity-50 rounded-full"
+            className="kw-icon-btn"
+            aria-label="閉じる"
+            style={{ position: 'absolute', top: 'calc(12px + env(safe-area-inset-top, 0px))', right: 12, background: 'rgba(255,255,255,.2)', color: '#fff' }}
           >
-            <X className="w-6 h-6 text-white" />
+            <X />
           </button>
-          <img
-            src={equipment.image_url}
-            alt={equipment.name}
-            className="max-w-full max-h-full object-contain"
-          />
+          <img src={equipment.image_url} alt={equipment.name} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
         </div>
-      )}
-    </div>
+      , document.body)}
+    </FullScreen>
   );
 }
 
-// 備品フォームモーダル
+// 備品フォーム（全画面）
 interface EquipmentModalProps {
   title: string;
   // カテゴリ名一覧（親の管理カテゴリから渡す）。
@@ -1736,125 +1488,101 @@ function EquipmentModal({
     setFormData({ ...formData, purchasePrice: cleaned });
   };
 
-  return (
-    <div className="fixed inset-0 z-50 bg-white flex flex-col animate-modal-slide-up" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
-      <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-gray-200 flex-shrink-0">
-        <h3 className="text-lg font-bold text-gray-900">{title}</h3>
-        <button
-          onClick={onClose}
-          className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
-        >
-          <X className="w-5 h-5 text-gray-600" />
-        </button>
-      </div>
+  const lbl: React.CSSProperties = { width: 'auto', minWidth: 96, whiteSpace: 'nowrap' };
+  const photoTile: React.CSSProperties = { flex: 1, height: 112, borderRadius: 20, background: 'var(--kw-surface)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 6, color: 'var(--kw-p)', fontWeight: 700, fontSize: 14 };
 
-      <div className="flex-1 overflow-y-auto p-4 sm:p-6">
-        <div className="space-y-4 max-w-lg mx-auto">
-          {/* 写真 */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">写真</label>
-            {/* カメラ用input（capture属性付き） */}
-            <input
-              ref={cameraInputRef}
-              type="file"
-              accept="image/*"
-              capture="environment"
-              onChange={onImageSelect}
-              className="hidden"
-            />
-            {/* ライブラリ用input（capture属性なし） */}
-            <input
-              ref={libraryInputRef}
-              type="file"
-              accept="image/*"
-              onChange={onImageSelect}
-              className="hidden"
-            />
-            {imagePreview || existingImageUrl ? (
-              <div>
-                <img
-                  src={imagePreview || existingImageUrl || ''}
-                  alt="備品写真"
-                  className="w-full h-48 object-cover rounded-lg border-2 border-gray-200"
-                />
-                <div className="flex gap-2 mt-2">
+  return (
+    <FullScreen>
+      <header className="kw-top is-sub">
+        <button className="kw-icon-btn" aria-label="閉じる" onClick={onClose}><X /></button>
+        <h1>{title}</h1>
+        <span className="kw-top-space" />
+      </header>
+
+      <main className="kw-body" style={{ gap: 16 }}>
+        {/* 写真 */}
+        <div className="kw-field">
+          <div className="kw-label">写真</div>
+          {/* カメラ用input（capture属性付き） */}
+          <input
+            ref={cameraInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            onChange={onImageSelect}
+            style={{ display: 'none' }}
+          />
+          {/* ライブラリ用input（capture属性なし） */}
+          <input
+            ref={libraryInputRef}
+            type="file"
+            accept="image/*"
+            onChange={onImageSelect}
+            style={{ display: 'none' }}
+          />
+          {imagePreview || existingImageUrl ? (
+            <>
+              <img
+                src={imagePreview || existingImageUrl || ''}
+                alt="備品写真"
+                style={{ width: '100%', height: 200, objectFit: 'cover', borderRadius: 20, display: 'block' }}
+              />
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button type="button" className="kw-btn is-white is-sm" style={{ flex: 1, padding: '0 8px' }} onClick={() => cameraInputRef.current?.click()}>
+                  <Camera />撮影
+                </button>
+                <button type="button" className="kw-btn is-white is-sm" style={{ flex: 1, padding: '0 8px' }} onClick={() => libraryInputRef.current?.click()}>
+                  <ImageIcon />選択
+                </button>
+                {/* 既存画像の削除は管理者または登録者のみ（新しく選んだ画像の取り消しは誰でも可） */}
+                {(canRemoveImage || imagePreview) && (
                   <button
                     type="button"
-                    onClick={() => cameraInputRef.current?.click()}
-                    className="flex-1 py-2 border border-gray-300 rounded-lg flex items-center justify-center gap-1.5 text-sm text-gray-700 hover:bg-gray-50 transition-colors"
-                  >
-                    <Camera className="w-4 h-4" />
-                    撮影
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => libraryInputRef.current?.click()}
-                    className="flex-1 py-2 border border-gray-300 rounded-lg flex items-center justify-center gap-1.5 text-sm text-gray-700 hover:bg-gray-50 transition-colors"
-                  >
-                    <ImageIcon className="w-4 h-4" />
-                    選択
-                  </button>
-                  {/* 既存画像の削除は管理者または登録者のみ（新しく選んだ画像の取り消しは誰でも可） */}
-                  {(canRemoveImage || imagePreview) && (
-                  <button
-                    type="button"
+                    className="kw-btn is-danger is-sm"
+                    style={{ flex: 1, padding: '0 8px' }}
                     onClick={() => {
                       onClearImage();
                       if (existingImageUrl && !imagePreview) {
                         onRemoveExistingImage();
                       }
                     }}
-                    className="py-2 px-4 border border-red-300 rounded-lg flex items-center justify-center gap-1.5 text-sm text-red-600 hover:bg-red-50 transition-colors"
                   >
-                    <Trash2 className="w-4 h-4" />
-                    削除
+                    <Trash2 />削除
                   </button>
-                  )}
-                </div>
+                )}
               </div>
-            ) : (
-              <div className="flex gap-3">
-                <button
-                  type="button"
-                  onClick={() => cameraInputRef.current?.click()}
-                  className="flex-1 h-24 border-2 border-dashed border-gray-300 rounded-lg flex flex-col items-center justify-center gap-1.5 hover:border-blue-400 hover:bg-blue-50 transition-colors"
-                >
-                  <Camera className="w-7 h-7 text-gray-400" />
-                  <span className="text-xs text-gray-500">カメラで撮影</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => libraryInputRef.current?.click()}
-                  className="flex-1 h-24 border-2 border-dashed border-gray-300 rounded-lg flex flex-col items-center justify-center gap-1.5 hover:border-blue-400 hover:bg-blue-50 transition-colors"
-                >
-                  <ImageIcon className="w-7 h-7 text-gray-400" />
-                  <span className="text-xs text-gray-500">ライブラリから選択</span>
-                </button>
-              </div>
-            )}
-          </div>
+            </>
+          ) : (
+            <div style={{ display: 'flex', gap: 12 }}>
+              <button type="button" style={photoTile} onClick={() => cameraInputRef.current?.click()}>
+                <Camera />カメラで撮影
+              </button>
+              <button type="button" style={photoTile} onClick={() => libraryInputRef.current?.click()}>
+                <ImageIcon />ライブラリから選択
+              </button>
+            </div>
+          )}
+        </div>
 
-          {/* 備品名 */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              備品名 <span className="text-red-500">*</span>
-            </label>
-            <input
-              type="text"
-              value={formData.name}
-              onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-              className="w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none"
-              placeholder="例: ノートパソコン"
-            />
-          </div>
+        {/* 備品名 */}
+        <div className="kw-field">
+          <label>備品名<span className="kw-req">必須</span></label>
+          <input
+            type="text"
+            className="kw-input"
+            value={formData.name}
+            onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+            placeholder="例: ノートパソコン"
+          />
+        </div>
 
-          {/* カテゴリ */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">カテゴリ</label>
+        <div className="kw-form">
+          <div className="kw-form-row">
+            <label style={lbl}>カテゴリ</label>
             <select
               value={formData.category}
               onChange={(e) => setFormData({ ...formData, category: e.target.value })}
-              className="w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none"
+              aria-label="カテゴリ"
             >
               <option value="">選択してください</option>
               {categories.map(cat => (
@@ -1862,129 +1590,109 @@ function EquipmentModal({
               ))}
             </select>
           </div>
-
-          {/* 数量・単位 */}
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">数量</label>
-              <input
-                type="text"
-                inputMode="numeric"
-                value={formData.quantity}
-                onChange={handleQuantityChange}
-                className="w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none"
-                placeholder="1"
-              />
-              <p className="text-xs text-gray-500 mt-1">※全角数字は自動で半角に変換されます</p>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">単位</label>
-              <input
-                type="text"
-                value={formData.unit}
-                onChange={(e) => setFormData({ ...formData, unit: e.target.value })}
-                className="w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none"
-                placeholder="個"
-              />
-            </div>
+          <div className="kw-form-row">
+            <label style={lbl}>数量</label>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={formData.quantity}
+              onChange={handleQuantityChange}
+              placeholder="1"
+              aria-label="数量"
+            />
           </div>
-
-          {/* 保管場所 */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">保管場所</label>
+          <div className="kw-form-row">
+            <label style={lbl}>単位</label>
+            <input
+              type="text"
+              value={formData.unit}
+              onChange={(e) => setFormData({ ...formData, unit: e.target.value })}
+              placeholder="個"
+              aria-label="単位"
+            />
+          </div>
+          <div className="kw-form-row">
+            <label style={lbl}>保管場所</label>
             <input
               type="text"
               value={formData.location}
               onChange={(e) => setFormData({ ...formData, location: e.target.value })}
-              className="w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none"
               placeholder="例: 第1倉庫 棚A"
+              aria-label="保管場所"
             />
           </div>
-
-          {/* 状態 */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">状態</label>
+          <div className="kw-form-row">
+            <label style={lbl}>状態</label>
             <select
               value={formData.status}
               onChange={(e) => setFormData({ ...formData, status: e.target.value as Equipment['status'] })}
-              className="w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none"
+              aria-label="状態"
             >
               {Object.entries(statusLabels).map(([key, label]) => (
                 <option key={key} value={key}>{label}</option>
               ))}
             </select>
           </div>
-
           {/* 貸し出し先団体（貸し出し中の場合のみ表示） */}
           {formData.status === 'lending' && (
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                貸し出し先団体 <span className="text-red-500">*</span>
-              </label>
+            <div className="kw-form-row">
+              <label style={lbl}>貸し出し先団体<span className="kw-req">必須</span></label>
               <input
                 type="text"
                 value={formData.lendingTo}
                 onChange={(e) => setFormData({ ...formData, lendingTo: e.target.value })}
-                className="w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none"
                 placeholder="例: ○○サークル"
+                aria-label="貸し出し先団体"
               />
             </div>
           )}
-
-          {/* 購入日・購入価格 */}
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">購入日</label>
-              <input
-                type="date"
-                value={formData.purchaseDate}
-                onChange={(e) => setFormData({ ...formData, purchaseDate: e.target.value })}
-                className="w-[60%] px-2 py-1.5 text-sm text-center border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">購入価格 (円)</label>
-              <input
-                type="text"
-                inputMode="numeric"
-                value={formData.purchasePrice}
-                onChange={handlePriceChange}
-                className="w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none"
-                placeholder="0"
-              />
-            </div>
+          <div className="kw-form-row">
+            <label style={lbl}>購入日</label>
+            <input
+              type="date"
+              value={formData.purchaseDate}
+              onChange={(e) => setFormData({ ...formData, purchaseDate: e.target.value })}
+              style={{ WebkitAppearance: 'none', appearance: 'none', minWidth: 0 }}
+              aria-label="購入日"
+            />
           </div>
-
-          {/* 備考 */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">備考</label>
-            <textarea
-              value={formData.notes}
-              onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
-              rows={3}
-              className="w-full px-4 py-2 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none resize-none"
-              placeholder="備品に関するメモ..."
+          <div className="kw-form-row">
+            <label style={lbl}>購入価格 (円)</label>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={formData.purchasePrice}
+              onChange={handlePriceChange}
+              placeholder="0"
+              aria-label="購入価格 (円)"
             />
           </div>
         </div>
-      </div>
 
-      <div className="bg-white border-t border-gray-200 px-4 sm:px-6 py-4 flex gap-3 flex-shrink-0">
-          <button
-            onClick={onClose}
-            className="flex-1 px-4 py-2 border-2 border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
-          >
-            キャンセル
-          </button>
-          <button
-            onClick={onSubmit}
-            disabled={isSubmitting || !formData.name.trim() || (formData.status === 'lending' && !formData.lendingTo.trim())}
-            className="flex-1 px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-          >
-            {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
-            {submitText}
-          </button>
+        {/* 備考 */}
+        <div className="kw-field">
+          <label>備考</label>
+          <textarea
+            className="kw-input is-area"
+            value={formData.notes}
+            onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
+            rows={3}
+            style={{ background: 'var(--kw-surface)' }}
+            placeholder="備品に関するメモ..."
+          />
         </div>
-    </div>
+      </main>
+
+      <div className="kw-actionbar" style={actionBarStyle}>
+        <button
+          className="kw-btn is-primary"
+          onClick={onSubmit}
+          disabled={isSubmitting || !formData.name.trim() || (formData.status === 'lending' && !formData.lendingTo.trim())}
+        >
+          {isSubmitting && <Loader2 className="animate-spin" />}
+          {submitText}
+        </button>
+      </div>
+    </FullScreen>
   );
 }

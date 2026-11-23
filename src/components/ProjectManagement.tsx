@@ -1,13 +1,15 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { Plus, X, ChevronDown, ChevronRight, Edit2, Trash2, CheckCircle, Clock, AlertCircle, Folder, Calendar, User, List, MapPin, Loader2, Users, ArrowLeft, Send, Pencil, History, FileText, MessageCircle, ListTodo, CheckSquare, Square, Building2, ClipboardList, Pin, Bell } from 'lucide-react';
+import { Plus, X, ChevronDown, ChevronRight, Edit2, Trash2, CheckCircle, Clock, AlertCircle, Folder, Calendar, User, List, MapPin, Loader2, Users, ArrowLeft, Send, Pencil, History, FileText, MessageCircle, ListTodo, CheckSquare, Square, Building2, ClipboardList, Pin, Bell, ChevronLeft, MoreHorizontal, Check, SlidersHorizontal } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
 import { fetchSWR, getCached, endpoints, updateCachedData } from '../utils/dataCache';
 import { useMemberFilter } from './MemberFilterBar';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
+import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { useIOSPWA } from '../hooks/useIOSPWA';
+import { withFiscalYear, PastYearNote, type FiscalYearState } from './FiscalYear';
 
 interface Assignee {
   id: string;
@@ -92,16 +94,10 @@ interface UnreadTaskNotification {
   relatedId: string;
 }
 
-interface CrossOrgMemberGroup {
-  organizationName: string;
-  members: Member[];
-}
-
 interface ProjectManagementProps {
   organizationName: string;
   organizationId: string;
   organizationMembers: Member[];
-  crossOrgMemberGroups?: CrossOrgMemberGroup[];
   currentUserId: string;
   currentUserRole: 'admin' | 'member';
   initialSelectedTaskId?: string;
@@ -110,13 +106,15 @@ interface ProjectManagementProps {
   unreadTaskNotifications?: UnreadTaskNotification[];
   onTaskNotificationsRead?: (notificationIds: string[]) => void;
   onModalOpenChange?: (open: boolean) => void;
+  /** 年度（過去の年度を見ているときは見るだけにする） */
+  fiscal?: FiscalYearState | null;
+  onOpenFiscalYear?: () => void;
 }
 
 export function ProjectManagement({
   organizationName,
   organizationId,
   organizationMembers,
-  crossOrgMemberGroups = [],
   currentUserId,
   currentUserRole,
   initialSelectedTaskId,
@@ -124,11 +122,16 @@ export function ProjectManagement({
   onClearSelection,
   unreadTaskNotifications = [],
   onTaskNotificationsRead,
-  onModalOpenChange
+  onModalOpenChange,
+  fiscal,
+  onOpenFiscalYear
 }: ProjectManagementProps) {
+  // 過去の年度を見ているか（一覧の取得先に年度を付け、作成や編集の入口を出さない）
+  const readOnlyYear = !!fiscal?.isPast;
+  const projectsListUrl = withFiscalYear(endpoints.projects(organizationId), fiscal);
   // キャッシュから初期値を同期取得（ロード時間ゼロ化）
   const initialProjects = (() => {
-    const c = getCached<any>(endpoints.projects(organizationId));
+    const c = getCached<any>(projectsListUrl);
     return c?.data?.success && c.data.projects ? c.data.projects : [];
   })();
   const [projects, setProjects] = useState<Project[]>(initialProjects);
@@ -170,17 +173,23 @@ export function ProjectManagement({
       setPulsingComplete(prev => { const next = new Set(prev); next.delete(id); return next; });
     }, 350);
   };
+  // 新デザイン: 開いている案件(詳細画面)、案件の操作の窓、部門で絞り込む窓
+  const [openProjectId, setOpenProjectId] = useState<string | null>(null);
+  const [showProjActions, setShowProjActions] = useState(false);
+  const [showDeptSheet, setShowDeptSheet] = useState(false);
+  const projActionsModal = useAnimatedModal(showProjActions, () => setShowProjActions(false));
+  const deptSheetModal = useAnimatedModal(showDeptSheet, () => setShowDeptSheet(false));
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<{ type: 'project' | 'task'; id: string; projectId?: string; name: string } | null>(null);
 
   // モーダル/詳細表示中はタブバーを非表示にする (Dashboard 経由)
   useEffect(() => {
     const anyOpen = showAddProjectModal || showEditProjectModal || showAddTaskModal
-      || showTaskDetailModal;
+      || showTaskDetailModal || !!openProjectId;
     onModalOpenChange?.(anyOpen);
   }, [
     showAddProjectModal, showEditProjectModal, showAddTaskModal,
-    showTaskDetailModal,
+    showTaskDetailModal, openProjectId,
     onModalOpenChange,
   ]);
 
@@ -202,6 +211,7 @@ export function ProjectManagement({
 
   // 戻るボタンで現在開いているモーダル/詳細を閉じる
   // 開いている要素ごとに対応する閉じ処理を呼ぶ
+  useBackButtonClose(!!openProjectId, () => setOpenProjectId(null));
   useBackButtonClose(showTaskDetailModal, handleCloseTaskDetail);
   useBackButtonClose(showAddProjectModal, () => setShowAddProjectModal(false));
   useBackButtonClose(showEditProjectModal, () => setShowEditProjectModal(false));
@@ -230,7 +240,7 @@ export function ProjectManagement({
       };
 
       await fetchSWR<any>(
-        endpoints.projects(organizationId),
+        projectsListUrl,
         init,
         { onCached: apply, onFresh: apply }
       ).then(apply).catch(() => { setLoading(false); });
@@ -404,7 +414,7 @@ export function ProjectManagement({
     // 楽観的更新（即時反映）
     setProjects(prev => prev.map(p => p.id === project.id ? { ...p, status: newStatus } : p));
     // キャッシュも更新して、再フェッチ時のちらつきを防止
-    updateCachedData<any>(endpoints.projects(organizationId), (cur) => {
+    updateCachedData<any>(projectsListUrl, (cur) => {
       if (!cur?.projects) return cur;
       return { ...cur, projects: cur.projects.map((p: Project) => p.id === project.id ? { ...p, status: newStatus } : p) };
     });
@@ -429,7 +439,7 @@ export function ProjectManagement({
       console.error('Failed to toggle project complete:', error);
       // 失敗時はロールバック（state とキャッシュ）
       setProjects(prev => prev.map(p => p.id === project.id ? { ...p, status: project.status } : p));
-      updateCachedData<any>(endpoints.projects(organizationId), (cur) => {
+      updateCachedData<any>(projectsListUrl, (cur) => {
         if (!cur?.projects) return cur;
         return { ...cur, projects: cur.projects.map((p: Project) => p.id === project.id ? { ...p, status: project.status } : p) };
       });
@@ -514,6 +524,7 @@ export function ProjectManagement({
   const [togglingTaskIds, setTogglingTaskIds] = useState<Set<string>>(new Set());
 
   const toggleTaskComplete = async (projectIdForTask: string, taskId: string, completed: boolean) => {
+    if (readOnlyYear) return false;
     // 同じタスクの切り替えが処理中なら二重送信しない
     if (togglingTaskIdsRef.current.has(taskId)) return false;
     togglingTaskIdsRef.current.add(taskId);
@@ -659,6 +670,7 @@ export function ProjectManagement({
 
     if (deleteTarget.type === 'project') {
       await deleteProject(deleteTarget.id);
+      setOpenProjectId(prev => (prev === deleteTarget.id ? null : prev));
     } else if (deleteTarget.type === 'task' && deleteTarget.projectId) {
       await deleteTask(deleteTarget.projectId, deleteTarget.id);
     }
@@ -669,7 +681,7 @@ export function ProjectManagement({
 
   // 他団体の案件（接続済み団体の案件が担当者経由で表示されているもの）か。
   // 他団体の案件はサーバー側でも案件の編集・完了切り替え・削除、タスクの追加/削除ができないため、操作ボタンを出さない
-  const isCrossOrgProject = (p: Project) => !!p.source_organization_id && p.source_organization_id !== organizationId;
+  const isCrossOrgProject = (p: Project) => readOnlyYear || !!p.source_organization_id && p.source_organization_id !== organizationId;
 
   // 旧データ（planning/on-hold 等）は完了以外をすべて「進行中」として扱う
   const isCompleted = (status: string) => status === 'completed';
@@ -784,437 +796,294 @@ export function ProjectManagement({
     completed: projects.filter(p => isCompleted(p.status)).length,
   };
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center min-h-[400px]">
-        <div className="text-center">
-          <Loader2 className="w-8 h-8 animate-spin text-indigo-600 mx-auto mb-2" />
-          <p className="text-gray-600">プロジェクトを読み込み中...</p>
-        </div>
+  // ---- 表示用の小さな部品 ----
+  const fmtDay = (s: string | null | undefined) => {
+    if (!s) return '';
+    const m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s);
+    if (!m) return s;
+    const y = Number(m[1]);
+    return y === new Date().getFullYear() ? `${Number(m[2])}月${Number(m[3])}日` : `${y}年${Number(m[2])}月${Number(m[3])}日`;
+  };
+  const unreadForProject = (p: Project) => {
+    const ids = p.tasks.map(t => t.todo_id).filter(Boolean);
+    return unreadTaskNotifications.filter(n => ids.includes(n.relatedId)).length;
+  };
+  const unreadForTask = (t: ProjectTask) =>
+    t.todo_id ? unreadTaskNotifications.filter(n => n.relatedId === t.todo_id).length : 0;
+  const assigneeSummary = (p: Project) => {
+    if (p.assignees.length === 0) return '担当者未設定';
+    const { labels } = getAssigneeLabels(p);
+    return labels.length > 2 ? `${labels[0]} 他${labels.length - 1}名` : labels.join('、');
+  };
+  const projectPills = (p: Project, withStatus: boolean) => (
+    <>
+      {withStatus && <span className={`kw-pill${isCompleted(p.status) ? '' : ' is-ok'}`}>{getStatusText(p.status)}</span>}
+      {getProjectDepartments(p).map(d => <span key={d} className="kw-pill is-info">{d}</span>)}
+      {/* 関係する他団体（現在閲覧中の団体は除外） */}
+      {(p.involved_orgs || []).filter(o => o.id !== organizationId).map(o => (
+        <span key={o.id} className="kw-pill is-wait">{o.name}</span>
+      ))}
+      {/* involved_orgs が無い旧データ用の fallback */}
+      {(!p.involved_orgs || p.involved_orgs.length === 0) && p.source_organization_name && p.source_organization_id !== organizationId && (
+        <span className="kw-pill is-wait">{p.source_organization_name}</span>
+      )}
+    </>
+  );
+  const progressBar = (p: Project) => {
+    const done = p.tasks.filter(t => t.completed).length;
+    const total = p.tasks.length;
+    const w = total > 0 ? Math.round((done / total) * 100) : (isCompleted(p.status) ? 100 : 0);
+    return { done, total, bar: <div className="kw-bar" style={{ flex: 1 }}><i style={{ width: `${w}%`, transition: 'width .5s cubic-bezier(.2,.8,.2,1)', background: isCompleted(p.status) ? 'var(--kw-ok)' : undefined }} /></div> };
+  };
+  const openTask = (project: Project, task: ProjectTask) => {
+    setSelectedTask(task);
+    setSelectedProject(project);
+    setShowTaskDetailModal(true);
+    // タスクに紐づく通知を既読にする
+    if (task.todo_id && onTaskNotificationsRead) {
+      const matching = unreadTaskNotifications.filter(n => n.relatedId === task.todo_id);
+      if (matching.length > 0) onTaskNotificationsRead(matching.map(n => n.notificationId));
+    }
+  };
+
+  const openProject = openProjectId ? projects.find(p => p.id === openProjectId) || null : null;
+
+  // ---- 案件の詳細（全画面） ----
+  const renderProjectDetail = (project: Project) => {
+    const cross = isCrossOrgProject(project);
+    const { done, total, bar } = progressBar(project);
+    const { labels, isEveryone } = getAssigneeLabels(project);
+    const longList = !isEveryone && project.assignees.length >= 5;
+    const expanded = expandedAssigneeProjects.has(project.id);
+    const kv = (label: string, value: React.ReactNode) => (
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16 }}>
+        <span style={{ color: 'var(--kw-sub)', flex: 'none' }}>{label}</span>
+        <b style={{ fontWeight: 600, textAlign: 'right', minWidth: 0, overflowWrap: 'anywhere' }}>{value}</b>
       </div>
     );
-  }
+    return createPortal((
+      <div
+        className="kw kw-enter"
+        style={{ position: 'fixed', inset: 0, zIndex: 40, paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+      >
+        <header className="kw-top is-sub" style={{ flex: 'none', maxWidth: 672, width: '100%', margin: '0 auto' }}>
+          <button className="kw-icon-btn" aria-label="戻る" onClick={() => setOpenProjectId(null)}><ChevronLeft /></button>
+          <h1></h1>
+          <button className="kw-icon-btn" aria-label="この案件の操作" onClick={() => setShowProjActions(true)}><MoreHorizontal /></button>
+        </header>
+        <main className="kw-body" style={{ gap: 20, overflowY: 'auto', overscrollBehavior: 'contain', minHeight: 0, maxWidth: 672, width: '100%', margin: '0 auto' }}>
+          <div className="kw-card" style={{ gap: 16 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'flex-start' }}>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', alignSelf: 'stretch' }}>
+                {projectPills(project, true)}
+                {pinnedIds.has(project.id) && (
+                  <span style={{ marginLeft: 'auto', color: 'var(--kw-p)', display: 'inline-flex' }} aria-label="ピン留め中"><Pin style={{ width: 18, height: 18, fill: 'currentColor' }} /></span>
+                )}
+              </div>
+              <h2 style={{ fontSize: 22, fontWeight: 700, lineHeight: 1.4, overflowWrap: 'anywhere' }}>{project.title}</h2>
+            </div>
+            {project.description && (
+              <p style={{ fontSize: 15, lineHeight: 1.8, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{project.description}</p>
+            )}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                <span className="kw-sub">進捗</span>
+                <span className="kw-num" style={{ fontWeight: 700 }}>{done} / {total}</span>
+              </div>
+              <div style={{ display: 'flex' }}>{bar}</div>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 15 }}>
+              {(project.start_date || project.due_date) && kv('期間', `${fmtDay(project.start_date) || '未設定'} 〜 ${fmtDay(project.due_date) || '未設定'}`)}
+              {kv('担当者', project.assignees.length === 0 ? '担当者未設定' : longList ? (
+                <button type="button" style={{ color: 'var(--kw-p)', fontWeight: 600, textAlign: 'right' }} aria-expanded={expanded} onClick={() => toggleAssigneeExpand(project.id)}>
+                  {expanded ? labels.join('、') : `${project.assignees.length}人`}
+                </button>
+              ) : labels.join('、'))}
+            </div>
+          </div>
+
+          <section className="kw-sec">
+            <div className="kw-sec-h">
+              <h2>タスク一覧</h2>
+              {/* 他団体の案件にはタスクを追加できない */}
+              {!cross && (
+                <button className="kw-btn is-text" style={{ margin: '-8px -4px -8px 0' }} onClick={() => { setSelectedProject(project); setShowAddTaskModal(true); }}>
+                  <Plus />追加
+                </button>
+              )}
+            </div>
+            <div className="kw-group">
+              {project.tasks.length === 0 && (
+                <div className="kw-row"><span className="kw-row-main"><span>タスクはまだありません</span></span></div>
+              )}
+              {project.tasks.map(task => {
+                const meta = [
+                  task.assignees.length > 2 ? `${task.assignees[0].name} 他${task.assignees.length - 1}名` : task.assignees.map(a => a.name).join('、'),
+                  fmtDay(task.due_date),
+                  task.location,
+                ].filter(Boolean).join(' ・ ');
+                const unread = unreadForTask(task);
+                return (
+                  <div
+                    key={task.id}
+                    role="button"
+                    tabIndex={0}
+                    className="kw-row"
+                    style={{ cursor: 'pointer' }}
+                    onClick={() => openTask(project, task)}
+                    onKeyDown={e => { if (e.key === 'Enter') openTask(project, task); }}
+                  >
+                    <button
+                      type="button"
+                      role="checkbox"
+                      aria-checked={task.completed}
+                      aria-label={task.completed ? '未完了に戻す' : '完了にする'}
+                      disabled={togglingTaskIds.has(task.id)}
+                      style={{ padding: 8, margin: -8, display: 'grid', placeItems: 'center' }}
+                      onClick={(e) => { e.stopPropagation(); toggleTaskComplete(project.id, task.id, !task.completed); }}
+                    >
+                      <span className={`kw-check${task.completed ? ' is-on' : ''}`} style={{ borderRadius: '50%' }}>{task.completed && <Check />}</span>
+                    </button>
+                    <span className="kw-row-main">
+                      <b style={task.completed ? { color: 'var(--kw-sub)', textDecoration: 'line-through', fontWeight: 500 } : undefined}>{task.title}</b>
+                      {meta && <span>{meta}</span>}
+                    </span>
+                    {unread > 0 && <span className="kw-badge">{unread > 99 ? '99+' : unread}</span>}
+                    <ChevronRight style={{ width: 18, height: 18, color: '#A3A9B5' }} />
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        </main>
+
+        {/* この案件の操作 */}
+        {projActionsModal.render && (
+          <div className={`kw${projActionsModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 45, background: 'transparent' }}>
+            <button className="kw-scrim" aria-label="閉じる" onClick={projActionsModal.requestClose} />
+            <div className="kw-sheet" style={{ gap: 8, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+              <span className="kw-grab" />
+              <div>
+                {!cross && (
+                  <button className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => { setShowProjActions(false); toggleProjectComplete(project); }}>
+                    <span className="kw-ic"><CheckCircle /></span>
+                    <span className="kw-row-main"><b>{isCompleted(project.status) ? '進行中に戻す' : '案件を完了にする'}</b></span>
+                  </button>
+                )}
+                <button className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => { setShowProjActions(false); togglePin(project.id); }}>
+                  <span className="kw-ic"><Pin /></span>
+                  <span className="kw-row-main"><b>{pinnedIds.has(project.id) ? 'ピン留めを解除' : 'ピン留め'}</b></span>
+                </button>
+                {!cross && (
+                  <>
+                    <button className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => { setShowProjActions(false); setSelectedProject(project); setShowEditProjectModal(true); }}>
+                      <span className="kw-ic"><Pencil /></span>
+                      <span className="kw-row-main"><b>編集</b></span>
+                    </button>
+                    <button className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => { setShowProjActions(false); setDeleteTarget({ type: 'project', id: project.id, name: project.title }); setShowDeleteConfirm(true); }}>
+                      <span className="kw-ic is-ng"><Trash2 /></span>
+                      <span className="kw-row-main"><b style={{ color: 'var(--kw-ng)' }}>削除</b></span>
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    ), document.body);
+  };
+
+  const filterChips: { key: typeof filterStatus; label: string }[] = [
+    { key: 'in-progress', label: '進行中' },
+    { key: 'my-projects', label: '自分の担当' },
+    { key: 'completed', label: '完了' },
+    { key: 'all', label: 'すべて' },
+  ];
 
   return (
-    <div className="space-y-6">
-      {/* ヘッダー */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h2 className="text-gray-900 mb-1">案件管理</h2>
-          <p className="text-gray-600">案件の進捗状況とタスクを管理</p>
-        </div>
-        <button
-          onClick={() => setShowAddProjectModal(true)}
-          className="inline-flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md"
-        >
-          <Plus className="w-5 h-5" />
-          新規案件
-        </button>
+    <div className="kw" style={{ background: 'transparent', overflow: 'visible', gap: 14 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 48 }}>
+        <h1 style={{ flex: 1, fontSize: 22, fontWeight: 700 }}>案件</h1>
+        {hasDepartments && (
+          <button className="kw-icon-btn" aria-label="部門で絞り込む" onClick={() => setShowDeptSheet(true)} style={selectedDept ? { background: 'var(--kw-p-soft)', color: 'var(--kw-p)' } : undefined}>
+            <SlidersHorizontal />
+          </button>
+        )}
+        {!readOnlyYear && (
+          <button className="kw-btn is-primary" style={{ height: 48, padding: '0 18px', fontSize: 15, flex: 'none' }} onClick={() => setShowAddProjectModal(true)}>
+            <Plus />新規案件
+          </button>
+        )}
       </div>
 
-      {/* フィルター */}
-      <div className="flex flex-wrap gap-2">
-        {(['in-progress', 'completed', 'all', 'my-projects'] as const).map((status) => (
-          <button
-            key={status}
-            onClick={() => setFilterStatus(status)}
-            className={`px-4 py-2 rounded-lg text-sm transition-colors ${
-              filterStatus === status
-                ? 'bg-blue-500 text-white'
-                : 'bg-white text-gray-700 hover:bg-gray-50'
-            }`}
-          >
-            {status === 'all' ? 'すべて' : status === 'my-projects' ? '自分の担当' : getStatusText(status)} ({statusCounts[status]})
+      <PastYearNote fiscal={fiscal} onOpen={onOpenFiscalYear} />
+
+      <div className="kw-chips is-white is-scroll" style={{ margin: '0 -16px', padding: '0 16px' }}>
+        {filterChips.map(c => (
+          <button key={c.key} className={`kw-chip${filterStatus === c.key ? ' is-on' : ''}`} aria-pressed={filterStatus === c.key} onClick={() => setFilterStatus(c.key)}>
+            {c.label} <span className="kw-num">{statusCounts[c.key]}</span>
           </button>
         ))}
       </div>
 
-      {/* 部門で絞り込み（部門が登録されている団体のみ） */}
-      {hasDepartments && (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1 text-xs font-bold text-gray-500">
-            <Building2 className="w-3.5 h-3.5" />
-            部門
-          </span>
-          <button
-            onClick={() => setSelectedDept(null)}
-            className={`px-3 py-1 rounded-full text-xs transition-colors border ${
-              selectedDept === null
-                ? 'bg-purple-100 text-purple-800 border-purple-400 font-bold'
-                : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50'
-            }`}
-          >
-            すべて
-          </button>
-          {orgDepartments.map((d) => (
-            <button
-              key={d}
-              onClick={() => setSelectedDept(selectedDept === d ? null : d)}
-              className={`px-3 py-1 rounded-full text-xs transition-colors border ${
-                selectedDept === d
-                  ? 'bg-purple-100 text-purple-800 border-purple-400 font-bold'
-                  : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-100'
-              }`}
-            >
-              {d}
-            </button>
-          ))}
+      {loading ? (
+        <div style={{ display: 'grid', placeItems: 'center', minHeight: 240, color: 'var(--kw-sub)' }}><Loader2 className="animate-spin" /></div>
+      ) : filteredProjects.length === 0 ? (
+        <div style={{ display: 'grid', placeItems: 'center', minHeight: 240, color: 'var(--kw-sub)', fontSize: 15 }}>案件がありません</div>
+      ) : (
+        <div className="kw-swap" key={`${filterStatus}:${selectedDept || ''}`} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {filteredProjects.map(project => {
+            const { done, total, bar } = progressBar(project);
+            const unread = unreadForProject(project);
+            const due = fmtDay(project.due_date);
+            return (
+              <button key={project.id} className="kw-card kw-press" style={{ gap: 12, textAlign: 'left', width: '100%' }} onClick={() => setOpenProjectId(project.id)}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, minHeight: 24 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', flex: 1, minWidth: 0 }}>
+                    {filterStatus === 'all' || filterStatus === 'my-projects' ? projectPills(project, true) : projectPills(project, false)}
+                  </div>
+                  {unread > 0 && <span className="kw-badge">{unread > 99 ? '99+' : unread}</span>}
+                  {pinnedIds.has(project.id) && (
+                    <span style={{ color: 'var(--kw-p)', display: 'inline-flex', flex: 'none' }} aria-label="ピン留め中"><Pin style={{ width: 18, height: 18, fill: 'currentColor' }} /></span>
+                  )}
+                </div>
+                <b style={{ fontSize: 17, overflowWrap: 'anywhere' }}>{project.title}</b>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  {bar}
+                  <span className="kw-num" style={{ fontSize: 13, fontWeight: 600 }}>{done} / {total}</span>
+                </div>
+                <span className="kw-sub">{assigneeSummary(project)}{due ? ` ・ ${due}まで` : ''}</span>
+              </button>
+            );
+          })}
         </div>
       )}
 
-      {/* 案件リスト */}
-      <div className="space-y-4">
-        {filteredProjects.length === 0 ? (
-          <div className="bg-white rounded-xl p-12 text-center">
-            <div className="inline-flex items-center justify-center w-16 h-16 bg-gray-100 rounded-full mb-4">
-              <Folder className="w-8 h-8 text-gray-400" />
-            </div>
-            <p className="text-gray-600">案件がありません</p>
-          </div>
-        ) : (
-          filteredProjects.map((project) => (
-            <div key={project.id} className="bg-white rounded-xl shadow-sm overflow-hidden">
-              {/* 案件ヘッダー */}
-              <div className="p-4 sm:p-6">
-                <div className="flex items-start gap-3 sm:gap-4">
-                  <button
-                    onClick={() => toggleProjectExpand(project.id)}
-                    className={`mt-1 p-1.5 rounded-lg transition-all flex-shrink-0 ${
-                      isProjectExpanded(project.id)
-                        ? 'bg-blue-100 text-blue-600'
-                        : 'bg-gray-100 text-gray-500 hover:bg-gray-200'
-                    }`}
-                    title={isProjectExpanded(project.id) ? 'タスクを非表示' : 'タスクを表示'}
-                  >
-                    {isProjectExpanded(project.id) ? (
-                      <ChevronDown className="w-5 h-5" />
-                    ) : (
-                      <ChevronRight className="w-5 h-5" />
-                    )}
+      {/* 案件の詳細 */}
+      {openProject && renderProjectDetail(openProject)}
+
+      {/* 部門で絞り込む */}
+      {deptSheetModal.render && createPortal(
+        <div className={`kw${deptSheetModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'transparent' }}>
+          <button className="kw-scrim" aria-label="閉じる" onClick={deptSheetModal.requestClose} />
+          <div className="kw-sheet" style={{ maxHeight: '80vh', paddingBottom: 'calc(28px + env(safe-area-inset-bottom, 0px))' }}>
+            <span className="kw-grab" />
+            <h2>部門</h2>
+            <div className="kw-scroll">
+              <div className="kw-group">
+                {[null, ...orgDepartments].map(d => (
+                  <button key={d ?? '__all'} type="button" role="radio" aria-checked={selectedDept === d} className="kw-row" style={{ width: '100%', textAlign: 'left', minHeight: 52 }} onClick={() => { setSelectedDept(d); setShowDeptSheet(false); }}>
+                    <span className="kw-row-main"><b style={{ fontWeight: 500 }}>{d ?? 'すべて'}</b></span>
+                    <span className={`kw-radio${selectedDept === d ? ' is-on' : ''}`} />
                   </button>
-
-                  <div className="flex-1 min-w-0">
-                    <div className="flex flex-wrap items-start gap-3 mb-3">
-                      <div className="relative">
-                        <h3 className="text-gray-900">{project.title}</h3>
-                        {(() => {
-                          const projectTaskIds = project.tasks.map(t => t.todo_id).filter(Boolean);
-                          const unreadCount = unreadTaskNotifications.filter(n => projectTaskIds.includes(n.relatedId)).length;
-                          return unreadCount > 0 ? (
-                            <span className="absolute -top-2 -right-6 bg-red-500 text-white text-xs font-bold rounded-full min-w-[20px] h-[20px] flex items-center justify-center px-1 shadow-md">
-                              {unreadCount > 99 ? '99+' : unreadCount}
-                            </span>
-                          ) : null;
-                        })()}
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        <span className={`px-3 py-1 rounded-full text-xs flex items-center gap-1 transition-colors duration-300 ${getStatusColor(project.status)}`}>
-                          {getStatusIcon(project.status)}
-                          {getStatusText(project.status)}
-                        </span>
-                        {getProjectDepartments(project).map((d) => (
-                          <span key={d} className="px-3 py-1 rounded-full text-xs bg-purple-100 text-purple-700 flex items-center gap-1">
-                            <Building2 className="w-3 h-3" />
-                            {d}
-                          </span>
-                        ))}
-                        {/* 関係する他団体（現在閲覧中の団体は除外） */}
-                        {(project.involved_orgs || [])
-                          .filter(o => o.id !== organizationId)
-                          .map(o => (
-                            <span key={o.id} className="px-3 py-1 rounded-full text-xs bg-purple-100 text-purple-700 flex items-center gap-1">
-                              <Building2 className="w-3 h-3" />
-                              {o.name}
-                            </span>
-                          ))}
-                        {/* involved_orgs が無い旧データ用の fallback */}
-                        {(!project.involved_orgs || project.involved_orgs.length === 0) && project.source_organization_name && project.source_organization_id !== organizationId && (
-                          <span className="px-3 py-1 rounded-full text-xs bg-purple-100 text-purple-700 flex items-center gap-1">
-                            <Building2 className="w-3 h-3" />
-                            {project.source_organization_name}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* アクション（タイトル・ステータス・部門の下に表示） */}
-                    <div className="flex flex-wrap items-center gap-1.5 mb-3">
-                      {!isCrossOrgProject(project) && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          triggerCompletePulse(project.id);
-                          toggleProjectComplete(project);
-                        }}
-                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium transition-colors ${
-                          pulsingComplete.has(project.id) ? 'animate-complete-pulse' : ''
-                        } ${
-                          project.status === 'completed'
-                            ? 'bg-green-100 text-green-700 hover:bg-green-200'
-                            : 'bg-white text-gray-600 border border-gray-300 hover:bg-gray-50'
-                        }`}
-                        title={project.status === 'completed' ? '進行中に戻す' : '案件を完了にする'}
-                      >
-                        <CheckCircle className="w-3 h-3" />
-                        {project.status === 'completed' ? '完了済み' : '案件完了'}
-                      </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          togglePin(project.id);
-                        }}
-                        className={`p-2 rounded-lg transition-colors ${
-                          pinnedIds.has(project.id)
-                            ? 'text-amber-600 bg-amber-50 hover:bg-amber-100'
-                            : 'text-gray-400 hover:text-amber-600 hover:bg-amber-50'
-                        }`}
-                        title={pinnedIds.has(project.id) ? 'ピン留めを解除' : 'ピン留め'}
-                      >
-                        <Pin className={`w-4 h-4 ${pinnedIds.has(project.id) ? 'fill-current' : ''}`} />
-                      </button>
-                      {!isCrossOrgProject(project) && (
-                      <>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSelectedProject(project);
-                          setShowEditProjectModal(true);
-                        }}
-                        className="p-2 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                        title="編集"
-                      >
-                        <Edit2 className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setDeleteTarget({ type: 'project', id: project.id, name: project.title });
-                          setShowDeleteConfirm(true);
-                        }}
-                        className="p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                        title="削除"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                      </>
-                      )}
-                    </div>
-
-                    <p className="text-gray-600 text-sm mb-4">{project.description}</p>
-
-                    {/* メタ情報 */}
-                    <div className="flex flex-wrap gap-4 text-sm text-gray-600 mb-4">
-                      <div className="flex items-center gap-2">
-                        <Users className="w-4 h-4 flex-shrink-0" />
-                        {(() => {
-                          if (project.assignees.length === 0) {
-                            return <span>担当者未設定</span>;
-                          }
-                          const { labels, isEveryone } = getAssigneeLabels(project);
-                          // 全員 or 担当者5人未満はそのまま表示
-                          if (isEveryone || project.assignees.length < 5) {
-                            return <span>{labels.join(', ')}</span>;
-                          }
-                          // 5人以上は折りたたみ
-                          const expanded = expandedAssigneeProjects.has(project.id);
-                          return (
-                            <span className="inline-flex flex-wrap items-center gap-1">
-                              {expanded ? (
-                                <>
-                                  <span>{labels.join(', ')}</span>
-                                  <button
-                                    type="button"
-                                    onClick={(e) => { e.stopPropagation(); toggleAssigneeExpand(project.id); }}
-                                    className="text-blue-600 hover:text-blue-700 text-xs underline"
-                                  >
-                                    閉じる
-                                  </button>
-                                </>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={(e) => { e.stopPropagation(); toggleAssigneeExpand(project.id); }}
-                                  className="text-blue-600 hover:text-blue-700 text-xs underline"
-                                >
-                                  担当者を表示（{project.assignees.length}人）
-                                </button>
-                              )}
-                            </span>
-                          );
-                        })()}
-                      </div>
-                      {(project.start_date || project.due_date) && (
-                        <div className="flex items-center gap-2">
-                          <Calendar className="w-4 h-4" />
-                          <span>
-                            {project.start_date || '未設定'} 〜 {project.due_date || '未設定'}
-                          </span>
-                        </div>
-                      )}
-                      <button
-                        onClick={() => toggleProjectExpand(project.id)}
-                        className={`flex items-center gap-2 px-2 py-1 rounded-lg transition-colors ${
-                          isProjectExpanded(project.id)
-                            ? 'bg-blue-100 text-blue-700'
-                            : 'hover:bg-gray-100'
-                        }`}
-                      >
-                        <List className="w-4 h-4" />
-                        <span>{project.tasks.filter(t => t.completed).length} / {project.tasks.length} タスク</span>
-                        {!isProjectExpanded(project.id) && (
-                          <span className="text-xs text-blue-500">(クリックで表示)</span>
-                        )}
-                      </button>
-                    </div>
-
-                    {/* 進捗バー */}
-                    <div className="mb-4">
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="text-sm text-gray-600">進捗</span>
-                        <span className={`text-sm font-medium transition-colors duration-300 ${
-                          project.progress === 100
-                            ? 'text-green-600'
-                            : project.progress >= 50
-                              ? 'text-blue-600'
-                              : 'text-gray-900'
-                        }`}>
-                          {project.progress}%
-                        </span>
-                      </div>
-                      <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
-                        <div
-                          className={`h-full transition-all duration-500 ease-out ${
-                            project.progress === 100
-                              ? 'bg-gradient-to-r from-green-400 to-green-600'
-                              : 'bg-gradient-to-r from-blue-500 to-indigo-600'
-                          }`}
-                          style={{ width: `${project.progress}%` }}
-                        />
-                      </div>
-                    </div>
-                  </div>
-
-                </div>
-
-                {/* タスクリスト */}
-                <div className={`collapsible ${isProjectExpanded(project.id) ? 'is-open' : ''}`}>
-                  <div className="collapsible-inner">
-                  <div className="mt-6 pt-6 border-t border-gray-200">
-                    <div className="flex items-center justify-between mb-4">
-                      <h4 className="text-gray-900">タスク一覧</h4>
-                    </div>
-
-                    <div className="space-y-2">
-                      {project.tasks.map((task) => (
-                        <div
-                          key={task.id}
-                          className={`flex items-center gap-3 p-3 rounded-lg cursor-pointer transition-all duration-300 ${
-                            task.completed
-                              ? 'bg-green-50 hover:bg-green-100'
-                              : 'bg-gray-50 hover:bg-gray-100'
-                          }`}
-                          onClick={() => {
-                            setSelectedTask(task);
-                            setSelectedProject(project);
-                            setShowTaskDetailModal(true);
-                            // タスクに紐づく通知を既読にする
-                            if (task.todo_id && onTaskNotificationsRead) {
-                              const matchingNotifications = unreadTaskNotifications.filter(n => n.relatedId === task.todo_id);
-                              if (matchingNotifications.length > 0) {
-                                onTaskNotificationsRead(matchingNotifications.map(n => n.notificationId));
-                              }
-                            }
-                          }}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={task.completed}
-                            disabled={togglingTaskIds.has(task.id)}
-                            onChange={(e) => {
-                              e.stopPropagation();
-                              toggleTaskComplete(project.id, task.id, !task.completed);
-                            }}
-                            onClick={(e) => e.stopPropagation()}
-                            className="w-5 h-5 text-blue-600 bg-white border-2 border-gray-300 rounded focus:ring-2 focus:ring-blue-500 focus:ring-offset-0 checked:bg-blue-600 checked:border-blue-600 transition-all duration-200 cursor-pointer"
-                          />
-                          <div className="flex-1 min-w-0">
-                            <p className={`text-sm transition-all duration-300 ${
-                              task.completed
-                                ? 'line-through text-gray-400'
-                                : 'text-gray-900'
-                            }`}>
-                              {task.title}
-                            </p>
-                            <div className="flex flex-wrap gap-3 mt-1 text-xs text-gray-500">
-                              {task.assignees.length > 0 && (
-                                <span className="flex items-center gap-1">
-                                  <User className="w-3 h-3" />
-                                  {task.assignees.map(a => a.name).join(', ')}
-                                </span>
-                              )}
-                              {task.due_date && (
-                                <span className="flex items-center gap-1">
-                                  <Calendar className="w-3 h-3" />
-                                  {task.due_date}
-                                </span>
-                              )}
-                              {task.location && (
-                                <span className="flex items-center gap-1">
-                                  <MapPin className="w-3 h-3" />
-                                  {task.location}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                          {!isCrossOrgProject(project) && (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setDeleteTarget({
-                                type: 'task',
-                                id: task.id,
-                                projectId: project.id,
-                                name: task.title
-                              });
-                              setShowDeleteConfirm(true);
-                            }}
-                            className="p-1 text-gray-400 hover:text-red-600 transition-colors"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                          )}
-                        </div>
-                      ))}
-
-                      {/* タスク追加ボタン（他団体の案件には追加できない） */}
-                      {!isCrossOrgProject(project) && (
-                      <div className="pt-2">
-                        <button
-                          onClick={() => {
-                            setSelectedProject(project);
-                            setShowAddTaskModal(true);
-                          }}
-                          className="w-full p-3 border-2 border-dashed border-gray-300 rounded-lg text-gray-600 hover:border-blue-500 hover:text-blue-600 transition-colors text-sm flex items-center justify-center gap-2"
-                        >
-                          <Plus className="w-4 h-4" />
-                          タスクを追加
-                        </button>
-                      </div>
-                      )}
-                    </div>
-                  </div>
-                  </div>
-                </div>
+                ))}
               </div>
             </div>
-          ))
-        )}
-      </div>
+          </div>
+        </div>,
+        document.body
+      )}
 
       {/* 新規案件追加モーダル */}
       {showAddProjectModal && createPortal(
@@ -1223,7 +1092,6 @@ export function ProjectManagement({
           organizationId={organizationId}
           organizationName={organizationName}
           organizationMembers={organizationMembers}
-          crossOrgMemberGroups={crossOrgMemberGroups}
           onClose={() => setShowAddProjectModal(false)}
           onSave={async (data) => {
             const success = await createProject(data);
@@ -1243,7 +1111,6 @@ export function ProjectManagement({
           organizationId={organizationId}
           organizationName={organizationName}
           organizationMembers={organizationMembers}
-          crossOrgMemberGroups={crossOrgMemberGroups}
           onClose={() => {
             setShowEditProjectModal(false);
             setSelectedProject(null);
@@ -1266,7 +1133,6 @@ export function ProjectManagement({
           organizationId={organizationId}
           organizationName={organizationName}
           organizationMembers={organizationMembers}
-          crossOrgMemberGroups={crossOrgMemberGroups}
           onClose={() => {
             setShowAddTaskModal(false);
             setSelectedProject(null);
@@ -1290,12 +1156,12 @@ export function ProjectManagement({
           organizationId={organizationId}
           organizationName={organizationName}
           organizationMembers={organizationMembers}
-          crossOrgMemberGroups={crossOrgMemberGroups}
           currentUserId={currentUserId}
           currentUserRole={currentUserRole}
           onClose={handleCloseTaskDetail}
           onDelete={(taskId) => deleteTask(selectedProject.id, taskId)}
           onToggleComplete={(taskId, completed) => toggleTaskComplete(selectedProject.id, taskId, completed)}
+          readOnly={readOnlyYear}
         />,
         document.body
       )}
@@ -1318,12 +1184,89 @@ export function ProjectManagement({
   );
 }
 
+// 担当者を選ぶ欄（案件とタスクの作成・編集で共通）
+function AssigneePicker({ members, selected, onChange, filterMember, FilterBar }: {
+  members: Member[];
+  selected: string[];
+  onChange: (next: string[]) => void;
+  filterMember: (m: Member) => boolean;
+  FilterBar: React.ComponentType;
+}) {
+  const toggle = (id: string) => onChange(selected.includes(id) ? selected.filter(x => x !== id) : [...selected, id]);
+  const filtered = members.filter(filterMember);
+  const filteredIds = filtered.map(m => m.id);
+  const isAllSelected = filteredIds.length > 0 && filteredIds.every(id => selected.includes(id));
+  const row = (m: { id: string; name: string }) => {
+    const on = selected.includes(m.id);
+    return (
+      <button key={m.id} type="button" role="checkbox" aria-checked={on} className="kw-row" style={{ width: '100%', textAlign: 'left', minHeight: 52 }} onClick={() => toggle(m.id)}>
+        <span className="kw-row-main"><b style={{ fontWeight: 500 }}>{m.name}</b></span>
+        <span className={`kw-check${on ? ' is-on' : ''}`}>{on && <Check />}</span>
+      </button>
+    );
+  };
+  return (
+    <section className="kw-sec">
+      <div className="kw-sec-h">
+        <h2>担当者{selected.length > 0 ? ` ${selected.length}名` : ''}</h2>
+        <button
+          type="button"
+          className="kw-btn is-text"
+          style={{ margin: '-8px -4px -8px 0' }}
+          onClick={() => onChange(isAllSelected ? selected.filter(id => !filteredIds.includes(id)) : Array.from(new Set([...selected, ...filteredIds])))}
+        >
+          {isAllSelected ? '全解除' : '全員選択'}
+        </button>
+      </div>
+      <FilterBar />
+      <div className="kw-group" style={{ maxHeight: 280, overflowY: 'auto' }}>
+        {filtered.length === 0
+          ? <div className="kw-row"><span className="kw-row-main"><span>該当するメンバーがいません</span></span></div>
+          : filtered.map(row)}
+      </div>
+    </section>
+  );
+}
+
+// 作成・編集の全画面フォームの外枠
+function FormScreen({ title, onClose, onSubmit, saving, submitLabel, height, children }: {
+  title: string;
+  onClose: () => void;
+  onSubmit: (e: React.FormEvent) => void;
+  saving: boolean;
+  submitLabel: string;
+  height?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <form
+      onSubmit={onSubmit}
+      className="kw kw-enter"
+      style={{ position: 'fixed', inset: 0, zIndex: 50, height, paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+    >
+      <header className="kw-top is-sub" style={{ flex: 'none', maxWidth: 672, width: '100%', margin: '0 auto' }}>
+        <button type="button" className="kw-icon-btn" aria-label="キャンセル" onClick={onClose}><X /></button>
+        <h1>{title}</h1>
+        <span className="kw-top-space" />
+      </header>
+      <main className="kw-body" style={{ gap: 16, overflowY: 'auto', overscrollBehavior: 'contain', minHeight: 0, maxWidth: 672, width: '100%', margin: '0 auto' }}>
+        {children}
+      </main>
+      <div className="kw-actionbar" style={{ flex: 'none', marginTop: 0, paddingBottom: 16, maxWidth: 672, width: '100%', marginLeft: 'auto', marginRight: 'auto' }}>
+        <button type="submit" className="kw-btn is-primary" disabled={saving}>
+          {saving && <Loader2 className="animate-spin" />}
+          {saving ? '保存中...' : submitLabel}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 // プロジェクト作成・編集モーダル
 interface ProjectModalProps {
   mode: 'create' | 'edit';
   project?: Project;
   organizationMembers: Member[];
-  crossOrgMemberGroups?: CrossOrgMemberGroup[];
   onClose: () => void;
   onSave: (data: {
     title: string;
@@ -1338,7 +1281,7 @@ interface ProjectModalProps {
   }) => Promise<void>;
 }
 
-function ProjectModal({ mode, project, organizationId, organizationName, organizationMembers, crossOrgMemberGroups = [], onClose, onSave }: ProjectModalProps & { organizationId: string; organizationName: string }) {
+function ProjectModal({ mode, project, organizationId, organizationName, organizationMembers, onClose, onSave }: ProjectModalProps & { organizationId: string; organizationName: string }) {
   const { filterMember, FilterBar, departments, hasDepartments } = useMemberFilter({ organizationId, organizationName, members: organizationMembers });
   const { viewportHeight, isMobile } = useIOSPWA();
   const [title, setTitle] = useState(project?.title || '');
@@ -1360,7 +1303,6 @@ function ProjectModal({ mode, project, organizationId, organizationName, organiz
     project?.assignees.map(a => a.id) || []
   );
   const [saving, setSaving] = useState(false);
-  const [showCrossOrg, setShowCrossOrg] = useState(false);
 
   const toggleAssignee = (memberId: string) => {
     if (selectedAssignees.includes(memberId)) {
@@ -1390,217 +1332,58 @@ function ProjectModal({ mode, project, organizationId, organizationName, organiz
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-white flex flex-col animate-modal-slide-up" style={{ height: isMobile ? `${viewportHeight}px` : undefined, paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
-      <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-gray-200 flex-shrink-0" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 0.75rem)' }}>
-        <h3 className="text-gray-900 font-bold">{mode === 'create' ? '新規案件追加' : '案件編集'}</h3>
-        <button
-          onClick={onClose}
-          className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
-        >
-          <X className="w-5 h-5 text-gray-600" />
-        </button>
-      </div>
+    <FormScreen
+      title={mode === 'create' ? '新規案件追加' : '案件編集'}
+      onClose={onClose}
+      onSubmit={handleSubmit}
+      saving={saving}
+      submitLabel={mode === 'create' ? '追加' : '保存'}
+      height={isMobile ? `${viewportHeight}px` : undefined}
+    >
+      <input type="text" className="kw-input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="案件名" aria-label="案件名" required />
+      <textarea className="kw-input" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="説明" aria-label="説明" style={{ height: 120, padding: '16px 18px', resize: 'none', lineHeight: 1.7 }} />
 
-      <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-6">
-        <form onSubmit={handleSubmit} className="space-y-4 max-w-2xl mx-auto">
-          <div>
-            <label className="block text-gray-700 mb-2">案件名 *</label>
-            <input
-              type="text"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-              placeholder="案件名を入力"
-              required
-            />
-          </div>
-
-          <div>
-            <label className="block text-gray-700 mb-2">説明</label>
-            <textarea
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 min-h-[100px]"
-              placeholder="案件の説明を入力"
-            />
-          </div>
-
-          {hasDepartments && (
-            <div>
-              <label className="block text-gray-700 mb-2 flex items-center gap-2">
-                <Building2 className="w-4 h-4" />
-                担当部門（複数選択可）
-              </label>
-              <div className="flex flex-wrap gap-2">
-                {departments.map((d) => (
-                  <button
-                    key={d}
-                    type="button"
-                    onClick={() => toggleDepartment(d)}
-                    className={`px-3 py-1.5 text-sm rounded-full border transition-colors ${
-                      selectedDepartments.includes(d)
-                        ? 'bg-purple-100 text-purple-800 border-purple-400 font-bold'
-                        : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-100'
-                    }`}
-                  >
-                    {d}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <div className="grid grid-cols-2 gap-4 w-[70%]">
-            <div>
-              <label className="block text-gray-700 mb-2">
-                開始日 <span className="text-gray-400 text-xs">(任意)</span>
-              </label>
-              <input
-                type="date"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                className="w-full px-2 py-1.5 text-sm text-center border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-gray-700 mb-2">
-                期限 <span className="text-gray-400 text-xs">(任意)</span>
-              </label>
-              <input
-                type="date"
-                value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
-                className="w-full px-2 py-1.5 text-sm text-center border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-          </div>
-
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <label className="text-gray-700 flex items-center gap-2">
-                <Users className="w-4 h-4" />
-                担当者（複数選択可）
-              </label>
-              {!showCrossOrg && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const filteredIds = organizationMembers.filter(filterMember).map(m => m.id);
-                    const isAllSelected = filteredIds.length > 0 && filteredIds.every(id => selectedAssignees.includes(id));
-                    if (isAllSelected) {
-                      setSelectedAssignees(prev => prev.filter(id => !filteredIds.includes(id)));
-                    } else {
-                      setSelectedAssignees(prev => Array.from(new Set([...prev, ...filteredIds])));
-                    }
-                  }}
-                  className="px-3 py-1 text-xs bg-blue-50 text-blue-600 border border-blue-200 rounded hover:bg-blue-100 transition-colors"
-                >
-                  {(() => {
-                    const filteredIds = organizationMembers.filter(filterMember).map(m => m.id);
-                    return filteredIds.length > 0 && filteredIds.every(id => selectedAssignees.includes(id)) ? '全解除' : '全員選択';
-                  })()}
-                </button>
-              )}
-            </div>
-            {crossOrgMemberGroups.length > 0 && (
-              <div className="flex gap-2 mb-2">
-                <button type="button" onClick={() => setShowCrossOrg(false)} className={`px-3 py-1 text-xs rounded-full transition-colors ${!showCrossOrg ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}>自団体</button>
-                <button type="button" onClick={() => setShowCrossOrg(true)} className={`px-3 py-1 text-xs rounded-full transition-colors flex items-center gap-1 ${showCrossOrg ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}>
-                  <Building2 className="w-3 h-3" />他団体
-                </button>
-              </div>
-            )}
-            {!showCrossOrg && <FilterBar />}
-            <div className="border border-gray-300 rounded-lg p-4 max-h-48 overflow-y-auto">
-              {!showCrossOrg ? (
-                organizationMembers.filter(filterMember).map((member) => (
-                  <label key={member.id} className="flex items-center py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
-                    <input
-                      type="checkbox"
-                      checked={selectedAssignees.includes(member.id)}
-                      onChange={() => toggleAssignee(member.id)}
-                      className="w-4 h-4 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
-                    />
-                    <span className="ml-3 text-gray-700">{member.name}</span>
-                  </label>
-                ))
-              ) : (
-                crossOrgMemberGroups.map((group) => (
-                  <div key={group.organizationName}>
-                    <div className="flex items-center gap-1.5 py-1.5 px-2 bg-gray-50 rounded -mx-1 mb-1">
-                      <Building2 className="w-3 h-3 text-purple-500" />
-                      <span className="text-xs font-medium text-purple-600">{group.organizationName}</span>
-                    </div>
-                    {group.members.map((member) => (
-                      <label key={member.id} className="flex items-center py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
-                        <input
-                          type="checkbox"
-                          checked={selectedAssignees.includes(member.id)}
-                          onChange={() => toggleAssignee(member.id)}
-                          className="w-4 h-4 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
-                        />
-                        <span className="ml-3 text-gray-700">{member.name}</span>
-                      </label>
-                    ))}
-                  </div>
-                ))
-              )}
-            </div>
-            {selectedAssignees.length > 0 && (
-              <div className="mt-2 text-gray-600 text-sm">
-                選択中: {selectedAssignees.length}名
-              </div>
-            )}
-          </div>
-
-          {mode === 'create' && (
-            <div className="flex items-center justify-between py-2 border-t border-gray-100 pt-4">
-              <label className="flex items-center gap-2 text-gray-700">
-                <Bell className="w-4 h-4" />
-                担当者に通知を送信
-              </label>
-              <button
-                type="button"
-                onClick={() => setSendNotification(!sendNotification)}
-                className={`relative inline-flex items-center rounded-full transition-colors ${sendNotification ? 'bg-blue-600' : 'bg-gray-300'}`}
-                style={{ width: '52px', height: '28px' }}
-                aria-pressed={sendNotification}
-              >
-                <span
-                  className="inline-block rounded-full bg-white transition-transform"
-                  style={{ width: '22px', height: '22px', transform: sendNotification ? 'translateX(27px)' : 'translateX(3px)' }}
-                />
+      {hasDepartments && (
+        <div className="kw-field">
+          <div className="kw-label">担当部門</div>
+          <div className="kw-chips is-white">
+            {departments.map((d) => (
+              <button key={d} type="button" className={`kw-chip${selectedDepartments.includes(d) ? ' is-on' : ''}`} aria-pressed={selectedDepartments.includes(d)} onClick={() => toggleDepartment(d)}>
+                {d}
               </button>
-            </div>
-          )}
-
-          <div className="flex gap-3 pt-4">
-            <button
-              type="button"
-              onClick={onClose}
-              className="flex-1 px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
-            >
-              キャンセル
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="flex-1 px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50"
-            >
-              {saving ? (
-                <span className="flex items-center justify-center gap-2">
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  保存中...
-                </span>
-              ) : (
-                mode === 'create' ? '追加' : '保存'
-              )}
-            </button>
+            ))}
           </div>
-        </form>
+        </div>
+      )}
+
+      <div className="kw-form">
+        <div className="kw-form-row">
+          <label>開始日</label>
+          <input type="date" aria-label="開始日" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+        </div>
+        <div className="kw-form-row">
+          <label>期限</label>
+          <input type="date" aria-label="期限" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+        </div>
       </div>
-    </div>
+
+      <AssigneePicker
+        members={organizationMembers}
+        selected={selectedAssignees}
+        onChange={setSelectedAssignees}
+        filterMember={filterMember}
+        FilterBar={FilterBar}
+      />
+
+      {mode === 'create' && (
+        <div className="kw-form">
+          <div className="kw-form-row">
+            <label style={{ width: 'auto', flex: 1 }}>担当者に通知を送信</label>
+            <button type="button" role="switch" aria-checked={sendNotification} aria-label="担当者に通知を送信" className={`kw-switch${sendNotification ? ' is-on' : ''}`} onClick={() => setSendNotification(!sendNotification)} />
+          </div>
+        </div>
+      )}
+    </FormScreen>
   );
 }
 
@@ -1611,7 +1394,6 @@ interface TaskModalProps {
   organizationId: string;
   organizationName: string;
   organizationMembers: Member[];
-  crossOrgMemberGroups?: CrossOrgMemberGroup[];
   onClose: () => void;
   onSave: (data: {
     title: string;
@@ -1623,7 +1405,7 @@ interface TaskModalProps {
   }) => Promise<void>;
 }
 
-function TaskModal({ mode, task, organizationId, organizationName, organizationMembers, crossOrgMemberGroups = [], onClose, onSave }: TaskModalProps) {
+function TaskModal({ mode, task, organizationId, organizationName, organizationMembers, onClose, onSave }: TaskModalProps) {
   const { filterMember, FilterBar } = useMemberFilter({ organizationId, organizationName, members: organizationMembers });
   const { viewportHeight, isMobile } = useIOSPWA();
   const [title, setTitle] = useState(task?.title || '');
@@ -1634,7 +1416,6 @@ function TaskModal({ mode, task, organizationId, organizationName, organizationM
     task?.assignees.map(a => a.id) || []
   );
   const [saving, setSaving] = useState(false);
-  const [showCrossOrg, setShowCrossOrg] = useState(false);
   const [sendNotification, setSendNotification] = useState(true);
 
   const toggleAssignee = (memberId: string) => {
@@ -1662,193 +1443,48 @@ function TaskModal({ mode, task, organizationId, organizationName, organizationM
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-white flex flex-col animate-modal-slide-up" style={{ height: isMobile ? `${viewportHeight}px` : undefined, paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
-      <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-gray-200 flex-shrink-0" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 0.75rem)' }}>
-        <h3 className="text-gray-900 font-bold">{mode === 'create' ? 'タスク追加' : 'タスク編集'}</h3>
-        <button
-          onClick={onClose}
-          className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
-        >
-          <X className="w-5 h-5 text-gray-600" />
-        </button>
+    <FormScreen
+      title={mode === 'create' ? 'タスク追加' : 'タスク編集'}
+      onClose={onClose}
+      onSubmit={handleSubmit}
+      saving={saving}
+      submitLabel={mode === 'create' ? '追加' : '保存'}
+      height={isMobile ? `${viewportHeight}px` : undefined}
+    >
+      <input type="text" className="kw-input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="タスク名" aria-label="タスク名" required />
+      <textarea className="kw-input" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="説明" aria-label="説明" style={{ height: 120, padding: '16px 18px', resize: 'none', lineHeight: 1.7 }} />
+
+      <div className="kw-form">
+        <div className="kw-form-row">
+          <label>期限</label>
+          <input type="date" aria-label="期限" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+        </div>
+        <div className="kw-form-row">
+          <label>場所</label>
+          <input type="text" aria-label="場所" value={location} onChange={(e) => setLocation(e.target.value)} placeholder="場所を入力" />
+        </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-6">
-        <form onSubmit={handleSubmit} className="space-y-4 max-w-2xl mx-auto">
-          <div>
-            <label className="block text-gray-700 mb-2">タスク名 *</label>
-            <input
-              type="text"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-              placeholder="タスク名を入力"
-              required
-            />
+      <AssigneePicker
+        members={organizationMembers}
+        selected={selectedAssignees}
+        onChange={setSelectedAssignees}
+        filterMember={filterMember}
+        FilterBar={FilterBar}
+      />
+
+      {mode === 'create' && (
+        <div className="kw-form">
+          <div className="kw-form-row">
+            <label style={{ width: 'auto', flex: 1 }}>担当者に通知を送信</label>
+            <button type="button" role="switch" aria-checked={sendNotification} aria-label="担当者に通知を送信" className={`kw-switch${sendNotification ? ' is-on' : ''}`} onClick={() => setSendNotification(!sendNotification)} />
           </div>
-
-          <div>
-            <label className="block text-gray-700 mb-2">説明</label>
-            <textarea
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 min-h-[100px]"
-              placeholder="タスクの説明を入力"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-gray-700 mb-2">期限</label>
-              <input
-                type="date"
-                value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
-                className="w-[60%] px-2 py-1.5 text-sm text-center border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-gray-700 mb-2">場所</label>
-              <input
-                type="text"
-                value={location}
-                onChange={(e) => setLocation(e.target.value)}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                placeholder="場所を入力"
-              />
-            </div>
-          </div>
-
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <label className="text-gray-700 flex items-center gap-2">
-                <Users className="w-4 h-4" />
-                担当者（複数選択可）
-              </label>
-              {!showCrossOrg && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const filteredIds = organizationMembers.filter(filterMember).map(m => m.id);
-                    const isAllSelected = filteredIds.length > 0 && filteredIds.every(id => selectedAssignees.includes(id));
-                    if (isAllSelected) {
-                      setSelectedAssignees(prev => prev.filter(id => !filteredIds.includes(id)));
-                    } else {
-                      setSelectedAssignees(prev => Array.from(new Set([...prev, ...filteredIds])));
-                    }
-                  }}
-                  className="px-3 py-1 text-xs bg-blue-50 text-blue-600 border border-blue-200 rounded hover:bg-blue-100 transition-colors"
-                >
-                  {(() => {
-                    const filteredIds = organizationMembers.filter(filterMember).map(m => m.id);
-                    return filteredIds.length > 0 && filteredIds.every(id => selectedAssignees.includes(id)) ? '全解除' : '全員選択';
-                  })()}
-                </button>
-              )}
-            </div>
-            {crossOrgMemberGroups.length > 0 && (
-              <div className="flex gap-2 mb-2">
-                <button type="button" onClick={() => setShowCrossOrg(false)} className={`px-3 py-1 text-xs rounded-full transition-colors ${!showCrossOrg ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}>自団体</button>
-                <button type="button" onClick={() => setShowCrossOrg(true)} className={`px-3 py-1 text-xs rounded-full transition-colors flex items-center gap-1 ${showCrossOrg ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}>
-                  <Building2 className="w-3 h-3" />他団体
-                </button>
-              </div>
-            )}
-            {!showCrossOrg && <FilterBar />}
-            <div className="border border-gray-300 rounded-lg p-4 max-h-48 overflow-y-auto">
-              {!showCrossOrg ? (
-                organizationMembers.filter(filterMember).map((member) => (
-                  <label key={member.id} className="flex items-center py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
-                    <input
-                      type="checkbox"
-                      checked={selectedAssignees.includes(member.id)}
-                      onChange={() => toggleAssignee(member.id)}
-                      className="w-4 h-4 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
-                    />
-                    <span className="ml-3 text-gray-700">{member.name}</span>
-                  </label>
-                ))
-              ) : (
-                crossOrgMemberGroups.map((group) => (
-                  <div key={group.organizationName}>
-                    <div className="flex items-center gap-1.5 py-1.5 px-2 bg-gray-50 rounded -mx-1 mb-1">
-                      <Building2 className="w-3 h-3 text-purple-500" />
-                      <span className="text-xs font-medium text-purple-600">{group.organizationName}</span>
-                    </div>
-                    {group.members.map((member) => (
-                      <label key={member.id} className="flex items-center py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
-                        <input
-                          type="checkbox"
-                          checked={selectedAssignees.includes(member.id)}
-                          onChange={() => toggleAssignee(member.id)}
-                          className="w-4 h-4 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
-                        />
-                        <span className="ml-3 text-gray-700">{member.name}</span>
-                      </label>
-                    ))}
-                  </div>
-                ))
-              )}
-            </div>
-            {selectedAssignees.length > 0 && (
-              <div className="mt-2 text-gray-600 text-sm">
-                選択中: {selectedAssignees.length}名
-              </div>
-            )}
-          </div>
-
-          {mode === 'create' && (
-            <div className="flex items-center justify-between py-2 border-t border-gray-100 pt-4">
-              <label className="flex items-center gap-2 text-gray-700">
-                <Bell className="w-4 h-4" />
-                担当者に通知を送信
-              </label>
-              <button
-                type="button"
-                onClick={() => setSendNotification(!sendNotification)}
-                className={`relative inline-flex items-center rounded-full transition-colors ${sendNotification ? 'bg-blue-600' : 'bg-gray-300'}`}
-                style={{ width: '52px', height: '28px' }}
-                aria-pressed={sendNotification}
-              >
-                <span
-                  className="inline-block rounded-full bg-white transition-transform"
-                  style={{ width: '22px', height: '22px', transform: sendNotification ? 'translateX(27px)' : 'translateX(3px)' }}
-                />
-              </button>
-            </div>
-          )}
-
-          <div className="flex gap-3 pt-4">
-            <button
-              type="button"
-              onClick={onClose}
-              className="flex-1 px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
-            >
-              キャンセル
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="flex-1 px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50"
-            >
-              {saving ? (
-                <span className="flex items-center justify-center gap-2">
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  保存中...
-                </span>
-              ) : (
-                mode === 'create' ? '追加' : '保存'
-              )}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+        </div>
+      )}
+    </FormScreen>
   );
 }
 
-// タスクコメントの型定義
 interface TaskComment {
   id: string;
   task_id: string;
@@ -1867,12 +1503,13 @@ interface TaskDetailViewProps {
   organizationId: string;
   organizationName: string;
   organizationMembers: Member[];
-  crossOrgMemberGroups?: CrossOrgMemberGroup[];
   currentUserId: string;
   currentUserRole: 'admin' | 'member';
   onClose: () => void;
   onDelete: (taskId: string) => Promise<boolean>;
   onToggleComplete?: (taskId: string, completed: boolean) => Promise<boolean>;
+  /** 過去の年度の案件（見るだけ） */
+  readOnly?: boolean;
 }
 
 function TaskDetailView({
@@ -1881,12 +1518,12 @@ function TaskDetailView({
   organizationId,
   organizationName,
   organizationMembers,
-  crossOrgMemberGroups = [],
   currentUserId,
   currentUserRole,
   onClose,
   onDelete,
-  onToggleComplete
+  onToggleComplete,
+  readOnly = false
 }: TaskDetailViewProps) {
   const { filterMember, FilterBar } = useMemberFilter({ organizationId, organizationName, members: organizationMembers });
   const { viewportHeight, isMobile } = useIOSPWA();
@@ -1908,6 +1545,12 @@ function TaskDetailView({
   const [savingTask, setSavingTask] = useState(false);
   const [showCrossOrgEdit, setShowCrossOrgEdit] = useState(false);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
+  // 新デザイン: タスクの操作の窓、自分のコメントの操作の窓
+  const [showTaskActions, setShowTaskActions] = useState(false);
+  const [commentMenu, setCommentMenu] = useState<TaskComment | null>(null);
+  const taskActionsModal = useAnimatedModal(showTaskActions, () => setShowTaskActions(false));
+  const commentMenuModal = useAnimatedModal(!!commentMenu, () => setCommentMenu(null));
+  const historyModal = useAnimatedModal(showHistoryModal, () => setShowHistoryModal(false));
   const [history, setHistory] = useState<TaskHistory[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
   // タスク削除関連state
@@ -1927,7 +1570,7 @@ function TaskDetailView({
   const commentsEndRef = useRef<HTMLDivElement>(null);
   const supabase = createClient();
   // 他団体の案件のタスクは、完了状態の切り替え（サブタスク含む）とコメントのみできる（サーバー側と同じルール）
-  const isCrossOrgProject = !!project.source_organization_id && project.source_organization_id !== organizationId;
+  const isCrossOrgProject = readOnly || (!!project.source_organization_id && project.source_organization_id !== organizationId);
 
   // 編集履歴取得
   const fetchHistory = async () => {
@@ -2061,7 +1704,7 @@ function TaskDetailView({
 
   // サブタスク完了切替（optimistic UI）
   const handleToggleSubtask = async (subtask: Subtask) => {
-    if (!task.todo_id) return;
+    if (!task.todo_id || readOnly) return;
     const newCompleted = !subtask.completed;
 
     setSubtasks(prev => prev.map(s => s.id === subtask.id ? { ...s, completed: newCompleted } : s));
@@ -2145,22 +1788,16 @@ function TaskDetailView({
     }
   };
 
-  // コメント読み込み完了時に一番下にスクロール（初期表示）
-  useEffect(() => {
-    if (!loadingComments && comments.length > 0) {
-      // 初期表示時は即座にスクロール
-      scrollToBottom('auto');
-    }
-  }, [loadingComments]);
-
-  // コメント追加後にスムーズスクロール
+  // 開いた直後はタスクの内容(先頭)を見せる。自分でコメントを足したときだけ最新までスクロールする。
+  const commentsLoadedOnce = useRef(false);
   const prevCommentsLength = useRef(comments.length);
   useEffect(() => {
-    if (comments.length > prevCommentsLength.current) {
+    if (commentsLoadedOnce.current && comments.length > prevCommentsLength.current) {
       scrollToBottom('smooth');
     }
     prevCommentsLength.current = comments.length;
-  }, [comments.length]);
+    if (!loadingComments) commentsLoadedOnce.current = true;
+  }, [comments.length, loadingComments]);
 
   // コメント送信
   const handleSendComment = async () => {
@@ -2360,601 +1997,302 @@ function TaskDetailView({
     }
   };
 
+  const toggleComplete = async () => {
+    if (readOnly) return;
+    const newCompleted = !currentTask.completed;
+    // 楽観的UI更新
+    setCurrentTask(prev => ({ ...prev, completed: newCompleted }));
+    if (onToggleComplete) {
+      const ok = await onToggleComplete(currentTask.id, newCompleted);
+      // 失敗時はロールバック
+      if (!ok) setCurrentTask(prev => ({ ...prev, completed: !newCompleted }));
+    }
+  };
+  const metaRow = (icon: React.ReactNode, text: React.ReactNode) => (
+    <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start' }}>
+      <span style={{ color: '#8A909C', display: 'inline-flex', paddingTop: 1 }}>{icon}</span>
+      <span style={{ fontSize: 16, fontWeight: 500, minWidth: 0, overflowWrap: 'anywhere' }}>{text}</span>
+    </div>
+  );
+  const historyText = (item: TaskHistory) => {
+    if (item.action === 'create') return 'タスクを作成しました';
+    if (item.action === 'status_change') {
+      return `ステータスを変更: ${item.oldValue === 'true' ? '完了' : '未完了'} → ${item.newValue === 'true' ? '完了' : '未完了'}`;
+    }
+    const field = item.field === 'title' ? 'タイトル' : item.field === 'description' ? '説明' : item.field === 'due_date' ? '期限'
+      : item.field === 'location' ? '場所' : item.field === 'assignees' ? '担当者' : item.field === 'completed' ? '完了状態' : '';
+    return `${field}を変更: ${item.oldValue || '（なし）'} → ${item.newValue || '（なし）'}`;
+  };
+  const wide: React.CSSProperties = { maxWidth: 672, width: '100%', marginLeft: 'auto', marginRight: 'auto' };
+
   return (
-    <div className="fixed inset-0 z-50 bg-gray-50 flex flex-col animate-modal-slide-up" style={{ height: isMobile ? `${viewportHeight}px` : undefined, paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
-      {/* ヘッダー - 固定 */}
-      <div className="flex-shrink-0 bg-white border-b border-gray-200 px-4 py-4 sm:px-6" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 1rem)' }}>
-        <div className="mx-auto flex items-center gap-4" style={{ maxWidth: '56rem' }}>
-          <button
-            onClick={onClose}
-            className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
-          >
-            <ArrowLeft className="w-5 h-5 text-gray-600" />
-          </button>
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2 text-sm text-gray-500">
-              <Folder className="w-4 h-4 flex-shrink-0" />
-              <span className="truncate">{project.title}</span>
+    <div
+      className="kw kw-enter"
+      style={{ position: 'fixed', inset: 0, zIndex: 50, height: isMobile ? `${viewportHeight}px` : undefined, paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+    >
+      <header className="kw-top is-sub" style={{ flex: 'none', ...wide }}>
+        <button className="kw-icon-btn" aria-label="戻る" onClick={onClose}><ChevronLeft /></button>
+        <h1 className="kw-ellip">{project.title}</h1>
+        {!isEditingTask
+          ? <button className="kw-icon-btn" aria-label="このタスクの操作" onClick={() => setShowTaskActions(true)}><MoreHorizontal /></button>
+          : <span className="kw-top-space" />}
+      </header>
+
+      <main className="kw-body" style={{ gap: 20, overflowY: 'auto', overscrollBehavior: 'contain', minHeight: 0, ...wide }}>
+        {isEditingTask ? (
+          /* 編集モード */
+          <div className="kw-swap" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <input type="text" className="kw-input" value={editTitle} onChange={(e) => setEditTitle(e.target.value)} placeholder="タスク名" aria-label="タスク名" required />
+            <textarea className="kw-input" value={editDescription} onChange={(e) => setEditDescription(e.target.value)} placeholder="説明" aria-label="説明" style={{ height: 120, padding: '16px 18px', resize: 'none', lineHeight: 1.7 }} />
+            <div className="kw-form">
+              <div className="kw-form-row">
+                <label>期限</label>
+                <input type="date" aria-label="期限" value={editDueDate} onChange={(e) => setEditDueDate(e.target.value)} />
+              </div>
+              <div className="kw-form-row">
+                <label>場所</label>
+                <input type="text" aria-label="場所" value={editLocation} onChange={(e) => setEditLocation(e.target.value)} placeholder="場所を入力" />
+              </div>
+            </div>
+            <AssigneePicker
+              members={organizationMembers}
+              selected={editAssignees}
+              onChange={setEditAssignees}
+              filterMember={filterMember}
+              FilterBar={FilterBar}
+            />
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button className="kw-btn is-secondary" onClick={cancelEditingTask} disabled={savingTask}>キャンセル</button>
+              <button className="kw-btn is-primary" style={{ flex: 1 }} onClick={handleSaveTask} disabled={savingTask || !editTitle.trim()}>
+                {savingTask && <Loader2 className="animate-spin" />}
+                {savingTask ? '保存中...' : '保存'}
+              </button>
             </div>
           </div>
-          <button
-            onClick={async () => {
-              const newCompleted = !currentTask.completed;
-              // 楽観的UI更新
-              setCurrentTask(prev => ({ ...prev, completed: newCompleted }));
-              if (onToggleComplete) {
-                const ok = await onToggleComplete(currentTask.id, newCompleted);
-                if (!ok) {
-                  // 失敗時はロールバック
-                  setCurrentTask(prev => ({ ...prev, completed: !newCompleted }));
-                }
-              }
-            }}
-            className={`flex-shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-sm transition-colors ${
-              currentTask.completed
-                ? 'bg-green-100 text-green-700 hover:bg-green-200'
-                : 'bg-yellow-100 text-yellow-700 hover:bg-yellow-200'
-            }`}
-            title={currentTask.completed ? '未完了に戻す' : '完了にする'}
-          >
-            {currentTask.completed ? (
-              <>
-                <CheckCircle className="w-4 h-4" />
-                完了
-              </>
-            ) : (
-              <>
-                <Clock className="w-4 h-4" />
-                未完了
-              </>
+        ) : (
+          /* 表示モード */
+          <div className="kw-card" style={{ gap: 18 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'flex-start' }}>
+              <span className={`kw-pill${currentTask.completed ? ' is-ok' : ''}`}>{currentTask.completed ? '完了' : '未完了'}</span>
+              <h2 style={{ fontSize: 22, fontWeight: 700, lineHeight: 1.4, overflowWrap: 'anywhere' }}>{currentTask.title}</h2>
+            </div>
+            {currentTask.description && (
+              <p style={{ fontSize: 15, lineHeight: 1.8, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{currentTask.description}</p>
             )}
-          </button>
-          {!isEditingTask && (
-            <>
-              <button
-                onClick={() => {
-                  fetchHistory();
-                  setShowHistoryModal(true);
-                }}
-                className="flex-shrink-0 p-2 hover:bg-gray-100 rounded-lg transition-colors"
-                title="編集履歴を表示"
-              >
-                <History className="w-5 h-5 text-gray-600" />
-              </button>
-              {!isCrossOrgProject && (
-              <>
-              <button
-                onClick={startEditingTask}
-                className="flex-shrink-0 p-2 hover:bg-gray-100 rounded-lg transition-colors"
-                title="タスクを編集"
-              >
-                <Edit2 className="w-5 h-5 text-gray-600" />
-              </button>
-              <button
-                onClick={() => setShowDeleteTaskConfirm(true)}
-                className="flex-shrink-0 p-2 hover:bg-red-50 rounded-lg transition-colors"
-                title="タスクを削除"
-              >
-                <Trash2 className="w-5 h-5 text-red-500" />
-              </button>
-              </>
-              )}
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* スクロール可能なコンテンツエリア */}
-      <div className="flex-1 overflow-y-auto">
-        <div className="mx-auto" style={{ maxWidth: '56rem' }}>
-          {/* タスク情報 */}
-          <div className="p-4 sm:p-6 border-b border-gray-200 bg-white">
-            {isEditingTask ? (
-              /* 編集モード */
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-gray-700 mb-2">タスク名 *</label>
-                  <input
-                    type="text"
-                    value={editTitle}
-                    onChange={(e) => setEditTitle(e.target.value)}
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    placeholder="タスク名を入力"
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-gray-700 mb-2">説明</label>
-                  <textarea
-                    value={editDescription}
-                    onChange={(e) => setEditDescription(e.target.value)}
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 min-h-[100px]"
-                    placeholder="タスクの説明を入力"
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-gray-700 mb-2">期限</label>
-                    <input
-                      type="date"
-                      value={editDueDate}
-                      onChange={(e) => setEditDueDate(e.target.value)}
-                      className="w-[60%] px-2 py-1.5 text-sm text-center border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-gray-700 mb-2">場所</label>
-                    <input
-                      type="text"
-                      value={editLocation}
-                      onChange={(e) => setEditLocation(e.target.value)}
-                      className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      placeholder="場所を入力"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <label className="text-gray-700 flex items-center gap-2">
-                      <Users className="w-4 h-4" />
-                      担当者（複数選択可）
-                    </label>
-                    {!showCrossOrgEdit && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const filteredIds = organizationMembers.filter(filterMember).map(m => m.id);
-                          const isAllSelected = filteredIds.length > 0 && filteredIds.every(id => editAssignees.includes(id));
-                          if (isAllSelected) {
-                            setEditAssignees(prev => prev.filter(id => !filteredIds.includes(id)));
-                          } else {
-                            setEditAssignees(prev => Array.from(new Set([...prev, ...filteredIds])));
-                          }
-                        }}
-                        className="px-3 py-1 text-xs bg-blue-50 text-blue-600 border border-blue-200 rounded hover:bg-blue-100 transition-colors"
-                      >
-                        {(() => {
-                          const filteredIds = organizationMembers.filter(filterMember).map(m => m.id);
-                          return filteredIds.length > 0 && filteredIds.every(id => editAssignees.includes(id)) ? '全解除' : '全員選択';
-                        })()}
-                      </button>
-                    )}
-                  </div>
-                  {crossOrgMemberGroups.length > 0 && (
-                    <div className="flex gap-2 mb-2">
-                      <button type="button" onClick={() => setShowCrossOrgEdit(false)} className={`px-3 py-1 text-xs rounded-full transition-colors ${!showCrossOrgEdit ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}>自団体</button>
-                      <button type="button" onClick={() => setShowCrossOrgEdit(true)} className={`px-3 py-1 text-xs rounded-full transition-colors flex items-center gap-1 ${showCrossOrgEdit ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}>
-                        <Building2 className="w-3 h-3" />他団体
-                      </button>
-                    </div>
-                  )}
-                  {!showCrossOrgEdit && <FilterBar />}
-                  <div className="border border-gray-300 rounded-lg p-4 max-h-48 overflow-y-auto">
-                    {!showCrossOrgEdit ? (
-                      organizationMembers.filter(filterMember).map((member) => (
-                        <label key={member.id} className="flex items-center py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
-                          <input
-                            type="checkbox"
-                            checked={editAssignees.includes(member.id)}
-                            onChange={() => toggleAssignee(member.id)}
-                            className="w-4 h-4 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
-                          />
-                          <span className="ml-3 text-gray-700">{member.name}</span>
-                        </label>
-                      ))
-                    ) : (
-                      crossOrgMemberGroups.map((group) => (
-                        <div key={group.organizationName}>
-                          <div className="flex items-center gap-1.5 py-1.5 px-2 bg-gray-50 rounded -mx-1 mb-1">
-                            <Building2 className="w-3 h-3 text-purple-500" />
-                            <span className="text-xs font-medium text-purple-600">{group.organizationName}</span>
-                          </div>
-                          {group.members.map((member) => (
-                            <label key={member.id} className="flex items-center py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
-                              <input
-                                type="checkbox"
-                                checked={editAssignees.includes(member.id)}
-                                onChange={() => toggleAssignee(member.id)}
-                                className="w-4 h-4 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
-                              />
-                              <span className="ml-3 text-gray-700">{member.name}</span>
-                            </label>
-                          ))}
-                        </div>
-                      ))
-                    )}
-                  </div>
-                  {editAssignees.length > 0 && (
-                    <div className="mt-2 text-gray-600 text-sm">
-                      選択中: {editAssignees.length}名
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex gap-3 pt-2">
-                  <button
-                    onClick={handleSaveTask}
-                    disabled={savingTask || !editTitle.trim()}
-                    className="px-6 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-                  >
-                    {savingTask ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        保存中...
-                      </>
-                    ) : (
-                      '保存'
-                    )}
-                  </button>
-                  <button
-                    onClick={cancelEditingTask}
-                    disabled={savingTask}
-                    className="px-6 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
-                  >
-                    キャンセル
-                  </button>
-                </div>
-              </div>
-            ) : (
-              /* 表示モード */
-              <div className="space-y-4">
-                <div>
-                  <h1 className="text-xl font-bold text-gray-900">{currentTask.title}</h1>
-                </div>
-
-                {currentTask.description && (
-                  <div>
-                    <label className="block text-gray-500 text-sm mb-1">説明</label>
-                    <p className="text-gray-700 whitespace-pre-wrap">{currentTask.description}</p>
-                  </div>
-                )}
-
-                {/* メタ情報は最大2カラム（col-span系クラスがprecompiled CSS未収録のため、
-                    全幅にしたいタイトル・説明はグリッド外に出している） */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {currentTask.assignees.length > 0 && (
-                  <div>
-                    <label className="block text-gray-500 text-sm mb-1">担当者</label>
-                    <div className="flex flex-wrap gap-1">
-                      {currentTask.assignees.map(assignee => (
-                        <span
-                          key={assignee.id}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 bg-blue-100 text-blue-700 rounded-full text-xs"
-                        >
-                          <User className="w-3 h-3" />
-                          {assignee.name}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {currentTask.due_date && (
-                  <div>
-                    <label className="block text-gray-500 text-sm mb-1">期限</label>
-                    <p className="text-gray-700 flex items-center gap-2 text-sm">
-                      <Calendar className="w-4 h-4" />
-                      {currentTask.due_date.split('T')[0]}
-                    </p>
-                  </div>
-                )}
-
-                {currentTask.location && (
-                  <div>
-                    <label className="block text-gray-500 text-sm mb-1">場所</label>
-                    <p className="text-gray-700 flex items-center gap-2 text-sm">
-                      <MapPin className="w-4 h-4" />
-                      {currentTask.location}
-                    </p>
-                  </div>
-                )}
-
-                {currentTask.createdByName && (
-                  <div>
-                    <label className="block text-gray-500 text-sm mb-1">作成者</label>
-                    <p className="text-gray-700 flex items-center gap-2 text-sm">
-                      <User className="w-4 h-4" />
-                      {currentTask.createdByName}
-                    </p>
-                  </div>
-                )}
-                </div>
-              </div>
-            )}
+            {currentTask.due_date && metaRow(<Calendar />, (() => { const m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(currentTask.due_date!); return m ? `${Number(m[1])}年${Number(m[2])}月${Number(m[3])}日` : currentTask.due_date; })())}
+            {currentTask.location && metaRow(<MapPin />, currentTask.location)}
+            {currentTask.assignees.length > 0 && metaRow(<User />, currentTask.assignees.map(a => a.name).join('、'))}
+            {currentTask.createdByName && <span className="kw-sub">作成者: {currentTask.createdByName}</span>}
+            <button className={`kw-btn is-block ${currentTask.completed ? 'is-secondary' : 'is-primary'}`} onClick={toggleComplete}>
+              {currentTask.completed ? '未完了に戻す' : '完了にする'}
+            </button>
           </div>
+        )}
 
-          {/* サブタスクセクション */}
-          {task.todo_id && (
-          <div className="bg-white border-b border-gray-200">
-            <div className="px-4 sm:px-6 py-3 border-b border-gray-200 flex items-center justify-between">
-              <h2 className="text-gray-900 flex items-center gap-2">
-                <ListTodo className="w-5 h-5" />
-                サブタスク ({subtasks.length})
-              </h2>
+        {/* サブタスク */}
+        {task.todo_id && (
+          <section className="kw-sec">
+            <div className="kw-sec-h">
+              <h2>サブタスク{subtasks.length > 0 ? ` ${subtasks.length}` : ''}</h2>
               {!showAddSubtaskForm && !isCrossOrgProject && (
-                <button
-                  onClick={() => setShowAddSubtaskForm(true)}
-                  className="flex items-center gap-1 px-3 py-1.5 text-sm bg-gradient-to-r from-green-500 to-emerald-600 text-white rounded-lg hover:from-green-600 hover:to-emerald-700 transition-all"
-                >
-                  <Plus className="w-4 h-4" />
-                  追加
+                <button className="kw-btn is-text" style={{ margin: '-8px -4px -8px 0' }} onClick={() => setShowAddSubtaskForm(true)}>
+                  <Plus />追加
                 </button>
               )}
             </div>
 
-            <div className="px-4 sm:px-6 py-4">
-              {/* サブタスク追加フォーム */}
-              {showAddSubtaskForm && (
-                <div className="mb-4 p-4 bg-gray-50 rounded-lg border border-gray-200 animate-pin-appear">
-                  <div className="space-y-3">
-                    <div>
-                      <label className="block text-gray-700 text-sm mb-1">タイトル *</label>
-                      <input
-                        type="text"
-                        value={newSubtaskTitle}
-                        onChange={(e) => setNewSubtaskTitle(e.target.value)}
-                        className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500"
-                        placeholder="サブタスクのタイトル"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-gray-700 text-sm mb-1">説明</label>
-                      <textarea
-                        value={newSubtaskDescription}
-                        onChange={(e) => setNewSubtaskDescription(e.target.value)}
-                        className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500"
-                        placeholder="サブタスクの説明（任意）"
-                        rows={2}
-                      />
-                    </div>
-                    <div className="flex gap-2">
-                      <button
-                        onClick={handleCreateSubtask}
-                        disabled={savingSubtask || !newSubtaskTitle.trim()}
-                        className="px-4 py-2 text-sm bg-gradient-to-r from-green-500 to-emerald-600 text-white rounded-lg hover:from-green-600 hover:to-emerald-700 transition-all disabled:opacity-50 flex items-center gap-2"
-                      >
-                        {savingSubtask ? (
-                          <>
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                            作成中...
-                          </>
-                        ) : (
-                          '作成'
-                        )}
-                      </button>
-                      <button
-                        onClick={() => {
-                          setShowAddSubtaskForm(false);
-                          setNewSubtaskTitle('');
-                          setNewSubtaskDescription('');
-                        }}
-                        disabled={savingSubtask}
-                        className="px-4 py-2 text-sm border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
-                      >
-                        キャンセル
-                      </button>
-                    </div>
-                  </div>
+            {showAddSubtaskForm && (
+              <div className="kw-card kw-swap" style={{ gap: 12 }}>
+                <input type="text" className="kw-input" value={newSubtaskTitle} onChange={(e) => setNewSubtaskTitle(e.target.value)} placeholder="サブタスクのタイトル" aria-label="サブタスクのタイトル" />
+                <textarea className="kw-input" value={newSubtaskDescription} onChange={(e) => setNewSubtaskDescription(e.target.value)} placeholder="説明" aria-label="サブタスクの説明" style={{ height: 88, padding: '14px 18px', resize: 'none', lineHeight: 1.6 }} />
+                <div style={{ display: 'flex', gap: 10 }}>
+                  <button
+                    className="kw-btn is-secondary is-sm"
+                    onClick={() => { setShowAddSubtaskForm(false); setNewSubtaskTitle(''); setNewSubtaskDescription(''); }}
+                    disabled={savingSubtask}
+                  >
+                    キャンセル
+                  </button>
+                  <button className="kw-btn is-tonal is-sm" style={{ flex: 1 }} onClick={handleCreateSubtask} disabled={savingSubtask || !newSubtaskTitle.trim()}>
+                    {savingSubtask && <Loader2 className="animate-spin" />}
+                    {savingSubtask ? '作成中...' : '作成'}
+                  </button>
                 </div>
-              )}
+              </div>
+            )}
 
-              {/* サブタスク一覧 */}
+            <div className="kw-group">
               {loadingSubtasks ? (
-                <div className="flex items-center justify-center py-8">
-                  <Loader2 className="w-6 h-6 animate-spin text-green-600" />
-                </div>
+                <div className="kw-row" style={{ justifyContent: 'center', color: 'var(--kw-sub)' }}><Loader2 className="animate-spin" style={{ width: 20, height: 20 }} /></div>
               ) : subtasks.length === 0 ? (
-                <div className="text-center py-6 text-gray-500">
-                  <ListTodo className="w-10 h-10 mx-auto mb-2 text-gray-300" />
-                  <p className="text-sm">サブタスクはありません</p>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {subtasks.map((subtask) => (
-                    <div
-                      key={subtask.id}
-                      className={`flex items-start gap-3 p-3 rounded-lg border transition-colors ${
-                        removingSubtaskIds.has(subtask.id) ? 'animate-subtask-exit pointer-events-none' : 'animate-pin-appear'
-                      } ${
-                        subtask.completed ? 'bg-gray-50 border-gray-200' : 'bg-white border-gray-200'
-                      }`}
+                <div className="kw-row"><span className="kw-row-main"><span>サブタスクはありません</span></span></div>
+              ) : subtasks.map(subtask => (
+                <div key={subtask.id} className={`kw-row ${removingSubtaskIds.has(subtask.id) ? 'animate-subtask-exit pointer-events-none' : ''}`}>
+                  <button
+                    type="button"
+                    role="checkbox"
+                    aria-checked={subtask.completed}
+                    aria-label={subtask.completed ? '未完了に戻す' : '完了にする'}
+                    style={{ padding: 8, margin: -8, display: 'grid', placeItems: 'center' }}
+                    onClick={() => handleToggleSubtask(subtask)}
+                  >
+                    <span className={`kw-check${subtask.completed ? ' is-on' : ''}`} style={{ borderRadius: '50%' }}>{subtask.completed && <Check />}</span>
+                  </button>
+                  <span className="kw-row-main">
+                    <b style={subtask.completed ? { color: 'var(--kw-sub)', textDecoration: 'line-through', fontWeight: 500 } : undefined}>{subtask.title}</b>
+                    {subtask.description && <span style={{ whiteSpace: 'pre-wrap' }}>{subtask.description}</span>}
+                  </span>
+                  {!isCrossOrgProject && (
+                    <button
+                      className="kw-icon-btn is-bare"
+                      aria-label="サブタスクを削除"
+                      style={{ marginRight: -10, color: '#A3A9B5' }}
+                      onClick={() => { setDeleteSubtaskTarget(subtask); setShowDeleteSubtaskConfirm(true); }}
                     >
-                      <button
-                        onClick={() => handleToggleSubtask(subtask)}
-                        className="flex-shrink-0 mt-0.5"
-                      >
-                        {subtask.completed ? (
-                          <CheckSquare className="w-5 h-5 text-green-600" />
-                        ) : (
-                          <Square className="w-5 h-5 text-gray-400 hover:text-green-500" />
-                        )}
-                      </button>
-                      <div className="flex-1 min-w-0">
-                        <p className={`text-sm ${subtask.completed ? 'text-gray-500 line-through' : 'text-gray-900'}`}>
-                          {subtask.title}
-                        </p>
-                        {subtask.description && (
-                          <p className={`text-xs mt-1 ${subtask.completed ? 'text-gray-400' : 'text-gray-500'}`}>
-                            {subtask.description}
-                          </p>
-                        )}
-                      </div>
-                      {!isCrossOrgProject && (
-                      <button
-                        onClick={() => {
-                          setDeleteSubtaskTarget(subtask);
-                          setShowDeleteSubtaskConfirm(true);
-                        }}
-                        className="flex-shrink-0 p-1 text-gray-400 hover:text-red-500 transition-colors"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                      )}
-                    </div>
-                  ))}
+                      <Trash2 style={{ width: 20, height: 20 }} />
+                    </button>
+                  )}
                 </div>
-              )}
+              ))}
             </div>
-          </div>
-          )}
+          </section>
+        )}
 
-          {/* コメントセクション */}
-          <div className="bg-white">
-            {/* コメントヘッダー */}
-            <div className="px-4 sm:px-6 py-3 border-b border-gray-200">
-              <h2 className="text-gray-900 flex items-center gap-2">
-                <MessageCircle className="w-5 h-5" />
-                コメント ({comments.length})
-              </h2>
-            </div>
-
-            {/* コメント一覧 */}
-            <div className="px-4 sm:px-6 py-4 space-y-4">
+        {/* コメント */}
+        <section className="kw-sec">
+          <div className="kw-sec-h"><h2>コメント{comments.length > 0 ? ` ${comments.length}` : ''}</h2></div>
+          <div className="kw-card" style={{ gap: 20 }}>
             {loadingComments ? (
-              <div className="flex items-center justify-center py-8">
-                <Loader2 className="w-6 h-6 animate-spin text-indigo-600" />
-              </div>
+              <div style={{ display: 'grid', placeItems: 'center', color: 'var(--kw-sub)' }}><Loader2 className="animate-spin" style={{ width: 20, height: 20 }} /></div>
             ) : comments.length === 0 ? (
-              <div className="text-center py-8 text-gray-500">
-                <MessageCircle className="w-12 h-12 mx-auto mb-2 text-gray-300" />
-                <p>まだコメントがありません</p>
-                <p className="text-sm">最初のコメントを投稿しましょう</p>
-              </div>
-            ) : (
-              comments.map((comment) => {
-                // 文字数に応じて最大幅を調整
-                const contentLength = comment.content.length;
-                const hasNewline = comment.content.includes('\n');
-                const maxWidthClass = hasNewline || contentLength > 50
-                  ? 'max-w-[80%]'
-                  : contentLength > 20
-                    ? 'max-w-[60%]'
-                    : 'max-w-fit';
-
-                return (
-                <div
-                  key={comment.id}
-                  className={`flex ${comment.isOwn ? 'justify-end' : 'justify-start'}`}
-                >
-                  <div className={`${maxWidthClass} ${comment.isOwn ? 'order-2' : 'order-1'}`}>
-                    {/* ユーザー名と時間 */}
-                    <div className={`flex items-center gap-2 mb-1 text-xs text-gray-500 ${comment.isOwn ? 'justify-end' : 'justify-start'}`}>
-                      <span className="font-medium">{comment.userName}</span>
-                      <span>{formatDateTime(comment.created_at)}</span>
-                      {comment.updated_at !== comment.created_at && (
-                        <span className="text-gray-400">(編集済み)</span>
+              <span className="kw-sub" style={{ fontSize: 14 }}>まだコメントがありません</span>
+            ) : comments.map(comment => {
+              const canEditComment = comment.isOwn;
+              const canDeleteComment = comment.isOwn || (currentUserRole === 'admin' && !isCrossOrgProject);
+              return (
+                <div key={comment.id} style={{ display: 'flex', gap: 12 }}>
+                  <span className="kw-avatar" style={{ width: 36, height: 36, fontSize: 14 }}>{(comment.userName || 'メ').charAt(0)}</span>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <b style={{ fontSize: 14 }}>{comment.userName}</b>
+                      <span className="kw-sub kw-ellip" style={{ flex: 1, minWidth: 0 }}>
+                        {formatDateTime(comment.created_at)}{comment.updated_at !== comment.created_at ? ' (編集済み)' : ''}
+                      </span>
+                      {editingCommentId !== comment.id && canEditComment && (
+                        <button className="kw-icon-btn is-bare" aria-label="コメントの操作" style={{ margin: '-10px -10px -10px 0', color: '#A3A9B5' }} onClick={() => setCommentMenu(comment)}>
+                          <MoreHorizontal style={{ width: 20, height: 20 }} />
+                        </button>
+                      )}
+                      {editingCommentId !== comment.id && !canEditComment && canDeleteComment && (
+                        <button
+                          className="kw-icon-btn is-bare"
+                          aria-label="コメントを削除"
+                          style={{ margin: '-10px -10px -10px 0', color: '#A3A9B5' }}
+                          onClick={() => { setDeleteCommentTarget(comment); setShowDeleteCommentConfirm(true); }}
+                        >
+                          <Trash2 style={{ width: 18, height: 18 }} />
+                        </button>
                       )}
                     </div>
-
-                    {/* コメント本文 */}
                     {editingCommentId === comment.id ? (
-                      <div className="space-y-2">
-                        <textarea
-                          value={editingContent}
-                          onChange={(e) => setEditingContent(e.target.value)}
-                          className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
-                          rows={3}
-                        />
-                        <div className="flex gap-2">
-                          <button
-                            onClick={() => handleEditComment(comment.id)}
-                            className="px-3 py-1 bg-blue-500 text-white rounded text-sm hover:bg-blue-600"
-                          >
-                            保存
-                          </button>
-                          <button
-                            onClick={() => {
-                              setEditingCommentId(null);
-                              setEditingContent('');
-                            }}
-                            className="px-3 py-1 bg-gray-200 text-gray-700 rounded text-sm hover:bg-gray-300"
-                          >
-                            キャンセル
-                          </button>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 6 }}>
+                        <textarea className="kw-input" value={editingContent} onChange={(e) => setEditingContent(e.target.value)} aria-label="コメントを編集" style={{ height: 96, padding: '12px 16px', resize: 'none', lineHeight: 1.6 }} />
+                        <div style={{ display: 'flex', gap: 8 }}>
+                          <button className="kw-btn is-secondary is-sm" style={{ height: 40 }} onClick={() => { setEditingCommentId(null); setEditingContent(''); }}>キャンセル</button>
+                          <button className="kw-btn is-tonal is-sm" style={{ height: 40 }} onClick={() => handleEditComment(comment.id)}>保存</button>
                         </div>
                       </div>
                     ) : (
-                      <div
-                        className={`rounded-2xl px-4 py-2 inline-block ${
-                          comment.isOwn
-                            ? 'bg-blue-500 text-white rounded-tr-sm'
-                            : 'bg-gray-100 text-gray-900 rounded-tl-sm'
-                        }`}
-                      >
-                        <p className="whitespace-pre-wrap text-sm break-words">{comment.content}</p>
-                      </div>
-                    )}
-
-                    {/* アクションボタン */}
-                    {(comment.isOwn || (currentUserRole === 'admin' && !isCrossOrgProject)) && editingCommentId !== comment.id && (
-                      <div className={`flex gap-2 mt-1 ${comment.isOwn ? 'justify-end' : 'justify-start'}`}>
-                        {comment.isOwn && (
-                          <button
-                            onClick={() => {
-                              setEditingCommentId(comment.id);
-                              setEditingContent(comment.content);
-                            }}
-                            className="text-xs text-gray-400 hover:text-blue-500 flex items-center gap-1"
-                          >
-                            <Pencil className="w-3 h-3" />
-                            編集
-                          </button>
-                        )}
-                        <button
-                          onClick={() => {
-                            setDeleteCommentTarget(comment);
-                            setShowDeleteCommentConfirm(true);
-                          }}
-                          className="text-xs text-gray-400 hover:text-red-500 flex items-center gap-1"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                          削除
-                        </button>
-                      </div>
+                      <p style={{ fontSize: 15, lineHeight: 1.7, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{comment.content}</p>
                     )}
                   </div>
                 </div>
               );
-              })
-            )}
-              <div ref={commentsEndRef} />
+            })}
+          </div>
+          <div ref={commentsEndRef} />
+        </section>
+      </main>
+
+      {/* コメント入力 - 画面下部に固定 */}
+      {!isEditingTask && !readOnly && (
+        <div style={{ flex: 'none', background: 'var(--kw-surface)' }}>
+          <div className="kw-actionbar" style={{ padding: '10px 12px 12px', alignItems: 'flex-end', marginTop: 0, ...wide }}>
+            <textarea
+              className="kw-input"
+              value={newComment}
+              onChange={(e) => setNewComment(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  handleSendComment();
+                }
+              }}
+              placeholder="コメントを入力"
+              aria-label="コメントを入力"
+              rows={1}
+              style={{ background: 'var(--kw-soft)', height: 'auto', minHeight: 48, maxHeight: 120, borderRadius: 24, padding: '12px 18px', resize: 'none', lineHeight: 1.5 }}
+            />
+            <button
+              className="kw-icon-btn"
+              aria-label="送信"
+              style={{ flex: 'none', width: 48, height: 48, background: 'var(--kw-p)', color: '#fff' }}
+              onClick={handleSendComment}
+              disabled={!newComment.trim() || sendingComment}
+            >
+              {sendingComment ? <Loader2 className="animate-spin" /> : <Send style={{ width: 20, height: 20 }} />}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* このタスクの操作 */}
+      {taskActionsModal.render && (
+        <div className={`kw${taskActionsModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 55, background: 'transparent' }}>
+          <button className="kw-scrim" aria-label="閉じる" onClick={taskActionsModal.requestClose} />
+          <div className="kw-sheet" style={{ gap: 8, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+            <span className="kw-grab" />
+            <div>
+              <button className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => { setShowTaskActions(false); fetchHistory(); setShowHistoryModal(true); }}>
+                <span className="kw-ic"><History /></span>
+                <span className="kw-row-main"><b>編集履歴</b></span>
+              </button>
+              {!isCrossOrgProject && (
+                <>
+                  <button className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => { setShowTaskActions(false); startEditingTask(); }}>
+                    <span className="kw-ic"><Pencil /></span>
+                    <span className="kw-row-main"><b>編集</b></span>
+                  </button>
+                  <button className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => { setShowTaskActions(false); setShowDeleteTaskConfirm(true); }}>
+                    <span className="kw-ic is-ng"><Trash2 /></span>
+                    <span className="kw-row-main"><b style={{ color: 'var(--kw-ng)' }}>削除</b></span>
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>
-      </div>
+      )}
 
-      {/* コメント入力 - 画面下部に固定 */}
-      <div className="flex-shrink-0 bg-white border-t border-gray-200 px-4 sm:px-6 py-4">
-        <div className="mx-auto flex gap-3" style={{ maxWidth: '56rem' }}>
-          <textarea
-            value={newComment}
-            onChange={(e) => setNewComment(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                handleSendComment();
-              }
-            }}
-            placeholder="コメントを入力... (Enter で送信、Shift+Enter で改行)"
-            className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none"
-            rows={2}
-          />
-          <button
-            onClick={handleSendComment}
-            disabled={!newComment.trim() || sendingComment}
-            className="px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-          >
-            {sendingComment ? (
-              <Loader2 className="w-5 h-5 animate-spin" />
-            ) : (
-              <Send className="w-5 h-5" />
-            )}
-          </button>
+      {/* 自分のコメントの操作 */}
+      {commentMenuModal.render && (
+        <div className={`kw${commentMenuModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 55, background: 'transparent' }}>
+          <button className="kw-scrim" aria-label="閉じる" onClick={commentMenuModal.requestClose} />
+          <div className="kw-sheet" style={{ gap: 8, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+            <span className="kw-grab" />
+            <div>
+              <button className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => { if (commentMenu) { setEditingCommentId(commentMenu.id); setEditingContent(commentMenu.content); } setCommentMenu(null); }}>
+                <span className="kw-ic"><Pencil /></span>
+                <span className="kw-row-main"><b>編集</b></span>
+              </button>
+              <button className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => { if (commentMenu) { setDeleteCommentTarget(commentMenu); setShowDeleteCommentConfirm(true); } setCommentMenu(null); }}>
+                <span className="kw-ic is-ng"><Trash2 /></span>
+                <span className="kw-row-main"><b style={{ color: 'var(--kw-ng)' }}>削除</b></span>
+              </button>
+            </div>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* コメント削除確認ダイアログ */}
       <ConfirmDialog
@@ -2970,78 +2308,33 @@ function TaskDetailView({
         }}
       />
 
-      {/* 編集履歴モーダル */}
-      {showHistoryModal && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black bg-opacity-50 animate-modal-fade-in" onClick={() => setShowHistoryModal(false)} />
-          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[80vh] overflow-hidden relative z-10 animate-modal-slide-up">
-            <div className="flex items-center justify-between p-4 border-b border-gray-200">
-              <h3 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
-                <History className="w-5 h-5" />
-                編集履歴
-              </h3>
-              <button
-                onClick={() => setShowHistoryModal(false)}
-                className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
-              >
-                <X className="w-5 h-5 text-gray-600" />
-              </button>
+      {/* 編集履歴 */}
+      {historyModal.render && (
+        <div className={`kw${historyModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 60, background: 'transparent' }}>
+          <button className="kw-scrim" aria-label="閉じる" onClick={historyModal.requestClose} />
+          <div className="kw-sheet" style={{ maxHeight: '80vh', gap: 16, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+            <span className="kw-grab" />
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flex: 'none' }}>
+              <h2>編集履歴</h2>
+              <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={historyModal.requestClose}><X /></button>
             </div>
-            <div className="p-4 overflow-y-auto max-h-[calc(80vh-80px)]">
-              {loadingHistory ? (
-                <div className="flex items-center justify-center py-8">
-                  <Loader2 className="w-6 h-6 animate-spin text-indigo-600" />
-                </div>
-              ) : history.length === 0 ? (
-                <div className="text-center py-8 text-gray-500">
-                  <History className="w-12 h-12 mx-auto mb-2 text-gray-300" />
-                  <p>編集履歴がありません</p>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {history.map((item) => (
-                    <div key={item.id} className="p-3 bg-gray-50 rounded-lg">
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="font-medium text-gray-900">{item.userName}</span>
-                        <span className="text-sm text-gray-500">
-                          {new Date(item.changedAt).toLocaleString('ja-JP', {
-                            year: 'numeric',
-                            month: '2-digit',
-                            day: '2-digit',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </span>
-                      </div>
-                      <div className="text-sm text-gray-700">
-                        {item.action === 'create' ? (
-                          <span className="text-green-600">タスクを作成しました</span>
-                        ) : item.action === 'status_change' ? (
-                          <span>
-                            ステータスを変更:
-                            <span className="line-through text-gray-400 mx-1">{item.oldValue === 'true' ? '完了' : '未完了'}</span>
-                            →
-                            <span className="font-medium text-blue-600 ml-1">{item.newValue === 'true' ? '完了' : '未完了'}</span>
-                          </span>
-                        ) : (
-                          <span>
-                            {item.field === 'title' && 'タイトル'}
-                            {item.field === 'description' && '説明'}
-                            {item.field === 'due_date' && '期限'}
-                            {item.field === 'location' && '場所'}
-                            {item.field === 'assignees' && '担当者'}
-                            {item.field === 'completed' && '完了状態'}
-                            を変更:
-                            <span className="line-through text-gray-400 mx-1">{item.oldValue || '（なし）'}</span>
-                            →
-                            <span className="font-medium text-blue-600 ml-1">{item.newValue || '（なし）'}</span>
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
+            <div className="kw-scroll">
+              <div className="kw-group">
+                {loadingHistory ? (
+                  <div className="kw-row" style={{ justifyContent: 'center', color: 'var(--kw-sub)' }}><Loader2 className="animate-spin" style={{ width: 20, height: 20 }} /></div>
+                ) : history.length === 0 ? (
+                  <div className="kw-row"><span className="kw-row-main"><span>編集履歴がありません</span></span></div>
+                ) : history.map(item => (
+                  <div key={item.id} className="kw-row" style={{ alignItems: 'flex-start' }}>
+                    <span className="kw-row-main" style={{ gap: 4 }}>
+                      <b style={{ overflowWrap: 'anywhere' }}>{historyText(item)}</b>
+                      <span>
+                        {item.userName} ・ {new Date(item.changedAt).toLocaleString('ja-JP', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                      </span>
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
         </div>

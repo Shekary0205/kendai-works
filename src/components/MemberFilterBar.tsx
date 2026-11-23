@@ -191,94 +191,47 @@ export function useMemberFilter({ organizationId, organizationName, members }: U
     // 部門が無く、役職も1種類しかない場合はフィルタ自体を出さない
     if (!hasDepartments && availableRoles.length <= 1) return null;
 
+    const chip = (key: string, label: string, on: boolean, onClick: () => void) => (
+      <button key={key} type="button" className={`kw-chip${on ? ' is-on' : ''}`} aria-pressed={on} style={{ height: 36 }} onClick={onClick}>
+        {label}
+      </button>
+    );
     return (
-      <div className="mb-2">
-        <button
-          type="button"
-          onClick={() => setShowFilter(!showFilter)}
-          className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-lg border transition-colors ${
-            hasActiveFilter
-              ? 'bg-blue-100 text-blue-700 border-blue-300 font-bold'
-              : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50'
-          }`}
-        >
-          <Filter className="w-3 h-3" />
-          絞り込み
-          {hasActiveFilter && (
-            <span className="ml-0.5 px-1.5 py-0.5 bg-blue-600 text-white rounded-full text-[10px] leading-none">
-              {[selectedDept, selectedRole].filter(Boolean).length}
-            </span>
-          )}
-        </button>
+      <div className="kw" style={{ background: 'transparent', overflow: 'visible', gap: 10 }}>
+        <div className="kw-chips is-outline">
+          <button
+            type="button"
+            className={`kw-chip${hasActiveFilter ? ' is-on' : ''}`}
+            aria-expanded={showFilter}
+            style={{ height: 36 }}
+            onClick={() => setShowFilter(!showFilter)}
+          >
+            <Filter style={{ width: 16, height: 16 }} />
+            絞り込み
+            {hasActiveFilter && <span className="kw-num">{[selectedDept, selectedRole].filter(Boolean).length}</span>}
+          </button>
+        </div>
 
         {showFilter && (
-          <div className="mt-2 p-3 bg-gray-50 rounded-lg border border-gray-200 space-y-3">
+          <div className="kw-swap" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {/* 部門 (部門が登録されている団体のみ) */}
             {hasDepartments && (
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-xs font-bold text-gray-700">部門</span>
-                  {selectedDept && (
-                    <button
-                      type="button"
-                      onClick={() => setSelectedDept(null)}
-                      className="text-[10px] text-gray-500 hover:text-gray-700 inline-flex items-center gap-0.5"
-                    >
-                      <X className="w-2.5 h-2.5" />
-                      クリア
-                    </button>
-                  )}
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {departments.map(d => (
-                    <button
-                      key={d}
-                      type="button"
-                      onClick={() => setSelectedDept(selectedDept === d ? null : d)}
-                      className={`px-2.5 py-1 text-xs rounded-full border transition-colors ${
-                        selectedDept === d
-                          ? 'bg-purple-100 text-purple-800 border-purple-400 font-bold'
-                          : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-100'
-                      }`}
-                    >
-                      {d}
-                    </button>
-                  ))}
+              <div className="kw-field">
+                <div className="kw-label">部門</div>
+                <div className="kw-chips is-outline">
+                  {chip('__all', 'すべて', !selectedDept, () => setSelectedDept(null))}
+                  {departments.map(d => chip(d, d, selectedDept === d, () => setSelectedDept(selectedDept === d ? null : d)))}
                 </div>
               </div>
             )}
 
             {/* 役職 */}
             {availableRoles.length > 0 && (
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-xs font-bold text-gray-700">役職</span>
-                  {selectedRole && (
-                    <button
-                      type="button"
-                      onClick={() => setSelectedRole(null)}
-                      className="text-[10px] text-gray-500 hover:text-gray-700 inline-flex items-center gap-0.5"
-                    >
-                      <X className="w-2.5 h-2.5" />
-                      クリア
-                    </button>
-                  )}
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {availableRoles.map(r => (
-                    <button
-                      key={r}
-                      type="button"
-                      onClick={() => setSelectedRole(selectedRole === r ? null : r)}
-                      className={`px-2.5 py-1 text-xs rounded-full border transition-colors ${
-                        selectedRole === r
-                          ? 'bg-blue-100 text-blue-800 border-blue-400 font-bold'
-                          : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-100'
-                      }`}
-                    >
-                      {roleLabel(r)}
-                    </button>
-                  ))}
+              <div className="kw-field">
+                <div className="kw-label">役職</div>
+                <div className="kw-chips is-outline">
+                  {chip('__all', 'すべて', !selectedRole, () => setSelectedRole(null))}
+                  {availableRoles.map(r => chip(r, roleLabel(r), selectedRole === r, () => setSelectedRole(selectedRole === r ? null : r)))}
                 </div>
               </div>
             )}

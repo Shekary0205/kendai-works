@@ -7,6 +7,8 @@ import "./ios-zoom-fix.css";
 import "./global-scroll-fix.css";
 // 着せ替えテーマ (data-theme 属性で Tailwind の色トークンを上書き)
 import "./themes.css";
+// 新デザインの共通部品 (.kw の内側だけに効く。themes.css の後に読み込みテーマ色に追従)
+import "./styles/kw.css";
 import { initSupabaseStorage } from "./utils/supabase/client";
 import { setupNativePushListeners } from "./utils/nativePushNotification";
 import { applyTheme, getStoredTheme } from "./utils/theme";

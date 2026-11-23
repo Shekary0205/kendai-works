@@ -6,12 +6,14 @@
  * - PDFを開く / 削除
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { ArrowLeft, Plus, FileText, Loader2, Calendar, MapPin, Trash2, Settings, X, Pencil, ImagePlus, ExternalLink, Link2 } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { ChevronLeft, Plus, FileText, Loader2, Trash2, Settings, X, Pencil, ImagePlus, ExternalLink, Link2, MoreHorizontal } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
+import { PastYearNote, type FiscalYearState } from './FiscalYear';
 
 interface Category {
   id: string;
@@ -48,14 +50,21 @@ interface MeetingMinutesProps {
   currentUserRole: 'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager';
   onBack: () => void;
   onModalOpenChange?: (open: boolean) => void;
+  /** 年度（過去の年度を見ているときは見るだけにする） */
+  fiscal?: FiscalYearState | null;
+  onOpenFiscalYear?: () => void;
 }
 
-export function MeetingMinutes({ organizationId, organizationName, currentUserId, currentUserRole, onBack, onModalOpenChange }: MeetingMinutesProps) {
+export function MeetingMinutes({ organizationId, organizationName, currentUserId, currentUserRole, onBack, onModalOpenChange, fiscal, onOpenFiscalYear }: MeetingMinutesProps) {
+  // 過去の年度を見ているか（登録・編集・削除の入口を出さない）
+  const readOnlyYear = !!fiscal?.isPast;
+  // 年度の情報が取れているときだけ、見ている年度で絞り込む
+  const listFiscalYear = fiscal?.available ? fiscal.viewYear : null;
   // 権限ヘルパー
   // - 書記(secretary): 議事録の編集 + カテゴリの追加が可能（管理者は書記の機能を内包）
   // - カテゴリの削除は管理者のみ
-  const canManageCategories = currentUserRole === 'admin' || currentUserRole === 'secretary';
-  const canEditAnyMinute = currentUserRole === 'admin' || currentUserRole === 'secretary';
+  const canManageCategories = (currentUserRole === 'admin' || currentUserRole === 'secretary') && !readOnlyYear;
+  const canEditAnyMinute = (currentUserRole === 'admin' || currentUserRole === 'secretary') && !readOnlyYear;
   const isAdmin = currentUserRole === 'admin';
 
   const [minutes, setMinutes] = useState<Minute[]>([]);
@@ -74,6 +83,9 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
   const [activeTab, setActiveTab] = useState<string>('');
   const [deleteTarget, setDeleteTarget] = useState<Minute | null>(null);
   const [deleting, setDeleting] = useState(false);
+  // 行の「…」操作シート (閉じアニメ中に対象が消えないよう、対象は閉じても保持する)
+  const [actionMinute, setActionMinute] = useState<Minute | null>(null);
+  const [showActions, setShowActions] = useState(false);
   const [openingPdfId, setOpeningPdfId] = useState<string | null>(null);
   // 外部ファイル登録モーダル
   const [showExternalFileModal, setShowExternalFileModal] = useState(false);
@@ -136,6 +148,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
   // 戻るボタン: 登録/編集画面/カテゴリ管理 → 一覧へ
   // (一覧→ホームの戻り処理は Dashboard 側の useBackButtonClose で処理)
   useBackButtonClose(view !== 'list', () => { setView('list'); setEditingMinute(null); });
+  const actionsModal = useAnimatedModal(showActions, () => setShowActions(false));
   const categoryManagerModal = useAnimatedModal(showCategoryManager, () => setShowCategoryManager(false));
   const externalFileModal = useAnimatedModal(showExternalFileModal, () => setShowExternalFileModal(false));
   // 編集モーダルは editExtTarget(オブジェクト)に依存するため、閉じアニメ中に null 参照で
@@ -146,11 +159,12 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
     try {
       setLoading(true);
       // Direct Supabase access: meeting_minutes テーブル + Storage signed URL
-      const { data, error } = await supabase
+      let query = supabase
         .from('meeting_minutes')
         .select('*')
-        .eq('organization_id', organizationId)
-        .order('meeting_date', { ascending: false });
+        .eq('organization_id', organizationId);
+      if (listFiscalYear !== null) query = query.eq('fiscal_year', listFiscalYear);
+      const { data, error } = await query.order('meeting_date', { ascending: false });
       if (error) throw error;
 
       const rows = (data || []) as Minute[];
@@ -178,7 +192,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
     } finally {
       setLoading(false);
     }
-  }, [organizationId]);
+  }, [organizationId, listFiscalYear]);
 
   useEffect(() => { fetchMinutes(); }, [fetchMinutes]);
 
@@ -452,6 +466,16 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
     }
   };
 
+  // 編集を開く (外部ファイルはシート、通常の議事録は編集画面)
+  const startEdit = (m: Minute) => {
+    if (m.is_external) {
+      openEditExternal(m);
+    } else {
+      setEditingMinute(m);
+      setView('edit');
+    }
+  };
+
   const handleDelete = async () => {
     if (!deleteTarget) return;
     setDeleting(true);
@@ -478,74 +502,42 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
 
   // ===== 一覧画面 =====
   if (view === 'list') {
+    const root: React.CSSProperties = { overflow: 'visible', minHeight: '100%', maxWidth: 672, margin: '0 auto', background: 'transparent' };
+    const startCreate = () => {
+      if (categories.length === 0) {
+        alert('議事録を登録するには、先にカテゴリを追加してください');
+        if (canManageCategories) setShowCategoryManager(true);
+        return;
+      }
+      // 書きかけの下書きがある場合は、誤って破棄しないよう確認する
+      if (hasDraft) {
+        setConfirmNewOverDraft(true);
+        return;
+      }
+      setResumeFromDraft(false);
+      setView('create');
+    };
     return (
-      <div key="minutes-list" className="max-w-4xl mx-auto space-y-4 animate-view-enter">
-        {/* ヘッダー（薄い青） */}
-        <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-          <button
-            onClick={onBack}
-            className="flex items-center gap-2 text-gray-600 hover:text-gray-900 mb-4 transition-colors text-sm"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            ホームに戻る
-          </button>
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 bg-blue-50 rounded-lg flex items-center justify-center border border-blue-200">
-                <FileText className="w-5 h-5 text-blue-500" />
-              </div>
-              <div>
-                <h2 className="text-gray-900 font-bold text-lg">議事録</h2>
-                <p className="text-gray-500 text-xs">{organizationName}</p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              {/* カテゴリ管理 (管理者・書記) */}
-              {canManageCategories && (
-                <button
-                  onClick={() => setShowCategoryManager(true)}
-                  className="flex items-center justify-center gap-2 px-3 py-2 bg-gray-50 hover:bg-gray-100 text-gray-700 border-2 border-gray-200 rounded-lg transition-colors font-bold text-sm"
-                  title="カテゴリ管理"
-                >
-                  <Settings className="w-4 h-4" />
-                </button>
-              )}
-              <button
-                onClick={handleOpenExternalFileModal}
-                className="flex items-center justify-center gap-2 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-2 border-emerald-200 rounded-lg transition-colors font-bold text-sm"
-                title="外部ファイルのURLを議事録として登録"
-              >
-                <Link2 className="w-4 h-4" />
-                外部ファイル登録
-              </button>
-              <button
-                onClick={() => {
-                  if (categories.length === 0) {
-                    alert('議事録を登録するには、先にカテゴリを追加してください');
-                    if (canManageCategories) setShowCategoryManager(true);
-                    return;
-                  }
-                  // 書きかけの下書きがある場合は、誤って破棄しないよう確認する
-                  if (hasDraft) {
-                    setConfirmNewOverDraft(true);
-                    return;
-                  }
-                  setResumeFromDraft(false);
-                  setView('create');
-                }}
-                className="flex items-center justify-center gap-2 px-4 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 border-2 border-blue-200 rounded-lg transition-colors font-bold text-sm"
-              >
-                <Plus className="w-4 h-4" />
-                議事録を登録
-              </button>
-            </div>
-          </div>
+      <div key="minutes-list" className="kw kw-enter" style={root}>
+        <header className="kw-top is-sub">
+          <button className="kw-icon-btn" aria-label="戻る" onClick={onBack}><ChevronLeft /></button>
+          <h1>議事録</h1>
+          {/* カテゴリ管理 (管理者・書記) */}
+          {canManageCategories ? (
+            <button className="kw-icon-btn" aria-label="カテゴリ管理" onClick={() => setShowCategoryManager(true)}><Settings /></button>
+          ) : (
+            <span className="kw-top-space" />
+          )}
+        </header>
 
-          {/* 途中から再開: 上のボタン行に並べるとスマホで窮屈になり文字が折り返す
-              ため、設定/外部ファイル登録/議事録を登録 の行の下に独立したフル幅の行と
-              して配置する (下書きがあるときだけ表示) */}
-          {hasDraft && (
+        <main className="kw-body" style={{ gap: 16 }}>
+          <p className="kw-sub kw-ellip" style={{ padding: '0 4px' }}>{organizationName}</p>
+          <PastYearNote fiscal={fiscal} onOpen={onOpenFiscalYear} />
+
+          {/* 途中から再開 (下書きがあるときだけ) */}
+          {hasDraft && !readOnlyYear && (
             <button
+              className="kw-btn is-tonal is-block"
               onClick={() => {
                 if (categories.length === 0) {
                   alert('議事録を登録するには、先にカテゴリを追加してください');
@@ -555,173 +547,166 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                 setResumeFromDraft(true);
                 setView('create');
               }}
-              className="w-full mt-4 flex items-center justify-center gap-2 px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-700 border-2 border-amber-200 rounded-lg transition-colors font-bold text-sm"
-              title="自動保存された書きかけの続きから再開します"
             >
-              <FileText className="w-4 h-4" />
+              <FileText />
               途中から再開
             </button>
           )}
-        </div>
 
-        {/* タブ (カテゴリ) */}
-        {tabNames.length > 0 ? (
-          <div className="bg-white rounded-2xl shadow-lg p-2 sm:p-3 overflow-x-auto">
-            <div className="flex gap-1 min-w-max">
+          {/* カテゴリ */}
+          {tabNames.length > 0 ? (
+            <div className="kw-chips is-white is-scroll">
               {tabNames.map(d => {
                 const count = deptCount.get(d) || 0;
-                const isActive = activeTab === d;
                 return (
-                  <button
-                    key={d}
-                    onClick={() => setActiveTab(d)}
-                    className={`px-3 py-2 rounded-lg text-sm font-medium transition-colors flex-shrink-0 ${
-                      isActive
-                        ? 'bg-blue-50 text-blue-700 border-2 border-blue-300'
-                        : 'bg-gray-50 text-gray-700 border-2 border-transparent hover:bg-blue-50 hover:border-blue-200'
-                    }`}
-                  >
+                  <button key={d} className={`kw-chip${activeTab === d ? ' is-on' : ''}`} onClick={() => setActiveTab(d)}>
                     {d}
-                    {count > 0 && (
-                      <span className={`ml-1.5 px-1.5 py-0.5 text-[10px] rounded-full ${isActive ? 'bg-blue-100 text-blue-700' : 'bg-gray-200 text-gray-600'}`}>
-                        {count}
-                      </span>
-                    )}
+                    {count > 0 && <span className="kw-num" style={{ fontSize: 12, opacity: 0.7 }}>{count}</span>}
                   </button>
                 );
               })}
             </div>
-          </div>
-        ) : (
-          <div className="bg-white rounded-2xl shadow-lg p-6 text-center">
-            <div className="w-12 h-12 bg-blue-50 rounded-full flex items-center justify-center mx-auto mb-3 border border-blue-100">
-              <Settings className="w-6 h-6 text-blue-400" />
+          ) : (
+            <div className="kw-card" style={{ alignItems: 'center', textAlign: 'center' }}>
+              <span className="kw-ic"><Settings /></span>
+              <b>カテゴリがまだありません</b>
+              {canManageCategories ? (
+                <button className="kw-btn is-tonal is-sm" onClick={() => setShowCategoryManager(true)}>
+                  <Plus />
+                  カテゴリを追加
+                </button>
+              ) : (
+                <span className="kw-sub">管理者・書記にカテゴリの追加を依頼してください</span>
+              )}
             </div>
-            <p className="text-gray-700 font-medium text-sm mb-1">カテゴリがまだありません</p>
-            <p className="text-gray-500 text-xs mb-3">議事録を分類するカテゴリを追加してください</p>
-            {canManageCategories ? (
-              <button
-                onClick={() => setShowCategoryManager(true)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 border-2 border-blue-200 rounded-lg transition-colors font-bold text-sm"
-              >
-                <Plus className="w-4 h-4" />
-                カテゴリを追加
-              </button>
-            ) : (
-              <p className="text-gray-400 text-xs">管理者・書記にカテゴリの追加を依頼してください</p>
-            )}
-          </div>
-        )}
+          )}
 
-        {/* 議事録リスト */}
-        <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
+          {/* 議事録リスト */}
           {loading ? (
-            <div className="flex items-center justify-center py-12">
-              <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
+            <div style={{ display: 'flex', justifyContent: 'center', padding: '48px 0' }}>
+              <Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} />
             </div>
           ) : filteredMinutes.length === 0 ? (
-            <div className="text-center py-12 px-4 bg-blue-50/40">
-              <div className="w-16 h-16 bg-blue-50 rounded-2xl flex items-center justify-center mx-auto mb-3 border border-blue-100">
-                <FileText className="w-8 h-8 text-blue-300" />
-              </div>
-              <p className="text-gray-700 font-medium text-sm">
-                {activeTab ? `${activeTab} の議事録はまだありません` : '議事録はまだありません'}
-              </p>
-              <p className="text-gray-500 text-xs mt-1">右上の「議事録を登録」から追加できます</p>
+            <div className="kw-card kw-swap" style={{ alignItems: 'center', textAlign: 'center', padding: '40px 20px' }}>
+              <span className="kw-ic"><FileText /></span>
+              <b>{activeTab ? `${activeTab} の議事録はまだありません` : '議事録はまだありません'}</b>
             </div>
           ) : (
-            <div className="divide-y divide-gray-100">
+            <div className="kw-group kw-swap" key={activeTab}>
               {filteredMinutes.map(m => {
                 const hasExternal = !!m.is_external;
                 const hasPdf = !!m.pdf_url && !m.is_external;
                 const isOpenable = !!m.pdf_url || !!m.external_url;
                 const isOpening = openingPdfId === m.id;
+                const canEdit = !readOnlyYear && (m.created_by === currentUserId || canEditAnyMinute);
+                const canDelete = !readOnlyYear && (m.created_by === currentUserId || currentUserRole === 'admin');
                 return (
                   <div
                     key={m.id}
+                    role="button"
+                    tabIndex={0}
+                    className="kw-row"
+                    style={{ cursor: isOpenable ? 'pointer' : 'default', opacity: isOpenable ? 1 : 0.7 }}
                     onClick={() => {
                       if (isOpenable && !isOpening) handleOpenPdf(m);
                     }}
-                    className={`p-4 transition-colors ${isOpenable ? 'hover:bg-blue-50/50 active:bg-blue-100/50 cursor-pointer' : 'opacity-70'}`}
+                    onKeyDown={(e) => {
+                      if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
+                        e.preventDefault();
+                        if (isOpenable && !isOpening) handleOpenPdf(m);
+                      }
+                    }}
                   >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap mb-1.5">
-                          <h3 className="text-gray-900 font-bold text-sm sm:text-base truncate">{m.title}</h3>
-                          {hasExternal && (
-                            <span className="p-1 bg-emerald-100 text-emerald-700 rounded-full flex items-center">
-                              <ExternalLink className="w-3 h-3" />
-                            </span>
-                          )}
-                          {!hasPdf && !hasExternal && (
-                            <span className="px-2 py-0.5 text-[10px] bg-gray-100 text-gray-600 rounded-full">
-                              PDF未生成
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-3 text-xs text-gray-600 flex-wrap">
-                          <span className="flex items-center gap-1">
-                            <Calendar className="w-3 h-3 text-blue-400" />
-                            {formatDate(m.meeting_date)}
-                          </span>
-                          {m.location && (
-                            <span className="flex items-center gap-1">
-                              <MapPin className="w-3 h-3 text-blue-400" />
-                              {m.location}
-                            </span>
-                          )}
-                        </div>
-                        {m.created_by_name && (
-                          <p className="text-xs text-gray-500 mt-1">作成者: {m.created_by_name}</p>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-1 flex-shrink-0">
-                        {isOpenable && (
-                          <div className={`p-2 ${hasExternal ? 'text-emerald-500' : 'text-blue-500'}`}>
-                            {isOpening
-                              ? <Loader2 className="w-4 h-4 animate-spin" />
-                              : hasExternal
-                                ? <ExternalLink className="w-4 h-4" />
-                                : <FileText className="w-4 h-4" />}
-                          </div>
-                        )}
-                        {(m.created_by === currentUserId || canEditAnyMinute) && (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (hasExternal) {
-                                openEditExternal(m);
-                              } else {
-                                setEditingMinute(m);
-                                setView('edit');
-                              }
-                            }}
-                            className={`p-2 rounded-lg transition-colors ${hasExternal ? 'text-emerald-500 hover:bg-emerald-50' : 'text-blue-500 hover:bg-blue-50'}`}
-                            title="編集"
-                          >
-                            <Pencil className="w-4 h-4" />
-                          </button>
-                        )}
-                        {(m.created_by === currentUserId || currentUserRole === 'admin') && (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setDeleteTarget(m);
-                            }}
-                            className="p-2 text-red-500 hover:bg-red-50 rounded-lg transition-colors"
-                            title="削除"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
-                      </div>
+                    <span className={`kw-ic${hasExternal ? ' is-ok' : ' is-p'}`}>
+                      {isOpening ? <Loader2 className="animate-spin" /> : hasExternal ? <ExternalLink /> : <FileText />}
+                    </span>
+                    <div className="kw-row-main">
+                      <b className="kw-ellip">{m.title}</b>
+                      <span className="kw-ellip kw-num">
+                        {formatDate(m.meeting_date)}{m.location ? ` ・ ${m.location}` : ''}
+                      </span>
+                      {m.created_by_name && <span className="kw-ellip">作成者: {m.created_by_name}</span>}
                     </div>
+                    {!hasPdf && !hasExternal && <span className="kw-pill">PDF未生成</span>}
+                    {canDelete ? (
+                      <button
+                        className="kw-icon-btn is-bare"
+                        aria-label="操作"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setActionMinute(m);
+                          setShowActions(true);
+                        }}
+                      >
+                        <MoreHorizontal />
+                      </button>
+                    ) : canEdit ? (
+                      <button
+                        className="kw-icon-btn is-bare"
+                        aria-label="編集"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          startEdit(m);
+                        }}
+                      >
+                        <Pencil />
+                      </button>
+                    ) : null}
                   </div>
                 );
               })}
             </div>
           )}
-        </div>
+        </main>
+
+        {!readOnlyYear && <div className="kw-actionbar" style={{ position: 'sticky', bottom: 0, zIndex: 2, background: 'linear-gradient(to top, var(--kw-bg) 70%, transparent)', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' }}>
+          <button className="kw-btn is-white" style={{ padding: '0 10px', fontSize: 14, minWidth: 0, flex: '1 1 0' }} onClick={handleOpenExternalFileModal}>
+            <Link2 />
+            外部ファイル登録
+          </button>
+          <button className="kw-btn is-primary" style={{ padding: '0 10px', fontSize: 14, minWidth: 0, flex: '1 1 0' }} onClick={startCreate}>
+            <Plus />
+            議事録を登録
+          </button>
+        </div>}
+
+        {/* 行の操作シート */}
+        {actionsModal.render && actionMinute && createPortal(
+          <div className={`kw${actionsModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'transparent' }}>
+            <button className="kw-scrim" aria-label="閉じる" onClick={actionsModal.requestClose} />
+            <div className="kw-sheet" style={{ gap: 16, maxHeight: '90%', paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+              <span className="kw-grab" />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <h2 className="kw-ellip" style={{ flex: 1, minWidth: 0 }}>{actionMinute.title}</h2>
+                <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={actionsModal.requestClose}><X /></button>
+              </div>
+              <div className="kw-group">
+                <button
+                  className="kw-row"
+                  onClick={() => {
+                    const target = actionMinute;
+                    actionsModal.requestClose();
+                    startEdit(target);
+                  }}
+                >
+                  <span className="kw-ic is-plain"><Pencil /></span>
+                  <div className="kw-row-main" style={{ textAlign: 'left' }}><b>編集</b></div>
+                </button>
+                <button
+                  className="kw-row"
+                  style={{ color: 'var(--kw-ng)' }}
+                  onClick={() => {
+                    const target = actionMinute;
+                    actionsModal.requestClose();
+                    setDeleteTarget(target);
+                  }}
+                >
+                  <span className="kw-ic is-ng"><Trash2 /></span>
+                  <div className="kw-row-main" style={{ textAlign: 'left' }}><b>削除</b></div>
+                </button>
+              </div>
+            </div>
+          </div>, document.body)}
 
         {/* 削除確認 */}
         <ConfirmDialog
@@ -754,101 +739,76 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
           onCancel={() => setConfirmNewOverDraft(false)}
         />
 
-        {/* カテゴリ管理モーダル
-            カテゴリ削除の ConfirmDialog はこのモーダルの「後」に配置することで、
-            同じ z-50 でも DOM 順序により ConfirmDialog が上に表示される。 */}
+        {/* カテゴリ管理シート
+            カテゴリ削除の ConfirmDialog は別の最前面(z-index 1100)に出る。 */}
         {categoryManagerModal.render && (
-          <div
-            className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 ${categoryManagerModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
-            onClick={() => setShowCategoryManager(false)}
-            onTouchMove={(e) => e.preventDefault()}
-          >
-            <div
-              className={`bg-white w-full max-w-md sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden ${categoryManagerModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
-              style={{ maxHeight: '85vh' }}
-              onClick={e => e.stopPropagation()}
-              onTouchMove={e => e.stopPropagation()}
-            >
-              <div className="flex items-center justify-between p-4 border-b border-gray-200">
-                <h3 className="text-gray-900 font-bold flex items-center gap-2">
-                  <Settings className="w-4 h-4 text-blue-500" />
-                  カテゴリ管理
-                </h3>
-                <button onClick={() => setShowCategoryManager(false)} className="p-1.5 hover:bg-gray-100 rounded-lg">
-                  <X className="w-5 h-5 text-gray-600" />
-                </button>
-              </div>
-              <div className="flex-1 overflow-y-auto p-4 space-y-3" style={{ overscrollBehavior: 'contain' }}>
-                {/* 追加フォーム
-                    captureInput=false で IME が正常動作するため、標準的な
-                    controlled input でOK。Enter キーは確定 Enter (IME) を
-                    nativeEvent.isComposing で除外しつつ submit する。 */}
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={newCategoryName}
-                    onChange={(e) => setNewCategoryName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (
-                        e.key === 'Enter'
-                        && !(e.nativeEvent as any).isComposing
-                        && e.keyCode !== 229
-                      ) {
-                        e.preventDefault();
-                        if (newCategoryName.trim() && !addingCategory) {
-                          handleAddCategory();
-                        }
-                      }
-                    }}
-                    placeholder="新しいカテゴリ名"
-                    maxLength={30}
-                    enterKeyHint="done"
-                    autoComplete="off"
-                    className="flex-1 px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:ring-2 focus:ring-blue-200 focus:outline-none text-gray-900 text-sm"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => handleAddCategory()}
-                    disabled={!newCategoryName.trim() || addingCategory}
-                    className="px-4 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 border-2 border-blue-200 rounded-lg font-bold text-sm disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
-                  >
-                    {addingCategory ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-                    追加
-                  </button>
-                </div>
-
-                {/* 一覧 */}
-                {categories.length === 0 ? (
-                  <div className="text-center py-8 text-sm text-gray-500">
-                    カテゴリがまだありません
-                  </div>
-                ) : (
-                  <ul className="space-y-1.5">
-                    {categories.map(cat => (
-                      <li
-                        key={cat.id}
-                        className="flex items-center justify-between px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg"
-                      >
-                        <span className="text-sm text-gray-800 font-medium truncate">{cat.name}</span>
-                        {isAdmin && (
-                          <button
-                            onClick={() => setDeleteCategoryTarget(cat)}
-                            className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg transition-colors flex-shrink-0"
-                            title="削除"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
+          <SheetShell closing={categoryManagerModal.closing} onClose={categoryManagerModal.requestClose} title="カテゴリ管理">
+            {/* 追加フォーム
+                captureInput=false で IME が正常動作するため、標準的な
+                controlled input でOK。Enter キーは確定 Enter (IME) を
+                nativeEvent.isComposing で除外しつつ submit する。 */}
+            <div style={{ display: 'flex', gap: 8 }}>
+              <input
+                type="text"
+                className="kw-input"
+                value={newCategoryName}
+                onChange={(e) => setNewCategoryName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (
+                    e.key === 'Enter'
+                    && !(e.nativeEvent as any).isComposing
+                    && e.keyCode !== 229
+                  ) {
+                    e.preventDefault();
+                    if (newCategoryName.trim() && !addingCategory) {
+                      handleAddCategory();
+                    }
+                  }
+                }}
+                placeholder="新しいカテゴリ名"
+                maxLength={30}
+                enterKeyHint="done"
+                autoComplete="off"
+                style={{ flex: 1, minWidth: 0 }}
+              />
+              <button
+                type="button"
+                className="kw-btn is-tonal"
+                style={{ height: 56 }}
+                onClick={() => handleAddCategory()}
+                disabled={!newCategoryName.trim() || addingCategory}
+              >
+                {addingCategory ? <Loader2 className="animate-spin" /> : <Plus />}
+                追加
+              </button>
             </div>
-          </div>
+
+            {/* 一覧 */}
+            {categories.length === 0 ? (
+              <p className="kw-sub" style={{ textAlign: 'center', padding: '16px 0' }}>カテゴリがまだありません</p>
+            ) : (
+              <div className="kw-group">
+                {categories.map(cat => (
+                  <div key={cat.id} className="kw-row">
+                    <div className="kw-row-main"><b className="kw-ellip">{cat.name}</b></div>
+                    {isAdmin && (
+                      <button
+                        className="kw-icon-btn is-bare"
+                        style={{ color: 'var(--kw-ng)' }}
+                        aria-label="削除"
+                        onClick={() => setDeleteCategoryTarget(cat)}
+                      >
+                        <Trash2 />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </SheetShell>
         )}
 
-        {/* カテゴリ削除確認 (カテゴリ管理モーダルより後に配置して上に重ねる) */}
+        {/* カテゴリ削除確認 */}
         <ConfirmDialog
           isOpen={!!deleteCategoryTarget}
           title="カテゴリを削除"
@@ -859,320 +819,120 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
           onCancel={() => setDeleteCategoryTarget(null)}
         />
 
-        {/* 外部ファイル登録モーダル */}
+        {/* 外部ファイル登録シート */}
         {externalFileModal.render && (
-          <div
-            className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 ${externalFileModal.closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
-            onClick={() => { if (!extFileSubmitting) setShowExternalFileModal(false); }}
-            onTouchMove={(e) => e.preventDefault()}
-          >
-            <div
-              className={`bg-white w-full max-w-md sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden ${externalFileModal.closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
-              style={{ maxHeight: '90vh' }}
-              onClick={e => e.stopPropagation()}
-              onTouchMove={e => e.stopPropagation()}
-            >
-              {/* ヘッダー */}
-              <div className="flex items-center justify-between p-4 border-b border-gray-200">
-                <h3 className="text-gray-900 font-bold flex items-center gap-2">
-                  <Link2 className="w-4 h-4 text-emerald-500" />
-                  外部ファイル登録
-                </h3>
-                <button
-                  onClick={() => { if (!extFileSubmitting) setShowExternalFileModal(false); }}
-                  className="p-1.5 hover:bg-gray-100 rounded-lg"
-                >
-                  <X className="w-5 h-5 text-gray-600" />
-                </button>
-              </div>
-
-              {/* フォーム */}
-              <form
-                onSubmit={handleSubmitExternalFile}
-                className="flex-1 overflow-y-auto p-4 space-y-4"
-                style={{ overscrollBehavior: 'contain' }}
+          <SheetShell
+            closing={externalFileModal.closing}
+            onClose={() => { if (!extFileSubmitting) externalFileModal.requestClose(); }}
+            title="外部ファイル登録"
+            footer={
+              <button
+                type="button"
+                className="kw-btn is-primary is-block"
+                onClick={() => handleSubmitExternalFile()}
+                disabled={extFileSubmitting || !extFileDept || !extFileDate || !extFileTitle.trim() || !extFile}
               >
-                {/* 日付・時刻 */}
-                <div>
-                  <label className="block text-gray-700 font-medium text-sm mb-1.5">
-                    日付・時刻<span className="ml-1 text-red-500">*</span>
-                  </label>
-                  <input
-                    type="datetime-local"
-                    value={extFileDate}
-                    onChange={e => setExtFileDate(e.target.value)}
-                    required
-                    className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 focus:outline-none text-gray-900"
-                    style={{ minWidth: 0, maxWidth: '100%', width: '100%', boxSizing: 'border-box', fontSize: '16px', WebkitAppearance: 'none', appearance: 'none' }}
-                  />
-                </div>
-
-                {/* タイトル */}
-                <div>
-                  <label className="block text-gray-700 font-medium text-sm mb-1.5">
-                    タイトル<span className="ml-1 text-red-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={extFileTitle}
-                    onChange={e => setExtFileTitle(e.target.value)}
-                    placeholder="例: 5月度全体会議 議事録"
-                    required
-                    maxLength={100}
-                    className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 focus:outline-none text-gray-900 text-sm"
-                  />
-                </div>
-
-                {/* カテゴリ */}
-                <div>
-                  <label className="block text-gray-700 font-medium text-sm mb-1.5">
-                    カテゴリ<span className="ml-1 text-red-500">*</span>
-                  </label>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                    {tabNames.map(d => (
-                      <button
-                        key={d}
-                        type="button"
-                        onClick={() => setExtFileDept(d)}
-                        className={`px-2 py-2 text-sm font-medium rounded-lg border-2 transition-colors ${
-                          extFileDept === d
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
-                            : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-emerald-50 hover:border-emerald-200'
-                        }`}
-                      >
-                        {d}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* ファイル選択 */}
-                <div>
-                  <label className="block text-gray-700 font-medium text-sm mb-1.5">
-                    ファイル<span className="ml-1 text-red-500">*</span>
-                  </label>
-                  {extFile ? (
-                    <div className="flex items-center gap-3 px-3 py-3 bg-emerald-50 border-2 border-emerald-300 rounded-lg">
-                      <FileText className="w-5 h-5 text-emerald-600 flex-shrink-0" />
-                      <span className="flex-1 text-sm text-gray-900 truncate min-w-0">{extFile.name}</span>
-                      <span className="text-xs text-gray-500 flex-shrink-0">
-                        {extFile.size < 1024 * 1024
-                          ? `${Math.round(extFile.size / 1024)} KB`
-                          : `${(extFile.size / (1024 * 1024)).toFixed(1)} MB`}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setExtFile(null)}
-                        className="p-1 hover:bg-emerald-100 rounded text-emerald-600"
-                        title="選択解除"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                  ) : (
-                    <label className="flex flex-col items-center justify-center gap-2 px-4 py-6 border-2 border-dashed border-gray-300 hover:border-emerald-400 hover:bg-emerald-50 rounded-lg cursor-pointer transition-colors">
-                      <ExternalLink className="w-6 h-6 text-gray-400" />
-                      <span className="text-sm text-gray-600 font-medium">ファイルを選択</span>
-                      <span className="text-xs text-gray-400">PDF / Word / Excel / PowerPoint など</span>
-                      <input
-                        type="file"
-                        className="hidden"
-                        accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.png,.jpg,.jpeg"
-                        onChange={e => {
-                          const f = e.target.files?.[0] || null;
-                          setExtFile(f);
-                          e.target.value = '';
-                        }}
-                      />
-                    </label>
-                  )}
-                </div>
-              </form>
-
-              {/* フッター */}
-              <div className="p-4 border-t border-gray-200 flex gap-3">
-                <button
-                  type="button"
-                  onClick={() => { if (!extFileSubmitting) setShowExternalFileModal(false); }}
-                  disabled={extFileSubmitting}
-                  className="flex-1 py-2 border-2 border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors font-medium disabled:opacity-50 text-sm"
-                >
-                  キャンセル
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSubmitExternalFile()}
-                  disabled={extFileSubmitting || !extFileDept || !extFileDate || !extFileTitle.trim() || !extFile}
-                  className={`flex-1 py-2 rounded-lg transition-all font-bold flex items-center justify-center gap-2 border-2 text-sm ${
-                    extFileSubmitting || !extFileDept || !extFileDate || !extFileTitle.trim() || !extFile
-                      ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed'
-                      : 'bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100'
-                  }`}
-                >
-                  {extFileSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
-                  {extFileSubmitting ? 'アップロード中...' : '登録'}
-                </button>
+                {extFileSubmitting && <Loader2 className="animate-spin" />}
+                {extFileSubmitting ? 'アップロード中...' : '登録'}
+              </button>
+            }
+          >
+            <form onSubmit={handleSubmitExternalFile} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <div className="kw-field">
+                <div className="kw-label">日付・時刻<span className="kw-req">必須</span></div>
+                <input
+                  type="datetime-local"
+                  className="kw-input"
+                  value={extFileDate}
+                  onChange={e => setExtFileDate(e.target.value)}
+                  required
+                  style={{ WebkitAppearance: 'none', appearance: 'none', minWidth: 0 }}
+                />
               </div>
-            </div>
-          </div>
+              <div className="kw-field">
+                <div className="kw-label">タイトル<span className="kw-req">必須</span></div>
+                <input
+                  type="text"
+                  className="kw-input"
+                  value={extFileTitle}
+                  onChange={e => setExtFileTitle(e.target.value)}
+                  placeholder="例: 5月度全体会議 議事録"
+                  required
+                  maxLength={100}
+                />
+              </div>
+              <div className="kw-field">
+                <div className="kw-label">カテゴリ<span className="kw-req">必須</span></div>
+                <div className="kw-chips">
+                  {tabNames.map(d => (
+                    <button key={d} type="button" className={`kw-chip${extFileDept === d ? ' is-on' : ''}`} onClick={() => setExtFileDept(d)}>{d}</button>
+                  ))}
+                </div>
+              </div>
+              <div className="kw-field">
+                <div className="kw-label">ファイル<span className="kw-req">必須</span></div>
+                <FilePick file={extFile} hint="PDF / Word / Excel / PowerPoint など" onPick={setExtFile} />
+              </div>
+            </form>
+          </SheetShell>
         )}
 
-        {/* 外部ファイル編集モーダル */}
+        {/* 外部ファイル編集シート */}
         {editExtTarget && (
-          <div
-            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 animate-modal-fade-in"
-            onClick={() => { if (!editExtSubmitting) setEditExtTarget(null); }}
-            onTouchMove={(e) => e.preventDefault()}
-          >
-            <div
-              className="bg-white w-full max-w-md sm:rounded-2xl rounded-t-2xl flex flex-col overflow-hidden animate-modal-slide-up"
-              style={{ maxHeight: '90vh' }}
-              onClick={e => e.stopPropagation()}
-              onTouchMove={e => e.stopPropagation()}
-            >
-              {/* ヘッダー */}
-              <div className="flex items-center justify-between p-4 border-b border-gray-200">
-                <h3 className="text-gray-900 font-bold flex items-center gap-2">
-                  <Pencil className="w-4 h-4 text-emerald-500" />
-                  外部ファイルを編集
-                </h3>
-                <button
-                  onClick={() => { if (!editExtSubmitting) setEditExtTarget(null); }}
-                  className="p-1.5 hover:bg-gray-100 rounded-lg"
-                >
-                  <X className="w-5 h-5 text-gray-600" />
-                </button>
-              </div>
-
-              {/* フォーム */}
-              <form
-                onSubmit={handleSubmitEditExternal}
-                className="flex-1 overflow-y-auto p-4 space-y-4"
-                style={{ overscrollBehavior: 'contain' }}
+          <SheetShell
+            closing={false}
+            onClose={() => { if (!editExtSubmitting) setEditExtTarget(null); }}
+            title="外部ファイルを編集"
+            footer={
+              <button
+                type="button"
+                className="kw-btn is-primary is-block"
+                onClick={() => handleSubmitEditExternal()}
+                disabled={editExtSubmitting || !editExtDept || !editExtDate || !editExtTitle.trim()}
               >
-                {/* 日付・時刻 */}
-                <div>
-                  <label className="block text-gray-700 font-medium text-sm mb-1.5">
-                    日付・時刻<span className="ml-1 text-red-500">*</span>
-                  </label>
-                  <input
-                    type="datetime-local"
-                    value={editExtDate}
-                    onChange={e => setEditExtDate(e.target.value)}
-                    required
-                    className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 focus:outline-none text-gray-900"
-                    style={{ minWidth: 0, maxWidth: '100%', width: '100%', boxSizing: 'border-box', fontSize: '16px', WebkitAppearance: 'none', appearance: 'none' }}
-                  />
-                </div>
-
-                {/* タイトル */}
-                <div>
-                  <label className="block text-gray-700 font-medium text-sm mb-1.5">
-                    タイトル<span className="ml-1 text-red-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={editExtTitle}
-                    onChange={e => setEditExtTitle(e.target.value)}
-                    placeholder="例: 5月度全体会議 議事録"
-                    required
-                    maxLength={100}
-                    className="w-full px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 focus:outline-none text-gray-900 text-sm"
-                  />
-                </div>
-
-                {/* カテゴリ */}
-                <div>
-                  <label className="block text-gray-700 font-medium text-sm mb-1.5">
-                    カテゴリ<span className="ml-1 text-red-500">*</span>
-                  </label>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                    {tabNames.map(d => (
-                      <button
-                        key={d}
-                        type="button"
-                        onClick={() => setEditExtDept(d)}
-                        className={`px-2 py-2 text-sm font-medium rounded-lg border-2 transition-colors ${
-                          editExtDept === d
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
-                            : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-emerald-50 hover:border-emerald-200'
-                        }`}
-                      >
-                        {d}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* ファイル差し替え（任意） */}
-                <div>
-                  <label className="block text-gray-700 font-medium text-sm mb-1.5">
-                    ファイルを差し替える<span className="ml-1 text-gray-400 text-xs">(任意)</span>
-                  </label>
-                  {editExtFile ? (
-                    <div className="flex items-center gap-3 px-3 py-3 bg-emerald-50 border-2 border-emerald-300 rounded-lg">
-                      <FileText className="w-5 h-5 text-emerald-600 flex-shrink-0" />
-                      <span className="flex-1 text-sm text-gray-900 truncate min-w-0">{editExtFile.name}</span>
-                      <span className="text-xs text-gray-500 flex-shrink-0">
-                        {editExtFile.size < 1024 * 1024
-                          ? `${Math.round(editExtFile.size / 1024)} KB`
-                          : `${(editExtFile.size / (1024 * 1024)).toFixed(1)} MB`}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setEditExtFile(null)}
-                        className="p-1 hover:bg-emerald-100 rounded text-emerald-600"
-                        title="選択解除"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                  ) : (
-                    <label className="flex flex-col items-center justify-center gap-2 px-4 py-5 border-2 border-dashed border-gray-300 hover:border-emerald-400 hover:bg-emerald-50 rounded-lg cursor-pointer transition-colors">
-                      <ExternalLink className="w-6 h-6 text-gray-400" />
-                      <span className="text-sm text-gray-600 font-medium">ファイルを選択</span>
-                      <span className="text-xs text-gray-400">選択しない場合は現在のファイルを保持します</span>
-                      <input
-                        type="file"
-                        className="hidden"
-                        accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.png,.jpg,.jpeg"
-                        onChange={e => {
-                          const f = e.target.files?.[0] || null;
-                          setEditExtFile(f);
-                          e.target.value = '';
-                        }}
-                      />
-                    </label>
-                  )}
-                </div>
-              </form>
-
-              {/* フッター */}
-              <div className="p-4 border-t border-gray-200 flex gap-3">
-                <button
-                  type="button"
-                  onClick={() => { if (!editExtSubmitting) setEditExtTarget(null); }}
-                  disabled={editExtSubmitting}
-                  className="flex-1 py-2 border-2 border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors font-medium disabled:opacity-50 text-sm"
-                >
-                  キャンセル
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSubmitEditExternal()}
-                  disabled={editExtSubmitting || !editExtDept || !editExtDate || !editExtTitle.trim()}
-                  className={`flex-1 py-2 rounded-lg transition-all font-bold flex items-center justify-center gap-2 border-2 text-sm ${
-                    editExtSubmitting || !editExtDept || !editExtDate || !editExtTitle.trim()
-                      ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed'
-                      : 'bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100'
-                  }`}
-                >
-                  {editExtSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
-                  {editExtSubmitting ? '更新中...' : '更新'}
-                </button>
+                {editExtSubmitting && <Loader2 className="animate-spin" />}
+                {editExtSubmitting ? '更新中...' : '更新'}
+              </button>
+            }
+          >
+            <form onSubmit={handleSubmitEditExternal} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <div className="kw-field">
+                <div className="kw-label">日付・時刻<span className="kw-req">必須</span></div>
+                <input
+                  type="datetime-local"
+                  className="kw-input"
+                  value={editExtDate}
+                  onChange={e => setEditExtDate(e.target.value)}
+                  required
+                  style={{ WebkitAppearance: 'none', appearance: 'none', minWidth: 0 }}
+                />
               </div>
-            </div>
-          </div>
+              <div className="kw-field">
+                <div className="kw-label">タイトル<span className="kw-req">必須</span></div>
+                <input
+                  type="text"
+                  className="kw-input"
+                  value={editExtTitle}
+                  onChange={e => setEditExtTitle(e.target.value)}
+                  placeholder="例: 5月度全体会議 議事録"
+                  required
+                  maxLength={100}
+                />
+              </div>
+              <div className="kw-field">
+                <div className="kw-label">カテゴリ<span className="kw-req">必須</span></div>
+                <div className="kw-chips">
+                  {tabNames.map(d => (
+                    <button key={d} type="button" className={`kw-chip${editExtDept === d ? ' is-on' : ''}`} onClick={() => setEditExtDept(d)}>{d}</button>
+                  ))}
+                </div>
+              </div>
+              <div className="kw-field">
+                <div className="kw-label">ファイルを差し替える<span className="kw-sub" style={{ marginLeft: 6, fontWeight: 400 }}>(任意)</span></div>
+                <FilePick file={editExtFile} hint="選択しない場合は現在のファイルを保持します" onPick={setEditExtFile} />
+              </div>
+            </form>
+          </SheetShell>
         )}
       </div>
     );
@@ -1992,59 +1752,51 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
     }
   };
 
-  return (
-    <div key={isEditing ? 'minutes-edit' : 'minutes-create'} className="fixed inset-0 z-50 bg-gray-50 flex flex-col animate-view-enter" style={{ height: lockedHeight ? `${lockedHeight}px` : '100dvh', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
-      {/* ヘッダー（白背景 + 薄い青アクセント） */}
-      <div className="bg-white flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 flex-shrink-0 border-b border-gray-200">
-        <button
-          onClick={onBack}
-          className="flex items-center gap-2 text-gray-600 hover:text-gray-900 transition-colors"
-        >
-          <ArrowLeft className="w-5 h-5" />
-          <span className="text-sm">戻る</span>
-        </button>
-        <h3 className="text-gray-900 font-bold">{isEditing ? '議事録編集' : '議事録登録'}</h3>
-        <div className="w-16" />
-      </div>
+  const inputAreaStyle = (rows: number): React.CSSProperties => ({ height: 'auto', minHeight: rows * 26 + 32, display: 'block' });
+  const screen = (
+    <div
+      key={isEditing ? 'minutes-edit' : 'minutes-create'}
+      className="kw kw-enter"
+      style={{ position: 'fixed', inset: 0, zIndex: 50, height: lockedHeight ? `${lockedHeight}px` : '100dvh', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+    >
+      <header className="kw-top is-sub" style={{ flex: 'none', maxWidth: 672, width: '100%', margin: '0 auto' }}>
+        <button type="button" className="kw-icon-btn" aria-label="戻る" onClick={onBack}><ChevronLeft /></button>
+        <h1>{isEditing ? '議事録編集' : '議事録登録'}</h1>
+        <span className="kw-top-space" />
+      </header>
 
       {/* overscrollBehavior: 'contain' で最上部からのオーバースクロールが
-          ルート(body)へ連鎖して pull-to-refresh(再読込)を誘発するのを防ぐ。
-          再読込は SW の network-first(最大1.5秒)により「約1秒フリーズ」して見える。
-          他のモーダルのスクロール領域と同じ対策。 */}
-      <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-6" style={{ overflowX: 'hidden', overscrollBehavior: 'contain' }}>
-        <form onSubmit={handleSubmit} className="space-y-4 max-w-2xl mx-auto bg-white rounded-2xl shadow-sm p-4 sm:p-6">
-          {/* 下書き復元バナー (新規作成モードのみ) */}
-          {!isEditing && draftRestored && lastSavedAt && (
-            <div className="flex items-start gap-2 px-3 py-2 bg-amber-50 border border-amber-200 rounded-lg text-sm">
-              <FileText className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />
-              <div className="flex-1 min-w-0 text-amber-800">
-                前回の下書きを復元しました（{formatSavedAt(lastSavedAt)}保存）
-              </div>
-              <button
-                type="button"
-                onClick={() => setDraftRestored(false)}
-                className="p-1 hover:bg-amber-100 rounded text-amber-600"
-                title="閉じる"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
+          ルート(body)へ連鎖して pull-to-refresh(再読込)を誘発するのを防ぐ。 */}
+      <form
+        onSubmit={handleSubmit}
+        className="kw-body"
+        style={{ gap: 16, overflowY: 'auto', overflowX: 'hidden', overscrollBehavior: 'contain', minHeight: 0, maxWidth: 672, width: '100%', margin: '0 auto' }}
+      >
+        {/* 下書き復元バナー (新規作成モードのみ) */}
+        {!isEditing && draftRestored && lastSavedAt && (
+          <div className="kw-note is-info">
+            <FileText />
+            <span style={{ flex: 1, minWidth: 0 }}>前回の下書きを復元しました（{formatSavedAt(lastSavedAt)}保存）</span>
+            <button type="button" aria-label="閉じる" onClick={() => setDraftRestored(false)} style={{ display: 'grid', placeItems: 'center', width: 32, height: 32 }}>
+              <X />
+            </button>
+          </div>
+        )}
 
-          {/* 下書き状態インジケータ (新規作成モードのみ、保存済みのとき)。
-              自動保存が効いていることを伝え、閉じても続きから再開できると分かるようにする。 */}
-          {!isEditing && !draftRestored && lastSavedAt && (
-            <p className="text-xs text-gray-500">自動保存しました（{formatSavedAt(lastSavedAt)}）・閉じても「途中から再開」から続けられます</p>
-          )}
+        {/* 下書き状態インジケータ (新規作成モードのみ、保存済みのとき) */}
+        {!isEditing && !draftRestored && lastSavedAt && (
+          <p className="kw-sub" style={{ padding: '0 4px' }}>自動保存しました（{formatSavedAt(lastSavedAt)}）</p>
+        )}
 
+        <div className="kw-card">
           {/* 日時 */}
           <Field label="日時" required>
             <input
               type="datetime-local"
               value={meetingDate}
               onChange={(e) => setMeetingDate(e.target.value)}
-              className="w-full px-4 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:ring-2 focus:ring-blue-200 focus:outline-none text-gray-900"
-              style={{ minWidth: 0, maxWidth: '100%', width: '100%', boxSizing: 'border-box', fontSize: '16px', WebkitAppearance: 'none', appearance: 'none' }}
+              className="kw-input"
+              style={{ WebkitAppearance: 'none', appearance: 'none', minWidth: 0 }}
               required
             />
           </Field>
@@ -2055,7 +1807,7 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
               type="text"
               value={location}
               onChange={(e) => setLocation(e.target.value)}
-              className="w-full px-4 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:ring-2 focus:ring-blue-200 focus:outline-none text-gray-900"
+              className="kw-input"
               placeholder="例: 会議室A"
               required
             />
@@ -2064,21 +1816,15 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
           {/* 部門 / カテゴリ */}
           <Field label={tabLabel} required>
             {tabOptions.length === 0 ? (
-              <p className="text-sm text-gray-500 px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg">
-                登録済みのカテゴリがありません。一覧画面の「カテゴリ管理」から先に追加してください。
-              </p>
+              <p className="kw-sub">登録済みのカテゴリがありません。一覧画面の「カテゴリ管理」から先に追加してください。</p>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+              <div className="kw-chips">
                 {tabOptions.map(d => (
                   <button
                     key={d}
                     type="button"
+                    className={`kw-chip${department === d ? ' is-on' : ''}`}
                     onClick={() => setDepartment(d)}
-                    className={`px-2 py-2 text-sm font-medium rounded-lg border-2 transition-colors ${
-                      department === d
-                        ? 'bg-blue-50 text-blue-700 border-blue-300'
-                        : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-blue-50 hover:border-blue-200'
-                    }`}
                   >
                     {d}
                   </button>
@@ -2093,7 +1839,7 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              className="w-full px-4 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:ring-2 focus:ring-blue-200 focus:outline-none text-gray-900"
+              className="kw-input"
               placeholder="例: 5月度定例会議"
               required
             />
@@ -2105,54 +1851,53 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
               value={todayContent}
               onChange={(e) => setTodayContent(e.target.value)}
               rows={8}
-              className="w-full px-4 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:ring-2 focus:ring-blue-200 focus:outline-none text-gray-900 resize-none"
+              className="kw-input is-area"
+              style={inputAreaStyle(8)}
               placeholder="本日の会議の内容をまとめて記入してください"
               required
             />
           </Field>
+        </div>
 
-          {/* 任意項目 */}
+        {/* 任意項目 */}
+        <div className="kw-card">
           <Field label="完了した仕事">
-            <textarea value={completedWork} onChange={(e) => setCompletedWork(e.target.value)} rows={6}
-              className="w-full px-4 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:ring-2 focus:ring-blue-200 focus:outline-none text-gray-900 resize-none" />
+            <textarea value={completedWork} onChange={(e) => setCompletedWork(e.target.value)} rows={6} className="kw-input is-area" style={inputAreaStyle(6)} />
           </Field>
           <Field label="進行中の仕事">
-            <textarea value={inProgressWork} onChange={(e) => setInProgressWork(e.target.value)} rows={6}
-              className="w-full px-4 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:ring-2 focus:ring-blue-200 focus:outline-none text-gray-900 resize-none" />
+            <textarea value={inProgressWork} onChange={(e) => setInProgressWork(e.target.value)} rows={6} className="kw-input is-area" style={inputAreaStyle(6)} />
           </Field>
           <Field label="次回やること">
-            <textarea value={nextActions} onChange={(e) => setNextActions(e.target.value)} rows={6}
-              className="w-full px-4 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:ring-2 focus:ring-blue-200 focus:outline-none text-gray-900 resize-none" />
+            <textarea value={nextActions} onChange={(e) => setNextActions(e.target.value)} rows={6} className="kw-input is-area" style={inputAreaStyle(6)} />
           </Field>
           <Field label="周知事項">
-            <textarea value={announcements} onChange={(e) => setAnnouncements(e.target.value)} rows={6}
-              className="w-full px-4 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:ring-2 focus:ring-blue-200 focus:outline-none text-gray-900 resize-none" />
+            <textarea value={announcements} onChange={(e) => setAnnouncements(e.target.value)} rows={6} className="kw-input is-area" style={inputAreaStyle(6)} />
           </Field>
           <Field label="質問・アイデア・やりたいこと">
-            <textarea value={questionsIdeas} onChange={(e) => setQuestionsIdeas(e.target.value)} rows={6}
-              className="w-full px-4 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:ring-2 focus:ring-blue-200 focus:outline-none text-gray-900 resize-none" />
+            <textarea value={questionsIdeas} onChange={(e) => setQuestionsIdeas(e.target.value)} rows={6} className="kw-input is-area" style={inputAreaStyle(6)} />
           </Field>
           <Field label="自由記述">
-            <textarea value={freeText} onChange={(e) => setFreeText(e.target.value)} rows={3}
-              className="w-full px-4 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:ring-2 focus:ring-blue-200 focus:outline-none text-gray-900 resize-none" />
+            <textarea value={freeText} onChange={(e) => setFreeText(e.target.value)} rows={3} className="kw-input is-area" style={inputAreaStyle(3)} />
           </Field>
+        </div>
 
-          {/* 添付画像 */}
+        {/* 添付画像 */}
+        <div className="kw-card">
           <Field label={`添付画像（${images.length}枚 / 最大20枚）`}>
             {(loadingExistingImages || loadingDraft) ? (
-              <div className="flex items-center justify-center py-4 text-sm text-gray-500">
-                <Loader2 className="w-4 h-4 animate-spin mr-2" />
+              <div className="kw-sub" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: '16px 0' }}>
+                <Loader2 className="animate-spin" style={{ width: 18, height: 18 }} />
                 {loadingDraft ? '下書きの画像を読み込み中...' : '既存の画像を読み込み中...'}
               </div>
             ) : (
               <>
                 {failedImagePaths.length > 0 && (
-                  <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1 mb-2">
-                    一部の画像（{failedImagePaths.length}枚）を表示できませんでしたが、保存しても削除されず保持されます。
-                  </p>
+                  <div className="kw-note">
+                    一部の画像（{failedImagePaths.length}枚）を表示できませんが、保存しても保持されます
+                  </div>
                 )}
                 {images.length > 0 && (
-                  <div className="flex flex-wrap gap-3 mb-2">
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
                     {images.map(im => {
                       // 長辺基準で 160px に等比縮小（縦横比は厳密に保持）
                       const maxSide = 160;
@@ -2164,23 +1909,16 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
                       return (
                         <div
                           key={im.id}
-                          className="relative flex-shrink-0 bg-white rounded-lg overflow-hidden border border-gray-200 shadow-sm"
-                          style={{ width: `${w}px`, height: `${h}px` }}
+                          style={{ position: 'relative', flex: 'none', borderRadius: 12, overflow: 'hidden', background: 'var(--kw-soft)', width: `${w}px`, height: `${h}px` }}
                         >
                           <img
                             src={im.dataUrl}
                             alt={im.name}
-                            className="block"
-                            style={{ width: `${w}px`, height: `${h}px` }}
+                            style={{ display: 'block', width: `${w}px`, height: `${h}px` }}
                           />
                           {im.existingPath && (
-                            <span className="absolute bottom-1 left-1 px-1.5 py-0.5 text-[10px] bg-blue-600/90 text-white rounded">
-                              既存
-                            </span>
+                            <span className="kw-pill is-info" style={{ position: 'absolute', bottom: 6, left: 6 }}>既存</span>
                           )}
-                          {/* 削除アイコン: 画像の右上内側に常時表示。
-                              Tailwind 生成タイミングの揺れを避けるため位置・色は
-                              inline style で確実に当てる。 */}
                           <button
                             type="button"
                             onClick={() => handleRemoveImage(im.id)}
@@ -2188,26 +1926,19 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
                             title="この画像を削除"
                             style={{
                               position: 'absolute',
-                              top: '6px',
-                              right: '6px',
-                              width: '28px',
-                              height: '28px',
-                              borderRadius: '9999px',
+                              top: 6,
+                              right: 6,
+                              width: 32,
+                              height: 32,
+                              borderRadius: '50%',
                               background: 'rgba(0,0,0,0.65)',
-                              color: '#ffffff',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              cursor: 'pointer',
-                              boxShadow: '0 2px 6px rgba(0,0,0,0.25)',
-                              border: 'none',
-                              padding: 0,
+                              color: '#fff',
+                              display: 'grid',
+                              placeItems: 'center',
                               zIndex: 2,
                             }}
-                            onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = '#dc2626'; }}
-                            onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = 'rgba(0,0,0,0.65)'; }}
                           >
-                            <X size={16} strokeWidth={2.5} />
+                            <X style={{ width: 16, height: 16, strokeWidth: 2.5 }} />
                           </button>
                         </div>
                       );
@@ -2215,15 +1946,18 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
                   </div>
                 )}
                 {images.length < 20 && (
-                  <label className={`flex items-center justify-center gap-2 px-4 py-3 border-2 border-dashed rounded-lg transition-colors text-sm font-medium ${uploadingImages ? 'border-gray-200 text-gray-400 cursor-wait' : 'border-gray-300 hover:border-blue-400 hover:bg-blue-50 text-gray-600 hover:text-blue-700 cursor-pointer'}`}>
-                    {uploadingImages ? <Loader2 className="w-4 h-4 animate-spin" /> : <ImagePlus className="w-4 h-4" />}
+                  <label
+                    className="kw-btn is-secondary is-block"
+                    style={{ cursor: uploadingImages ? 'wait' : 'pointer', opacity: uploadingImages ? 0.6 : 1, fontSize: 16, fontWeight: 700, color: 'var(--kw-text)', padding: '0 24px', justifyContent: 'center' }}
+                  >
+                    {uploadingImages ? <Loader2 className="animate-spin" /> : <ImagePlus />}
                     <span>{uploadingImages ? '画像を保存中...' : '画像を追加 (PNG/JPEG)'}</span>
                     <input
                       type="file"
                       accept="image/*"
                       multiple
                       disabled={uploadingImages}
-                      className="hidden"
+                      style={{ display: 'none' }}
                       onChange={(e) => {
                         handlePickImages(e.target.files);
                         // 同じファイルを再選択できるようにリセット
@@ -2232,65 +1966,58 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
                     />
                   </label>
                 )}
-                <p className="text-xs text-gray-500 mt-1">{isEditing ? '添付した画像はPDFの末尾に追加されます。撮った写真は自動的に縮小されます。' : '添付した画像はPDFの末尾に追加されます。写真は下書きとしてアカウントに保存され、他の端末からも開けます。'}</p>
+                <span className="kw-hint">{isEditing ? '画像はPDFの末尾に追加されます' : '画像はPDFの末尾に追加され、他の端末からも開けます'}</span>
               </>
             )}
           </Field>
-        </form>
-      </div>
+        </div>
 
-      {/* フッター（キーボード表示中は非表示にして誤タップを防ぐ） */}
-      <div className="bg-white border-t border-gray-200 px-4 sm:px-6 py-3 sm:py-4 flex flex-col sm:flex-row gap-2 sm:gap-3 flex-shrink-0" style={{ display: keyboardOpen ? 'none' : undefined }}>
-        <div className="flex gap-2 sm:gap-3">
-          <button
-            type="button"
-            onClick={onBack}
-            disabled={submitting}
-            className="flex-1 sm:flex-none sm:px-4 px-4 py-2 border-2 border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors font-medium disabled:opacity-50 text-sm"
-          >
-            キャンセル
-          </button>
-          {/* 下書き保存ボタン (新規作成モードのみ) */}
-          {!isEditing && (
+        {/* 下書き (新規作成モードのみ) */}
+        {!isEditing && (
+          <div style={{ display: 'flex', gap: 10 }}>
             <button
               type="button"
+              className="kw-btn is-white is-sm"
+              style={{ flex: 1 }}
               onClick={handleSaveDraft}
               disabled={submitting || savingDraft || isDraftEmpty()}
-              className={`flex-1 sm:flex-none sm:px-4 px-4 py-2 rounded-lg transition-all font-medium border-2 flex items-center justify-center gap-1.5 text-sm ${
-                submitting || savingDraft || isDraftEmpty()
-                  ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed'
-                  : 'bg-amber-50 text-amber-700 border-amber-300 hover:bg-amber-100'
-              }`}
-              title="入力中の内容をこの端末に保存します（後で続きを書けます）"
             >
-              {savingDraft && <Loader2 className="w-4 h-4 animate-spin" />}
+              {savingDraft && <Loader2 className="animate-spin" />}
               下書き保存
             </button>
-          )}
-          {/* 下書き破棄 (下書きが存在するときのみ) */}
-          {!isEditing && lastSavedAt && (
-            <button
-              type="button"
-              onClick={handleDiscardDraft}
-              disabled={submitting}
-              className="px-3 py-2 rounded-lg border-2 border-gray-200 text-gray-500 hover:bg-gray-50 disabled:opacity-50 text-sm"
-              title="下書きを破棄してフォームをリセット"
-            >
-              <Trash2 className="w-4 h-4" />
-            </button>
-          )}
-        </div>
+            {/* 下書き破棄 (下書きが存在するときのみ) */}
+            {lastSavedAt && (
+              <button
+                type="button"
+                className="kw-btn is-danger is-sm"
+                onClick={handleDiscardDraft}
+                disabled={submitting}
+              >
+                <Trash2 />
+                下書き破棄
+              </button>
+            )}
+          </div>
+        )}
+      </form>
+
+      {/* フッター（キーボード表示中は非表示にして誤タップを防ぐ） */}
+      <div className="kw-actionbar" style={{ flex: 'none', marginTop: 0, maxWidth: 672, width: '100%', marginLeft: 'auto', marginRight: 'auto', paddingBottom: 16, display: keyboardOpen ? 'none' : undefined }}>
         <button
           type="button"
+          className="kw-btn is-secondary"
+          onClick={onBack}
+          disabled={submitting}
+        >
+          キャンセル
+        </button>
+        <button
+          type="button"
+          className="kw-btn is-primary"
           onClick={handleSubmit as any}
           disabled={!isValid || submitting || loadingExistingImages || loadingDraft}
-          className={`flex-1 px-4 py-2 rounded-lg transition-all font-bold flex items-center justify-center gap-2 border-2 ${
-            !isValid || submitting || loadingExistingImages || loadingDraft
-              ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed'
-              : 'bg-blue-50 text-blue-700 border-blue-300 hover:bg-blue-100'
-          }`}
         >
-          {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+          {submitting && <Loader2 className="animate-spin" />}
           {submitting ? 'PDF生成中...' : (isEditing ? '更新' : '登録')}
         </button>
       </div>
@@ -2298,14 +2025,26 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
       {/* 下書き保存完了トースト (画面下部、3秒で自動非表示) */}
       {draftSavedToast && (
         <div
-          className="fixed left-1/2 z-50 px-4 py-2 bg-amber-500 text-white rounded-full shadow-lg text-sm font-medium animate-modal-fade-in flex items-center gap-2"
+          className="kw-swap"
           style={{
+            position: 'fixed',
+            left: '50%',
             transform: 'translateX(-50%)',
-            bottom: 'calc(80px + env(safe-area-inset-bottom, 0px))',
+            bottom: 'calc(96px + env(safe-area-inset-bottom, 0px))',
+            zIndex: 51,
+            padding: '10px 18px',
+            borderRadius: 999,
+            background: 'var(--kw-text)',
+            color: '#fff',
+            fontSize: 14,
+            fontWeight: 600,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
             pointerEvents: 'none',
           }}
         >
-          <FileText className="w-4 h-4" />
+          <FileText style={{ width: 18, height: 18 }} />
           下書きを保存しました
         </div>
       )}
@@ -2317,7 +2056,7 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
             position: 'fixed',
             inset: 0,
             zIndex: 99999,
-            background: 'rgba(255,255,255,0.96)',
+            background: 'rgba(243,244,246,0.96)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -2325,14 +2064,17 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
             gap: 12,
           }}
         >
-          <Loader2 className="w-8 h-8 animate-spin text-blue-500" />
-          <p className="text-gray-700 font-medium text-sm">PDF生成中...</p>
+          <Loader2 className="animate-spin" style={{ width: 32, height: 32, color: 'var(--kw-p)' }} />
+          <p style={{ fontWeight: 600 }}>PDF生成中...</p>
         </div>
       )}
+    </div>
+  );
 
-      {/* PDF テンプレート - 生成中は画面内に opacity:1 で表示
-          （オーバーレイで隠れるのでユーザーには見えない）
-          通常時はオフスクリーンに配置 */}
+  // PDF テンプレート - 生成中は画面内に opacity:1 で表示
+  // （オーバーレイで隠れるのでユーザーには見えない）。通常時はオフスクリーンに配置。
+  // .kw の外 (body 直下) に出し、PDF の見た目が画面側の部品スタイルに影響されないようにする。
+  const pdfTemplate = (
       <div
         ref={previewRef}
         aria-hidden="true"
@@ -2453,19 +2195,88 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
           </div>
         )}
       </div>
-    </div>
+  );
+
+  return (
+    <>
+      {screen}
+      {createPortal(pdfTemplate, document.body)}
+    </>
   );
 }
 
 function Field({ label, required, children }: { label: string; required?: boolean; children: React.ReactNode }) {
   return (
-    <div>
-      <label className="block text-gray-700 font-medium text-sm mb-1.5">
+    <div className="kw-field">
+      <div className="kw-label">
         {label}
-        {required && <span className="ml-1 text-red-500">*</span>}
-      </label>
+        {required && <span className="kw-req">必須</span>}
+      </div>
       {children}
     </div>
+  );
+}
+
+// ファイル選択 (外部ファイル登録・編集シート用)
+function FilePick({ file, hint, onPick }: { file: File | null; hint: string; onPick: (f: File | null) => void }) {
+  if (file) {
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, minHeight: 56, padding: '8px 8px 8px 16px', borderRadius: 16, background: 'var(--kw-p-soft)' }}>
+        <FileText style={{ width: 22, height: 22, color: 'var(--kw-p)' }} />
+        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+          <b className="kw-ellip" style={{ fontSize: 15 }}>{file.name}</b>
+          <span className="kw-sub kw-num">
+            {file.size < 1024 * 1024
+              ? `${Math.round(file.size / 1024)} KB`
+              : `${(file.size / (1024 * 1024)).toFixed(1)} MB`}
+          </span>
+        </div>
+        <button type="button" className="kw-icon-btn is-bare" aria-label="選択解除" onClick={() => onPick(null)}>
+          <X />
+        </button>
+      </div>
+    );
+  }
+  return (
+    <label
+      className="kw-btn is-secondary is-block"
+      style={{ flexDirection: 'column', gap: 4, height: 'auto', minHeight: 88, padding: '16px', fontSize: 16, fontWeight: 700, color: 'var(--kw-text)', justifyContent: 'center', cursor: 'pointer' }}
+    >
+      <ExternalLink />
+      <span>ファイルを選択</span>
+      <span className="kw-sub" style={{ fontWeight: 400 }}>{hint}</span>
+      <input
+        type="file"
+        style={{ display: 'none' }}
+        accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.png,.jpg,.jpeg"
+        onChange={e => {
+          const f = e.target.files?.[0] || null;
+          onPick(f);
+          e.target.value = '';
+        }}
+      />
+    </label>
+  );
+}
+
+// 下から出るシートの外枠
+function SheetShell({ closing, onClose, title, footer, children }: { closing: boolean; onClose: () => void; title: string; footer?: React.ReactNode; children: React.ReactNode }) {
+  return createPortal(
+    <div className={`kw${closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'transparent' }}>
+      <button type="button" className="kw-scrim" aria-label="閉じる" onClick={onClose} />
+      <div className="kw-sheet" style={{ gap: 16, maxHeight: '90%', paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+        <span className="kw-grab" />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <h2 style={{ flex: 1, minWidth: 0 }}>{title}</h2>
+          <button type="button" className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={onClose}><X /></button>
+        </div>
+        <div className="kw-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {children}
+        </div>
+        {footer}
+      </div>
+    </div>,
+    document.body
   );
 }
 

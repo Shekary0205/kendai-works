@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { Calendar, Newspaper, Users, Settings, LogOut, ArrowLeft, Plus, Folder, BookOpen, Megaphone, X, Check, Trash2, Clock, Loader2, Package, ClipboardList, Building2, Wallet, Home, Menu, FileText, RefreshCw, HardDrive, Mail, ShieldCheck, Eye, KeyRound } from 'lucide-react';
+import { Calendar, ChevronDown, ChevronRight, Bell, LayoutGrid, Newspaper, Users, Settings, LogOut, ArrowLeft, Plus, Folder, BookOpen, Megaphone, X, Check, Trash2, Clock, Loader2, Package, ClipboardList, Building2, Wallet, Home, Menu, FileText, RefreshCw, HardDrive, Mail, ShieldCheck, Eye, KeyRound } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import { ConfirmDialog } from './ConfirmDialog';
+import { useFiscalYears, FiscalYearScreen } from './FiscalYear';
 import { SharedCalendar } from './SharedCalendar';
 import { Settings as SettingsComponent } from './Settings';
 import { MemberManagement } from './MemberManagement';
@@ -24,7 +26,6 @@ import { useIOSPWA } from '../hooks/useIOSPWA';
 import { usePullToRefresh } from '../hooks/usePullToRefresh';
 import {
   prefetchDashboardData,
-  prefetchCrossOrgMembers,
   fetchSWR,
   endpoints,
   getCached,
@@ -92,6 +93,11 @@ export function Dashboard({
   const [boardInitialPostId, setBoardInitialPostId] = useState<string | null>(null);
   // チャット会話中（相手選択済み）かどうか
   const [inBoardDetail, setInBoardDetail] = useState(false);
+  // 年度（会計・案件・議事録で共通の「いま見ている年度」）
+  const fiscal = useFiscalYears(organizationId);
+  const [showFiscalYear, setShowFiscalYear] = useState(false);
+  const openFiscalYear = () => setShowFiscalYear(true);
+  const [inAccountingSub, setInAccountingSub] = useState(false); // 会計で一覧以外の画面を表示中
   const [inCalendarModal, setInCalendarModal] = useState(false); // スケジュール系モーダル表示中
   const [inProjectModal, setInProjectModal] = useState(false); // プロジェクト系モーダル表示中
   const [inEquipmentModal, setInEquipmentModal] = useState(false); // 備品管理系モーダル表示中
@@ -368,9 +374,7 @@ export function Dashboard({
 
   // メンバー情報
   interface Member { id: string; name: string; role?: string; position?: string; }
-  interface CrossOrgMemberGroup { organizationName: string; members: Member[]; }
   const [members, setMembers] = useState<Member[]>([]);
-  const [crossOrgMemberGroups, setCrossOrgMemberGroups] = useState<CrossOrgMemberGroup[]>([]);
 
   useEffect(() => {
     const fetchMembersAndRole = async () => {
@@ -405,46 +409,6 @@ export function Dashboard({
           }
         ).then(applyMembersResult).catch(() => {});
 
-        // 接続済み他団体メンバー取得（キャッシュファースト）
-        try {
-          const applyConnections = async (connResult: any) => {
-            if (!connResult?.success || !connResult?.connections) return;
-            // 接続済みOrgメンバーもキャッシュからプリフェッチ
-            prefetchCrossOrgMembers(
-              organizationId,
-              session.access_token,
-              connResult.connections.map((c: any) => c.id)
-            );
-
-            const groups: CrossOrgMemberGroup[] = [];
-            await Promise.all(connResult.connections.map(async (conn: any) => {
-              try {
-                const memResult = await fetchSWR<any>(
-                  endpoints.connectionMembers(organizationId, conn.id),
-                  init
-                );
-                if (memResult?.success && memResult?.members) {
-                  groups.push({
-                    organizationName: memResult.organizationName || conn.name,
-                    members: memResult.members.map((m: any) => ({ id: m.id, name: m.name })),
-                  });
-                }
-              } catch {}
-            }));
-            setCrossOrgMemberGroups(groups);
-          };
-
-          await fetchSWR<any>(
-            endpoints.organizationConnections(organizationId),
-            init,
-            {
-              onCached: applyConnections,
-              onFresh: applyConnections,
-            }
-          ).then(applyConnections).catch(() => {});
-        } catch (e) {
-          console.error('Failed to fetch cross-org members:', e);
-        }
       } catch (error) {
         console.error('Failed to fetch members:', error);
       }
@@ -1274,69 +1238,97 @@ export function Dashboard({
 
   const unreadCount = notifications.filter(n => !n.read).length;
 
-  // 「その他」メニュー定義
-  const moreMenuItems = [
-    { id: 'accounting' as MoreSubView, label: '会計管理', icon: Wallet, bgColor: 'bg-emerald-100', iconColor: 'text-emerald-600', badge: accountingBadgeCount },
-    { id: 'survey' as MoreSubView, label: 'アンケート', icon: ClipboardList, bgColor: 'bg-red-100', iconColor: 'text-red-600', badge: 0 },
-    { id: 'schedule' as MoreSubView, label: '日程調整', icon: Clock, bgColor: 'bg-green-100', iconColor: 'text-green-600', badge: 0 },
-    { id: 'equipment' as MoreSubView, label: '備品管理', icon: Package, bgColor: 'bg-orange-100', iconColor: 'text-orange-600', badge: 0 },
-    { id: 'manual' as MoreSubView, label: 'マニュアル', icon: BookOpen, bgColor: 'bg-gray-100', iconColor: 'text-gray-600', badge: 0 },
-    { id: 'drive' as MoreSubView, label: 'Google Drive', icon: HardDrive, bgColor: 'bg-blue-100', iconColor: 'text-blue-600', badge: 0 },
-    { id: 'gmail' as MoreSubView, label: 'Gmail', icon: Mail, bgColor: 'bg-red-100', iconColor: 'text-red-600', badge: 0 },
-    { id: 'googleAuth' as MoreSubView, label: 'Google認証', icon: KeyRound, bgColor: 'bg-green-100', iconColor: 'text-green-600', badge: 0 },
-    { id: 'members' as MoreSubView, label: 'メンバー管理', icon: Users, bgColor: 'bg-purple-100', iconColor: 'text-purple-600', badge: 0 },
-    { id: 'settings' as MoreSubView, label: '設定', icon: Settings, bgColor: 'bg-gray-100', iconColor: 'text-gray-600', badge: 0 },
-    // 管理者のみ表示（招待コード・団体削除などの管理機能。表示制御は描画時に id で判定）
-    { id: 'adminSettings' as MoreSubView, label: '管理者設定', icon: ShieldCheck, bgColor: 'bg-indigo-100', iconColor: 'text-indigo-600', badge: 0 },
+  // タブ定義(新デザイン: ホーム / ボード / スケジュール / 会計 / メニュー)。
+  // 会計は「メニュー内の機能(moreSubView)」のまま、下タブから直接開けるようにしている。
+  // 案件(旧プロジェクトタブ)はホームとメニューの「機能」から開く
+  type NavKey = 'home' | 'board' | 'calendar' | 'accounting' | 'more';
+  const inAccounting = activeTab === 'more' && moreSubView === 'accounting';
+  const currentNav: NavKey | null = inAccounting ? 'accounting' : activeTab === 'projects' ? null : activeTab;
+  const tabs: { id: NavKey; label: string; icon: typeof Home; badge: number }[] = [
+    { id: 'home', label: 'ホーム', icon: Home, badge: 0 },
+    { id: 'board', label: 'ボード', icon: Newspaper, badge: unreadBoardCount },
+    { id: 'calendar', label: 'スケジュール', icon: Calendar, badge: 0 },
+    { id: 'accounting', label: '会計', icon: Wallet, badge: accountingBadgeCount },
+    { id: 'more', label: 'メニュー', icon: LayoutGrid, badge: unreadTaskCount },
   ];
 
-  // タブ定義
-  const tabs = [
-    { id: 'home' as TabType, label: 'ホーム', icon: Home, badge: 0 },
-    { id: 'board' as TabType, label: 'ボード', icon: Newspaper, badge: unreadBoardCount },
-    { id: 'calendar' as TabType, label: 'スケジュール', icon: Calendar, badge: 0 },
-    { id: 'projects' as TabType, label: 'プロジェクト', icon: Folder, badge: unreadTaskCount },
-    { id: 'more' as TabType, label: 'その他', icon: Menu, badge: moreBadgeCount },
+  // ホームとメニューに並べる機能の入口
+  const featureTiles = [
+    { key: 'accounting', label: '会計', icon: Wallet, badge: accountingBadgeCount, onClick: () => setMoreSubView('accounting') },
+    { key: 'projects', label: '案件', icon: Folder, badge: unreadTaskCount, onClick: () => setActiveTab('projects') },
+    { key: 'minutes', label: '議事録', icon: FileText, badge: 0, onClick: () => openHomeOverlay('meetingMinutes') },
+    { key: 'survey', label: 'アンケート', icon: ClipboardList, badge: 0, onClick: () => setMoreSubView('survey') },
+    { key: 'schedule', label: '日程調整', icon: Clock, badge: 0, onClick: () => setMoreSubView('schedule') },
+    { key: 'equipment', label: '備品', icon: Package, badge: 0, onClick: () => setMoreSubView('equipment') },
+    { key: 'manual', label: 'マニュアル', icon: BookOpen, badge: 0, onClick: () => setMoreSubView('manual') },
+    // 部門が1つ以上登録されている団体だけ
+    ...(hasDepartments ? [{ key: 'deptMembers', label: '部門別メンバー', icon: Users, badge: 0, onClick: () => openHomeOverlay('deptMembers') }] : []),
   ];
 
-  const handleTabChange = (tab: TabType) => {
+  const handleTabChange = (tab: NavKey) => {
+    if (tab === 'accounting') {
+      if (!inAccounting) setMoreSubView('accounting');
+      return;
+    }
     if (tab === 'more' && activeTab === 'more') {
-      // 既に「その他」タブの場合、サブビューをクリアしてメニューに戻る
+      // 既に「メニュー」タブの場合、サブビューをクリアしてメニューに戻る
       setMoreSubView(null);
       return;
     }
+    // 会計を開いたまま別のタブへ移るときは、会計を閉じてから切り替える
+    if (moreSubView) setMoreSubViewState(null);
     setActiveTab(tab);
   };
 
+  // 共通ヘッダーの部品(会計の一覧でも同じものを使う)
+  // 押せるのは団体名と矢印の部分だけ (残りの余白は押しても何も起きない)
+  const orgSwitchButton = (
+    <>
+            <button
+              onClick={onBackToOrganizationSelector}
+              aria-label="団体を切り替える"
+              style={{ flex: '0 1 auto', minWidth: 0, display: 'flex', alignItems: 'center', gap: 4, minHeight: 44, textAlign: 'left' }}
+            >
+              <h1 style={{ flex: '0 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{organizationName}</h1>
+              <ChevronDown style={{ width: 20, height: 20, flex: 'none' }} />
+            </button>
+            <span style={{ flex: 1 }} />
+    </>
+  );
+  const headerActions = (
+    <>
+          {/* 年度 (どの画面からでも切り替えられる。サーバーが年度に対応しているときだけ出す) */}
+          {fiscal.available && fiscal.viewYear !== null && (
+            <button
+              className={`kw-chip${fiscal.isPast ? ' is-on' : ''}`}
+              style={{ height: 36, padding: '0 12px', background: fiscal.isPast ? undefined : 'var(--kw-surface)' }}
+              onClick={openFiscalYear}
+              aria-label={`年度を切り替える（いまは${fiscal.viewYear}年度）`}
+            >
+              {fiscal.viewYear}年度
+            </button>
+          )}
+          <button className="kw-icon-btn" onClick={handleRefresh} disabled={isRefreshing} aria-label="最新の状態に更新">
+            <RefreshCw className={isRefreshing ? 'animate-spin' : ''} />
+          </button>
+          <button className="kw-icon-btn" onClick={() => setShowNotifications(true)} aria-label={unreadCount > 0 ? `通知 ${unreadCount}件` : '通知'}>
+            <Bell />
+            {unreadCount > 0 && <span className="kw-dot" />}
+          </button>
+    </>
+  );
+
   return (
-    <div data-app-shell="dashboard" className="fixed inset-0 flex flex-col bg-gray-50" style={{ height: isMobile ? `${layoutHeight}px` : '100dvh' }}>
-      {/* 共通ヘッダー */}
-      {(
-        <header className="bg-white shadow-sm flex-shrink-0">
-          <div className="px-4 py-3 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <button onClick={onBackToOrganizationSelector} className="p-1.5 text-gray-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors" title="団体選択に戻る">
-                <Building2 className="w-5 h-5" />
-              </button>
-              <h1 className="text-gray-900 text-lg font-bold truncate">{organizationName}</h1>
-            </div>
-            <div className="flex items-center gap-3">
-              <button
-                onClick={handleRefresh}
-                disabled={isRefreshing}
-                className="p-1.5 text-gray-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors disabled:opacity-50"
-                title="最新の情報に更新"
-              >
-                <RefreshCw className={`w-5 h-5 ${isRefreshing ? 'animate-spin' : ''}`} />
-              </button>
-              <NotificationBadge count={unreadCount} onClick={() => setShowNotifications(true)} />
-              <button onClick={handleLogoutClick} className="p-1.5 text-gray-500 hover:text-gray-900 transition-colors">
-                <LogOut className="w-5 h-5" />
-              </button>
-            </div>
-          </div>
+    <div data-app-shell="dashboard" className="fixed inset-0 flex flex-col" style={{ height: isMobile ? `${layoutHeight}px` : '100dvh', background: '#F3F4F6' }}>
+      {/* 共通ヘッダー(新デザイン)。メニューでは画面名、それ以外は団体名(押すと団体の切り替え) */}
+      <div className="kw flex-shrink-0">
+        <header className="kw-top">
+          {activeTab === 'more' ? (
+            <h1>メニュー</h1>
+          ) : orgSwitchButton}
+          {headerActions}
         </header>
-      )}
+      </div>
 
       {/* メインコンテンツエリア */}
       <div ref={ptrRef} className="flex-1 overflow-hidden relative">
@@ -1362,63 +1354,28 @@ export function Dashboard({
         <div style={{ display: activeTab === 'home' ? 'flex' : 'none' }} className="h-full flex-col animate-view-fade">
           <div className="flex-1 overflow-y-auto">
             <div className="px-4 py-4 space-y-4">
-              {/* サマリーカード */}
-              <div className="grid grid-cols-2 gap-3">
-                {unreadTaskCount > 0 && (
-                  <div onClick={() => setActiveTab('projects')} className="bg-white rounded-xl p-4 shadow-sm cursor-pointer active:bg-gray-50">
-                    <div className="flex items-center gap-2 mb-1">
-                      <Folder className="w-4 h-4 text-yellow-600" />
-                      <span className="text-xs text-gray-500">未処理タスク</span>
-                    </div>
-                    <p className="text-2xl font-bold text-yellow-600">{unreadTaskCount}</p>
-                  </div>
-                )}
-                {accountingBadgeCount > 0 && (
-                  <div onClick={() => { setActiveTabState('more'); setMoreSubView('accounting'); }} className="bg-white rounded-xl p-4 shadow-sm cursor-pointer active:bg-gray-50">
-                    <div className="flex items-center gap-2 mb-1">
-                      <Wallet className="w-4 h-4 text-emerald-600" />
-                      <span className="text-xs text-gray-500">支出伺い</span>
-                    </div>
-                    <p className="text-2xl font-bold text-emerald-600">{accountingBadgeCount}</p>
-                  </div>
-                )}
-              </div>
-
               {/* 出席機能（全団体共通） */}
               <AttendanceSection organizationId={organizationId} currentUserId={userId} userRole={currentUserRole} />
 
-              {/* 議事録ボタン（全団体共通） */}
-              <button
-                onClick={() => openHomeOverlay('meetingMinutes')}
-                className="w-full flex items-center gap-3 bg-white rounded-xl shadow-sm p-4 hover:bg-blue-50 active:bg-blue-100 transition-colors text-left border-2 border-transparent hover:border-blue-200"
-              >
-                <div className="w-10 h-10 bg-blue-50 rounded-lg flex items-center justify-center flex-shrink-0 border border-blue-200">
-                  <FileText className="w-5 h-5 text-blue-500" />
+              {/* やること(件数があるものだけ) */}
+              {(unreadTaskCount > 0 || accountingBadgeCount > 0) && (
+                <div className="kw" style={{ background: 'transparent', overflow: 'visible' }}>
+                  <section className="kw-sec">
+                    <div className="kw-sec-h"><h2>やること</h2></div>
+                    <div className="kw-stats">
+                      {unreadTaskCount > 0 && (
+                        <button className="kw-stat" style={{ textAlign: 'left', background: 'var(--kw-surface)', padding: '16px 18px' }} onClick={() => setActiveTab('projects')}>
+                          <span>タスク</span><b>{unreadTaskCount}<small>件</small></b>
+                        </button>
+                      )}
+                      {accountingBadgeCount > 0 && (
+                        <button className="kw-stat" style={{ textAlign: 'left', background: 'var(--kw-surface)', padding: '16px 18px' }} onClick={() => setMoreSubView('accounting')}>
+                          <span>支出伺い</span><b>{accountingBadgeCount}<small>件</small></b>
+                        </button>
+                      )}
+                    </div>
+                  </section>
                 </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-gray-900 font-bold text-sm">議事録</p>
-                  <p className="text-xs text-gray-500 mt-0.5">
-                    カテゴリごとの議事録を登録・閲覧
-                  </p>
-                </div>
-                <span className="text-blue-500 text-xs font-medium">›</span>
-              </button>
-
-              {/* 部門別メンバー一覧（部門が1つ以上登録されている団体） */}
-              {hasDepartments && (
-                <button
-                  onClick={() => openHomeOverlay('deptMembers')}
-                  className="w-full flex items-center gap-3 bg-white rounded-xl shadow-sm p-4 hover:bg-blue-50 active:bg-blue-100 transition-colors text-left border-2 border-transparent hover:border-blue-200"
-                >
-                  <div className="w-10 h-10 bg-blue-50 rounded-lg flex items-center justify-center flex-shrink-0 border border-blue-200">
-                    <Users className="w-5 h-5 text-blue-500" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-gray-900 font-bold text-sm">部門別メンバー一覧</p>
-                    <p className="text-xs text-gray-500 mt-0.5">部門ごとのメンバーと出席状況を確認</p>
-                  </div>
-                  <span className="text-blue-500 text-xs font-medium">›</span>
-                </button>
               )}
 
               {/* 受信メール (Gmail 連携済みなら本日中に届いたメールを表示) */}
@@ -1569,90 +1526,80 @@ export function Dashboard({
               )}
 
               {/* 全体通知 */}
-              <div className="bg-white rounded-xl shadow-sm p-4">
-                <div className="flex items-center justify-between mb-3">
-                  <div className="flex items-center gap-2">
-                    <div className="w-8 h-8 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-lg flex items-center justify-center">
-                      <Megaphone className="w-4 h-4 text-white" />
+              <div className="kw" style={{ background: 'transparent', overflow: 'visible', gap: 28 }}>
+                <section className="kw-sec">
+                  <div className="kw-sec-h">
+                    <h2>全体通知</h2>
+                    <button className="kw-btn is-text" style={{ margin: '-8px -4px -8px 0' }} onClick={() => setShowAddAnnouncementModal(true)}>
+                      <Plus />追加
+                    </button>
+                  </div>
+                  {announcementsLoading ? (
+                    <div className="kw-card" style={{ alignItems: 'center' }}>
+                      <Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} />
                     </div>
-                    <h3 className="text-gray-900 font-bold text-sm">全体通知</h3>
-                    {currentUserRole === 'admin' && pendingCount > 0 && (
-                      <button onClick={() => setShowPendingAnnouncements(!showPendingAnnouncements)} className="flex items-center gap-1 px-2 py-0.5 bg-orange-100 text-orange-700 rounded text-xs">
-                        <Clock className="w-3 h-3" />承認待ち {pendingCount}件
-                      </button>
-                    )}
-                  </div>
-                  <button onClick={() => setShowAddAnnouncementModal(true)} className="flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded text-xs">
-                    <Plus className="w-3 h-3" />追加
-                  </button>
-                </div>
-
-                {announcementsLoading ? (
-                  <div className="flex items-center justify-center py-6">
-                    <Loader2 className="w-5 h-5 animate-spin text-blue-500" />
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    {showPendingAnnouncements && currentUserRole === 'admin' && (
-                      <div className="mb-3 p-3 bg-orange-50 rounded-lg border border-orange-200">
-                        <h4 className="text-orange-800 text-xs font-medium mb-2">承認待ちの通知</h4>
-                        <div className="space-y-2">
-                          {announcements.filter(a => !a.is_approved).map(announcement => (
-                            <div key={announcement.id} className="flex items-center justify-between p-2 bg-white rounded-lg border border-orange-200">
-                              <div className="flex items-center gap-2 flex-1 min-w-0">
-                                <div className={`w-2.5 h-2.5 ${getColorClass(announcement.color)} rounded-full flex-shrink-0`}></div>
-                                <div className="min-w-0">
-                                  <p className="text-gray-900 text-xs truncate">{announcement.title}</p>
-                                  <p className="text-gray-500 text-[10px]">{announcement.created_by_name}</p>
-                                </div>
-                              </div>
-                              <div className="flex items-center gap-1 flex-shrink-0">
-                                <button onClick={() => handleOpenAnnouncementDetail(announcement)} className="px-1.5 py-0.5 text-gray-600 hover:bg-gray-100 rounded text-[10px]">詳細</button>
-                                <button onClick={() => handleApproveAnnouncement(announcement.id)} className="p-1 text-blue-600 hover:bg-blue-100 rounded"><Check className="w-3.5 h-3.5" /></button>
-                                <button onClick={() => handleRejectAnnouncement(announcement.id)} className="p-1 text-red-600 hover:bg-red-100 rounded"><X className="w-3.5 h-3.5" /></button>
-                              </div>
-                            </div>
-                          ))}
-                          {announcements.filter(a => !a.is_approved).length === 0 && (
-                            <p className="text-orange-600 text-xs text-center py-1">承認待ちの通知はありません</p>
-                          )}
-                        </div>
-                      </div>
-                    )}
-
-                    {announcements.filter(a => a.is_approved).length === 0 ? (
-                      <div className="text-center py-6">
-                        <Megaphone className="w-10 h-10 text-gray-300 mx-auto mb-1" />
-                        <p className="text-gray-500 text-sm">通知はありません</p>
-                      </div>
-                    ) : (
-                      announcements.filter(a => a.is_approved).map(announcement => {
+                  ) : (
+                    <div className="kw-group">
+                      {announcements.filter(a => a.is_approved).length === 0 && (
+                        <div className="kw-row"><span className="kw-row-main"><span>通知はありません</span></span></div>
+                      )}
+                      {announcements.filter(a => a.is_approved).map(announcement => {
                         const readCount = announcementReadCounts[announcement.id] || 0;
                         return (
-                          <div key={announcement.id} onClick={() => handleOpenAnnouncementDetail(announcement)} className="flex items-center px-4 py-3 bg-gray-50 rounded-lg hover:bg-gray-100 cursor-pointer transition-colors">
-                            {/* 通知の色バー。index.css に .w-1 が無く幅0になってしまうので幅はインラインで指定する */}
-                            <div className={`h-5 ${getColorClass(announcement.color)} rounded-full mr-3 flex-shrink-0`} style={{ width: '4px' }}></div>
-                            {!readAnnouncementIds.has(announcement.id) && (
-                              <span className="w-2 h-2 bg-red-500 rounded-full mr-2 flex-shrink-0"></span>
-                            )}
-                            <p className="text-gray-900 text-sm flex-1 truncate">{announcement.title}</p>
-                            {/* 既読人数（管理者のみ）。タップすると詳細モーダルで既読メンバーを確認できる */}
-                            {currentUserRole === 'admin' && (
-                              <span
-                                className="flex items-center ml-2 rounded-full flex-shrink-0"
-                                style={{ gap: '4px', padding: '2px 8px', backgroundColor: '#f3f4f6', color: '#6b7280' }}
-                              >
-                                <Eye className="w-3 h-3" />
-                                <span style={{ fontSize: '11px', lineHeight: 1.4 }}>{readCount}</span>
+                          <button key={announcement.id} className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => handleOpenAnnouncementDetail(announcement)}>
+                            <span className={`kw-color ${getColorClass(announcement.color)}`} />
+                            <span className="kw-row-main">
+                              <b className="kw-ellip">{announcement.title}</b>
+                              <span>
+                                {formatAnnouncementTime(announcement.created_at)}
+                                {/* 既読人数は管理者のみ */}
+                                {currentUserRole === 'admin' && ` ・ 既読 ${readCount}`}
                               </span>
-                            )}
-                            <span className="ml-2 text-gray-400 text-xs flex-shrink-0">{formatAnnouncementTime(announcement.created_at)}</span>
-                          </div>
+                            </span>
+                            {!readAnnouncementIds.has(announcement.id) && <span className="kw-unread" aria-label="未読" />}
+                          </button>
                         );
-                      })
-                    )}
+                      })}
+                      {currentUserRole === 'admin' && pendingCount > 0 && (
+                        <button className="kw-row" style={{ width: '100%', textAlign: 'left', minHeight: 52 }} onClick={() => setShowPendingAnnouncements(!showPendingAnnouncements)}>
+                          <span className="kw-row-main"><b style={{ color: 'var(--kw-wait)' }}>承認待ち</b></span>
+                          <span className="kw-badge">{pendingCount}</span>
+                          <ChevronRight className="kw-chev" style={showPendingAnnouncements ? { transform: 'rotate(90deg)' } : undefined} />
+                        </button>
+                      )}
+                      {showPendingAnnouncements && currentUserRole === 'admin' && announcements.filter(a => !a.is_approved).map(announcement => (
+                        <div key={announcement.id} className="kw-row">
+                          <span className={`kw-color ${getColorClass(announcement.color)}`} />
+                          <button className="kw-row-main" style={{ textAlign: 'left' }} onClick={() => handleOpenAnnouncementDetail(announcement)}>
+                            <b className="kw-ellip">{announcement.title}</b>
+                            <span>{announcement.created_by_name}</span>
+                          </button>
+                          <button className="kw-btn is-secondary is-sm" onClick={() => handleRejectAnnouncement(announcement.id)}>却下</button>
+                          <button className="kw-btn is-tonal is-sm" onClick={() => handleApproveAnnouncement(announcement.id)}>承認</button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+
+                {/* 機能への入口 */}
+                <section className="kw-sec">
+                  <div className="kw-sec-h">
+                    <h2>機能</h2>
+                    <button className="kw-more" onClick={() => setActiveTab('more')}>すべて見る<ChevronRight /></button>
                   </div>
-                )}
+                  <div className="kw-card">
+                    <div className="kw-grid">
+                      {featureTiles.filter(t => t.key !== 'accounting').map(t => (
+                        <button key={t.key} className="kw-tile" onClick={t.onClick}>
+                          <span className="kw-tile-ic"><t.icon /></span>
+                          {t.label}
+                          {t.badge > 0 && <span className="kw-badge">{t.badge > 99 ? '99+' : t.badge}</span>}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </section>
               </div>
             </div>
           </div>
@@ -1671,6 +1618,8 @@ export function Dashboard({
             onClearInitialPost={() => setBoardInitialPostId(null)}
             onMessagesRead={() => markNotificationsByTypeAsRead(['board_post', 'board_comment'])}
             onDetailChange={setInBoardDetail}
+            fiscal={fiscal}
+            onOpenFiscalYear={openFiscalYear}
           />
         </div>
 
@@ -1678,6 +1627,9 @@ export function Dashboard({
         <div style={{ display: activeTab === 'calendar' ? 'flex' : 'none' }} className="h-full flex-col overflow-y-auto animate-view-fade">
           <div className="px-4 py-4">
             <SharedCalendar
+              key={`calendar-${fiscal.viewYear ?? 'now'}`}
+              fiscal={fiscal}
+              onOpenFiscalYear={openFiscalYear}
               organizationName={organizationName}
               organizationId={organizationId}
               organizationMembers={members}
@@ -1695,10 +1647,12 @@ export function Dashboard({
         <div style={{ display: activeTab === 'projects' ? 'flex' : 'none' }} className="h-full flex-col overflow-y-auto animate-view-fade">
           <div className="px-4 py-4">
             <ProjectManagement
+              key={`projects-${fiscal.viewYear ?? 'now'}`}
+              fiscal={fiscal}
+              onOpenFiscalYear={openFiscalYear}
               organizationName={organizationName}
               organizationId={organizationId}
               organizationMembers={members.map(m => ({ id: m.id, name: m.name }))}
-              crossOrgMemberGroups={crossOrgMemberGroups}
               currentUserId={userId}
               currentUserRole={currentUserRole}
               initialSelectedTaskId={selectedTaskId || undefined}
@@ -1718,23 +1672,71 @@ export function Dashboard({
           {/* サブビューがない場合、グリッドメニュー */}
           {!moreSubView && (
             <div className="flex-1 overflow-y-auto animate-view-enter">
-              <div className="px-4 py-4">
-                <h2 className="text-gray-900 font-bold text-lg mb-4">その他</h2>
-                <div className="grid grid-cols-2 gap-3">
-                  {moreMenuItems.filter(item => item.id !== 'adminSettings' || currentUserRole === 'admin').map(item => (
-                    <div key={item.id} onClick={() => setMoreSubView(item.id)} className="bg-white rounded-xl p-4 shadow-sm cursor-pointer active:bg-gray-50 relative">
-                      {item.badge > 0 && (
-                        <span className="absolute bg-red-500 text-white rounded-full flex items-center justify-center font-bold shadow" style={{ minWidth: '20px', height: '20px', fontSize: '11px', lineHeight: 1, top: '-6px', right: '-6px', padding: '0 4px' }}>
-                          {item.badge > 99 ? '99+' : item.badge}
-                        </span>
-                      )}
-                      <div className={`w-10 h-10 ${item.bgColor} rounded-xl flex items-center justify-center mb-2`}>
-                        <item.icon className={`w-5 h-5 ${item.iconColor}`} />
-                      </div>
-                      <p className="text-gray-900 text-sm font-medium">{item.label}</p>
+              <div className="kw" style={{ overflow: 'visible', minHeight: '100%' }}>
+                <main className="kw-body">
+                  <button className="kw-group" style={{ textAlign: 'left' }} onClick={onBackToOrganizationSelector}>
+                    <span className="kw-row">
+                      <span className="kw-avatar" style={{ width: 48, height: 48, fontSize: 18 }}>{(organizationName || '').trim().charAt(0)}</span>
+                      <span className="kw-row-main"><b style={{ fontSize: 17 }}>{organizationName}</b><span>団体を切り替える</span></span>
+                      <ChevronRight className="kw-chev" />
+                    </span>
+                  </button>
+
+                  <div className="kw-card">
+                    <div className="kw-grid" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '22px 0' }}>
+                      {[...featureTiles, { key: 'members', label: 'メンバー管理', icon: Users, badge: 0, onClick: () => setMoreSubView('members') }].map(t => (
+                        <button key={t.key} className="kw-tile" onClick={t.onClick}>
+                          <span className="kw-tile-ic"><t.icon /></span>
+                          {t.key === 'accounting' ? '会計管理' : t.key === 'equipment' ? '備品管理' : t.label}
+                          {t.badge > 0 && <span className="kw-badge">{t.badge > 99 ? '99+' : t.badge}</span>}
+                        </button>
+                      ))}
                     </div>
-                  ))}
-                </div>
+                  </div>
+
+                  {/* 年度（サーバーが年度に対応しているときだけ出す） */}
+                  {fiscal.available && fiscal.viewYear !== null && (
+                    <div className="kw-group">
+                      <button className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={openFiscalYear}>
+                        <span className="kw-row-main"><b>年度</b></span>
+                        <span className="kw-sub" style={{ flex: 'none' }}>{fiscal.viewYear}年度{fiscal.isPast ? '（見るだけ）' : ''}</span>
+                        <ChevronRight className="kw-chev" />
+                      </button>
+                    </div>
+                  )}
+
+                  <section className="kw-sec">
+                    <div className="kw-label">Google連携</div>
+                    <div className="kw-group">
+                      {([['drive', 'Google Drive'], ['gmail', 'Gmail'], ['googleAuth', 'Google認証']] as [MoreSubView, string][]).map(([id, label]) => (
+                        <button key={id} className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => setMoreSubView(id)}>
+                          <span className="kw-row-main"><b>{label}</b></span>
+                          <ChevronRight className="kw-chev" />
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+
+                  <section className="kw-sec">
+                    <div className="kw-label">アカウント</div>
+                    <div className="kw-group">
+                      <button className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => setMoreSubView('settings')}>
+                        <span className="kw-row-main"><b>設定</b></span>
+                        <ChevronRight className="kw-chev" />
+                      </button>
+                      {/* 管理者のみ表示（招待コード・団体削除などの管理機能） */}
+                      {currentUserRole === 'admin' && (
+                        <button className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => setMoreSubView('adminSettings')}>
+                          <span className="kw-row-main"><b>管理者設定</b></span>
+                          <ChevronRight className="kw-chev" />
+                        </button>
+                      )}
+                      <button className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={handleLogoutClick}>
+                        <span className="kw-row-main"><b style={{ color: 'var(--kw-ng)' }}>ログアウト</b></span>
+                      </button>
+                    </div>
+                  </section>
+                </main>
               </div>
             </div>
           )}
@@ -1754,38 +1756,41 @@ export function Dashboard({
           - 各タブのモーダル表示中/キーボード表示中も非表示。 */}
       {/* 注意: このタブバーは、これまで効いていなかった Tailwind クラス(h-14 / justify-around /
           アイコン18px / 文字5px など)を外して従来の表示サイズに揃えてある。サイズの再設計はデザイン改修で行う。 */}
-      <nav className={`bg-white border-t border-gray-200 flex-shrink-0 ${
+      <div className={`kw flex-shrink-0 ${
         keyboardOpen ||
         (activeTab === 'board' && inBoardDetail) ||
         (activeTab === 'calendar' && inCalendarModal) ||
         inProjectModal ||
-        (activeTab === 'more' && moreSubView !== null) ||
+        (activeTab === 'more' && moreSubView !== null && !inAccounting) ||
+        (inAccounting && inAccountingSub) ||
         showMeetingMinutes ||
         showDeptMembers
         ? 'hidden' : ''
-      }`} style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
-        <div className="flex items-center">
+      }`}>
+        <nav className="kw-tabbar" aria-label="メインメニュー" style={{ paddingBottom: 'calc(8px + env(safe-area-inset-bottom, 0px))' }}>
+          {/* 選んでいるタブの上をすべるしるし(案件を開いている間はどのタブでもないので隠す) */}
+          <span
+            className="kw-tab-ind"
+            aria-hidden="true"
+            style={{
+              transform: `translateX(${Math.max(0, tabs.findIndex(t => t.id === currentNav)) * 100}%)`,
+              opacity: currentNav ? 1 : 0,
+            }}
+          />
           {tabs.map(tab => (
             <button
               key={tab.id}
+              className={`kw-tab${currentNav === tab.id ? ' is-on' : ''}`}
+              aria-current={currentNav === tab.id ? 'page' : undefined}
               onClick={() => handleTabChange(tab.id)}
-              className={`flex flex-col items-center justify-center flex-1 h-full relative transition-colors ${
-                activeTab === tab.id ? 'text-indigo-600' : 'text-gray-400'
-              }`}
             >
-              <div className="relative mt-1" style={{ width: '22px', height: '22px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <tab.icon />
-                {tab.badge > 0 && (
-                  <span className="absolute bg-red-500 text-white rounded-full flex items-center justify-center" style={{ minWidth: '14px', height: '14px', fontSize: '8px', lineHeight: 1, top: '-4px', right: '-5px', padding: '0 2px' }}>
-                    {tab.badge > 9 ? '9+' : tab.badge}
-                  </span>
-                )}
-              </div>
-              <span className="mt-0.5 whitespace-nowrap">{tab.label}</span>
+              <tab.icon />
+              {tab.label}
+              {tab.badge > 0 && <span className="kw-badge">{tab.badge > 9 ? '9+' : tab.badge}</span>}
             </button>
           ))}
-        </div>
-      </nav>
+        </nav>
+      </div>
 
       {/* モーダル類 */}
       <ConfirmDialog
@@ -1809,182 +1814,141 @@ export function Dashboard({
         />
       )}
 
+      <FiscalYearScreen isOpen={showFiscalYear} onClose={() => setShowFiscalYear(false)} fiscal={fiscal} />
+
       {/* 全体通知追加モーダル */}
-      {showAddAnnouncementModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black bg-opacity-50" onClick={() => { setShowAddAnnouncementModal(false); setNewAnnouncementTitle(''); setNewAnnouncementDescription(''); setNewAnnouncementColor('blue'); }} />
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full relative z-10 p-6">
-            <div className="flex items-center gap-3 mb-6">
-              <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center">
-                <Megaphone className="w-5 h-5 text-white" />
-              </div>
-              <div>
-                <h3 className="text-gray-900 font-bold">通知を追加</h3>
-                {currentUserRole !== 'admin' && <p className="text-gray-500 text-xs">管理者の承認後に公開されます</p>}
-              </div>
+      {showAddAnnouncementModal && createPortal(
+        <div className="kw" style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'transparent' }}>
+          <button className="kw-scrim" aria-label="閉じる" onClick={() => { setShowAddAnnouncementModal(false); setNewAnnouncementTitle(''); setNewAnnouncementDescription(''); setNewAnnouncementColor('blue'); }} />
+          <div className="kw-sheet" style={{ gap: 16, maxHeight: '90%', paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+            <span className="kw-grab" />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <h2 style={{ flex: 1 }}>通知を追加</h2>
+              <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={() => { setShowAddAnnouncementModal(false); setNewAnnouncementTitle(''); setNewAnnouncementDescription(''); setNewAnnouncementColor('blue'); }}><X /></button>
             </div>
-            <div className="space-y-4">
-              <div>
-                <label className="block text-gray-700 text-sm mb-2">通知の色</label>
-                <div className="flex flex-wrap gap-2">
+            <div className="kw-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              {currentUserRole !== 'admin' && <div className="kw-sub">管理者の承認後に公開されます</div>}
+              <div className="kw-field">
+                <div className="kw-label">タイトル</div>
+                <input type="text" className="kw-input" style={{ background: 'var(--kw-soft)' }} value={newAnnouncementTitle} onChange={(e) => setNewAnnouncementTitle(e.target.value)} placeholder="通知のタイトルを入力" maxLength={100} />
+              </div>
+              <div className="kw-field">
+                <div className="kw-label">説明</div>
+                <textarea className="kw-input" style={{ background: 'var(--kw-soft)', resize: 'none', minHeight: 110, height: 'auto', paddingTop: 12, paddingBottom: 12 }} value={newAnnouncementDescription} onChange={(e) => setNewAnnouncementDescription(e.target.value)} placeholder="詳細な説明を入力（任意）" rows={4} maxLength={1000} />
+              </div>
+              <div className="kw-field">
+                <div className="kw-label">通知の色</div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
                   {colorOptions.map(color => (
-                    <button key={color.value} onClick={() => setNewAnnouncementColor(color.value)}
-                      className={`w-8 h-8 ${color.bg} rounded-full transition-all ${newAnnouncementColor === color.value ? 'ring-2 ring-offset-2 ring-blue-500 scale-110' : 'hover:scale-105'}`}
-                      title={color.label} />
+                    <button key={color.value} type="button" onClick={() => setNewAnnouncementColor(color.value)} title={color.label} aria-label={color.label} aria-pressed={newAnnouncementColor === color.value}
+                      style={{ width: 40, height: 40, borderRadius: 999, display: 'grid', placeItems: 'center', boxShadow: newAnnouncementColor === color.value ? '0 0 0 2px var(--kw-p)' : 'none' }}>
+                      <span className={color.bg} style={{ width: 30, height: 30, borderRadius: 999, display: 'block' }} />
+                    </button>
                   ))}
                 </div>
               </div>
-              <div>
-                <label className="block text-gray-700 text-sm mb-2">タイトル <span className="text-red-500">*</span></label>
-                <input type="text" value={newAnnouncementTitle} onChange={(e) => setNewAnnouncementTitle(e.target.value)}
-                  className="w-full p-3 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none" placeholder="通知のタイトルを入力" maxLength={100} />
-              </div>
-              <div>
-                <label className="block text-gray-700 text-sm mb-2">説明</label>
-                <textarea value={newAnnouncementDescription} onChange={(e) => setNewAnnouncementDescription(e.target.value)}
-                  className="w-full p-3 border-2 border-gray-200 rounded-lg focus:border-blue-500 focus:outline-none resize-none" placeholder="詳細な説明を入力（任意）" rows={4} maxLength={1000} />
-              </div>
-              <div className="flex gap-3 pt-2">
-                <button onClick={() => { setShowAddAnnouncementModal(false); setNewAnnouncementTitle(''); setNewAnnouncementDescription(''); setNewAnnouncementColor('blue'); }}
-                  className="flex-1 px-4 py-2.5 border-2 border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors font-medium">キャンセル</button>
-                <button onClick={handleCreateAnnouncement} disabled={!newAnnouncementTitle.trim() || creatingAnnouncement}
-                  className="flex-1 px-4 py-2.5 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 font-medium flex items-center justify-center gap-2">
-                  {creatingAnnouncement ? (<><Loader2 className="w-4 h-4 animate-spin" />送信中...</>) : currentUserRole === 'admin' ? '追加' : '申請'}
-                </button>
-              </div>
             </div>
+            <button className="kw-btn is-primary is-block" onClick={handleCreateAnnouncement} disabled={!newAnnouncementTitle.trim() || creatingAnnouncement}>
+              {creatingAnnouncement ? (<><Loader2 className="animate-spin" style={{ width: 18, height: 18 }} />送信中...</>) : currentUserRole === 'admin' ? '追加' : '申請'}
+            </button>
           </div>
-        </div>
-      )}
+        </div>, document.body)}
 
       {/* 通知詳細モーダル */}
-      {showAnnouncementDetail && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black bg-opacity-50" onClick={() => setShowAnnouncementDetail(null)} />
-          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full relative z-10 overflow-hidden flex flex-col max-h-[90vh]">
-            <div className={`${getColorClass(showAnnouncementDetail.color)} p-6 flex-shrink-0`}>
-              <div className="flex items-start justify-between">
-                <div className="flex items-center gap-3">
-                  <Megaphone className="w-8 h-8 text-white" />
-                  <div>
-                    <h3 className="text-white font-bold text-lg">{showAnnouncementDetail.title}</h3>
-                    {!showAnnouncementDetail.is_approved && <span className="inline-block mt-1 px-2 py-0.5 bg-white bg-opacity-30 text-white rounded text-xs">承認待ち</span>}
-                  </div>
-                </div>
-                <button onClick={() => setShowAnnouncementDetail(null)} className="p-1 text-white hover:bg-white hover:bg-opacity-20 rounded"><X className="w-5 h-5" /></button>
-              </div>
+      {showAnnouncementDetail && createPortal(
+        <div className="kw" style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'transparent' }}>
+          <button className="kw-scrim" aria-label="閉じる" onClick={() => setShowAnnouncementDetail(null)} />
+          <div className="kw-sheet" style={{ gap: 16, maxHeight: '90%', paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+            <span className="kw-grab" />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <span className={getColorClass(showAnnouncementDetail.color)} style={{ width: 12, height: 12, borderRadius: 999, flex: 'none' }} />
+              <h2 style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{showAnnouncementDetail.title}</h2>
+              <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={() => setShowAnnouncementDetail(null)}><X /></button>
             </div>
-            <div className="p-6 overflow-y-auto flex-1 min-h-0">
-              <div className="mb-4"><p className="text-gray-500 text-sm mb-1">通知者</p><p className="text-gray-900">{showAnnouncementDetail.created_by_name}</p></div>
-              <div className="mb-4"><p className="text-gray-500 text-sm mb-1">投稿日時</p><p className="text-gray-900">{new Date(showAnnouncementDetail.created_at).toLocaleString('ja-JP', { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</p></div>
-              {showAnnouncementDetail.description && <div><p className="text-gray-500 text-sm mb-1">説明</p><p className="text-gray-900 whitespace-pre-wrap break-words">{showAnnouncementDetail.description}</p></div>}
+            <div className="kw-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                {!showAnnouncementDetail.is_approved && <span className="kw-pill is-wait">承認待ち</span>}
+                <span className="kw-sub">{showAnnouncementDetail.created_by_name}・{new Date(showAnnouncementDetail.created_at).toLocaleString('ja-JP', { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+              </div>
+              {showAnnouncementDetail.description && <p style={{ margin: 0, fontSize: 16, lineHeight: 1.7, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{showAnnouncementDetail.description}</p>}
 
               {/* 絵文字リアクション（匿名）— 承認済みの通知のみ */}
               {showAnnouncementDetail.is_approved && (
-              <div className="mt-4 pt-4" style={{ borderTop: '1px solid #e5e7eb' }}>
-                <p className="text-gray-500 text-sm mb-2">リアクション<span className="text-gray-400 ml-2">（匿名）</span></p>
-                {reactionsLoading && !reactionCounts[showAnnouncementDetail.id] ? (
-                  <div className="flex items-center justify-center py-4"><Loader2 className="w-5 h-5 animate-spin text-blue-500" /></div>
-                ) : (
-                <div className="flex items-center flex-wrap" style={{ gap: '8px' }}>
-                  {ANNOUNCEMENT_REACTION_EMOJIS.map(emoji => {
-                    const { count, mine } = getReactionEntry(showAnnouncementDetail.id, emoji);
-                    return (
-                      <button
-                        key={emoji}
-                        onClick={() => toggleAnnouncementReaction(showAnnouncementDetail.id, emoji)}
-                        disabled={!!reactingKey}
-                        aria-pressed={mine}
-                        className="flex items-center rounded-full"
-                        style={{
-                          gap: '5px',
-                          padding: '4px 12px',
-                          border: mine ? '2px solid var(--color-blue-500)' : '2px solid #e5e7eb',
-                          backgroundColor: mine ? 'var(--color-blue-50)' : '#ffffff',
-                          opacity: reactingKey ? 0.6 : 1,
-                          transition: 'background-color 0.15s ease, border-color 0.15s ease',
-                        }}
-                      >
-                        <span style={{ fontSize: '18px', lineHeight: 1.3 }}>{emoji}</span>
-                        <span style={{ fontSize: '13px', lineHeight: 1.3, fontWeight: 700, color: mine ? 'var(--color-blue-600)' : '#9ca3af' }}>{count}</span>
-                      </button>
-                    );
-                  })}
+                <div className="kw-field">
+                  <div className="kw-label">リアクション（匿名）</div>
+                  {reactionsLoading && !reactionCounts[showAnnouncementDetail.id] ? (
+                    <div style={{ display: 'grid', placeItems: 'center', padding: 12 }}><Loader2 className="animate-spin" style={{ width: 20, height: 20, color: 'var(--kw-p)' }} /></div>
+                  ) : (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                      {ANNOUNCEMENT_REACTION_EMOJIS.map(emoji => {
+                        const { count, mine } = getReactionEntry(showAnnouncementDetail.id, emoji);
+                        return (
+                          <button
+                            key={emoji}
+                            onClick={() => toggleAnnouncementReaction(showAnnouncementDetail.id, emoji)}
+                            disabled={!!reactingKey}
+                            aria-pressed={mine}
+                            style={{
+                              display: 'flex', alignItems: 'center', gap: 6, height: 40, padding: '0 14px', borderRadius: 999,
+                              background: mine ? 'var(--kw-p-soft)' : 'var(--kw-soft)',
+                              boxShadow: mine ? 'inset 0 0 0 1.5px var(--kw-p)' : 'none',
+                              opacity: reactingKey ? 0.6 : 1,
+                            }}
+                          >
+                            <span style={{ fontSize: 18, lineHeight: 1.3 }}>{emoji}</span>
+                            <span className="kw-num" style={{ fontSize: 13, fontWeight: 700, color: mine ? 'var(--kw-p)' : 'var(--kw-sub)' }}>{count}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-                )}
-              </div>
               )}
 
               {/* 既読状況（管理者のみ） */}
               {currentUserRole === 'admin' && showAnnouncementDetail.is_approved && (
-                <div className="mt-4 pt-4" style={{ borderTop: '1px solid #e5e7eb' }}>
-                  <div className="flex items-center justify-between mb-2">
-                    <p className="text-gray-500 text-sm">既読状況</p>
+                <div className="kw-field">
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <div className="kw-label">既読状況</div>
                     {readStatus && readStatus.announcementId === showAnnouncementDetail.id && (
-                      <p className="text-gray-900 text-sm">{readStatus.readCount} / {readStatus.totalMembers} 人</p>
+                      <span className="kw-sub kw-num">{readStatus.readCount} / {readStatus.totalMembers} 人</span>
                     )}
                   </div>
                   {readStatusLoading && !readStatus ? (
-                    <div className="flex items-center justify-center py-4"><Loader2 className="w-5 h-5 animate-spin text-blue-500" /></div>
+                    <div style={{ display: 'grid', placeItems: 'center', padding: 12 }}><Loader2 className="animate-spin" style={{ width: 20, height: 20, color: 'var(--kw-p)' }} /></div>
                   ) : !readStatus || readStatus.announcementId !== showAnnouncementDetail.id ? (
-                    <div className="flex items-center justify-between">
-                      <p className="text-gray-500 text-xs">既読状況を取得できませんでした</p>
-                      <button onClick={() => fetchAnnouncementReadStatus(showAnnouncementDetail.id)} className="text-blue-600 text-xs">再読み込み</button>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      <span className="kw-sub">既読状況を取得できませんでした</span>
+                      <button className="kw-btn is-text is-sm" onClick={() => fetchAnnouncementReadStatus(showAnnouncementDetail.id)}>再読み込み</button>
                     </div>
                   ) : (
                     <>
-                      <div className="rounded-full overflow-hidden" style={{ height: '6px', backgroundColor: '#e5e7eb' }}>
-                        <div style={{
-                          height: '100%',
-                          width: `${readStatus.totalMembers > 0 ? Math.round((readStatus.readCount / readStatus.totalMembers) * 100) : 0}%`,
-                          backgroundColor: 'var(--color-blue-500)',
-                          borderRadius: '9999px',
-                          transition: 'width 0.2s ease',
-                        }} />
+                      <div className="kw-seg">
+                        <button className={readStatusTab === 'read' ? 'is-on' : ''} onClick={() => setReadStatusTab('read')}>既読 {readStatus.readCount}</button>
+                        <button className={readStatusTab === 'unread' ? 'is-on' : ''} onClick={() => setReadStatusTab('unread')}>未読 {readStatus.unread.length}</button>
                       </div>
-                      <div className="flex items-center mt-2" style={{ gap: '8px' }}>
-                        <button
-                          onClick={() => setReadStatusTab('read')}
-                          className="rounded-full"
-                          style={{
-                            padding: '4px 12px', fontSize: '12px', lineHeight: 1.4,
-                            backgroundColor: readStatusTab === 'read' ? 'var(--color-blue-500)' : '#f3f4f6',
-                            color: readStatusTab === 'read' ? '#ffffff' : '#6b7280',
-                          }}
-                        >既読 {readStatus.readCount}</button>
-                        <button
-                          onClick={() => setReadStatusTab('unread')}
-                          className="rounded-full"
-                          style={{
-                            padding: '4px 12px', fontSize: '12px', lineHeight: 1.4,
-                            backgroundColor: readStatusTab === 'unread' ? 'var(--color-blue-500)' : '#f3f4f6',
-                            color: readStatusTab === 'unread' ? '#ffffff' : '#6b7280',
-                          }}
-                        >未読 {readStatus.unread.length}</button>
-                      </div>
-                      <div className="mt-2 overflow-y-auto" style={{ maxHeight: '176px' }}>
+                      <div key={readStatusTab} className="kw-swap">
                         {readStatusTab === 'read' ? (
                           readStatus.readers.length === 0 ? (
-                            <p className="text-gray-500 text-xs py-2">まだ誰も読んでいません</p>
+                            <div className="kw-sub" style={{ padding: '8px 0' }}>まだ誰も読んでいません</div>
                           ) : (
-                            <div className="space-y-1">
+                            <div className="kw-group" style={{ background: 'var(--kw-soft)' }}>
                               {readStatus.readers.map(r => (
-                                <div key={r.userId} className="flex items-center justify-between bg-gray-50 rounded-lg px-3" style={{ paddingTop: '6px', paddingBottom: '6px', gap: '8px' }}>
-                                  <span className="text-gray-900 text-sm truncate min-w-0">{r.name}</span>
-                                  <span className="text-gray-400 text-xs flex-shrink-0">{formatAnnouncementTime(r.readAt)}</span>
+                                <div key={r.userId} className="kw-row">
+                                  <div className="kw-row-main"><b className="kw-ellip">{r.name}</b></div>
+                                  <span className="kw-sub" style={{ flex: 'none' }}>{formatAnnouncementTime(r.readAt)}</span>
                                 </div>
                               ))}
                             </div>
                           )
                         ) : (
                           readStatus.unread.length === 0 ? (
-                            <p className="text-gray-500 text-xs py-2">全員が既読です</p>
+                            <div className="kw-sub" style={{ padding: '8px 0' }}>全員が既読です</div>
                           ) : (
-                            <div className="space-y-1">
+                            <div className="kw-group" style={{ background: 'var(--kw-soft)' }}>
                               {readStatus.unread.map(u => (
-                                <div key={u.userId} className="flex items-center bg-gray-50 rounded-lg px-3" style={{ paddingTop: '6px', paddingBottom: '6px', gap: '8px' }}>
-                                  <span className="w-2 h-2 bg-red-500 rounded-full flex-shrink-0"></span>
-                                  <span className="text-gray-900 text-sm truncate min-w-0">{u.name}</span>
+                                <div key={u.userId} className="kw-row">
+                                  <div className="kw-row-main"><b className="kw-ellip">{u.name}</b></div>
                                 </div>
                               ))}
                             </div>
@@ -1996,44 +1960,44 @@ export function Dashboard({
                 </div>
               )}
             </div>
-            <div className="flex gap-2 p-6 pt-4 border-t border-gray-200 flex-shrink-0" style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))' }}>
-              {!showAnnouncementDetail.is_approved && currentUserRole === 'admin' && (
-                <>
-                  <button onClick={() => { handleApproveAnnouncement(showAnnouncementDetail.id); setShowAnnouncementDetail(null); }}
-                    className="flex-1 px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg flex items-center justify-center gap-2"><Check className="w-4 h-4" />承認</button>
-                  <button onClick={() => { handleRejectAnnouncement(showAnnouncementDetail.id); setShowAnnouncementDetail(null); }}
-                    className="flex-1 px-4 py-2 bg-red-500 text-white rounded-lg flex items-center justify-center gap-2"><X className="w-4 h-4" />却下</button>
-                </>
-              )}
-              {showAnnouncementDetail.is_approved && (currentUserRole === 'admin' || showAnnouncementDetail.created_by === userId) && (
-                <button onClick={() => handleDeleteAnnouncement(showAnnouncementDetail.id)} className="px-4 py-2 text-red-600 hover:bg-red-50 rounded-lg flex items-center gap-2"><Trash2 className="w-4 h-4" />削除</button>
-              )}
-              <button onClick={() => setShowAnnouncementDetail(null)} className="flex-1 px-4 py-2 border-2 border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50">閉じる</button>
-            </div>
+            {!showAnnouncementDetail.is_approved && currentUserRole === 'admin' && (
+              <div style={{ display: 'flex', gap: 10 }}>
+                <button className="kw-btn is-danger" style={{ flex: 1 }} onClick={() => { handleRejectAnnouncement(showAnnouncementDetail.id); setShowAnnouncementDetail(null); }}>却下</button>
+                <button className="kw-btn is-primary" style={{ flex: 1 }} onClick={() => { handleApproveAnnouncement(showAnnouncementDetail.id); setShowAnnouncementDetail(null); }}>承認</button>
+              </div>
+            )}
+            {showAnnouncementDetail.is_approved && (currentUserRole === 'admin' || showAnnouncementDetail.created_by === userId) && (
+              <button className="kw-btn is-text is-block" style={{ color: 'var(--kw-ng)' }} onClick={() => handleDeleteAnnouncement(showAnnouncementDetail.id)}><Trash2 style={{ width: 18, height: 18 }} />削除</button>
+            )}
           </div>
-        </div>
-      )}
+        </div>, document.body)}
 
       {/* ===== その他タブの各機能画面（ルート直下のフルスクリーンオーバーレイ） =====
           iOS Safari では will-change/overflow を持つ祖先の内側の position:fixed が
           ビューポート基準にならずヘッダーが残るため、議事録/部門メンバーと同階層
           （ルート直下）で描画する。上余白は全機能で「safe-area + 16px」に統一。 */}
       {activeTab === 'more' && moreSubView === 'accounting' && (
-        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 16px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', bottom: keyboardOpen || inAccountingSub ? 0 : 'calc(66px + env(safe-area-inset-bottom, 0px))', paddingBottom: keyboardOpen || inAccountingSub ? 'env(safe-area-inset-bottom, 0px)' : 0, overscrollBehavior: 'contain' }}>
           <AccountingManagement
+            key={`accounting-${fiscal.viewYear ?? 'now'}`}
+            fiscal={fiscal}
+            onOpenFiscalYear={openFiscalYear}
             organizationName={organizationName}
             organizationId={organizationId}
             currentUserId={userId}
             currentUserName={userName}
             currentUserRole={currentUserRole}
             onBack={() => window.history.back()}
+            headerLeft={orgSwitchButton}
+            headerRight={headerActions}
+            onModalOpenChange={setInAccountingSub}
             initialExpenseId={initialExpenseId}
             onInitialExpenseHandled={() => setInitialExpenseId(null)}
           />
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'survey' && (
-        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 16px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <Survey
             organizationName={organizationName}
             organizationId={organizationId}
@@ -2053,12 +2017,11 @@ export function Dashboard({
             initialSurveyId={initialSurveyId}
             onInitialSurveyHandled={() => setInitialSurveyId(null)}
             organizationMembers={members.map(m => ({ id: m.id, name: m.name }))}
-            crossOrgMemberGroups={crossOrgMemberGroups}
           />
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'equipment' && (
-        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 16px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <EquipmentManagement
             organizationName={organizationName}
             organizationId={organizationId}
@@ -2069,12 +2032,8 @@ export function Dashboard({
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'manual' && (
-        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
-          <div className="px-4 py-4">
-            <button onClick={() => window.history.back()} className="mb-3 flex items-center text-gray-600 hover:text-gray-900 text-sm">
-              <ArrowLeft className="w-4 h-4 mr-1" />戻る
-            </button>
-            <ManualManagement
+        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+          <ManualManagement
               organizationName={organizationName}
               organizationId={organizationId}
               organizationMembers={members}
@@ -2082,16 +2041,11 @@ export function Dashboard({
               currentUserRole={currentUserRole}
               onModalOpenChange={setInManualModal}
             />
-          </div>
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'schedule' && (
-        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
-          <div className="px-4 py-4">
-            <button onClick={() => window.history.back()} className="mb-3 flex items-center text-gray-600 hover:text-gray-900 text-sm">
-              <ArrowLeft className="w-4 h-4 mr-1" />戻る
-            </button>
-            <ScheduleAdjustment
+        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+          <ScheduleAdjustment
               organizationName={organizationName}
               organizationId={organizationId}
               currentUserId={userId}
@@ -2099,7 +2053,6 @@ export function Dashboard({
               currentUserRole={currentUserRole}
               onBack={() => window.history.back()}
             />
-          </div>
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'drive' && (
@@ -2145,7 +2098,7 @@ export function Dashboard({
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'members' && (
-        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 16px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <MemberManagement
             organizationName={organizationName}
             organizationId={organizationId}
@@ -2159,7 +2112,7 @@ export function Dashboard({
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'settings' && (
-        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 16px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <SettingsComponent
             organizationName={organizationName}
             organizationId={organizationId}
@@ -2174,7 +2127,7 @@ export function Dashboard({
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'adminSettings' && currentUserRole === 'admin' && (
-        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 16px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <SettingsComponent
             mode="admin"
             organizationName={organizationName}
@@ -2192,9 +2145,10 @@ export function Dashboard({
 
       {/* 議事録機能（全団体共通、フルスクリーンオーバーレイ） */}
       {showMeetingMinutes && (
-        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
-          <div className="px-4 py-4">
-            <MeetingMinutes
+        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+          <MeetingMinutes
+              fiscal={fiscal}
+              onOpenFiscalYear={openFiscalYear}
               organizationId={organizationId}
               organizationName={organizationName}
               currentUserId={userId}
@@ -2202,20 +2156,17 @@ export function Dashboard({
               onBack={() => window.history.back()}
               onModalOpenChange={setInMeetingMinutesModal}
             />
-          </div>
         </div>
       )}
 
       {/* 部門別メンバー一覧（部門が1つ以上登録されている団体、フルスクリーンオーバーレイ） */}
       {showDeptMembers && (
-        <div className="fixed inset-0 z-40 bg-gray-50 overflow-y-auto animate-view-enter" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
-          <div className="px-4 py-4">
-            <DepartmentMembers
+        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+          <DepartmentMembers
               organizationId={organizationId}
               onBack={() => window.history.back()}
               onModalOpenChange={setInDeptMembersSubView}
             />
-          </div>
         </div>
       )}
     </div>

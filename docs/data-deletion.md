@@ -33,6 +33,7 @@
 | budget_items / expense_requests / expense_categories | organization_id | 会計 |
 | expense_purchases / expense_receipts | organization_id | 会計 (領収書メタ。画像は Storage) |
 | income_reports / income_receipts / income_receipt_settings | organization_id | 会計 |
+| organization_fiscal_years | organization_id | 年度の一覧 (migration 044) |
 | chat_messages / chat_groups | organization_id | |
 | user_stamps | organization_id | |
 | schedule_polls | organization_id | |

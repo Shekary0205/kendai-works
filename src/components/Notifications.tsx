@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
-import { Bell, X, MessageSquare, Calendar, Users, CheckCircle, Trash2 } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Bell, X, MessageSquare, Calendar, Users, CheckCircle, Trash2, ChevronLeft, CheckCheck, MoreHorizontal, Check } from 'lucide-react';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
+import { useAnimatedModal } from '../hooks/useAnimatedModal';
 
 export interface Notification {
   id: string;
@@ -25,184 +27,152 @@ interface NotificationsProps {
 
 export function Notifications({ notifications, onMarkAsRead, onMarkAllAsRead, onDelete, onClose, onNotificationClick }: NotificationsProps) {
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
+  const [menuTarget, setMenuTarget] = useState<Notification | null>(null);
   useBackButtonClose(true, onClose);
+  const menu = useAnimatedModal(menuTarget !== null, () => setMenuTarget(null));
 
   const getIcon = (type: Notification['type']) => {
     switch (type) {
       case 'chat_message':
       case 'message':
-        return <MessageSquare className="w-5 h-5 text-blue-600" />;
       case 'task_comment':
       case 'comment':
-        return <MessageSquare className="w-5 h-5 text-green-600" />;
+        return <MessageSquare />;
       case 'task_assigned':
       case 'task':
-        return <CheckCircle className="w-5 h-5 text-indigo-600" />;
+        return <CheckCircle />;
       case 'schedule':
-        return <Calendar className="w-5 h-5 text-purple-600" />;
+        return <Calendar />;
       case 'member':
-        return <Users className="w-5 h-5 text-orange-600" />;
+        return <Users />;
       default:
-        return <Bell className="w-5 h-5 text-gray-600" />;
+        return <Bell />;
     }
   };
 
-  const filteredNotifications = notifications.filter(n => 
+  const filteredNotifications = notifications.filter(n =>
     filter === 'all' || (filter === 'unread' && !n.read)
   );
 
   const unreadCount = notifications.filter(n => !n.read).length;
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div
-        className="absolute inset-0 bg-black bg-opacity-50 animate-modal-fade-in"
-        onClick={onClose}
-      />
-      <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[85vh] overflow-hidden relative z-10 flex flex-col animate-modal-slide-up">
-        {/* ヘッダー */}
-        <div className="sticky top-0 bg-white border-b border-gray-200 px-4 sm:px-6 py-4">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-3">
-              <div className="p-2 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-lg">
-                <Bell className="w-6 h-6 text-white" />
-              </div>
-              <div>
-                <h3 className="text-gray-900">通知</h3>
-                {unreadCount > 0 && (
-                  <p className="text-gray-600 text-sm">{unreadCount}件の未読通知</p>
+  // シートの表示中に一覧が更新されても対象の最新状態を使う
+  const menuItem = menuTarget ? (notifications.find(n => n.id === menuTarget.id) || menuTarget) : null;
+
+  return createPortal(
+    <div className="kw kw-enter" style={{ position: 'fixed', top: 0, left: 0, right: 0, height: '100dvh', zIndex: 60, paddingTop: 'env(safe-area-inset-top, 0px)', overflow: 'hidden' }}>
+      <header className="kw-top is-sub">
+        <button className="kw-icon-btn" aria-label="戻る" onClick={onClose}><ChevronLeft /></button>
+        <h1>通知</h1>
+        {unreadCount > 0 ? (
+          <button className="kw-icon-btn" aria-label="すべて既読にする" onClick={onMarkAllAsRead}><CheckCheck /></button>
+        ) : (
+          <span className="kw-top-space" />
+        )}
+      </header>
+
+      <main className="kw-body" style={{ gap: 16, overflowY: 'auto', minHeight: 0, maxWidth: 672, width: '100%', margin: '0 auto', paddingBottom: 'calc(32px + env(safe-area-inset-bottom, 0px))' }}>
+        <div className="kw-seg">
+          <button className={filter === 'all' ? 'is-on' : ''} onClick={() => setFilter('all')}>
+            すべて {notifications.length}
+          </button>
+          <button className={filter === 'unread' ? 'is-on' : ''} onClick={() => setFilter('unread')}>
+            未読 {unreadCount}
+          </button>
+        </div>
+
+        {filteredNotifications.length === 0 ? (
+          <div className="kw-card kw-swap" key="empty" style={{ alignItems: 'center', padding: '40px 20px' }}>
+            <span className="kw-ic" style={{ width: 56, height: 56 }}><Bell /></span>
+            <p className="kw-sub">{filter === 'unread' ? '未読の通知はありません' : '通知はありません'}</p>
+          </div>
+        ) : (
+          <div className="kw-group kw-swap" key={filter}>
+            {filteredNotifications.map((notification) => (
+              <div
+                key={notification.id}
+                className="kw-row"
+                role="button"
+                tabIndex={0}
+                style={{ cursor: 'pointer', alignItems: 'center' }}
+                onClick={() => {
+                  if (!notification.read) {
+                    onMarkAsRead(notification.id);
+                  }
+                  if (onNotificationClick) {
+                    onNotificationClick(notification);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && e.target === e.currentTarget) e.currentTarget.click();
+                }}
+              >
+                <span className={`kw-ic${!notification.read ? ' is-p' : ''}`}>{getIcon(notification.type)}</span>
+                <span className="kw-row-main">
+                  <b className="kw-ellip">{notification.title}</b>
+                  <span className="kw-ellip">{notification.description}</span>
+                  <span className="kw-ellip">
+                    {notification.sender ? `送信者: ${notification.sender} ・ ` : ''}{formatTimestamp(notification.timestamp)}
+                  </span>
+                </span>
+                {!notification.read && <span className="kw-unread" aria-label="未読" />}
+                {notification.read ? (
+                  <button
+                    className="kw-icon-btn is-bare"
+                    aria-label="削除"
+                    style={{ marginRight: -10, color: 'var(--kw-sub)' }}
+                    onClick={(e) => { e.stopPropagation(); onDelete(notification.id); }}
+                  >
+                    <Trash2 />
+                  </button>
+                ) : (
+                  <button
+                    className="kw-icon-btn is-bare"
+                    aria-label="この通知の操作"
+                    style={{ marginRight: -10 }}
+                    onClick={(e) => { e.stopPropagation(); setMenuTarget(notification); }}
+                  >
+                    <MoreHorizontal />
+                  </button>
                 )}
               </div>
-            </div>
-            <button
-              onClick={onClose}
-              className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
-            >
-              <X className="w-5 h-5 text-gray-600" />
-            </button>
+            ))}
           </div>
+        )}
+      </main>
 
-          {/* フィルターとアクション */}
-          <div className="flex items-center justify-between gap-4">
-            <div className="flex gap-2">
-              <button
-                onClick={() => setFilter('all')}
-                className={`px-4 py-2 rounded-lg transition-colors text-sm ${
-                  filter === 'all'
-                    ? 'bg-blue-500 text-white'
-                    : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                }`}
-              >
-                すべて ({notifications.length})
-              </button>
-              <button
-                onClick={() => setFilter('unread')}
-                className={`px-4 py-2 rounded-lg transition-colors text-sm ${
-                  filter === 'unread'
-                    ? 'bg-blue-500 text-white'
-                    : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                }`}
-              >
-                未読 ({unreadCount})
-              </button>
+      {menu.render && menuItem && createPortal(
+        <div className={`kw${menu.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 70, background: 'transparent', overflow: 'visible' }}>
+          <button className="kw-scrim" aria-label="閉じる" onClick={menu.requestClose} />
+          <div className="kw-sheet" style={{ gap: 16, maxHeight: '90%', paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+            <span className="kw-grab" />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <h2 className="kw-ellip" style={{ flex: 1 }}>{menuItem.title}</h2>
+              <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={menu.requestClose}><X /></button>
             </div>
-            {unreadCount > 0 && (
-              <button
-                onClick={onMarkAllAsRead}
-                className="text-blue-600 hover:text-blue-700 text-sm whitespace-nowrap"
-              >
-                すべて既読にする
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* 通知リスト */}
-        <div className="flex-1 overflow-y-auto">
-          {filteredNotifications.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-12 px-4">
-              <div className="p-4 bg-gray-100 rounded-full mb-4">
-                <Bell className="w-8 h-8 text-gray-400" />
-              </div>
-              <p className="text-gray-600 text-center">
-                {filter === 'unread' ? '未読の通知はありません' : '通知はありません'}
-              </p>
-            </div>
-          ) : (
-            <div className="divide-y divide-gray-200">
-              {filteredNotifications.map((notification) => (
-                <div
-                  key={notification.id}
-                  className={`p-4 sm:p-6 transition-colors hover:bg-gray-50 cursor-pointer ${
-                    !notification.read ? 'bg-blue-50' : ''
-                  }`}
-                  onClick={() => {
-                    if (!notification.read) {
-                      onMarkAsRead(notification.id);
-                    }
-                    if (onNotificationClick) {
-                      onNotificationClick(notification);
-                    }
-                  }}
+            <div className="kw-group" style={{ background: 'var(--kw-soft)' }}>
+              {!menuItem.read && (
+                <button
+                  className="kw-row"
+                  onClick={() => { onMarkAsRead(menuItem.id); menu.requestClose(); }}
                 >
-                  <div className="flex gap-4">
-                    {/* アイコン */}
-                    <div className="flex-shrink-0 mt-1">
-                      <div className={`p-2 rounded-lg ${
-                        !notification.read ? 'bg-white' : 'bg-gray-100'
-                      }`}>
-                        {getIcon(notification.type)}
-                      </div>
-                    </div>
-
-                    {/* コンテンツ */}
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-start justify-between gap-2 mb-1">
-                        <h4 className={`text-gray-900 ${!notification.read ? '' : ''}`}>
-                          {notification.title}
-                        </h4>
-                        {!notification.read && (
-                          <div className="w-2 h-2 bg-blue-600 rounded-full flex-shrink-0 mt-2" />
-                        )}
-                      </div>
-                      <p className="text-gray-600 text-sm mb-2 line-clamp-2">
-                        {notification.description}
-                      </p>
-                      {notification.sender && (
-                        <p className="text-gray-500 text-xs mb-2">
-                          送信者: {notification.sender}
-                        </p>
-                      )}
-                      <div className="flex items-center justify-between gap-4">
-                        <p className="text-gray-500 text-xs">
-                          {formatTimestamp(notification.timestamp)}
-                        </p>
-                        <div className="flex items-center gap-2">
-                          {!notification.read && (
-                            <button
-                              onClick={(e) => { e.stopPropagation(); onMarkAsRead(notification.id); }}
-                              className="text-blue-600 hover:text-blue-700 text-xs"
-                            >
-                              既読にする
-                            </button>
-                          )}
-                          <button
-                            onClick={(e) => { e.stopPropagation(); onDelete(notification.id); }}
-                            className="p-1 text-gray-400 hover:text-red-600 transition-colors"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              ))}
+                  <Check />
+                  <span className="kw-row-main"><b>既読にする</b></span>
+                </button>
+              )}
+              <button
+                className="kw-row"
+                style={{ color: 'var(--kw-ng)' }}
+                onClick={() => { onDelete(menuItem.id); menu.requestClose(); }}
+              >
+                <Trash2 />
+                <span className="kw-row-main"><b>削除</b></span>
+              </button>
             </div>
-          )}
-        </div>
-      </div>
-    </div>
+          </div>
+        </div>, document.body)}
+    </div>,
+    document.body
   );
 }
 
@@ -233,16 +203,15 @@ interface NotificationBadgeProps {
 
 export function NotificationBadge({ count, onClick }: NotificationBadgeProps) {
   return (
-    <button
-      onClick={onClick}
-      className="relative p-2 hover:bg-gray-100 rounded-lg transition-colors"
-    >
-      <Bell className="w-6 h-6 text-gray-700" />
-      {count > 0 && (
-        <span className="absolute -top-1 -right-1 w-5 h-5 bg-red-500 text-white text-xs rounded-full flex items-center justify-center">
-          {count > 9 ? '9+' : count}
-        </span>
-      )}
-    </button>
+    <span className="kw" style={{ width: 'auto', background: 'transparent', overflow: 'visible', display: 'inline-flex' }}>
+      <button className="kw-icon-btn" onClick={onClick} aria-label={count > 0 ? `通知 ${count}件` : '通知'}>
+        <Bell />
+        {count > 0 && (
+          <span className="kw-badge" style={{ position: 'absolute', top: 2, right: 0 }}>
+            {count > 9 ? '9+' : count}
+          </span>
+        )}
+      </button>
+    </span>
   );
 }

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Plus, X, Search, FileText, Download, Trash2, Loader2, Users, Lock, Globe, Filter, Upload, Eye, Tag } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Plus, X, Search, FileText, Download, Trash2, Loader2, Users, Lock, Globe, Upload, Eye, Tag, ChevronLeft, MoreHorizontal, Check } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -61,6 +62,9 @@ const SHARE_TYPES = [
   { value: 'specific', label: '特定メンバー', icon: Users, description: '選択したメンバーのみ' },
 ];
 
+// 画面の土台 (灰色の背景・スクロールは Dashboard 側の包みが持つ)
+const kwRoot: React.CSSProperties = { overflow: 'visible', minHeight: '100%', maxWidth: 672, margin: '0 auto', background: 'transparent' };
+
 export function ManualManagement({
   organizationName,
   organizationId,
@@ -83,6 +87,10 @@ export function ManualManagement({
   const [showDeleteCategoryConfirm, setShowDeleteCategoryConfirm] = useState(false);
   const [deleteCategoryTarget, setDeleteCategoryTarget] = useState<ManualCategory | null>(null);
   const [downloading, setDownloading] = useState<string | null>(null);
+  // 「…」の操作シート
+  const [showMenu, setShowMenu] = useState(false);
+  const [menuTarget, setMenuTarget] = useState<Manual | null>(null);
+  const menuModal = useAnimatedModal(showMenu, () => setShowMenu(false));
   const supabaseRef = useRef<ReturnType<typeof createClient> | null>(null);
 
   // supabaseクライアントを遅延初期化
@@ -664,196 +672,145 @@ export function ManualManagement({
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-[400px]">
-        <div className="text-center">
-          <Loader2 className="w-8 h-8 animate-spin text-blue-600 mx-auto mb-2" />
-          <p className="text-gray-600">マニュアルを読み込み中...</p>
-        </div>
+      <div className="kw" style={{ ...kwRoot, alignItems: 'center', justifyContent: 'center', minHeight: 400 }}>
+        <Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} />
+        <p className="kw-sub" style={{ marginTop: 8 }}>マニュアルを読み込み中...</p>
       </div>
     );
   }
 
+  const menuManual = menuTarget;
+  const menuRow: React.CSSProperties = { width: '100%', textAlign: 'left' };
+  const menuIconStyle: React.CSSProperties = { width: 20, height: 20, flex: 'none' };
+  const closeMenuThen = (fn: () => void) => { setShowMenu(false); fn(); };
+
   return (
-    <div className="space-y-6">
-      {/* ヘッダー */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h2 className="text-gray-900">マニュアル</h2>
-          <p className="text-gray-600 mt-1">{organizationName}の共有文書</p>
-        </div>
-        <div className="flex gap-2">
-          {/* カテゴリの追加は管理者・書記のみ（サーバー側でも制限） */}
-          {canManageCategories && (
-          <button
-            onClick={() => setShowCategoryModal(true)}
-            className="inline-flex items-center gap-2 px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-all"
-          >
-            <Tag className="w-4 h-4" />
-            カテゴリ管理
-          </button>
-          )}
-          <button
-            onClick={() => setShowAddModal(true)}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md"
-          >
-            <Plus className="w-5 h-5" />
-            マニュアルを追加
-          </button>
-        </div>
-      </div>
+    <div className="kw kw-enter" style={kwRoot}>
+      <header className="kw-top is-sub">
+        <button className="kw-icon-btn" aria-label="戻る" onClick={() => window.history.back()}><ChevronLeft /></button>
+        <h1>マニュアル</h1>
+        {/* カテゴリの追加は管理者・書記のみ（サーバー側でも制限） */}
+        {canManageCategories ? (
+          <button className="kw-icon-btn" aria-label="カテゴリ管理" onClick={() => setShowCategoryModal(true)}><Tag /></button>
+        ) : <span className="kw-top-space" />}
+      </header>
 
-      {/* 検索・フィルター */}
-      <div className="bg-white rounded-2xl shadow-lg p-4">
-        <div className="flex flex-col sm:flex-row gap-4">
-          {/* 検索 */}
-          <div className="flex-1 relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="タイトルや説明で検索..."
-              className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-          </div>
+      <main className="kw-body" style={{ gap: 14 }}>
+        <span className="kw-sub" style={{ padding: '0 4px' }}>{organizationName}の共有文書</span>
 
-          {/* カテゴリフィルター */}
-          <div className="flex flex-wrap gap-2 items-center">
-            <Filter className="w-4 h-4 text-gray-500" />
+        {/* 検索 */}
+        <div className="kw-search">
+          <Search />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="タイトルや説明で検索"
+            aria-label="検索"
+          />
+        </div>
+
+        {/* カテゴリフィルター */}
+        <div className="kw-chips is-white is-scroll" style={{ marginRight: -16, paddingRight: 16 }}>
+          <button className={`kw-chip${filterCategory === null ? ' is-on' : ''}`} aria-pressed={filterCategory === null} onClick={() => setFilterCategory(null)}>すべて</button>
+          {categories.map(cat => (
             <button
-              onClick={() => setFilterCategory(null)}
-              className={`px-3 py-1.5 rounded-lg text-sm transition-colors ${
-                filterCategory === null
-                  ? 'bg-blue-500 text-white'
-                  : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-              }`}
+              key={cat.id}
+              className={`kw-chip${filterCategory === cat.id ? ' is-on' : ''}`}
+              aria-pressed={filterCategory === cat.id}
+              onClick={() => setFilterCategory(cat.id)}
             >
-              すべて
+              <span className="kw-color" style={{ background: cat.color }} />
+              {cat.name}
             </button>
-            {categories.map(cat => (
-              <button
-                key={cat.id}
-                onClick={() => setFilterCategory(cat.id)}
-                className={`px-3 py-1.5 rounded-lg text-sm transition-colors ${
-                  filterCategory === cat.id
-                    ? 'text-white'
-                    : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                }`}
-                style={filterCategory === cat.id ? { backgroundColor: cat.color } : undefined}
-              >
-                {cat.name}
-              </button>
-            ))}
-          </div>
+          ))}
         </div>
-      </div>
 
-      {/* マニュアル一覧 */}
-      <div className="bg-white rounded-2xl shadow-lg p-6">
+        {/* マニュアル一覧 */}
         {manuals.length === 0 ? (
-          <div className="text-center py-12">
-            <div className="inline-flex items-center justify-center w-16 h-16 bg-gray-100 rounded-full mb-4">
-              <FileText className="w-8 h-8 text-gray-400" />
-            </div>
-            <p className="text-gray-600">マニュアルがありません</p>
-            <p className="text-gray-400 text-sm mt-1">
-              「マニュアルを追加」ボタンから追加してください
-            </p>
+          <div className="kw-card" style={{ alignItems: 'center', textAlign: 'center', padding: '40px 20px', gap: 10 }}>
+            <span className="kw-ic"><FileText /></span>
+            <b>マニュアルがありません</b>
+            <span className="kw-sub">「マニュアルを追加」から追加できます</span>
           </div>
         ) : (
-          <div className="grid gap-4">
+          <div className="kw-group">
             {manuals.map(manual => {
               const categoryInfo = getCategoryInfo(manual.category);
-              const canDelete = manual.created_by === currentUserId || currentUserRole === 'admin';
+              const shareLabel = SHARE_TYPES.find(t => t.value === manual.share_type)?.label;
 
               return (
                 <div
                   key={manual.id}
+                  className="kw-row kw-press"
                   onClick={() => handleManualClick(manual)}
-                  className="flex items-start gap-4 p-4 rounded-lg bg-gray-50 hover:bg-gray-100 transition-colors cursor-pointer"
+                  style={{ cursor: 'pointer', alignItems: 'flex-start' }}
                 >
-                  {/* アイコン */}
-                  <div
-                    className="flex-shrink-0 w-12 h-12 rounded-lg flex items-center justify-center"
-                    style={{ backgroundColor: categoryInfo.color }}
-                  >
-                    <FileText className="w-6 h-6 text-white" />
-                  </div>
-
-                  {/* 情報 */}
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 mb-1 flex-wrap">
-                      <h3 className="font-medium text-gray-900">{manual.title}</h3>
-                      <span
-                        className="px-2 py-0.5 rounded-full text-xs text-white"
-                        style={{ backgroundColor: categoryInfo.color }}
-                      >
-                        {categoryInfo.name}
-                      </span>
-                    </div>
+                  <span className="kw-ic" style={{ background: `${categoryInfo.color}22`, color: categoryInfo.color }}>
+                    <FileText />
+                  </span>
+                  <span className="kw-row-main" style={{ paddingTop: 2 }}>
+                    <b className="kw-ellip">{manual.title}</b>
+                    <span className="kw-ellip">{categoryInfo.name} ・ {shareLabel}</span>
                     {manual.description && (
-                      <p className="text-sm text-gray-500 mb-2 whitespace-pre-wrap break-words">{manual.description}</p>
+                      <span style={{ overflowWrap: 'anywhere', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{manual.description}</span>
                     )}
-                    <div className="flex flex-wrap items-center gap-3 text-xs text-gray-400">
-                      <span className="flex items-center gap-1">
-                        <ShareTypeIcon shareType={manual.share_type} />
-                        {SHARE_TYPES.find(t => t.value === manual.share_type)?.label}
-                      </span>
-                      <span>{manual.file_name}</span>
-                      <span>{formatFileSize(manual.file_size)}</span>
-                      <span>{manual.createdByName}</span>
-                      <span>{formatDate(manual.created_at)}</span>
-                    </div>
-                  </div>
-
-                  {/* アクションボタン */}
-                  <div className="flex items-center gap-2 flex-shrink-0">
-                    {/* スマホ: PDF表示ボタン */}
-                    <button
-                      onClick={(e) => handleViewPdf(manual, e)}
-                      disabled={downloading === manual.id}
-                      className="sm:hidden p-2 text-green-600 hover:bg-green-50 rounded-lg transition-colors disabled:opacity-50"
-                      title="PDFを表示"
-                    >
-                      {downloading === manual.id ? (
-                        <Loader2 className="w-5 h-5 animate-spin" />
-                      ) : (
-                        <Eye className="w-5 h-5" />
-                      )}
-                    </button>
-                    {/* PC: ダウンロードボタン */}
-                    <button
-                      onClick={(e) => handleDownload(manual, e)}
-                      disabled={downloading === manual.id}
-                      className="hidden sm:block p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors disabled:opacity-50"
-                      title="ダウンロード"
-                    >
-                      {downloading === manual.id ? (
-                        <Loader2 className="w-5 h-5 animate-spin" />
-                      ) : (
-                        <Download className="w-5 h-5" />
-                      )}
-                    </button>
-                    {canDelete && (
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setDeleteTarget(manual);
-                          setShowDeleteConfirm(true);
-                        }}
-                        className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                        title="削除"
-                      >
-                        <Trash2 className="w-5 h-5" />
-                      </button>
-                    )}
-                  </div>
+                    <span className="kw-num" style={{ overflowWrap: 'anywhere' }}>
+                      {manual.file_name} ・ {formatFileSize(manual.file_size)} ・ {manual.createdByName} ・ {formatDate(manual.created_at)}
+                    </span>
+                  </span>
+                  <button
+                    className="kw-icon-btn is-bare"
+                    aria-label="このマニュアルの操作"
+                    disabled={downloading === manual.id}
+                    style={{ marginRight: -10, color: '#8A909C' }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setMenuTarget(manual);
+                      setShowMenu(true);
+                    }}
+                  >
+                    {downloading === manual.id ? <Loader2 className="animate-spin" /> : <MoreHorizontal />}
+                  </button>
                 </div>
               );
             })}
           </div>
         )}
+      </main>
+
+      <div className="kw-actionbar" style={{ position: 'sticky', bottom: 0, zIndex: 2, background: 'linear-gradient(to top, var(--kw-bg) 70%, transparent)', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' }}>
+        <button className="kw-btn is-primary" onClick={() => setShowAddModal(true)}><Plus />マニュアルを追加</button>
       </div>
+
+      {/* 「…」の操作: PDF表示・ダウンロード・削除 */}
+      {menuModal.render && menuManual && createPortal(
+        <div className={`kw${menuModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'transparent' }}>
+          <button className="kw-scrim" aria-label="閉じる" onClick={menuModal.requestClose} />
+          <div className="kw-sheet" style={{ gap: 16, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+            <span className="kw-grab" />
+            <h2 className="kw-ellip">{menuManual.title}</h2>
+            <div className="kw-group" style={{ background: 'var(--kw-soft)' }}>
+              <button type="button" className="kw-row" style={menuRow} onClick={() => closeMenuThen(() => handleViewPdf(menuManual))}>
+                <Eye style={menuIconStyle} /><span className="kw-row-main"><b>PDFを表示</b></span>
+              </button>
+              <button type="button" className="kw-row" style={menuRow} onClick={() => closeMenuThen(() => handleDownload(menuManual))}>
+                <Download style={menuIconStyle} /><span className="kw-row-main"><b>ダウンロード</b></span>
+              </button>
+              {(menuManual.created_by === currentUserId || currentUserRole === 'admin') && (
+                <button
+                  type="button"
+                  className="kw-row"
+                  style={{ ...menuRow, color: 'var(--kw-ng)' }}
+                  onClick={() => closeMenuThen(() => { setDeleteTarget(menuManual); setShowDeleteConfirm(true); })}
+                >
+                  <Trash2 style={menuIconStyle} /><span className="kw-row-main"><b>削除</b></span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      , document.body)}
 
       {/* マニュアル追加モーダル */}
       <ManualModal
@@ -909,7 +866,6 @@ export function ManualManagement({
           setDeleteCategoryTarget(null);
         }}
       />
-
     </div>
   );
 }
@@ -943,99 +899,84 @@ function CategoryManageModal({ isOpen, categories, currentUserRole, onClose, onA
 
   if (!render) return null;
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div
-        className={`absolute inset-0 bg-black bg-opacity-50 ${closing ? 'animate-modal-fade-out' : 'animate-modal-fade-in'}`}
-        onClick={requestClose}
-      />
-      <div className={`bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto relative z-10 ${closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}>
-        {/* ヘッダー */}
-        <div className="sticky top-0 bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between">
-          <h3 className="text-gray-900 font-bold">カテゴリ管理</h3>
-          <button
-            onClick={onClose}
-            className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
-          >
-            <X className="w-5 h-5 text-gray-600" />
-          </button>
+  return createPortal(
+    <div className={`kw${closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'transparent' }}>
+      <button className="kw-scrim" aria-label="閉じる" onClick={requestClose} />
+      <div className="kw-sheet" style={{ gap: 16, maxHeight: '90%', paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+        <span className="kw-grab" />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <h2 style={{ flex: 1 }}>カテゴリ管理</h2>
+          <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={requestClose}><X /></button>
         </div>
 
-        <div className="p-6 space-y-6">
+        <div className="kw-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           {/* カテゴリ追加フォーム */}
-          <div className="space-y-3">
-            <label className="block text-gray-700 font-medium">カテゴリを追加</label>
-            {/* カテゴリ名入力 */}
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={newCategoryName}
-                onChange={(e) => setNewCategoryName(e.target.value)}
-                placeholder="カテゴリ名を入力"
-                className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handleAdd();
-                  }
-                }}
-              />
-              <button
-                onClick={handleAdd}
-                disabled={adding || !newCategoryName.trim()}
-                className="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-              >
-                {adding ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-                追加
-              </button>
-            </div>
-            {/* カラー選択 */}
-            <div>
-              <p className="text-sm text-gray-500 mb-2">カラーを選択</p>
-              <div className="flex flex-wrap gap-2">
-                {CATEGORY_COLORS.map(color => (
-                  <button
-                    key={color}
-                    type="button"
-                    onClick={() => setSelectedColor(color)}
-                    className={`w-8 h-8 rounded-full transition-all ${
-                      selectedColor === color ? 'ring-2 ring-offset-2 ring-blue-500 scale-110' : 'hover:scale-105'
-                    }`}
-                    style={{ backgroundColor: color }}
-                  />
-                ))}
-              </div>
+          <div className="kw-field">
+            <div className="kw-label">カテゴリを追加</div>
+            <input
+              type="text"
+              className="kw-input"
+              value={newCategoryName}
+              onChange={(e) => setNewCategoryName(e.target.value)}
+              placeholder="カテゴリ名を入力"
+              aria-label="カテゴリ名"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleAdd();
+                }
+              }}
+            />
+          </div>
+          {/* カラー選択 */}
+          <div className="kw-field">
+            <div className="kw-label">カラーを選択</div>
+            <div className="kw-swatches">
+              {CATEGORY_COLORS.map(color => (
+                <button
+                  key={color}
+                  type="button"
+                  className={`kw-swatch${selectedColor === color ? ' is-on' : ''}`}
+                  aria-label={`カラー ${color}`}
+                  aria-pressed={selectedColor === color}
+                  onClick={() => setSelectedColor(color)}
+                  style={{ background: color, boxShadow: selectedColor === color ? '0 0 0 3px var(--kw-surface), 0 0 0 5px var(--kw-text)' : undefined }}
+                >
+                  {selectedColor === color && <Check />}
+                </button>
+              ))}
             </div>
           </div>
+          <button
+            type="button"
+            className="kw-btn is-tonal is-block"
+            onClick={handleAdd}
+            disabled={adding || !newCategoryName.trim()}
+          >
+            {adding ? <Loader2 className="animate-spin" /> : <Plus />}
+            追加
+          </button>
 
           {/* カテゴリ一覧 */}
-          <div>
-            <label className="block text-gray-700 mb-2 font-medium">
-              カテゴリ一覧（{categories.length}件）
-            </label>
+          <div className="kw-field">
+            <div className="kw-label">カテゴリ一覧（{categories.length}件）</div>
             {categories.length === 0 ? (
-              <p className="text-gray-400 text-sm py-4 text-center">カテゴリがありません</p>
+              <p className="kw-sub" style={{ textAlign: 'center', padding: '12px 0' }}>カテゴリがありません</p>
             ) : (
-              <div className="space-y-2">
+              <div className="kw-group" style={{ background: 'var(--kw-soft)' }}>
                 {categories.map(cat => (
-                  <div
-                    key={cat.id}
-                    className="flex items-center justify-between p-3 bg-gray-50 rounded-lg"
-                  >
-                    <div className="flex items-center gap-3">
-                      <div
-                        className="w-4 h-4 rounded-full flex-shrink-0"
-                        style={{ backgroundColor: cat.color }}
-                      />
-                      <span className="text-gray-900">{cat.name}</span>
-                    </div>
+                  <div key={cat.id} className="kw-row">
+                    <span className="kw-color" style={{ background: cat.color, width: 14, height: 14 }} />
+                    <span className="kw-row-main"><b className="kw-ellip">{cat.name}</b></span>
                     {currentUserRole === 'admin' && (
                       <button
+                        type="button"
+                        className="kw-icon-btn is-bare"
+                        style={{ color: 'var(--kw-ng)', marginRight: -10 }}
                         onClick={() => onDelete(cat)}
-                        className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg transition-colors"
-                        title="カテゴリを削除"
+                        aria-label="カテゴリを削除"
                       >
-                        <Trash2 className="w-4 h-4" />
+                        <Trash2 />
                       </button>
                     )}
                   </div>
@@ -1045,7 +986,8 @@ function CategoryManageModal({ isOpen, categories, currentUserRole, onClose, onA
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 
@@ -1129,212 +1071,178 @@ function ManualModal({ isOpen, organizationMembers, categories, onClose, onSave 
 
   if (!render) return null;
 
-  return (
+  const currentShare = SHARE_TYPES.find(t => t.value === shareType);
+
+  return createPortal(
     <div
-      className={`fixed inset-0 z-50 bg-white flex flex-col ${closing ? 'animate-modal-slide-down' : 'animate-modal-slide-up'}`}
-      style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+      className="kw kw-enter"
+      style={{
+        position: 'fixed', inset: 0, zIndex: 50, overflow: 'hidden',
+        paddingTop: 'env(safe-area-inset-top, 0px)',
+        opacity: closing ? 0 : 1, transition: 'opacity .2s ease',
+      }}
     >
-      {/* ヘッダー */}
-      <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-gray-200 flex-shrink-0">
-        <h3 className="text-gray-900 font-bold">マニュアルを追加</h3>
-        <button
-          onClick={onClose}
-          className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
-        >
-          <X className="w-5 h-5 text-gray-600" />
-        </button>
-      </div>
+      <div style={{ display: 'flex', flexDirection: 'column', width: '100%', maxWidth: 672, margin: '0 auto', flex: 1, minHeight: 0 }}>
+        <header className="kw-top is-sub">
+          <button type="button" className="kw-icon-btn" aria-label="キャンセル" onClick={requestClose}><X /></button>
+          <h1>マニュアルを追加</h1>
+          <span className="kw-top-space" />
+        </header>
 
-      <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-6">
-        <form onSubmit={handleSubmit} className="space-y-4 max-w-2xl mx-auto">
-          {/* タイトル */}
-          <div>
-            <label className="block text-gray-700 mb-2">タイトル *</label>
-            <input
-              type="text"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-              placeholder="マニュアルのタイトル"
-              required
-            />
-          </div>
-
-          {/* 説明 */}
-          <div>
-            <label className="block text-gray-700 mb-2">説明</label>
-            <textarea
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 min-h-[100px]"
-              placeholder="マニュアルの説明（任意）"
-            />
-          </div>
-
-          {/* カテゴリ */}
-          <div>
-            <label className="block text-gray-700 mb-2">カテゴリ *</label>
-            {categories.length === 0 ? (
-              <p className="text-gray-400 text-sm">カテゴリがありません。先に「カテゴリ管理」からカテゴリを追加してください。</p>
-            ) : (
-              <div className="flex flex-wrap gap-2">
-                {categories.map(cat => (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    onClick={() => setCategory(cat.id)}
-                    className={`px-3 py-2 rounded-lg text-sm transition-colors ${
-                      category === cat.id
-                        ? 'text-white'
-                        : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                    }`}
-                    style={category === cat.id ? { backgroundColor: cat.color } : undefined}
-                  >
-                    {cat.name}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* 共有対象 */}
-          <div>
-            <label className="block text-gray-700 mb-2">共有対象 *</label>
-            <div className="space-y-2">
-              {SHARE_TYPES.map(type => {
-                const Icon = type.icon;
-                return (
-                  <label
-                    key={type.value}
-                    className={`flex items-center gap-3 p-3 rounded-lg cursor-pointer border-2 transition-colors ${
-                      shareType === type.value
-                        ? 'border-blue-500 bg-blue-50'
-                        : 'border-gray-200 hover:border-gray-300'
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="shareType"
-                      value={type.value}
-                      checked={shareType === type.value}
-                      onChange={(e) => setShareType(e.target.value)}
-                      className="sr-only"
-                    />
-                    <Icon className={`w-5 h-5 ${shareType === type.value ? 'text-blue-600' : 'text-gray-400'}`} />
-                    <div>
-                      <p className={`font-medium ${shareType === type.value ? 'text-blue-600' : 'text-gray-700'}`}>
-                        {type.label}
-                      </p>
-                      <p className="text-sm text-gray-500">{type.description}</p>
-                    </div>
-                  </label>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* 特定メンバー選択 */}
-          {shareType === 'specific' && (
-            <div>
-              <label className="block text-gray-700 mb-2">
-                共有するメンバー *
-              </label>
-              <div className="border border-gray-300 rounded-lg p-4 max-h-48 overflow-y-auto">
-                {organizationMembers.map((member) => (
-                  <label key={member.id} className="flex items-center py-2 hover:bg-gray-50 cursor-pointer rounded px-2">
-                    <input
-                      type="checkbox"
-                      checked={selectedMembers.includes(member.id)}
-                      onChange={() => toggleMember(member.id)}
-                      className="w-4 h-4 text-blue-600 rounded focus:ring-2 focus:ring-blue-500"
-                    />
-                    <span className="ml-3 text-gray-700">{member.name}</span>
-                  </label>
-                ))}
-              </div>
-              {selectedMembers.length === 0 && (
-                <p className="text-red-500 text-sm mt-1">共有するメンバーを1人以上選択してください</p>
-              )}
-            </div>
-          )}
-
-          {/* ファイルアップロード */}
-          <div>
-            <label className="block text-gray-700 mb-2">PDFファイル *</label>
-            <div
-              className={`border-2 border-dashed rounded-lg p-6 text-center transition-colors ${
-                dragOver ? 'border-blue-500 bg-blue-50' : 'border-gray-300'
-              }`}
-              onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
-              onDragLeave={() => setDragOver(false)}
-              onDrop={handleDrop}
-            >
-              {file ? (
-                <div className="flex items-center justify-center gap-3">
-                  <FileText className="w-8 h-8 text-blue-600" />
-                  <div className="text-left">
-                    <p className="font-medium text-gray-900">{file.name}</p>
-                    <p className="text-sm text-gray-500">
-                      {(file.size / (1024 * 1024)).toFixed(2)} MB
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setFile(null)}
-                    className="p-1 hover:bg-gray-100 rounded"
-                  >
-                    <X className="w-5 h-5 text-gray-500" />
-                  </button>
-                </div>
-              ) : (
-                <>
-                  <Upload className="w-12 h-12 text-gray-400 mx-auto mb-2" />
-                  <p className="text-gray-600 mb-2">
-                    ファイルをドラッグ＆ドロップ
-                  </p>
-                  <p className="text-gray-400 text-sm mb-3">または</p>
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="px-4 py-2 bg-blue-100 text-blue-700 rounded-lg hover:bg-blue-200 transition-colors"
-                  >
-                    ファイルを選択
-                  </button>
-                  <p className="text-gray-400 text-sm mt-2">PDFファイルのみ対応</p>
-                </>
-              )}
+        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+          <main className="kw-body" style={{ gap: 16, overflowY: 'auto', minHeight: 0 }}>
+            {/* タイトル */}
+            <div className="kw-field">
+              <label>タイトル<span className="kw-req">必須</span></label>
               <input
-                ref={fileInputRef}
-                type="file"
-                accept=".pdf,application/pdf"
-                onChange={handleFileChange}
-                className="hidden"
+                type="text"
+                className="kw-input"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="マニュアルのタイトル"
+                required
               />
             </div>
-          </div>
+
+            {/* 説明 */}
+            <div className="kw-field">
+              <label>説明</label>
+              <textarea
+                className="kw-input is-area"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="マニュアルの説明（任意）"
+              />
+            </div>
+
+            {/* カテゴリ */}
+            <div className="kw-field">
+              <div className="kw-label">カテゴリ<span className="kw-req">必須</span></div>
+              {categories.length === 0 ? (
+                <div className="kw-note">カテゴリがありません。先に「カテゴリ管理」から追加してください。</div>
+              ) : (
+                <div className="kw-chips is-white">
+                  {categories.map(cat => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      className={`kw-chip${category === cat.id ? ' is-on' : ''}`}
+                      aria-pressed={category === cat.id}
+                      onClick={() => setCategory(cat.id)}
+                    >
+                      <span className="kw-color" style={{ background: cat.color }} />
+                      {cat.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* 共有対象 */}
+            <div className="kw-field">
+              <div className="kw-label">共有対象<span className="kw-req">必須</span></div>
+              <div className="kw-seg" style={{ background: 'var(--kw-fill)' }}>
+                {SHARE_TYPES.map(type => (
+                  <button
+                    key={type.value}
+                    type="button"
+                    className={shareType === type.value ? 'is-on' : undefined}
+                    aria-pressed={shareType === type.value}
+                    onClick={() => setShareType(type.value)}
+                  >
+                    {type.label}
+                  </button>
+                ))}
+              </div>
+              {currentShare && <span className="kw-hint">{currentShare.description}</span>}
+            </div>
+
+            {/* 特定メンバー選択 */}
+            {shareType === 'specific' && (
+              <div className="kw-field">
+                <div className="kw-label">共有するメンバー<span className="kw-req">必須</span></div>
+                <div className="kw-group" style={{ maxHeight: 240, overflowY: 'auto' }}>
+                  {organizationMembers.map((member) => {
+                    const on = selectedMembers.includes(member.id);
+                    return (
+                      <button
+                        key={member.id}
+                        type="button"
+                        className="kw-row"
+                        style={{ width: '100%', textAlign: 'left' }}
+                        aria-pressed={on}
+                        onClick={() => toggleMember(member.id)}
+                      >
+                        <span className={`kw-check${on ? ' is-on' : ''}`}>{on && <Check />}</span>
+                        <span className="kw-row-main"><b className="kw-ellip">{member.name}</b></span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {selectedMembers.length === 0 && (
+                  <div className="kw-note">共有するメンバーを1人以上選択してください</div>
+                )}
+              </div>
+            )}
+
+            {/* ファイルアップロード */}
+            <div className="kw-field">
+              <div className="kw-label">PDFファイル<span className="kw-req">必須</span></div>
+              <div
+                style={{
+                  borderRadius: 20, background: 'var(--kw-surface)', padding: 20, minHeight: 120,
+                  display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8,
+                  boxShadow: dragOver ? 'inset 0 0 0 2px var(--kw-p)' : undefined,
+                }}
+                onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+                onDragLeave={() => setDragOver(false)}
+                onDrop={handleDrop}
+              >
+                {file ? (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, width: '100%' }}>
+                    <span className="kw-ic is-p"><FileText /></span>
+                    <span className="kw-row-main" style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+                      <b className="kw-ellip" style={{ fontSize: 15 }}>{file.name}</b>
+                      <span className="kw-sub kw-num">{(file.size / (1024 * 1024)).toFixed(2)} MB</span>
+                    </span>
+                    <button type="button" className="kw-icon-btn is-bare" aria-label="ファイルを外す" onClick={() => setFile(null)}>
+                      <X />
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <button type="button" className="kw-btn is-tonal" onClick={() => fileInputRef.current?.click()}>
+                      <Upload />PDFファイルを選ぶ
+                    </button>
+                    <span className="kw-sub">20MBまで</span>
+                  </>
+                )}
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".pdf,application/pdf"
+                  onChange={handleFileChange}
+                  className="hidden"
+                />
+              </div>
+            </div>
+          </main>
 
           {/* 送信ボタン */}
-          <div className="flex justify-end gap-3 pt-4">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-6 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
-            >
-              キャンセル
-            </button>
+          <div className="kw-actionbar" style={{ paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' }}>
             <button
               type="submit"
+              className="kw-btn is-primary"
               disabled={saving || !title.trim() || !file || !category || (shareType === 'specific' && selectedMembers.length === 0)}
-              className="px-6 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
             >
               {saving ? (
                 <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <Loader2 className="animate-spin" />
                   アップロード中...
                 </>
               ) : (
                 <>
-                  <Upload className="w-4 h-4" />
+                  <Upload />
                   アップロード
                 </>
               )}
@@ -1342,6 +1250,7 @@ function ManualModal({ isOpen, organizationMembers, categories, onClose, onSave 
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

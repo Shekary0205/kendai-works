@@ -35,100 +35,63 @@ export function PasswordResetForm({ onSwitchToLogin }: PasswordResetFormProps) {
     }
   };
 
+  const shell: React.CSSProperties = { background: 'transparent', overflow: 'visible', width: '100%', maxWidth: 480, margin: '0 auto' };
+
   if (emailSent) {
     return (
-      <div>
-        <div className="text-center mb-6">
-          <h2 className="text-gray-900 mb-2">メールを送信しました</h2>
-          <p className="text-gray-600">
-            パスワードリセットの手順をご確認ください
-          </p>
-        </div>
-
-        <div className="bg-white rounded-2xl shadow-xl p-8">
-          <div className="text-center">
-            <div className="inline-flex items-center justify-center w-16 h-16 bg-green-100 rounded-full mb-4">
-              <CheckCircle className="w-8 h-8 text-green-600" />
-            </div>
-            <p className="text-gray-700 mb-6">
-              <span className="block mb-2">{email}</span>
-              宛にパスワードリセット用のリンクを送信しました。
-            </p>
-            <p className="text-gray-600 mb-6">
-              メールに記載されているリンクをクリックして、新しいパスワードを設定してください。
-            </p>
-            <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 mb-6">
-              <p className="text-blue-800">
-                <span className="block mb-1">メールが届かない場合：</span>
-                <span className="block">• 迷惑メールフォルダをご確認ください</span>
-                <span className="block">• メールアドレスが正しいかご確認ください</span>
-              </p>
-            </div>
-            <button
-              onClick={onSwitchToLogin}
-              className="w-full bg-gradient-to-r from-blue-500 to-indigo-600 text-white py-3 rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg"
-            >
-              ログイン画面に戻る
-            </button>
+      <div className="kw" style={shell}>
+        <div className="kw-card" style={{ textAlign: 'center', alignItems: 'center' }}>
+          <div className="kw-ic is-ok" style={{ width: 64, height: 64 }}>
+            <CheckCircle style={{ width: 32, height: 32 }} />
           </div>
+          <h2 style={{ fontSize: 22, fontWeight: 700 }}>メールを送信しました</h2>
+          <p className="kw-sub" style={{ fontSize: 15, wordBreak: 'break-all' }}>{email}</p>
+          <p className="kw-sub">メールのリンクから新しいパスワードを設定してください</p>
+          <button type="button" onClick={onSwitchToLogin} className="kw-btn is-primary is-block">
+            ログイン画面に戻る
+          </button>
         </div>
       </div>
     );
   }
 
   return (
-    <div>
-      <div className="text-center mb-6">
-        <h2 className="text-gray-900 mb-2">パスワードリセット</h2>
-        <p className="text-gray-600">
-          登録したメールアドレスを入力してください
-        </p>
-      </div>
+    <div className="kw" style={shell}>
+      <div className="kw-card">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <h2 style={{ fontSize: 22, fontWeight: 700 }}>パスワードリセット</h2>
+          <p className="kw-sub">登録したメールアドレスを入力してください</p>
+        </div>
 
-      <div className="bg-white rounded-2xl shadow-xl p-8">
-        <button
-          onClick={onSwitchToLogin}
-          className="flex items-center text-gray-600 hover:text-gray-900 transition-colors mb-6"
-        >
-          <ArrowLeft className="w-4 h-4 mr-2" />
-          ログイン画面に戻る
-        </button>
-
-        <form onSubmit={handleSubmit} className="space-y-5">
-          <div>
-            <label htmlFor="reset-email" className="block text-gray-700 mb-2">
-              メールアドレス
-            </label>
-            <div className="relative">
-              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                <Mail className="h-5 w-5 text-gray-400" />
+        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div className="kw-field">
+            <label htmlFor="reset-email">メールアドレス</label>
+            <div style={{ position: 'relative' }}>
+              <div style={{ position: 'absolute', left: 16, top: 0, bottom: 0, display: 'flex', alignItems: 'center', pointerEvents: 'none', color: '#A3A9B5' }}>
+                <Mail style={{ width: 20, height: 20 }} />
               </div>
               <input
                 id="reset-email"
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="block w-full pl-10 pr-3 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all"
+                className="kw-input"
+                style={{ paddingLeft: 48 }}
                 placeholder="student@example.com"
                 required
               />
             </div>
           </div>
 
-          <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
-            <p className="text-gray-700">
-              入力されたメールアドレス宛にパスワードリセット用のリンクを送信します。
-            </p>
-          </div>
-
-          <button
-            type="submit"
-            disabled={isLoading}
-            className="w-full bg-gradient-to-r from-blue-500 to-indigo-600 text-white py-3 rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
-          >
+          <button type="submit" disabled={isLoading} className="kw-btn is-primary is-block">
             {isLoading ? '送信中...' : 'リセットリンクを送信'}
           </button>
         </form>
+
+        <button type="button" onClick={onSwitchToLogin} className="kw-btn is-text is-sub" style={{ alignSelf: 'center' }}>
+          <ArrowLeft />
+          ログイン画面に戻る
+        </button>
       </div>
     </div>
   );

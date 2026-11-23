@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Mail, Lock, User, Users, Check, Key, Bell, Link, GraduationCap, Building2, IdCard, ShieldCheck } from 'lucide-react';
+import { Lock, User, Check, Key, Bell, Link, GraduationCap, Building2, IdCard, ShieldCheck, ChevronDown } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 
 // 高崎健康福祉大学の学校配布メールアドレスドメイン
@@ -36,6 +36,24 @@ const ORGANIZATIONS = [
   '部長会',
   'KPAL',
 ];
+
+const kwShell: React.CSSProperties = { background: 'transparent', overflow: 'visible', width: '100%', maxWidth: 480, margin: '0 auto' };
+const kwIconBox: React.CSSProperties = { position: 'absolute', left: 16, top: 0, bottom: 0, display: 'flex', alignItems: 'center', pointerEvents: 'none', color: '#A3A9B5' };
+const kwErrRing = (on: boolean): React.CSSProperties => (on ? { boxShadow: 'inset 0 0 0 2px var(--kw-ng)' } : {});
+
+// ラベル + アイコン付きの入力枠 (children に input / select を渡す)
+function AuthField({ id, label, icon, error, children }: { id: string; label: string; icon: React.ReactNode; error?: string; children: React.ReactNode }) {
+  return (
+    <div className="kw-field">
+      <label htmlFor={id}>{label}</label>
+      <div style={{ position: 'relative' }}>
+        <div style={kwIconBox}>{icon}</div>
+        {children}
+      </div>
+      {error && <div className="kw-hint" style={{ color: 'var(--kw-ng)' }}>{error}</div>}
+    </div>
+  );
+}
 
 export function RegistrationForm({ onSwitchToLogin, pendingVerifyEmail, inviteLinkData }: RegistrationFormProps) {
   const [formData, setFormData] = useState({
@@ -310,29 +328,20 @@ export function RegistrationForm({ onSwitchToLogin, pendingVerifyEmail, inviteLi
   // メール認証（確認コード入力）画面
   if (step === 'verify') {
     return (
-      <div>
-        <div className="text-center mb-6">
-          <h2 className="text-gray-900 mb-2">メール認証</h2>
-          <p className="text-gray-600">確認コードを入力してください</p>
-        </div>
-
-        <div className="bg-white rounded-2xl shadow-xl p-8">
-          <div className="flex flex-col items-center text-center mb-6">
-            <div className="w-14 h-14 bg-blue-100 rounded-full flex items-center justify-center mb-4">
-              <ShieldCheck className="w-7 h-7 text-blue-600" />
+      <div className="kw" style={kwShell}>
+        <div className="kw-card">
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: 8 }}>
+            <div className="kw-ic is-p" style={{ width: 56, height: 56 }}>
+              <ShieldCheck style={{ width: 28, height: 28 }} />
             </div>
-            <p className="text-gray-700">
-              <span className="font-medium text-gray-900 break-all">{pendingEmail}</span>
-              <br />
-              宛に確認コードを送信しました。メールに記載のコードを入力してください。
-            </p>
+            <h2 style={{ fontSize: 22, fontWeight: 700 }}>メール認証</h2>
+            <p className="kw-sub" style={{ wordBreak: 'break-all' }}>{pendingEmail}</p>
+            <p className="kw-sub">確認コードを入力してください</p>
           </div>
 
-          <form onSubmit={handleVerify} className="space-y-4">
-            <div>
-              <label htmlFor="otp" className="block text-gray-700 mb-2">
-                確認コード
-              </label>
+          <form onSubmit={handleVerify} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div className="kw-field">
+              <label htmlFor="otp">確認コード</label>
               <input
                 id="otp"
                 type="text"
@@ -344,10 +353,8 @@ export function RegistrationForm({ onSwitchToLogin, pendingVerifyEmail, inviteLi
                   setCode(e.target.value.replace(/[^0-9]/g, ''));
                   if (verifyError) setVerifyError('');
                 }}
-                className={`kw-code-input block w-full text-center py-3 border rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all ${
-                  verifyError ? 'border-red-500' : 'border-gray-300'
-                }`}
-                style={{ fontSize: '28px', letterSpacing: '0.4em', fontWeight: 600 }}
+                className="kw-code-input kw-input"
+                style={{ fontSize: 28, letterSpacing: '0.4em', fontWeight: 600, textAlign: 'center', height: 64, ...kwErrRing(!!verifyError) }}
                 placeholder="--------"
                 required
                 autoFocus
@@ -355,31 +362,23 @@ export function RegistrationForm({ onSwitchToLogin, pendingVerifyEmail, inviteLi
             </div>
 
             {verifyError && (
-              <div className="bg-red-50 border border-red-200 rounded-lg p-4">
-                <p className="text-red-800">{verifyError}</p>
-              </div>
+              <div className="kw-note" style={{ background: 'var(--kw-ng-soft)', color: 'var(--kw-ng)' }}>{verifyError}</div>
             )}
             {verifyInfo && (
-              <div className="bg-green-50 border border-green-200 rounded-lg p-4">
-                <p className="text-green-800">{verifyInfo}</p>
-              </div>
+              <div className="kw-note" style={{ background: 'var(--kw-ok-soft)', color: 'var(--kw-ok)' }}>{verifyInfo}</div>
             )}
 
-            <button
-              type="submit"
-              disabled={verifying || code.length < 6}
-              className="w-full bg-gradient-to-r from-blue-500 to-indigo-600 text-white py-3 rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
-            >
+            <button type="submit" disabled={verifying || code.length < 6} className="kw-btn is-primary is-block">
               {verifying ? '認証中...' : '認証してはじめる'}
             </button>
           </form>
 
-          <div className="mt-6 text-center space-y-3">
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
             <button
               type="button"
               onClick={handleResend}
               disabled={resending || resendCooldown > 0}
-              className="text-indigo-600 hover:text-indigo-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              className="kw-btn is-text"
             >
               {resending
                 ? '送信中...'
@@ -387,18 +386,9 @@ export function RegistrationForm({ onSwitchToLogin, pendingVerifyEmail, inviteLi
                 ? `コードを再送信 (${resendCooldown}秒)`
                 : 'コードを再送信'}
             </button>
-            <p className="text-sm text-gray-500">
-              メールが届かない場合は、迷惑メールフォルダもご確認ください。
-            </p>
-            <div>
-              <button
-                type="button"
-                onClick={onSwitchToLogin}
-                className="text-gray-500 hover:text-gray-700 transition-colors text-sm"
-              >
-                ログイン画面へ戻る
-              </button>
-            </div>
+            <button type="button" onClick={onSwitchToLogin} className="kw-btn is-text is-sub">
+              ログイン画面へ戻る
+            </button>
           </div>
         </div>
       </div>
@@ -406,324 +396,208 @@ export function RegistrationForm({ onSwitchToLogin, pendingVerifyEmail, inviteLi
   }
 
   return (
-    <div>
-      {/* タイトル */}
-      <div className="text-center mb-6">
-        <h2 className="text-gray-900 mb-2">新規登録</h2>
-        <p className="text-gray-600">
-          アカウントを作成してチームと繋がりましょう
-        </p>
-      </div>
+    <div className="kw" style={kwShell}>
+      <div className="kw-card">
+        <h2 style={{ fontSize: 22, fontWeight: 700 }}>新規登録</h2>
 
-      {/* 登録カード */}
-      <div className="bg-white rounded-2xl shadow-xl p-8">
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           {/* 名前入力 */}
-          <div>
-            <label htmlFor="name" className="block text-gray-700 mb-2">
-              名前
-            </label>
-            <div className="relative">
-              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                <User className="h-5 w-5 text-gray-400" />
-              </div>
-              <input
-                id="name"
-                type="text"
-                value={formData.name}
-                onChange={(e) => handleChange('name', e.target.value)}
-                className="block w-full pl-10 pr-3 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all"
-                placeholder="山田太郎"
-                required
-              />
-            </div>
-          </div>
+          <AuthField id="name" label="名前" icon={<User style={{ width: 20, height: 20 }} />}>
+            <input
+              id="name"
+              type="text"
+              value={formData.name}
+              onChange={(e) => handleChange('name', e.target.value)}
+              className="kw-input"
+              style={{ paddingLeft: 48 }}
+              placeholder="山田太郎"
+              required
+            />
+          </AuthField>
 
           {/* 学籍番号入力 (大学配布の @takasaki-u.ac.jp は自動付与) */}
-          <div>
-            <label htmlFor="studentId" className="block text-gray-700 mb-2">
-              学籍番号
-            </label>
-            <div className="relative flex items-stretch">
-              <div className="relative flex-1">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                  <IdCard className="h-5 w-5 text-gray-400" />
-                </div>
-                <input
-                  id="studentId"
-                  type="text"
-                  inputMode="text"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  value={formData.studentId}
-                  onChange={(e) => handleChange('studentId', e.target.value.trim())}
-                  className={`block w-full pl-10 pr-3 py-3 border rounded-l-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all ${
-                    errors.studentId ? 'border-red-500' : 'border-gray-300'
-                  }`}
-                  placeholder="例: 2411035"
-                  required
-                />
-              </div>
-              <span className="inline-flex items-center px-3 py-3 border border-l-0 text-sm rounded-r-lg select-none whitespace-nowrap border-gray-300 bg-gray-50 text-gray-600">
+          <div className="kw-field">
+            <label htmlFor="studentId">学籍番号</label>
+            <div style={{ position: 'relative' }}>
+              <div style={kwIconBox}><IdCard style={{ width: 20, height: 20 }} /></div>
+              <input
+                id="studentId"
+                type="text"
+                inputMode="text"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                value={formData.studentId}
+                onChange={(e) => handleChange('studentId', e.target.value.trim())}
+                className="kw-input"
+                style={{ paddingLeft: 48, paddingRight: SCHOOL_EMAIL_DOMAIN.length * 8 + 28, ...kwErrRing(!!errors.studentId) }}
+                placeholder="例: 2400000"
+                required
+              />
+              <span className="kw-sub" style={{ position: 'absolute', right: 16, top: 0, bottom: 0, display: 'flex', alignItems: 'center', pointerEvents: 'none', userSelect: 'none', whiteSpace: 'nowrap' }}>
                 {SCHOOL_EMAIL_DOMAIN}
               </span>
             </div>
             {errors.studentId && (
-              <p className="mt-1 text-red-500">{errors.studentId}</p>
+              <div className="kw-hint" style={{ color: 'var(--kw-ng)' }}>{errors.studentId}</div>
             )}
-            <p className="mt-1 text-sm text-gray-500">
-              大学配布のメールアドレス (学籍番号{SCHOOL_EMAIL_DOMAIN}) として登録されます
-            </p>
+            <div className="kw-hint">大学配布のメールアドレスとして登録されます</div>
           </div>
 
           {/* 招待リンクモード: 団体名バナー / 通常モード: 招待コード入力 */}
           {inviteLinkData ? (
-            <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 bg-blue-100 rounded-full flex items-center justify-center flex-shrink-0">
-                  <Link className="w-5 h-5 text-blue-600" />
-                </div>
-                <div>
-                  <p className="text-sm text-blue-600 font-medium">招待リンクで参加</p>
-                  <p className="text-blue-900 font-bold">{inviteLinkData.organizationName}</p>
-                </div>
+            <div className="kw-note is-info">
+              <Link />
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 12, fontWeight: 600 }}>招待リンクで参加</div>
+                <div style={{ fontWeight: 700, wordBreak: 'break-word' }}>{inviteLinkData.organizationName}</div>
               </div>
             </div>
           ) : (
-            <div>
-              <label htmlFor="inviteCode" className="block text-gray-700 mb-2">
-                招待コード
-              </label>
-              <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                  <Key className="h-5 w-5 text-gray-400" />
-                </div>
-                <input
-                  id="inviteCode"
-                  type="text"
-                  value={formData.inviteCode}
-                  onChange={(e) => handleChange('inviteCode', e.target.value.toUpperCase())}
-                  className={`block w-full pl-10 pr-3 py-3 border rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all ${
-                    errors.inviteCode ? 'border-red-500' : 'border-gray-300'
-                  }`}
-                  placeholder="例: ABC12345"
-                  maxLength={12}
-                  required
-                />
-              </div>
-              {errors.inviteCode && (
-                <p className="mt-1 text-red-500">{errors.inviteCode}</p>
-              )}
-              <p className="mt-1 text-sm text-gray-500">
-                管理者から提供された招待コードを入力してください
-              </p>
-            </div>
+            <AuthField id="inviteCode" label="招待コード" icon={<Key style={{ width: 20, height: 20 }} />} error={errors.inviteCode}>
+              <input
+                id="inviteCode"
+                type="text"
+                value={formData.inviteCode}
+                onChange={(e) => handleChange('inviteCode', e.target.value.toUpperCase())}
+                className="kw-input"
+                style={{ paddingLeft: 48, ...kwErrRing(!!errors.inviteCode) }}
+                placeholder="例: ABC12345"
+                maxLength={12}
+                required
+              />
+            </AuthField>
           )}
 
           {/* パスワード入力 */}
-          <div>
-            <label htmlFor="password" className="block text-gray-700 mb-2">
-              パスワード
-            </label>
-            <div className="relative">
-              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                <Lock className="h-5 w-5 text-gray-400" />
-              </div>
-              <input
-                id="password"
-                type="password"
-                value={formData.password}
-                onChange={(e) => handleChange('password', e.target.value)}
-                className={`block w-full pl-10 pr-3 py-3 border rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all ${
-                  errors.password ? 'border-red-500' : 'border-gray-300'
-                }`}
-                placeholder="8文字以上"
-                required
-              />
-            </div>
-            {errors.password && (
-              <p className="mt-1 text-red-500">{errors.password}</p>
-            )}
-          </div>
+          <AuthField id="password" label="パスワード" icon={<Lock style={{ width: 20, height: 20 }} />} error={errors.password}>
+            <input
+              id="password"
+              type="password"
+              value={formData.password}
+              onChange={(e) => handleChange('password', e.target.value)}
+              className="kw-input"
+              style={{ paddingLeft: 48, ...kwErrRing(!!errors.password) }}
+              placeholder="8文字以上"
+              required
+            />
+          </AuthField>
 
           {/* 学部 */}
-          <div>
-            <label htmlFor="faculty" className="block text-gray-700 mb-2">
-              学部
-            </label>
-            <div className="relative">
-              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                <Building2 className="h-5 w-5 text-gray-400" />
-              </div>
-              <select
-                id="faculty"
-                value={formData.faculty}
-                onChange={(e) => {
-                  const newFaculty = e.target.value;
-                  setFormData(prev => {
-                    const next = {
-                      ...prev,
-                      faculty: newFaculty,
-                      department: '', // 学部変更時は学科リセット
-                      // 薬学部以外で5/6年が選択されていた場合はリセット
-                      grade: (newFaculty !== '薬学部' && (prev.grade === '5' || prev.grade === '6'))
-                        ? '' : prev.grade,
-                    };
-                    return next;
-                  });
-                  setErrors(prev => ({ ...prev, faculty: '', department: '' }));
-                }}
-                className={`block w-full pl-10 pr-3 py-3 border rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all bg-white ${
-                  errors.faculty ? 'border-red-500' : 'border-gray-300'
-                }`}
-                required
-              >
-                <option value="">選択してください</option>
-                {FACULTIES.map((f) => (
-                  <option key={f} value={f}>{f}</option>
-                ))}
-              </select>
-            </div>
-            {errors.faculty && (
-              <p className="mt-1 text-red-500">{errors.faculty}</p>
-            )}
-          </div>
+          <AuthField id="faculty" label="学部" icon={<Building2 style={{ width: 20, height: 20 }} />} error={errors.faculty}>
+            <select
+              id="faculty"
+              value={formData.faculty}
+              onChange={(e) => {
+                const newFaculty = e.target.value;
+                setFormData(prev => {
+                  const next = {
+                    ...prev,
+                    faculty: newFaculty,
+                    department: '', // 学部変更時は学科リセット
+                    // 薬学部以外で5/6年が選択されていた場合はリセット
+                    grade: (newFaculty !== '薬学部' && (prev.grade === '5' || prev.grade === '6'))
+                      ? '' : prev.grade,
+                  };
+                  return next;
+                });
+                setErrors(prev => ({ ...prev, faculty: '', department: '' }));
+              }}
+              className="kw-input"
+              style={{ paddingLeft: 48, paddingRight: 44, appearance: 'none', WebkitAppearance: 'none', ...kwErrRing(!!errors.faculty) }}
+              required
+            >
+              <option value="">選択してください</option>
+              {FACULTIES.map((f) => (
+                <option key={f} value={f}>{f}</option>
+              ))}
+            </select>
+            <div style={{ position: 'absolute', right: 16, top: 0, bottom: 0, display: 'flex', alignItems: 'center', pointerEvents: 'none', color: '#A3A9B5' }}><ChevronDown style={{ width: 20, height: 20 }} /></div>
+          </AuthField>
 
           {/* 学科 */}
-          <div>
-            <label htmlFor="department" className="block text-gray-700 mb-2">
-              学科
-            </label>
-            <div className="relative">
-              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                <Building2 className="h-5 w-5 text-gray-400" />
-              </div>
-              <select
-                id="department"
-                value={formData.department}
-                onChange={(e) => handleChange('department', e.target.value)}
-                disabled={!formData.faculty}
-                className={`block w-full pl-10 pr-3 py-3 border rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all bg-white disabled:bg-gray-100 disabled:text-gray-500 ${
-                  errors.department ? 'border-red-500' : 'border-gray-300'
-                }`}
-                required
-              >
-                <option value="">選択してください</option>
-                {formData.faculty && FACULTY_DEPARTMENTS[formData.faculty]?.map((d) => (
-                  <option key={d} value={d}>{d}</option>
-                ))}
-              </select>
-            </div>
-            {errors.department && (
-              <p className="mt-1 text-red-500">{errors.department}</p>
-            )}
-          </div>
+          <AuthField id="department" label="学科" icon={<Building2 style={{ width: 20, height: 20 }} />} error={errors.department}>
+            <select
+              id="department"
+              value={formData.department}
+              onChange={(e) => handleChange('department', e.target.value)}
+              disabled={!formData.faculty}
+              className="kw-input"
+              style={{ paddingLeft: 48, paddingRight: 44, appearance: 'none', WebkitAppearance: 'none', ...kwErrRing(!!errors.department), opacity: formData.faculty ? 1 : 0.5 }}
+              required
+            >
+              <option value="">選択してください</option>
+              {formData.faculty && FACULTY_DEPARTMENTS[formData.faculty]?.map((d) => (
+                <option key={d} value={d}>{d}</option>
+              ))}
+            </select>
+            <div style={{ position: 'absolute', right: 16, top: 0, bottom: 0, display: 'flex', alignItems: 'center', pointerEvents: 'none', color: '#A3A9B5' }}><ChevronDown style={{ width: 20, height: 20 }} /></div>
+          </AuthField>
 
           {/* 学年 */}
-          <div>
-            <label htmlFor="grade" className="block text-gray-700 mb-2">
-              学年
-            </label>
-            <div className="relative">
-              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                <GraduationCap className="h-5 w-5 text-gray-400" />
-              </div>
-              <select
-                id="grade"
-                value={formData.grade}
-                onChange={(e) => handleChange('grade', e.target.value)}
-                className={`block w-full pl-10 pr-3 py-3 border rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all bg-white ${
-                  errors.grade ? 'border-red-500' : 'border-gray-300'
-                }`}
-                required
-              >
-                <option value="">選択してください</option>
-                <option value="1">1年</option>
-                <option value="2">2年</option>
-                <option value="3">3年</option>
-                <option value="4">4年</option>
-                {formData.faculty === '薬学部' && (
-                  <>
-                    <option value="5">5年</option>
-                    <option value="6">6年</option>
-                  </>
-                )}
-              </select>
-            </div>
-            {errors.grade && (
-              <p className="mt-1 text-red-500">{errors.grade}</p>
-            )}
-          </div>
+          <AuthField id="grade" label="学年" icon={<GraduationCap style={{ width: 20, height: 20 }} />} error={errors.grade}>
+            <select
+              id="grade"
+              value={formData.grade}
+              onChange={(e) => handleChange('grade', e.target.value)}
+              className="kw-input"
+              style={{ paddingLeft: 48, paddingRight: 44, appearance: 'none', WebkitAppearance: 'none', ...kwErrRing(!!errors.grade) }}
+              required
+            >
+              <option value="">選択してください</option>
+              <option value="1">1年</option>
+              <option value="2">2年</option>
+              <option value="3">3年</option>
+              <option value="4">4年</option>
+              {formData.faculty === '薬学部' && (
+                <>
+                  <option value="5">5年</option>
+                  <option value="6">6年</option>
+                </>
+              )}
+            </select>
+            <div style={{ position: 'absolute', right: 16, top: 0, bottom: 0, display: 'flex', alignItems: 'center', pointerEvents: 'none', color: '#A3A9B5' }}><ChevronDown style={{ width: 20, height: 20 }} /></div>
+          </AuthField>
 
           {/* パスワード確認入力 */}
-          <div>
-            <label htmlFor="confirmPassword" className="block text-gray-700 mb-2">
-              パスワード（確認）
-            </label>
-            <div className="relative">
-              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                <Lock className="h-5 w-5 text-gray-400" />
-              </div>
-              <input
-                id="confirmPassword"
-                type="password"
-                value={formData.confirmPassword}
-                onChange={(e) => handleChange('confirmPassword', e.target.value)}
-                className={`block w-full pl-10 pr-3 py-3 border rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all ${
-                  errors.confirmPassword ? 'border-red-500' : 'border-gray-300'
-                }`}
-                placeholder="パスワードを再入力"
-                required
-              />
-            </div>
-            {errors.confirmPassword && (
-              <p className="mt-1 text-red-500">{errors.confirmPassword}</p>
-            )}
-          </div>
+          <AuthField id="confirmPassword" label="パスワード（確認）" icon={<Lock style={{ width: 20, height: 20 }} />} error={errors.confirmPassword}>
+            <input
+              id="confirmPassword"
+              type="password"
+              value={formData.confirmPassword}
+              onChange={(e) => handleChange('confirmPassword', e.target.value)}
+              className="kw-input"
+              style={{ paddingLeft: 48, ...kwErrRing(!!errors.confirmPassword) }}
+              placeholder="パスワードを再入力"
+              required
+            />
+          </AuthField>
 
           {/* エラーメッセージ */}
           {errors.submit && (
-            <div className="bg-red-50 border border-red-200 rounded-lg p-4">
-              <p className="text-red-800">{errors.submit}</p>
-            </div>
+            <div className="kw-note" style={{ background: 'var(--kw-ng-soft)', color: 'var(--kw-ng)' }}>{errors.submit}</div>
           )}
 
           {/* プッシュ通知の設定 */}
           {pushSupported && (
-            <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-              <div className="flex items-start">
-                <div className="flex items-center h-6 mt-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setEnablePushNotification(!enablePushNotification)}
-                    className={`w-5 h-5 rounded border-2 flex items-center justify-center transition-all ${
-                      enablePushNotification
-                        ? 'bg-blue-600 border-blue-600'
-                        : 'border-gray-300 bg-white'
-                    }`}
-                  >
-                    {enablePushNotification && <Check className="w-3 h-3 text-white" />}
-                  </button>
-                </div>
-                <div className="ml-3 flex-1">
-                  <div className="flex items-center gap-2">
-                    <Bell className="w-4 h-4 text-blue-600" />
-                    <label className="text-gray-900 font-medium">
-                      プッシュ通知をオンにする
-                    </label>
-                  </div>
-                  <p className="text-sm text-gray-600 mt-1">
-                    メッセージやイベントの通知をリアルタイムで受け取れます。後から設定画面で変更できます。
-                  </p>
-                </div>
-              </div>
-            </div>
+            <button
+              type="button"
+              onClick={() => setEnablePushNotification(!enablePushNotification)}
+              className="kw-press"
+              style={{ display: 'flex', alignItems: 'center', gap: 12, textAlign: 'left', width: '100%', padding: '14px 16px', borderRadius: 16, background: 'var(--kw-soft)' }}
+              aria-pressed={enablePushNotification}
+            >
+              <span className={`kw-check${enablePushNotification ? ' is-on' : ''}`}>
+                {enablePushNotification && <Check />}
+              </span>
+              <Bell style={{ width: 20, height: 20, color: 'var(--kw-p)' }} />
+              <span style={{ fontWeight: 600 }}>プッシュ通知をオンにする</span>
+            </button>
           )}
 
           {/* 利用規約への同意 */}
-          <div className="flex items-start">
-            <div className="flex items-center h-6 mt-1">
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <button
                 type="button"
                 onClick={() => {
@@ -732,21 +606,17 @@ export function RegistrationForm({ onSwitchToLogin, pendingVerifyEmail, inviteLi
                     setErrors({ ...errors, terms: '' });
                   }
                 }}
-                className={`w-5 h-5 rounded border-2 flex items-center justify-center transition-all ${
-                  agreedToTerms
-                    ? 'bg-indigo-600 border-indigo-600'
-                    : 'border-gray-300 bg-white'
-                }`}
+                className={`kw-check${agreedToTerms ? ' is-on' : ''}`}
+                aria-label="利用規約とプライバシーポリシーに同意する"
+                aria-pressed={agreedToTerms}
               >
-                {agreedToTerms && <Check className="w-3 h-3 text-white" />}
+                {agreedToTerms && <Check />}
               </button>
-            </div>
-            <div className="ml-3">
-              <label className="text-gray-700">
+              <div style={{ fontSize: 14, lineHeight: 1.8 }}>
                 <button
                   type="button"
                   onClick={() => setOpenDoc('terms')}
-                  className="text-indigo-600 hover:text-indigo-700 underline"
+                  style={{ color: 'var(--kw-p)', textDecoration: 'underline' }}
                 >
                   利用規約
                 </button>
@@ -754,39 +624,30 @@ export function RegistrationForm({ onSwitchToLogin, pendingVerifyEmail, inviteLi
                 <button
                   type="button"
                   onClick={() => setOpenDoc('privacy')}
-                  className="text-indigo-600 hover:text-indigo-700 underline"
+                  style={{ color: 'var(--kw-p)', textDecoration: 'underline' }}
                 >
                   プライバシーポリシー
                 </button>
                 に同意します
-              </label>
-              {errors.terms && (
-                <p className="mt-1 text-red-500">{errors.terms}</p>
-              )}
+              </div>
             </div>
+            {errors.terms && (
+              <div className="kw-hint" style={{ color: 'var(--kw-ng)', marginTop: 6 }}>{errors.terms}</div>
+            )}
           </div>
 
           {/* 登録ボタン */}
-          <button
-            type="submit"
-            disabled={isLoading}
-            className="w-full bg-gradient-to-r from-blue-500 to-indigo-600 text-white py-3 rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg disabled:opacity-50 disabled:cursor-not-allowed mt-6"
-          >
+          <button type="submit" disabled={isLoading} className="kw-btn is-primary is-block">
             {isLoading ? '登録中...' : 'アカウントを作成'}
           </button>
         </form>
 
         {/* ログインリンク */}
-        <div className="mt-6 text-center">
-          <p className="text-gray-600">
-            すでにアカウントをお持ちの方は{' '}
-            <button
-              onClick={onSwitchToLogin}
-              className="text-indigo-600 hover:text-indigo-700 transition-colors"
-            >
-              ログイン
-            </button>
-          </p>
+        <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
+          <span className="kw-sub">すでにアカウントをお持ちの方は</span>
+          <button type="button" onClick={onSwitchToLogin} className="kw-btn is-text">
+            ログイン
+          </button>
         </div>
       </div>
 

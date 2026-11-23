@@ -292,8 +292,6 @@ const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680
 export const endpoints = {
   notifications: (orgId: string) => `${apiBase}/notifications/${orgId}`,
   organizationMembers: (orgId: string) => `${apiBase}/organizations/${orgId}/members`,
-  organizationConnections: (orgId: string) => `${apiBase}/organizations/${orgId}/connections`,
-  connectionMembers: (orgId: string, targetOrgId: string) => `${apiBase}/organizations/${orgId}/connections/${targetOrgId}/members`,
   projects: (orgId: string) => `${apiBase}/projects/${orgId}`,
   todosAll: (orgId: string) => `${apiBase}/todos/${orgId}?filter=all`,
   events: (orgId: string, year: number, month: number) => `${apiBase}/events/${orgId}?year=${year}&month=${month}`,
@@ -323,7 +321,6 @@ export async function prefetchDashboardData(orgId: string, accessToken: string):
   // - announcements: 全体通知
   //
   // ↓は除外 (画面遷移時に lazy fetch する)
-  // - organizationConnections: 各機能タップ時
   // - expenseCounts / budgetItems: 各機能タップ時
   // - board (投稿): ボードタブを開いた時に直接 Supabase から取得
   const now = new Date();
@@ -345,20 +342,6 @@ export async function prefetchDashboardData(orgId: string, accessToken: string):
   await Promise.allSettled([
     prefetch(endpoints.projects(orgId), init),
   ]);
-}
-
-/**
- * 接続済み他団体メンバーを並列プリフェッチ
- */
-export async function prefetchCrossOrgMembers(
-  orgId: string,
-  accessToken: string,
-  connectedOrgIds: string[]
-): Promise<void> {
-  const init: RequestInit = { headers: { 'Authorization': `Bearer ${accessToken}` } };
-  await Promise.allSettled(
-    connectedOrgIds.map(targetId => prefetch(endpoints.connectionMembers(orgId, targetId), init))
-  );
 }
 
 // 起動時に古いキャッシュを掃除

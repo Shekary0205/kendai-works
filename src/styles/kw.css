@@ -1,0 +1,298 @@
+/* KENDAI WORKS 新デザイン 共通部品 (kw-)
+   うすい灰色の地に、線のない白い面を置く。色は「押せるもの」と「件数」にだけ使う。
+   すべて .kw の内側だけに効くので、.kw を付けていない既存の画面の見た目は変わらない。
+   --kw-p / --kw-p-soft は着せ替えテーマ(themes.css)の青系トークンに追従する。 */
+.kw{
+  --kw-bg:#F3F4F6; --kw-surface:#FFFFFF; --kw-text:#15171C; --kw-sub:#6B7280;
+  --kw-line:#EEF0F3; --kw-line-strong:#D5D9E0; --kw-fill:#ECEEF2; --kw-soft:#F3F4F6;
+  --kw-p:var(--color-blue-600,#2563EB); --kw-p-soft:var(--color-blue-50,#EFF4FF);
+  --kw-ok:#147A3D; --kw-ok-soft:#E8F6EE;
+  --kw-wait:#A14B06; --kw-wait-soft:#FFF3E0;
+  --kw-ng:#C8102E; --kw-ng-soft:#FDECEF; --kw-badge:#E0243A;
+  width:100%; box-sizing:border-box; display:flex; flex-direction:column; position:relative; overflow:hidden;
+  background:var(--kw-bg); color:var(--kw-text);
+  font-family:inherit; font-size:15px; line-height:1.5;
+}
+.kw *{box-sizing:border-box}
+:where(.kw) :where(h1,h2,h3,p){margin:0}
+:where(.kw) a{color:inherit;text-decoration:none}
+:where(.kw) button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+:where(.kw) svg{width:24px;height:24px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+/* 文字: 26 大見出し / 22 画面名 / 17 節見出し・小画面名 / 16 ボタン・入力 / 15 本文 / 13 補足 / 12 しるし */
+.kw-sub{color:var(--kw-sub);font-size:13px}
+.kw-num{font-variant-numeric:tabular-nums}
+.kw-amount{font-size:32px;font-weight:700;line-height:1.2;font-variant-numeric:tabular-nums}
+.kw-title{font-size:26px;font-weight:700;line-height:1.35}
+.kw-ellip{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* 上のバー (地の色にとけこませる) */
+.kw-top{display:flex;align-items:center;gap:8px;min-height:64px;padding:10px 12px 6px 20px}
+.kw-top h1{flex:1;min-width:0;font-size:22px;font-weight:700;line-height:1.3}
+.kw-top.is-sub{padding:10px 12px 6px}
+.kw-top.is-sub h1{font-size:17px;text-align:center}
+.kw-top-space{width:44px;flex:none}
+.kw-icon-btn{width:44px;height:44px;border-radius:50%;background:var(--kw-surface);display:grid;place-items:center;position:relative;flex:none}
+.kw-icon-btn.is-bare{background:none}
+.kw-dot{position:absolute;top:9px;right:9px;width:10px;height:10px;border-radius:50%;background:var(--kw-badge);border:2px solid var(--kw-surface)}
+
+/* 本文と節 */
+.kw-body{flex:1;display:flex;flex-direction:column;gap:28px;padding:10px 16px 32px}
+.kw-sec{display:flex;flex-direction:column;gap:12px}
+.kw-sec-h{display:flex;align-items:center;justify-content:space-between;min-height:28px;padding:0 4px}
+.kw-sec-h h2{font-size:17px;font-weight:700}
+.kw-more{font-size:13px;font-weight:500;color:var(--kw-sub);display:inline-flex;align-items:center;gap:2px;min-height:44px;margin:-8px 0}
+.kw-more svg{width:16px;height:16px}
+.kw-label{font-size:13px;font-weight:600;color:var(--kw-sub);padding:0 4px}
+
+/* 白い面と行 (線で囲まない) */
+.kw-card{background:var(--kw-surface);border-radius:20px;padding:20px;display:flex;flex-direction:column;gap:16px}
+.kw-group{background:var(--kw-surface);border-radius:20px;overflow:hidden;display:flex;flex-direction:column}
+.kw-row{display:flex;align-items:center;gap:14px;min-height:64px;padding:12px 16px 12px 18px;position:relative}
+.kw-row + .kw-row::before{content:"";position:absolute;top:0;left:18px;right:0;height:1px;background:var(--kw-line)}
+.kw-row-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.kw-row-main b{font-size:15px;font-weight:600}
+.kw-row-main span{font-size:13px;color:var(--kw-sub)}
+.kw-chev{width:18px;height:18px;color:#A3A9B5}
+.kw-ic{width:40px;height:40px;border-radius:50%;background:var(--kw-soft);color:#2B303A;display:grid;place-items:center;flex:none}
+.kw-ic svg{width:22px;height:22px}
+.kw-ic.is-p{background:var(--kw-p-soft);color:var(--kw-p)}
+.kw-ic.is-wait{background:var(--kw-wait-soft);color:var(--kw-wait)}
+.kw-ic.is-ok{background:var(--kw-ok-soft);color:var(--kw-ok)}
+.kw-ic.is-ng{background:var(--kw-ng-soft);color:var(--kw-ng)}
+.kw-ic.is-plain{background:var(--kw-soft);color:#2B303A}
+.kw-avatar{width:40px;height:40px;border-radius:50%;background:#E3E7EE;color:#333A47;display:grid;place-items:center;font-size:15px;font-weight:700;flex:none}
+
+/* 数で知らせる面 (ホームの「やること」) */
+.kw-stats{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.kw-stat{background:var(--kw-surface);border-radius:20px;padding:16px 18px;display:flex;flex-direction:column;gap:6px}
+.kw-stat span{font-size:13px;font-weight:600;color:var(--kw-sub)}
+.kw-stat b{font-size:30px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
+.kw-stat b small{font-size:14px;font-weight:600;margin-left:3px}
+
+/* ボタン: 主(is-primary) / ふつう(is-secondary) / 控えめ(is-tonal, is-text) / 削除(is-danger)。主ボタンは1画面に1つ */
+.kw-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:54px;padding:0 24px;border-radius:999px;font-size:16px;font-weight:700;white-space:nowrap}
+.kw-btn svg{width:20px;height:20px}
+.kw-btn.is-primary{background:var(--kw-p);color:#fff}
+.kw-btn.is-secondary{background:var(--kw-fill);color:var(--kw-text)}
+.kw-btn.is-white{background:var(--kw-surface);color:var(--kw-text)}
+.kw-btn.is-tonal{background:var(--kw-p-soft);color:var(--kw-p)}
+.kw-btn.is-danger{background:var(--kw-ng-soft);color:var(--kw-ng)}
+.kw-btn.is-text{color:var(--kw-p);height:44px;padding:0 8px;font-size:14px}
+.kw-btn.is-text.is-sub{color:var(--kw-sub);font-weight:500}
+.kw-btn.is-off{background:var(--kw-fill);color:#8A909C}
+.kw-btn.is-block{width:100%}
+.kw-btn.is-sm{height:44px;font-size:14px;padding:0 18px}
+.kw-actionbar{display:flex;gap:10px;padding:12px 16px 24px;margin-top:auto}
+.kw-actionbar > *{flex:1}
+
+/* 入力 (線で囲まない。地の上では白、白い面の上ではうすい灰色) */
+.kw-field{display:flex;flex-direction:column;gap:8px}
+.kw-field label{font-size:13px;font-weight:600;color:var(--kw-sub);padding:0 4px;display:flex;justify-content:space-between}
+.kw-req{font-size:12px;font-weight:700;color:var(--kw-ng);margin-left:6px}
+.kw-input{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;height:56px;border-radius:16px;border:0;background:var(--kw-surface);padding:0 18px;font-size:16px;font-family:inherit;color:var(--kw-text)}
+.kw-card .kw-input,.kw-sheet .kw-input{background:var(--kw-soft)}
+.kw-input.is-focus{box-shadow:inset 0 0 0 2px var(--kw-p)}
+.kw-input.is-area{height:120px;align-items:flex-start;padding:16px 18px}
+.kw-input.is-empty{color:#9AA0AC}
+.kw-input svg{width:20px;height:20px;color:#A3A9B5}
+.kw-hint{font-size:13px;color:var(--kw-sub);padding:0 4px}
+/* まとめて入力する面: 1行に 項目名と値 */
+.kw-form{background:var(--kw-surface);border-radius:20px;overflow:hidden;display:flex;flex-direction:column}
+.kw-form-row{display:flex;align-items:center;gap:12px;min-height:58px;padding:0 18px;position:relative;font-size:16px}
+.kw-form-row + .kw-form-row::before{content:"";position:absolute;top:0;left:18px;right:0;height:1px;background:var(--kw-line)}
+.kw-form-row label{width:96px;flex:none;font-size:14px;font-weight:600}
+.kw-form-row .kw-val{flex:1;min-width:0;display:flex;align-items:center;justify-content:space-between;gap:6px}
+.kw-form-row .is-empty{color:#9AA0AC}
+.kw-form-row svg{width:18px;height:18px;color:#A3A9B5}
+.kw-search{display:flex;align-items:center;gap:8px;height:48px;border-radius:999px;background:var(--kw-surface);padding:0 18px;color:#9AA0AC;font-size:15px}
+.kw-search svg{width:20px;height:20px}
+.kw-switch{width:52px;height:32px;border-radius:16px;background:#C6CBD4;position:relative;flex:none}
+.kw-switch::after{content:"";position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:50%;background:#fff}
+.kw-switch.is-on{background:var(--kw-p)}
+.kw-switch.is-on::after{left:23px}
+.kw-radio{width:24px;height:24px;border-radius:50%;border:2px solid var(--kw-line-strong);background:var(--kw-surface);flex:none}
+.kw-radio.is-on{border:7px solid var(--kw-p)}
+.kw-check{width:24px;height:24px;border-radius:8px;border:2px solid var(--kw-line-strong);background:var(--kw-surface);flex:none;display:grid;place-items:center;color:#fff}
+.kw-check.is-on{background:var(--kw-p);border-color:var(--kw-p)}
+.kw-check svg{width:16px;height:16px;stroke-width:3}
+.kw-swatches{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:12px 0;justify-items:center}
+.kw-swatch{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;color:#fff}
+.kw-swatch svg{width:18px;height:18px;stroke-width:3}
+.kw-swatch.is-on{box-shadow:0 0 0 3px var(--kw-surface),0 0 0 5px var(--kw-text)}
+
+/* 切り替え */
+.kw-seg{display:flex;gap:4px;padding:4px;border-radius:999px;background:var(--kw-fill)}
+.kw-seg > *{flex:1;height:40px;border-radius:999px;display:grid;place-items:center;font-size:14px;font-weight:600;color:var(--kw-sub)}
+.kw-seg > .is-on{background:var(--kw-surface);color:var(--kw-text)}
+.kw-chips{display:flex;gap:8px;flex-wrap:wrap}
+.kw-chip{white-space:nowrap;flex:none;display:inline-flex;align-items:center;gap:6px;height:40px;padding:0 14px;border-radius:999px;background:var(--kw-soft);font-size:14px;font-weight:600}
+.kw-body > .kw-chips .kw-chip{background:var(--kw-surface)}
+.kw-chip.is-on{background:var(--kw-p-soft);color:var(--kw-p);box-shadow:inset 0 0 0 1.5px var(--kw-p)}
+
+/* しるし */
+.kw-pill{display:inline-flex;align-items:center;height:24px;padding:0 10px;border-radius:999px;font-size:12px;font-weight:700;white-space:nowrap;background:var(--kw-fill);color:#414856;flex:none}
+.kw-pill.is-wait{background:var(--kw-wait-soft);color:var(--kw-wait)}
+.kw-pill.is-ok{background:var(--kw-ok-soft);color:var(--kw-ok)}
+.kw-pill.is-ng{background:var(--kw-ng-soft);color:var(--kw-ng)}
+.kw-pill.is-info{background:var(--kw-p-soft);color:var(--kw-p)}
+.kw-badge{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--kw-badge);color:#fff;font-size:12px;font-weight:700;line-height:1;flex:none}
+.kw-unread{width:9px;height:9px;border-radius:50%;background:var(--kw-badge);flex:none}
+.kw-color{width:10px;height:10px;border-radius:50%;flex:none}
+.kw-note{display:flex;gap:10px;align-items:center;padding:14px 16px;border-radius:16px;background:var(--kw-wait-soft);color:#7A3A05;font-size:14px;font-weight:600}
+.kw-note svg{width:20px;height:20px}
+.kw-note.is-info{background:var(--kw-p-soft);color:#1E3F8F}
+
+/* 機能の入口 (アイコン+名前) */
+.kw-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px 0}
+.kw-tile{display:flex;flex-direction:column;align-items:center;gap:8px;font-size:12px;font-weight:500;text-align:center;position:relative;line-height:1.3}
+.kw-tile-ic{width:52px;height:52px;border-radius:50%;background:var(--kw-surface);color:#2B303A;display:grid;place-items:center}
+.kw-card .kw-tile-ic{background:var(--kw-soft)}
+.kw-tile-ic svg{width:24px;height:24px}
+.kw-tile .kw-badge{position:absolute;top:-4px;left:calc(50% + 12px);box-shadow:0 0 0 2px var(--kw-surface)}
+
+/* 下のタブ */
+.kw-tabbar{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:end;background:var(--kw-surface);padding:8px 4px 16px;margin-top:auto;box-shadow:0 -1px 0 var(--kw-line)}
+.kw-tab{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:3px;min-height:50px;font-size:11px;font-weight:600;color:#8A909C;position:relative}
+.kw-tab svg{width:26px;height:26px}
+.kw-tab.is-on{color:var(--kw-text)}
+.kw-tab.is-on svg{stroke-width:2.3}
+.kw-tab .kw-badge{position:absolute;top:0;left:calc(50% + 6px);box-shadow:0 0 0 2px var(--kw-surface)}
+.kw-tab-add{width:48px;height:48px;border-radius:50%;background:var(--kw-p);color:#fff;display:grid;place-items:center}
+.kw-tab-add svg{width:26px;height:26px;stroke-width:2.4}
+.kw-tab.is-add{justify-content:center}
+
+/* 下から出るシート */
+.kw-scrim{position:absolute;inset:0;background:rgba(16,18,24,.45)}
+.kw-sheet{position:absolute;left:0;right:0;bottom:0;background:var(--kw-surface);border-radius:28px 28px 0 0;padding:10px 20px 28px;display:flex;flex-direction:column;gap:20px}
+.kw-grab{width:40px;height:4px;border-radius:2px;background:var(--kw-line-strong);align-self:center}
+.kw-sheet h2{font-size:20px;font-weight:700}
+.kw-sheet .kw-grid{gap:22px 0}
+.kw-sheet .kw-tile-ic{background:var(--kw-soft)}
+.kw-sheet .kw-row{padding-left:0;padding-right:0}
+.kw-sheet .kw-row + .kw-row::before{left:54px}
+
+/* 進み具合 */
+.kw-progress{display:flex;gap:6px}
+.kw-progress i{flex:1;height:4px;border-radius:2px;background:#D9DDE4}
+.kw-progress i.is-on{background:var(--kw-p)}
+.kw-steps{display:flex;flex-direction:column}
+.kw-step{display:flex;gap:12px}
+.kw-step-mark{display:flex;flex-direction:column;align-items:center;flex:none}
+.kw-step-dot{width:24px;height:24px;border-radius:50%;border:2px solid var(--kw-line-strong);background:var(--kw-surface);color:#fff;display:grid;place-items:center}
+.kw-step-dot svg{width:14px;height:14px;stroke-width:3}
+.kw-step-line{flex:1;width:2px;min-height:20px;background:var(--kw-line-strong)}
+.kw-step.is-done .kw-step-dot{background:var(--kw-ok);border-color:var(--kw-ok)}
+.kw-step.is-done .kw-step-line{background:var(--kw-ok)}
+.kw-step.is-now .kw-step-dot{border:7px solid var(--kw-p)}
+.kw-step:last-child .kw-step-line{display:none}
+.kw-step-body{flex:1;min-width:0;display:flex;flex-direction:column;padding-bottom:16px}
+.kw-step-body b{font-size:15px;font-weight:600}
+.kw-step-body span{font-size:13px;color:var(--kw-sub)}
+.kw-bar{height:8px;border-radius:4px;background:var(--kw-fill);overflow:hidden}
+.kw-bar i{display:block;height:100%;border-radius:4px;background:var(--kw-p)}
+
+/* カレンダー */
+.kw-cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));row-gap:2px;justify-items:center}
+.kw-cal span{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-size:15px;position:relative}
+.kw-cal span.is-head{height:28px;font-size:12px;font-weight:600;color:var(--kw-sub)}
+.kw-cal span.is-out{color:#8A909C}
+.kw-cal span.is-today{background:var(--kw-text);color:#fff;font-weight:700}
+.kw-cal span.is-sel{background:var(--kw-p-soft);color:var(--kw-p);font-weight:700}
+.kw-cal span.has-ev::after{content:"";position:absolute;bottom:5px;width:5px;height:5px;border-radius:50%;background:var(--kw-p)}
+.kw-cal span.is-today.has-ev::after{background:#fff}
+
+/* ===== 動き =====
+   決まり: 速く控えめに。窓は下からすべって出る / 画面は進むと右から、戻ると左から / 切り替えは色と位置をなめらかに。
+   端末で「視差効果を減らす」を選んでいる人には動かさない(末尾)。 */
+.kw{--kw-ease:cubic-bezier(.2,.8,.2,1);--kw-fast:.16s;--kw-mid:.26s}
+.kw-btn,.kw-icon-btn,.kw-chip,.kw-tile,.kw-stat,.kw-tab,.kw-seg > *{transition:transform var(--kw-fast) var(--kw-ease),background-color var(--kw-fast) ease,color var(--kw-fast) ease,box-shadow var(--kw-fast) ease,opacity var(--kw-fast) ease}
+.kw-btn:active,.kw-icon-btn:active,.kw-chip:active,.kw-stat:active{transform:scale(.96)}
+.kw-tile:active .kw-tile-ic{transform:scale(.92)}
+.kw-tile-ic,.kw-tab-add{transition:transform var(--kw-fast) var(--kw-ease)}
+.kw-row{transition:background-color var(--kw-fast) ease}
+button.kw-row:active,a.kw-row:active{background:var(--kw-soft)}
+.kw-switch,.kw-switch::after{transition:background-color var(--kw-mid) ease,left var(--kw-mid) var(--kw-ease)}
+.kw-chev{transition:transform var(--kw-mid) var(--kw-ease)}
+
+/* 下から出る窓と、うしろの暗幕 */
+@keyframes kw-sheet-in{from{transform:translateY(100%)}to{transform:none}}
+@keyframes kw-sheet-out{from{transform:none}to{transform:translateY(100%)}}
+@keyframes kw-fade-in{from{opacity:0}to{opacity:1}}
+@keyframes kw-fade-out{from{opacity:1}to{opacity:0}}
+.kw-sheet{animation:kw-sheet-in var(--kw-mid) var(--kw-ease) both}
+.kw-scrim{animation:kw-fade-in var(--kw-mid) ease both}
+.is-closing > .kw-sheet{animation:kw-sheet-out .2s ease-in both}
+.is-closing > .kw-scrim{animation:kw-fade-out .2s ease-in both}
+/* まんなかに出る確認の窓 */
+@keyframes kw-pop-in{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:none}}
+.kw-dialog{animation:kw-pop-in var(--kw-mid) var(--kw-ease) both}
+/* 画面の移動: 進む(右から) / 戻る(左から) / その場で切り替え(絞り込みやタブの中身) */
+@keyframes kw-enter{from{opacity:0;transform:translateX(24px)}to{opacity:1;transform:none}}
+@keyframes kw-back{from{opacity:0;transform:translateX(-24px)}to{opacity:1;transform:none}}
+@keyframes kw-swap{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.kw-enter{animation:kw-enter var(--kw-mid) var(--kw-ease) both}
+.kw-back{animation:kw-back var(--kw-mid) var(--kw-ease) both}
+.kw-swap{animation:kw-swap var(--kw-mid) var(--kw-ease) both}
+
+/* 下のタブ: 選んだ位置へしるしがすべり、アイコンが小さくはずむ */
+.kw-tabbar{position:relative}
+.kw-tab-ind{position:absolute;top:0;left:4px;width:calc((100% - 8px) / 5);height:3px;display:flex;justify-content:center;pointer-events:none;transition:transform .32s var(--kw-ease),opacity var(--kw-fast) ease}
+.kw-tab-ind::after{content:"";width:28px;height:3px;border-radius:0 0 3px 3px;background:var(--kw-text)}
+@keyframes kw-tab-pop{0%{transform:scale(.82)}60%{transform:scale(1.12)}100%{transform:none}}
+.kw-tab.is-on svg{animation:kw-tab-pop .32s var(--kw-ease) both}
+.kw-tab:active svg{transform:scale(.9)}
+.kw-tab.is-add:active .kw-tab-add{transform:scale(.92)}
+
+@media (prefers-reduced-motion: reduce){
+  .kw *,.kw *::before,.kw *::after{animation-duration:1ms !important;transition-duration:1ms !important}
+}
+
+/* カレンダーの日付をボタンで置くとき(span と同じ見た目) */
+.kw-cal button{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-size:15px;position:relative;transition:background-color var(--kw-fast) ease,color var(--kw-fast) ease,transform var(--kw-fast) var(--kw-ease)}
+.kw-cal button:active{transform:scale(.9)}
+.kw-cal button.is-out{color:#8A909C}
+.kw-cal button.is-sun{color:var(--kw-ng)}
+.kw-cal button.is-sat{color:var(--kw-p)}
+.kw-cal button.is-today{background:var(--kw-text);color:#fff;font-weight:700}
+.kw-cal button.is-sel{background:var(--kw-p-soft);color:var(--kw-p);font-weight:700}
+.kw-cal button.is-today.is-sel{box-shadow:0 0 0 3px var(--kw-surface),0 0 0 5px var(--kw-p);background:var(--kw-text);color:#fff}
+.kw-cal button.has-ev::after{content:"";position:absolute;bottom:5px;width:5px;height:5px;border-radius:50%;background:var(--kw-p)}
+.kw-cal button.is-today.has-ev::after{background:#fff}
+/* 窓の中に置いたまとまり(灰色の面)の行は、左右の余白を保つ */
+.kw-sheet .kw-group{background:var(--kw-soft)}
+.kw-sheet .kw-group .kw-row{padding-left:18px;padding-right:16px}
+.kw-sheet .kw-group .kw-row + .kw-row::before{left:18px}
+
+/* 実際の入力欄(input / textarea)に kw-input を付けたとき */
+input.kw-input,textarea.kw-input{display:block;outline:0;appearance:none;-webkit-appearance:none;transition:box-shadow var(--kw-fast) ease}
+textarea.kw-input{resize:none;line-height:1.6}
+input.kw-input::placeholder,textarea.kw-input::placeholder{color:#9AA0AC}
+input.kw-input:focus,textarea.kw-input:focus{box-shadow:inset 0 0 0 2px var(--kw-p)}
+/* 表の行の右側に置く入力欄(日付・時刻など) */
+.kw-form-row input{flex:1;min-width:0;border:0;outline:0;background:none;font:inherit;font-size:16px;color:var(--kw-text);text-align:right;height:44px;appearance:none;-webkit-appearance:none}
+.kw-form{background:var(--kw-surface)}
+.kw-sheet .kw-form{background:var(--kw-soft)}
+
+/* シートの中でスクロールする本体。中身は縮めない */
+.kw-scroll{overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:20px;min-height:0;margin:0 -20px;padding:2px 20px}
+.kw-scroll > *{flex:none}
+.kw-swatch > span{width:36px;height:36px;border-radius:50%;display:grid;place-items:center}
+.is-closing > .kw-dialog{animation:kw-fade-out .2s ease-in both}
+
+/* ボードで足したもの */
+.kw-body > *{flex-shrink:0}
+.kw-chips.is-white .kw-chip:not(.is-on){background:var(--kw-surface)}
+.kw-body > .kw-chips .kw-chip.is-on{background:var(--kw-p-soft)}
+.kw-chips.is-scroll{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.kw-chips.is-scroll::-webkit-scrollbar{display:none}
+.kw-search input{flex:1;min-width:0;background:transparent;border:0;outline:0;font:inherit;font-size:16px;color:var(--kw-text);padding:0}
+.kw-search input::placeholder{color:#9AA0AC}
+.kw-btn:disabled,.kw-seg > :disabled,.kw-icon-btn:disabled{opacity:.4;cursor:default}
+.kw-press{transition:transform var(--kw-fast) var(--kw-ease)}
+.kw-press:active{transform:scale(.985)}
+.kw-chips.is-outline .kw-chip:not(.is-on){background:var(--kw-surface);box-shadow:inset 0 0 0 1px var(--kw-line-strong)}
+.kw-form-row select{flex:1;min-width:0;border:0;outline:0;background:none;font:inherit;font-size:16px;color:var(--kw-text);height:44px;appearance:none;-webkit-appearance:none;text-align:right;text-align-last:right;cursor:pointer}
+.kw-form-row input[type=number]{-moz-appearance:textfield}
+.kw-form-row input[type=number]::-webkit-outer-spin-button,.kw-form-row input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+button.kw-row{width:100%;text-align:left}
