@@ -28,6 +28,7 @@ interface BudgetItem {
   created_by_name: string | null;
   approved_by_name: string | null;
   approved_at: string | null;
+  delete_requested_by?: string | null;
   delete_requested_by_name: string | null;
   delete_requested_at: string | null;
   created_at: string;
@@ -80,6 +81,7 @@ interface ExpenseRequest {
   approved_at: string | null;
   change_amount?: number;
   settled_amount?: number | null;
+  delete_requested_by?: string | null;
   settled_by?: string | null;
   settled_by_name?: string | null;
   settled_at?: string | null;
@@ -366,6 +368,14 @@ export function AccountingManagement({
   // 内部ビューごとにスクロール位置を保存／復元
   const scrollMemoryRef = useScrollMemory<HTMLDivElement>(view === 'editExpense' ? `editExpense:${editSessionId}` : view);
   const isAccountant = currentUserRole === 'accountant';
+  // 団体内の管理者・会計担当の人数（予算項目一覧の応答から）。本人以外に承認できる人がいなければ、
+  // 本人の承認を認める（サーバーと同じ判定）。人数が分からないうちは「いる」とみなす
+  const [approvers, setApprovers] = useState<{ admins: number; accountants: number } | null>(null);
+  const noOtherApprover = (isAdmin || isAccountant) && approvers !== null && approvers.admins + approvers.accountants <= 1;
+  const noOtherAdmin = isAdmin && approvers !== null && approvers.admins <= 1;
+  // 自分の申請・登録・決算でも承認してよいか
+  const isOwnBlocked = (ownerId: string | null | undefined) => ownerId === currentUserId && !noOtherApprover;
+  const isOwnDeleteBlocked = (requesterId: string | null | undefined) => requesterId === currentUserId && !noOtherAdmin;
   // カテゴリ（ラベル）の管理と会計設定モーダルを使えるのは管理者と会計担当
   const canManageCategories = isAdmin || isAccountant;
   // 支出伺いを編集（修正して再提出）できるか: 管理者・会計担当のみ、かつ編集できる状態のとき
@@ -452,6 +462,7 @@ export function AccountingManagement({
       const apply = (result: any) => {
         const items = result?.items || [];
         setBudgetItems(items);
+        if (result?.approvers) setApprovers(result.approvers);
         if (selectedBudget) {
           const updated = items.find((item: BudgetItem) => item.id === selectedBudget.id);
           if (updated) setSelectedBudget(updated);
@@ -1756,6 +1767,7 @@ export function AccountingManagement({
   // お釣り修正
   const handleUpdateChangeAmount = async () => {
     if (!selectedExpense) return;
+    if (!confirm('お釣りを修正すると、この決算は「決算承認待ち」に戻り、もう一度承認が必要になります。修正しますか？')) return;
     setUpdatingChangeAmount(true);
     try {
       const session = await getSession();
@@ -2666,7 +2678,10 @@ export function AccountingManagement({
                         <td className="px-4 py-3 text-center">{budgetItemBadges(item)}</td>
                         {(isAccountant || isAdmin) && (
                           <td className="px-4 py-3 text-center" onClick={(e) => e.stopPropagation()}>
-                            {(isAccountant || isAdmin) && item.status === 'pending' && (
+                            {(isAccountant || isAdmin) && item.status === 'pending' && isOwnBlocked(item.created_by) && (
+                              <span className="text-xs text-gray-500">他の担当者の承認待ち</span>
+                            )}
+                            {(isAccountant || isAdmin) && item.status === 'pending' && !isOwnBlocked(item.created_by) && (
                               <div className="flex items-center justify-center gap-2">
                                 <button
                                   onClick={() => handleBudgetAction(item.id, 'approve')}
@@ -2693,12 +2708,14 @@ export function AccountingManagement({
                             )}
                             {isAdmin && item.status === 'delete_requested' && (
                               <div className="flex items-center justify-center gap-2">
-                                <button
-                                  onClick={() => handleBudgetDeleteAction(item.id, 'approve-delete')}
-                                  className="px-3 py-1 bg-red-500 text-white rounded text-xs hover:bg-red-600"
-                                >
-                                  削除承認
-                                </button>
+                                {!isOwnDeleteBlocked(item.delete_requested_by) && (
+                                  <button
+                                    onClick={() => handleBudgetDeleteAction(item.id, 'approve-delete')}
+                                    className="px-3 py-1 bg-red-500 text-white rounded text-xs hover:bg-red-600"
+                                  >
+                                    削除承認
+                                  </button>
+                                )}
                                 <button
                                   onClick={() => handleBudgetDeleteAction(item.id, 'reject-delete')}
                                   className="px-3 py-1 bg-gray-500 text-white rounded text-xs hover:bg-gray-600"
@@ -2746,7 +2763,10 @@ export function AccountingManagement({
                         </p>
                       </div>
                     </div>
-                    {(isAccountant || isAdmin) && item.status === 'pending' && (
+                    {(isAccountant || isAdmin) && item.status === 'pending' && isOwnBlocked(item.created_by) && (
+                      <p className="text-xs text-gray-500 mt-3">自分が登録した予算項目は、別の管理者・会計担当が承認します</p>
+                    )}
+                    {(isAccountant || isAdmin) && item.status === 'pending' && !isOwnBlocked(item.created_by) && (
                       <div className="flex gap-2 mt-3" onClick={(e) => e.stopPropagation()}>
                         <button
                           onClick={() => handleBudgetAction(item.id, 'approve')}
@@ -2775,12 +2795,14 @@ export function AccountingManagement({
                     )}
                     {isAdmin && item.status === 'delete_requested' && (
                       <div className="flex gap-2 mt-3" onClick={(e) => e.stopPropagation()}>
-                        <button
-                          onClick={() => handleBudgetDeleteAction(item.id, 'approve-delete')}
-                          className="flex-1 py-2 bg-red-500 text-white rounded-lg text-sm hover:bg-red-600"
-                        >
-                          削除承認
-                        </button>
+                        {!isOwnDeleteBlocked(item.delete_requested_by) && (
+                          <button
+                            onClick={() => handleBudgetDeleteAction(item.id, 'approve-delete')}
+                            className="flex-1 py-2 bg-red-500 text-white rounded-lg text-sm hover:bg-red-600"
+                          >
+                            削除承認
+                          </button>
+                        )}
                         <button
                           onClick={() => handleBudgetDeleteAction(item.id, 'reject-delete')}
                           className="flex-1 py-2 bg-gray-500 text-white rounded-lg text-sm hover:bg-gray-600"
@@ -3731,7 +3753,7 @@ export function AccountingManagement({
                     <p className="text-gray-500 text-sm font-medium">
                       {selectedExpense.status === 'settlement_review' ? '決算報告内容（承認待ち）' : '決算情報'}
                     </p>
-                    {selectedExpense.status === 'settled' && (isAccountant || isAdmin || selectedExpense.created_by === currentUserId) && !showChangeAmountEdit && (
+                    {selectedExpense.status === 'settled' && (selectedExpense.purchases || []).length === 0 && (isAccountant || isAdmin || selectedExpense.created_by === currentUserId) && !showChangeAmountEdit && (
                       <button
                         onClick={() => {
                           setEditChangeAmount(String(selectedExpense.change_amount || 0));
@@ -4129,8 +4151,14 @@ export function AccountingManagement({
               return null;
             })()}
 
-            {/* 会計担当・管理者の承認/却下ボタン */}
-            {(isAccountant || isAdmin) && selectedExpense.status === 'pending' && (
+            {/* 会計担当・管理者の承認/却下ボタン（自分が出した支出伺いは別の人が承認する） */}
+            {(isAccountant || isAdmin) && selectedExpense.status === 'pending' && isOwnBlocked(selectedExpense.created_by) && (
+              <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 text-gray-700 text-sm flex items-center gap-2">
+                <Clock className="w-4 h-4 flex-shrink-0" />
+                自分が出した支出伺いは、あなた以外の管理者または会計担当が承認します。
+              </div>
+            )}
+            {(isAccountant || isAdmin) && selectedExpense.status === 'pending' && !isOwnBlocked(selectedExpense.created_by) && (
               <div className="flex gap-3">
                 <button
                   onClick={() => handleExpenseAction(selectedExpense.id, 'approve')}
@@ -4260,10 +4288,12 @@ export function AccountingManagement({
 
             {/* 決算承認待ち → 承認/却下（決算報告をした本人以外の管理者・会計） */}
             {(isAccountant || isAdmin) && selectedExpense.status === 'settlement_review' && (
-              selectedExpense.settled_by === currentUserId ? (
+              (isOwnBlocked(selectedExpense.settled_by) || isOwnBlocked(selectedExpense.created_by)) ? (
                 <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-amber-800 text-sm flex items-center gap-2">
                   <Clock className="w-4 h-4 flex-shrink-0" />
-                  決算報告を提出しました。あなた以外の管理者または会計担当の承認をお待ちください。
+                  {selectedExpense.settled_by === currentUserId
+                    ? '決算報告を提出しました。あなた以外の管理者または会計担当の承認をお待ちください。'
+                    : '自分が出した支出伺いの決算は、あなた以外の管理者または会計担当が承認します。'}
                 </div>
               ) : (
                 <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 space-y-3">
@@ -4334,13 +4364,18 @@ export function AccountingManagement({
                     この支出伺いの削除が申請されています。承認すると支出済み金額から差し引かれます。
                   </p>
                 </div>
+                {isOwnDeleteBlocked(selectedExpense.delete_requested_by) && (
+                  <p className="text-gray-600 text-xs">自分が出した削除申請は、別の管理者が承認します。</p>
+                )}
                 <div className="flex gap-3">
-                  <button
-                    onClick={() => handleDeleteAction(selectedExpense.id, 'approve-delete')}
-                    className="flex-1 py-3 bg-red-500 text-white rounded-lg hover:bg-red-600 transition-colors font-medium"
-                  >
-                    削除を承認
-                  </button>
+                  {!isOwnDeleteBlocked(selectedExpense.delete_requested_by) && (
+                    <button
+                      onClick={() => handleDeleteAction(selectedExpense.id, 'approve-delete')}
+                      className="flex-1 py-3 bg-red-500 text-white rounded-lg hover:bg-red-600 transition-colors font-medium"
+                    >
+                      削除を承認
+                    </button>
+                  )}
                   <button
                     onClick={() => handleDeleteAction(selectedExpense.id, 'reject-delete')}
                     className="flex-1 py-3 bg-gray-500 text-white rounded-lg hover:bg-gray-600 transition-colors font-medium"
