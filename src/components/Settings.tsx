@@ -19,6 +19,8 @@ import { createClient } from '../utils/supabase/client';
 import { LegalDocumentModal, LegalDocType } from './LegalDocumentModal';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
+import { usePcLayout } from '../hooks/usePcLayout';
+import { PcPageHead, pcWide } from './PcPageHead';
 
 interface Organization {
   id: string;
@@ -1295,7 +1297,9 @@ export function Settings({
     return labels[level - 1];
   };
 
-  const setRoot: React.CSSProperties = { overflow: 'visible', minHeight: '100%', maxWidth: 672, margin: '0 auto', background: 'transparent' };
+  const isPc = usePcLayout();
+  const setRootBase: React.CSSProperties = { overflow: 'visible', minHeight: '100%', maxWidth: 672, margin: '0 auto', background: 'transparent' };
+  const setRoot = isPc ? pcWide(setRootBase) : setRootBase;
 
   if (isLoading) {
     return (
@@ -1618,12 +1622,16 @@ export function Settings({
   const tempLinks = inviteLinks.filter((link: any) => !link.permanent && !(link.expiresAt && new Date(link.expiresAt) < new Date()));
 
   return (
-    <div className="kw kw-enter" style={setRoot}>
+    <div className={`kw kw-enter${isPc ? ' pc-cols' : ''}`} style={setRoot}>
+      {isPc ? (
+        <PcPageHead title={mode === 'admin' ? '管理者設定' : '設定'} />
+      ) : (
       <header className="kw-top is-sub">
         <button className="kw-icon-btn" aria-label="戻る" onClick={onBack}><ChevronLeft /></button>
         <h1>{mode === 'admin' ? '管理者設定' : '設定'}</h1>
         <span className="kw-top-space" />
       </header>
+      )}
 
       {/* ===== 通常の設定（mode === 'user'）===== */}
       {mode === 'user' && (

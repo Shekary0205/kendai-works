@@ -78,8 +78,9 @@
 .pc-acc-back:hover{background:var(--kw-fill)}
 .pc-acc-back svg{width:20px;height:20px}
 /* 支出伺いの詳細(PC): 中身を順番どおり左右2列に流す。下の主ボタンは右寄せ */
-.pc-acc-detail > .kw-body{display:block;columns:2;column-gap:24px}
-.pc-acc-detail > .kw-body > *{break-inside:avoid;margin-bottom:20px}
+.pc-acc-detail > .kw-body,.pc-cols > .kw-body{display:block;columns:2;column-gap:24px}
+.pc-acc-detail > .kw-body > *,.pc-cols > .kw-body > *{break-inside:avoid;margin-bottom:20px}
+.pc-cols > .kw-body > *{width:100%}
 .pc-acc-detail > .kw-actionbar{justify-content:flex-end}
 .pc-acc-detail > .kw-actionbar > *{flex:0 1 240px}
 /* 登録・編集の画面(PC): 下の主ボタンは右寄せ。is-split は左に基本の項目、右に内訳 */
@@ -91,7 +92,7 @@
 /* 案件を開いた画面(PC): 左に案件の内容、右にタスク一覧 */
 .pc-proj-head{flex:none;width:100%;max-width:1240px;margin:0 auto;display:flex;flex-direction:column}
 .pc-proj > .kw-body{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);column-gap:28px;align-content:start;align-items:start}
-@media (max-width:1180px){.pc-proj > .kw-body,.pc-acc-form.is-split > .kw-body{display:flex;align-items:stretch}.pc-acc-detail > .kw-body{columns:1}}
+@media (max-width:1180px){.pc-proj > .kw-body,.pc-acc-form.is-split > .kw-body{display:flex;align-items:stretch}.pc-acc-detail > .kw-body,.pc-cols > .kw-body{columns:1}}
 
 /* ===== 左に一覧・右に中身(PC)。ボード・議事録で使う ===== */
 .pc-split{width:440px !important;max-width:100%}

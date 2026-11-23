@@ -4,6 +4,8 @@ import { Plus, X, Trash2, Link2, Calendar, Loader2, Clock, Lock, Unlock, Chevron
 import { createClient } from '../utils/supabase/client';
 import { projectId, publicAnonKey } from '../utils/supabase/info';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
+import { usePcLayout } from '../hooks/usePcLayout';
+import { PcPageHead, pcWide } from './PcPageHead';
 import {
   ScheduleResultsMatrix, ScheduleResponseForm, Candidate, PollResponse, Mark,
   loadMyEditTokens, saveMyEditToken, removeMyEditToken, loadLegacyResponseId, clearLegacyResponseId,
@@ -43,7 +45,7 @@ const shareUrl = (token: string) => `${window.location.origin}/s/${token}`;
 const canNativeShare = typeof navigator !== 'undefined' && typeof (navigator as any).share === 'function';
 
 // 画面の土台（灰色の背景・スクロール・safe-area は Dashboard 側の包みが持つ）
-const root: React.CSSProperties = { overflow: 'visible', minHeight: '100%', maxWidth: 672, margin: '0 auto', background: 'transparent' };
+const rootBase: React.CSSProperties = { overflow: 'visible', minHeight: '100%', maxWidth: 672, margin: '0 auto', background: 'transparent' };
 const actionbarStyle: React.CSSProperties = { position: 'sticky', bottom: 0, zIndex: 2, background: 'linear-gradient(to top, var(--kw-bg) 70%, transparent)', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' };
 
 // 共有URLの表示。1行の input だとスマホで末尾が切れて読めないため、折り返して全体を見せる。
@@ -161,6 +163,8 @@ function CandidateCalendar({
 
 export function ScheduleAdjustment({ organizationName, organizationId, currentUserId, currentUserName, currentUserRole, onBack }: ScheduleAdjustmentProps) {
   const supabase = createClient();
+  const isPc = usePcLayout();
+  const root = isPc ? pcWide(rootBase) : rootBase;
   const [view, setView] = useState<'list' | 'results'>('list');
   const [polls, setPolls] = useState<Poll[]>([]);
   const [isAdmin, setIsAdmin] = useState(currentUserRole === 'admin' || currentUserRole === 'attendance_manager');
@@ -459,6 +463,16 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
     };
     return (
       <div className="kw kw-enter" style={root}>
+        {isPc ? (
+          <PcPageHead title={selected.title} backLabel="日程調整" onBack={backToList}>
+            {canManage && (
+              <button className="kw-btn is-tonal" onClick={() => setShowMenu(true)}>そのほかの操作</button>
+            )}
+            <button onClick={() => handleCopy(selected)} className="kw-btn is-primary">
+              <Link2 />{copiedId === selected.id ? 'コピー済み' : '回答リンクをコピー'}
+            </button>
+          </PcPageHead>
+        ) : (
         <header className="kw-top is-sub">
           <button className="kw-icon-btn" aria-label="戻る" onClick={backToList}><ChevronLeft /></button>
           <h1 />
@@ -466,9 +480,10 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
             <button className="kw-icon-btn" aria-label="この日程調整の操作" onClick={() => setShowMenu(true)}><MoreHorizontal /></button>
           ) : <span className="kw-top-space" />}
         </header>
+        )}
         <main className="kw-body" style={{ gap: 16 }}>
           <div style={{ padding: '0 4px', display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <h2 className="kw-title" style={{ fontSize: 22, wordBreak: 'break-word' }}>{selected.title}</h2>
+            {!isPc && <h2 className="kw-title" style={{ fontSize: 22, wordBreak: 'break-word' }}>{selected.title}</h2>}
             {selected.description && <p style={{ whiteSpace: 'pre-wrap', fontSize: 15, color: 'var(--kw-sub)' }}>{selected.description}</p>}
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <span className="kw-sub kw-num" style={{ fontSize: 14 }}>{responses.length}人が回答</span>
@@ -512,7 +527,7 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
           </div>
 
           {!showRespond && (
-            <button onClick={openMyResponse} disabled={closed} className="kw-btn is-white is-block">
+            <button onClick={openMyResponse} disabled={closed} className="kw-btn is-white is-block" style={isPc ? { alignSelf: 'flex-start', width: 'auto', padding: '0 28px' } : undefined}>
               {myResponses.length > 0 ? <><Pencil />自分の回答を編集</> : <><Plus />自分の回答を追加</>}
             </button>
           )}
@@ -564,7 +579,7 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
           </div>
         </main>
 
-        {!showRespond && (
+        {!showRespond && !isPc && (
           <div className="kw-actionbar" style={actionbarStyle}>
             <button onClick={() => handleCopy(selected)} className="kw-btn is-primary">
               <Link2 />{copiedId === selected.id ? 'コピー済み' : '回答リンクをコピー'}
@@ -604,11 +619,17 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
   const openCreate = () => { resetCreate(); setShowCreate(true); };
   return (
     <div className="kw kw-enter" style={root}>
+      {isPc ? (
+        <PcPageHead title="日程調整">
+          <button onClick={openCreate} className="kw-btn is-primary"><Plus />日程調整を作成</button>
+        </PcPageHead>
+      ) : (
       <header className="kw-top is-sub">
         <button className="kw-icon-btn" aria-label="戻る" onClick={onBack}><ChevronLeft /></button>
         <h1>日程調整</h1>
         <span className="kw-top-space" />
       </header>
+      )}
       <main className="kw-body" style={{ gap: 14 }}>
         {loading ? (
           <div style={{ display: 'flex', justifyContent: 'center', padding: '40px 0', color: 'var(--kw-p)' }}><Loader2 className="animate-spin" /></div>
@@ -617,6 +638,36 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
             <span className="kw-ic" style={{ width: 56, height: 56 }}><Calendar /></span>
             <p className="kw-sub" style={{ fontSize: 15 }}>日程調整はまだありません</p>
             <button onClick={openCreate} className="kw-btn is-tonal">最初の日程調整を作成</button>
+          </div>
+        ) : isPc ? (
+          <div className="kw-card" style={{ padding: 0, overflow: 'hidden' }}>
+            <table className="pc-tbl">
+              <thead>
+                <tr><th style={{ width: '40%' }}>件名</th><th className="is-num">候補</th><th className="is-num">回答</th><th>状態</th><th /></tr>
+              </thead>
+              <tbody>
+                {polls.map(poll => (
+                  <tr key={poll.id} onClick={() => openResults(poll)}>
+                    <td><b style={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{poll.title}</b></td>
+                    <td className="is-num">{poll.candidates?.length || 0}件</td>
+                    <td className="is-num">{poll.responseCount || 0}人</td>
+                    <td><span className={`kw-pill ${poll.status === 'closed' ? '' : 'is-ok'}`}>{poll.status === 'closed' ? '締め切り済み' : '受付中'}</span></td>
+                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                      <span style={{ display: 'inline-flex', gap: 8 }}>
+                        <button onClick={(e) => { e.stopPropagation(); handleCopy(poll); }} className="kw-btn is-tonal is-sm">
+                          <Link2 />{copiedId === poll.id ? 'コピー済み' : 'リンクをコピー'}
+                        </button>
+                        {(poll.isOwner || poll.created_by === currentUserId || isAdmin) && (
+                          <button onClick={(e) => { e.stopPropagation(); handleDeletePoll(poll); }} className="kw-btn is-text is-sm" style={{ color: 'var(--kw-ng)' }}>
+                            削除
+                          </button>
+                        )}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         ) : (
           <div className="kw-group">
@@ -647,7 +698,7 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
         )}
       </main>
 
-      {polls.length > 0 && (
+      {polls.length > 0 && !isPc && (
         <div className="kw-actionbar" style={actionbarStyle}>
           <button onClick={openCreate} className="kw-btn is-primary"><Plus />作成</button>
         </div>

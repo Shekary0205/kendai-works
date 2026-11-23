@@ -4,6 +4,8 @@ import { ClipboardList, Plus, Loader2, X, ChevronRight, Check, BarChart3, Trash2
 import { createClient } from '../utils/supabase/client';
 import { useScrollMemory } from '../hooks/useScrollMemory';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
+import { usePcLayout } from '../hooks/usePcLayout';
+import { PcPageHead, pcWide } from './PcPageHead';
 import { projectId } from '../utils/supabase/info';
 import { getCached, writeCache, updateCachedData } from '../utils/dataCache';
 
@@ -91,6 +93,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
   // キャッシュがあれば即描画し、ローディングスピナーを出さない（裏で最新を取得）
   const [surveys, setSurveys] = useState<Survey[]>(() => getCached<Survey[]>(surveyListUrl)?.data ?? []);
   const [loading, setLoading] = useState(() => !getCached(surveyListUrl));
+  const isPc = usePcLayout();
   const [viewState, setViewState] = useState<'list' | 'create' | 'respond' | 'results'>('list');
   const [selectedSurvey, setSelectedSurvey] = useState<Survey | null>(null);
 
@@ -945,7 +948,17 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
   );
 
   return (
-    <div ref={scrollMemoryRef} key={`survey-${view}`} className="kw kw-enter" style={rootStyle}>
+    <div ref={scrollMemoryRef} key={`survey-${view}`} className="kw kw-enter" style={isPc ? pcWide(rootStyle, view === 'create' || view === 'respond' ? 880 : 1240) : rootStyle}>
+      {isPc ? (
+        <PcPageHead title={headerTitle} backLabel="アンケート" onBack={view === 'list' ? undefined : handleBack}>
+          {view === 'list' && (
+            <button className="kw-btn is-primary" onClick={() => setView('create')}><Plus />アンケートを作成</button>
+          )}
+          {view === 'results' && selectedSurvey?.created_by === currentUserId && (
+            <button className="kw-btn is-tonal" onClick={openViewerModal}><UserPlus />回答を共有</button>
+          )}
+        </PcPageHead>
+      ) : (
       <header className="kw-top is-sub">
         <button className="kw-icon-btn" aria-label="戻る" onClick={handleBack}><ChevronLeft /></button>
         <h1 className="kw-ellip">{headerTitle}</h1>
@@ -957,6 +970,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
           <span className="kw-top-space" />
         )}
       </header>
+      )}
 
       {/* アンケート一覧 */}
       {view === 'list' && (
@@ -1015,7 +1029,25 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                       )
                     )}
                     {canView && actions.length === 0 && <ChevronRight className="kw-chev" />}
-                    {actions.length === 1 && (
+                    {isPc && actions.length === 1 && (
+                      <button
+                        className="kw-btn is-tonal is-sm"
+                        style={{ flex: 'none', color: actions[0].danger ? 'var(--kw-ng)' : undefined }}
+                        onClick={(e) => { e.stopPropagation(); actions[0].run(); }}
+                      >
+                        {actions[0].icon}{actions[0].label}
+                      </button>
+                    )}
+                    {isPc && actions.length > 1 && (
+                      <button
+                        className="kw-btn is-tonal is-sm"
+                        style={{ flex: 'none' }}
+                        onClick={(e) => { e.stopPropagation(); setActionSurveyId(survey.id); }}
+                      >
+                        そのほかの操作
+                      </button>
+                    )}
+                    {!isPc && actions.length === 1 && (
                       <button
                         className="kw-icon-btn"
                         style={{ ...soft, color: actions[0].danger ? 'var(--kw-ng)' : undefined }}
@@ -1025,7 +1057,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                         {actions[0].icon}
                       </button>
                     )}
-                    {actions.length > 1 && (
+                    {!isPc && actions.length > 1 && (
                       <button
                         className="kw-icon-btn"
                         style={soft}
