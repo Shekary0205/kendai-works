@@ -1,0 +1,13 @@
+src/App.tsx: error TS2339: Property 'data' does not exist on type 'unknown'.
+src/app/page.tsx: error TS2322: Type '(organization: string) => void' is not assignable to type '(organization: Organization) => void | Promise<void>'.
+src/app/page.tsx: error TS2322: Type 'string | { id: string; name: string; role?: "admin" | "member"; }' is not assignable to type 'string'.
+src/app/page.tsx: error TS2322: Type 'string[]' is not assignable to type 'Organization[]'.
+src/app/page.tsx: error TS2322: Type '{ id: string; name: string; role?: "admin" | "member"; }' is not assignable to type 'string'.
+src/app/page.tsx: error TS2739: Type '{ organizationName: string; userName: string; onBackToOrganizationSelector: () => void; onLogout: () => Promise<void>; onPasswordReset: () => void; }' is missing the following properties from type 'DashboardProps': organizationId, userId
+src/components/AccountingIncome.tsx: error TS2322: Type 'Dispatch<SetStateAction<"御中" | "様">>' is not assignable to type '(v: string) => void'.
+src/components/Dashboard.tsx: error TS2322: Type '"admin" | "member" | "accountant" | "secretary" | "attendance_manager"' is not assignable to type '"admin" | "member"'.
+src/components/Dashboard.tsx: error TS2367: This comparison appears to be unintentional because the types '"message" | "member" | "task" | "schedule" | "survey" | "chat_message" | "task_assigned" | "task_comment" | "comment" | "mention"' and '"board_comment"' have no overlap.
+src/components/Dashboard.tsx: error TS2367: This comparison appears to be unintentional because the types '"message" | "member" | "task" | "schedule" | "survey" | "chat_message" | "task_assigned" | "task_comment" | "comment" | "mention"' and '"board_post"' have no overlap.
+src/components/GmailSettings.tsx: error TS2741: Property 'message_id' is missing in type '{ id: string; draft_id: string; draft_owner_user_id: string; owner_name: string; subject: string; to_recipients: string; body_preview: string; shared_at: string; sent_at: null; approval_count: number; i_approved: true; approvers: { ...; }[]; }' but required in type 'DraftApproval'.
+src/components/Survey.tsx: error TS2367: This comparison appears to be unintentional because the types '"create" | "results" | "respond"' and '"list"' have no overlap.
+src/utils/pushNotification.ts: error TS2322: Type 'Uint8Array<ArrayBufferLike>' is not assignable to type 'string | BufferSource'.

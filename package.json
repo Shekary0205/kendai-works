@@ -66,14 +66,23 @@
             "vaul": "^1.1.2"
       },
       "devDependencies": {
+            "@tailwindcss/vite": "4.1.3",
             "@types/node": "^20.10.0",
+            "@types/react": "18.3.12",
+            "@types/react-dom": "18.3.1",
             "@vitejs/plugin-react-swc": "^3.10.2",
+            "tailwindcss": "4.1.3",
+            "tw-animate-css": "1.2.5",
             "typescript": "^6.0.3",
-            "vite": "6.3.5"
+            "vite": "6.3.5",
+            "vitest": "3.2.4"
       },
       "scripts": {
             "dev": "vite",
             "build": "vite build",
-            "postinstall": "sh ./scripts/patch-capacitor-proguard.sh"
+            "postinstall": "sh ./scripts/patch-capacitor-proguard.sh",
+            "typecheck": "node scripts/typecheck.mjs",
+            "test": "vitest run",
+            "check": "npm run typecheck && npm test && npm run build"
       }
 }
