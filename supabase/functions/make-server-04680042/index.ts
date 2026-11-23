@@ -4394,6 +4394,20 @@ app.post("/make-server-04680042/board/:organizationId/:postId/react", async (c) 
   }
 });
 
+// 指定したメンバーが団体の「最後の管理者」かどうか。
+// 管理者が 0 人になると、招待コードの発行・役割変更・団体削除が誰もできず復旧できなくなるため、
+// 退出・除外・降格の前に確認する。
+async function isLastOrgAdmin(supabase: any, organizationId: string, userId: string): Promise<boolean> {
+  const { data: admins, error } = await supabase
+    .from('organization_members')
+    .select('user_id')
+    .eq('organization_id', organizationId)
+    .eq('role', 'admin');
+  if (error) throw error;
+  const list = (admins || []) as Array<{ user_id: string }>;
+  return list.some((a) => a.user_id === userId) && list.length <= 1;
+}
+
 // メンバーロール変更エンドポイント
 app.put("/make-server-04680042/organizations/:organizationId/members/:userId", async (c) => {
   try {
@@ -4443,8 +4457,17 @@ app.put("/make-server-04680042/organizations/:organizationId/members/:userId", a
       .eq('organization_id', organizationId)
       .single();
 
+    if (!targetMembership) {
+      return c.json({ error: 'メンバーが見つかりません' }, 404);
+    }
+
     const oldRole = targetMembership?.role;
     const orgName = targetMembership?.organization_name || '団体';
+
+    // 最後の管理者を管理者以外に変えると、団体を管理できる人がいなくなるので止める
+    if (oldRole === 'admin' && role !== 'admin' && await isLastOrgAdmin(supabase, organizationId, targetUserId)) {
+      return c.json({ error: 'この団体の管理者がいなくなるため、役割を変更できません。先に別のメンバーを管理者にしてください。', code: 'LAST_ADMIN' }, 400);
+    }
 
     // ターゲットユーザーのロールを更新
     const { error: updateError } = await supabase
@@ -4525,6 +4548,16 @@ app.delete("/make-server-04680042/organizations/:organizationId/members/:userId"
       if (!requesterMembership || requesterMembership.role !== 'admin') {
         return c.json({ error: '権限がありません' }, 403);
       }
+    }
+
+    // 最後の管理者は退出・除外できない (団体を管理できる人がいなくなるため。アカウント削除と同じ扱い)
+    if (await isLastOrgAdmin(supabase, organizationId, targetUserId)) {
+      return c.json({
+        error: user.id === targetUserId
+          ? 'あなたはこの団体の唯一の管理者のため退出できません。先に別のメンバーを管理者にしてください。'
+          : 'この団体の唯一の管理者のため削除できません。',
+        code: 'LAST_ADMIN',
+      }, 400);
     }
 
     // organization_members から削除
