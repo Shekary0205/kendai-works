@@ -1288,6 +1288,99 @@ app.get("/make-server-04680042/health", (c) => {
   return c.json({ status: "ok" });
 });
 
+// ===== 新規登録: メール確認が終わるまで団体のメンバーにしない =====
+// 登録 API は「メール確認前」のアカウントを作るだけにして、団体への所属と既存メンバーへの通知は
+// 確認コードの入力が済んで初めてログインしたとき (GET /users/organizations) に行う。
+// 招待コードを知っているだけで偽のメンバーを作ったり、全員に通知を飛ばしたりできないようにするため。
+const PENDING_MEMBERSHIP_PREFIX = 'pending_membership:';
+// 確認されないまま残っている登録は、この時間が過ぎたら同じ学籍番号での登録で置き換えられる
+// (他人の学籍番号で先に登録されて、本人が登録できなくなるのを防ぐ。確認コードは本人のメールにしか届かない)
+const UNCONFIRMED_SIGNUP_REPLACE_AFTER_MS = 10 * 60 * 1000;
+
+async function findAuthUserByEmail(supabase: any, email: string): Promise<any | null> {
+  const target = email.toLowerCase();
+  for (let page = 1; page <= 20; page++) {
+    const { data, error } = await supabase.auth.admin.listUsers({ page, perPage: 1000 });
+    if (error) throw error;
+    const users = data?.users || [];
+    const hit = users.find((u: any) => (u.email || '').toLowerCase() === target);
+    if (hit) return hit;
+    if (users.length < 1000) break;
+  }
+  return null;
+}
+
+// 未確認アカウントを作る。同じメールの「確認されていない古い登録」があれば消して作り直す。
+async function createUnconfirmedSignupUser(supabase: any, params: { email: string; password: string; user_metadata: Record<string, unknown> }) {
+  const attempt = () => supabase.auth.admin.createUser({ ...params, email_confirm: false });
+  let result = await attempt();
+  if (result.error && /already (been )?registered/i.test(result.error.message || '')) {
+    const existing = await findAuthUserByEmail(supabase, params.email);
+    const createdAt = existing?.created_at ? new Date(existing.created_at).getTime() : Date.now();
+    if (existing && !existing.email_confirmed_at && Date.now() - createdAt > UNCONFIRMED_SIGNUP_REPLACE_AFTER_MS) {
+      console.log('[Signup] replacing stale unconfirmed account:', existing.id);
+      await kv.del(`${PENDING_MEMBERSHIP_PREFIX}${existing.id}`);
+      const { error: delError } = await supabase.auth.admin.deleteUser(existing.id);
+      if (!delError) result = await attempt();
+    }
+  }
+  return result;
+}
+
+// 確認済みのユーザーに、登録時に保留していた団体所属を反映し、既存メンバーへ通知する
+async function finalizePendingMembership(supabase: any, user: any): Promise<void> {
+  if (!user?.email_confirmed_at) return;
+  const key = `${PENDING_MEMBERSHIP_PREFIX}${user.id}`;
+  const pending = await kv.get(key);
+  if (!pending?.organizationId) return;
+
+  const { data: existing } = await supabase
+    .from('organization_members')
+    .select('user_id')
+    .eq('user_id', user.id)
+    .eq('organization_id', pending.organizationId)
+    .maybeSingle();
+
+  if (!existing) {
+    const { error: memberError } = await supabase
+      .from('organization_members')
+      .insert({
+        user_id: user.id,
+        organization_id: pending.organizationId,
+        organization_name: pending.organizationName,
+        role: 'member',
+        invited_by: pending.invitedBy || null,
+      });
+    if (memberError) {
+      // 次回のログインでやり直せるよう、保留情報は残す
+      console.error('[Signup] finalize membership error:', memberError);
+      return;
+    }
+
+    const name = pending.name || user.user_metadata?.name || 'メンバー';
+    const { data: existingMembers } = await supabase
+      .from('organization_members')
+      .select('user_id')
+      .eq('organization_id', pending.organizationId)
+      .neq('user_id', user.id);
+    for (const member of existingMembers || []) {
+      await createNotification(
+        supabase,
+        member.user_id,
+        pending.organizationId,
+        'new_member',
+        '新メンバーが加入しました',
+        `${name}さんが${pending.organizationName}に加入しました`,
+        user.id,
+        name,
+        undefined,
+        '/members'
+      );
+    }
+  }
+  await kv.del(key);
+}
+
 // User registration endpoint
 app.post("/make-server-04680042/auth/signup", async (c) => {
   try {
@@ -1364,7 +1457,7 @@ app.post("/make-server-04680042/auth/signup", async (c) => {
 
     // ユーザーを作成 (メール認証あり: email_confirm: false で未確認状態にし、
     // フロント側で6桁コードを送信→verifyOtp で本人確認する)
-    const { data, error } = await supabase.auth.admin.createUser({
+    const { data, error } = await createUnconfirmedSignupUser(supabase, {
       email: email,
       password: password,
       user_metadata: {
@@ -1375,7 +1468,6 @@ app.post("/make-server-04680042/auth/signup", async (c) => {
         ...(department ? { department } : {}),
         ...(grade ? { grade } : {}),
       },
-      email_confirm: false,
     });
 
     if (error) {
@@ -1389,47 +1481,14 @@ app.post("/make-server-04680042/auth/signup", async (c) => {
       return c.json({ error: `ユーザー登録エラー: ${error.message}` }, 400);
     }
 
-    // organization_members テーブルに挿入
-    const { error: memberError } = await supabase
-      .from('organization_members')
-      .insert({
-        user_id: data.user.id,
-        organization_id: inviteData.organizationId,
-        organization_name: inviteData.organizationName,
-        role: 'member',
-        invited_by: inviteData.createdBy === 'system' ? null : inviteData.createdBy,
-      });
-
-    if (memberError) {
-      console.error('Member insert error:', memberError);
-      // ユーザーは作成されたが、メンバー登録に失敗した場合も続行
-    }
-
-    // 団体の既存メンバーに新メンバー加入を通知
-    if (!memberError) {
-      const { data: existingMembers } = await supabase
-        .from('organization_members')
-        .select('user_id')
-        .eq('organization_id', inviteData.organizationId)
-        .neq('user_id', data.user.id);
-
-      if (existingMembers && existingMembers.length > 0) {
-        for (const member of existingMembers) {
-          await createNotification(
-            supabase,
-            member.user_id,
-            inviteData.organizationId,
-            'new_member',
-            '新メンバーが加入しました',
-            `${name}さんが${inviteData.organizationName}に加入しました`,
-            data.user.id,
-            name,
-            undefined,
-            '/members'
-          );
-        }
-      }
-    }
+    // 団体への所属と既存メンバーへの通知は、メール確認後の初回ログインで行う (finalizePendingMembership)
+    await kv.set(`${PENDING_MEMBERSHIP_PREFIX}${data.user.id}`, {
+      organizationId: inviteData.organizationId,
+      organizationName: inviteData.organizationName,
+      invitedBy: inviteData.createdBy === 'system' ? null : inviteData.createdBy,
+      name,
+      createdAt: new Date().toISOString(),
+    });
 
     // 招待コードを削除（永続コードは保持）
     if (!inviteData.permanent) {
@@ -4721,6 +4780,13 @@ app.get("/make-server-04680042/users/organizations", async (c) => {
 
     if (authError || !user) {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    }
+
+    // メール確認後の初回ログイン: 登録時に保留した団体所属を反映する (失敗しても一覧の取得は続ける)
+    try {
+      await finalizePendingMembership(supabase, user);
+    } catch (e) {
+      console.error('[Signup] finalize pending membership failed:', e);
     }
 
     // ユーザーの所属団体を取得
@@ -16375,7 +16441,7 @@ app.post("/make-server-04680042/auth/signup-with-link", async (c) => {
 
     // ユーザー作成 (メール認証あり: email_confirm: false で未確認状態にし、
     // フロント側で6桁コードを送信→verifyOtp で本人確認する)
-    const { data, error } = await supabase.auth.admin.createUser({
+    const { data, error } = await createUnconfirmedSignupUser(supabase, {
       email,
       password,
       user_metadata: {
@@ -16386,7 +16452,6 @@ app.post("/make-server-04680042/auth/signup-with-link", async (c) => {
         ...(department ? { department } : {}),
         ...(grade ? { grade } : {}),
       },
-      email_confirm: false,
     });
 
     if (error) {
@@ -16397,46 +16462,14 @@ app.post("/make-server-04680042/auth/signup-with-link", async (c) => {
       return c.json({ error: `ユーザー登録エラー: ${error.message}` }, 400);
     }
 
-    // organization_members に追加
-    const { error: memberError } = await supabase
-      .from('organization_members')
-      .insert({
-        user_id: data.user.id,
-        organization_id: inviteData.organizationId,
-        organization_name: inviteData.organizationName,
-        role: 'member',
-        invited_by: inviteData.createdBy,
-      });
-
-    if (memberError) {
-      console.error('Member insert error:', memberError);
-    }
-
-    // 既存メンバーに通知
-    if (!memberError) {
-      const { data: existingMembers } = await supabase
-        .from('organization_members')
-        .select('user_id')
-        .eq('organization_id', inviteData.organizationId)
-        .neq('user_id', data.user.id);
-
-      if (existingMembers && existingMembers.length > 0) {
-        for (const member of existingMembers) {
-          await createNotification(
-            supabase,
-            member.user_id,
-            inviteData.organizationId,
-            'new_member',
-            '新メンバーが加入しました',
-            `${name}さんが${inviteData.organizationName}に加入しました`,
-            data.user.id,
-            name,
-            undefined,
-            '/members'
-          );
-        }
-      }
-    }
+    // 団体への所属と既存メンバーへの通知は、メール確認後の初回ログインで行う (finalizePendingMembership)
+    await kv.set(`${PENDING_MEMBERSHIP_PREFIX}${data.user.id}`, {
+      organizationId: inviteData.organizationId,
+      organizationName: inviteData.organizationName,
+      invitedBy: inviteData.createdBy || null,
+      name,
+      createdAt: new Date().toISOString(),
+    });
 
     // トークンは削除しない（何度でも使えるため）
 
