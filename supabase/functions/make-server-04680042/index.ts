@@ -10638,7 +10638,12 @@ app.post("/make-server-04680042/manuals/:organizationId", async (c) => {
     }
 
     // ファイルはPDFのみ（拡張子と content-type の両方を確認）・20MB以内
-    if (!/\.pdf$/i.test(file.name) || file.type !== 'application/pdf') {
+    // (スマホのブラウザは PDF でも content-type を空や octet-stream で送ることがあるため、
+    //  その場合はファイル先頭が %PDF かどうかで判定する)
+    const pdfTypeOk = file.type === 'application/pdf' || file.type === '' || file.type === 'application/octet-stream';
+    const pdfHead = new Uint8Array(await file.slice(0, 5).arrayBuffer());
+    const pdfMagicOk = String.fromCharCode(...pdfHead).startsWith('%PDF-');
+    if (!/\.pdf$/i.test(file.name) || !pdfTypeOk || !pdfMagicOk) {
       return c.json({ error: 'PDFファイルのみアップロードできます' }, 400);
     }
     if (file.size > MANUAL_FILE_MAX_BYTES) {
@@ -12509,7 +12514,7 @@ app.post("/make-server-04680042/announcements/:organizationId", async (c) => {
     if (isAdmin) {
       await notifyOrgMembers(supabase, organizationId, 'announcement', `お知らせ: ${announcement.title}`, announcement.description || '新しいお知らせが公開されました', user.id, creatorName, announcement.id);
     } else {
-      await notifyAdmins(supabase, organizationId, 'announcement', 'お知らせの承認依頼', `${creatorName}さんがお知らせ「${announcement.title}」を申請しました`, user.id, creatorName, announcement.id, 'dashboard');
+      await notifyAdmins(supabase, organizationId, 'announcement', 'お知らせの承認依頼', `${creatorName}さんがお知らせ「${announcement.title}」を申請しました`, user.id, creatorName, announcement.id);
     }
 
     return c.json({
