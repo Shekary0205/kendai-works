@@ -106,6 +106,7 @@
 |---|---|---|
 | `surveys:{orgId}` | 団体のアンケート一覧 | 直接 |
 | `survey_responses:{surveyId}` | 各アンケートの回答 | surveys の id から導出 |
+| `survey_response:{surveyId}:{responseId}` | 各アンケートの回答 (1 件 1 キー、2026-11 以降の新しい保存形式) | surveys の id から導出 (getByPrefix) |
 | `survey_token:{publicToken}` | アンケート公開リンク | surveys の public_token から導出 |
 | `org_invite_codes:{orgId}` / `invite_code:{code}` | 招待コード | リスト経由 |
 | `org_invite_links:{orgId}` / `invite_link:{token}` | 招待リンク | リスト経由 |

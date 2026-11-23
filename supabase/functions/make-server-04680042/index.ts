@@ -2591,7 +2591,8 @@ async function purgeOrganizationData(supabase: any, organizationId: string, fail
     const surveys = (await kv.get(`surveys:${org}`)) || [];
     const keys: string[] = [`surveys:${org}`];
     for (const s of Array.isArray(surveys) ? surveys : []) {
-      if (s?.id) keys.push(`survey_responses:${s.id}`);
+      // 回答は旧配列 (survey_responses:{id}) と 1 件 1 キー (survey_response:{id}:{responseId}) の両方を消す
+      if (s?.id) await deleteSurveyResponses(s.id);
       if (s?.public_token) keys.push(`survey_token:${s.public_token}`);
     }
     for (const chunk of orgDeleteChunks(keys)) await kv.mdel(chunk);
