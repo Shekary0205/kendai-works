@@ -247,3 +247,15 @@ button.kw-row:active,a.kw-row:active{background:var(--kw-soft)}
 @media (prefers-reduced-motion: reduce){
   .kw *,.kw *::before,.kw *::after{animation-duration:1ms !important;transition-duration:1ms !important}
 }
+
+/* カレンダーの日付をボタンで置くとき(span と同じ見た目) */
+.kw-cal button{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-size:15px;position:relative;transition:background-color var(--kw-fast) ease,color var(--kw-fast) ease,transform var(--kw-fast) var(--kw-ease)}
+.kw-cal button:active{transform:scale(.9)}
+.kw-cal button.is-out{color:#8A909C}
+.kw-cal button.is-sun{color:var(--kw-ng)}
+.kw-cal button.is-sat{color:var(--kw-p)}
+.kw-cal button.is-today{background:var(--kw-text);color:#fff;font-weight:700}
+.kw-cal button.is-sel{background:var(--kw-p-soft);color:var(--kw-p);font-weight:700}
+.kw-cal button.is-today.is-sel{box-shadow:0 0 0 3px var(--kw-surface),0 0 0 5px var(--kw-p);background:var(--kw-text);color:#fff}
+.kw-cal button.has-ev::after{content:"";position:absolute;bottom:5px;width:5px;height:5px;border-radius:50%;background:var(--kw-p)}
+.kw-cal button.is-today.has-ev::after{background:#fff}

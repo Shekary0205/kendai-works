@@ -140,6 +140,10 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
   const [showEventDetail, setShowEventDetail] = useState(false);
   // 日付タップで開く「その日のイベント一覧」モーダル
   const [showDayEvents, setShowDayEvents] = useState(false);
+  // 新デザイン: カレンダーの下に一覧を出す日と、表示の設定の窓
+  const [dayView, setDayView] = useState<Date>(() => new Date());
+  const [showFilter, setShowFilter] = useState(false);
+  const [filterClosing, setFilterClosing] = useState(false);
   // タイムラインの1列の最小幅(px)。列数×この幅が収まらないときはイベント領域を横スクロールする
   const DAY_MINCOL = 120;
   // タイムラインのイベント領域(横スクロール)の状態。端のフェード表示と◀▶ボタンに使う。
@@ -1087,232 +1091,160 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
   const weekDays = ['日', '月', '火', '水', '木', '金', '土'];
   const monthNames = ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月'];
 
+  // 下に一覧を出す日(初期値は今日)
+  const dayEvents = getEventsForDate(dayView);
+  const dayTasks = getTasksForDate(dayView);
+  const closeFilter = () => {
+    setFilterClosing(true);
+    window.setTimeout(() => { setShowFilter(false); setFilterClosing(false); }, 200);
+  };
+
   return (
-    <div className="h-full flex flex-col">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 sm:mb-6">
-        <h2 className="text-gray-900 text-base sm:text-xl font-bold">{organizationName} 共有カレンダー</h2>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => handleOpenCreate(new Date())}
-            className="flex items-center justify-center gap-2 px-4 py-2 bg-gradient-to-r from-blue-500 to-indigo-600 text-white rounded-lg hover:from-blue-600 hover:to-indigo-700 transition-all shadow-md hover:shadow-lg text-sm sm:text-base"
-          >
-            <Plus className="w-4 h-4" />
-            イベント追加
+    <div className="kw" style={{ background: 'transparent', overflow: 'visible', gap: 20 }}>
+      {/* 月のカレンダー。日付を押すと下にその日の予定が出る */}
+      <div className="kw-card" style={{ padding: '16px 12px 12px', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 4px' }}>
+          <button className="kw-icon-btn is-bare" aria-label="前の月" onClick={previousMonth}><ChevronLeft /></button>
+          <b style={{ fontSize: 17, flex: 1, textAlign: 'center' }}>{currentDate.getFullYear()}年{monthNames[currentDate.getMonth()]}</b>
+          <button className="kw-icon-btn is-bare" aria-label="次の月" onClick={nextMonth}><ChevronRight /></button>
+          <button className="kw-icon-btn is-bare" aria-label="表示の設定" onClick={() => setShowFilter(true)} style={(showTasks || selectedOtherOrgs.size > 0) ? { color: 'var(--kw-p)' } : undefined}>
+            <SlidersHorizontal />
           </button>
         </div>
-      </div>
 
-      {/* タスク表示ボタン */}
-      <div className="mb-4">
-        <button
-          onClick={() => setShowTasks(!showTasks)}
-          className="flex items-center gap-2 px-4 py-2 text-sm rounded-lg border transition-all"
-          style={{
-            backgroundColor: showTasks ? '#10b981' : 'white',
-            color: showTasks ? 'white' : '#374151',
-            borderColor: showTasks ? '#10b981' : '#d1d5db'
-          }}
-        >
-          <CheckSquare className="w-4 h-4" />
-          タスク締切を表示
-          {loadingTasks && <Loader2 className="w-4 h-4 animate-spin" />}
-        </button>
-      </div>
-
-      {/* 他団体表示ボタン */}
-      {userOrganizations.length > 0 && (
-        <div className="mb-4">
-          <div className="flex items-center gap-2 mb-2">
-            <Building2 className="w-4 h-4 text-gray-500" />
-            <span className="text-sm text-gray-600">他の所属団体のイベントを表示:</span>
-            {loadingOtherOrgs && <Loader2 className="w-4 h-4 animate-spin text-blue-500" />}
+        {loading ? (
+          <div style={{ display: 'grid', placeItems: 'center', padding: 32 }}>
+            <Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} />
           </div>
-          <div className="flex flex-wrap gap-2">
-            {userOrganizations.map((org) => (
-              <button
-                key={org.id}
-                onClick={() => toggleOtherOrg(org.id)}
-                className={`px-3 py-1.5 text-sm rounded-full border transition-all ${
-                  selectedOtherOrgs.has(org.id)
-                    ? 'bg-blue-500 text-white border-blue-500'
-                    : 'bg-white text-gray-700 border-gray-300 hover:border-blue-400'
-                }`}
-              >
-                {org.name}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* カレンダーヘッダー */}
-      <div className="flex items-center justify-between mb-4 sm:mb-6">
-        <button
-          onClick={previousMonth}
-          className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
-        >
-          <ChevronLeft className="w-5 h-5 text-gray-600" />
-        </button>
-        <h3 className="text-gray-900 text-sm sm:text-lg font-medium">
-          {currentDate.getFullYear()}年 {monthNames[currentDate.getMonth()]}
-        </h3>
-        <button
-          onClick={nextMonth}
-          className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
-        >
-          <ChevronRight className="w-5 h-5 text-gray-600" />
-        </button>
-      </div>
-
-      {/* ローディング表示 */}
-      {loading && (
-        <div className="flex justify-center items-center py-8">
-          <Loader2 className="w-8 h-8 animate-spin text-blue-500" />
-        </div>
-      )}
-
-      {/* 読み込み失敗表示（表示中の予定が最新でない可能性があるため、再試行を促す） */}
-      {!loading && loadError && (
-        <div className="mb-3 p-3 bg-red-50 border border-red-200 rounded-lg flex items-center justify-between gap-3">
-          <p className="text-sm text-red-700">予定の読み込みに失敗しました。表示中の予定は最新でない可能性があります。</p>
-          <button
-            type="button"
-            onClick={() => { setLoading(true); fetchEvents(); }}
-            className="flex-shrink-0 px-3 py-1.5 text-sm bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors"
-          >
-            再試行
-          </button>
-        </div>
-      )}
-
-      {!loading && (
-        <>
-          {/* 曜日ヘッダー */}
-          <div className="grid grid-cols-7 gap-1 sm:gap-2 mb-1 sm:mb-2">
-            {weekDays.map((day, index) => (
-              <div
-                key={day}
-                className={`text-center py-1 sm:py-2 text-xs sm:text-sm font-medium ${
-                  index === 0 ? 'text-red-600' : index === 6 ? 'text-blue-600' : 'text-gray-700'
-                }`}
-              >
-                {day}
-              </div>
-            ))}
-          </div>
-
-          {/* カレンダーグリッド */}
-          <div className="grid grid-cols-7 grid-rows-6 gap-1 sm:gap-2 flex-1">
+        ) : (
+          <div className="kw-cal kw-swap" key={`${currentDate.getFullYear()}-${currentDate.getMonth()}`}>
+            {weekDays.map(day => <span key={day} className="is-head">{day}</span>)}
             {calendarDays.map((date, index) => {
-              const dayEvents = getEventsForDate(date);
-              const dayTasks = getTasksForDate(date);
-              const isCurrentMonthDay = isCurrentMonth(date);
-              const isTodayDate = isToday(date);
-
+              const inMonth = isCurrentMonth(date);
+              const hasItems = getEventsForDate(date).length > 0 || getTasksForDate(date).length > 0;
+              const selected = date.toDateString() === dayView.toDateString();
+              const cls = [
+                !inMonth ? 'is-out' : index % 7 === 0 ? 'is-sun' : index % 7 === 6 ? 'is-sat' : '',
+                isToday(date) ? 'is-today' : '',
+                selected ? 'is-sel' : '',
+                hasItems ? 'has-ev' : '',
+              ].filter(Boolean).join(' ');
               return (
-                <div
-                  key={index}
-                  onClick={() => handleDateClick(date)}
-                  className={`min-h-24 sm:min-h-36 max-h-32 sm:max-h-40 p-1 sm:p-2 border rounded-lg cursor-pointer transition-all flex flex-col overflow-hidden ${
-                    isCurrentMonthDay ? 'bg-white hover:bg-gray-50' : 'bg-gray-50 text-gray-400'
-                  } ${isTodayDate ? 'ring-2 ring-blue-500' : 'border-gray-200'}`}
-                >
-                  <div className={`text-right text-xs sm:text-sm mb-0.5 sm:mb-1 flex-shrink-0 ${
-                    index % 7 === 0 && isCurrentMonthDay ? 'text-red-600' :
-                    index % 7 === 6 && isCurrentMonthDay ? 'text-blue-600' : ''
-                  }`}>
-                    {date.getDate()}
-                  </div>
-                  {/* イベント・タスクのリスト
-                      4件以上ある日でもセル内スクロールで全件閲覧できるよう
-                      flex-1 + overflow-y-auto + 自前の細スクロールバーで対応。
-                      onClick はクリック判定のため、スクロール操作 (タッチ移動)
-                      では発火しないので日付タップでの新規作成と共存する。 */}
-                  <div
-                    className="space-y-1 flex-1 min-h-0 overflow-y-auto pr-0.5 calendar-day-scroll"
-                    style={{
-                      WebkitOverflowScrolling: 'touch',
-                      overscrollBehavior: 'contain',
-                    }}
-                  >
-                    {/* イベント表示 (全件) */}
-                    {dayEvents.map((event) => {
-                      const isParticipant = event.participants.some(p => p.id === currentUserId);
-                      return (
-                        <div
-                          key={event.id}
-                          onClick={(e) => handleEventClick(event, e)}
-                          className={`${event.color} text-white px-1 py-0.5 rounded leading-tight hover:opacity-80 transition-opacity flex items-center gap-0.5 ${
-                            event.isShared ? 'border border-dashed border-white/50' : ''
-                          } ${event.fromOrganizationId ? 'border-2 border-white/70' : ''}`}
-                          // 当月外(前後の月)の日付セルでは、日付と同様にイベントも薄く表示する
-                          style={{ fontSize: '8px', opacity: isCurrentMonthDay ? 1 : 0.45 }}
-                          title={
-                            event.fromOrganizationName
-                              ? `${event.title} (${event.fromOrganizationName})`
-                              : event.isShared
-                                ? `${event.title} (${event.sharedFrom}から共有)`
-                                : event.title
-                          }
-                        >
-                          {isParticipant && (
-                            <User className="flex-shrink-0" style={{ width: '8px', height: '8px' }} />
-                          )}
-                          <span className="truncate min-w-0" style={{ fontSize: '8px' }}>{event.title}</span>
-                        </div>
-                      );
-                    })}
-                    {/* タスク表示 (全件) */}
-                    {dayTasks.map((task) => (
-                      <div
-                        key={`task-${task.id}-${task.fromOrganizationId || 'own'}`}
-                        className={`text-white px-1 py-0.5 rounded leading-tight flex items-center gap-0.5 cursor-pointer hover:opacity-80 transition-opacity ${
-                          task.fromOrganizationId ? 'border border-white/70' : ''
-                        }`}
-                        style={{
-                          fontSize: '8px',
-                          backgroundColor: task.completed
-                            ? (task.fromOrganizationId ? '#d1d5db' : '#6b7280') // 完了: 他団体=薄いグレー / 自分の団体=濃いグレー
-                            : (task.fromOrganizationId ? '#6ee7b7' : '#10b981'), // 未完了: 他団体=薄い緑 / 自分の団体=濃い緑
-                          color: task.fromOrganizationId ? '#374151' : 'white', // 他団体タスクは濃い文字（薄い背景に対応）
-                          // 完了済みの他団体タスクは薄いグレー背景なので枠線を濃いグレーにして視認性を確保
-                          borderColor: task.completed && task.fromOrganizationId ? '#9ca3af' : undefined,
-                          textDecoration: task.completed ? 'line-through' : 'none',
-                          // 完了の薄さに加え、当月外の日付セルではさらに薄く表示する
-                          opacity: (task.completed ? 0.85 : 1) * (isCurrentMonthDay ? 1 : 0.45)
-                        }}
-                        title={
-                          task.fromOrganizationName
-                            ? `${task.title} (${task.fromOrganizationName})`
-                            : task.projectName
-                              ? `${task.title} (${task.projectName})`
-                              : task.title
-                        }
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (task.fromOrganizationId) {
-                            // 他団体のタスクは簡易モーダルを表示
-                            setSelectedOtherOrgTask(task);
-                          } else if (onNavigateToTask) {
-                            // 自分の団体のタスクはプロジェクトのタスク詳細に遷移
-                            onNavigateToTask(task.id, task.projectId);
-                          }
-                        }}
-                      >
-                        {task.completed ? (
-                          <CheckSquare className="flex-shrink-0" style={{ width: '8px', height: '8px' }} />
-                        ) : (
-                          <Square className="flex-shrink-0" style={{ width: '8px', height: '8px' }} />
-                        )}
-                        <span className="truncate min-w-0" style={{ fontSize: '8px' }}>{task.title}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
+                <button key={index} className={cls} aria-pressed={selected} onClick={() => setDayView(date)}>
+                  {date.getDate()}
+                </button>
               );
             })}
           </div>
-        </>
+        )}
+      </div>
+
+      {/* 読み込み失敗表示（表示中の予定が最新でない可能性があるため、再試行を促す） */}
+      {!loading && loadError && (
+        <div className="kw-group">
+          <div className="kw-row">
+            <span className="kw-row-main"><b style={{ color: 'var(--kw-ng)' }}>予定の読み込みに失敗しました</b><span>表示中の予定は最新でない可能性があります</span></span>
+            <button type="button" className="kw-btn is-secondary is-sm" onClick={() => { setLoading(true); fetchEvents(); }}>再試行</button>
+          </div>
+        </div>
+      )}
+
+      {/* 選んだ日の予定 */}
+      <section className="kw-sec">
+        <div className="kw-sec-h">
+          <h2>{dayView.getMonth() + 1}月{dayView.getDate()}日({weekDays[dayView.getDay()]})</h2>
+          <button className="kw-btn is-text" style={{ margin: '-8px -4px -8px 0' }} onClick={() => handleOpenCreate(dayView)}>
+            <Plus />イベント追加
+          </button>
+        </div>
+        <div className="kw-group kw-swap" key={dayView.toDateString()}>
+          {dayEvents.length === 0 && dayTasks.length === 0 && (
+            <div className="kw-row"><span className="kw-row-main"><span>予定はありません</span></span></div>
+          )}
+          {dayEvents.map(event => {
+            const isParticipant = event.participants.some(p => p.id === currentUserId);
+            const from = event.fromOrganizationName || (event.isShared ? `${event.sharedFrom}から共有` : '');
+            return (
+              <button key={event.id} className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={(e) => handleEventClick(event, e)}>
+                <span className={`kw-color ${event.color}`} />
+                <span className="kw-row-main">
+                  <b className="kw-ellip">{event.title}</b>
+                  <span className="kw-ellip">
+                    {event.startTime}〜{event.endTime}
+                    {event.location ? ` ・ ${event.location}` : ''}
+                    {from ? ` ・ ${from}` : ''}
+                  </span>
+                </span>
+                {isParticipant && <span className="kw-pill is-info">参加</span>}
+                <ChevronRight className="kw-chev" />
+              </button>
+            );
+          })}
+          {dayTasks.map(task => (
+            <button
+              key={`task-${task.id}-${task.fromOrganizationId || 'own'}`}
+              className="kw-row"
+              style={{ width: '100%', textAlign: 'left', opacity: task.completed ? 0.6 : 1 }}
+              onClick={() => {
+                if (task.fromOrganizationId) {
+                  // 他団体のタスクは簡易モーダルを表示
+                  setSelectedOtherOrgTask(task);
+                } else if (onNavigateToTask) {
+                  // 自分の団体のタスクはプロジェクトのタスク詳細に遷移
+                  onNavigateToTask(task.id, task.projectId);
+                }
+              }}
+            >
+              <span className="kw-color" style={{ background: task.completed ? '#6b7280' : '#16A34A', borderRadius: 3 }} />
+              <span className="kw-row-main">
+                <b className="kw-ellip" style={{ textDecoration: task.completed ? 'line-through' : 'none' }}>{task.title}</b>
+                <span className="kw-ellip">
+                  タスクの締切
+                  {(task.fromOrganizationName || task.projectName) ? ` ・ ${task.fromOrganizationName || task.projectName}` : ''}
+                </span>
+              </span>
+              <ChevronRight className="kw-chev" />
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {/* 表示の設定(タスク締切、他の所属団体のイベント) */}
+      {showFilter && createPortal(
+        <div className={`kw${filterClosing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'transparent' }}>
+          <button className="kw-scrim" aria-label="閉じる" onClick={closeFilter} />
+          <div className="kw-sheet" style={{ maxHeight: '80vh', paddingBottom: 'calc(28px + env(safe-area-inset-bottom, 0px))' }}>
+            <span className="kw-grab" />
+            <h2>表示の設定</h2>
+            <div style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 20, minHeight: 0 }}>
+              <div className="kw-form">
+                <div className="kw-form-row">
+                  <label style={{ width: 'auto', flex: 1 }}>タスク締切を表示</label>
+                  {loadingTasks && <Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} />}
+                  <button className={`kw-switch${showTasks ? ' is-on' : ''}`} aria-label="タスク締切を表示" aria-pressed={showTasks} onClick={() => setShowTasks(!showTasks)} />
+                </div>
+              </div>
+              {userOrganizations.length > 0 && (
+                <section className="kw-sec">
+                  <div className="kw-label" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    他の所属団体のイベントを表示
+                    {loadingOtherOrgs && <Loader2 className="animate-spin" style={{ width: 16, height: 16, color: 'var(--kw-p)' }} />}
+                  </div>
+                  <div className="kw-form">
+                    {userOrganizations.map(org => (
+                      <div key={org.id} className="kw-form-row">
+                        <label style={{ width: 'auto', flex: 1 }}>{org.name}</label>
+                        <button className={`kw-switch${selectedOtherOrgs.has(org.id) ? ' is-on' : ''}`} aria-label={org.name} aria-pressed={selectedOtherOrgs.has(org.id)} onClick={() => toggleOtherOrg(org.id)} />
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+            </div>
+            <button className="kw-btn is-secondary is-block" onClick={closeFilter}>閉じる</button>
+          </div>
+        </div>,
+        document.body
       )}
 
       {/* イベント詳細モーダル（createPortalでoverflow:hidden親のクリップを回避） */}
