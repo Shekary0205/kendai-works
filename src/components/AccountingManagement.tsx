@@ -141,6 +141,8 @@ interface AccountingManagementProps {
   /** 一覧の上部に置く、ほかのタブと共通の部品(団体名の切り替え、更新、通知) */
   headerLeft?: React.ReactNode;
   headerRight?: React.ReactNode;
+  /** 一覧以外の画面を開いているかを親へ知らせる(下のメニューバーを隠すため) */
+  onModalOpenChange?: (open: boolean) => void;
   initialExpenseId?: string | null;
   onInitialExpenseHandled?: () => void;
 }
@@ -169,6 +171,8 @@ const isHexColor = (c: unknown): c is string => typeof c === 'string' && /^#[0-9
 // 新デザインの画面の外枠と、ラベル: 値 の1行
 const accRoot: React.CSSProperties = { overflow: 'visible', minHeight: '100%', maxWidth: 672, margin: '0 auto', background: 'transparent' };
 // 画面下に張り付く操作バー
+// 上のバーはスクロールしても上に残す(ほかのタブと同じ)
+const accTop: React.CSSProperties = { position: 'sticky', top: 'env(safe-area-inset-top, 0px)', zIndex: 3, background: 'var(--kw-bg)', boxShadow: '0 -80px 0 0 var(--kw-bg)' };
 const accBar: React.CSSProperties = { position: 'sticky', bottom: 0, background: 'linear-gradient(to top, var(--kw-bg) 70%, transparent)', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))', zIndex: 2 };
 const accKv = (label: string, value: React.ReactNode) => (
   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, fontSize: 15 }}>
@@ -274,10 +278,16 @@ export function AccountingManagement({
   onBack,
   headerLeft,
   headerRight,
+  onModalOpenChange,
   initialExpenseId,
   onInitialExpenseHandled,
 }: AccountingManagementProps) {
   const [view, setView] = useState<ViewType>('list');
+  // 一覧から別の画面へ移っている間は、ほかのタブと同じように下のメニューバーを隠してもらう
+  useEffect(() => {
+    onModalOpenChange?.(view !== 'list');
+  }, [view]);
+  useEffect(() => () => onModalOpenChange?.(false), []);
   // 予算項目: キャッシュから初期値を同期取得
   const budgetItemsCacheUrl = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/accounting/${organizationId}/budget-items`;
   const initialBudgetItems = (() => {
@@ -2505,7 +2515,7 @@ export function AccountingManagement({
     const canAct = isAccountant || isAdmin;
     return (
       <div ref={scrollMemoryRef} key="acc-list" className="kw kw-enter" style={accRoot}>
-        <header className="kw-top">
+        <header className="kw-top" style={accTop}>
           {headerLeft ?? <h1>会計管理</h1>}
           {/* 会計設定（カテゴリ管理・予算項目登録）を開く（管理者・会計担当） */}
           {canManageCategories && (
@@ -2888,7 +2898,7 @@ export function AccountingManagement({
 
     return (
       <div key={isEditMode ? 'acc-editExpense' : 'acc-addExpense'} className="kw kw-enter" style={accRoot}>
-        <header className="kw-top is-sub">
+        <header className="kw-top is-sub" style={accTop}>
           <button className="kw-icon-btn" aria-label="キャンセル" onClick={() => window.history.back()}><X /></button>
           <h1>{isEditMode ? '支出伺いの編集' : '支出伺い登録'}</h1>
           <span className="kw-top-space" />
@@ -3052,7 +3062,7 @@ export function AccountingManagement({
     const spentRate = selectedBudget.budget_amount > 0 ? Math.min(100, Math.round((selectedBudget.spent_amount / selectedBudget.budget_amount) * 100)) : 0;
     return (
       <div ref={scrollMemoryRef} key="acc-budgetDetail" className="kw kw-enter" style={accRoot}>
-        <header className="kw-top is-sub">
+        <header className="kw-top is-sub" style={accTop}>
           <button className="kw-icon-btn" aria-label="戻る" onClick={() => window.history.back()}><ChevronLeft /></button>
           <h1 className="kw-ellip">{selectedBudget.name}</h1>
           <span className="kw-top-space" />
@@ -3190,7 +3200,7 @@ export function AccountingManagement({
     );
     return (
       <div ref={scrollMemoryRef} key="acc-expenseDetail" className="kw kw-enter" style={accRoot}>
-        <header className="kw-top is-sub">
+        <header className="kw-top is-sub" style={accTop}>
           <button className="kw-icon-btn" aria-label="戻る" onClick={() => window.history.back()}><ChevronLeft /></button>
           <h1>支出伺い詳細</h1>
           {hasMenu ? (

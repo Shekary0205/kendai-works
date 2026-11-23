@@ -358,6 +358,8 @@ const itemsHeadline = (items: IncomeItem[]) =>
 
 // 画面の土台（会計管理と同じ）
 const incRoot: React.CSSProperties = { overflow: 'visible', minHeight: '100%', maxWidth: 672, margin: '0 auto', background: 'transparent' };
+// 上のバーはスクロールしても上に残す(ほかのタブと同じ)
+const incTop: React.CSSProperties = { position: 'sticky', top: 'env(safe-area-inset-top, 0px)', zIndex: 3, background: 'var(--kw-bg)', boxShadow: '0 -80px 0 0 var(--kw-bg)' };
 const incBar: React.CSSProperties = { position: 'sticky', bottom: 0, background: 'linear-gradient(to top, var(--kw-bg) 70%, transparent)', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))', zIndex: 2 };
 const incKv = (label: string, value: React.ReactNode) => (
   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, fontSize: 15 }}>
@@ -443,7 +445,7 @@ export function IncomeListView({ rootRef, incomes, loading, onBack, onAdd, onOpe
 
   return (
     <div ref={rootRef} key="acc-incomeList" className="kw kw-enter" style={incRoot}>
-      <header className="kw-top is-sub">
+      <header className="kw-top is-sub" style={incTop}>
         <button className="kw-icon-btn" aria-label="戻る" onClick={onBack}><ChevronLeft /></button>
         <h1>収入</h1>
         <span className="kw-top-space" />
@@ -544,7 +546,7 @@ export function IncomeFormView({ form, onChange, editTarget, creatorName, submit
 
   return (
     <div key={editTarget ? 'acc-editIncome' : 'acc-addIncome'} className="kw kw-enter" style={incRoot}>
-      <header className="kw-top is-sub">
+      <header className="kw-top is-sub" style={incTop}>
         <button className="kw-icon-btn" aria-label="閉じる" onClick={onBack}><X /></button>
         <h1>{editTarget ? '収入報告の編集' : '収入登録'}</h1>
         <span className="kw-top-space" />
@@ -838,7 +840,7 @@ export function IncomeDetailView({ rootRef, report, canManage, canEdit, busy, on
 
   return (
     <div ref={rootRef} key="acc-incomeDetail" className="kw kw-enter" style={incRoot}>
-      <header className="kw-top is-sub">
+      <header className="kw-top is-sub" style={incTop}>
         <button className="kw-icon-btn" aria-label="戻る" onClick={onBack}><ChevronLeft /></button>
         <h1>収入報告</h1>
         {hasMenu ? (

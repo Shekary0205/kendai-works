@@ -92,6 +92,7 @@ export function Dashboard({
   const [boardInitialPostId, setBoardInitialPostId] = useState<string | null>(null);
   // チャット会話中（相手選択済み）かどうか
   const [inBoardDetail, setInBoardDetail] = useState(false);
+  const [inAccountingSub, setInAccountingSub] = useState(false); // 会計で一覧以外の画面を表示中
   const [inCalendarModal, setInCalendarModal] = useState(false); // スケジュール系モーダル表示中
   const [inProjectModal, setInProjectModal] = useState(false); // プロジェクト系モーダル表示中
   const [inEquipmentModal, setInEquipmentModal] = useState(false); // 備品管理系モーダル表示中
@@ -1722,6 +1723,7 @@ export function Dashboard({
         (activeTab === 'calendar' && inCalendarModal) ||
         inProjectModal ||
         (activeTab === 'more' && moreSubView !== null && !inAccounting) ||
+        (inAccounting && inAccountingSub) ||
         showMeetingMinutes ||
         showDeptMembers
         ? 'hidden' : ''
@@ -1934,7 +1936,7 @@ export function Dashboard({
           ビューポート基準にならずヘッダーが残るため、議事録/部門メンバーと同階層
           （ルート直下）で描画する。上余白は全機能で「safe-area + 16px」に統一。 */}
       {activeTab === 'more' && moreSubView === 'accounting' && (
-        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', bottom: keyboardOpen ? 0 : 'calc(66px + env(safe-area-inset-bottom, 0px))', paddingBottom: keyboardOpen ? 'env(safe-area-inset-bottom, 0px)' : 0, overscrollBehavior: 'contain' }}>
+        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', bottom: keyboardOpen || inAccountingSub ? 0 : 'calc(66px + env(safe-area-inset-bottom, 0px))', paddingBottom: keyboardOpen || inAccountingSub ? 'env(safe-area-inset-bottom, 0px)' : 0, overscrollBehavior: 'contain' }}>
           <AccountingManagement
             organizationName={organizationName}
             organizationId={organizationId}
@@ -1944,6 +1946,7 @@ export function Dashboard({
             onBack={() => window.history.back()}
             headerLeft={orgSwitchButton}
             headerRight={headerActions}
+            onModalOpenChange={setInAccountingSub}
             initialExpenseId={initialExpenseId}
             onInitialExpenseHandled={() => setInitialExpenseId(null)}
           />
