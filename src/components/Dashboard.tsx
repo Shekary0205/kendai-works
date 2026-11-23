@@ -97,6 +97,7 @@ export function Dashboard({
   const [inBoardDetail, setInBoardDetail] = useState(false);
   // 年度（会計・案件・議事録で共通の「いま見ている年度」）
   const fiscal = useFiscalYears(organizationId);
+  const reloadFiscal = fiscal.reload;
   const [showFiscalYear, setShowFiscalYear] = useState(false);
   const openFiscalYear = () => setShowFiscalYear(true);
   const [inAccountingSub, setInAccountingSub] = useState(false); // 会計で一覧以外の画面を表示中
@@ -208,9 +209,11 @@ export function Dashboard({
     try {
       window.dispatchEvent(new CustomEvent('appRefresh'));
     } catch {}
+    // 年度情報も読み直す
+    reloadFiscal().catch(() => {});
     // 視覚的フィードバック (アイコン回転) は 1 秒で停止
     setTimeout(() => setIsRefreshing(false), 1000);
-  }, [isRefreshing]);
+  }, [isRefreshing, reloadFiscal]);
 
   // 下方向スワイプで更新（Pull-to-Refresh）
   const { containerRef: ptrRef, pull: ptrPull, refreshing: ptrRefreshing, dragging: ptrDragging } = usePullToRefresh(handleRefresh);
@@ -326,6 +329,9 @@ export function Dashboard({
 
   // プッシュ通知クリック時のナビゲーション処理
   const handleNotificationNavigation = useCallback((link: string) => {
+    // PC で重ねて出している議事録・部門別メンバーを閉じる(行き先が隠れないように)
+    setShowMeetingMinutes(false);
+    setShowDeptMembers(false);
     if (link.startsWith('board:')) {
       const targetId = link.replace('board:', '');
       setBoardInitialPostId(targetId);

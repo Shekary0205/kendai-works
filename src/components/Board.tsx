@@ -192,6 +192,10 @@ export function Board({
   const [showEmoji, setShowEmoji] = useState(false);
   const actionsModal = useAnimatedModal(showActions, () => setShowActions(false));
   const emojiModal = useAnimatedModal(showEmoji, () => setShowEmoji(false));
+  // 別のタブに移ったら、投稿の操作・リアクションの窓は閉じる
+  useEffect(() => {
+    if (!isActive) { setShowActions(false); setShowEmoji(false); }
+  }, [isActive]);
 
   const [deleteTarget, setDeleteTarget] = useState<BoardPost | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -244,7 +248,10 @@ export function Board({
   }, [organizationId, currentUserId, supabase]);
 
   // 投稿一覧取得（直接Supabase）＋画像署名URL
+  // fetchGenRef: 古い呼び出し（年度の読み込み前の全年度取得など）の遅い応答が、最新の一覧を上書きしないための世代番号
+  const fetchGenRef = useRef(0);
   const fetchPosts = useCallback(async () => {
+    const gen = ++fetchGenRef.current;
     try {
       setLoading(true);
       const base = () => supabase
@@ -259,6 +266,7 @@ export function Board({
         ({ data, error } = await base().order('created_at', { ascending: false }));
       }
       if (error) throw error;
+      if (gen !== fetchGenRef.current) return;
 
       const rows = (data || []) as BoardPost[];
       const allPaths = rows.flatMap(p => p.image_paths || []).filter(Boolean);
@@ -273,11 +281,12 @@ export function Board({
         ...p,
         image_urls: (p.image_paths || []).map(pp => urlMap.get(pp)).filter((u): u is string => !!u),
       }));
+      if (gen !== fetchGenRef.current) return;
       setPosts(enriched);
     } catch (e) {
       console.error('[Board] fetch posts error:', e);
     } finally {
-      setLoading(false);
+      if (gen === fetchGenRef.current) setLoading(false);
     }
   }, [organizationId, supabase, listFiscalYear]);
 
@@ -689,7 +698,7 @@ export function Board({
                         key={emoji}
                         className={`kw-chip${mine ? ' is-on' : ''}`}
                         aria-pressed={mine}
-                        disabled={reactingEmoji === emoji}
+                        disabled={readOnlyYear || reactingEmoji === emoji}
                         onClick={() => toggleReaction(emoji)}
                       >
                         {emoji} <span className="kw-num">{reactionCounts[emoji] || 0}</span>
@@ -707,8 +716,8 @@ export function Board({
           </div>
         </main>
 
-        {/* この投稿の操作 */}
-        {actionsModal.render && (
+        {/* この投稿の操作(PC で左メニュー・上のバーより手前に出すため body に出す) */}
+        {actionsModal.render && createPortal(
           <div className={`kw${actionsModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 55, background: 'transparent' }}>
             <button className="kw-scrim" aria-label="閉じる" onClick={actionsModal.requestClose} />
             <div className="kw-sheet" style={{ gap: 8, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
@@ -734,11 +743,10 @@ export function Board({
                 )}
               </div>
             </div>
-          </div>
-        )}
+          </div>, document.body)}
 
-        {/* リアクションを選ぶ */}
-        {emojiModal.render && (
+        {/* リアクションを選ぶ(PC で左メニュー・上のバーより手前に出すため body に出す) */}
+        {emojiModal.render && createPortal(
           <div className={`kw${emojiModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 55, background: 'transparent' }}>
             <button className="kw-scrim" aria-label="閉じる" onClick={emojiModal.requestClose} />
             <div className="kw-sheet" style={{ paddingBottom: 'calc(28px + env(safe-area-inset-bottom, 0px))' }}>
@@ -761,8 +769,7 @@ export function Board({
                 })}
               </div>
             </div>
-          </div>
-        )}
+          </div>, document.body)}
 
         {/* 投稿削除確認 */}
         <ConfirmDialog

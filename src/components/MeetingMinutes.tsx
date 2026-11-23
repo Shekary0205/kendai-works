@@ -2098,36 +2098,44 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
         </button>
       </div>
 
-      {/* 下書き保存完了トースト (画面下部、3秒で自動非表示) */}
+      {/* 下書き保存完了トースト (画面下部、3秒で自動非表示)。位置は外側、動きは内側の kw-swap に分ける */}
       {draftSavedToast && (
         <div
-          className="kw-swap"
           style={{
             position: 'fixed',
             left: '50%',
             transform: 'translateX(-50%)',
             bottom: 'calc(96px + env(safe-area-inset-bottom, 0px))',
             zIndex: 51,
-            padding: '10px 18px',
-            borderRadius: 999,
-            background: 'var(--kw-text)',
-            color: '#fff',
-            fontSize: 14,
-            fontWeight: 600,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
             pointerEvents: 'none',
           }}
         >
-          <FileText style={{ width: 18, height: 18 }} />
-          下書きを保存しました
+          <div
+            className="kw-swap"
+            style={{
+              padding: '10px 18px',
+              borderRadius: 999,
+              background: 'var(--kw-text)',
+              color: '#fff',
+              fontSize: 14,
+              fontWeight: 600,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <FileText style={{ width: 18, height: 18 }} />
+            下書きを保存しました
+          </div>
         </div>
       )}
 
-      {/* PDF生成中のローディングオーバーレイ（テンプレートを隠す） */}
-      {generatingPdf && (
+      {/* PDF生成中のローディングオーバーレイ（テンプレートを隠す）。
+          テンプレート(body 直下, z50000)より手前に出すため、こちらも body に出す */}
+      {generatingPdf && createPortal(
         <div
+          className="kw"
           style={{
             position: 'fixed',
             inset: 0,
@@ -2142,7 +2150,8 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
         >
           <Loader2 className="animate-spin" style={{ width: 32, height: 32, color: 'var(--kw-p)' }} />
           <p style={{ fontWeight: 600 }}>PDF生成中...</p>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

@@ -1278,6 +1278,7 @@ export function Settings({
     if (e.key === 'Enter') {
       handleCellBlur();
     } else if (e.key === 'Escape') {
+      e.preventDefault(); // 窓を閉じる Esc(modalHistory)と二重に動かさない
       setEditingCell(null);
       setEditValue('');
     }
@@ -1605,7 +1606,7 @@ export function Settings({
         <main className="kw-body" style={{ gap: 16, overflowY: 'auto', minHeight: 0, maxWidth: 672, width: '100%', margin: '0 auto' }}>
           <div className="kw-field">
             <div className="kw-label">招待コード</div>
-            <input type="text" className="kw-input" aria-label="招待コード" value={joinInviteCode} onChange={(e) => setJoinInviteCode(e.target.value.toUpperCase())} placeholder="招待コードを入力" maxLength={8} autoCapitalize="characters" autoComplete="off" style={{ textTransform: 'uppercase', letterSpacing: '0.12em', fontWeight: 600 }} />
+            <input type="text" className="kw-input" aria-label="招待コード" value={joinInviteCode} onChange={(e) => setJoinInviteCode(e.target.value.toUpperCase())} placeholder="招待コードを入力" maxLength={12} autoCapitalize="characters" autoComplete="off" style={{ textTransform: 'uppercase', letterSpacing: '0.12em', fontWeight: 600 }} />
           </div>
         </main>
         <div className="kw-actionbar" style={{ maxWidth: 672, width: '100%', margin: '0 auto', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' }}>

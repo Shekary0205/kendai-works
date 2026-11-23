@@ -233,7 +233,7 @@ export function SurveyResponse({ token, onExit }: SurveyResponseProps) {
 
           <button
             onClick={submit}
-            disabled={submitting || !name.trim()}
+            disabled={submitting || (!survey.anonymous && !name.trim())}
             className="kw-btn is-primary is-block"
           >
             {submitting ? '送信中...' : '回答を送信'}

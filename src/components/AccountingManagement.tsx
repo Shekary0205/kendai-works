@@ -2841,7 +2841,7 @@ export function AccountingManagement({
                                 e.preventDefault();
                                 if (editCategoryName.trim() && !savingCategory) handleSaveCategory();
                               }
-                              if (e.key === 'Escape') cancelEditCategory();
+                              if (e.key === 'Escape') { e.preventDefault(); cancelEditCategory(); }
                             }}
                             maxLength={30}
                             placeholder="カテゴリ名"

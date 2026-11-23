@@ -73,6 +73,11 @@
 .pc-tbl tbody tr:last-child td{border-bottom:0}
 .pc-tbl tbody tr{cursor:pointer}
 .pc-tbl tbody tr:hover{background:#F7F8FA}
+.pc-tbl .is-grow{width:100%;max-width:0;min-width:200px}
+.pc-tbl .is-nowrap{white-space:nowrap}
+.pc-tbl-dept{display:block;max-width:180px}
+/* 幅1024px前後: 余白を詰め、忙しさの列(詳細で見られる)を隠して、表を枠の中に収める */
+@media (max-width:1180px){.pc-tbl th,.pc-tbl td{padding-left:10px;padding-right:10px}.pc-tbl .is-grow{min-width:150px}.pc-tbl-dept{max-width:110px}.pc-tbl .is-wide{display:none}}
 .pc-tbl .is-num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .pc-acc-back{display:inline-flex;align-items:center;gap:4px;align-self:flex-start;height:40px;margin:4px 0 0 6px;padding:0 14px 0 8px;border-radius:999px;font-size:15px;font-weight:600;color:var(--kw-sub)}
 .pc-acc-back:hover{background:var(--kw-fill)}

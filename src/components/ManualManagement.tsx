@@ -1134,7 +1134,7 @@ function ManualModal({ isOpen, organizationMembers, categories, onClose, onSave 
 
   return createPortal(
     <div
-      className="kw kw-enter"
+      className="kw kw-full kw-enter"
       style={{
         position: 'fixed', inset: 0, zIndex: 50, overflow: 'hidden',
         paddingTop: 'env(safe-area-inset-top, 0px)',

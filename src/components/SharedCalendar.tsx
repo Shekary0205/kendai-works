@@ -232,7 +232,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
 
       // プロジェクト管理からタスクを取得（プロジェクト一覧にタスクが含まれている）
       const projectResponse = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}`,
+        withFiscalYear(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}`, fiscal),
         {
           headers: {
             'Authorization': `Bearer ${session.access_token}`,
