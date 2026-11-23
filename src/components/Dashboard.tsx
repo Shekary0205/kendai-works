@@ -47,6 +47,8 @@ interface DashboardProps {
   onLogout: () => void;
   onPasswordReset: () => void;
   onOrganizationJoined?: (org: Organization) => void;
+  /** 団体を退出した / 団体を削除した後に呼ぶ (団体一覧から外して団体選択へ戻る) */
+  onLeftOrganization?: (organizationId: string) => void;
   pendingNotificationLink?: string | null;
   onClearPendingNotificationLink?: () => void;
 }
@@ -72,9 +74,15 @@ export function Dashboard({
   onLogout,
   onPasswordReset,
   onOrganizationJoined,
+  onLeftOrganization,
   pendingNotificationLink,
   onClearPendingNotificationLink
 }: DashboardProps) {
+  // 退出・削除した団体を一覧から外して団体選択へ戻る (古い呼び出し元では従来どおり画面だけ戻す)
+  const handleLeftOrganization = () => {
+    if (onLeftOrganization) onLeftOrganization(organizationId);
+    else onBackToOrganizationSelector();
+  };
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   // タスクナビゲーション用のstate
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
@@ -2130,6 +2138,7 @@ export function Dashboard({
             currentUserId={userId}
             currentUserRole={currentUserRole}
             onBack={() => window.history.back()}
+            onLeftOrganization={handleLeftOrganization}
             onModalOpenChange={setInMembersDetailView}
           />
         </div>
@@ -2144,7 +2153,7 @@ export function Dashboard({
             currentUserRole={currentUserRole}
             onBack={() => window.history.back()}
             onOrganizationJoined={onOrganizationJoined}
-            onOrganizationDeleted={onBackToOrganizationSelector}
+            onOrganizationDeleted={handleLeftOrganization}
             onModalOpenChange={setInSettingsModal}
           />
         </div>
@@ -2160,7 +2169,7 @@ export function Dashboard({
             currentUserRole={currentUserRole}
             onBack={() => window.history.back()}
             onOrganizationJoined={onOrganizationJoined}
-            onOrganizationDeleted={onBackToOrganizationSelector}
+            onOrganizationDeleted={handleLeftOrganization}
             onModalOpenChange={setInSettingsModal}
           />
         </div>

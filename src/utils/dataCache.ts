@@ -156,6 +156,35 @@ export function clearCache(url?: string): void {
 }
 
 /**
+ * ログアウト時に、この端末に残した利用者ごとのデータをまとめて消す。
+ * 共用PC・共有スマホで、次にログインした別の人に前の人の通知・メンバー一覧・
+ * 受信メールの件名などが一瞬でも表示されないようにするため。
+ * (画面テーマなど、個人情報を含まない端末設定は残す)
+ */
+const USER_LOCAL_DATA_PREFIXES = [
+  'kw-',                    // API キャッシュ (kw-cache:) や Gmail/Drive/ピン留め/出席状態などの画面キャッシュ
+  'read_announcements_',    // お知らせの既読
+  'pendingInvite',          // 招待リンクの一時保存
+  'schedule_resp_tokens:',  // 日程調整の回答編集トークン
+  'schedule_resp:',
+];
+const USER_LOCAL_DATA_KEYS = ['cachedUserData', 'selectedOrganization'];
+
+export function clearUserLocalData(): void {
+  inflightRequests.clear();
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k) continue;
+      if (USER_LOCAL_DATA_KEYS.includes(k) || USER_LOCAL_DATA_PREFIXES.some(p => k.startsWith(p))) keys.push(k);
+    }
+    keys.forEach(k => localStorage.removeItem(k));
+  } catch {}
+  try { sessionStorage.removeItem('pendingNotification'); } catch {}
+}
+
+/**
  * 古いキャッシュを削除（TTL超過したもの）
  */
 export function pruneCache(maxAgeMs: number = 7 * 24 * 60 * 60 * 1000): void {
@@ -227,13 +256,19 @@ export async function fetchSWR<T = unknown>(
       }
       return result.data as T;
     } else {
-      // エラー時はキャッシュがあればそれを返す
+      // 権限が無くなった (団体から外された・ログイン切れ) / 対象が消えた場合は、
+      // 古いキャッシュを返すと「まだ見られる」ように見えてしまうので、キャッシュを捨ててエラーにする
+      if (result.status === 401 || result.status === 403 || result.status === 404) {
+        clearCache(url);
+        throw new Error(`HTTP ${result.status}`);
+      }
+      // 通信失敗・サーバーエラー時はキャッシュがあればそれを返す
       if (cached) return cached.data;
       throw new Error(`HTTP ${result.status}`);
     }
   } catch (e) {
-    // ネットワークエラー時もキャッシュフォールバック
-    if (cached) return cached.data;
+    // ネットワークエラー時もキャッシュフォールバック (権限エラーは上で捨てたキャッシュを返さない)
+    if (cached && getCached<T>(url)) return cached.data;
     throw e;
   }
 }
