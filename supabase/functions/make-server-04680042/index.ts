@@ -10628,13 +10628,62 @@ app.post("/make-server-04680042/manuals/:organizationId", async (c) => {
     const sharedMemberIds = formData.get('sharedMemberIds') as string || '[]';
     const file = formData.get('file') as File;
 
-    if (!title || !category || !shareType || !file) {
+    if (!title || !category || !shareType || !file || typeof file === 'string') {
       return c.json({ error: '必要な情報が不足しています' }, 400);
     }
 
-    // ファイルをStorageにアップロード
-    const fileExt = file.name.split('.').pop();
-    const fileName = `${organizationId}/${crypto.randomUUID()}.${fileExt}`;
+    // 共有範囲は all / admin / specific のみ
+    if (!['all', 'admin', 'specific'].includes(shareType)) {
+      return c.json({ error: '共有範囲の指定が正しくありません' }, 400);
+    }
+
+    // ファイルはPDFのみ（拡張子と content-type の両方を確認）・20MB以内
+    if (!/\.pdf$/i.test(file.name) || file.type !== 'application/pdf') {
+      return c.json({ error: 'PDFファイルのみアップロードできます' }, 400);
+    }
+    if (file.size > MANUAL_FILE_MAX_BYTES) {
+      return c.json({ error: 'ファイルサイズは20MB以内にしてください' }, 400);
+    }
+
+    // カテゴリは同じ団体のカテゴリIDのみ
+    const { data: categoryRow } = await supabase
+      .from('manual_categories')
+      .select('id')
+      .eq('id', category)
+      .eq('organization_id', organizationId)
+      .maybeSingle();
+    if (!categoryRow) {
+      return c.json({ error: 'カテゴリの指定が正しくありません' }, 400);
+    }
+
+    // 特定メンバー共有: JSON を先に検証し、団体メンバー以外が含まれていたら拒否（登録前に判定する）
+    let validatedMemberIds: string[] = [];
+    if (shareType === 'specific') {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(sharedMemberIds);
+      } catch {
+        return c.json({ error: '共有メンバーの指定が正しくありません' }, 400);
+      }
+      if (!Array.isArray(parsed) || !parsed.every((id) => typeof id === 'string')) {
+        return c.json({ error: '共有メンバーの指定が正しくありません' }, 400);
+      }
+      validatedMemberIds = Array.from(new Set(parsed as string[]));
+      if (validatedMemberIds.length > 0) {
+        const { data: orgRows } = await supabase
+          .from('organization_members')
+          .select('user_id')
+          .eq('organization_id', organizationId)
+          .in('user_id', validatedMemberIds);
+        const orgIds = new Set((orgRows || []).map((r: any) => r.user_id));
+        if (!validatedMemberIds.every((id) => orgIds.has(id))) {
+          return c.json({ error: '共有メンバーに団体のメンバーでない人が含まれています' }, 400);
+        }
+      }
+    }
+
+    // ファイルをStorageにアップロード（検証済みなので拡張子は pdf 固定）
+    const fileName = `${organizationId}/${crypto.randomUUID()}.pdf`;
     const fileBuffer = await file.arrayBuffer();
 
     const { error: uploadError } = await supabase.storage
@@ -10676,7 +10725,7 @@ app.post("/make-server-04680042/manuals/:organizationId", async (c) => {
     // 特定メンバー共有の場合、共有メンバーを登録
     let notifyMemberIds: string[] = [];
     if (shareType === 'specific') {
-      const memberIds = JSON.parse(sharedMemberIds) as string[];
+      const memberIds = validatedMemberIds;
       if (memberIds.length > 0) {
         const sharedMemberRecords = memberIds.map(memberId => ({
           manual_id: manual.id,
@@ -11014,6 +11063,11 @@ app.get("/make-server-04680042/manual-categories/:organizationId", async (c) => 
 });
 
 // マニュアルカテゴリ作成
+// マニュアルカテゴリで選べる色（ManualManagement.tsx の CATEGORY_COLORS と同じ）
+const MANUAL_CATEGORY_COLORS = ['#3B82F6', '#10B981', '#8B5CF6', '#F59E0B', '#EF4444', '#EC4899', '#06B6D4', '#6366F1'];
+// マニュアルPDFのサイズ上限（20MB）
+const MANUAL_FILE_MAX_BYTES = 20 * 1024 * 1024;
+
 app.post("/make-server-04680042/manual-categories/:organizationId", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
@@ -11045,11 +11099,20 @@ app.post("/make-server-04680042/manual-categories/:organizationId", async (c) =>
       return c.json({ error: 'この団体のメンバーではありません' }, 403);
     }
 
+    // カテゴリの追加は管理者・書記のみ（議事録カテゴリと同じ方針）
+    if (membership.role !== 'admin' && membership.role !== 'secretary') {
+      return c.json({ error: 'カテゴリを追加できるのは管理者・書記のみです' }, 403);
+    }
+
     const body = await c.req.json();
     const { name, color } = body;
 
-    if (!name || !name.trim()) {
+    if (!name || typeof name !== 'string' || !name.trim()) {
       return c.json({ error: 'カテゴリ名を入力してください' }, 400);
+    }
+    // 色はフロントのパレットのいずれか（未指定は既定色）
+    if (color !== undefined && color !== null && (typeof color !== 'string' || !MANUAL_CATEGORY_COLORS.includes(color.toUpperCase()))) {
+      return c.json({ error: 'カテゴリの色が正しくありません' }, 400);
     }
 
     const { data: category, error: insertError } = await supabase
@@ -11057,7 +11120,7 @@ app.post("/make-server-04680042/manual-categories/:organizationId", async (c) =>
       .insert({
         organization_id: organizationId,
         name: name.trim(),
-        color: color || '#3B82F6',
+        color: color ? color.toUpperCase() : '#3B82F6',
         created_by: user.id,
       })
       .select()
