@@ -576,12 +576,19 @@ export function EquipmentManagement({
       const result = await response.json();
 
       if (response.ok && result.equipment) {
-        setEquipment(equipment.map(e =>
+        setEquipment(prev => prev.map(e =>
           e.id === item.id ? result.equipment : e
         ));
         setShowStatusDropdown(null);
         setShowLendingToInput(null);
         setLendingToInput('');
+      } else if (response.status === 409) {
+        // 他の人が先に状態を変更した: メッセージを出して最新の一覧を読み込み直す
+        alert(result.error || '他の人が先に状態を変更しました。画面を更新してください');
+        setShowStatusDropdown(null);
+        setShowLendingToInput(null);
+        setLendingToInput('');
+        await fetchEquipment();
       } else {
         alert(`エラー: ${result.error}`);
       }

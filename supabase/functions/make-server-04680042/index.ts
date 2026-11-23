@@ -13593,17 +13593,29 @@ app.patch("/make-server-04680042/equipment/:organizationId/:equipmentId/status",
       updateData.lending_to = null;
     }
 
-    const { data: equipment, error: updateError } = await supabase
+    // 読み取った時点の状態・貸出先のままである場合だけ更新する（同時操作での上書きを防ぐ）
+    let statusUpdate = supabase
       .from('equipment')
       .update(updateData)
       .eq('id', equipmentId)
-      .eq('organization_id', organizationId)
+      .eq('organization_id', organizationId);
+    statusUpdate = oldEquipment.status == null
+      ? statusUpdate.is('status', null)
+      : statusUpdate.eq('status', oldEquipment.status);
+    statusUpdate = oldEquipment.lending_to == null
+      ? statusUpdate.is('lending_to', null)
+      : statusUpdate.eq('lending_to', oldEquipment.lending_to);
+    const { data: equipment, error: updateError } = await statusUpdate
       .select()
-      .single();
+      .maybeSingle();
 
     if (updateError) {
       console.error('Update equipment status error:', updateError);
       return c.json({ error: '状態の更新に失敗しました' }, 500);
+    }
+    if (!equipment) {
+      // 条件に一致する行がない = 他の人が先に状態を変更した
+      return c.json({ error: '他の人が先に状態を変更しました。画面を更新してください' }, 409);
     }
 
     // 履歴を記録
