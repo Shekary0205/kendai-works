@@ -15,7 +15,9 @@
 - Android Gradle Plugin 8.13.0 / Gradle 8.14.3 / google-services 4.4.4（Capacitor 8 の標準構成）
 - アプリのバージョンを `versionCode 3` / `versionName 1.1.0` に更新
 - Capacitor 6 用の回避スクリプト（`scripts/patch-capacitor-proguard.sh`）を削除
-- Android のビルドには **JDK 21** が必要（Android Studio 付属の JBR 21 でよい）
+- Android のビルドには **JDK 21** が必要（Android Studio 付属の JBR 21 でよい）。Mac に無い場合は
+  `brew install --cask temurin@21` で入れ、`export JAVA_HOME=$(/usr/libexec/java_home -v 21)` を実行してからビルドする。
+  「Cannot find a Java installation ... languageVersion=21」と出たら JDK 21 が見つかっていない状態。
 
 ## 2. シェカリさんにやっていただくこと（ご本人にしかできない作業）
 
