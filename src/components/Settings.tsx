@@ -25,6 +25,7 @@ import { PcPageHead, pcWide } from './PcPageHead';
 import { OrgIcon } from './OrgIcon';
 import { ConfirmDialog } from './ConfirmDialog';
 import { CalendarFeedSettings } from './CalendarFeedSettings';
+import { JoinApprovalSetting } from './JoinApprovalSetting';
 import { makeOrgIconDataUrl, uploadOrgIcon, deleteOrgIcon, useOrgIcon } from '../utils/orgIcon';
 
 interface Organization {
@@ -1806,6 +1807,9 @@ export function Settings({
               onCancel={() => setShowOrgIconDelete(false)}
             />
           </section>
+
+          {/* 参加の承認: オンの団体は、招待で参加しようとした人が承認待ちになる */}
+          <JoinApprovalSetting organizationId={organizationId} />
 
           {/* 無期限(永続)招待コード */}
           <section className="kw-sec">

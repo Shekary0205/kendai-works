@@ -17,6 +17,7 @@ import { compareAcademic, academicRank } from '../utils/academicOrder';
 import { UserProfile } from './UserProfile';
 import { DepartmentManagement } from './DepartmentManagement';
 import { getCached, endpoints } from '../utils/dataCache';
+import { fetchJoinRequests, decideJoinRequest, formatRequestedAt, JoinRequest } from '../utils/joinRequests';
 
 interface Member {
   id: string;
@@ -225,6 +226,36 @@ export function MemberManagement({
     window.addEventListener('appRefresh', onRefresh);
     return () => window.removeEventListener('appRefresh', onRefresh);
   }, []);
+
+  // 参加の承認 (承認制の団体だけ、承認待ちの人がここに並ぶ。管理者のみ)
+  const [joinRequests, setJoinRequests] = useState<JoinRequest[]>([]);
+  const [joinBusyId, setJoinBusyId] = useState<string | null>(null);
+  const [rejectTarget, setRejectTarget] = useState<JoinRequest | null>(null);
+  useEffect(() => {
+    if (currentUserRole !== 'admin') { setJoinRequests([]); return; }
+    let alive = true;
+    fetchJoinRequests(organizationId)
+      .then(list => { if (alive) setJoinRequests(list); })
+      .catch(e => console.warn('Fetch join requests failed:', e));
+    return () => { alive = false; };
+  }, [organizationId, currentUserRole, memberRefreshTick]);
+
+  const handleDecideJoin = async (r: JoinRequest, decision: 'approve' | 'reject') => {
+    setJoinBusyId(r.userId);
+    try {
+      await decideJoinRequest(organizationId, r.userId, decision);
+      setJoinRequests(list => list.filter(x => x.userId !== r.userId));
+      kwToast(decision === 'approve' ? `${r.name}さんの参加を承認しました` : `${r.name}さんの参加を見送りました`);
+      if (decision === 'approve') setMemberRefreshTick(t => t + 1);
+    } catch (e: any) {
+      kwToast(e?.message || (decision === 'approve' ? '承認に失敗しました' : '見送りに失敗しました'), 'error');
+      // ほかの管理者が対応済みなどで食い違ったときは一覧を取り直す
+      fetchJoinRequests(organizationId).then(setJoinRequests).catch(() => {});
+    } finally {
+      setJoinBusyId(null);
+      setRejectTarget(null);
+    }
+  };
 
   useEffect(() => {
     const fetchMembers = async () => {
@@ -1349,6 +1380,17 @@ export function MemberManagement({
         onCancel={cancelRoleChange}
       />
 
+      {/* 参加を見送る確認 */}
+      <ConfirmDialog
+        isOpen={!!rejectTarget}
+        title="参加を見送りますか"
+        message={rejectTarget ? `${rejectTarget.name}さんの参加の申請を見送ります。本人の画面からは承認待ちが消えます。もう一度参加するには、改めて招待が必要です。` : ''}
+        confirmText={joinBusyId ? '処理中...' : '見送る'}
+        cancelText="キャンセル"
+        onConfirm={() => { if (rejectTarget) handleDecideJoin(rejectTarget, 'reject'); }}
+        onCancel={() => { if (!joinBusyId) setRejectTarget(null); }}
+      />
+
       {/* 削除・退出の確認 */}
       <ConfirmDialog
         isOpen={!!deleteTarget}
@@ -1399,6 +1441,35 @@ export function MemberManagement({
 
       <main className="kw-body" style={{ gap: 14 }}>
         {!isPc && <p className="kw-sub" style={{ padding: '0 4px' }}>{organizationName}</p>}
+
+        {joinRequests.length > 0 && !selectMode && (
+          <section className="kw-sec" aria-label="参加の承認待ち">
+            <div className="kw-sec-h"><h2>承認待ち <span className="kw-num" style={{ color: 'var(--kw-p)' }}>{joinRequests.length}</span>人</h2></div>
+            <div className="kw-group">
+              {joinRequests.map(r => {
+                const busy = joinBusyId === r.userId;
+                const profile = [r.grade, r.department || r.faculty].filter(Boolean).join(' ');
+                const when = formatRequestedAt(r.requestedAt);
+                return (
+                  <div key={r.userId} className="kw-row" style={{ minHeight: 64 }}>
+                    <span className="kw-avatar" aria-hidden="true">{Array.from((r.name || '').trim())[0] ?? ''}</span>
+                    <span className="kw-row-main">
+                      <b className="kw-ellip">{r.name}</b>
+                      {profile && <span className="kw-ellip">{profile}</span>}
+                      {when && <span className="kw-ellip">{when}に申請</span>}
+                    </span>
+                    <span style={{ display: 'flex', gap: 4, flex: 'none', alignItems: 'center' }}>
+                      <button type="button" className="kw-btn is-text is-sub is-sm" style={{ padding: '0 8px' }} disabled={busy} onClick={() => setRejectTarget(r)}>見送る</button>
+                      <button type="button" className="kw-btn is-primary is-sm" style={{ padding: '0 14px' }} disabled={busy} onClick={() => handleDecideJoin(r, 'approve')}>
+                        {busy ? <Loader2 className="animate-spin" /> : null}承認
+                      </button>
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
         <MemberSearchInput value={filterName} onChange={setFilterName} placeholder="名前・学籍番号で検索" />
 

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronRight, Loader2, X } from 'lucide-react';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -7,11 +7,18 @@ import { useIOSPWA } from '../hooks/useIOSPWA';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
+import { kwToast } from '../utils/kwToast';
 
 interface Organization {
   id: string;
   name: string;
   role?: 'admin' | 'member';
+}
+
+interface PendingJoin {
+  organizationId: string;
+  organizationName: string;
+  requestedAt: string;
 }
 
 interface OrganizationSelectorProps {
@@ -46,6 +53,54 @@ export function OrganizationSelector({
   const supabase = createClient();
   const createModal = useAnimatedModal(showCreateModal, () => setShowCreateModal(false));
   const joinModal = useAnimatedModal(showJoinModal, () => setShowJoinModal(false));
+
+  // 承認制の団体に申請して、管理者の承認を待っているもの
+  const [pendingJoins, setPendingJoins] = useState<PendingJoin[]>([]);
+  const [cancelTarget, setCancelTarget] = useState<PendingJoin | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+
+  const loadPendingJoins = useCallback(async () => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const res = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/users/join-requests`,
+        { headers: { 'Authorization': `Bearer ${session.access_token}` } }
+      );
+      if (!res.ok) return;
+      const json = await res.json();
+      if (Array.isArray(json.requests)) setPendingJoins(json.requests);
+    } catch (e) {
+      console.warn('Load pending join requests failed:', e);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => { loadPendingJoins(); }, [loadPendingJoins]);
+
+  const handleCancelPending = async () => {
+    if (!cancelTarget) return;
+    setCancelling(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const res = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/users/join-requests/${encodeURIComponent(cancelTarget.organizationId)}`,
+        { method: 'DELETE', headers: { 'Authorization': `Bearer ${session.access_token}` } }
+      );
+      if (res.ok) {
+        setPendingJoins(list => list.filter(p => p.organizationId !== cancelTarget.organizationId));
+        kwToast('参加の申請を取り下げました');
+      } else {
+        kwToast('取り下げに失敗しました', 'error');
+      }
+    } catch {
+      kwToast('取り下げに失敗しました', 'error');
+    } finally {
+      setCancelling(false);
+      setCancelTarget(null);
+    }
+  };
 
   const handleSelectOrganization = async (org: Organization) => {
     setSelectedOrg(org.id);
@@ -152,6 +207,15 @@ export function OrganizationSelector({
 
       const result = await response.json();
 
+      if (response.ok && result.pending) {
+        // 承認制の団体: 管理者の承認を待つ
+        setShowJoinModal(false);
+        setInviteCode('');
+        kwToast(result.message || '参加を申請しました。管理者の承認をお待ちください', 'info', 4000);
+        loadPendingJoins();
+        return;
+      }
+
       if (response.ok && result.success && result.organization) {
         // 既にリストにある場合は重複追加しない
         const already = userOrganizations.some(o => o.id === result.organization.id);
@@ -159,7 +223,7 @@ export function OrganizationSelector({
         setInviteCode('');
         if (already) {
           setJoinError('');
-          alert('すでにこの団体に参加しています');
+          kwToast('すでにこの団体に参加しています');
           return;
         }
         onOrganizationCreated({
@@ -246,6 +310,28 @@ export function OrganizationSelector({
             </div>
           )}
         </div>
+
+        {pendingJoins.length > 0 && (
+          <div className="kw-sec">
+            <div className="kw-sec-h"><h2>承認待ち</h2></div>
+            <div className="kw-group">
+              {pendingJoins.map((p) => (
+                <div key={p.organizationId} className="kw-row" style={{ minHeight: 72 }}>
+                  <span className="kw-avatar" style={{ width: 44, height: 44 }} aria-hidden="true">
+                    {Array.from((p.organizationName || '').trim())[0] ?? ''}
+                  </span>
+                  <span className="kw-row-main">
+                    <b className="kw-ellip" style={{ fontSize: 16 }}>{p.organizationName}</b>
+                    <span className="kw-sub">管理者が承認すると使えるようになります</span>
+                  </span>
+                  <button className="kw-btn is-text is-sub" style={{ flex: 'none' }} onClick={() => setCancelTarget(p)}>
+                    取り下げる
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </main>
 
       <div
@@ -392,6 +478,16 @@ export function OrganizationSelector({
         </div>,
         document.body
       )}
+
+      <ConfirmDialog
+        isOpen={!!cancelTarget}
+        title="申請を取り下げますか？"
+        message={cancelTarget ? `${cancelTarget.organizationName}への参加の申請を取り下げます。もう一度参加するには、招待コードか招待リンクが必要です。` : ''}
+        confirmText={cancelling ? '取り下げ中...' : '取り下げる'}
+        cancelText="キャンセル"
+        onConfirm={handleCancelPending}
+        onCancel={() => { if (!cancelling) setCancelTarget(null); }}
+      />
 
       <ConfirmDialog
         isOpen={showLogoutConfirm}
