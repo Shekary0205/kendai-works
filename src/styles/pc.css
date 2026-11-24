@@ -24,6 +24,17 @@
 .pc-org-text{flex:1;min-width:0}
 .pc-org-name{display:block;font-size:16px;font-weight:700;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pc-org-sub{display:block;font-size:13px;color:var(--pc-sub)}
+.pc-org-chev{width:18px;height:18px;color:var(--pc-mute)}
+/* 団体の切り替え。押すとその場に所属団体の一覧が開く */
+.pc-org-wrap{position:relative;flex:none}
+.pc-menu.pc-org-menu{top:calc(100% + 6px);left:0;right:0;min-width:0;max-height:min(420px,calc(100vh - 120px));overflow-y:auto}
+.pc-org-menu button{height:auto;min-height:52px;padding:6px 10px;gap:12px;flex:none}
+.pc-org-menu button.is-on{color:var(--pc-tab-on);font-weight:700}
+.pc-org-menu-name{flex:1;min-width:0;line-height:1.35;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.pc-logo.is-small{width:36px;height:36px;border-radius:10px;font-size:15px}
+.pc-org-menu-ic{width:36px;height:36px;display:grid;place-items:center;flex:none;color:var(--pc-mute)}
+.pc-org-check{width:20px;height:20px;color:var(--pc-tab-on)}
+.pc-menu-sep{height:1px;background:var(--pc-line,rgba(21,23,28,.08));margin:6px 8px;flex:none}
 .pc-nav{display:flex;flex-direction:column;gap:2px;margin-top:14px}
 .pc-nav.is-rest{margin-top:0}
 .pc-nav.is-foot{margin-top:auto;padding-top:16px}

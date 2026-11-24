@@ -48,6 +48,10 @@ interface DashboardProps {
   userName: string;
   userId: string;
   onBackToOrganizationSelector: () => void;
+  /** 所属している団体 (PC 版の左上のメニューに並べる) */
+  organizations?: Organization[];
+  /** 団体選択の画面を経ずに、その場で別の団体へ切り替える */
+  onSwitchOrganization?: (organizationId: string) => void;
   onLogout: () => void;
   onPasswordReset: () => void;
   onOrganizationJoined?: (org: Organization) => void;
@@ -75,6 +79,8 @@ export function Dashboard({
   userName,
   userId,
   onBackToOrganizationSelector,
+  organizations,
+  onSwitchOrganization,
   onLogout,
   onPasswordReset,
   onOrganizationJoined,
@@ -1610,9 +1616,12 @@ export function Dashboard({
       <>
         <PcSidebar
           organizationName={organizationName}
+          organizationId={organizationId}
+          organizations={organizations ?? []}
           active={pcActive}
           onNavigate={pcGo}
-          onSwitchOrganization={onBackToOrganizationSelector}
+          onSwitchOrganization={(id) => { if (onSwitchOrganization) onSwitchOrganization(id); else onBackToOrganizationSelector(); }}
+          onOpenOrganizationSelector={onBackToOrganizationSelector}
           badges={{ board: unreadBoardCount, accounting: accountingBadgeCount, projects: unreadTaskCount }}
           isAdmin={currentUserRole === 'admin'}
           hasDepartments={hasDepartments}
