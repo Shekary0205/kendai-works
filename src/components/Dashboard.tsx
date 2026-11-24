@@ -23,7 +23,7 @@ import { MeetingMinutes } from './MeetingMinutes';
 import { DepartmentMembers } from './DepartmentMembers';
 import { GoogleDriveSettings } from './GoogleDriveSettings';
 import { GmailSettings } from './GmailSettings';
-import { GoogleAuth } from './GoogleAuth';
+import { GoogleAuth, type GoogleAuthTab } from './GoogleAuth';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { MemberSearchInput, useMemberSearch } from './MemberSearchInput';
@@ -209,6 +209,17 @@ export function Dashboard({
   const [initialSurveyId, setInitialSurveyId] = useState<string | null>(null);
   // 通知から開く日程調整
   const [initialSchedulePollId, setInitialSchedulePollId] = useState<string | null>(null);
+  // Google認証: 通知から開いたときの最初のタブ
+  const [googleAuthTab, setGoogleAuthTab] = useState<GoogleAuthTab | undefined>(undefined);
+  // Google認証が設定済みか (管理者以外は、未設定ならホーム・メニューに出さない)。端末に覚えて最初の表示に使う
+  const googleAuthKey = `kw-google-auth-on:${organizationId}`;
+  const [googleAuthOn, setGoogleAuthOn] = useState<boolean>(() => {
+    try { return localStorage.getItem(`kw-google-auth-on:${organizationId}`) === '1'; } catch { return false; }
+  });
+  const rememberGoogleAuthOn = useCallback((on: boolean) => {
+    setGoogleAuthOn(on);
+    try { localStorage.setItem(googleAuthKey, on ? '1' : '0'); } catch { /* 保存できない環境では毎回確かめる */ }
+  }, [googleAuthKey]);
 
   // ヘッダーの更新ボタン: 各画面のデータ再取得を促す
   // - localStorage キャッシュをクリア (kw-cache:* 接頭辞のもの)
@@ -261,6 +272,7 @@ export function Dashboard({
   });
 
   const [currentUserRole, setCurrentUserRole] = useState<'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager'>('member');
+  const showGoogleAuth = currentUserRole === 'admin' || googleAuthOn;
   const { isIOSPWA, layoutHeight, isMobile, keyboardOpen } = useIOSPWA();
   // 幅 1024px 以上は PC 版の外枠(左メニューと上のバー)に切り替える
   const isPc = usePcLayout();
@@ -389,8 +401,38 @@ export function Dashboard({
       setMoreSubView('schedule');
     } else if (link === 'projects') {
       setActiveTab('projects');
+    } else if (link === 'googleAuth' || link.startsWith('googleAuth:')) {
+      const t = link.split(':')[1];
+      setGoogleAuthTab(t === 'records' || t === 'roster' ? t : undefined);
+      setActiveTabState('more');
+      setMoreSubView('googleAuth');
     }
   }, [setActiveTab, setMoreSubView]);
+
+  // Google認証を離れたら、通知から開いたときのタブを忘れる (次に普通に開いたら「ログイン」から)
+  useEffect(() => {
+    if (moreSubView !== 'googleAuth') setGoogleAuthTab(undefined);
+  }, [moreSubView]);
+
+  // Google認証が設定済みかを確かめる (管理者以外。未設定ならホーム・メニューに出さない)
+  useEffect(() => {
+    if (currentUserRole === 'admin') return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const supabase = createClient();
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session) return;
+        const r = await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/google-login/status`, {
+          headers: { 'Authorization': `Bearer ${session.access_token}` },
+        });
+        if (!r.ok || cancelled) return;
+        const j = await r.json().catch(() => null);
+        if (j && typeof j.configured === 'boolean' && !cancelled) rememberGoogleAuthOn(j.configured);
+      } catch { /* 確かめられないときは前回の結果のまま */ }
+    })();
+    return () => { cancelled = true; };
+  }, [organizationId, currentUserRole, rememberGoogleAuthOn]);
 
   // 日程調整の回答ページで「ログイン」を押した人は、ログイン後にその回答ページへ戻す
   useEffect(() => {
@@ -1636,7 +1678,7 @@ export function Dashboard({
                   <div className="kw-card">
                     <div className="kw-grid">
                       {/* メニューでは「Google連携」の欄にあるので、Google認証はホームの一覧にだけ足す */}
-                      {[...featureTiles.filter(t => t.key !== 'accounting'), { key: 'googleAuth', label: 'Google認証', icon: KeyRound, badge: 0, onClick: () => setMoreSubView('googleAuth') }].map(t => (
+                      {[...featureTiles.filter(t => t.key !== 'accounting'), ...(showGoogleAuth ? [{ key: 'googleAuth', label: 'Google認証', icon: KeyRound, badge: 0, onClick: () => setMoreSubView('googleAuth') }] : [])].map(t => (
                         <button key={t.key} className="kw-tile" onClick={t.onClick}>
                           <span className="kw-tile-ic"><t.icon /></span>
                           {t.label}
@@ -1663,6 +1705,7 @@ export function Dashboard({
           badges={{ board: unreadBoardCount, accounting: accountingBadgeCount, projects: unreadTaskCount }}
           isAdmin={currentUserRole === 'admin'}
           hasDepartments={hasDepartments}
+          showGoogleAuth={showGoogleAuth}
         />
         <PcTopbar
           userName={userName}
@@ -1862,7 +1905,7 @@ export function Dashboard({
                   <section className="kw-sec">
                     <div className="kw-label">Google連携</div>
                     <div className="kw-group">
-                      {([['drive', 'Google Drive'], ['gmail', 'Gmail'], ['googleAuth', 'Google認証']] as [MoreSubView, string][]).map(([id, label]) => (
+                      {([['drive', 'Google Drive'], ['gmail', 'Gmail'], ['googleAuth', 'Google認証']] as [MoreSubView, string][]).filter(([id]) => id !== 'googleAuth' || showGoogleAuth).map(([id, label]) => (
                         <button key={id} className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => setMoreSubView(id)}>
                           <span className="kw-row-main"><b>{label}</b></span>
                           <ChevronRight className="kw-chev" />
@@ -2291,14 +2334,15 @@ export function Dashboard({
       )}
       {activeTab === 'more' && moreSubView === 'googleAuth' && (
         <div data-app-shell="screen" className="fixed inset-0 z-40 overflow-y-auto animate-view-enter" style={{ backgroundColor: 'var(--t-bg, #F3F4F6)', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
-          <div className="px-4 py-4">
-            <GoogleAuth
-              organizationId={organizationId}
-              organizationName={organizationName}
-              currentUserRole={currentUserRole}
-              onBack={() => window.history.back()}
-            />
-          </div>
+          <GoogleAuth
+            key={`${organizationId}-${googleAuthTab || ''}`}
+            organizationId={organizationId}
+            organizationName={organizationName}
+            currentUserRole={currentUserRole}
+            initialTab={googleAuthTab}
+            onConfiguredChange={rememberGoogleAuthOn}
+            onBack={() => { setGoogleAuthTab(undefined); window.history.back(); }}
+          />
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'members' && (

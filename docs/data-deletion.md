@@ -42,7 +42,7 @@
 | gmail_draft_approvals / gmail_unreplied_dismissed / organization_gmail_tokens | organization_id | |
 | drive_access_log / google_login_records | organization_id | |
 | organization_drive_pins / organization_drive_settings | organization_id | |
-| organization_totp_secrets | organization_id | |
+| organization_totp_secrets / google_login_roster | organization_id | |
 | organization_icons | organization_id | 団体アイコン (migration 046。画像は表の中の data URL) |
 | notifications / push_subscriptions | organization_id | |
 | organization_departments / organization_member_departments | organization_id | |
