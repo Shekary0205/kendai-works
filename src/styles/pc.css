@@ -201,3 +201,6 @@ html.pc-layout .kw-sheet > .kw-scroll:has(> .kw-cols){overflow:hidden;flex:1 1 a
 html.pc-layout .kw-sheet > .kw-scroll > .kw-cols{display:flex;align-items:stretch;flex:1 1 auto;min-height:0}
 html.pc-layout .kw-sheet > .kw-scroll > .kw-cols > *{flex:3 1 0;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:2px}
 html.pc-layout .kw-sheet > .kw-scroll > .kw-cols > * + *{flex:2 1 0;border-left:1px solid var(--kw-line);padding-left:28px}
+/* .kw-full の上下の帯や本文に直接付いた横幅の上限(スマホ向け)を、広い窓では外す */
+html.pc-layout .kw-full.is-wide :is(.kw-top,.kw-body,.kw-actionbar){max-width:none !important}
+html.pc-layout .kw-full.is-wide > div{max-width:none !important}

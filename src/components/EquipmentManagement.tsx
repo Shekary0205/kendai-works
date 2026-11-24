@@ -1326,10 +1326,10 @@ function EquipmentThumb({ url, size }: { url: string | null; size: number }) {
 }
 
 // 全画面の画面（詳細・フォーム）。body 直下に出して、画面ごと縦にスクロールする
-function FullScreen({ children }: { children: React.ReactNode }) {
+function FullScreen({ children, wide }: { children: React.ReactNode; wide?: boolean }) {
   return createPortal(
     <div
-      className="kw kw-full kw-enter"
+      className={`kw kw-full kw-enter${wide ? ' is-wide' : ''}`}
       style={{ position: 'fixed', inset: 0, zIndex: 50, overflowX: 'hidden', overflowY: 'auto', overscrollBehavior: 'contain', paddingTop: 'env(safe-area-inset-top, 0px)' }}
     >
       <div style={{ width: '100%', maxWidth: 672, margin: '0 auto', minHeight: '100%', display: 'flex', flexDirection: 'column', flex: 1 }}>
@@ -1372,7 +1372,7 @@ function DetailModal({ equipment, onClose, onEdit, onHistory, onDelete, canDelet
   );
 
   return (
-    <FullScreen>
+    <FullScreen wide>
       <header className="kw-top is-sub">
         <button className="kw-icon-btn" aria-label="戻る" onClick={onClose}><ChevronLeft /></button>
         <h1>備品詳細</h1>
@@ -1384,6 +1384,8 @@ function DetailModal({ equipment, onClose, onEdit, onHistory, onDelete, canDelet
       </header>
 
       <main className="kw-body" style={{ gap: 16 }}>
+        <div className="kw-cols is-even">
+        <div>
         {/* 写真 */}
         {equipment.image_url ? (
           <button
@@ -1401,6 +1403,8 @@ function DetailModal({ equipment, onClose, onEdit, onHistory, onDelete, canDelet
           </span>
         )}
 
+        </div>
+        <div>
         <div className="kw-card" style={{ gap: 16 }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start' }}>
             <span className={`kw-pill ${statusPill[equipment.status]}`}>{statusLabels[equipment.status]}</span>
@@ -1427,6 +1431,8 @@ function DetailModal({ equipment, onClose, onEdit, onHistory, onDelete, canDelet
             <span className="kw-row-main"><b>変更履歴</b></span>
             <ChevronRight className="kw-chev" />
           </button>
+        </div>
+        </div>
         </div>
       </main>
 
@@ -1550,7 +1556,7 @@ function EquipmentModal({
   const photoTile: React.CSSProperties = { flex: 1, height: 112, borderRadius: 20, background: 'var(--kw-surface)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 6, color: 'var(--kw-p)', fontWeight: 700, fontSize: 14 };
 
   return (
-    <FullScreen>
+    <FullScreen wide>
       <header className="kw-top is-sub">
         <button className="kw-icon-btn" aria-label="閉じる" onClick={onClose}><X /></button>
         <h1>{title}</h1>
@@ -1558,6 +1564,8 @@ function EquipmentModal({
       </header>
 
       <main className="kw-body" style={{ gap: 16 }}>
+        <div className="kw-cols is-even">
+        <div>
         {/* 写真 */}
         <div className="kw-field">
           <div className="kw-label">写真</div>
@@ -1634,6 +1642,8 @@ function EquipmentModal({
           />
         </div>
 
+        </div>
+        <div>
         <div className="kw-form">
           <div className="kw-form-row">
             <label style={lbl}>カテゴリ</label>
@@ -1738,6 +1748,8 @@ function EquipmentModal({
             style={{ background: 'var(--kw-surface)' }}
             placeholder="備品に関するメモ..."
           />
+        </div>
+        </div>
         </div>
       </main>
 
