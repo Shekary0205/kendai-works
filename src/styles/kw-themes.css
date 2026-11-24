@@ -67,6 +67,8 @@
 :root[data-theme="win98"] .kw{--kw-text:#ffffff;--kw-sub:#e4e4e4;color:#ffffff}
 :root[data-theme="win98"] :where(.kw-card,.kw-group,.kw-stat,.kw-form,.kw-sheet,.kw-dialog,.kw-input,.kw-search,.kw-tabbar,.kw-btn:not(.is-text),.kw-chip,.kw-seg,.kw-pill:not(.is-wait):not(.is-ok):not(.is-ng):not(.is-info),.kw-tile-ic,.kw-ic,.kw-icon-btn:not(.is-bare),.kw-mcal,.kw-note,.kw-avatar){--kw-text:#000000;--kw-sub:#2a2a2a;color:#000000}
 :root[data-theme="win98"] .kw-btn.is-primary,:root[data-theme="win98"] .kw-chip.is-on{color:#ffffff}
+/* PC版の会計の左右の欄も灰色の窓なので黒文字 */
+:root[data-theme="win98"] .pc-accws-pane{--kw-text:#000000;--kw-sub:#2a2a2a;color:#000000}
 :root[data-theme="win98"] .kw-pill:is(.is-wait,.is-ok,.is-ng,.is-info){background:#ffffff}
 /* PC で中央に出る窓は灰色の窓にする */
 :root[data-theme="win98"].pc-layout .kw.kw-full{--kw-bg:#c0c0c0;--kw-text:#000000;--kw-sub:#2a2a2a;color:#000;background-color:#c0c0c0;box-shadow:var(--w98-window),2px 2px 0 #000}
