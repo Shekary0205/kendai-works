@@ -5,9 +5,10 @@
  * - メンバータップで UserProfile (詳細画面) を開く
  * - 「出席状況」ボタンでメンバーごとの出席履歴一覧を表示
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
-  ChevronLeft, Users, Loader2, ChevronRight, CheckCircle2, XCircle, ListChecks, Calendar,
+  ChevronLeft, Users, Loader2, ChevronRight, CheckCircle2, XCircle, ListChecks, Calendar, X,
 } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -44,6 +45,19 @@ interface DepartmentMembersProps {
   onBack: () => void;
   onModalOpenChange?: (open: boolean) => void;
 }
+
+type PickedMember = { id: string; name: string; profileImageUrl?: string | null };
+
+const Avatar = ({ name, url }: { name: string; url?: string | null }) => url ? (
+  <img src={url} alt="" style={{ width: 40, height: 40, borderRadius: '50%', objectFit: 'cover', flex: 'none' }} />
+) : (
+  <span className="kw-avatar">{(name || '?').charAt(0)}</span>
+);
+
+const formatDate = (iso: string) => {
+  const d = new Date(iso);
+  return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
+};
 
 import { usePcLayout } from '../hooks/usePcLayout';
 import { PcPageHead, pcWide } from './PcPageHead';
@@ -125,7 +139,10 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
   }, [organizationId]);
 
   // 部門メンバー取得
+  const membersReq = useRef(0);
+  const attendanceReq = useRef(0);
   const fetchMembers = useCallback(async (dept: string) => {
+    const req = ++membersReq.current;
     setLoadingMembers(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
@@ -135,6 +152,7 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
         { headers: { 'Authorization': `Bearer ${session.access_token}` } }
       );
       const r = await res.json();
+      if (req !== membersReq.current) return;
       if (res.ok && r.success) {
         setMembers(r.members || []);
       } else {
@@ -142,14 +160,15 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
       }
     } catch (e) {
       console.error('[DeptMembers] fetch members error:', e);
-      setMembers([]);
+      if (req === membersReq.current) setMembers([]);
     } finally {
-      setLoadingMembers(false);
+      if (req === membersReq.current) setLoadingMembers(false);
     }
   }, [organizationId]);
 
   // 出席状況取得
   const fetchAttendance = useCallback(async (dept: string) => {
+    const req = ++attendanceReq.current;
     setLoadingAttendance(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
@@ -159,6 +178,7 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
         { headers: { 'Authorization': `Bearer ${session.access_token}` } }
       );
       const r = await res.json();
+      if (req !== attendanceReq.current) return;
       if (res.ok && r.success) {
         setAttendanceData(r.members || []);
       } else {
@@ -166,9 +186,9 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
       }
     } catch (e) {
       console.error('[DeptMembers] fetch attendance error:', e);
-      setAttendanceData([]);
+      if (req === attendanceReq.current) setAttendanceData([]);
     } finally {
-      setLoadingAttendance(false);
+      if (req === attendanceReq.current) setLoadingAttendance(false);
     }
   }, [organizationId]);
 
@@ -185,6 +205,220 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
     window.addEventListener('appRefresh', onRefresh);
     return () => window.removeEventListener('appRefresh', onRefresh);
   }, [selectedDept, fetchMembers]);
+
+  // ===================== PC: 1画面 (左に部門とメンバー、右に詳細) =====================
+  // PC では部門を選ぶ画面を挟まず、最初の部門を開いておき、上の部門の切り替えで移る。
+  useEffect(() => {
+    if (!isPc || selectedDept || departments.length === 0) return;
+    setSelectedDept(departments[0]);
+    fetchMembers(departments[0]);
+  }, [isPc, selectedDept, departments, fetchMembers]);
+
+  const [pcAttSel, setPcAttSel] = useState<string | null>(null);
+  const attSearch = useMemberSearch(organizationId);
+
+  const switchDept = (dept: string) => {
+    if (dept === selectedDept) return;
+    setSelectedDept(dept);
+    setSelectedMember(null);
+    setPcAttSel(null);
+    memberSearch.setQuery('');
+    attSearch.setQuery('');
+    fetchMembers(dept);
+    if (view === 'attendance') fetchAttendance(dept);
+  };
+
+  if (isPc) {
+    const isAtt = view === 'attendance';
+    const deptChips = departments.length > 1 && (
+      <div className="kw-chips is-white" style={{ flexWrap: 'wrap' }} aria-label="部門を選ぶ">
+        {departments.map(d => (
+          <button key={d} type="button" className={`kw-chip${d === selectedDept ? ' is-on' : ''}`} aria-pressed={d === selectedDept} onClick={() => switchDept(d)}>{d}</button>
+        ))}
+      </div>
+    );
+    const spinner = (
+      <div style={{ display: 'flex', justifyContent: 'center', padding: 40 }}>
+        <Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} />
+      </div>
+    );
+    const rowStyle = (sel: boolean): React.CSSProperties => ({
+      cursor: 'pointer', textAlign: 'left',
+      ...(sel ? { background: 'var(--kw-p-soft)', boxShadow: 'inset 3px 0 0 var(--kw-p)' } : null),
+    });
+
+    // ---- 右側 ----
+    let pane: React.ReactNode;
+    if (!isAtt) {
+      pane = !selectedMember ? (
+        <div className="kw pc-pane is-empty">メンバーを選ぶと、ここに詳しい情報が出ます</div>
+      ) : (
+        <div className="kw pc-pane" key={selectedMember.id} style={{ display: 'flex', flexDirection: 'column' }}>
+          <div className="pc-pane-head">
+            <button type="button" className="pc-acc-back" style={{ margin: 0 }} onClick={() => setSelectedMember(null)}><X />閉じる</button>
+          </div>
+          <div style={{ overflowY: 'auto', overscrollBehavior: 'contain', minHeight: 0, flex: 1 }}>
+            <UserProfile
+              embedded
+              userId={selectedMember.id}
+              userName={selectedMember.name}
+              imageUrl={selectedMember.profileImageUrl}
+              onBack={() => setSelectedMember(null)}
+            />
+          </div>
+        </div>
+      );
+    } else {
+      const m = attendanceData.find(a => a.id === pcAttSel);
+      pane = !m ? (
+        <div className="kw pc-pane is-empty">メンバーを選ぶと、ここに出席の記録が出ます</div>
+      ) : (
+        <div className="kw pc-pane" key={m.id} style={{ display: 'flex', flexDirection: 'column' }}>
+          <div className="pc-pane-head">
+            <button type="button" className="pc-acc-back" style={{ margin: 0 }} onClick={() => setPcAttSel(null)}><X />閉じる</button>
+          </div>
+          <div className="kw-swap" style={{ overflowY: 'auto', overscrollBehavior: 'contain', minHeight: 0, flex: 1, padding: '0 16px 24px', display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 820, width: '100%', margin: '0 auto' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+              <Avatar name={m.name} url={m.profileImageUrl} />
+              <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+                <b style={{ fontSize: 20 }} className="kw-ellip">{m.name}</b>
+                <span className="kw-sub">{selectedDept}</span>
+              </span>
+            </div>
+            <div style={{ display: 'flex', gap: 12 }}>
+              <div className="kw-card" style={{ flex: 1, gap: 2 }}><span className="kw-sub">出席</span><b className="kw-num" style={{ fontSize: 24, color: 'var(--kw-ok)' }}>{m.attendedCount}</b></div>
+              <div className="kw-card" style={{ flex: 1, gap: 2 }}><span className="kw-sub">欠席</span><b className="kw-num" style={{ fontSize: 24, color: 'var(--kw-ng)' }}>{m.absentCount}</b></div>
+              <div className="kw-card" style={{ flex: 1, gap: 2 }}><span className="kw-sub">対象の予定</span><b className="kw-num" style={{ fontSize: 24 }}>{m.totalCount}</b></div>
+            </div>
+            {m.events.length === 0 ? (
+              <p className="kw-sub" style={{ padding: '4px 2px' }}>参加対象のイベントがありません</p>
+            ) : (
+              <div className="kw-card" style={{ padding: 0, overflow: 'hidden' }}>
+                <table className="pc-tbl">
+                  <thead><tr><th>予定</th><th>日付</th><th>出欠</th></tr></thead>
+                  <tbody>
+                    {m.events.map(ev => (
+                      <tr key={ev.id} style={{ cursor: 'default' }}>
+                        <td className="is-grow"><b className="kw-ellip" style={{ fontWeight: 600 }}>{ev.title}</b></td>
+                        <td className="is-nowrap kw-num">{formatDate(ev.eventDate)}</td>
+                        <td className="is-nowrap">
+                          {ev.attended ? (
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--kw-ok)', fontWeight: 600 }}><CheckCircle2 style={{ width: 18, height: 18 }} />出席</span>
+                          ) : (
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--kw-ng)', fontWeight: 600 }}><XCircle style={{ width: 18, height: 18 }} />欠席</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    // ---- 左側 ----
+    const shownAtt = attendanceData.filter(attSearch.matches);
+    const list = !isAtt ? (
+      loadingMembers ? spinner
+      : members.length === 0 ? (
+        <div className="kw-card" style={{ alignItems: 'center', textAlign: 'center' }}>
+          <span className="kw-ic"><Users /></span>
+          <p style={{ fontWeight: 600 }}>メンバーがまだいません</p>
+          <p className="kw-sub">メンバー管理の「部門管理」から所属を設定してください</p>
+        </div>
+      ) : (
+        <>
+          <MemberSearchInput value={memberSearch.query} onChange={memberSearch.setQuery} />
+          <div className="kw-sub" style={{ fontSize: 13, padding: '0 4px', marginTop: -4 }}>
+            <b className="kw-num" style={{ fontSize: 15, color: 'var(--kw-text)' }}>{shownMembers.length}</b>人
+            {memberSearch.isActive && <span>（全{members.length}人）</span>}
+          </div>
+          <div className="kw-group kw-swap" key={`${selectedDept}|${memberSearch.query}`}>
+            {shownMembers.length === 0 && (
+              <div className="kw-row"><span className="kw-row-main"><span>該当するメンバーがいません</span></span></div>
+            )}
+            {shownMembers.map(m => {
+              const sel = selectedMember?.id === m.id;
+              const sub = [m.position, [m.faculty, m.department].filter(Boolean).join(' / '), m.grade ? `${m.grade}年` : ''].filter(Boolean).join(' ・ ');
+              return (
+                <button key={m.id} type="button" className="kw-row kw-press" aria-current={sel ? 'true' : undefined} style={rowStyle(sel)}
+                  onClick={() => setSelectedMember({ id: m.id, name: m.name, profileImageUrl: m.profileImageUrl })}>
+                  <Avatar name={m.name} url={m.profileImageUrl} />
+                  <span className="kw-row-main">
+                    <b className="kw-ellip">{m.name}</b>
+                    {sub && <span className="kw-ellip">{sub}</span>}
+                  </span>
+                  <ChevronRight className="kw-chev" />
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )
+    ) : (
+      loadingAttendance ? spinner
+      : attendanceData.length === 0 ? (
+        <div className="kw-card" style={{ alignItems: 'center', textAlign: 'center' }}>
+          <span className="kw-ic"><Calendar /></span>
+          <p style={{ fontWeight: 600 }}>出席状況のデータがまだありません</p>
+          <p className="kw-sub">過去のイベントが記録されると表示されます</p>
+        </div>
+      ) : (
+        <>
+          <MemberSearchInput value={attSearch.query} onChange={attSearch.setQuery} />
+          <div className="kw-group kw-swap" key={`${selectedDept}|att|${attSearch.query}`}>
+            {shownAtt.length === 0 && (
+              <div className="kw-row"><span className="kw-row-main"><span>該当するメンバーがいません</span></span></div>
+            )}
+            {shownAtt.map(m => {
+              const sel = pcAttSel === m.id;
+              return (
+                <button key={m.id} type="button" className="kw-row kw-press" aria-current={sel ? 'true' : undefined} style={rowStyle(sel)} onClick={() => setPcAttSel(m.id)}>
+                  <Avatar name={m.name} url={m.profileImageUrl} />
+                  <span className="kw-row-main">
+                    <b className="kw-ellip">{m.name}</b>
+                    <span>{m.totalCount > 0 ? `出席 ${m.attendedCount} / 欠席 ${m.absentCount}` : '参加対象イベントなし'}</span>
+                  </span>
+                  <ChevronRight className="kw-chev" />
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )
+    );
+
+    return (
+      <div key={isAtt ? 'dept-pc-att' : 'dept-pc'} className="kw kw-enter pc-split" style={{ ...pcWide(rootStyle), margin: 0 }}>
+        {createPortal(pane, document.body)}
+        {isAtt ? (
+          <PcPageHead title="出席状況" backLabel="部門別メンバー" onBack={() => window.history.back()} />
+        ) : (
+          <PcPageHead title="部門別メンバー">
+            {selectedDept && (
+              <button className="kw-btn is-secondary" style={{ background: 'var(--kw-surface)' }} onClick={() => { setPcAttSel(null); attSearch.setQuery(''); navTo('attendance'); fetchAttendance(selectedDept); }}>
+                <ListChecks />出席状況
+              </button>
+            )}
+          </PcPageHead>
+        )}
+        <main className="kw-body" style={{ gap: 14 }}>
+          {departments.length === 0 ? (
+            <p className="kw-sub" style={{ textAlign: 'center', padding: 32 }}>部門が登録されていません</p>
+          ) : (
+            <>
+              {deptChips}
+              {departments.length === 1 && <p className="kw-sub" style={{ padding: '0 4px', fontWeight: 600 }}>{selectedDept}</p>}
+              {list}
+            </>
+          )}
+        </main>
+      </div>
+    );
+  }
 
   // ===================== 部門選択画面 =====================
   if (view === 'select') {
@@ -377,11 +611,6 @@ function AttendanceView({ organizationId, department, loading, data, onBack }: {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const search = useMemberSearch(organizationId);
   const shownData = data.filter(search.matches);
-
-  const formatDate = (iso: string) => {
-    const d = new Date(iso);
-    return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
-  };
 
   return (
     <div key="dept-attendance" className="kw kw-enter" style={rootStyle}>

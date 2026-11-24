@@ -2204,6 +2204,7 @@ export function Dashboard({
             currentUserId={userId}
             currentUserName={userName}
             onBack={() => window.history.back()}
+            isActive={!showMeetingMinutes && !showDeptMembers}
             onSurveyResponded={(surveyId) => {
               const surveyNotifications = notifications.filter(n => !n.read && n.type === 'survey' && n.relatedId === surveyId);
               if (surveyNotifications.length > 0) markNotificationsByIdsAsRead(surveyNotifications.map(n => n.id));
@@ -2311,6 +2312,7 @@ export function Dashboard({
             onBack={() => window.history.back()}
             onLeftOrganization={handleLeftOrganization}
             onModalOpenChange={setInMembersDetailView}
+            isActive={!showMeetingMinutes && !showDeptMembers}
           />
         </div>
       )}

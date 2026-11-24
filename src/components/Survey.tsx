@@ -36,6 +36,8 @@ interface SurveyProps {
   onSurveyClosed?: (surveyId: string) => void;
   initialSurveyId?: string | null;
   onInitialSurveyHandled?: () => void;
+  /** 部門別メンバーなど別の画面が上に重なっているときは false (右側の中身を出さない) */
+  isActive?: boolean;
   organizationMembers?: { id: string; name: string }[];
 }
 
@@ -137,7 +139,7 @@ const newQuestion = (type: QuestionType): SurveyQuestion => ({
 });
 const newSection = (): SurveySection => ({ id: newId('section'), title: '', questions: [] });
 
-export function Survey({ organizationName: _organizationName, organizationId, currentUserId, currentUserName: _currentUserName, onBack, onSurveyResponded, onSurveyClosed, initialSurveyId, onInitialSurveyHandled, organizationMembers = [] }: SurveyProps) {
+export function Survey({ organizationName: _organizationName, organizationId, currentUserId, currentUserName: _currentUserName, onBack, onSurveyResponded, onSurveyClosed, initialSurveyId, onInitialSurveyHandled, organizationMembers = [], isActive = true }: SurveyProps) {
   // アンケート一覧のキャッシュURL（即時表示用）
   const surveyListUrl = `${API}/surveys/${organizationId}`;
   // キャッシュがあれば即描画し、ローディングスピナーを出さない（裏で最新を取得）
@@ -1610,7 +1612,7 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
       className={`kw ${animClass}${pcSplit ? ' pc-split' : ''}`}
       style={isPc ? (pcSplit ? { ...pcWide(rootStyle), margin: 0 } : pcWide(rootStyle, view === 'create' ? 1240 : 1240)) : rootStyle}
     >
-      {pcSplit && renderPcPane()}
+      {pcSplit && isActive && renderPcPane()}
       {isPc ? (
         <PcPageHead title={headerTitle} backLabel="アンケート" onBack={view === 'list' ? undefined : handleBack}>
           {view === 'list' && <button className="kw-btn is-primary" onClick={startCreate}><Plus />アンケートを作成</button>}

@@ -52,6 +52,8 @@ interface MemberManagementProps {
   /** 自分が団体から退出した後に呼ぶ (団体一覧から外して団体選択へ戻る) */
   onLeftOrganization?: () => void;
   onModalOpenChange?: (open: boolean) => void;
+  /** 部門別メンバーなど別の画面が上に重なっているときは false (右側の詳細を出さない) */
+  isActive?: boolean;
 }
 
 export function MemberManagement({
@@ -63,6 +65,7 @@ export function MemberManagement({
   onBack,
   onLeftOrganization,
   onModalOpenChange,
+  isActive = true,
 }: MemberManagementProps) {
   const [members, setMembers] = useState<Member[]>([]);
   const [loading, setLoading] = useState(true);
@@ -1414,7 +1417,7 @@ export function MemberManagement({
 
   return (
     <div className={`kw ${listAnim}${pcSplit ? ' pc-split' : ''}`} style={isPc ? { ...pcWide(rootStyle), margin: 0 } : rootStyle} ref={listRootRef}>
-      {pcSplit && renderPcPane()}
+      {pcSplit && isActive && renderPcPane()}
       {isPc ? (
         <PcPageHead title="メンバー管理">
           {(currentUserRole === 'admin' || canExportMatrix) && (
