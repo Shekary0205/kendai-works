@@ -53,7 +53,7 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
   // ビュー: 'select'(部門選択) | 'list'(メンバー一覧) | 'profile'(詳細) | 'attendance'(出席状況)
   const [view, setView] = useState<'select' | 'list' | 'profile' | 'attendance'>('select');
   const [selectedDept, setSelectedDept] = useState<string>('');
-  const [selectedMember, setSelectedMember] = useState<{ id: string; name: string } | null>(null);
+  const [selectedMember, setSelectedMember] = useState<{ id: string; name: string; profileImageUrl?: string | null } | null>(null);
 
   // 団体に登録された部門名リスト（順序保持）
   const [departments, setDepartments] = useState<string[]>([]);
@@ -223,6 +223,7 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
         <UserProfile
           userId={selectedMember.id}
           userName={selectedMember.name}
+          imageUrl={selectedMember.profileImageUrl}
           onBack={() => window.history.back()}
         />
       </div>
@@ -298,7 +299,7 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
               </thead>
               <tbody>
                 {members.map(m => (
-                  <tr key={m.id} onClick={() => { setSelectedMember({ id: m.id, name: m.name }); navTo('profile'); }}>
+                  <tr key={m.id} onClick={() => { setSelectedMember({ id: m.id, name: m.name, profileImageUrl: m.profileImageUrl }); navTo('profile'); }}>
                     <td className="is-grow">
                       <span style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
                         {m.profileImageUrl ? (
@@ -324,7 +325,7 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
                 className="kw-row"
                 style={{ textAlign: 'left' }}
                 onClick={() => {
-                  setSelectedMember({ id: m.id, name: m.name });
+                  setSelectedMember({ id: m.id, name: m.name, profileImageUrl: m.profileImageUrl });
                   navTo('profile');
                 }}
               >
