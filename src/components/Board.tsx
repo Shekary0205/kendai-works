@@ -20,6 +20,8 @@ import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { useIOSPWA } from '../hooks/useIOSPWA';
 import { usePcLayout } from '../hooks/usePcLayout';
 import { PcMenuButton } from './PcMenuButton';
+import { EmojiPickerSheet } from './EmojiPickerSheet';
+import { MAX_REACTIONS_PER_USER, isReactionEmoji, orderReactionEmojis, rememberEmoji } from '../utils/emoji';
 import { PastYearNote, type FiscalYearState } from './FiscalYear';
 
 interface BoardMember { id: string; name: string }
@@ -63,8 +65,7 @@ interface BoardPost {
   image_urls?: string[];
 }
 
-// ボードのリアクション絵文字（匿名）。増減時は Edge の BOARD_REACTION_EMOJIS も合わせる。
-const REACTION_EMOJIS = ['👍', '❤️', '😆', '😮', '🎉', '🙏'];
+// ボードのリアクション絵文字（匿名）。好きな絵文字を選べる（よく使うものは utils/emoji の QUICK_REACTION_EMOJIS）。
 
 // 投稿の公開対象部門リスト（新: departments 配列 / 旧: 単一 department）
 const getPostDepartments = (p: BoardPost): string[] =>
@@ -146,6 +147,8 @@ export function Board({
   const [reactionCounts, setReactionCounts] = useState<Record<string, number>>({});
   const [myReactions, setMyReactions] = useState<Set<string>>(new Set());
   const [loadingReactions, setLoadingReactions] = useState(false);
+  // 付いた絵文字の並び（投稿を開いたときに件数順で決め、押しても位置が動かないようにする）
+  const [reactionOrder, setReactionOrder] = useState<string[]>([]);
   const [reactingEmoji, setReactingEmoji] = useState<string | null>(null);
   const formBodyRef = useRef<HTMLDivElement>(null);
   const detailContainerRef = useRef<HTMLDivElement>(null);
@@ -211,7 +214,6 @@ export function Board({
   const [showActions, setShowActions] = useState(false);
   const [showEmoji, setShowEmoji] = useState(false);
   const actionsModal = useAnimatedModal(showActions, () => setShowActions(false));
-  const emojiModal = useAnimatedModal(showEmoji, () => setShowEmoji(false));
   // 別のタブに移ったら、投稿の操作・リアクションの窓は閉じる
   useEffect(() => {
     if (!isActive) { setShowActions(false); setShowEmoji(false); }
@@ -413,8 +415,10 @@ export function Board({
       ]);
       const counts: Record<string, number> = {};
       (countsRes.data || []).forEach((r: any) => { counts[r.emoji] = Number(r.cnt); });
+      const mine = new Set<string>((mineRes.data || []).map((r: any) => r.emoji as string));
       setReactionCounts(counts);
-      setMyReactions(new Set((mineRes.data || []).map((r: any) => r.emoji as string)));
+      setMyReactions(mine);
+      setReactionOrder(orderReactionEmojis(counts, mine));
     } catch (e) {
       console.error('[Board] fetch reactions error:', e);
     } finally {
@@ -428,6 +432,7 @@ export function Board({
     setDetailPost(post);
     setReactionCounts({});
     setMyReactions(new Set());
+    setReactionOrder([]);
     fetchReactions(post.id);
   };
 
@@ -444,8 +449,13 @@ export function Board({
   }, [detailPost]);
 
   const toggleReaction = async (emoji: string) => {
-    if (!detailPost || reactingEmoji || readOnlyYear) return;
+    if (!detailPost || reactingEmoji || readOnlyYear || !isReactionEmoji(emoji)) return;
     const willReact = !myReactions.has(emoji);
+    if (willReact && myReactions.size >= MAX_REACTIONS_PER_USER) {
+      alert(`1つの投稿に付けられるリアクションは${MAX_REACTIONS_PER_USER}種類までです`);
+      return;
+    }
+    if (willReact) rememberEmoji(emoji);
     setReactingEmoji(emoji);
     // 楽観的更新（自分の集合＋件数を即時反映）
     setMyReactions(prev => {
@@ -641,7 +651,7 @@ export function Board({
 
   // ============ 詳細画面 ============
   const renderDetail = (p: BoardPost) => {
-    const shownEmojis = REACTION_EMOJIS.filter(e => (reactionCounts[e] || 0) > 0 || myReactions.has(e));
+    const shownEmojis = orderReactionEmojis(reactionCounts, myReactions, { prevOrder: reactionOrder });
     const hasActions = !readOnlyYear && (isAdmin || canEdit(p));
     // 祖先の overflow/スタッキングの影響を受けず確実に全画面オーバーレイに
     // するため body 直下にポータル描画する
@@ -747,7 +757,7 @@ export function Board({
                   })}
                   {!readOnlyYear && (
                     <button className="kw-chip" aria-label="リアクションを追加" style={{ color: 'var(--kw-sub)' }} onClick={() => setShowEmoji(true)}>
-                      <SmilePlus style={{ width: 20, height: 20 }} />
+                      <SmilePlus style={{ width: 20, height: 20 }} />追加
                     </button>
                   )}
                 </>
@@ -786,30 +796,13 @@ export function Board({
           </div>, document.body)}
 
         {/* リアクションを選ぶ(PC で左メニュー・上のバーより手前に出すため body に出す) */}
-        {emojiModal.render && createPortal(
-          <div className={`kw${emojiModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 55, background: 'transparent' }}>
-            <button className="kw-scrim" aria-label="閉じる" onClick={emojiModal.requestClose} />
-            <div className="kw-sheet" style={{ paddingBottom: 'calc(28px + env(safe-area-inset-bottom, 0px))' }}>
-              <span className="kw-grab" />
-              <h2>リアクション</h2>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', justifyItems: 'center' }}>
-                {REACTION_EMOJIS.map(emoji => {
-                  const mine = myReactions.has(emoji);
-                  return (
-                    <button
-                      key={emoji}
-                      aria-label={emoji}
-                      aria-pressed={mine}
-                      onClick={() => { setShowEmoji(false); toggleReaction(emoji); }}
-                      style={{ fontSize: 30, width: 52, height: 52, borderRadius: '50%', background: mine ? 'var(--kw-p-soft)' : 'transparent', boxShadow: mine ? 'inset 0 0 0 1.5px var(--kw-p)' : 'none' }}
-                    >
-                      {emoji}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>, document.body)}
+        <EmojiPickerSheet
+          open={showEmoji}
+          onClose={() => setShowEmoji(false)}
+          onPick={toggleReaction}
+          selected={myReactions}
+          zIndex={55}
+        />
 
         {/* 投稿削除確認 */}
         <ConfirmDialog

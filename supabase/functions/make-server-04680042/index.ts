@@ -4907,6 +4907,28 @@ app.put("/make-server-04680042/board/:organizationId/:postId/pin", async (c) => 
   }
 });
 
+// ---- リアクションの絵文字の検査（ボード・全体通知で共用） ----
+// 好きな絵文字を選べるが、受け付けるのは「絵文字1つ」だけ（長い文字列や普通の文字は拒否）。
+// フロント（src/utils/emoji.ts）の isReactionEmoji / MAX_REACTIONS_PER_USER と必ず揃えること。
+const MAX_REACTIONS_PER_USER = 10;
+let RGI_EMOJI_RE: RegExp | null = null;
+try {
+  // 起動時に失敗して関数全体が落ちないよう、使えない環境では下の判定に切り替える
+  RGI_EMOJI_RE = new RegExp('^\\p{RGI_Emoji}$', 'v');
+} catch {
+  RGI_EMOJI_RE = null;
+}
+const EMOJI_PARTS_RE = /^(?:\p{Extended_Pictographic}|\p{Emoji_Component}|\p{Emoji_Modifier}|\u200d|\ufe0f|\u20e3)+$/u;
+const EMOJI_HAS_PICTO_RE = /\p{Extended_Pictographic}|\p{Regional_Indicator}/u;
+function isReactionEmoji(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 32) return false;
+  if (RGI_EMOJI_RE) return RGI_EMOJI_RE.test(value);
+  if (!EMOJI_PARTS_RE.test(value) || !EMOJI_HAS_PICTO_RE.test(value)) return false;
+  let n = 0;
+  for (const _ of new Intl.Segmenter('ja', { granularity: 'grapheme' }).segment(value)) n++;
+  return n === 1;
+}
+
 // ---- ボード絵文字リアクション（匿名） ----
 // DDL(適用済み): board_reactions(post_id uuid FK ON DELETE CASCADE, user_id uuid,
 //   organization_id text, emoji text, created_at, PRIMARY KEY(post_id,user_id,emoji))
@@ -4914,7 +4936,7 @@ app.put("/make-server-04680042/board/:organizationId/:postId/pin", async (c) => 
 //        書き込みは service_role のみ（この /react 経由）。
 //   集計は SECURITY DEFINER の RPC board_reaction_counts で emoji ごとの件数のみ返す。
 // body: { emoji: string, reacted: boolean } — reacted=true で付与、false で解除（トグル）
-const BOARD_REACTION_EMOJIS = ['👍', '❤️', '😆', '😮', '🎉', '🙏'];
+// emoji は絵文字1つなら自由（isReactionEmoji）。1人1投稿あたり MAX_REACTIONS_PER_USER 種類まで。
 app.post("/make-server-04680042/board/:organizationId/:postId/react", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
@@ -4937,7 +4959,7 @@ app.post("/make-server-04680042/board/:organizationId/:postId/react", async (c) 
     const body = await c.req.json();
     const emoji = String(body?.emoji ?? '');
     const reacted = body?.reacted === true;
-    if (!BOARD_REACTION_EMOJIS.includes(emoji)) return c.json({ error: '不正なリアクションです' }, 400);
+    if (!isReactionEmoji(emoji)) return c.json({ error: '不正なリアクションです' }, 400);
 
     const { data: post } = await supabase
       .from('board_posts').select('id, visibility, member_ids, departments, department, created_by')
@@ -4962,6 +4984,16 @@ app.post("/make-server-04680042/board/:organizationId/:postId/react", async (c) 
     if (!canView) return c.json({ error: 'この投稿にリアクションする権限がありません' }, 403);
 
     if (reacted) {
+      const { data: mineRows, error: mineErr } = await supabase
+        .from('board_reactions').select('emoji').eq('post_id', postId).eq('user_id', user.id);
+      if (mineErr) {
+        console.error('[Board] reaction count error:', mineErr);
+        return c.json({ error: `リアクションに失敗しました: ${mineErr.message}` }, 500);
+      }
+      const mine = (mineRows || []).map((r: any) => r.emoji);
+      if (!mine.includes(emoji) && mine.length >= MAX_REACTIONS_PER_USER) {
+        return c.json({ error: `1つの投稿に付けられるリアクションは${MAX_REACTIONS_PER_USER}種類までです` }, 400);
+      }
       const { error: upErr } = await supabase
         .from('board_reactions')
         .upsert({ post_id: postId, user_id: user.id, organization_id: organizationId, emoji }, { onConflict: 'post_id,user_id,emoji' });
@@ -13845,8 +13877,7 @@ app.get("/make-server-04680042/announcements/:organizationId/:announcementId/rea
 
 // 全体通知の絵文字リアクション（匿名・トグル）
 // body: { emoji: string, reacted: boolean }
-// フロント（Dashboard.tsx）の ANNOUNCEMENT_REACTION_EMOJIS と必ず揃えること
-const ANNOUNCEMENT_REACTION_EMOJIS = ['👍', '❤️', '😆', '😮', '🎉', '🙏'];
+// emoji は絵文字1つなら自由（isReactionEmoji、ボードの /react の上で定義）。1人1通知あたり MAX_REACTIONS_PER_USER 種類まで。
 app.post("/make-server-04680042/announcements/:organizationId/:announcementId/react", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
@@ -13869,7 +13900,7 @@ app.post("/make-server-04680042/announcements/:organizationId/:announcementId/re
     const body = await c.req.json().catch(() => ({}));
     const emoji = String(body?.emoji ?? '');
     const reacted = body?.reacted === true;
-    if (!ANNOUNCEMENT_REACTION_EMOJIS.includes(emoji)) return c.json({ error: '不正なリアクションです' }, 400);
+    if (!isReactionEmoji(emoji)) return c.json({ error: '不正なリアクションです' }, 400);
 
     // 承認待ちの通知は一般メンバーに見えないのでリアクションもさせない
     const { data: announcement } = await supabase
@@ -13885,6 +13916,16 @@ app.post("/make-server-04680042/announcements/:organizationId/:announcementId/re
     if (!canReact) return c.json({ error: 'この通知にリアクションする権限がありません' }, 403);
 
     if (reacted) {
+      const { data: mineRows, error: mineErr } = await supabase
+        .from('announcement_reactions').select('emoji').eq('announcement_id', announcementId).eq('user_id', user.id);
+      if (mineErr) {
+        console.error('Announcement reaction count error:', mineErr);
+        return c.json({ error: `リアクションに失敗しました: ${mineErr.message}` }, 500);
+      }
+      const mine = (mineRows || []).map((r: any) => r.emoji);
+      if (!mine.includes(emoji) && mine.length >= MAX_REACTIONS_PER_USER) {
+        return c.json({ error: `1つの通知に付けられるリアクションは${MAX_REACTIONS_PER_USER}種類までです` }, 400);
+      }
       // 匿名リアクション: 名前は保存しない（user_id はトグル/重複防止のためだけに保持）
       const { error: upsertError } = await supabase
         .from('announcement_reactions')
