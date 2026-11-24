@@ -15,6 +15,10 @@ import { projectId } from '../utils/supabase/info';
 import { MemberSearchInput } from './MemberSearchInput';
 import { memberMatchesQuery, useMemberStudentIds } from '../utils/memberSearch';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
+import { ConfirmDialog } from './ConfirmDialog';
+import { kwToast } from '../utils/kwToast';
+import { usePcLayout } from '../hooks/usePcLayout';
+import { PcPageHead, pcWide } from './PcPageHead';
 
 interface Member {
   id: string;
@@ -57,6 +61,8 @@ export function DepartmentManagement({ organizationId, organizationName, current
   // 部門削除
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deletingDeptId, setDeletingDeptId] = useState<string | null>(null);
+  const [confirmDeleteDept, setConfirmDeleteDept] = useState<DepartmentItem | null>(null);
+  const isPc = usePcLayout();
   const createModal = useAnimatedModal(showCreateModal, () => setShowCreateModal(false));
   const deleteModal = useAnimatedModal(showDeleteModal, () => setShowDeleteModal(false));
   const supabase = createClient();
@@ -137,11 +143,11 @@ export function DepartmentManagement({ organizationId, organizationName, current
     const name = newDeptName.trim();
     if (!name) return;
     if (name.length > 30) {
-      alert('部門名は30文字以内で入力してください');
+      kwToast('部門名は30文字以内で入力してください', 'error');
       return;
     }
     if (departments.some(d => d.name === name)) {
-      alert('同じ名前の部門が既に存在します');
+      kwToast('同じ名前の部門がすでにあります', 'error');
       return;
     }
     try {
@@ -158,16 +164,17 @@ export function DepartmentManagement({ organizationId, organizationName, current
       });
       const result = await res.json();
       if (!res.ok) {
-        alert(result.error || '部門の作成に失敗しました');
+        kwToast(result.error || '部門の作成に失敗しました', 'error');
         return;
       }
       setNewDeptName('');
       setShowCreateModal(false);
+      kwToast(`「${name}」を作成しました`);
       await fetchData();
       try { window.dispatchEvent(new CustomEvent('memberDepartmentsUpdated')); } catch {}
     } catch (e) {
       console.error('[Department] create error:', e);
-      alert('部門作成中にエラーが発生しました');
+      kwToast('部門の作成に失敗しました', 'error');
     } finally {
       setCreating(false);
     }
@@ -175,11 +182,7 @@ export function DepartmentManagement({ organizationId, organizationName, current
 
   // 部門削除
   const handleDeleteDepartment = async (dept: DepartmentItem) => {
-    const count = deptCountMap.get(dept.name) || 0;
-    const msg = count > 0
-      ? `「${dept.name}」を削除しますか？\nこの部門に所属している${count}名の割り当ても解除されます。`
-      : `「${dept.name}」を削除しますか？`;
-    if (!confirm(msg)) return;
+    setConfirmDeleteDept(null);
     try {
       setDeletingDeptId(dept.id);
       const { data: { session } } = await supabase.auth.getSession();
@@ -190,15 +193,16 @@ export function DepartmentManagement({ organizationId, organizationName, current
       });
       const result = await res.json();
       if (!res.ok) {
-        alert(result.error || '部門の削除に失敗しました');
+        kwToast(result.error || '部門の削除に失敗しました', 'error');
         return;
       }
       if (selectedDept === dept.name) setSelectedDept(null);
+      kwToast(`「${dept.name}」を削除しました`);
       await fetchData();
       try { window.dispatchEvent(new CustomEvent('memberDepartmentsUpdated')); } catch {}
     } catch (e) {
       console.error('[Department] delete error:', e);
-      alert('部門削除中にエラーが発生しました');
+      kwToast('部門の削除に失敗しました', 'error');
     } finally {
       setDeletingDeptId(null);
     }
@@ -237,10 +241,12 @@ export function DepartmentManagement({ organizationId, organizationName, current
       );
       if (!res.ok) {
         const result = await res.json();
-        alert(result.error || '部門の更新に失敗しました');
+        kwToast(result.error || '部門の更新に失敗しました', 'error');
         // 失敗時はリロード
         await fetchData();
       } else {
+        const who = members.find(m => m.id === userId)?.name || 'メンバー';
+        kwToast(isCurrent ? `${who}さんを${dept}から外しました` : `${who}さんを${dept}に入れました`);
         // 他画面 (useMemberFilter 等) のキャッシュ更新を促す
         try {
           window.dispatchEvent(new CustomEvent('memberDepartmentsUpdated'));
@@ -248,7 +254,7 @@ export function DepartmentManagement({ organizationId, organizationName, current
       }
     } catch (e) {
       console.error('[Department] toggle error:', e);
-      alert('部門更新中にエラーが発生しました');
+      kwToast('部門の更新に失敗しました', 'error');
       await fetchData();
     } finally {
       setUpdatingUserIds(prev => {
@@ -264,7 +270,17 @@ export function DepartmentManagement({ organizationId, organizationName, current
 
   return (
     <div className="kw" style={{ background: 'transparent', overflow: 'visible' }}>
-      <div className="kw kw-enter" style={root}>
+      <div className="kw kw-enter" style={isPc ? pcWide(root) : root}>
+        {isPc ? (
+          <PcPageHead title="部門管理" backLabel="メンバー管理" onBack={onBack}>
+            {isAdmin && departments.length > 0 && (
+              <button type="button" className="kw-btn is-secondary" style={{ background: 'var(--kw-surface)', color: 'var(--kw-ng)' }} onClick={() => setShowDeleteModal(true)}><Trash2 />部門を削除</button>
+            )}
+            {isAdmin && (
+              <button type="button" className="kw-btn is-primary" onClick={() => { setNewDeptName(''); setShowCreateModal(true); }}><Plus />部門を作成</button>
+            )}
+          </PcPageHead>
+        ) : (
         <header className="kw-top is-sub">
           <button className="kw-icon-btn" aria-label="戻る" onClick={onBack}><ChevronLeft /></button>
           <h1>部門管理</h1>
@@ -278,15 +294,16 @@ export function DepartmentManagement({ organizationId, organizationName, current
             <span className="kw-top-space" />
           )}
         </header>
+        )}
 
         <main className="kw-body" style={{ gap: 16 }}>
-          <p className="kw-sub kw-ellip" style={{ padding: '0 4px' }}>{organizationName}</p>
+          {!isPc && <p className="kw-sub kw-ellip" style={{ padding: '0 4px' }}>{organizationName}</p>}
 
           {/* 部門選択 */}
           <section className="kw-sec">
             <div className="kw-sec-h">
               <h2>部門を選択</h2>
-              {isAdmin && (
+              {isAdmin && !isPc && (
                 <button
                   className="kw-more"
                   onClick={() => setShowDeleteModal(true)}
@@ -455,7 +472,7 @@ export function DepartmentManagement({ organizationId, organizationName, current
                         </span>
                         <button
                           className="kw-btn is-danger is-sm"
-                          onClick={() => handleDeleteDepartment(dept)}
+                          onClick={() => setConfirmDeleteDept(dept)}
                           disabled={!!deletingDeptId}
                         >
                           {isDeleting ? <Loader2 className="animate-spin" /> : <Trash2 />}
@@ -470,6 +487,17 @@ export function DepartmentManagement({ organizationId, organizationName, current
             <button className="kw-btn is-secondary is-block" onClick={deleteModal.requestClose}>閉じる</button>
           </div>
         </div>, document.body)}
+      <ConfirmDialog
+        isOpen={!!confirmDeleteDept}
+        title="部門を削除しますか"
+        message={confirmDeleteDept ? ((deptCountMap.get(confirmDeleteDept.name) || 0) > 0
+          ? `「${confirmDeleteDept.name}」を削除します。所属している${deptCountMap.get(confirmDeleteDept.name)}人の割り当ても外れます。`
+          : `「${confirmDeleteDept.name}」を削除します。`) : ''}
+        confirmText="削除する"
+        danger
+        onConfirm={() => { if (confirmDeleteDept) handleDeleteDepartment(confirmDeleteDept); }}
+        onCancel={() => setConfirmDeleteDept(null)}
+      />
     </div>
   );
 }
