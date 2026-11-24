@@ -4,12 +4,13 @@ import {
   Link2, KeyRound, Settings, Shield, ChevronsUpDown, ChevronDown, RefreshCw, Bell, LogOut, Check, Plus,
 } from 'lucide-react';
 import { OrgIcon } from './OrgIcon';
+import { isNativeApp } from '../utils/nativePushNotification';
 
 /** 左メニューの行き先。Dashboard がこのキーを今の画面の状態に読み替える。 */
 export type PcNavKey =
   | 'home' | 'board' | 'calendar' | 'accounting' | 'projects'
   | 'minutes' | 'manual' | 'equipment' | 'survey' | 'schedule' | 'members' | 'deptMembers'
-  | 'drive' | 'gmail' | 'googleAuth' | 'settings' | 'adminSettings';
+  | 'drive' | 'googleAuth' | 'settings' | 'adminSettings';
 
 type Item = { key: PcNavKey; label: string; icon: typeof Home; badge?: number };
 
@@ -64,8 +65,8 @@ export function PcSidebar({ organizationName, organizationId, organizations, act
     ...(hasDepartments ? [{ key: 'deptMembers' as const, label: '部門別メンバー', icon: LayoutGrid }] : []),
   ];
   const google: Item[] = [
-    { key: 'drive', label: 'Google Drive', icon: Link2 },
-    { key: 'gmail', label: 'Gmail', icon: Link2 },
+    // Drive はアプリ版では出さない (PC 幅のアプリはまず無いが、念のためそろえる)
+    ...(isNativeApp() ? [] : [{ key: 'drive' as const, label: 'Google Drive', icon: Link2 }]),
     ...(showGoogleAuth ? [{ key: 'googleAuth' as const, label: 'Google認証', icon: KeyRound }] : []),
   ];
   const foot: Item[] = [

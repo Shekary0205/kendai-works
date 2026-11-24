@@ -365,3 +365,25 @@ html.pc-layout .kw-toast-holder{bottom:32px;left:272px}
 :root[data-theme="win98"] .kw-toast.is-ng{background:#ffffe1;color:#c00000}
 :root[data-theme="kira8bit"] .kw-toast{border-radius:0}
 @media (prefers-reduced-motion:reduce){.kw-toast,.kw-toast.is-out{animation:none}}
+
+/* ===== Google Drive ===== */
+.kw-drive-crumbs{display:flex;align-items:center;gap:2px;flex-wrap:wrap;padding:0 4px;font-size:14px;color:var(--kw-sub)}
+.kw-drive-crumbs > svg{width:14px;height:14px;flex:none;color:var(--kw-icon)}
+.kw-drive-crumbs button,.kw-drive-crumbs b{display:inline-flex;align-items:center;gap:4px;min-height:32px;padding:0 6px;border-radius:8px;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kw-drive-crumbs button{color:var(--kw-p);font-weight:600}
+.kw-drive-crumbs b{color:var(--kw-text);font-weight:700}
+.kw-drive-crumbs svg{width:15px;height:15px;flex:none}
+.kw-drive-tools{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin:-6px 0}
+.kw-drive-pinmark{width:16px;height:16px;flex:none;color:var(--kw-p);fill:currentColor}
+.kw-drive-view{padding:12px;min-height:160px}
+.kw-drive-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:40px 12px;text-align:center}
+.kw-drive-pdf{display:flex;flex-direction:column;align-items:center;gap:12px;width:100%}
+.kw-drive-page{display:block;max-width:100%;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.18)}
+.kw-drive-img{display:block;max-width:100%;max-height:min(72vh,900px);margin:0 auto;border-radius:8px}
+.kw-drive-text{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;line-height:1.7;max-height:70vh;overflow:auto}
+.kw-drive-steps{margin:0;padding-left:1.3em;display:flex;flex-direction:column;gap:12px;font-size:14px;line-height:1.7}
+.kw-drive-email{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px}
+.kw-drive-email code{flex:1 1 220px;min-width:0;overflow-wrap:anywhere;font-size:12px;padding:8px 10px;border-radius:8px;background:var(--kw-fill)}
+.kw-drive-error{margin:0;padding:10px 12px;border-radius:10px;background:var(--kw-ng-soft);color:var(--kw-ng);font-size:13px;white-space:pre-wrap}
+.kw-drive-drop{outline:3px dashed var(--kw-p);outline-offset:-6px;border-radius:var(--kw-r)}
+.pc-pane .kw-drive-view{max-width:960px;width:100%;margin:0 auto}
