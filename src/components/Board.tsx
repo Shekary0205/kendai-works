@@ -5,6 +5,8 @@
  * - 一覧・リアクション集計の読み取りは負荷軽減のため直接Supabase/RPCを利用
  */
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react';
+import { getSignedUrls } from '../utils/signedUrlCache';
+import { compressImages } from '../utils/imageCompress';
 import { createPortal } from 'react-dom';
 import {
   Plus, Loader2, X, Search, Trash2, Pencil, ImagePlus, Image as ImageIcon,
@@ -71,6 +73,23 @@ const getPostDepartments = (p: BoardPost): string[] =>
 
 // 投稿の個別共有メンバーID
 const getPostMemberIds = (p: BoardPost): string[] => p.member_ids || [];
+
+// 一覧の上のほうの投稿の画像を、裏で先に読み込んでおく。
+// 詳細を開いたときにはもう端末にあるので、すぐに表示される。
+const PRELOAD_POSTS = 6;
+const preloadedUrls = new Set<string>();
+const preloadImages = (posts: BoardPost[]) => {
+  const urls = posts.slice(0, PRELOAD_POSTS).flatMap(p => p.image_urls || []).filter(u => !preloadedUrls.has(u));
+  if (urls.length === 0) return;
+  const run = () => urls.forEach(u => {
+    preloadedUrls.add(u);
+    const img = new Image();
+    img.decoding = 'async';
+    img.src = u;
+  });
+  const ric = (window as any).requestIdleCallback as ((cb: () => void, o?: { timeout: number }) => number) | undefined;
+  if (ric) ric(run, { timeout: 1500 }); else setTimeout(run, 300);
+};
 
 export function Board({
   organizationId,
@@ -270,19 +289,17 @@ export function Board({
 
       const rows = (data || []) as BoardPost[];
       const allPaths = rows.flatMap(p => p.image_paths || []).filter(Boolean);
-      const urlMap = new Map<string, string>();
-      if (allPaths.length > 0) {
-        const { data: signed } = await supabase.storage
-          .from('meeting-minutes')
-          .createSignedUrls(allPaths, 3600);
-        (signed || []).forEach(s => { if (s.path && s.signedUrl) urlMap.set(s.path, s.signedUrl); });
-      }
+      // 期限内の URL は端末に覚えたものを使い回す (URL が変わらなければ、ブラウザに残った画像がすぐ出る)
+      const urlMap = allPaths.length > 0
+        ? await getSignedUrls('meeting-minutes', allPaths, (ps, exp) => supabase.storage.from('meeting-minutes').createSignedUrls(ps, exp))
+        : new Map<string, string>();
       const enriched = rows.map(p => ({
         ...p,
         image_urls: (p.image_paths || []).map(pp => urlMap.get(pp)).filter((u): u is string => !!u),
       }));
       if (gen !== fetchGenRef.current) return;
       setPosts(enriched);
+      preloadImages(enriched);
     } catch (e) {
       console.error('[Board] fetch posts error:', e);
     } finally {
@@ -520,7 +537,9 @@ export function Board({
       if (formVisibility === 'department') fd.append('departments', JSON.stringify(formDepts));
       if (formVisibility === 'members') fd.append('memberIds', JSON.stringify(formMemberIds));
       if (!editingPost) fd.append('notify', formNotify ? 'true' : 'false'); // 通知ON/OFF(新規時のみ)
-      formNewImages.forEach((f, i) => fd.append(`image${i}`, f, f.name));
+      // 送る前に端末の中で画面に合う大きさまで縮める (見る人の読み込みが速くなる)
+      const images = await compressImages(formNewImages);
+      images.forEach((f, i) => fd.append(`image${i}`, f, f.name));
       if (editingPost) fd.append('keepImagePaths', JSON.stringify(formKeepPaths));
 
       const url = editingPost ? `${apiBase}/${editingPost.id}` : apiBase;
