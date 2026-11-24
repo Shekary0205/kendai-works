@@ -697,7 +697,7 @@ export function AttendanceSection({ organizationId, currentUserId, userRole = 'm
       {attendanceListEventId && createPortal(
         <div className={`kw${attendanceListClosing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'transparent' }}>
           <button className="kw-scrim" aria-label="閉じる" onClick={closeAttendanceList} />
-          <div className="kw-sheet" style={{ maxHeight: '80vh', paddingBottom: 'calc(28px + env(safe-area-inset-bottom, 0px))' }}>
+          <div className="kw-sheet is-wide" style={{ maxHeight: '80vh', paddingBottom: 'calc(28px + env(safe-area-inset-bottom, 0px))' }}>
             <span className="kw-grab" />
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <h2>出席状況</h2>
@@ -709,7 +709,7 @@ export function AttendanceSection({ organizationId, currentUserId, userRole = 'm
                   <Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} />
                 </div>
               ) : (
-                <>
+                <div className="kw-pair">
                   <section className="kw-sec">
                     <div className="kw-label">出席済み {attendanceList.attendees.length}人</div>
                     <div>
@@ -749,7 +749,7 @@ export function AttendanceSection({ organizationId, currentUserId, userRole = 'm
                       ))}
                     </div>
                   </section>
-                </>
+                </div>
               )}
             </div>
           </div>
