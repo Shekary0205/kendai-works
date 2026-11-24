@@ -220,10 +220,9 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
       if (error) throw error;
       const cats = (data || []) as Category[];
       setCategories(cats);
-      // activeTab が未設定 or 削除されたカテゴリの場合は先頭に切替
+      // activeTab が '' のときは「すべて」。選んでいたカテゴリが削除されたら「すべて」に戻す
       setActiveTab(prev => {
-        if (cats.length === 0) return '';
-        if (!prev || !cats.some(c => c.name === prev)) return cats[0].name;
+        if (prev && !cats.some(c => c.name === prev)) return '';
         return prev;
       });
     } catch (e) {
@@ -244,9 +243,9 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
     return categories.map(c => c.name);
   }, [categories]);
 
-  // フィルタ済み議事録 (タブでフィルタ)
+  // フィルタ済み議事録 (タブでフィルタ。'' は「すべて」= 選択中の年度の全カテゴリ)
   const filteredMinutes = useMemo(() =>
-    activeTab ? minutes.filter(m => m.department === activeTab) : []
+    activeTab ? minutes.filter(m => m.department === activeTab) : minutes
   , [minutes, activeTab]);
 
   // タブ別の件数
@@ -524,7 +523,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
     };
     // PC 版: 右側に本文を出す（外部ファイルの議事録は開くボタンだけ）
     const renderPcPane = () => {
-      const m = minutes.find(x => x.id === pcSelectedId && x.department === activeTab) || null;
+      const m = filteredMinutes.find(x => x.id === pcSelectedId) || null;
       if (!m) {
         return createPortal(<div className="kw pc-pane is-empty">議事録を選ぶと、ここに本文が出ます</div>, document.body);
       }
@@ -627,10 +626,14 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
           {/* カテゴリ */}
           {tabNames.length > 0 ? (
             <div className="kw-chips is-white is-scroll">
+              <button className={`kw-chip${activeTab === '' ? ' is-on' : ''}`} aria-pressed={activeTab === ''} onClick={() => setActiveTab('')}>
+                すべて
+                {minutes.length > 0 && <span className="kw-num" style={{ fontSize: 12, opacity: 0.7 }}>{minutes.length}</span>}
+              </button>
               {tabNames.map(d => {
                 const count = deptCount.get(d) || 0;
                 return (
-                  <button key={d} className={`kw-chip${activeTab === d ? ' is-on' : ''}`} onClick={() => setActiveTab(d)}>
+                  <button key={d} className={`kw-chip${activeTab === d ? ' is-on' : ''}`} aria-pressed={activeTab === d} onClick={() => setActiveTab(d)}>
                     {d}
                     {count > 0 && <span className="kw-num" style={{ fontSize: 12, opacity: 0.7 }}>{count}</span>}
                   </button>
@@ -701,7 +704,14 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                       <span className="kw-ellip kw-num">
                         {formatDate(m.meeting_date)}{m.location ? ` ・ ${m.location}` : ''}
                       </span>
-                      {m.created_by_name && <span className="kw-ellip">作成者: {m.created_by_name}</span>}
+                      {/* 「すべて」ではどのカテゴリの議事録か分かるように、カテゴリ名を色付きで添える */}
+                      {((!activeTab && m.department) || m.created_by_name) && (
+                        <span className="kw-ellip">
+                          {!activeTab && m.department && <span style={{ color: 'var(--kw-p)', fontWeight: 700 }}>{m.department}</span>}
+                          {!activeTab && m.department && m.created_by_name && ' ・ '}
+                          {m.created_by_name && `作成者: ${m.created_by_name}`}
+                        </span>
+                      )}
                     </div>
                     {!hasPdf && !hasExternal && <span className="kw-pill">PDF未生成</span>}
                     {isPc ? null : canDelete ? (
