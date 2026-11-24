@@ -6,6 +6,7 @@ import { useScrollMemory } from '../hooks/useScrollMemory';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { usePcLayout } from '../hooks/usePcLayout';
 import { PcPageHead, pcWide } from './PcPageHead';
+import { PcMenuButton } from './PcMenuButton';
 import { projectId } from '../utils/supabase/info';
 import { getCached, writeCache, updateCachedData } from '../utils/dataCache';
 
@@ -441,7 +442,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
 
       const result = await response.json();
       if (response.ok && result.success) {
-        alert('アンケートを作成しました。一覧の「…」（PCでは「そのほかの操作」）の「回答リンクをコピー」から共有できます。');
+        alert('アンケートを作成しました。一覧の「…」（PCでは「メニュー」）の「回答リンクをコピー」から共有できます。');
         resetCreateForm();
         setView('list');
         fetchSurveys();
@@ -982,7 +983,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
               <button className="kw-btn is-primary" onClick={() => setView('create')}>最初のアンケートを作成</button>
             </div>
           ) : (
-            <div className="kw-group">
+            <div className="kw-group" style={isPc ? { overflow: 'visible' } : undefined}>
               {surveys.map(survey => {
                 const canView = canViewResults(survey);
                 const actions = getActions(survey);
@@ -1039,13 +1040,12 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                       </button>
                     )}
                     {isPc && actions.length > 1 && (
-                      <button
+                      <PcMenuButton
+                        label="メニュー"
                         className="kw-btn is-tonal is-sm"
                         style={{ flex: 'none' }}
-                        onClick={(e) => { e.stopPropagation(); setActionSurveyId(survey.id); }}
-                      >
-                        そのほかの操作
-                      </button>
+                        items={actions.map(a => ({ label: a.label, icon: a.icon, danger: a.danger, onSelect: a.run }))}
+                      />
                     )}
                     {!isPc && actions.length === 1 && (
                       <button

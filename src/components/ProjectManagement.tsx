@@ -11,6 +11,7 @@ import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { useIOSPWA } from '../hooks/useIOSPWA';
 import { usePcLayout } from '../hooks/usePcLayout';
 import { PcPageHead } from './PcPageHead';
+import { PcMenuButton } from './PcMenuButton';
 import { withFiscalYear, PastYearNote, type FiscalYearState } from './FiscalYear';
 
 interface Assignee {
@@ -875,7 +876,19 @@ export function ProjectManagement({
         {isPc ? (
           <div className="pc-proj-head">
             <PcPageHead title="案件の詳細" backLabel="案件" onBack={() => setOpenProjectId(null)}>
-              <button type="button" className="kw-btn is-secondary" style={{ background: 'var(--kw-surface)' }} onClick={() => setShowProjActions(true)}>そのほかの操作</button>
+              <PcMenuButton
+                label="メニュー"
+                className="kw-btn is-secondary"
+                style={{ background: 'var(--kw-surface)' }}
+                items={[
+                  ...(!cross ? [{ label: isCompleted(project.status) ? '進行中に戻す' : '案件を完了にする', icon: <CheckCircle />, onSelect: () => toggleProjectComplete(project) }] : []),
+                  { label: pinnedIds.has(project.id) ? 'ピン留めを解除' : 'ピン留め', icon: <Pin />, onSelect: () => togglePin(project.id) },
+                  ...(!cross ? [
+                    { label: '編集', icon: <Pencil />, onSelect: () => { setSelectedProject(project); setShowEditProjectModal(true); } },
+                    { label: '削除', icon: <Trash2 />, danger: true, onSelect: () => { setDeleteTarget({ type: 'project', id: project.id, name: project.title }); setShowDeleteConfirm(true); } },
+                  ] : []),
+                ]}
+              />
             </PcPageHead>
           </div>
         ) : (

@@ -133,7 +133,15 @@ html.pc-layout .kw-chips.is-scroll{flex-wrap:wrap;overflow:visible}
 .pc-cal > *{grid-column:1 / -1;order:-1}
 .pc-cal > .kw-card{grid-column:1;order:0}
 .pc-cal > .kw-sec{grid-column:2;order:0}
-.pc-cal-title{font-size:28px;font-weight:700;line-height:1.3;order:-2 !important}
+/* 月の表と右の一覧を画面の高さに収める(2列のときだけ)。升目は高さを等分し、右の一覧は中で送る */
+@media (min-width:1181px){
+.pc-cal{height:max(calc(100vh - 88px),520px);grid-template-rows:minmax(0,1fr);padding-bottom:16px !important;overflow:hidden !important}
+.pc-cal:has(> .kw-note,> .kw-group){grid-template-rows:auto minmax(0,1fr)}
+.pc-cal > .kw-card{height:100%;min-height:0}
+.pc-cal .kw-mcal{flex:1;min-height:0;grid-template-rows:auto;grid-auto-rows:minmax(0,1fr)}
+html.pc-layout .pc-cal .kw-mcell{min-height:0;overflow:hidden}
+.pc-cal > .kw-sec{height:100%;overflow-y:auto;min-height:0;overscroll-behavior:contain}
+}
 @media (max-width:1180px){.pc-cal{grid-template-columns:minmax(0,1fr)}.pc-cal > .kw-card,.pc-cal > .kw-sec{grid-column:1}}
 
 /* ===== 画面全体に重ねて出す詳細・登録フォーム(.kw-full)。PC では中央の窓にする =====
