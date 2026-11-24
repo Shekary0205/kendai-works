@@ -3236,6 +3236,60 @@ app.delete("/make-server-04680042/organizations/:organizationId/department-list/
   }
 });
 
+// 部門名を変更（管理者のみ）。body: { name }
+// 部門名は所属・ボード・案件などにも文字のまま入っているため、DB 関数 (migration 049) で 1 つのトランザクションとしてまとめて書き換える
+app.put("/make-server-04680042/organizations/:organizationId/department-list/:deptId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const deptId = c.req.param('deptId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const body = await c.req.json().catch(() => ({}));
+    const name = typeof body?.name === 'string' ? body.name.trim() : '';
+    if (!name) return c.json({ error: '部門名を入力してください' }, 400);
+    if (name.length > 30) return c.json({ error: '部門名は30文字以内で入力してください' }, 400);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    if (membership.role !== 'admin') return c.json({ error: '管理者のみ操作可能です' }, 403);
+
+    const { data: dept } = await supabase
+      .from('organization_departments').select('id, name')
+      .eq('id', deptId).eq('organization_id', organizationId).maybeSingle();
+    if (!dept) return c.json({ error: '部門が見つかりません' }, 404);
+    if (dept.name === name) return c.json({ success: true, department: { id: dept.id, name } });
+
+    const { error: rpcError } = await supabase.rpc('rename_organization_department', {
+      p_organization_id: organizationId,
+      p_old_name: dept.name,
+      p_new_name: name,
+    });
+    if (rpcError) {
+      const msg = String(rpcError.message || '');
+      if (rpcError.code === '23505' || msg.includes('duplicate')) return c.json({ error: '同じ名前の部門がすでにあります' }, 409);
+      if (rpcError.code === 'P0002' || msg.includes('not_found')) return c.json({ error: '部門が見つかりません' }, 404);
+      console.error('Rename department error:', rpcError);
+      return c.json({ error: '部門名の変更に失敗しました' }, 500);
+    }
+
+    return c.json({ success: true, department: { id: dept.id, name }, oldName: dept.name });
+  } catch (error) {
+    console.error('Rename department error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
 // ユーザーの部門所属を更新（管理者のみ）
 // body: { departments: string[] }
 app.put("/make-server-04680042/organizations/:organizationId/users/:userId/departments", async (c) => {
