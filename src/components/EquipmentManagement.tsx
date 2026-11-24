@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { createClient } from '../utils/supabase/client';
+import { compressImage, PHOTO_OPTIONS } from '../utils/imageCompress';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
@@ -697,7 +698,10 @@ export function EquipmentManagement({
       if (!session?.access_token) return null;
 
       const formDataUpload = new FormData();
-      formDataUpload.append('image', imageFile);
+      // 送る前に端末の中で縮める (長い辺 1600px)。数 MB の写真のままだと、一覧の小さな枠でも
+      // 毎回その大きさを読み込むことになり、表示まで時間がかかる
+      const image = await compressImage(imageFile, PHOTO_OPTIONS);
+      formDataUpload.append('image', image, image.name);
 
       const response = await fetch(
         `https://${projectId}.supabase.co/functions/v1/make-server-04680042/equipment/${organizationId}/${equipmentId}/image`,
@@ -1303,7 +1307,7 @@ function EquipmentThumb({ url, size }: { url: string | null; size: number }) {
   return (
     <span style={{ width: size, height: size, borderRadius: 14, background: 'var(--kw-fill)', color: '#A3A9B5', display: 'grid', placeItems: 'center', flex: 'none', overflow: 'hidden' }}>
       {url ? (
-        <img src={url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+        <img src={url} alt="" loading="lazy" decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
       ) : (
         <Package />
       )}
