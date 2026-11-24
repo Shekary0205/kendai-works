@@ -14,6 +14,7 @@ import logoImage from 'figma:asset/338bfdeb86299bc349401f922f97a4d9c57b8c84.png'
 import { projectId, publicAnonKey } from './utils/supabase/info';
 import { useIOSPWA } from './hooks/useIOSPWA';
 import { prefetchDashboardData, clearUserLocalData } from './utils/dataCache';
+import { syncOrgIconVersions, resetOrgIconMemory } from './utils/orgIcon';
 import { setNativePushUserId } from './utils/nativePushNotification';
 import { resyncWebPushSubscription, cleanupWebPushOnLogout, resetWebPushResyncState, finalizeWebPushLogout, discardWebPushPendingLogout } from './utils/pushNotification';
 import { applyTheme, bindThemeScope, fetchUserTheme, getCachedUserTheme, getThemeChoiceSeq, DEFAULT_THEME } from './utils/theme';
@@ -24,6 +25,8 @@ interface Organization {
   id: string;
   name: string;
   role?: 'admin' | 'member';
+  /** 団体アイコンの版 (サーバーの団体一覧にだけ載る。null = アイコンなし) */
+  iconVersion?: string | null;
 }
 
 interface UserData {
@@ -91,6 +94,8 @@ export default function App() {
   // userData をキャッシュ付き setter でラップ
   const setUserDataCached = useCallback((data: UserData | null) => {
     setUserData(data);
+    // 団体アイコン: 版が変わった団体だけ裏で取り直す (端末に覚えている画像はすぐ出る)
+    if (data) syncOrgIconVersions(data.organizations);
     if (data) {
       try { localStorage.setItem(CACHED_USER_DATA_KEY, JSON.stringify(data)); } catch {}
     } else {
@@ -791,6 +796,7 @@ export default function App() {
         setSelectedOrganization(null);
         // API キャッシュ・他の人のプロフィール・受信メールの件名など、この端末に残した前の人のデータを消す
         clearUserLocalData();
+        resetOrgIconMemory();
         setCurrentScreenState('login');
         setRecoveryMode(false);
       }

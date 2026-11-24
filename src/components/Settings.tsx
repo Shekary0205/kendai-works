@@ -22,6 +22,9 @@ import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { usePcLayout } from '../hooks/usePcLayout';
 import { PcPageHead, pcWide } from './PcPageHead';
+import { OrgIcon } from './OrgIcon';
+import { ConfirmDialog } from './ConfirmDialog';
+import { makeOrgIconDataUrl, uploadOrgIcon, deleteOrgIcon, useOrgIcon } from '../utils/orgIcon';
 
 interface Organization {
   id: string;
@@ -72,6 +75,11 @@ export function Settings({
   onModalOpenChange,
 }: SettingsProps) {
   const [userName, setUserName] = useState(currentUser);
+  // 団体アイコン (管理者設定)
+  const orgIcon = useOrgIcon(organizationId);
+  const [orgIconBusy, setOrgIconBusy] = useState(false);
+  const [orgIconMessage, setOrgIconMessage] = useState<{ type: 'ok' | 'ng'; text: string } | null>(null);
+  const [showOrgIconDelete, setShowOrgIconDelete] = useState(false);
   // 利用規約・プライバシーポリシーの表示
   const [openLegalDoc, setOpenLegalDoc] = useState<LegalDocType | null>(null);
   const [profileImage, setProfileImage] = useState<string>('');
@@ -1545,7 +1553,7 @@ export function Settings({
           {/* アプリ内団体 */}
           {userOrganizations.map((org) => (
             <div key={`app-${org.id}`} className="kw-row">
-              <Building2 style={{ ...ic, color: 'var(--kw-sub)', flex: 'none' }} />
+              <OrgIcon organizationId={org.id} organizationName={org.name} style={{ width: 32, height: 32, fontSize: 13 }} />
               <span className="kw-row-main"><b style={{ overflowWrap: 'anywhere' }}>{org.name}</b></span>
             </div>
           ))}
@@ -1656,6 +1664,46 @@ export function Settings({
 
   const permanentCode = inviteCodes.find((c: any) => c.permanent);
   const tempCodes = inviteCodes.filter((c: any) => !c.permanent && !(c.expiresAt && new Date(c.expiresAt) < new Date()));
+  const handleOrgIconFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setOrgIconMessage({ type: 'ng', text: '画像ファイルを選んでください' });
+      return;
+    }
+    setOrgIconBusy(true);
+    setOrgIconMessage(null);
+    try {
+      let dataUrl: string;
+      try {
+        dataUrl = await makeOrgIconDataUrl(file);
+      } catch {
+        throw new Error('この画像は読み込めませんでした。JPEG か PNG の画像をお試しください');
+      }
+      await uploadOrgIcon(organizationId, dataUrl);
+      setOrgIconMessage({ type: 'ok', text: '団体アイコンを設定しました' });
+    } catch (err) {
+      setOrgIconMessage({ type: 'ng', text: err instanceof Error ? err.message : '団体アイコンの保存に失敗しました' });
+    } finally {
+      setOrgIconBusy(false);
+    }
+  };
+
+  const handleOrgIconDelete = async () => {
+    setShowOrgIconDelete(false);
+    setOrgIconBusy(true);
+    setOrgIconMessage(null);
+    try {
+      await deleteOrgIcon(organizationId);
+      setOrgIconMessage({ type: 'ok', text: '団体アイコンを削除しました' });
+    } catch (err) {
+      setOrgIconMessage({ type: 'ng', text: err instanceof Error ? err.message : '団体アイコンの削除に失敗しました' });
+    } finally {
+      setOrgIconBusy(false);
+    }
+  };
+
   const permanentLink = inviteLinks.find((l: any) => l.permanent);
   const permUrl = permanentLink ? `${window.location.origin}${window.location.pathname}?invite=${permanentLink.token}` : '';
   const tempLinks = inviteLinks.filter((link: any) => !link.permanent && !(link.expiresAt && new Date(link.expiresAt) < new Date()));
@@ -1722,6 +1770,38 @@ export function Settings({
       {/* ===== 管理者設定（mode === 'admin' のみ）: 招待コード・招待リンク・団体削除 ===== */}
       {mode === 'admin' && isAdmin && (
         <main className="kw-body" style={{ gap: 24 }}>
+          {/* 団体アイコン: 団体の選択画面・メニューなど、団体名の頭文字が出ていた場所に表示される */}
+          <section className="kw-sec">
+            <div className="kw-sec-h"><h2>団体アイコン</h2></div>
+            <div className="kw-card" style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
+              <OrgIcon organizationId={organizationId} organizationName={organizationName} style={{ width: 64, height: 64, fontSize: 24 }} />
+              <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <span className="kw-sub" style={{ fontSize: 13 }}>団体の選択画面やメニューに表示されます。画像は真ん中で正方形に切り抜かれます。</span>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <label className="kw-btn is-tonal" style={{ cursor: orgIconBusy ? 'default' : 'pointer', opacity: orgIconBusy ? 0.6 : 1 }}>
+                    {orgIconBusy ? <Loader2 className="animate-spin" /> : <Camera />}
+                    {orgIconBusy ? '保存中...' : orgIcon ? '画像を変更' : '画像を選ぶ'}
+                    <input type="file" accept="image/*" onChange={handleOrgIconFile} hidden disabled={orgIconBusy} />
+                  </label>
+                  {orgIcon && (
+                    <button type="button" className="kw-btn is-text is-sub" onClick={() => setShowOrgIconDelete(true)} disabled={orgIconBusy}><Trash2 />削除</button>
+                  )}
+                </div>
+              </div>
+            </div>
+            {orgIconMessage && (
+              <div className={`kw-note${orgIconMessage.type === 'ok' ? ' is-info' : ''}`} role="status">{orgIconMessage.text}</div>
+            )}
+            <ConfirmDialog
+              isOpen={showOrgIconDelete}
+              title="団体アイコンを削除しますか？"
+              message="削除すると、団体名の頭文字の表示に戻ります。"
+              confirmText="削除"
+              onConfirm={handleOrgIconDelete}
+              onCancel={() => setShowOrgIconDelete(false)}
+            />
+          </section>
+
           {/* 無期限(永続)招待コード */}
           <section className="kw-sec">
             <div className="kw-sec-h"><h2>無期限の招待コード</h2></div>

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Calendar, ChevronDown, ChevronRight, Bell, LayoutGrid, Newspaper, Users, Settings, LogOut, ArrowLeft, Plus, Folder, BookOpen, Megaphone, X, Check, Trash2, Clock, Loader2, Package, ClipboardList, Building2, Wallet, Home, Menu, FileText, RefreshCw, HardDrive, Mail, ShieldCheck, Eye, KeyRound } from 'lucide-react';
+import { OrgIcon } from './OrgIcon';
 import { createPortal } from 'react-dom';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useFiscalYears, FiscalYearScreen } from './FiscalYear';
@@ -1790,7 +1791,7 @@ export function Dashboard({
                 <main className="kw-body">
                   <button className="kw-group" style={{ textAlign: 'left' }} onClick={onBackToOrganizationSelector}>
                     <span className="kw-row">
-                      <span className="kw-avatar" style={{ width: 48, height: 48, fontSize: 18 }}>{(organizationName || '').trim().charAt(0)}</span>
+                      <OrgIcon organizationId={organizationId} organizationName={organizationName} style={{ width: 48, height: 48, fontSize: 18 }} />
                       <span className="kw-row-main"><b style={{ fontSize: 17 }}>{organizationName}</b><span>団体を切り替える</span></span>
                       <ChevronRight className="kw-chev" />
                     </span>

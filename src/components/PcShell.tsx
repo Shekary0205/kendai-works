@@ -3,6 +3,7 @@ import {
   Home, Newspaper, Calendar, Wallet, Folder, FileText, BookOpen, Package, ClipboardList, Clock, Users, LayoutGrid,
   Link2, Settings, Shield, ChevronsUpDown, ChevronDown, RefreshCw, Bell, LogOut, Check, Plus,
 } from 'lucide-react';
+import { OrgIcon } from './OrgIcon';
 
 /** 左メニューの行き先。Dashboard がこのキーを今の画面の状態に読み替える。 */
 export type PcNavKey =
@@ -85,7 +86,7 @@ export function PcSidebar({ organizationName, organizationId, organizations, act
     <nav className="pc pc-side" aria-label="メインメニュー">
       <div className="pc-org-wrap" ref={orgWrapRef}>
         <button className="pc-org" onClick={() => setOrgOpen(o => !o)} aria-haspopup="menu" aria-expanded={orgOpen} aria-label={`団体を切り替える（いまは${organizationName}）`}>
-          <span className="pc-logo" aria-hidden="true">{Array.from(organizationName.trim())[0] ?? ''}</span>
+          <OrgIcon className="pc-logo" organizationId={organizationId} organizationName={organizationName} />
           <span className="pc-org-text">
             <span className="pc-org-name">{organizationName}</span>
             <span className="pc-org-sub">団体を切り替える</span>
@@ -104,7 +105,7 @@ export function PcSidebar({ organizationName, organizationId, organizations, act
                   className={on ? 'is-on' : undefined}
                   onClick={() => { setOrgOpen(false); if (!on) onSwitchOrganization(o.id); }}
                 >
-                  <span className="pc-logo is-small" aria-hidden="true">{Array.from(o.name.trim())[0] ?? ''}</span>
+                  <OrgIcon className="pc-logo is-small" organizationId={o.id} organizationName={o.name} />
                   <span className="pc-org-menu-name">{o.name}</span>
                   {on && <Check aria-hidden="true" className="pc-org-check" />}
                 </button>
