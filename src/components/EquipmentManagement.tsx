@@ -3,7 +3,7 @@ import {
   ChevronLeft,
   ChevronRight,
   MoreHorizontal,
-  SlidersHorizontal,
+  Tag,
   Plus,
   Pencil,
   Trash2,
@@ -24,6 +24,7 @@ import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { usePcLayout } from '../hooks/usePcLayout';
 import { PcPageHead, pcWide } from './PcPageHead';
+import { PcMenuButton } from './PcMenuButton';
 
 interface Equipment {
   id: string;
@@ -146,7 +147,6 @@ export function EquipmentManagement({
   const [deletingCategoryId, setDeletingCategoryId] = useState<string | null>(null);
   const categoryApiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/equipment-categories/${organizationId}`;
   const [statusFilter, setStatusFilter] = useState<string>('all');
-  const [showFilterDropdown, setShowFilterDropdown] = useState(false);
 
   // モーダル状態
   const [showAddModal, setShowAddModal] = useState(false);
@@ -188,8 +188,7 @@ export function EquipmentManagement({
     setHistoryEquipment(null);
   });
   const categoryModal = useAnimatedModal(showCategoryModal, () => setShowCategoryModal(false));
-  // 絞り込み・状態の変更シート
-  const filterModal = useAnimatedModal(showFilterDropdown, () => setShowFilterDropdown(false));
+  // 状態の変更シート
   const statusModal = useAnimatedModal(!!(showStatusDropdown || showLendingToInput), () => {
     setShowStatusDropdown(null);
     setShowLendingToInput(null);
@@ -611,6 +610,7 @@ export function EquipmentManagement({
   // 履歴を取得
   const fetchHistory = async (item: Equipment) => {
     setHistoryEquipment(item);
+    setHistoryData([]);
     setShowHistoryModal(true);
     setLoadingHistory(true);
 
@@ -783,11 +783,10 @@ export function EquipmentManagement({
     setTimeout(() => openDeleteConfirm(target), 80);
   };
 
+  // 変更履歴は備品詳細の上に重ねて開き、閉じたら詳細に戻る
   const handleHistoryFromDetail = () => {
     if (!selectedEquipment) return;
-    const target = selectedEquipment;
-    window.history.back();
-    setTimeout(() => fetchHistory(target), 80);
+    fetchHistory(equipment.find(e => e.id === selectedEquipment.id) || selectedEquipment);
   };
 
   // フィルタリング
@@ -870,14 +869,13 @@ export function EquipmentManagement({
   return (
     <div className="kw kw-enter" style={root}>
       {header(
-        <button className="kw-icon-btn" aria-label="絞り込み" onClick={() => setShowFilterDropdown(true)}>
-          <SlidersHorizontal />
-          {filterActive && <span className="kw-dot" />}
-        </button>,
+        isAdmin ? (
+          <button className="kw-icon-btn" aria-label="カテゴリ管理" onClick={() => setShowCategoryModal(true)}><Tag /></button>
+        ) : undefined,
         <>
-          <button className="kw-btn is-tonal" onClick={() => setShowFilterDropdown(true)}>
-            <SlidersHorizontal />{filterActive ? '絞り込み中' : '絞り込み'}
-          </button>
+          {isAdmin && (
+            <button className="kw-btn is-tonal" onClick={() => setShowCategoryModal(true)}><Tag />カテゴリ管理</button>
+          )}
           <button className="kw-btn is-primary" onClick={() => { resetForm(); setShowAddModal(true); }}>
             <Plus />備品を登録
           </button>
@@ -895,6 +893,18 @@ export function EquipmentManagement({
             placeholder="備品名・カテゴリ・保管場所"
             aria-label="備品を検索"
           />
+        </div>
+
+        {/* 絞り込み: カテゴリと状態 */}
+        <div className={`kw-chips is-white${isPc ? '' : ' is-scroll'}`} style={isPc ? { flexWrap: 'wrap' } : { margin: '0 -16px', padding: '0 16px' }} aria-label="カテゴリで絞り込み">
+          {['all', ...categories].map((cat) => (
+            <button key={cat} type="button" className={`kw-chip${categoryFilter === cat ? ' is-on' : ''}`} aria-pressed={categoryFilter === cat} onClick={() => setCategoryFilter(cat)}>{cat === 'all' ? 'すべて' : cat}</button>
+          ))}
+        </div>
+        <div className={`kw-chips is-white${isPc ? '' : ' is-scroll'}`} style={isPc ? { flexWrap: 'wrap', marginTop: -4 } : { margin: '-4px -16px 0', padding: '0 16px' }} aria-label="状態で絞り込み">
+          {[['all', 'すべての状態'], ...Object.entries(statusLabels)].map(([key, label]) => (
+            <button key={key} type="button" className={`kw-chip${statusFilter === key ? ' is-on' : ''}`} aria-pressed={statusFilter === key} onClick={() => setStatusFilter(key)}>{label}</button>
+          ))}
         </div>
 
         {filteredEquipment.length === 0 ? (
@@ -1077,41 +1087,6 @@ export function EquipmentManagement({
           formatPrice={formatPrice}
         />
       )}
-
-      {/* 絞り込みシート */}
-      {filterModal.render && createPortal(
-        <div className={`kw${filterModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 60, background: 'transparent' }}>
-          <button className="kw-scrim" aria-label="閉じる" onClick={filterModal.requestClose} />
-          <div className="kw-sheet" style={{ gap: 16, maxHeight: '90%', paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
-            <span className="kw-grab" />
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <h2 style={{ flex: 1 }}>絞り込み</h2>
-              <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={filterModal.requestClose}><X /></button>
-            </div>
-            <div className="kw-scroll">
-              <div className="kw-field">
-                <div className="kw-label">状態</div>
-                <div className="kw-chips">
-                  {[['all', 'すべて'], ...Object.entries(statusLabels)].map(([key, label]) => (
-                    <button key={key} type="button" className={`kw-chip${statusFilter === key ? ' is-on' : ''}`} aria-pressed={statusFilter === key} onClick={() => setStatusFilter(key)}>{label}</button>
-                  ))}
-                </div>
-              </div>
-              <div className="kw-field">
-                <div className="kw-label">カテゴリ</div>
-                <div className="kw-chips">
-                  {['all', ...categories].map((cat) => (
-                    <button key={cat} type="button" className={`kw-chip${categoryFilter === cat ? ' is-on' : ''}`} aria-pressed={categoryFilter === cat} onClick={() => setCategoryFilter(cat)}>{cat === 'all' ? 'すべて' : cat}</button>
-                  ))}
-                </div>
-              </div>
-              {isAdmin && (
-                <button className="kw-btn is-secondary is-block" onClick={() => setShowCategoryModal(true)}>カテゴリ管理</button>
-              )}
-            </div>
-          </div>
-        </div>
-      , document.body)}
 
       {/* 状態の変更シート */}
       {statusModal.render && statusTarget && createPortal(
@@ -1355,6 +1330,7 @@ interface DetailModalProps {
 
 function DetailModal({ equipment, onClose, onEdit, onHistory, onDelete, canDelete, onChangeStatus, formatDate, formatPrice }: DetailModalProps) {
   const [showFullImage, setShowFullImage] = useState(false);
+  const isPc = usePcLayout();
   const [menu, setMenu] = useState(false);
   const menuModal = useAnimatedModal(menu, () => setMenu(false));
   // 「…」を閉じて履歴の整合が取れてから、親の「詳細を閉じて次へ進む」処理を呼ぶ
@@ -1376,7 +1352,16 @@ function DetailModal({ equipment, onClose, onEdit, onHistory, onDelete, canDelet
       <header className="kw-top is-sub">
         <button className="kw-icon-btn" aria-label="戻る" onClick={onClose}><ChevronLeft /></button>
         <h1>備品詳細</h1>
-        {canDelete ? (
+        {canDelete && isPc ? (
+          <PcMenuButton
+            label="メニュー"
+            className="kw-btn is-tonal is-sm"
+            items={[
+              { label: '編集', icon: <Pencil />, onSelect: onEdit },
+              { label: '削除', icon: <Trash2 />, danger: true, onSelect: onDelete },
+            ]}
+          />
+        ) : canDelete ? (
           <button className="kw-icon-btn" aria-label="この備品の操作" onClick={() => setMenu(true)}><MoreHorizontal /></button>
         ) : (
           <button className="kw-icon-btn" aria-label="編集" onClick={onEdit}><Pencil /></button>
