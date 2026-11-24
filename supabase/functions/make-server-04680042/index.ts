@@ -10,6 +10,7 @@ import {
   matchFiscalGuardTarget,
   receiptFiscalYear,
 } from "./fiscal_guard.ts";
+import { buildFeedIcs, isFeedEventVisible, parseFeedFile, type FeedEventRow } from "./calendar_feed.ts";
 
 // =====================================================
 // Supabase admin client SINGLETON
@@ -925,7 +926,7 @@ const app = new Hono();
 
 // アクセスログ (hono/logger の代わり)。hono/logger はクエリ文字列ごとパスを出すため、回答の編集トークンや
 // 公開リンクのトークンがログに残っていた。クエリは出さず、公開リンクのトークンはパスから伏せる。
-const LOG_REDACTED_PATH_RE = /\/(public-survey|invite-links\/validate|schedule-polls\/by-token)\/[^/]+/;
+const LOG_REDACTED_PATH_RE = /\/(public-survey|invite-links\/validate|schedule-polls\/by-token|calendar-feed)\/[^/]+/;
 function pathForAccessLog(url: string): string {
   let pathname: string;
   try {
@@ -5605,6 +5606,198 @@ async function resolveEventAccess(
 }
 
 // イベント一覧取得エンドポイント
+// =====================================================
+// カレンダーの購読用URL (migration 048)
+// =====================================================
+// 端末のカレンダーに「URLで追加」してもらうと、スケジュールの予定が自動で入り、変更・削除も反映される。
+// カレンダーのアプリはログインできないので、人ごとの秘密の鍵を URL に入れて本人を見分ける。
+//   GET    /calendar-feed/settings  … 自分の購読の状態 (鍵・参加する予定だけか)。無ければ feed: null
+//   POST   /calendar-feed/settings  … 購読を始める / 鍵を作り直す (regenerate) / 参加する予定だけにする (onlyParticipating)
+//   DELETE /calendar-feed/settings  … 購読をやめる (URL が使えなくなる)
+//   GET    /calendar-feed/<鍵>.ics  … 予定ファイル。トークン不要。画面からは https://kendai-works.vercel.app/cal/<鍵>.ics で配る
+// 中身は配信のたびに作る。今入っている団体の予定だけを、アプリと同じ見え方の決まりで出す (calendar_feed.ts)。
+// 期間は 90 日前から先のすべて (年度は問わない)。
+const CALENDAR_FEED_PAST_DAYS = 90;
+const CALENDAR_FEED_MAX_EVENTS = 5000;
+
+function newCalendarFeedToken(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  let bin = '';
+  bytes.forEach((b) => { bin += String.fromCharCode(b); });
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function calendarFeedView(row: any) {
+  if (!row) return null;
+  return {
+    token: row.token,
+    onlyParticipating: !!row.only_participating,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    lastFetchedAt: row.last_fetched_at,
+  };
+}
+
+async function calendarFeedUser(c: any) {
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+  if (!accessToken) return { error: c.json({ error: 'Unauthorized: トークンが必要です' }, 401) };
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  if (authError || !user) return { error: c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401) };
+  return { supabase, user };
+}
+
+app.get('/make-server-04680042/calendar-feed/settings', async (c) => {
+  try {
+    const auth = await calendarFeedUser(c);
+    if ('error' in auth) return auth.error;
+    const { data, error } = await auth.supabase
+      .from('calendar_feed_tokens')
+      .select('token, only_participating, created_at, updated_at, last_fetched_at')
+      .eq('user_id', auth.user.id)
+      .maybeSingle();
+    if (error) throw error;
+    return c.json({ success: true, feed: calendarFeedView(data) });
+  } catch (error) {
+    console.error('calendar feed settings error:', error);
+    return c.json({ error: '購読の状態を取得できませんでした' }, 500);
+  }
+});
+
+app.post('/make-server-04680042/calendar-feed/settings', async (c) => {
+  try {
+    const auth = await calendarFeedUser(c);
+    if ('error' in auth) return auth.error;
+    const body = await c.req.json().catch(() => ({}));
+    const regenerate = body?.regenerate === true;
+    const onlyParticipating = typeof body?.onlyParticipating === 'boolean' ? body.onlyParticipating : undefined;
+
+    const { data: existing, error: readError } = await auth.supabase
+      .from('calendar_feed_tokens')
+      .select('token, only_participating')
+      .eq('user_id', auth.user.id)
+      .maybeSingle();
+    if (readError) throw readError;
+
+    const now = new Date().toISOString();
+    const row = {
+      user_id: auth.user.id,
+      token: !existing || regenerate ? newCalendarFeedToken() : existing.token,
+      only_participating: onlyParticipating ?? !!existing?.only_participating,
+      updated_at: now,
+      ...(existing ? {} : { created_at: now }),
+      ...(regenerate ? { last_fetched_at: null } : {}),
+    };
+    const { data, error } = await auth.supabase
+      .from('calendar_feed_tokens')
+      .upsert(row, { onConflict: 'user_id' })
+      .select('token, only_participating, created_at, updated_at, last_fetched_at')
+      .single();
+    if (error) throw error;
+    return c.json({ success: true, feed: calendarFeedView(data) });
+  } catch (error) {
+    console.error('calendar feed update error:', error);
+    return c.json({ error: '購読の設定を保存できませんでした' }, 500);
+  }
+});
+
+app.delete('/make-server-04680042/calendar-feed/settings', async (c) => {
+  try {
+    const auth = await calendarFeedUser(c);
+    if ('error' in auth) return auth.error;
+    const { error } = await auth.supabase.from('calendar_feed_tokens').delete().eq('user_id', auth.user.id);
+    if (error) throw error;
+    return c.json({ success: true, feed: null });
+  } catch (error) {
+    console.error('calendar feed delete error:', error);
+    return c.json({ error: '購読をやめられませんでした' }, 500);
+  }
+});
+
+app.get('/make-server-04680042/calendar-feed/:file', async (c) => {
+  const token = parseFeedFile(c.req.param('file'));
+  if (!token) return c.text('Not Found', 404);
+  try {
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: feed, error: feedError } = await supabase
+      .from('calendar_feed_tokens')
+      .select('user_id, only_participating, last_fetched_at')
+      .eq('token', token)
+      .maybeSingle();
+    if (feedError) throw feedError;
+    if (!feed) return c.text('Not Found', 404);
+    const userId: string = feed.user_id;
+
+    // 今入っている団体
+    const { data: memberships, error: memberError } = await supabase
+      .from('organization_members')
+      .select('organization_id, organization_name')
+      .eq('user_id', userId);
+    if (memberError) throw memberError;
+    const orgNames = new Map<string, string>();
+    (memberships || []).forEach((m: any) => { if (m.organization_id) orgNames.set(m.organization_id, m.organization_name || ''); });
+    const orgIds = Array.from(orgNames.keys());
+
+    // 90 日前 (日本時間) から先の予定
+    const jstToday = new Date(Date.now() + 9 * 3600000);
+    jstToday.setUTCDate(jstToday.getUTCDate() - CALENDAR_FEED_PAST_DAYS);
+    const fromDate = jstToday.toISOString().slice(0, 10);
+    const events: FeedEventRow[] = [];
+    if (orgIds.length > 0) {
+      for (let offset = 0; offset < CALENDAR_FEED_MAX_EVENTS; offset += POSTGREST_MAX_ROWS) {
+        const { data, error } = await supabase
+          .from('events')
+          .select('id, organization_id, title, description, event_date, start_time, end_time, location, created_by, participants_only, created_at, updated_at')
+          .in('organization_id', orgIds)
+          .gte('event_date', fromDate)
+          .order('event_date', { ascending: true })
+          .order('id', { ascending: true })
+          .range(offset, offset + POSTGREST_MAX_ROWS - 1);
+        if (error) throw error;
+        events.push(...(data || []));
+        if (!data || data.length < POSTGREST_MAX_ROWS) break;
+      }
+    }
+
+    // 自分が参加者に入っている予定
+    const joined = await selectRowsIn(
+      supabase, 'event_participants', 'event_id', 'event_id', events.map((e) => e.id),
+      (q: any) => q.eq('user_id', userId),
+    );
+    const joinedIds = new Set<string>((joined || []).map((r: any) => r.event_id));
+    const me = new Set([userId]);
+    const visible = events.filter((ev) => isFeedEventVisible(ev, userId, joinedIds.has(ev.id) ? me : undefined, !!feed.only_participating));
+
+    const ics = buildFeedIcs(visible, {
+      calendarName: orgNames.size === 1 ? `${Array.from(orgNames.values())[0]} (KENDAI WORKS)` : 'KENDAI WORKS',
+      orgNameById: orgNames.size > 1 ? orgNames : undefined,
+    });
+
+    // 最後に取りに来た時刻 (画面で「つながっているか」を見せる)。10 分に 1 回だけ書く
+    const last = feed.last_fetched_at ? new Date(feed.last_fetched_at).getTime() : 0;
+    if (Date.now() - last > 10 * 60000) {
+      supabase.from('calendar_feed_tokens').update({ last_fetched_at: new Date().toISOString() }).eq('token', token)
+        .then(({ error }: any) => { if (error) console.error('calendar feed touch error:', error); });
+    }
+
+    return c.body(ics, 200, {
+      'Content-Type': 'text/calendar; charset=utf-8',
+      'Content-Disposition': 'inline; filename="kendai-works.ics"',
+      'Cache-Control': 'private, max-age=900',
+    });
+  } catch (error) {
+    console.error('calendar feed error:', error);
+    return c.text('Internal Server Error', 500);
+  }
+});
+
 app.get("/make-server-04680042/events/:organizationId", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
