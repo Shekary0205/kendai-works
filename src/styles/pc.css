@@ -299,3 +299,22 @@ html.pc-layout .pc-item-row > .kw-form-row label{width:auto;font-size:12px;color
 html.pc-layout .pc-item-row input{flex:none;height:40px;font-size:15px;background:var(--kw-soft);border-radius:10px;padding:0 10px;text-align:left}
 html.pc-layout .pc-item-row input[type=number]{text-align:right}
 html.pc-layout .pc-item-row > .kw-form-row > b{height:40px;display:flex;align-items:center;justify-content:flex-end;margin:0 !important}
+
+/* ===== イベント詳細(PC): 窓をやめて1画面。左に予定と出席、右に議事録の本文 ===== */
+.pc-evpage{left:272px;display:flex !important;flex-direction:column;gap:12px;padding:12px 32px 16px;overflow:hidden}
+.pc-evpage-head{display:flex;align-items:center;gap:12px;flex:none}
+.pc-evpage-head h1{font-size:26px;font-weight:700;line-height:1.3}
+.pc-evpage-head .kw-btn{height:44px;font-size:14px;padding:0 20px;flex:none}
+.pc-evpage-cols{flex:1;min-height:0;display:grid;grid-template-columns:clamp(320px,30%,400px) minmax(0,1fr);gap:16px;max-width:1320px;width:100%}
+.pc-evpage-cols.is-single{grid-template-columns:minmax(0,640px)}
+.pc-evpage-side{padding:20px;gap:20px;overflow-y:auto}
+.pc-evpage-tabs{display:flex;align-items:center;gap:12px;padding:12px 20px;border-bottom:1px solid var(--kw-line);flex:none;min-height:60px}
+.pc-evpage-tabs h2{font-size:17px;font-weight:700;flex:none}
+.pc-evpage-tabs .kw-chip{height:36px;font-size:13px}
+.pc-evpage-tabs .kw-btn{flex:none}
+.pc-evpage-body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:20px 28px 28px;display:flex;flex-direction:column;gap:18px}
+.pc-evpage-mh{display:flex;align-items:center;gap:10px}
+.pc-evpage-mh h3{flex:1;min-width:0;font-size:21px;font-weight:700;line-height:1.4;overflow-wrap:anywhere}
+.pc-evpage-mh .kw-btn{height:38px;font-size:13px;padding:0 14px;flex:none}
+.pc-evpage-body h4{font-size:14px;font-weight:700;color:var(--kw-sub)}
+.pc-evpage-empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:var(--kw-sub);font-size:15px}
