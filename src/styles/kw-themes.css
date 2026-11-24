@@ -263,3 +263,8 @@
 :root[data-theme="win98"] .kw-drop button:not(.is-danger),:root[data-theme="win98"] .kw-drop button:not(.is-danger) svg{color:#000}
 :root[data-theme="win98"] .kw-drop button{border-radius:0}
 :root[data-theme="win98"] .kw-drop button:not(.is-danger):hover,:root[data-theme="win98"] .kw-drop button:not(.is-danger):hover svg{background:#000080;color:#fff}
+
+/* ===== 画面の下に留まるボタン置き場 (全テーマ共通) =====
+   各画面は「下から地の色へ溶けるグラデーション」を直接指定している。標準では地と同じ色で見えないが、
+   背景に絵があるテーマでは四角い帯として浮くので、テーマのときは塗らない (ボタンは自分の地と影で読める) */
+:root[data-theme] [style*="linear-gradient(to top, var(--kw-bg) 70%"]{background:transparent !important}
