@@ -2415,7 +2415,10 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
             <p style={{ fontSize: 15, lineHeight: 1.8, whiteSpace: 'pre-wrap', padding: '0 4px' }}>{event.description}</p>
           )}
 
-          <AddToCalendarButton event={calendarInput} />
+          {/* カレンダーに追加: いちばん下(関連議事録 order:1 のさらに下) */}
+          <div style={{ order: 2 }}>
+            <AddToCalendarButton event={calendarInput} />
+          </div>
 
           {/* 関連議事録セクション（他団体イベントは表示しない） */}
           {!event.isShared && !event.fromOrganizationId && (
