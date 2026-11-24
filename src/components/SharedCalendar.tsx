@@ -1349,7 +1349,7 @@ function OtherOrgTaskModal({ task, onClose }: OtherOrgTaskModalProps) {
   return (
     <div className={`kw${closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'transparent' }}>
       <button className="kw-scrim" aria-label="閉じる" onClick={close} />
-      <div className="kw-sheet" style={{ maxHeight: '85vh', gap: 16, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+      <div className={`kw-sheet${task.assignees && task.assignees.length > 0 ? ' is-wide' : ''}`} style={{ maxHeight: '85vh', gap: 16, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
         <span className="kw-grab" />
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
           <div style={{ flex: 1, minWidth: 0 }}>
@@ -1359,6 +1359,8 @@ function OtherOrgTaskModal({ task, onClose }: OtherOrgTaskModalProps) {
           <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={close}><X /></button>
         </div>
         <div className="kw-scroll">
+          <div className="kw-cols">
+          <div>
           <div className="kw-card" style={{ background: 'var(--kw-soft)', gap: 12 }}>
             {row('種別', `プロジェクト管理${task.projectName ? ` (${task.projectName})` : ''}`)}
             {row('締切日', formatDate(task.dueDate))}
@@ -1367,7 +1369,9 @@ function OtherOrgTaskModal({ task, onClose }: OtherOrgTaskModalProps) {
           {task.description && (
             <p style={{ fontSize: 15, lineHeight: 1.8, whiteSpace: 'pre-wrap', padding: '0 4px' }}>{task.description}</p>
           )}
+          </div>
           {task.assignees && task.assignees.length > 0 && (
+            <div>
             <section className="kw-sec">
               <div className="kw-sec-h"><h2 style={{ fontSize: 17 }}>担当者 {task.assignees.length}名</h2></div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
@@ -1376,7 +1380,9 @@ function OtherOrgTaskModal({ task, onClose }: OtherOrgTaskModalProps) {
                 ))}
               </div>
             </section>
+            </div>
           )}
+          </div>
         </div>
         <button className="kw-btn is-secondary" onClick={close}>閉じる</button>
       </div>
@@ -2263,7 +2269,7 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
   return (
     <div className={`kw${animModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'transparent' }}>
       <button className="kw-scrim" aria-label="閉じる" onClick={handleAnimatedClose} />
-      <div className="kw-sheet" style={{ maxHeight: '90vh', gap: 16, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+      <div className={`kw-sheet${event.participants && event.participants.length > 0 ? ' is-wide' : ''}`} style={{ maxHeight: '90vh', gap: 16, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
         <span className="kw-grab" />
         {/* 見出し（固定） */}
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
@@ -2277,6 +2283,8 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
         </div>
 
         <div className="kw-scroll">
+          <div className="kw-cols">
+          <div>
           <div className="kw-card" style={{ background: 'var(--kw-soft)', gap: 12 }}>
             {kvRow('日付', formatEventDate(event.date))}
             {kvRow('時間', `${event.startTime} 〜 ${event.endTime}`)}
@@ -2290,6 +2298,19 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
             <p style={{ fontSize: 15, lineHeight: 1.8, whiteSpace: 'pre-wrap', padding: '0 4px' }}>{event.description}</p>
           )}
 
+          {/* 関連議事録セクション（他団体イベントは表示しない） */}
+          {!event.isShared && !event.fromOrganizationId && (
+            <div className="kw-cols-last">
+            <LinkedMinutesSection
+              eventId={event.id}
+              organizationId={organizationId}
+              readOnly={readOnly}
+            />
+            </div>
+          )}
+          </div>
+          {event.participants && event.participants.length > 0 && (
+          <div>
           {/* 参加者 */}
           {event.participants && event.participants.length > 0 && (
             <section className="kw-sec">
@@ -2332,14 +2353,9 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
             />
           )}
 
-          {/* 関連議事録セクション（他団体イベントは表示しない） */}
-          {!event.isShared && !event.fromOrganizationId && (
-            <LinkedMinutesSection
-              eventId={event.id}
-              organizationId={organizationId}
-              readOnly={readOnly}
-            />
+          </div>
           )}
+          </div>
         </div>
 
         {/* フッター（固定）: iOSでスクロール領域内だと最下部まで届かないため、ボタンはスクロールの外に置く */}

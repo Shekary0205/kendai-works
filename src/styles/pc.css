@@ -187,3 +187,20 @@ html.pc-layout .kw .kw-sheet .kw-group :is(button,a,[role="button"],.kw-press).k
 html.pc-layout .kw :is(button,[role="button"]):is(.kw-card,.kw-group){transition:background-color var(--kw-fast) ease}
 html.pc-layout .kw button.kw-tile:hover .kw-tile-ic{background:var(--kw-fill)}
 html.pc-layout .kw button.kw-more:hover{color:var(--kw-text)}
+
+/* ===== 横に広い窓。.is-wide で窓を広げ、中身は .kw-cols(左右2列)と .kw-pair(入力を横に2つ)で並べる。
+   スマホではどちらも枠が無いものとして扱われ、今までどおり1列に並ぶ(kw.css) ===== */
+html.pc-layout .kw-sheet.is-wide{width:min(1000px,calc(100vw - 64px))}
+html.pc-layout .kw-full.is-wide{width:min(1080px,calc(100vw - 64px)) !important}
+html.pc-layout .kw-cols{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:28px;align-items:start}
+html.pc-layout .kw-cols.is-even{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+html.pc-layout .kw-cols > *{display:flex;flex-direction:column;gap:16px;min-width:0}
+html.pc-layout .kw-cols-last{order:0}
+html.pc-layout .kw-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
+html.pc-layout .kw-pair > *{min-width:0}
+/* 下から出る窓の詳細: 列ごとにスクロールし、見出しと下のボタンは動かさない */
+html.pc-layout .kw-sheet:has(> .kw-scroll > .kw-cols){overflow:hidden}
+html.pc-layout .kw-sheet > .kw-scroll:has(> .kw-cols){overflow:hidden;flex:1 1 auto}
+html.pc-layout .kw-sheet > .kw-scroll > .kw-cols{display:flex;align-items:stretch;flex:1 1 auto;min-height:0}
+html.pc-layout .kw-sheet > .kw-scroll > .kw-cols > *{flex:3 1 0;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:2px}
+html.pc-layout .kw-sheet > .kw-scroll > .kw-cols > * + *{flex:2 1 0;border-left:1px solid var(--kw-line);padding-left:28px}

@@ -291,6 +291,10 @@ input.kw-input:focus,textarea.kw-input:focus{box-shadow:inset 0 0 0 2px var(--kw
 /* シートの中でスクロールする本体。中身は縮めない */
 .kw-scroll{overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:20px;min-height:0;margin:0 -20px;padding:2px 20px}
 .kw-scroll > *{flex:none}
+/* 2列に分ける窓の中身。スマホでは枠を無いものとして扱い、今までどおり1列に並ぶ(PC の並びは pc.css) */
+.kw-cols,.kw-cols > *,.kw-pair{display:contents}
+.kw-scroll > .kw-cols > * > *,.kw-scroll > .kw-pair > *,.kw-scroll > .kw-cols > * > .kw-pair > *{flex:none}
+.kw-cols-last{order:1}
 .kw-swatch > span{width:36px;height:36px;border-radius:50%;display:grid;place-items:center}
 /* まんなかの確認の窓: 開くときと逆に、少し縮みながら薄くなる */
 @keyframes kw-pop-out{from{opacity:1;transform:none}to{opacity:0;transform:scale(.96)}}

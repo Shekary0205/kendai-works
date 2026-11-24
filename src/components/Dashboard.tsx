@@ -1975,7 +1975,7 @@ export function Dashboard({
       {showAnnouncementDetail && createPortal(
         <div className="kw" style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'transparent' }}>
           <button className="kw-scrim" aria-label="閉じる" onClick={() => setShowAnnouncementDetail(null)} />
-          <div className="kw-sheet" style={{ gap: 16, maxHeight: '90%', paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+          <div className={`kw-sheet${currentUserRole === 'admin' && showAnnouncementDetail.is_approved ? ' is-wide' : ''}`} style={{ gap: 16, maxHeight: '90%', paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
             <span className="kw-grab" />
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <span className={`kw-color-bar ${getColorClass(showAnnouncementDetail.color)}`} style={{ height: 24, alignSelf: 'center' }} />
@@ -1983,6 +1983,8 @@ export function Dashboard({
               <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={() => setShowAnnouncementDetail(null)}><X /></button>
             </div>
             <div className="kw-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <div className="kw-cols">
+              <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 {!showAnnouncementDetail.is_approved && <span className="kw-pill is-wait">承認待ち</span>}
                 <span className="kw-sub">{showAnnouncementDetail.created_by_name}・{new Date(showAnnouncementDetail.created_at).toLocaleString('ja-JP', { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
@@ -2022,8 +2024,11 @@ export function Dashboard({
                 </div>
               )}
 
-              {/* 既読状況（管理者のみ） */}
+              </div>
               {currentUserRole === 'admin' && showAnnouncementDetail.is_approved && (
+              <div>
+              {/* 既読状況（管理者のみ） */}
+              {(
                 <div className="kw-field">
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                     <div className="kw-label">既読状況</div>
@@ -2076,6 +2081,9 @@ export function Dashboard({
                   )}
                 </div>
               )}
+              </div>
+              )}
+              </div>
             </div>
             {!showAnnouncementDetail.is_approved && currentUserRole === 'admin' && (
               <div style={{ display: 'flex', gap: 10 }}>
