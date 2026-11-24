@@ -258,7 +258,8 @@ html.pc-layout .kw-full.is-wide > div{max-width:none !important}
 .pc-accws-scroll{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
 .pc-accws-b{display:flex;flex-direction:column;gap:5px;width:100%;text-align:left;padding:11px 18px;border-top:1px solid var(--kw-line)}
 .pc-accws-b:hover{background:var(--pc-hover,var(--kw-soft))}
-.pc-accws-b.is-on{background:var(--kw-p-soft);box-shadow:inset 3px 0 0 var(--kw-p)}
+/* 選択中は薄い背景と左端の色帯だけ。外側に影や線を出さないので、隣の行のホバーで欠けない(各テーマの選択リングも当てない) */
+.pc-accws-b.is-on,.pc-accws-b.is-on:hover{background:var(--kw-p-soft);box-shadow:inset 3px 0 0 var(--kw-p) !important;outline:0}
 .pc-accws-b-top{display:flex;align-items:baseline;gap:10px}
 .pc-accws-b-top b{flex:1;min-width:0;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pc-accws-b-top em{font-style:normal;font-weight:700;flex:none}
