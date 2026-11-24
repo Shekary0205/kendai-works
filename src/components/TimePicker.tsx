@@ -126,10 +126,10 @@ export function TimePickerSheet({
         {range && (
           <div className="kw-seg" role="tablist" aria-label="どちらの時刻か" style={{ flex: 'none' }}>
             <button type="button" role="tab" aria-selected={tab === 'start'} className={tab === 'start' ? 'is-on' : ''} onClick={() => setTab('start')} style={{ height: 44 }}>
-              {startLabel} <span className="kw-num" style={{ marginLeft: 6 }}>{showTime(s) || '—'}</span>
+              <span>{startLabel}<span className="kw-num" style={{ marginLeft: 8 }}>{showTime(s) || '—'}</span></span>
             </button>
             <button type="button" role="tab" aria-selected={tab === 'end'} className={tab === 'end' ? 'is-on' : ''} onClick={() => setTab('end')} style={{ height: 44 }}>
-              {endLabel} <span className="kw-num" style={{ marginLeft: 6 }}>{showTime(e) || '—'}</span>
+              <span>{endLabel}<span className="kw-num" style={{ marginLeft: 8 }}>{showTime(e) || '—'}</span></span>
             </button>
           </div>
         )}
