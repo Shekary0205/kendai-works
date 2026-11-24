@@ -4,6 +4,7 @@ import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { fetchSWR, getCached, updateCachedData } from '../utils/dataCache';
 import { authedFetch } from '../utils/authedFetch';
+import { compressImages, RECEIPT_OPTIONS } from '../utils/imageCompress';
 import { useScrollMemory } from '../hooks/useScrollMemory';
 import { usePcLayout } from '../hooks/usePcLayout';
 import { PcPageHead, pcWide } from './PcPageHead';
@@ -1620,8 +1621,10 @@ export function AccountingManagement({
       if (!session) return;
 
       const formData = new FormData();
-      for (const file of Array.from(e.target.files)) {
-        formData.append('receipts', file);
+      // 送る前に端末の中で縮める (領収書は文字が読める 2000px まで)。開くたびの読み込みが速くなる
+      const picked = await compressImages(Array.from(e.target.files), RECEIPT_OPTIONS);
+      for (const file of picked) {
+        formData.append('receipts', file, file.name);
       }
 
       const response = await fetch(`${apiBase}/expenses/${selectedExpense.id}/receipts`, {
@@ -1673,7 +1676,7 @@ export function AccountingManagement({
       formData.append('amount', String(amt));
       formData.append('note', purchaseNote.trim()); // note カラムに購入場所を保存
       if (purchaseMemo.trim()) formData.append('memo', purchaseMemo.trim());
-      for (const file of purchaseFiles) formData.append('receipts', file);
+      for (const file of await compressImages(purchaseFiles, RECEIPT_OPTIONS)) formData.append('receipts', file, file.name);
 
       const response = await fetch(`${apiBase}/expenses/${selectedExpense.id}/purchases`, {
         method: 'POST',
@@ -1716,7 +1719,7 @@ export function AccountingManagement({
       const session = await getSession();
       if (!session) return;
       const formData = new FormData();
-      for (const file of files) formData.append('receipts', file);
+      for (const file of await compressImages(files, RECEIPT_OPTIONS)) formData.append('receipts', file, file.name);
       const response = await fetch(`${apiBase}/expenses/${selectedExpense.id}/purchases/${purchaseId}/receipts`, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${session.access_token}` },
@@ -3370,7 +3373,7 @@ export function AccountingManagement({
     const thumb = (r: { id: string; url?: string | null; file_name: string }, size: number, onDelete?: () => void, busy?: boolean) => (
       <div key={r.id} style={{ position: 'relative', width: size, height: size, flex: 'none' }}>
         <a href={r.url || '#'} target="_blank" rel="noopener noreferrer" style={{ display: 'grid', placeItems: 'center', width: size, height: size, borderRadius: 12, overflow: 'hidden', background: 'var(--kw-soft)', color: 'var(--kw-sub)' }}>
-          {r.url ? <img src={r.url} alt={r.file_name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <Receipt style={{ width: 22, height: 22 }} />}
+          {r.url ? <img src={r.url} alt={r.file_name} decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <Receipt style={{ width: 22, height: 22 }} />}
         </a>
         {onDelete && (
           <button type="button" onClick={onDelete} disabled={busy} aria-label="この領収書を削除" style={{ position: 'absolute', top: -6, right: -6, width: 24, height: 24, borderRadius: '50%', background: 'var(--kw-text)', color: '#fff', display: 'grid', placeItems: 'center', border: '2px solid var(--kw-surface)' }}>
