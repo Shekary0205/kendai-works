@@ -115,6 +115,23 @@ const ORGANIZATIONS = [
 export function SharedCalendar({ organizationName, organizationId, organizationMembers, currentUserId, userRole = 'member', onNavigateToTask, initialShowTasks = false, onShowTasksChange, onModalOpenChange, fiscal, onOpenFiscalYear }: SharedCalendarProps) {
   // 幅 1024px 以上では、左に月の表、右に選んだ日の予定を並べる
   const isPc = usePcLayout();
+  // PCの月の表は画面の高さに収めるので、升目の高さから出せる帯の数を決める
+  const [pcBandFit, setPcBandFit] = useState(3);
+  const calendarObserver = useRef<ResizeObserver | null>(null);
+  const measureCalendar = useCallback((grid: HTMLDivElement | null) => {
+    calendarObserver.current?.disconnect();
+    calendarObserver.current = null;
+    if (!grid || typeof ResizeObserver === 'undefined') return;
+    const measure = () => {
+      const cell = grid.querySelector<HTMLElement>('.kw-mcell');
+      if (!cell) return;
+      // 升目の余白6 + 日付の数字28 を除き、帯1本は24
+      setPcBandFit(Math.max(1, Math.min(4, Math.floor((cell.clientHeight - 34) / 24))));
+    };
+    calendarObserver.current = new ResizeObserver(measure);
+    calendarObserver.current.observe(grid);
+    measure();
+  }, []);
   // 過去の年度を見るときは、その年度の最後の月 (3 月) から開く
   const [currentDate, setCurrentDate] = useState(() => {
     const now = new Date();
@@ -1088,7 +1105,6 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
 
   return (
     <div className={`kw${isPc ? ' pc-cal' : ''}`} style={{ background: 'transparent', overflow: 'visible', gap: 20 }}>
-      {isPc && <h1 className="pc-cal-title">スケジュール</h1>}
       <PastYearNote fiscal={fiscal} onOpen={onOpenFiscalYear} />
       {/* 月のカレンダー。日付を押すと下にその日の予定が出る */}
       <div className="kw-card" style={{ padding: '16px 12px 12px', gap: 8 }}>
@@ -1106,7 +1122,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
             <Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} />
           </div>
         ) : (
-          <div className="kw-mcal kw-swap" key={`${currentDate.getFullYear()}-${currentDate.getMonth()}`}>
+          <div className="kw-mcal kw-swap" ref={measureCalendar} key={`${currentDate.getFullYear()}-${currentDate.getMonth()}`}>
             {weekDays.map((day, i) => <span key={day} className={`kw-mcal-head${i === 0 ? ' is-sun' : i === 6 ? ' is-sat' : ''}`}>{day}</span>)}
             {calendarDays.map((date, index) => {
               const inMonth = isCurrentMonth(date);
@@ -1115,7 +1131,8 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                 ...getEventsForDate(date).map(ev => ({ key: `e-${ev.id}-${ev.fromOrganizationId || ''}`, title: ev.title, color: eventBandColor(ev.color) })),
                 ...getTasksForDate(date).map(t => ({ key: `t-${t.id}-${t.fromOrganizationId || ''}`, title: t.title, color: t.completed ? '#6b7280' : '#16A34A', done: t.completed })),
               ];
-              const maxBands = isPc ? 3 : 2;
+              // PCは升目の高さに入る数だけ出す。全部入らない日は「+N」の行のぶん1件減らす
+              const maxBands = !isPc ? 2 : bands.length <= pcBandFit ? pcBandFit : Math.max(1, pcBandFit - 1);
               const selected = date.toDateString() === dayView.toDateString();
               const cls = [
                 'kw-mcell',
@@ -1904,7 +1921,7 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
       {attendanceModal.render && createPortal(
         <div className={`kw${attendanceModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 200, background: 'transparent' }}>
           <button className="kw-scrim" aria-label="閉じる" onClick={attendanceModal.requestClose} />
-          <div className="kw-sheet" style={{ height: '92vh', gap: 16, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+          <div className="kw-sheet is-wide" style={{ height: '92vh', gap: 16, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
             <span className="kw-grab" />
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flex: 'none' }}>
               <h2>出席状況</h2>
@@ -1928,6 +1945,8 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
 
                   <FilterBar />
 
+                  {/* PCでは出席と欠席を左右に並べる(スマホは今までどおり縦) */}
+                  <div className="kw-pair">
                   <section className="kw-sec">
                     <div className="kw-sec-h"><h2>出席 {filteredAttendees.length}名</h2></div>
                     <div className="kw-group">
@@ -1978,6 +1997,7 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
                       ))}
                     </div>
                   </section>
+                  </div>
 
                   {/* 参加希望者（担当者ではないが参加希望のメンバー）と出力の設定 */}
                   <div className="kw-group">
