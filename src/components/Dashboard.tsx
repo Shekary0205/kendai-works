@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { Calendar, ChevronDown, ChevronRight, Bell, LayoutGrid, Newspaper, Users, Settings, LogOut, ArrowLeft, Plus, Folder, BookOpen, Megaphone, X, Check, Trash2, Clock, Loader2, Package, ClipboardList, Building2, Wallet, Home, Menu, FileText, RefreshCw, HardDrive, Mail, ShieldCheck, Eye, KeyRound, SmilePlus } from 'lucide-react';
+import { Calendar, ChevronDown, ChevronRight, Bell, LayoutGrid, Newspaper, Users, Settings, LogOut, ArrowLeft, Plus, Folder, BookOpen, Megaphone, X, Check, Trash2, Clock, Loader2, Package, ClipboardList, Building2, Wallet, Home, Menu, FileText, RefreshCw, HardDrive, ShieldCheck, Eye, KeyRound, SmilePlus } from 'lucide-react';
 import { OrgIcon } from './OrgIcon';
 import { OrgSwitchDropdown } from './OrgSwitchDropdown';
 import { createPortal } from 'react-dom';
@@ -22,7 +22,6 @@ import { AttendanceSection } from './AttendanceSection';
 import { MeetingMinutes } from './MeetingMinutes';
 import { DepartmentMembers } from './DepartmentMembers';
 import { GoogleDriveSettings } from './GoogleDriveSettings';
-import { GmailSettings } from './GmailSettings';
 import { GoogleAuth } from './GoogleAuth';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -76,7 +75,7 @@ const isGoogleDriveWebLink = (url?: string | null): url is string =>
   typeof url === 'string' && (url.startsWith('https://docs.google.com/') || url.startsWith('https://drive.google.com/'));
 
 type TabType = 'home' | 'board' | 'calendar' | 'projects' | 'more';
-type MoreSubView = null | 'accounting' | 'survey' | 'equipment' | 'manual' | 'members' | 'settings' | 'adminSettings' | 'drive' | 'gmail' | 'googleAuth' | 'schedule';
+type MoreSubView = null | 'accounting' | 'survey' | 'equipment' | 'manual' | 'members' | 'settings' | 'adminSettings' | 'drive' | 'googleAuth' | 'schedule';
 
 export function Dashboard({
   organizationName,
@@ -150,7 +149,6 @@ export function Dashboard({
   // ホームに出すカードは localStorage キャッシュで「前回の状態」を初期値にして
   // ネットワーク応答を待たず即時表示。フェッチ完了時に裏で差分更新する。
   const drivePinsCacheKey = `kw-home-drive-pins:${organizationId}`;
-  const gmailHomeCacheKey = `kw-home-gmail-today:${organizationId}`;
 
   const readDrivePinsCache = (): DrivePinHome[] => {
     try {
@@ -164,42 +162,10 @@ export function Dashboard({
     try { localStorage.setItem(drivePinsCacheKey, JSON.stringify(pins)); } catch { /* ignore */ }
   };
 
-  type GmailHomeMsg = {
-    id: string; threadId: string;
-    subject: string; from: string; date: string; snippet: string;
-  };
-  // Gmail のキャッシュは「今日 (JST)」の枠で有効。日付が変わったら無効化。
-  const todayJstKey = (() => {
-    const now = new Date();
-    const j = new Date(now.getTime() + 9 * 3600 * 1000);
-    return `${j.getUTCFullYear()}-${j.getUTCMonth() + 1}-${j.getUTCDate()}`;
-  })();
-  const readGmailHomeCache = (): { connected: boolean; messages: GmailHomeMsg[] } | null => {
-    try {
-      const raw = localStorage.getItem(gmailHomeCacheKey);
-      if (!raw) return null;
-      const obj = JSON.parse(raw);
-      if (obj?.day !== todayJstKey) return null; // 日付が変わったらキャッシュ無効
-      return { connected: !!obj.connected, messages: Array.isArray(obj.messages) ? obj.messages : [] };
-    } catch { return null; }
-  };
-  const writeGmailHomeCache = (connected: boolean, messages: GmailHomeMsg[]) => {
-    try {
-      localStorage.setItem(gmailHomeCacheKey, JSON.stringify({ day: todayJstKey, connected, messages }));
-    } catch { /* ignore */ }
-  };
-
   const _initialDrivePins = readDrivePinsCache();
-  const _initialGmail = readGmailHomeCache();
   const [drivePins, setDrivePins] = useState<DrivePinHome[]>(_initialDrivePins);
   // ピン経由で Drive 画面に遷移する際に target フォルダを指定
   const [driveInitialFolder, setDriveInitialFolder] = useState<{ id: string; name: string } | null>(null);
-
-  // ホーム: 今日届いた受信メール (キャッシュがあればそれで即時表示)
-  const [todayInbox, setTodayInbox] = useState<GmailHomeMsg[]>(_initialGmail?.messages || []);
-  const [gmailConnected, setGmailConnected] = useState<boolean | null>(
-    _initialGmail ? _initialGmail.connected : null,
-  );
 
   // 議事録/部門メンバーのオーバーレイの開閉は openHomeOverlay の実 history エントリ
   // ＋ handlePopState で管理する（modalHistory マーカーには載せない）。
@@ -254,7 +220,7 @@ export function Dashboard({
   const [moreSubView, setMoreSubViewState] = useState<MoreSubView>(() => {
     const params = new URLSearchParams(window.location.search);
     const sub = params.get('sub');
-    if (sub && ['accounting', 'survey', 'equipment', 'manual', 'members', 'settings', 'drive', 'gmail', 'googleAuth', 'schedule'].includes(sub)) {
+    if (sub && ['accounting', 'survey', 'equipment', 'manual', 'members', 'settings', 'drive', 'googleAuth', 'schedule'].includes(sub)) {
       return sub as MoreSubView;
     }
     return null;
@@ -1016,11 +982,22 @@ export function Dashboard({
       fetchAnnouncements(currentUserRole === 'admin');
       fetchAnnouncementReadsRef.current();
       fetchDrivePins();
-      fetchTodayInbox();
     };
     window.addEventListener('appRefresh', onRefresh);
     return () => window.removeEventListener('appRefresh', onRefresh);
   }, [currentUserRole]);
+
+  // Gmail 機能は廃止した。以前の版が端末に残したメールの件名・冒頭文を消しておく
+  useEffect(() => {
+    try {
+      const stale: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && (k.startsWith('kw-gmail-') || k.startsWith('kw-home-gmail-today:'))) stale.push(k);
+      }
+      stale.forEach(k => localStorage.removeItem(k));
+    } catch { /* ignore */ }
+  }, []);
 
   // Drive ピン留め一覧 (ホーム画面のカード用)
   const fetchDrivePins = useCallback(async () => {
@@ -1052,50 +1029,6 @@ export function Dashboard({
   useEffect(() => {
     fetchDrivePins();
   }, [fetchDrivePins]);
-
-  // 今日届いた Gmail 受信メール (Gmail 連携済みのときだけ表示) - 団体単位
-  const fetchTodayInbox = useCallback(async () => {
-    try {
-      const supabase = createClient();
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-      const headers = { Authorization: `Bearer ${session.access_token}` };
-      // 団体の連携状態確認
-      const sRes = await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/gmail/status`, { headers });
-      if (!sRes.ok) { setGmailConnected(false); return; }
-      const sj = await sRes.json();
-      if (!sj.connected) {
-        setGmailConnected(false);
-        setTodayInbox([]);
-        writeGmailHomeCache(false, []);
-        return;
-      }
-      setGmailConnected(true);
-      // 受信箱の上位を取得し、今日 (JST 00:00) 以降だけフィルタ
-      const r = await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/gmail/inbox?limit=20`, { headers });
-      if (!r.ok) return;
-      const j = await r.json();
-      const startOfTodayJst = (() => {
-        const now = new Date();
-        const jstNow = new Date(now.getTime() + 9 * 3600 * 1000);
-        const y = jstNow.getUTCFullYear(); const m = jstNow.getUTCMonth(); const d = jstNow.getUTCDate();
-        return new Date(Date.UTC(y, m, d) - 9 * 3600 * 1000).getTime();
-      })();
-      const filtered: GmailHomeMsg[] = (j.messages || [])
-        .filter((m: any) => {
-          if (!m.date) return false;
-          const t = new Date(m.date).getTime();
-          return Number.isFinite(t) && t >= startOfTodayJst;
-        });
-      setTodayInbox(filtered);
-      writeGmailHomeCache(true, filtered);
-    } catch (e) {
-      // 失敗してもホーム表示の補助なので静かに無視
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [organizationId]);
-
-  useEffect(() => { fetchTodayInbox(); }, [fetchTodayInbox]);
 
   // Realtime: 全体通知の即時反映
   // 新規 INSERT / UPDATE / DELETE が発生したらフルリストを再取得
@@ -1427,52 +1360,6 @@ export function Dashboard({
                   </section>
                 </div>
               );
-  const homeGmail = gmailConnected && (
-                <div className="bg-white rounded-xl shadow-sm p-4">
-                  <div className="flex items-center justify-between gap-2 mb-3">
-                    <div className="flex items-center gap-2">
-                      <div className="w-8 h-8 bg-red-50 border border-red-200 rounded-lg flex items-center justify-center">
-                        <Mail className="w-4 h-4 text-red-500" />
-                      </div>
-                      <h3 className="text-gray-900 font-bold text-sm">受信メール</h3>
-                      <span className="text-xs text-gray-500">本日 {todayInbox.length}件</span>
-                    </div>
-                    <button
-                      onClick={() => { setMoreSubView('gmail'); }}
-                      className="text-xs text-red-600 hover:text-red-800 font-medium"
-                    >
-                      Gmail を開く
-                    </button>
-                  </div>
-                  {todayInbox.length === 0 ? (
-                    <p className="text-xs text-gray-500 text-center py-4">本日届いたメールはまだありません</p>
-                  ) : (
-                    <ul className="divide-y divide-gray-100">
-                      {todayInbox.map(m => {
-                        const fromName = (m.from || '').replace(/<.+>/, '').trim() || (m.from || '');
-                        const dateStr = m.date ? new Date(m.date).toLocaleString('ja-JP', { hour: '2-digit', minute: '2-digit' }) : '';
-                        return (
-                          <li
-                            key={m.id}
-                            className="py-2 flex items-start gap-2 cursor-pointer hover:bg-red-50/40 active:bg-red-50 -mx-2 px-2 rounded"
-                            onClick={() => { setMoreSubView('gmail'); }}
-                          >
-                            <Mail className="w-4 h-4 text-red-400 flex-shrink-0 mt-0.5" />
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-center justify-between gap-2">
-                                <p className="text-sm font-bold text-gray-900 truncate">{m.subject || '(件名なし)'}</p>
-                                {dateStr && <span className="text-[10px] text-gray-400 flex-shrink-0">{dateStr}</span>}
-                              </div>
-                              <p className="text-xs text-gray-500 truncate">{fromName}</p>
-                              {m.snippet && <p className="text-xs text-gray-600 truncate">{m.snippet}</p>}
-                            </div>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </div>
-              );
   const homeDrive = drivePins.length > 0 && (
                 <div className="bg-white rounded-xl shadow-sm p-4">
                   <div className="flex items-center justify-between gap-2 mb-3">
@@ -1729,9 +1616,8 @@ export function Dashboard({
                     {homeTodo}
                     <div className="kw" style={{ background: 'transparent', overflow: 'visible' }}>{homeAnnouncements}</div>
                   </div>
-                  {(homeGmail || homeDrive) && (
+                  {homeDrive && (
                     <aside className="pc-home-side">
-                      {homeGmail}
                       {homeDrive}
                     </aside>
                   )}
@@ -1746,7 +1632,6 @@ export function Dashboard({
                 {homeFeatures}
               </div>
               {homeTodo}
-              {homeGmail}
               {homeDrive}
               <div className="kw" style={{ background: 'transparent', overflow: 'visible' }}>
                 {homeAnnouncements}
@@ -1862,7 +1747,7 @@ export function Dashboard({
                   <section className="kw-sec">
                     <div className="kw-label">Google連携</div>
                     <div className="kw-group">
-                      {([['drive', 'Google Drive'], ['gmail', 'Gmail'], ['googleAuth', 'Google認証']] as [MoreSubView, string][]).map(([id, label]) => (
+                      {([['drive', 'Google Drive'], ['googleAuth', 'Google認証']] as [MoreSubView, string][]).map(([id, label]) => (
                         <button key={id} className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => setMoreSubView(id)}>
                           <span className="kw-row-main"><b>{label}</b></span>
                           <ChevronRight className="kw-chev" />
@@ -2271,20 +2156,6 @@ export function Dashboard({
                 setDriveInitialFolder(null);
                 window.history.back();
               }}
-            />
-          </div>
-        </div>
-      )}
-      {activeTab === 'more' && moreSubView === 'gmail' && (
-        <div data-app-shell="screen" className="fixed inset-0 z-40 overflow-y-auto animate-view-enter" style={{ backgroundColor: 'var(--t-bg, #F3F4F6)', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
-          <div className="px-4 py-4">
-            <GmailSettings
-              organizationId={organizationId}
-              organizationName={organizationName}
-              currentUserId={userId}
-              currentUserName={userName}
-              currentUserRole={currentUserRole}
-              onBack={() => window.history.back()}
             />
           </div>
         </div>

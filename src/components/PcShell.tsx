@@ -9,7 +9,7 @@ import { OrgIcon } from './OrgIcon';
 export type PcNavKey =
   | 'home' | 'board' | 'calendar' | 'accounting' | 'projects'
   | 'minutes' | 'manual' | 'equipment' | 'survey' | 'schedule' | 'members' | 'deptMembers'
-  | 'drive' | 'gmail' | 'googleAuth' | 'settings' | 'adminSettings';
+  | 'drive' | 'googleAuth' | 'settings' | 'adminSettings';
 
 type Item = { key: PcNavKey; label: string; icon: typeof Home; badge?: number };
 
@@ -63,7 +63,6 @@ export function PcSidebar({ organizationName, organizationId, organizations, act
   ];
   const google: Item[] = [
     { key: 'drive', label: 'Google Drive', icon: Link2 },
-    { key: 'gmail', label: 'Gmail', icon: Link2 },
     { key: 'googleAuth', label: 'Google認証', icon: Link2 },
   ];
   const foot: Item[] = [
