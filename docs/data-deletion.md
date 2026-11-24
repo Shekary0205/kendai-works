@@ -85,6 +85,7 @@
 ### 削除しないもの
 
 - 団体に属さないテーブル: accounts, cleared_departments, fully_cleared_users, survey_responses (学籍番号アンケート), festival_projects, festival_secrets, profiles, user_gmail_tokens, kv_store_04680042_survey_bak。
+- `calendar_feed_tokens` (カレンダーの購読用URL、migration 048): 人ごとの行で団体に属さない。配信のたびに今の所属団体だけを読むので、団体を消せばその予定は次の更新で出なくなる。アカウントを消すと外部キーで一緒に消える。
 - `survey_form_responses.respondent_organization_id` がこの団体の行 (他団体のアンケートへ、この団体として回答した行): 他団体の集計を変えないため残す。必要なら別途検討。
 - `events.participating_organizations` (text) に他団体のイベントがこの団体名を含む記述: 他団体のデータなので触らない。
 - `projects.drive_folder_id` 等が指す Google Drive 上のフォルダ・ファイル: 外部サービスのため削除しない (DB の参照のみ消える)。

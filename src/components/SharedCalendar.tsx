@@ -12,6 +12,7 @@ import { projectId } from '../utils/supabase/info';
 import { prefetch, endpoints, getCached, writeCache } from '../utils/dataCache';
 import { compareAcademic, academicRank } from '../utils/academicOrder';
 import { PastYearNote, withFiscalYear, type FiscalYearState } from './FiscalYear';
+import { AddToCalendarButton } from './AddToCalendar';
 
 // 日付文字列（YYYY-MM-DD または ISO形式）をローカルタイムゾーンのDateオブジェクトに変換
 const parseDateString = (dateString: string): Date => {
@@ -2281,6 +2282,16 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
   };
 
   if (!animModal.render) return null;
+  // 端末のカレンダーへ追加するときの内容
+  const calendarInput = {
+    id: event.id,
+    title: event.title,
+    date: event.date,
+    startTime: event.startTime,
+    endTime: event.endTime,
+    location: event.location,
+    description: event.description,
+  };
   const kvRow = (label: string, value: React.ReactNode) => (
     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, fontSize: 15 }}>
       <span style={{ color: 'var(--kw-sub)', flex: 'none' }}>{label}</span>
@@ -2307,6 +2318,7 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
               {event.isShared ? ` ・ ${event.sharedFrom}から共有` : ''}{event.fromOrganizationName ? ` ・ ${event.fromOrganizationName}のイベント` : ''}
             </p>
           </div>
+          <AddToCalendarButton event={calendarInput} pc />
           {canEdit && (
             <>
               <button type="button" className="kw-btn is-danger" onClick={handleDelete} disabled={deleting}><Trash2 />削除</button>
@@ -2402,6 +2414,8 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
           {event.description && (
             <p style={{ fontSize: 15, lineHeight: 1.8, whiteSpace: 'pre-wrap', padding: '0 4px' }}>{event.description}</p>
           )}
+
+          <AddToCalendarButton event={calendarInput} />
 
           {/* 関連議事録セクション（他団体イベントは表示しない） */}
           {!event.isShared && !event.fromOrganizationId && (

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X, Target, Calendar, Trash2, AlertTriangle, Link, Palette, Check, ChevronLeft, ChevronRight, FileText, Shield, RefreshCw, Download } from 'lucide-react';
+import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X, Target, Calendar, Trash2, AlertTriangle, Link, Palette, Check, ChevronLeft, ChevronRight, FileText, Shield, RefreshCw, Download, CalendarPlus } from 'lucide-react';
 import { compressImage, AVATAR_OPTIONS } from '../utils/imageCompress';
 import { createPortal } from 'react-dom';
 import { ThemeId, applyTheme, getAppliedTheme, saveUserTheme, getAvailableThemes, subscribeTheme, markThemeChosen } from '../utils/theme';
@@ -24,6 +24,7 @@ import { usePcLayout } from '../hooks/usePcLayout';
 import { PcPageHead, pcWide } from './PcPageHead';
 import { OrgIcon } from './OrgIcon';
 import { ConfirmDialog } from './ConfirmDialog';
+import { CalendarFeedSettings } from './CalendarFeedSettings';
 import { makeOrgIconDataUrl, uploadOrgIcon, deleteOrgIcon, useOrgIcon } from '../utils/orgIcon';
 
 interface Organization {
@@ -43,7 +44,7 @@ interface DeleteRequest {
   status: 'pending' | 'ready';
 }
 
-type SettingsPage = 'profile' | 'theme' | 'orgs' | 'goal' | 'busy' | 'notify' | 'join';
+type SettingsPage = 'profile' | 'theme' | 'orgs' | 'goal' | 'busy' | 'notify' | 'join' | 'calendar';
 
 interface SettingsProps {
   organizationName: string;
@@ -1361,7 +1362,7 @@ export function Settings({
   const openPage = (p: SettingsPage) => { lastPageRef.current = p; setPage(p); };
   const pageTitles: Record<SettingsPage, string> = {
     profile: 'プロフィール設定', theme: 'テーマ・外観', orgs: '所属団体', goal: '目標・やりたいこと',
-    busy: '忙しさメーター', notify: 'プッシュ通知', join: '他の団体に参加',
+    busy: '忙しさメーター', notify: 'プッシュ通知', join: '他の団体に参加', calendar: 'カレンダーで購読',
   };
   const chev = <ChevronRight style={{ width: 18, height: 18, color: '#A3A9B5', flex: 'none' }} />;
   const navRow = (icon: React.ReactNode, label: string, onClick: () => void, value?: React.ReactNode, danger?: boolean) => (
@@ -1615,6 +1616,8 @@ export function Settings({
       </main>
     );
 
+    if (p === 'calendar') return <CalendarFeedSettings />;
+
     if (p === 'notify') return (
       <main className="kw-body" style={{ gap: 16, overflowY: 'auto', minHeight: 0, maxWidth: 672, width: '100%', margin: '0 auto' }}>
         {!pushNotificationSupported ? (
@@ -1740,6 +1743,7 @@ export function Settings({
             {navRow(<User style={ic} />, 'プロフィール設定', () => openPage('profile'))}
             {navRow(<Palette style={ic} />, 'テーマ・外観', () => openPage('theme'))}
             {navRow(<Calendar style={ic} />, '時間割', () => setShowTimetable(true))}
+            {navRow(<CalendarPlus style={ic} />, 'カレンダーで購読', () => openPage('calendar'))}
             {navRow(<Building2 style={ic} />, '所属団体', () => openPage('orgs'), userOrganizations.length + externalOrganizations.length)}
             {navRow(<Target style={ic} />, '目標・やりたいこと', () => openPage('goal'))}
             {navRow(<Activity style={ic} />, '忙しさメーター', () => openPage('busy'), getBusynessLabel(busynessLevel))}

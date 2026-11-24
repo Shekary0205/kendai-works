@@ -15,6 +15,8 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        // アプリ独自の処理(端末のカレンダーへ予定を追加)。super.onCreate より前に登録する
+        registerPlugin(DeviceCalendarPlugin.class);
         super.onCreate(savedInstanceState);
         createNotificationChannel();
     }
