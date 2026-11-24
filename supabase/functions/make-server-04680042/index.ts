@@ -15427,6 +15427,49 @@ function isSurveyVisibleToUser(survey: any, userId: string): boolean {
   return true; // 'all' or undefined → 全員に表示
 }
 
+// 受付を終えているか (手で締め切った、または締切日時を過ぎた)
+function isSurveyClosed(survey: any): boolean {
+  if (survey?.is_active === false) return true;
+  const t = typeof survey?.deadline === 'string' ? Date.parse(survey.deadline) : NaN;
+  return Number.isFinite(t) && Date.now() >= t;
+}
+
+// 締切日時の入力 (ISO 文字列 / null / 未指定)。未来の日時で、1年以内に限る
+const SURVEY_DEADLINE_MAX_MS = 366 * 24 * 60 * 60 * 1000;
+function parseSurveyDeadline(value: unknown): { error: string } | { deadline: string | null } {
+  if (value === undefined || value === null || value === '') return { deadline: null };
+  if (typeof value !== 'string' || value.length > 40) return { error: '締切日時の形式が正しくありません' };
+  const t = Date.parse(value);
+  if (!Number.isFinite(t)) return { error: '締切日時の形式が正しくありません' };
+  if (t <= Date.now()) return { error: '締切日時は今より後にしてください' };
+  if (t - Date.now() > SURVEY_DEADLINE_MAX_MS) return { error: '締切日時は1年以内にしてください' };
+  return { deadline: new Date(t).toISOString() };
+}
+
+// 「特定のメンバー」の指定を確かめる (作成・編集で共通)
+async function parseSurveyTargets(supabase: any, organizationId: string, targetType: unknown, targetMembers: unknown):
+  Promise<{ error: string } | { targetType: 'all' | 'members'; targetMemberIds: string[] }> {
+  if (targetType !== undefined && targetType !== null && targetType !== 'all' && targetType !== 'members') {
+    return { error: '表示するメンバーの指定が正しくありません' };
+  }
+  if (targetType !== 'members') return { targetType: 'all', targetMemberIds: [] };
+  if (!Array.isArray(targetMembers) || targetMembers.length === 0) {
+    return { error: '表示するメンバーを1人以上選択してください' };
+  }
+  if (!targetMembers.every((id: unknown) => typeof id === 'string' && UUID_PATTERN.test(id))) {
+    return { error: '表示するメンバーの指定が正しくありません' };
+  }
+  const ids = Array.from(new Set(targetMembers as string[]));
+  if (ids.length > SURVEY_TARGET_MEMBERS_MAX) return { error: `表示するメンバーは${SURVEY_TARGET_MEMBERS_MAX}人までです` };
+  const memberRows = await selectRowsIn(supabase, 'organization_members', 'user_id', 'user_id', ids,
+    (q: any) => q.eq('organization_id', organizationId));
+  const orgMemberIds = new Set((memberRows as Array<{ user_id: string }>).map((r) => r.user_id));
+  if (!ids.every((id) => orgMemberIds.has(id))) {
+    return { error: '表示するメンバーに団体のメンバーでない人が含まれています' };
+  }
+  return { targetType: 'members', targetMemberIds: ids };
+}
+
 // アンケート作成・回答閲覧者の入力上限 (作成画面から送られる内容はこの範囲に収まる)
 const SURVEY_TITLE_MAX = 200;
 const SURVEY_DESCRIPTION_MAX = 5000;
@@ -15494,6 +15537,8 @@ function buildSurveySections(sections: unknown): { error: string } | { sections:
         return { error: `質問文は${SURVEY_QUESTION_TEXT_MAX}文字以内で入力してください` };
       }
       const question: any = { id: q.id, type: q.type, question: q.question, required: q.required === true };
+      // 選択式の「その他(自由記入)」。回答は「その他: <記入>」の文字列で届く
+      if (q.type !== 'text' && q.allow_other === true) question.allow_other = true;
       // 記述式は選択肢なし (送られない)。あるときは文字列の配列に限る (日程調整の質問は記述式でも候補を選択肢に持つ)
       if (q.options !== undefined && q.options !== null) {
         if (!Array.isArray(q.options) || !q.options.every((opt: unknown) => typeof opt === 'string')) {
@@ -15676,13 +15721,22 @@ async function surveyAnonymousRespondentHash(surveyId: string, userId: string): 
   return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-// 回答者が回答済みか (匿名アンケートはハッシュで、記名アンケートは user_id で判定)
-async function hasRespondedToSurvey(survey: any, responses: any[], userId: string): Promise<boolean> {
+// 本人の回答 (匿名アンケートはハッシュで、記名アンケートは user_id で探す)。なければ null
+async function findOwnSurveyResponse(survey: any, responses: any[], userId: string): Promise<any | null> {
   if (survey?.anonymous === true) {
     const hash = await surveyAnonymousRespondentHash(survey.id, userId);
-    return responses.some((r: any) => r.respondent_hash === hash);
+    return responses.find((r: any) => r.respondent_hash === hash) || null;
   }
-  return responses.some((r: any) => r.user_id === userId);
+  return responses.find((r: any) => r.user_id === userId) || null;
+}
+
+// 一覧に返す形。締切日時を過ぎたものは締め切りとして返し、公開リンクの鍵は返さない
+function surveyForList(survey: any): any {
+  const { public_token: _publicToken, ...rest } = survey;
+  if (survey.is_active !== false && isSurveyClosed(survey)) {
+    return { ...rest, is_active: false, closed_at: survey.deadline, closed_by_deadline: true };
+  }
+  return rest;
 }
 
 // 回答に付けるプロフィール画像のパスが、アップロード処理が使う profiles/<本人の id>/avatar.<拡張子> の形か。
@@ -15726,12 +15780,14 @@ app.get("/make-server-04680042/surveys/:organizationId", async (c) => {
     // 各アンケートの回答数と回答済みかどうかを確認
     const allSurveysWithStats = await Promise.all(surveysData.map(async (survey: any) => {
       const responses = await loadSurveyResponses(survey.id);
-      const hasResponded = await hasRespondedToSurvey(survey, responses, user.id);
+      const mine = await findOwnSurveyResponse(survey, responses, user.id);
 
       return {
-        ...survey,
+        ...surveyForList(survey),
         response_count: responses.length,
-        has_responded: hasResponded,
+        has_responded: !!mine,
+        my_answers: mine ? mine.answers : undefined,
+        my_submitted_at: mine ? (mine.updated_at || mine.submitted_at) : undefined,
         is_shared: false,
       };
     }));
@@ -15772,12 +15828,14 @@ app.get("/make-server-04680042/surveys/:organizationId", async (c) => {
           // 共有分にも同じ表示条件を適用する (アプリ内回答の判定と揃える)
           if (sharedSurveyIds.includes(sourceSurvey.id) && isSurveyVisibleToUser(sourceSurvey, user.id)) {
             const responses = await loadSurveyResponses(sourceSurvey.id);
-            const hasResponded = await hasRespondedToSurvey(sourceSurvey, responses, user.id);
+            const mine = await findOwnSurveyResponse(sourceSurvey, responses, user.id);
 
             surveysWithStats.push({
-              ...sourceSurvey,
+              ...surveyForList(sourceSurvey),
               response_count: responses.length,
-              has_responded: hasResponded,
+              has_responded: !!mine,
+              my_answers: mine ? mine.answers : undefined,
+              my_submitted_at: mine ? (mine.updated_at || mine.submitted_at) : undefined,
               is_shared: true,
               source_organization_id: sourceOrgId,
               source_organization_name: sourceOrgName,
@@ -15851,7 +15909,7 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
       return c.json({ error: 'この団体のメンバーではありません' }, 403);
     }
 
-    const { title, description, sections, sharedOrganizations, targetType, targetMembers, allowAppResponse, anonymous } = await c.req.json();
+    const { title, description, sections, sharedOrganizations, targetType, targetMembers, allowAppResponse, anonymous, deadline } = await c.req.json();
 
     if (typeof title !== 'string' || !title.trim() || !Array.isArray(sections) || sections.length === 0) {
       return c.json({ error: 'タイトルとセクションは必須です' }, 400);
@@ -15871,31 +15929,13 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
       return c.json({ error: builtSections.error }, 400);
     }
 
-    // 送信先タイプは「全員」か「特定のメンバー」だけ (未指定は従来どおり全員に表示)
-    if (targetType !== undefined && targetType !== null && targetType !== 'all' && targetType !== 'members') {
-      return c.json({ error: '表示するメンバーの指定が正しくありません' }, 400);
-    }
-    // 「特定のメンバー」は、パスの団体のメンバーを1人以上指定する (0人や団体外の人は受け付けない)
-    let targetMemberIds: string[] = [];
-    if (targetType === 'members') {
-      if (!Array.isArray(targetMembers) || targetMembers.length === 0) {
-        return c.json({ error: '表示するメンバーを1人以上選択してください' }, 400);
-      }
-      if (!targetMembers.every((id: unknown) => typeof id === 'string' && UUID_PATTERN.test(id))) {
-        return c.json({ error: '表示するメンバーの指定が正しくありません' }, 400);
-      }
-      targetMemberIds = Array.from(new Set(targetMembers as string[]));
-      if (targetMemberIds.length > SURVEY_TARGET_MEMBERS_MAX) {
-        return c.json({ error: `表示するメンバーは${SURVEY_TARGET_MEMBERS_MAX}人までです` }, 400);
-      }
-      // メンバー判定は selectRowsIn で取る (素の .in() は 1000 行で黙って欠ける)
-      const memberRows = await selectRowsIn(supabase, 'organization_members', 'user_id', 'user_id', targetMemberIds,
-        (q) => q.eq('organization_id', organizationId));
-      const orgMemberIds = new Set((memberRows as Array<{ user_id: string }>).map((r) => r.user_id));
-      if (!targetMemberIds.every((id) => orgMemberIds.has(id))) {
-        return c.json({ error: '表示するメンバーに団体のメンバーでない人が含まれています' }, 400);
-      }
-    }
+    // 表示するメンバー (「全員」か「特定のメンバー」)
+    const targets = await parseSurveyTargets(supabase, organizationId, targetType, targetMembers);
+    if ('error' in targets) return c.json({ error: targets.error }, 400);
+    const targetMemberIds = targets.targetMemberIds;
+    // 締切日時 (任意)
+    const parsedDeadline = parseSurveyDeadline(deadline);
+    if ('error' in parsedDeadline) return c.json({ error: parsedDeadline.error }, 400);
 
     // 新しいアンケートを作成
     const newSurvey: any = {
@@ -15917,6 +15957,9 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
 
     // 匿名で回答を集めるか (未指定は記名。作成後は変更できない)
     newSurvey.anonymous = anonymous === true;
+
+    // 締切日時 (この日時を過ぎると受付を終える)
+    if (parsedDeadline.deadline) newSurvey.deadline = parsedDeadline.deadline;
 
     // 送信先タイプを保存
     if (targetType) {
@@ -15944,7 +15987,7 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
 
     return c.json({
       success: true,
-      survey: newSurvey,
+      survey: surveyForList(newSurvey),
     });
 
   } catch (error) {
@@ -16081,6 +16124,154 @@ app.patch("/make-server-04680042/surveys/:organizationId/:surveyId/close", async
   }
 });
 
+// アンケートの作成者が、自分のアンケートを読み込む共通処理 (編集・再開)。
+// 問題があれば Response、なければ { user, survey, surveysKey }
+async function loadOwnSurveyForChange(c: any, organizationId: string, surveyId: string): Promise<Response | { user: any; survey: any; surveysKey: string; supabase: any }> {
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+  if (!accessToken) return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
+  if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+  if (!(await getOrgMemberRole(supabase, user.id, organizationId))) {
+    return c.json({ error: 'この団体のメンバーではありません' }, 403);
+  }
+  const surveysKey = `surveys:${organizationId}`;
+  const surveys = await kv.get(surveysKey) || [];
+  const survey = surveys.find((s: any) => s.id === surveyId);
+  if (!survey) return c.json({ error: 'アンケートが見つかりません' }, 404);
+  if (survey.created_by !== user.id) return c.json({ error: '作成者だけが変更できます' }, 403);
+  return { user, survey, surveysKey, supabase };
+}
+
+// アンケートの編集 (作成者のみ)。記名・匿名は変えられない。
+// 回答が集まったあとに質問を消しても、その質問への回答は残る (結果には出なくなる)。
+app.put("/make-server-04680042/surveys/:organizationId/:surveyId", async (c) => {
+  try {
+    const organizationId = c.req.param('organizationId');
+    const surveyId = c.req.param('surveyId');
+    const loaded = await loadOwnSurveyForChange(c, organizationId, surveyId);
+    if (loaded instanceof Response) return loaded;
+    const { survey, surveysKey, supabase } = loaded;
+
+    const { title, description, sections, targetType, targetMembers, allowAppResponse, deadline } = await c.req.json();
+    if (typeof title !== 'string' || !title.trim()) return c.json({ error: 'アンケート名を入力してください' }, 400);
+    if (title.length > SURVEY_TITLE_MAX) return c.json({ error: `アンケート名は${SURVEY_TITLE_MAX}文字以内で入力してください` }, 400);
+    if (description !== undefined && description !== null && typeof description !== 'string') {
+      return c.json({ error: '説明の形式が正しくありません' }, 400);
+    }
+    if (typeof description === 'string' && description.length > SURVEY_DESCRIPTION_MAX) {
+      return c.json({ error: `説明は${SURVEY_DESCRIPTION_MAX}文字以内で入力してください` }, 400);
+    }
+    const builtSections = buildSurveySections(sections);
+    if ('error' in builtSections) return c.json({ error: builtSections.error }, 400);
+    // 以前の日程調整セクションは、編集画面に出さないので元のまま残す
+    const keptSchedule = (Array.isArray(survey.sections) ? survey.sections : []).filter((sec: any) => sec?.type === 'schedule');
+    const targets = await parseSurveyTargets(supabase, organizationId, targetType, targetMembers);
+    if ('error' in targets) return c.json({ error: targets.error }, 400);
+    // 締切日時: 変えないときは元の値を送ってくるので、過去でも同じ値ならそのまま認める
+    let nextDeadline: string | null;
+    if (deadline && typeof deadline === 'string' && survey.deadline && Date.parse(deadline) === Date.parse(survey.deadline)) {
+      nextDeadline = survey.deadline;
+    } else {
+      const parsed = parseSurveyDeadline(deadline);
+      if ('error' in parsed) return c.json({ error: parsed.error }, 400);
+      nextDeadline = parsed.deadline;
+    }
+
+    let updated: any = null;
+    await mutateSurveyList(surveysKey, (list) => list.map((s: any) => {
+      if (s.id !== surveyId) return s;
+      const next: any = {
+        ...s,
+        title: title.trim(),
+        description: typeof description === 'string' ? description : '',
+        sections: [...keptSchedule, ...builtSections.sections],
+        allow_app_response: allowAppResponse !== false,
+        target_type: targets.targetType,
+        updated_at: new Date().toISOString(),
+      };
+      if (targets.targetType === 'members') next.target_members = targets.targetMemberIds;
+      else delete next.target_members;
+      if (nextDeadline) next.deadline = nextDeadline; else delete next.deadline;
+      updated = next;
+      return next;
+    }));
+    if (!updated) return c.json({ error: 'アンケートが見つかりません' }, 404);
+    return c.json({ success: true, survey: surveyForList(updated) });
+  } catch (error) {
+    console.error('Update survey error:', error);
+    return c.json({ error: `アンケートの更新中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// 締め切ったアンケートの受付を再開する (作成者のみ)。過ぎた締切日時は消す
+app.patch("/make-server-04680042/surveys/:organizationId/:surveyId/reopen", async (c) => {
+  try {
+    const organizationId = c.req.param('organizationId');
+    const surveyId = c.req.param('surveyId');
+    const loaded = await loadOwnSurveyForChange(c, organizationId, surveyId);
+    if (loaded instanceof Response) return loaded;
+    const { surveysKey } = loaded;
+    const { deadline } = await c.req.json().catch(() => ({}));
+    const parsed = parseSurveyDeadline(deadline);
+    if ('error' in parsed) return c.json({ error: parsed.error }, 400);
+    let updated: any = null;
+    await mutateSurveyList(surveysKey, (list) => list.map((s: any) => {
+      if (s.id !== surveyId) return s;
+      const next: any = { ...s, is_active: true };
+      delete next.closed_at;
+      if (parsed.deadline) next.deadline = parsed.deadline; else delete next.deadline;
+      updated = next;
+      return next;
+    }));
+    if (!updated) return c.json({ error: 'アンケートが見つかりません' }, 404);
+    return c.json({ success: true, survey: surveyForList(updated) });
+  } catch (error) {
+    console.error('Reopen survey error:', error);
+    return c.json({ error: `受付の再開中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// 自分の回答を直す (アプリ内で回答した本人のみ。受付中に限る)
+app.put("/make-server-04680042/surveys/:organizationId/:surveyId/respond", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const surveyId = c.req.param('surveyId');
+    if (!accessToken) return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+
+    const surveys = await kv.get(`surveys:${organizationId}`) || [];
+    const survey = surveys.find((s: any) => s.id === surveyId);
+    if (!survey) return c.json({ error: 'アンケートが見つかりません' }, 404);
+    if (isSurveyClosed(survey)) return c.json({ error: 'このアンケートは締め切られているため、回答を直せません' }, 400);
+
+    const { answers } = await c.req.json();
+    const answersError = validateSurveyAnswers(survey, answers);
+    if (answersError) return c.json({ error: answersError }, 400);
+    if (JSON.stringify(answers).length > SURVEY_PUBLIC_RESPONSE_JSON_MAX) return c.json({ error: '回答の内容が長すぎます' }, 400);
+
+    // 本人の回答だけを探す (記名は user_id、匿名はハッシュ)。見つからなければ直せない
+    const responses = await loadSurveyResponses(surveyId);
+    const mine = await findOwnSurveyResponse(survey, responses, user.id);
+    if (!mine) return c.json({ error: '直せる回答が見つかりません' }, 404);
+
+    await saveEditedSurveyResponse(surveyId, { ...mine, answers, updated_at: new Date().toISOString() });
+    return c.json({ success: true, message: '回答を更新しました' });
+  } catch (error) {
+    console.error('Update survey response error:', error);
+    return c.json({ error: `回答の更新中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
 // アンケート回答
 app.post("/make-server-04680042/surveys/:organizationId/:surveyId/respond", async (c) => {
   try {
@@ -16161,8 +16352,8 @@ app.post("/make-server-04680042/surveys/:organizationId/:surveyId/respond", asyn
       return c.json({ error: 'このアンケートの回答対象ではありません' }, 403);
     }
 
-    // 締め切り済みなら回答を受け付けない
-    if (survey.is_active === false) {
+    // 締め切り済み (締切日時を過ぎたものも) なら回答を受け付けない
+    if (isSurveyClosed(survey)) {
       return c.json({ error: 'このアンケートは締め切られています' }, 400);
     }
 
@@ -16469,9 +16660,12 @@ app.get("/make-server-04680042/public-survey/:token", async (c) => {
           title: sec.title,
           questions: (sec.questions || []).map((q: any) => ({
             id: q.id, type: q.type, question: q.question, options: q.options || [], required: !!q.required,
+            allow_other: q.allow_other === true,
           })),
+          type: sec.type === 'schedule' ? 'schedule' : undefined,
         })),
-        is_active: survey.is_active !== false,
+        is_active: !isSurveyClosed(survey),
+        deadline: survey.deadline || null,
         anonymous: survey.anonymous === true,
         createdByName: survey.created_by_name || '',
         organizationName,
@@ -16509,7 +16703,7 @@ app.post("/make-server-04680042/public-survey/:token/respond", async (c) => {
         return c.json({ error: `お名前は${SURVEY_RESPONDENT_NAME_MAX}文字以内で入力してください` }, 400);
       }
     }
-    if (survey.is_active === false) return c.json({ error: 'このアンケートは締め切られています' }, 400);
+    if (isSurveyClosed(survey)) return c.json({ error: 'このアンケートは締め切られています' }, 400);
 
     // 回答はこのアンケートの質問 id → 文字列 / 文字列の配列 の形に限る (アプリ内回答と同じ確認)
     const answersError = validateSurveyAnswers(survey, answers);

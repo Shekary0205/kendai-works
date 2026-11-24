@@ -377,3 +377,12 @@ html.pc-layout .pc-cal-return{animation:kw-back var(--kw-mid) var(--kw-ease) bac
 @media (max-width:1180px){.pc-sched-cols{grid-template-columns:minmax(0,1fr)}}
 .pc-sched-page.is-closing{animation:kw-full-out .18s ease-in both}
 @media (prefers-reduced-motion:reduce){.pc-sched-page.is-closing{animation:none}}
+
+/* ===== アンケート(PC) ===== */
+/* 作成: 左に名前と回答の設定(画面の中に留める)、右に質問 */
+.pc-sv-create{display:grid !important;grid-template-columns:minmax(0,5fr) minmax(0,7fr);column-gap:28px;align-items:start}
+.pc-sv-create > .pc-sv-create-side{grid-column:1;grid-row:1;position:sticky;top:16px}
+.pc-sv-create > .pc-sv-create-main{grid-column:2;grid-row:1}
+@media (max-width:1180px){.pc-sv-create{display:flex !important}.pc-sv-create > .pc-sv-create-side{position:static}}
+/* 結果: 右側が広いときは集計のカードを2列に並べる */
+.pc-sv-grid{display:grid !important;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));align-items:start}

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { ClipboardList, Loader2, CheckCircle, Lock, Check } from 'lucide-react';
 import { projectId, publicAnonKey } from '../utils/supabase/info';
+import { kwToast } from '../utils/kwToast';
 
 interface SurveyResponseProps {
   token: string;
@@ -13,8 +14,12 @@ interface Question {
   question: string;
   options?: string[];
   required?: boolean;
+  allow_other?: boolean;
 }
-interface Section { id: string; title: string; questions: Question[]; }
+// 「その他」は「その他: <記入>」の文字列で送る。入力中は OTHER を選択肢の代わりに持つ
+const OTHER_PREFIX = 'その他: ';
+const OTHER = '__other__';
+interface Section { id: string; title: string; type?: string; questions: Question[]; }
 interface PublicSurvey {
   id: string;
   title: string;
@@ -23,6 +28,7 @@ interface PublicSurvey {
   is_active: boolean;
   createdByName?: string;
   anonymous?: boolean;
+  deadline?: string | null;
   organizationName?: string;
 }
 
@@ -77,32 +83,50 @@ export function SurveyResponse({ token, onExit }: SurveyResponseProps) {
     return { ...prev, [qid]: cur.includes(opt) ? cur.filter(o => o !== opt) : [...cur, opt] };
   });
 
+  const toast = { show: (m: string, kind: 'ok' | 'error' = 'ok') => kwToast(m, kind === 'error' ? 'error' : 'info') };
+  const [missingIds, setMissingIds] = useState<string[]>([]);
+  const [otherTexts, setOtherTexts] = useState<Record<string, string>>({});
+  // 以前の日程調整セクションはこの画面では答えられないので出さない
+  const shownSections = (survey?.sections || []).filter(sec => sec.type !== 'schedule');
+
   const submit = async () => {
-    if (!survey?.anonymous && !name.trim()) { alert('お名前を入力してください'); return; }
-    // 必須チェック
-    for (const sec of survey?.sections || []) {
+    if (!survey?.anonymous && !name.trim()) { toast.show('お名前を入力してください', 'error'); return; }
+    // 必須チェック (未回答の質問に印を付けて、最初の1つまで送る)
+    const missing: string[] = [];
+    const finalAnswers: Record<string, string | string[]> = {};
+    for (const sec of shownSections) {
       for (const q of sec.questions) {
-        if (!q.required) continue;
-        const a = answers[q.id];
-        const empty = a === undefined || a === '' || (Array.isArray(a) && a.length === 0);
-        if (empty) { alert(`「${q.question}」は必須です`); return; }
+        let a = answers[q.id];
+        const other = (otherTexts[q.id] || '').trim();
+        let otherEmpty = false;
+        if (a === OTHER) { a = OTHER_PREFIX + other; otherEmpty = !other; }
+        else if (Array.isArray(a) && a.includes(OTHER)) { a = a.map(v => (v === OTHER ? OTHER_PREFIX + other : v)); otherEmpty = !other; }
+        if (a !== undefined) finalAnswers[q.id] = a;
+        const empty = a === undefined || (typeof a === 'string' && a.trim() === '') || (Array.isArray(a) && a.length === 0);
+        if ((q.required && empty) || otherEmpty) missing.push(q.id);
       }
+    }
+    setMissingIds(missing);
+    if (missing.length > 0) {
+      toast.show(`未回答の質問が${missing.length}つあります`, 'error');
+      document.getElementById(`psv-q-${missing[0]}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
     }
     setSubmitting(true);
     try {
       const res = await fetch(`${base}/public-survey/${token}/respond`, {
         method: 'POST',
         headers: { ...authHeader, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ respondentName: survey?.anonymous ? '' : name.trim(), answers, respondentToken: getRespondentToken(token) }),
+        body: JSON.stringify({ respondentName: survey?.anonymous ? '' : name.trim(), answers: finalAnswers, respondentToken: getRespondentToken(token) }),
       });
       const r = await res.json();
       if (res.ok && r.success) setSubmitted(true);
-      else if (res.status === 429) alert(r.error || '短時間に回答を送信しすぎです。しばらく時間をおいてからもう一度お試しください');
-      else if (res.status === 409) alert(r.error || 'この端末からは既に回答済みです');
-      else alert(r.error || '送信に失敗しました');
+      else if (res.status === 429) toast.show(r.error || '短時間に回答を送信しすぎです。しばらく時間をおいてからもう一度お試しください', 'error');
+      else if (res.status === 409) toast.show(r.error || 'この端末からは既に回答済みです', 'error');
+      else toast.show(r.error || '送信に失敗しました', 'error');
     } catch (e) {
       console.error('[SurveyResponse] submit error', e);
-      alert('送信に失敗しました');
+      toast.show('送信に失敗しました', 'error');
     } finally {
       setSubmitting(false);
     }
@@ -176,6 +200,11 @@ export function SurveyResponse({ token, onExit }: SurveyResponseProps) {
           </div>
         </div>
         {survey.description && <p className="kw-sub" style={{ whiteSpace: 'pre-wrap', fontSize: 14 }}>{survey.description}</p>}
+        {survey.deadline && survey.is_active !== false && (
+          <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--kw-wait)' }}>
+            締切 {new Date(survey.deadline).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit' })}
+          </span>
+        )}
         {closed && (
           <div className="kw-note"><Lock />このアンケートは締め切られました</div>
         )}
@@ -199,11 +228,11 @@ export function SurveyResponse({ token, onExit }: SurveyResponseProps) {
           )}
 
           {/* 設問 */}
-          {survey.sections.map(sec => (
+          {shownSections.map(sec => (
             <div key={sec.id} className="kw-sec">
-              {sec.title && <div className="kw-sec-h"><h2>{sec.title}</h2></div>}
+              {sec.title.trim() && !/^セクション\s*\d+$/.test(sec.title.trim()) && <div className="kw-sec-h"><h2>{sec.title}</h2></div>}
               {sec.questions.map(q => (
-                <div key={q.id} className="kw-card" style={{ gap: 12 }}>
+                <div key={q.id} id={`psv-q-${q.id}`} className="kw-card" style={{ gap: 12, boxShadow: missingIds.includes(q.id) ? 'inset 0 0 0 2px var(--kw-ng)' : undefined }}>
                   <div style={{ fontWeight: 600 }}>
                     {q.question}{q.required && <span className="kw-req">必須</span>}
                   </div>
@@ -218,13 +247,17 @@ export function SurveyResponse({ token, onExit }: SurveyResponseProps) {
                   )}
                   {q.type === 'single' && (
                     <div role="radiogroup" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                      {(q.options || []).map(opt => optionRow('radio', answers[q.id] === opt, opt, () => setSingle(q.id, opt)))}
+                      {[...(q.options || []), ...(q.allow_other ? [OTHER] : [])].map(opt => optionRow('radio', answers[q.id] === opt, opt === OTHER ? 'その他' : opt, () => setSingle(q.id, opt)))}
                     </div>
                   )}
                   {q.type === 'multiple' && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                      {(q.options || []).map(opt => optionRow('check', ((answers[q.id] as string[]) || []).includes(opt), opt, () => toggleMulti(q.id, opt)))}
+                      {[...(q.options || []), ...(q.allow_other ? [OTHER] : [])].map(opt => optionRow('check', ((answers[q.id] as string[]) || []).includes(opt), opt === OTHER ? 'その他' : opt, () => toggleMulti(q.id, opt)))}
                     </div>
+                  )}
+                  {q.allow_other && (answers[q.id] === OTHER || (Array.isArray(answers[q.id]) && (answers[q.id] as string[]).includes(OTHER))) && (
+                    <input type="text" className="kw-input" value={otherTexts[q.id] || ''} maxLength={400} placeholder="「その他」の内容を入力" aria-label="その他の内容"
+                      onChange={(e) => setOtherTexts(prev => ({ ...prev, [q.id]: e.target.value }))} />
                   )}
                 </div>
               ))}
@@ -233,7 +266,7 @@ export function SurveyResponse({ token, onExit }: SurveyResponseProps) {
 
           <button
             onClick={submit}
-            disabled={submitting || (!survey.anonymous && !name.trim())}
+            disabled={submitting}
             className="kw-btn is-primary is-block"
           >
             {submitting ? '送信中...' : '回答を送信'}
