@@ -14,6 +14,7 @@ import { Notifications, NotificationBadge, type Notification } from './Notificat
 import { ProjectManagement } from './ProjectManagement';
 import { ManualManagement } from './ManualManagement';
 import { ScheduleAdjustment } from './ScheduleAdjustment';
+import { SCHEDULE_RETURN_KEY } from './ScheduleResponse';
 import { EquipmentManagement } from './EquipmentManagement';
 import { Survey } from './Survey';
 import { AccountingManagement } from './AccountingManagement';
@@ -206,6 +207,8 @@ export function Dashboard({
   const [initialExpenseId, setInitialExpenseId] = useState<string | null>(null);
   // チャットからのアンケートナビゲーション用
   const [initialSurveyId, setInitialSurveyId] = useState<string | null>(null);
+  // 通知から開く日程調整
+  const [initialSchedulePollId, setInitialSchedulePollId] = useState<string | null>(null);
 
   // ヘッダーの更新ボタン: 各画面のデータ再取得を促す
   // - localStorage キャッシュをクリア (kw-cache:* 接頭辞のもの)
@@ -380,10 +383,25 @@ export function Dashboard({
       setInitialSurveyId(surveyId);
       setActiveTabState('more');
       setMoreSubView('survey');
+    } else if (link.startsWith('schedulePoll:')) {
+      setInitialSchedulePollId(link.replace('schedulePoll:', ''));
+      setActiveTabState('more');
+      setMoreSubView('schedule');
     } else if (link === 'projects') {
       setActiveTab('projects');
     }
   }, [setActiveTab, setMoreSubView]);
+
+  // 日程調整の回答ページで「ログイン」を押した人は、ログイン後にその回答ページへ戻す
+  useEffect(() => {
+    try {
+      const t = sessionStorage.getItem(SCHEDULE_RETURN_KEY);
+      if (t && /^[0-9a-f-]{36}$/i.test(t)) {
+        sessionStorage.removeItem(SCHEDULE_RETURN_KEY);
+        window.location.replace(`/s/${t}`);
+      }
+    } catch { /* 保存できない環境では何もしない */ }
+  }, []);
 
   // App.tsxから渡されたpendingNotificationLinkを処理
   useEffect(() => {
@@ -1335,7 +1353,11 @@ export function Dashboard({
     : activeTab === 'more' ? (moreSubView as PcNavKey | null)
     : activeTab;
   const pcGo = (key: PcNavKey) => {
-    if (key === pcActive) return;
+    if (key === pcActive) {
+      // 開いている機能をもう一度押したら、その機能の一覧へ戻す (対応している機能だけが受け取る)
+      window.dispatchEvent(new CustomEvent('kw-nav-reselect', { detail: key }));
+      return;
+    }
     if (key === 'minutes') { openHomeOverlay('meetingMinutes'); return; }
     if (key === 'deptMembers') { openHomeOverlay('deptMembers'); return; }
     setShowMeetingMinutes(false);
@@ -2229,6 +2251,9 @@ export function Dashboard({
               currentUserId={userId}
               currentUserName={userName}
               currentUserRole={currentUserRole}
+              organizationMembers={members}
+              initialPollId={initialSchedulePollId}
+              onInitialPollHandled={() => setInitialSchedulePollId(null)}
               onBack={() => window.history.back()}
             />
         </div>

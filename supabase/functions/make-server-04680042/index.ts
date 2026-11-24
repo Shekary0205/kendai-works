@@ -12759,6 +12759,7 @@ const NOTIFICATION_FEATURE: Record<string, string> = {
   new_member: 'member',
   role_changed: 'member',
   survey: 'survey',
+  schedule_poll: 'schedule_poll',
   budget_approved: 'accounting',
   budget_rejected: 'accounting',
   budget_delete_requested: 'accounting',
@@ -12839,6 +12840,7 @@ async function createNotification(
       'new_member',
       'manual_added',
       'survey',
+      'schedule_poll',
       'announcement',
       'expense_submitted',
       'expense_approved',
@@ -12903,7 +12905,7 @@ async function notifyOrgMembers(
 }
 
 // 機能別通知設定: 既定値
-const NOTIFICATION_PREF_KEYS = ['board', 'schedule', 'task', 'project', 'accounting', 'manual', 'member', 'survey'];
+const NOTIFICATION_PREF_KEYS = ['board', 'schedule', 'task', 'project', 'accounting', 'manual', 'member', 'survey', 'schedule_poll'];
 const defaultNotificationPrefs = () => Object.fromEntries(NOTIFICATION_PREF_KEYS.map(k => [k, true]));
 
 // 機能別通知設定: 取得
@@ -21400,119 +21402,90 @@ app.put('/make-server-04680042/accounting/:organizationId/receipt-settings', asy
 // ============================================================
 // 日程調整（調整さん風）API
 // schedule_polls / schedule_poll_responses
+//   - 公開リンク(public_token)で団体外の人も名前を入れて回答できる
+//   - ログイン中の人の回答は user_id で紐づけ、1人1回答にする (047 の一意索引)
+//   - deadline(締切)を過ぎた日程調整は回答を受け付けない
+//   - target_user_ids(回答してほしいメンバー)には作成・追加のときに通知し、未回答を一覧にできる
 // ============================================================
 
-// 作成（団体メンバー）
-app.post("/make-server-04680042/organizations/:organizationId/schedule-polls", async (c) => {
-  try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-    if (!accessToken) return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+const SCHEDULE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SCHEDULE_LIMITS = {
+  title: 100,
+  description: 2000,
+  candidates: 60,
+  candidateLabel: 80,
+  name: 50,
+  comment: 500,
+  targets: 500,
+  responsesPerPoll: 500,
+};
+const SCHEDULE_REMIND_INTERVAL_MS = 60 * 60 * 1000; // 再通知は1時間に1回まで
+const SCHEDULE_MARKS = new Set(['maru', 'sankaku', 'batsu']);
+const SCHEDULE_POLL_COLUMNS = 'id, organization_id, title, description, candidates, public_token, status, deadline, target_user_ids, reminded_at, created_by, created_by_name, created_at, updated_at';
 
-    const body = await c.req.json();
-    const title = (body.title || '').toString().trim();
-    const description = (body.description || '').toString();
-    const candidates = Array.isArray(body.candidates) ? body.candidates : [];
-    if (!title) return c.json({ error: 'タイトルを入力してください' }, 400);
-    if (candidates.length === 0) return c.json({ error: '候補日時を1つ以上追加してください' }, 400);
+const scheduleServiceClient = () => createClient(
+  Deno.env.get('SUPABASE_URL') ?? '',
+  Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+);
 
-    const supabase = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
-    );
-    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
-    if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+// 締切を過ぎていないか、締め切られていないか
+function isSchedulePollOpen(poll: { status: string; deadline?: string | null }): boolean {
+  if (poll.status !== 'active') return false;
+  if (poll.deadline && new Date(poll.deadline).getTime() <= Date.now()) return false;
+  return true;
+}
 
-    const { data: membership } = await supabase
-      .from('organization_members').select('role')
-      .eq('user_id', user.id).eq('organization_id', organizationId).maybeSingle();
-    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
-
-    // 候補を正規化（id, label, sortKey のみ保持）
-    const normCandidates = candidates.map((cd: any, i: number) => ({
-      id: (cd.id || `c-${i}`).toString(),
-      label: (cd.label || '').toString(),
-      sortKey: (cd.sortKey || '').toString(),
-    }));
-
-    const { data: poll, error: insErr } = await supabase
-      .from('schedule_polls')
-      .insert({
-        organization_id: organizationId,
-        title,
-        description,
-        candidates: normCandidates,
-        created_by: user.id,
-        created_by_name: user.user_metadata?.name || user.email || '',
-      })
-      .select('id, title, description, candidates, public_token, status, created_by, created_by_name, created_at')
-      .single();
-    if (insErr) {
-      console.error('Create schedule poll error:', insErr);
-      return c.json({ error: '日程調整の作成に失敗しました' }, 500);
-    }
-    return c.json({ success: true, poll });
-  } catch (error) {
-    console.error('Create schedule poll error:', error);
-    return c.json({ error: `エラー: ${error.message}` }, 500);
+// 候補の正規化。id / label / sortKey に加え、日付(YYYY-MM-DD)と開始・終了時刻(HH:MM)を持てる。
+// 返り値が文字列ならエラー。
+function normalizeScheduleCandidates(input: unknown): any[] | string {
+  if (!Array.isArray(input)) return '候補日時を1つ以上追加してください';
+  if (input.length === 0) return '候補日時を1つ以上追加してください';
+  if (input.length > SCHEDULE_LIMITS.candidates) return `候補日時は${SCHEDULE_LIMITS.candidates}件までです`;
+  const seen = new Set<string>();
+  const out: any[] = [];
+  for (let i = 0; i < input.length; i++) {
+    const cd: any = input[i] || {};
+    const id = (cd.id || `c-${i}`).toString().slice(0, 60);
+    if (seen.has(id)) return '候補日時が重複しています';
+    seen.add(id);
+    const label = (cd.label || '').toString().trim().slice(0, SCHEDULE_LIMITS.candidateLabel);
+    if (!label) return '候補日時の表示が空です';
+    const date = typeof cd.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(cd.date) ? cd.date : '';
+    const start = typeof cd.start === 'string' && /^\d{2}:\d{2}$/.test(cd.start) ? cd.start : '';
+    const end = typeof cd.end === 'string' && /^\d{2}:\d{2}$/.test(cd.end) ? cd.end : '';
+    out.push({ id, label, sortKey: (cd.sortKey || '').toString().slice(0, 80), ...(date ? { date } : {}), ...(start ? { start } : {}), ...(end ? { end } : {}) });
   }
-});
+  return out;
+}
 
-// 一覧（団体メンバー）。回答数付き
-app.get("/make-server-04680042/organizations/:organizationId/schedule-polls", async (c) => {
-  try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+// 締切の正規化: null / '' なら締切なし。それ以外は日時として読めるものだけ。
+function normalizeScheduleDeadline(input: unknown): { ok: true; value: string | null } | { ok: false; error: string } {
+  if (input === null || input === undefined || input === '') return { ok: true, value: null };
+  const d = new Date(String(input));
+  if (Number.isNaN(d.getTime())) return { ok: false, error: '締切日の形式が正しくありません' };
+  return { ok: true, value: d.toISOString() };
+}
 
-    const supabase = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
-    );
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
-    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+// 回答してほしいメンバー: 重複を除き、この団体のメンバーだけ残す
+async function filterScheduleTargets(supabase: any, organizationId: string, input: unknown): Promise<string[] | string> {
+  if (input === undefined || input === null) return [];
+  if (!Array.isArray(input)) return '回答してほしいメンバーの形式が正しくありません';
+  const ids = Array.from(new Set(input.map((v) => String(v)).filter((v) => SCHEDULE_UUID_RE.test(v))));
+  if (ids.length > SCHEDULE_LIMITS.targets) return `回答してほしいメンバーは${SCHEDULE_LIMITS.targets}人までです`;
+  if (ids.length === 0) return [];
+  const rows = await selectRowsIn(supabase, 'organization_members', 'user_id', 'user_id', ids, (q: any) => q.eq('organization_id', organizationId));
+  const valid = new Set(rows.map((r: any) => r.user_id));
+  return ids.filter((id) => valid.has(id));
+}
 
-    const { data: membership } = await supabase
-      .from('organization_members').select('role')
-      .eq('user_id', user.id).eq('organization_id', organizationId).maybeSingle();
-    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+async function getScheduleMembership(supabase: any, userId: string, organizationId: string) {
+  const { data } = await supabase
+    .from('organization_members').select('role')
+    .eq('user_id', userId).eq('organization_id', organizationId).maybeSingle();
+  return data as { role: string } | null;
+}
 
-    const { data: polls, error: fetchErr } = await supabase
-      .from('schedule_polls')
-      .select('id, title, description, candidates, public_token, status, created_by, created_by_name, created_at')
-      .eq('organization_id', organizationId)
-      .order('created_at', { ascending: false });
-    if (fetchErr) {
-      console.error('List schedule polls error:', fetchErr);
-      return c.json({ error: '一覧の取得に失敗しました' }, 500);
-    }
-
-    // 回答数をまとめて取得 (以前は調査ごとに count クエリを投げていた)。
-    // 1 つの調査で 1000 件以上の回答がある場合だけ、その調査を従来どおり count で数え直す
-    const responseRows = await selectRowsIn(
-      supabase, 'schedule_poll_responses', 'poll_id', 'poll_id', (polls || []).map((p: any) => p.id),
-    );
-    const responseCountByPoll = new Map<string, number>();
-    for (const row of responseRows) responseCountByPoll.set(row.poll_id, (responseCountByPoll.get(row.poll_id) || 0) + 1);
-    await Promise.all([...responseCountByPoll].filter(([, n]) => n >= POSTGREST_MAX_ROWS).map(async ([pollId]) => {
-      const { count } = await supabase
-        .from('schedule_poll_responses')
-        .select('id', { count: 'exact', head: true })
-        .eq('poll_id', pollId);
-      responseCountByPoll.set(pollId, count || 0);
-    }));
-    const withCounts = (polls || []).map((p: any) => ({
-      ...p, responseCount: responseCountByPoll.get(p.id) || 0, isOwner: p.created_by === user.id,
-    }));
-
-    return c.json({ success: true, polls: withCounts, isAdmin: membership.role === 'admin' || membership.role === 'attendance_manager' });
-  } catch (error) {
-    console.error('List schedule polls error:', error);
-    return c.json({ error: `エラー: ${error.message}` }, 500);
-  }
-});
-
-// --- 日程調整: 回答の本人確認まわりの共通ヘルパー ---
+const isScheduleManagerRole = (role?: string | null) => role === 'admin' || role === 'attendance_manager';
 
 // Authorization ヘッダーからログインユーザーを任意で取得（anonキー/未ログイン/無効なら null）
 async function getOptionalPollUser(c: any, supabase: any): Promise<any | null> {
@@ -21536,16 +21509,12 @@ async function canManageSchedulePoll(
   user: any | null,
 ): Promise<boolean> {
   if (!user) return false;
-  // 団体を抜けた作成者は管理できない（PATCH/DELETE ルートと同じく所属を先に確認）
-  const { data: membership } = await supabase
-    .from('organization_members').select('role')
-    .eq('user_id', user.id).eq('organization_id', poll.organization_id).maybeSingle();
+  // 団体を抜けた作成者は管理できない
+  const membership = await getScheduleMembership(supabase, user.id, poll.organization_id);
   if (!membership) return false;
   if (poll.created_by === user.id) return true;
-  return membership.role === 'admin' || membership.role === 'attendance_manager';
+  return isScheduleManagerRole(membership.role);
 }
-
-const SCHEDULE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // 回答が本人のものか（editToken 一致、またはログインユーザー一致）
 function isOwnScheduleResponse(
@@ -21558,9 +21527,164 @@ function isOwnScheduleResponse(
   return false;
 }
 
+const scheduleUserName = (user: any) => (user?.user_metadata?.name || user?.email || '').toString().slice(0, SCHEDULE_LIMITS.name);
+
+// 回答依頼の通知 (作成者自身には送らない。通知設定 schedule_poll は createNotification 側で判定)
+async function notifySchedulePollTargets(
+  supabase: any, poll: { id: string; organization_id: string; title: string }, userIds: string[],
+  sender: { id: string; name: string }, kind: 'new' | 'remind',
+) {
+  const targets = userIds.filter((id) => id !== sender.id);
+  const title = kind === 'remind' ? `日程調整の回答をお願いします: ${poll.title}` : `日程調整: ${poll.title}`;
+  const message = kind === 'remind'
+    ? `${sender.name}さんから、まだ回答していない日程調整のお知らせです`
+    : `${sender.name}さんから日程調整の回答依頼が届きました`;
+  for (let i = 0; i < targets.length; i += 10) {
+    await Promise.all(targets.slice(i, i + 10).map((uid) =>
+      createNotification(supabase, uid, poll.organization_id, 'schedule_poll', title, message, sender.id, sender.name, poll.id, `schedulePoll:${poll.id}`)
+        .catch((e: any) => console.error('Schedule poll notify error:', e))
+    ));
+  }
+}
+
+// 回答の読み込み（1000件超でも漏らさないようページング）
+async function loadSchedulePollResponses(supabase: any, pollId: string): Promise<any[]> {
+  const responses: any[] = [];
+  let from = 0;
+  const pageSize = 1000;
+  while (true) {
+    const { data: rows, error } = await supabase
+      .from('schedule_poll_responses')
+      .select('id, user_id, respondent_name, comment, marks, created_at, updated_at')
+      .eq('poll_id', pollId)
+      .order('created_at', { ascending: true })
+      .range(from, from + pageSize - 1);
+    if (error) throw new Error(`回答の取得に失敗しました: ${error.message}`);
+    const list = rows || [];
+    responses.push(...list);
+    if (list.length < pageSize) break;
+    from += pageSize;
+  }
+  return responses;
+}
+
+// 作成（団体メンバー）
+app.post("/make-server-04680042/organizations/:organizationId/schedule-polls", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    if (!accessToken) return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+
+    const body = await c.req.json();
+    const title = (body.title || '').toString().trim();
+    const description = (body.description || '').toString();
+    if (!title) return c.json({ error: 'タイトルを入力してください' }, 400);
+    if (title.length > SCHEDULE_LIMITS.title) return c.json({ error: `タイトルは${SCHEDULE_LIMITS.title}文字までです` }, 400);
+    if (description.length > SCHEDULE_LIMITS.description) return c.json({ error: `説明は${SCHEDULE_LIMITS.description}文字までです` }, 400);
+    const candidates = normalizeScheduleCandidates(body.candidates);
+    if (typeof candidates === 'string') return c.json({ error: candidates }, 400);
+    const deadline = normalizeScheduleDeadline(body.deadline);
+    if (!deadline.ok) return c.json({ error: deadline.error }, 400);
+    if (deadline.value && new Date(deadline.value).getTime() <= Date.now()) return c.json({ error: '締切日は今より後にしてください' }, 400);
+
+    const supabase = scheduleServiceClient();
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    const membership = await getScheduleMembership(supabase, user.id, organizationId);
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const targets = await filterScheduleTargets(supabase, organizationId, body.targetUserIds);
+    if (typeof targets === 'string') return c.json({ error: targets }, 400);
+
+    const senderName = scheduleUserName(user);
+    const { data: poll, error: insErr } = await supabase
+      .from('schedule_polls')
+      .insert({
+        organization_id: organizationId,
+        title,
+        description,
+        candidates,
+        deadline: deadline.value,
+        target_user_ids: targets,
+        created_by: user.id,
+        created_by_name: senderName,
+      })
+      .select(SCHEDULE_POLL_COLUMNS)
+      .single();
+    if (insErr) {
+      console.error('Create schedule poll error:', insErr);
+      return c.json({ error: '日程調整の作成に失敗しました' }, 500);
+    }
+    await notifySchedulePollTargets(supabase, poll, targets, { id: user.id, name: senderName || 'メンバー' }, 'new');
+    return c.json({ success: true, poll: { ...poll, isOwner: true, responseCount: 0, isOpen: isSchedulePollOpen(poll) } });
+  } catch (error) {
+    console.error('Create schedule poll error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// 一覧（団体メンバー）。回答数・自分が回答したか・回答を頼まれているか付き
+app.get("/make-server-04680042/organizations/:organizationId/schedule-polls", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = scheduleServiceClient();
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+    const membership = await getScheduleMembership(supabase, user.id, organizationId);
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const { data: polls, error: fetchErr } = await supabase
+      .from('schedule_polls')
+      .select(SCHEDULE_POLL_COLUMNS)
+      .eq('organization_id', organizationId)
+      .order('created_at', { ascending: false });
+    if (fetchErr) {
+      console.error('List schedule polls error:', fetchErr);
+      return c.json({ error: '一覧の取得に失敗しました' }, 500);
+    }
+
+    // 回答数と、メンバーの回答(紐づけ)をまとめて取得
+    const responseRows = await selectRowsIn(
+      supabase, 'schedule_poll_responses', 'poll_id, user_id', 'poll_id', (polls || []).map((p: any) => p.id),
+    );
+    const countByPoll = new Map<string, number>();
+    const answeredByPoll = new Map<string, Set<string>>();
+    for (const row of responseRows) {
+      countByPoll.set(row.poll_id, (countByPoll.get(row.poll_id) || 0) + 1);
+      if (row.user_id) {
+        if (!answeredByPoll.has(row.poll_id)) answeredByPoll.set(row.poll_id, new Set());
+        answeredByPoll.get(row.poll_id)!.add(row.user_id);
+      }
+    }
+    const isManager = isScheduleManagerRole(membership.role);
+    const list = (polls || []).map((p: any) => {
+      const answered = answeredByPoll.get(p.id) || new Set<string>();
+      const targets: string[] = p.target_user_ids || [];
+      return {
+        ...p,
+        responseCount: countByPoll.get(p.id) || 0,
+        isOwner: p.created_by === user.id,
+        isOpen: isSchedulePollOpen(p),
+        myResponded: answered.has(user.id),
+        isTarget: targets.includes(user.id),
+        unansweredCount: targets.filter((id) => !answered.has(id)).length,
+      };
+    });
+
+    return c.json({ success: true, polls: list, isAdmin: isManager });
+  } catch (error) {
+    console.error('List schedule polls error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
 // 公開取得（認証不要）: 公開トークンで本体＋回答を返す
-// ログイン中なら各回答に isMine（自分の回答か）、viewerCanManage（作成者/管理者か）を付与する。
-// edit_token / user_id は返さない。
+// ログイン中なら各回答に isMine、作成者/管理者なら viewerCanManage を付ける。
+// 団体のメンバーが見ているときだけ、回答と紐づいたメンバーID・回答してほしいメンバーを返す
+// (団体外の人には部員の ID を渡さない)。edit_token は返さない。
 app.get("/make-server-04680042/schedule-polls/by-token/:token", async (c) => {
   try {
     const token = c.req.param('token');
@@ -21568,13 +21692,10 @@ app.get("/make-server-04680042/schedule-polls/by-token/:token", async (c) => {
     // UUID でないトークン（リンクが途中で切れた等）は DB に投げると 22P02 で 500 になるため先に弾く
     if (!SCHEDULE_UUID_RE.test(token)) return c.json({ valid: false, error: '無効なリンクです' }, 404);
 
-    const supabase = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
-    );
+    const supabase = scheduleServiceClient();
     const { data: poll, error: pollErr } = await supabase
       .from('schedule_polls')
-      .select('id, organization_id, title, description, candidates, status, created_by, created_by_name, created_at')
+      .select(SCHEDULE_POLL_COLUMNS)
       .eq('public_token', token)
       .maybeSingle();
     if (pollErr) {
@@ -21584,7 +21705,8 @@ app.get("/make-server-04680042/schedule-polls/by-token/:token", async (c) => {
     if (!poll) return c.json({ valid: false, error: '無効なリンクです' }, 404);
 
     const viewer = await getOptionalPollUser(c, supabase);
-    const viewerCanManage = await canManageSchedulePoll(supabase, poll, viewer);
+    const viewerMembership = viewer ? await getScheduleMembership(supabase, viewer.id, poll.organization_id) : null;
+    const viewerCanManage = !!viewerMembership && (poll.created_by === viewer.id || isScheduleManagerRole(viewerMembership.role));
 
     // 団体名
     let organizationName = '';
@@ -21593,23 +21715,8 @@ app.get("/make-server-04680042/schedule-polls/by-token/:token", async (c) => {
       .eq('organization_id', poll.organization_id).limit(1).maybeSingle();
     if (om) organizationName = om.organization_name || '';
 
-    // 回答（1000件超でも漏らさないようページング）
-    const responses: any[] = [];
-    let from = 0;
-    const pageSize = 1000;
-    while (true) {
-      const { data: rows, error: rErr } = await supabase
-        .from('schedule_poll_responses')
-        .select('id, user_id, respondent_name, comment, marks, created_at')
-        .eq('poll_id', poll.id)
-        .order('created_at', { ascending: true })
-        .range(from, from + pageSize - 1);
-      if (rErr) { console.error('Get responses error:', rErr); break; }
-      const list = rows || [];
-      responses.push(...list);
-      if (list.length < pageSize) break;
-      from += pageSize;
-    }
+    const responses = await loadSchedulePollResponses(supabase, poll.id);
+    const isMember = !!viewerMembership;
 
     return c.json({
       valid: true,
@@ -21619,84 +21726,144 @@ app.get("/make-server-04680042/schedule-polls/by-token/:token", async (c) => {
         description: poll.description,
         candidates: poll.candidates || [],
         status: poll.status,
+        deadline: poll.deadline,
+        isOpen: isSchedulePollOpen(poll),
+        createdBy: isMember ? poll.created_by : undefined,
         createdByName: poll.created_by_name || '',
+        organizationId: isMember ? poll.organization_id : undefined,
         organizationName,
+        targetUserIds: isMember ? (poll.target_user_ids || []) : [],
+        remindedAt: isMember ? poll.reminded_at : null,
+        updatedAt: poll.updated_at,
       },
       viewerCanManage,
+      // ログイン中の人には、その人の名前を返す (回答フォームの名前に使う)
+      viewer: viewer ? { name: scheduleUserName(viewer), isMember } : null,
       responses: responses.map((r: any) => ({
         id: r.id,
         name: r.respondent_name,
         comment: r.comment || '',
         marks: r.marks || {},
         createdAt: r.created_at,
+        updatedAt: r.updated_at,
         isMine: !!(viewer && r.user_id && r.user_id === viewer.id),
+        isMember: !!r.user_id,
+        userId: isMember ? (r.user_id || null) : undefined,
       })),
     });
   } catch (error) {
     console.error('Get poll by token error:', error);
-    return c.json({ valid: false, error: 'スケジュールの取得に失敗しました' }, 500);
+    return c.json({ valid: false, error: '日程調整の取得に失敗しました' }, 500);
   }
 });
 
-// 公開回答の登録/更新（認証不要）
-// 新規: 回答を作成し editToken を返す（回答者の端末にのみ保存される秘密）。ログイン中なら user_id も記録。
-// 更新: responseId + editToken の一致、またはログインユーザー（user_id）の一致が必要。他人の回答は編集不可。
+// 回答の登録/更新（認証不要）
+// - ログイン中で asSelf (既定) の回答は、その人の回答として紐づける。既に回答があればそれを更新する (1人1回答)。
+// - asSelf=false は「別の人の分を代わりに入力する」回答で、紐づけない。
+// - 編集: responseId + editToken の一致、またはログインユーザー一致が必要。
 app.post("/make-server-04680042/schedule-polls/by-token/:token/respond", async (c) => {
   try {
     const token = c.req.param('token');
     const body = await c.req.json();
-    const name = (body.name || '').toString().trim();
-    const comment = (body.comment || '').toString();
-    const marks = (body.marks && typeof body.marks === 'object') ? body.marks : {};
+    const comment = (body.comment || '').toString().trim();
+    const rawMarks = (body.marks && typeof body.marks === 'object' && !Array.isArray(body.marks)) ? body.marks : {};
     const responseId = body.responseId ? body.responseId.toString() : null;
     const editToken = body.editToken ? body.editToken.toString() : null;
+    const asSelf = body.asSelf !== false;
     if (!token) return c.json({ error: 'トークンが必要です' }, 400);
     if (!SCHEDULE_UUID_RE.test(token)) return c.json({ error: '無効なリンクです' }, 404);
-    if (!name) return c.json({ error: '名前を入力してください' }, 400);
+    if (comment.length > SCHEDULE_LIMITS.comment) return c.json({ error: `コメントは${SCHEDULE_LIMITS.comment}文字までです` }, 400);
 
-    const supabase = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
-    );
+    const supabase = scheduleServiceClient();
     const { data: poll } = await supabase
-      .from('schedule_polls').select('id, status').eq('public_token', token).maybeSingle();
+      .from('schedule_polls').select('id, status, deadline, candidates').eq('public_token', token).maybeSingle();
     if (!poll) return c.json({ error: '無効なリンクです' }, 404);
-    if (poll.status !== 'active') return c.json({ error: 'この日程調整は締め切られています' }, 400);
+    if (!isSchedulePollOpen(poll)) return c.json({ error: 'この日程調整は締め切られています' }, 400);
+
+    // 今ある候補の ○△× だけを受け付ける
+    const candidateIds = new Set((poll.candidates || []).map((cd: any) => String(cd.id)));
+    const marks: Record<string, string> = {};
+    for (const [k, v] of Object.entries(rawMarks)) {
+      if (candidateIds.has(k) && SCHEDULE_MARKS.has(String(v))) marks[k] = String(v);
+    }
 
     const viewer = await getOptionalPollUser(c, supabase);
+    const linkSelf = !!viewer && asSelf;
+    // 紐づける回答の名前は、ログイン中の人の名前を使う (別の名前で本人の回答を作れないように)
+    const name = (linkSelf ? (scheduleUserName(viewer) || (body.name || '').toString().trim()) : (body.name || '').toString().trim()).slice(0, SCHEDULE_LIMITS.name);
+    if (!name) return c.json({ error: '名前を入力してください' }, 400);
 
-    if (responseId) {
-      if (!SCHEDULE_UUID_RE.test(responseId)) return c.json({ error: '対象の回答が見つかりません' }, 404);
+    // 自分の回答が既にあるか (1人1回答)
+    let mineRow: any = null;
+    if (linkSelf) {
+      const { data } = await supabase
+        .from('schedule_poll_responses').select('id, user_id, edit_token')
+        .eq('poll_id', poll.id).eq('user_id', viewer.id).maybeSingle();
+      mineRow = data || null;
+    }
+
+    let targetId: string | null = responseId;
+    if (targetId) {
+      if (!SCHEDULE_UUID_RE.test(targetId)) return c.json({ error: '対象の回答が見つかりません' }, 404);
       const { data: existing, error: exErr } = await supabase
         .from('schedule_poll_responses')
         .select('id, user_id, edit_token')
-        .eq('id', responseId).eq('poll_id', poll.id)
+        .eq('id', targetId).eq('poll_id', poll.id)
         .maybeSingle();
       if (exErr) { console.error('Find response error:', exErr); return c.json({ error: '回答の更新に失敗しました' }, 500); }
       if (!existing) return c.json({ error: '対象の回答が見つかりません' }, 404);
       if (!isOwnScheduleResponse(existing, editToken, viewer)) {
         return c.json({ error: '自分の回答のみ編集できます' }, 403);
       }
-
       const patch: Record<string, any> = { respondent_name: name, comment, marks, updated_at: new Date().toISOString() };
-      // 公開リンクで回答した後にログインして編集した場合は、以後ログインでも編集できるよう紐付ける
-      if (viewer && !existing.user_id) patch.user_id = viewer.id;
-
+      // 公開リンクで回答した後にログインして編集した場合は、本人の回答がまだ無ければ紐づける
+      if (linkSelf && !existing.user_id && !mineRow) patch.user_id = viewer.id;
+      // 紐づいていない回答 (代わりに入力した分) は、名前を入力どおりにする
+      if (!existing.user_id && !patch.user_id) patch.respondent_name = ((body.name || '').toString().trim() || name).slice(0, SCHEDULE_LIMITS.name);
       const { data: updated, error: upErr } = await supabase
         .from('schedule_poll_responses')
         .update(patch)
-        .eq('id', responseId).eq('poll_id', poll.id)
+        .eq('id', targetId).eq('poll_id', poll.id)
         .select('id, edit_token').maybeSingle();
       if (upErr) { console.error('Update response error:', upErr); return c.json({ error: '回答の更新に失敗しました' }, 500); }
       if (!updated) return c.json({ error: '対象の回答が見つかりません' }, 404);
       return c.json({ success: true, responseId: updated.id, editToken: updated.edit_token });
     }
 
+    if (mineRow) {
+      // 既に本人の回答がある: 新しく作らずに上書きする
+      const { data: updated, error: upErr } = await supabase
+        .from('schedule_poll_responses')
+        .update({ respondent_name: name, comment, marks, updated_at: new Date().toISOString() })
+        .eq('id', mineRow.id).eq('poll_id', poll.id)
+        .select('id, edit_token').maybeSingle();
+      if (upErr || !updated) { console.error('Update own response error:', upErr); return c.json({ error: '回答の更新に失敗しました' }, 500); }
+      return c.json({ success: true, responseId: updated.id, editToken: updated.edit_token });
+    }
+
+    const { count } = await supabase
+      .from('schedule_poll_responses').select('id', { count: 'exact', head: true }).eq('poll_id', poll.id);
+    if ((count || 0) >= SCHEDULE_LIMITS.responsesPerPoll) {
+      return c.json({ error: `回答は${SCHEDULE_LIMITS.responsesPerPoll}件までです` }, 400);
+    }
+
     const { data: created, error: insErr } = await supabase
       .from('schedule_poll_responses')
-      .insert({ poll_id: poll.id, user_id: viewer?.id ?? null, respondent_name: name, comment, marks })
+      .insert({ poll_id: poll.id, user_id: linkSelf ? viewer.id : null, respondent_name: name, comment, marks })
       .select('id, edit_token').single();
-    if (insErr) { console.error('Insert response error:', insErr); return c.json({ error: '回答の送信に失敗しました' }, 500); }
+    if (insErr) {
+      // 同時に2回送ったなどで一意索引に当たったときは、本人の回答を上書きする
+      if (insErr.code === '23505' && linkSelf) {
+        const { data: again } = await supabase
+          .from('schedule_poll_responses')
+          .update({ respondent_name: name, comment, marks, updated_at: new Date().toISOString() })
+          .eq('poll_id', poll.id).eq('user_id', viewer.id)
+          .select('id, edit_token').maybeSingle();
+        if (again) return c.json({ success: true, responseId: again.id, editToken: again.edit_token });
+      }
+      console.error('Insert response error:', insErr);
+      return c.json({ error: '回答の送信に失敗しました' }, 500);
+    }
     return c.json({ success: true, responseId: created.id, editToken: created.edit_token });
   } catch (error) {
     console.error('Respond schedule poll error:', error);
@@ -21704,7 +21871,7 @@ app.post("/make-server-04680042/schedule-polls/by-token/:token/respond", async (
   }
 });
 
-// 公開回答の削除（認証不要）
+// 回答の削除（認証不要）
 // 本人（editToken 一致 or ログインユーザー一致）、または日程調整の作成者/団体管理者のみ削除できる。
 // 締め切り後は作成者/管理者のみ削除できる（回答者が集計結果を後から変えられないようにする）。
 // editToken は X-Edit-Token ヘッダーで受け取る (URL に載せるとアクセスログに残るため)。
@@ -21715,12 +21882,9 @@ app.delete("/make-server-04680042/schedule-polls/by-token/:token/responses/:resp
     const responseId = c.req.param('responseId');
     const editToken = (c.req.header('X-Edit-Token') || c.req.query('editToken') || '').toString() || null;
     if (!SCHEDULE_UUID_RE.test(token || '')) return c.json({ error: '無効なリンクです' }, 404);
-    const supabase = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
-    );
+    const supabase = scheduleServiceClient();
     const { data: poll } = await supabase
-      .from('schedule_polls').select('id, organization_id, created_by, status').eq('public_token', token).maybeSingle();
+      .from('schedule_polls').select('id, organization_id, created_by, status, deadline').eq('public_token', token).maybeSingle();
     if (!poll) return c.json({ error: '無効なリンクです' }, 404);
     if (!SCHEDULE_UUID_RE.test(responseId || '')) return c.json({ error: '対象の回答が見つかりません' }, 404);
 
@@ -21734,7 +21898,7 @@ app.delete("/make-server-04680042/schedule-polls/by-token/:token/responses/:resp
 
     const viewer = await getOptionalPollUser(c, supabase);
     const own = isOwnScheduleResponse(existing, editToken, viewer);
-    const closed = poll.status !== 'active';
+    const closed = !isSchedulePollOpen(poll);
     let manage = false;
     if (!own || closed) manage = await canManageSchedulePoll(supabase, poll, viewer);
     if (!own && !manage) return c.json({ error: '自分の回答のみ削除できます' }, 403);
@@ -21750,75 +21914,199 @@ app.delete("/make-server-04680042/schedule-polls/by-token/:token/responses/:resp
   }
 });
 
-// ステータス変更（締切/再開）: 作成者または管理者
+// 回答とメンバーの紐づけ（作成者・管理者）: 公開リンクから名前で答えた人を、団体のメンバーにつなぐ。
+// userId: null で紐づけを外す。
+app.patch("/make-server-04680042/schedule-polls/by-token/:token/responses/:responseId/member", async (c) => {
+  try {
+    const token = c.req.param('token');
+    const responseId = c.req.param('responseId');
+    if (!SCHEDULE_UUID_RE.test(token || '') || !SCHEDULE_UUID_RE.test(responseId || '')) return c.json({ error: '対象の回答が見つかりません' }, 404);
+    const body = await c.req.json();
+    const userId = body.userId ? String(body.userId) : null;
+    if (userId && !SCHEDULE_UUID_RE.test(userId)) return c.json({ error: 'メンバーが見つかりません' }, 400);
+
+    const supabase = scheduleServiceClient();
+    const { data: poll } = await supabase
+      .from('schedule_polls').select('id, organization_id, created_by').eq('public_token', token).maybeSingle();
+    if (!poll) return c.json({ error: '無効なリンクです' }, 404);
+    const viewer = await getOptionalPollUser(c, supabase);
+    if (!(await canManageSchedulePoll(supabase, poll, viewer))) return c.json({ error: '作成者または管理者のみ操作できます' }, 403);
+
+    if (userId) {
+      const member = await getScheduleMembership(supabase, userId, poll.organization_id);
+      if (!member) return c.json({ error: 'この団体のメンバーではありません' }, 400);
+      const { data: dup } = await supabase
+        .from('schedule_poll_responses').select('id').eq('poll_id', poll.id).eq('user_id', userId).maybeSingle();
+      if (dup && dup.id !== responseId) return c.json({ error: 'このメンバーの回答は既にあります' }, 409);
+    }
+    const { data: updated, error: upErr } = await supabase
+      .from('schedule_poll_responses')
+      .update({ user_id: userId })
+      .eq('id', responseId).eq('poll_id', poll.id)
+      .select('id').maybeSingle();
+    if (upErr) {
+      if (upErr.code === '23505') return c.json({ error: 'このメンバーの回答は既にあります' }, 409);
+      console.error('Link response error:', upErr);
+      return c.json({ error: '紐づけに失敗しました' }, 500);
+    }
+    if (!updated) return c.json({ error: '対象の回答が見つかりません' }, 404);
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('Link response error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// 変更（作成者または管理者）: 締切/再開、タイトル・説明・候補・締切日・回答してほしいメンバー
 app.patch("/make-server-04680042/organizations/:organizationId/schedule-polls/:pollId", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
     const organizationId = c.req.param('organizationId');
     const pollId = c.req.param('pollId');
     if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    if (!SCHEDULE_UUID_RE.test(pollId || '')) return c.json({ error: '日程調整が見つかりません' }, 404);
     const body = await c.req.json();
-    const status = body.status === 'closed' ? 'closed' : 'active';
 
-    const supabase = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
-    );
+    const supabase = scheduleServiceClient();
     const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
     if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
-    const { data: membership } = await supabase
-      .from('organization_members').select('role')
-      .eq('user_id', user.id).eq('organization_id', organizationId).maybeSingle();
+    const membership = await getScheduleMembership(supabase, user.id, organizationId);
     if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
 
     const { data: poll } = await supabase
-      .from('schedule_polls').select('id, created_by')
+      .from('schedule_polls').select(SCHEDULE_POLL_COLUMNS)
       .eq('id', pollId).eq('organization_id', organizationId).maybeSingle();
     if (!poll) return c.json({ error: '日程調整が見つかりません' }, 404);
-    if (poll.created_by !== user.id && membership.role !== 'admin' && membership.role !== 'attendance_manager') {
+    if (poll.created_by !== user.id && !isScheduleManagerRole(membership.role)) {
       return c.json({ error: '作成者または管理者のみ操作できます' }, 403);
     }
 
-    const { error: upErr } = await supabase
+    const patch: Record<string, any> = { updated_at: new Date().toISOString() };
+    if (body.status !== undefined) patch.status = body.status === 'closed' ? 'closed' : 'active';
+    if (body.title !== undefined) {
+      const title = (body.title || '').toString().trim();
+      if (!title) return c.json({ error: 'タイトルを入力してください' }, 400);
+      if (title.length > SCHEDULE_LIMITS.title) return c.json({ error: `タイトルは${SCHEDULE_LIMITS.title}文字までです` }, 400);
+      patch.title = title;
+    }
+    if (body.description !== undefined) {
+      const description = (body.description || '').toString();
+      if (description.length > SCHEDULE_LIMITS.description) return c.json({ error: `説明は${SCHEDULE_LIMITS.description}文字までです` }, 400);
+      patch.description = description;
+    }
+    if (body.candidates !== undefined) {
+      const candidates = normalizeScheduleCandidates(body.candidates);
+      if (typeof candidates === 'string') return c.json({ error: candidates }, 400);
+      patch.candidates = candidates;
+    }
+    if (body.deadline !== undefined) {
+      const deadline = normalizeScheduleDeadline(body.deadline);
+      if (!deadline.ok) return c.json({ error: deadline.error }, 400);
+      patch.deadline = deadline.value;
+    }
+    let newTargets: string[] = [];
+    if (body.targetUserIds !== undefined) {
+      const targets = await filterScheduleTargets(supabase, organizationId, body.targetUserIds);
+      if (typeof targets === 'string') return c.json({ error: targets }, 400);
+      const before = new Set<string>(poll.target_user_ids || []);
+      newTargets = targets.filter((id) => !before.has(id));
+      patch.target_user_ids = targets;
+    }
+
+    const next = { ...poll, ...patch };
+    // 受付中に戻すのに締切日が過ぎたままのときは、締切日を変えてもらう
+    if (patch.status === 'active' && next.deadline && new Date(next.deadline).getTime() <= Date.now()) {
+      return c.json({ error: '締切日を過ぎています。締切日を変えるか、締切日をなしにしてください' }, 400);
+    }
+
+    const { data: updated, error: upErr } = await supabase
       .from('schedule_polls')
-      .update({ status, updated_at: new Date().toISOString() })
-      .eq('id', pollId);
-    if (upErr) { console.error('Update poll status error:', upErr); return c.json({ error: '更新に失敗しました' }, 500); }
-    return c.json({ success: true, status });
+      .update(patch)
+      .eq('id', pollId).eq('organization_id', organizationId)
+      .select(SCHEDULE_POLL_COLUMNS).maybeSingle();
+    if (upErr) { console.error('Update poll error:', upErr); return c.json({ error: '更新に失敗しました' }, 500); }
+    if (!updated) return c.json({ error: '日程調整が見つかりません' }, 404);
+
+    // 新しく選ばれた人に回答依頼を送る (受付中のときだけ)
+    if (newTargets.length > 0 && isSchedulePollOpen(updated)) {
+      await notifySchedulePollTargets(supabase, updated, newTargets, { id: user.id, name: scheduleUserName(user) || 'メンバー' }, 'new');
+    }
+    return c.json({ success: true, status: updated.status, poll: { ...updated, isOpen: isSchedulePollOpen(updated) } });
   } catch (error) {
-    console.error('Update poll status error:', error);
+    console.error('Update poll error:', error);
     return c.json({ error: `エラー: ${error.message}` }, 500);
   }
 });
 
-// 削除: 作成者または管理者
+// 未回答の人へ再通知（作成者または管理者）。1時間に1回まで
+app.post("/make-server-04680042/organizations/:organizationId/schedule-polls/:pollId/remind", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const pollId = c.req.param('pollId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    if (!SCHEDULE_UUID_RE.test(pollId || '')) return c.json({ error: '日程調整が見つかりません' }, 404);
+
+    const supabase = scheduleServiceClient();
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+    const membership = await getScheduleMembership(supabase, user.id, organizationId);
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const { data: poll } = await supabase
+      .from('schedule_polls').select(SCHEDULE_POLL_COLUMNS)
+      .eq('id', pollId).eq('organization_id', organizationId).maybeSingle();
+    if (!poll) return c.json({ error: '日程調整が見つかりません' }, 404);
+    if (poll.created_by !== user.id && !isScheduleManagerRole(membership.role)) {
+      return c.json({ error: '作成者または管理者のみ操作できます' }, 403);
+    }
+    if (!isSchedulePollOpen(poll)) return c.json({ error: '締め切られた日程調整には通知できません' }, 400);
+    if (poll.reminded_at && Date.now() - new Date(poll.reminded_at).getTime() < SCHEDULE_REMIND_INTERVAL_MS) {
+      return c.json({ error: 'お知らせは1時間に1回まで送れます。少し時間をおいてください' }, 429);
+    }
+
+    const { data: rows } = await supabase
+      .from('schedule_poll_responses').select('user_id').eq('poll_id', poll.id).not('user_id', 'is', null);
+    const answered = new Set((rows || []).map((r: any) => r.user_id));
+    // 団体を抜けた人には送らない
+    const stillMembers = await filterScheduleTargets(supabase, organizationId, poll.target_user_ids || []);
+    if (typeof stillMembers === 'string') return c.json({ error: stillMembers }, 400);
+    const unanswered = stillMembers.filter((id) => !answered.has(id) && id !== user.id);
+    if (unanswered.length === 0) return c.json({ error: '未回答の人はいません' }, 400);
+
+    const now = new Date().toISOString();
+    await supabase.from('schedule_polls').update({ reminded_at: now }).eq('id', poll.id);
+    await notifySchedulePollTargets(supabase, poll, unanswered, { id: user.id, name: scheduleUserName(user) || 'メンバー' }, 'remind');
+    return c.json({ success: true, count: unanswered.length, remindedAt: now });
+  } catch (error) {
+    console.error('Remind poll error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// 削除: 作成者または管理者 (回答は外部キーの ON DELETE CASCADE で一緒に消える)
 app.delete("/make-server-04680042/organizations/:organizationId/schedule-polls/:pollId", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
     const organizationId = c.req.param('organizationId');
     const pollId = c.req.param('pollId');
     if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    if (!SCHEDULE_UUID_RE.test(pollId || '')) return c.json({ error: '日程調整が見つかりません' }, 404);
 
-    const supabase = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
-    );
+    const supabase = scheduleServiceClient();
     const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
     if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
-    const { data: membership } = await supabase
-      .from('organization_members').select('role')
-      .eq('user_id', user.id).eq('organization_id', organizationId).maybeSingle();
+    const membership = await getScheduleMembership(supabase, user.id, organizationId);
     if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
 
     const { data: poll } = await supabase
       .from('schedule_polls').select('id, created_by')
       .eq('id', pollId).eq('organization_id', organizationId).maybeSingle();
     if (!poll) return c.json({ error: '日程調整が見つかりません' }, 404);
-    if (poll.created_by !== user.id && membership.role !== 'admin' && membership.role !== 'attendance_manager') {
+    if (poll.created_by !== user.id && !isScheduleManagerRole(membership.role)) {
       return c.json({ error: '作成者または管理者のみ削除できます' }, 403);
     }
 
-    await supabase.from('schedule_poll_responses').delete().eq('poll_id', pollId);
     const { error: delErr } = await supabase.from('schedule_polls').delete().eq('id', pollId);
     if (delErr) { console.error('Delete poll error:', delErr); return c.json({ error: '削除に失敗しました' }, 500); }
     return c.json({ success: true });

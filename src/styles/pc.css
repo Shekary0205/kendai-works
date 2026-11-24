@@ -372,6 +372,12 @@ html.pc-layout .pc-cal-return{animation:kw-back var(--kw-mid) var(--kw-ease) bac
 .pc-eq-cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
 @media (max-width:1180px){.pc-eq-cols{grid-template-columns:minmax(0,1fr)}}
 
+/* 日程調整の詳細(PC): 左に結果の表とコメント、右に未回答と回答リンク */
+.pc-sched-cols{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;align-items:start}
+@media (max-width:1180px){.pc-sched-cols{grid-template-columns:minmax(0,1fr)}}
+.pc-sched-page.is-closing{animation:kw-full-out .18s ease-in both}
+@media (prefers-reduced-motion:reduce){.pc-sched-page.is-closing{animation:none}}
+
 /* ===== アンケート(PC) ===== */
 /* 作成: 左に名前と回答の設定(画面の中に留める)、右に質問 */
 .pc-sv-create{display:grid !important;grid-template-columns:minmax(0,5fr) minmax(0,7fr);column-gap:28px;align-items:start}
