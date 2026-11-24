@@ -1768,6 +1768,7 @@ export function Dashboard({
               initialShowTasks={showTasksOnCalendar}
               onShowTasksChange={setShowTasksOnCalendar}
               onModalOpenChange={setInCalendarModal}
+              isActive={activeTab === 'calendar' && !showMeetingMinutes && !showDeptMembers}
             />
           </div>
         </div>
