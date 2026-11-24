@@ -13,6 +13,10 @@ import { prefetch, endpoints, getCached, writeCache } from '../utils/dataCache';
 import { compareAcademic, academicRank } from '../utils/academicOrder';
 import { PastYearNote, withFiscalYear, type FiscalYearState } from './FiscalYear';
 import { AddToCalendarButton } from './AddToCalendar';
+import { TimePickerSheet, showTime, type TimeTab } from './TimePicker';
+
+// 予定の登録・編集で、時刻の行の右に置く押せる値
+const TIME_ROW_BTN: React.CSSProperties = { flex: 1, minWidth: 0, height: 44, textAlign: 'right', fontSize: 16, color: 'var(--kw-text)', cursor: 'pointer' };
 
 // 日付文字列（YYYY-MM-DD または ISO形式）をローカルタイムゾーンのDateオブジェクトに変換
 const parseDateString = (dateString: string): Date => {
@@ -2535,6 +2539,7 @@ function EventModal({ date, event, organizationId, organizationName, organizatio
   const [eventDate, setEventDate] = useState(event?.date || date || new Date());
   const [startTime, setStartTime] = useState(event?.startTime || '09:00');
   const [endTime, setEndTime] = useState(event?.endTime || '10:00');
+  const [timeTab, setTimeTab] = useState<TimeTab | null>(null);
   const [location, setLocation] = useState(event?.location || '');
   const [description, setDescription] = useState(event?.description || '');
   const [selectedParticipants, setSelectedParticipants] = useState<string[]>(
@@ -2646,13 +2651,15 @@ function EventModal({ date, event, organizationId, organizationName, organizatio
             </div>
             <div className="kw-form-row">
               <label>開始時刻</label>
-              <input type="time" aria-label="開始時刻" value={startTime} onChange={(e) => setStartTime(e.target.value)} required />
+              <button type="button" className="kw-time-field kw-num" aria-label={`開始時刻 ${showTime(startTime)}`} aria-haspopup="dialog" onClick={() => setTimeTab('start')} style={TIME_ROW_BTN}>{showTime(startTime)}</button>
             </div>
             <div className="kw-form-row">
               <label>終了時刻{endsNextDay && '（翌日）'}</label>
-              <input type="time" aria-label="終了時刻" value={endTime} onChange={(e) => setEndTime(e.target.value)} required />
+              <button type="button" className="kw-time-field kw-num" aria-label={`終了時刻 ${showTime(endTime)}`} aria-haspopup="dialog" onClick={() => setTimeTab('end')} style={TIME_ROW_BTN}>{showTime(endTime)}</button>
             </div>
           </div>
+          <TimePickerSheet open={timeTab !== null} onClose={() => setTimeTab(null)} range start={startTime} end={endTime} initialTab={timeTab || 'start'}
+            startLabel="開始" endLabel="終了" onDone={(s, e) => { setStartTime(s); setEndTime(e); }} />
           {sameStartEnd && (
             <p style={{ fontSize: 13, color: 'var(--kw-ng)', padding: '0 4px', marginTop: -12 }}>開始時刻と終了時刻が同じです。終了時刻を変更してください。</p>
           )}
