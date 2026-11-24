@@ -1591,7 +1591,8 @@ export function Dashboard({
                   </div>
                   <div className="kw-card">
                     <div className="kw-grid">
-                      {featureTiles.filter(t => t.key !== 'accounting').map(t => (
+                      {/* メニューでは「Google連携」の欄にあるので、Google認証はホームの一覧にだけ足す */}
+                      {[...featureTiles.filter(t => t.key !== 'accounting'), { key: 'googleAuth', label: 'Google認証', icon: KeyRound, badge: 0, onClick: () => setMoreSubView('googleAuth') }].map(t => (
                         <button key={t.key} className="kw-tile" onClick={t.onClick}>
                           <span className="kw-tile-ic"><t.icon /></span>
                           {t.label}
@@ -1692,12 +1693,15 @@ export function Dashboard({
             <div className="px-4 py-4 space-y-4">
               {/* 出席機能（全団体共通） */}
               <AttendanceSection organizationId={organizationId} currentUserId={userId} userRole={currentUserRole} />
+              {/* 機能の入口は出席のすぐ下(開催中のイベントが無いときは一番上) */}
+              <div className="kw" style={{ background: 'transparent', overflow: 'visible' }}>
+                {homeFeatures}
+              </div>
               {homeTodo}
               {homeGmail}
               {homeDrive}
-              <div className="kw" style={{ background: 'transparent', overflow: 'visible', gap: 28 }}>
+              <div className="kw" style={{ background: 'transparent', overflow: 'visible' }}>
                 {homeAnnouncements}
-                {homeFeatures}
               </div>
             </div>
             )}
