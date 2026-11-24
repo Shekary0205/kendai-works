@@ -115,6 +115,21 @@ interface ProjectManagementProps {
   isActive?: boolean;
 }
 
+
+/** タスクの完了・未完了を保存したあと、取得した一覧より画面の状態を優先する時間(通信の打ち切り20秒より長く) */
+const PENDING_TOGGLE_KEEP_MS = 25 * 1000;
+
+/** 案件一覧の中の1つのタスクの完了状態を変え、その案件の進捗も計算し直す */
+function setTaskCompletedIn(list: Project[], projectIdForTask: string, taskId: string, completed: boolean): Project[] {
+  return list.map(project => {
+    if (project.id !== projectIdForTask) return project;
+    if (!project.tasks?.some(t => t.id === taskId && t.completed !== completed)) return project;
+    const tasks = project.tasks.map(t => t.id === taskId ? { ...t, completed } : t);
+    const done = tasks.filter(t => t.completed).length;
+    return { ...project, tasks, progress: tasks.length > 0 ? Math.round((done / tasks.length) * 100) : 0 };
+  });
+}
+
 export function ProjectManagement({
   organizationName,
   organizationId,
@@ -236,6 +251,11 @@ export function ProjectManagement({
 
   const supabase = createClient();
 
+  // 完了・未完了を切り替えたタスク。送信中と保存後しばらく(送信前に始まった取得が届き終わるまで)は、
+  // 取得した一覧(切り替え前の状態のことがある)よりこちらを優先する。
+  // savedAt: 保存が終わった時刻(送信中は未設定)
+  const pendingTaskCompletedRef = useRef<Map<string, { projectId: string; completed: boolean; savedAt?: number }>>(new Map());
+
   // プロジェクト取得（キャッシュファースト）
   const fetchProjects = async () => {
     try {
@@ -245,7 +265,16 @@ export function ProjectManagement({
       const init = { headers: { 'Authorization': `Bearer ${session.access_token}` } };
       const apply = (result: any) => {
         if (result?.success) {
-          setProjects(result.projects || []);
+          let list: Project[] = result.projects || [];
+          pendingTaskCompletedRef.current.forEach(({ projectId: pid, completed, savedAt }, tid) => {
+            // 保存から時間がたてば、届いた一覧は保存後のものなので優先しなくてよい
+            if (savedAt !== undefined && Date.now() - savedAt > PENDING_TOGGLE_KEEP_MS) {
+              pendingTaskCompletedRef.current.delete(tid);
+              return;
+            }
+            list = setTaskCompletedIn(list, pid, tid, completed);
+          });
+          setProjects(list);
           setLoading(false);
         }
       };
@@ -549,42 +578,29 @@ export function ProjectManagement({
   };
 
   const toggleTaskCompleteInner = async (projectIdForTask: string, taskId: string, completed: boolean) => {
-    // 即座にローカルステートを更新（最適化UI）
-    setProjects(prevProjects => prevProjects.map(project => {
-      if (project.id !== projectIdForTask) return project;
+    // 画面とキャッシュの両方を同じ状態にそろえる。
+    // キャッシュを古いままにすると、タスク詳細を閉じたときの再取得で古い状態が一瞬戻り、
+    // チェックが外れて進捗バーが縮んでから、また伸びるように見える。
+    const apply = (value: boolean) => {
+      setProjects(prev => setTaskCompletedIn(prev, projectIdForTask, taskId, value));
+      updateCachedData<any>(projectsListUrl, (cur) => {
+        if (!cur?.projects) return cur;
+        return { ...cur, projects: setTaskCompletedIn(cur.projects, projectIdForTask, taskId, value) };
+      });
+    };
+    // 送信中は、そのあいだに届いた一覧(送信前の状態のもの)で上書きされないように覚えておく
+    pendingTaskCompletedRef.current.set(taskId, { projectId: projectIdForTask, completed });
+    apply(completed);
+    const rollback = (message: string) => {
+      pendingTaskCompletedRef.current.delete(taskId);
+      apply(!completed);
+      alert(message);
+      return false;
+    };
 
-      const updatedTasks = project.tasks.map(task =>
-        task.id === taskId ? { ...task, completed } : task
-      );
-
-      // 進捗を再計算
-      const completedCount = updatedTasks.filter(t => t.completed).length;
-      const progress = updatedTasks.length > 0
-        ? Math.round((completedCount / updatedTasks.length) * 100)
-        : 0;
-
-      return { ...project, tasks: updatedTasks, progress };
-    }));
-
-    // バックグラウンドでAPIを呼び出し
     try {
       const { data: { session } } = await supabase.auth.getSession();
-      if (!session) {
-        // セッションがない場合はロールバック
-        setProjects(prevProjects => prevProjects.map(project => {
-          if (project.id !== projectIdForTask) return project;
-          const updatedTasks = project.tasks.map(task =>
-            task.id === taskId ? { ...task, completed: !completed } : task
-          );
-          const completedCount = updatedTasks.filter(t => t.completed).length;
-          const progress = updatedTasks.length > 0
-            ? Math.round((completedCount / updatedTasks.length) * 100)
-            : 0;
-          return { ...project, tasks: updatedTasks, progress };
-        }));
-        alert('ログイン状態が切れています。再度ログインしてください');
-        return false;
-      }
+      if (!session) return rollback('ログイン状態が切れています。再度ログインしてください');
 
       const response = await fetch(
         `https://${projectId}.supabase.co/functions/v1/make-server-04680042/projects/${organizationId}/${projectIdForTask}/tasks/${taskId}`,
@@ -600,38 +616,15 @@ export function ProjectManagement({
 
       const result = await response.json().catch(() => ({}));
       if (!response.ok || !result.success) {
-        // APIエラー時はロールバック
-        setProjects(prevProjects => prevProjects.map(project => {
-          if (project.id !== projectIdForTask) return project;
-          const updatedTasks = project.tasks.map(task =>
-            task.id === taskId ? { ...task, completed: !completed } : task
-          );
-          const completedCount = updatedTasks.filter(t => t.completed).length;
-          const progress = updatedTasks.length > 0
-            ? Math.round((completedCount / updatedTasks.length) * 100)
-            : 0;
-          return { ...project, tasks: updatedTasks, progress };
-        }));
-        alert(result?.error || 'タスクの完了状態の更新に失敗しました。もう一度お試しください');
-        return false;
+        return rollback(result?.error || 'タスクの完了状態の更新に失敗しました。もう一度お試しください');
       }
+      pendingTaskCompletedRef.current.set(taskId, { projectId: projectIdForTask, completed, savedAt: Date.now() });
+      // 送信中に届いた一覧が古い状態をキャッシュに書いていても、保存できた状態に直しておく
+      apply(completed);
       return true;
     } catch (error) {
       console.error('Failed to toggle task:', error);
-      // エラー時はロールバック
-      setProjects(prevProjects => prevProjects.map(project => {
-        if (project.id !== projectIdForTask) return project;
-        const updatedTasks = project.tasks.map(task =>
-          task.id === taskId ? { ...task, completed: !completed } : task
-        );
-        const completedCount = updatedTasks.filter(t => t.completed).length;
-        const progress = updatedTasks.length > 0
-          ? Math.round((completedCount / updatedTasks.length) * 100)
-          : 0;
-        return { ...project, tasks: updatedTasks, progress };
-      }));
-      alert('タスクの完了状態の更新に失敗しました。通信状況を確認してもう一度お試しください');
-      return false;
+      return rollback('タスクの完了状態の更新に失敗しました。通信状況を確認してもう一度お試しください');
     }
   };
 

@@ -3362,11 +3362,10 @@ export function AccountingManagement({
       ['settlement_pending', 'settlement_review', 'settled'].includes(selectedExpense.status) ||
       (selectedExpense.status === 'delete_requested' && !!selectedExpense.approved_at);
     // 画面下の主な操作
-    const canApprove = canManage && selectedExpense.status === 'pending' && !isOwnBlocked(selectedExpense.created_by);
-    const approveBlocked = canManage && selectedExpense.status === 'pending' && isOwnBlocked(selectedExpense.created_by);
+    // 支出伺いは登録・編集・決算した本人でも、会計担当・管理者なら承認できる
+    const canApprove = canManage && selectedExpense.status === 'pending';
     const canSettle = isOwnerOrManager && selectedExpense.status === 'settlement_pending';
-    const reviewBlocked = canManage && selectedExpense.status === 'settlement_review' && (isOwnBlocked(selectedExpense.settled_by) || isOwnBlocked(selectedExpense.created_by));
-    const canReview = canManage && selectedExpense.status === 'settlement_review' && !reviewBlocked;
+    const canReview = canManage && selectedExpense.status === 'settlement_review';
     const canDecideDelete = isAdmin && selectedExpense.status === 'delete_requested';
     const settleChange = Math.max(0, purchaseRemaining);
     const noPurchases = purchases.length === 0;
@@ -3751,8 +3750,6 @@ export function AccountingManagement({
           )}
 
           {/* 自分が出した申請は別の人が承認する */}
-          {approveBlocked && <div className="kw-note"><Clock />別の管理者または会計担当の承認待ちです</div>}
-          {reviewBlocked && <div className="kw-note"><Clock />別の管理者または会計担当の承認待ちです</div>}
           {selectedExpense.status === 'delete_requested' && (!isAdmin || isOwnDeleteBlocked(selectedExpense.delete_requested_by)) && (
             <div className="kw-note"><Clock />{isAdmin ? '別の管理者の承認待ちです' : '削除申請中です'}</div>
           )}

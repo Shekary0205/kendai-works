@@ -1555,9 +1555,10 @@ export function Dashboard({
                         const readCount = announcementReadCounts[announcement.id] || 0;
                         return (
                           <button key={announcement.id} className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => handleOpenAnnouncementDetail(announcement)}>
-                            <span className={`kw-color ${getColorClass(announcement.color)}`} />
+                            {/* 通知の色は左の細い線で出す (丸だと右の未読の印と見分けにくいため)。未読だけ件名を太字にする */}
+                            <span className={`kw-color-bar ${getColorClass(announcement.color)}`} />
                             <span className="kw-row-main">
-                              <b className="kw-ellip">{announcement.title}</b>
+                              <b className="kw-ellip" style={readAnnouncementIds.has(announcement.id) ? { fontWeight: 500 } : { fontWeight: 700 }}>{announcement.title}</b>
                               <span>
                                 {formatAnnouncementTime(announcement.created_at)}
                                 {/* 既読人数は管理者のみ */}
@@ -1577,7 +1578,7 @@ export function Dashboard({
                       )}
                       {showPendingAnnouncements && currentUserRole === 'admin' && announcements.filter(a => !a.is_approved).map(announcement => (
                         <div key={announcement.id} className="kw-row">
-                          <span className={`kw-color ${getColorClass(announcement.color)}`} />
+                          <span className={`kw-color-bar ${getColorClass(announcement.color)}`} />
                           <button className="kw-row-main" style={{ textAlign: 'left' }} onClick={() => handleOpenAnnouncementDetail(announcement)}>
                             <b className="kw-ellip">{announcement.title}</b>
                             <span>{announcement.created_by_name}</span>
@@ -1977,7 +1978,7 @@ export function Dashboard({
           <div className="kw-sheet" style={{ gap: 16, maxHeight: '90%', paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
             <span className="kw-grab" />
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <span className={getColorClass(showAnnouncementDetail.color)} style={{ width: 12, height: 12, borderRadius: 999, flex: 'none' }} />
+              <span className={`kw-color-bar ${getColorClass(showAnnouncementDetail.color)}`} style={{ height: 24, alignSelf: 'center' }} />
               <h2 style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{showAnnouncementDetail.title}</h2>
               <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={() => setShowAnnouncementDetail(null)}><X /></button>
             </div>

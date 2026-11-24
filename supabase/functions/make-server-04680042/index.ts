@@ -18844,11 +18844,7 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/a
       return c.json({ error: '支出伺いが見つからないか、既に処理済みです。' }, 400);
     }
 
-    // 自分が出した支出伺いは承認できない（申請と承認を別の人が行う）
-    if (expense.created_by === user.id
-      && await hasOtherApprover(supabase, organizationId, user.id, ACCOUNTING_APPROVER_ROLES)) {
-      return c.json({ error: '自分が出した支出伺いは承認できません。別の管理者・会計担当が承認する必要があります。', code: 'SELF_APPROVAL' }, 403);
-    }
+    // 支出伺いは、登録・編集した本人でも会計担当・管理者なら承認できる（2026-11-24 シェカリさん決定）
 
     // 承認者が見ていた内容の版番号と違えば承認しない（見ていない修正内容を承認させない）
     const expected = await readOptionalBodyKey(c, 'expectedRevision');
@@ -19581,7 +19577,7 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/s
   }
 });
 
-// 決算承認 — 決算報告を承認して「決算済み」に反映（決算者本人は承認不可）
+// 決算承認 — 決算報告を承認して「決算済み」に反映（決算者本人も承認可）
 app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/settlement-approve', async (c) => {
   const organizationId = c.req.param('organizationId');
   const expenseId = c.req.param('expenseId');
@@ -19625,17 +19621,7 @@ app.post('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/s
       return c.json({ error: '決算承認待ちの支出伺いが見つかりません' }, 400);
     }
 
-    // 決算報告をした本人、支出伺いを出した本人は承認できない（承認できる人が本人しかいない団体を除く）
-    const isSelfSettlement = expense.settled_by === user.id || expense.created_by === user.id;
-    const otherSettlementApprover = isSelfSettlement
-      ? await hasOtherApprover(supabase, organizationId, user.id, ACCOUNTING_APPROVER_ROLES)
-      : true;
-    if (expense.settled_by === user.id && otherSettlementApprover) {
-      return c.json({ error: '自分が行った決算は承認できません。別の管理者・会計担当が承認する必要があります。', code: 'SELF_APPROVAL' }, 403);
-    }
-    if (expense.created_by === user.id && otherSettlementApprover) {
-      return c.json({ error: '自分が出した支出伺いの決算は承認できません。別の管理者・会計担当が承認する必要があります。', code: 'SELF_APPROVAL' }, 403);
-    }
+    // 決算報告をした本人・支出伺いを出した本人でも、会計担当・管理者なら承認できる（2026-11-24 シェカリさん決定）
 
     const approverName = user.user_metadata?.name || 'ユーザー';
     const settledAmount = Number(expense.settled_amount ?? expense.amount);
@@ -20395,8 +20381,8 @@ app.patch('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/
     const editorName = user.user_metadata?.name || 'ユーザー';
     const nowIso = new Date().toISOString();
 
-    // 決算済みの内容を変えたら「決算承認待ち」に戻し、修正した本人以外の承認を受け直す
-    // （修正者を決算者として記録するので、決算承認の本人チェックがそのまま効く）
+    // 決算済みの内容を変えたら「決算承認待ち」に戻し、承認を受け直す
+    // （修正者を決算者として記録する）
     const { data: updatedRows, error: updateError } = await supabase
       .from('expense_requests')
       .update({
