@@ -9,7 +9,7 @@
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronLeft, Search, Loader2, Check, Building2, Plus, Trash2, X } from 'lucide-react';
+import { ChevronLeft, Search, Loader2, Check, Building2, Plus, Trash2, X, Pencil } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { MemberSearchInput } from './MemberSearchInput';
@@ -62,9 +62,14 @@ export function DepartmentManagement({ organizationId, organizationName, current
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deletingDeptId, setDeletingDeptId] = useState<string | null>(null);
   const [confirmDeleteDept, setConfirmDeleteDept] = useState<DepartmentItem | null>(null);
+  // 部門名の変更
+  const [renameTarget, setRenameTarget] = useState<DepartmentItem | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [renaming, setRenaming] = useState(false);
   const isPc = usePcLayout();
   const createModal = useAnimatedModal(showCreateModal, () => setShowCreateModal(false));
   const deleteModal = useAnimatedModal(showDeleteModal, () => setShowDeleteModal(false));
+  const renameModal = useAnimatedModal(!!renameTarget, () => { if (!renaming) setRenameTarget(null); });
   const supabase = createClient();
   const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
   const isAdmin = currentUserRole === 'admin';
@@ -137,6 +142,38 @@ export function DepartmentManagement({ organizationId, organizationName, current
   const filteredMembers = useMemo(() => {
     return members.filter(m => memberMatchesQuery(m, searchQuery, studentIds));
   }, [members, searchQuery, studentIds]);
+
+  // 部門名の変更 (所属・ボード・案件の部門名もサーバー側でまとめて書き換わる)
+  const handleRenameDepartment = async () => {
+    const dept = renameTarget;
+    const name = renameValue.trim();
+    if (!dept || !name || renaming) return;
+    if (name === dept.name) { setRenameTarget(null); return; }
+    if (name.length > 30) { kwToast('部門名は30文字以内で入力してください', 'error'); return; }
+    if (departments.some(d => d.name === name && d.id !== dept.id)) { kwToast('同じ名前の部門がすでにあります', 'error'); return; }
+    try {
+      setRenaming(true);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) { kwToast('ログインセッションが切れています', 'error'); return; }
+      const res = await fetch(`${apiBase}/organizations/${organizationId}/department-list/${dept.id}`, {
+        method: 'PUT',
+        headers: { 'Authorization': `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      });
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok) { kwToast(result.error || '部門名の変更に失敗しました', 'error'); return; }
+      if (selectedDept === dept.name) setSelectedDept(name);
+      setRenameTarget(null);
+      kwToast(`「${dept.name}」を「${name}」に変更しました`);
+      await fetchData();
+      try { window.dispatchEvent(new CustomEvent('memberDepartmentsUpdated')); } catch {}
+    } catch (e) {
+      console.error('[Department] rename error:', e);
+      kwToast('部門名の変更に失敗しました', 'error');
+    } finally {
+      setRenaming(false);
+    }
+  };
 
   // 部門作成
   const handleCreateDepartment = async () => {
@@ -350,8 +387,16 @@ export function DepartmentManagement({ organizationId, organizationName, current
           {selectedDept && (
             <section className="kw-sec kw-swap" key={selectedDept}>
               <div className="kw-sec-h">
-                <h2>{selectedDept} のメンバー</h2>
-                <span className="kw-pill is-info">{deptCountMap.get(selectedDept) || 0}名所属中</span>
+                <h2 className="kw-ellip" style={{ minWidth: 0 }}>{selectedDept}</h2>
+                <span className="kw-pill is-info" style={{ flex: 'none' }}>{deptCountMap.get(selectedDept) || 0}人</span>
+                {isAdmin && (() => {
+                  const d = departments.find(x => x.name === selectedDept);
+                  return d ? (
+                    <button type="button" className="kw-btn is-secondary is-sm" style={{ background: 'var(--kw-surface)', marginLeft: 'auto', flex: 'none' }} onClick={() => { setRenameValue(d.name); setRenameTarget(d); }}>
+                      <Pencil />名前を変更
+                    </button>
+                  ) : null;
+                })()}
               </div>
 
               <MemberSearchInput value={searchQuery} onChange={setSearchQuery} placeholder="名前で検索..." />
@@ -410,6 +455,40 @@ export function DepartmentManagement({ organizationId, organizationName, current
           )}
         </main>
       </div>
+
+      {/* 部門名の変更シート */}
+      {renameModal.render && createPortal(
+        <div className={`kw${renameModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 200, background: 'transparent' }}>
+          <button className="kw-scrim" aria-label="閉じる" onClick={renameModal.requestClose} disabled={renaming} />
+          <div className="kw-sheet" style={sheetStyle}>
+            <span className="kw-grab" />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <h2 style={{ flex: 1 }}>部門名を変更</h2>
+              <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={renameModal.requestClose} disabled={renaming}><X /></button>
+            </div>
+            <div className="kw-field">
+              <div className="kw-label">新しい部門名</div>
+              <input
+                type="text"
+                className="kw-input"
+                value={renameValue}
+                onChange={(e) => setRenameValue(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) handleRenameDepartment(); }}
+                maxLength={30}
+                autoFocus
+              />
+              <div className="kw-hint">メンバーの所属や、ボード・案件の部門名も新しい名前に変わります。</div>
+            </div>
+            <button
+              className="kw-btn is-primary is-block"
+              onClick={handleRenameDepartment}
+              disabled={renaming || !renameValue.trim() || renameValue.trim() === renameTarget?.name}
+            >
+              {renaming && <Loader2 className="animate-spin" />}
+              変更する
+            </button>
+          </div>
+        </div>, document.body)}
 
       {/* 部門作成シート */}
       {createModal.render && createPortal(
