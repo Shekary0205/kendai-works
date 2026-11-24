@@ -25,11 +25,28 @@ export function fitWithin(width: number, height: number, maxEdge: number = MAX_I
 }
 
 /** 縮める対象にするかどうか (動く GIF や SVG は形が崩れるので対象外) */
-export function shouldCompress(file: { type: string; size: number }): boolean {
+export function shouldCompress(file: { type: string; size: number }, skipBelowBytes: number = SKIP_BELOW_BYTES): boolean {
   if (!file.type.startsWith('image/')) return false;
   if (file.type === 'image/gif' || file.type === 'image/svg+xml') return false;
-  return file.size >= SKIP_BELOW_BYTES;
+  return file.size >= skipBelowBytes;
 }
+
+/** 縮め方。用途ごとに大きさ・画質を変える */
+export type CompressOptions = {
+  /** 長い辺の上限 (px) */
+  maxEdge?: number;
+  /** JPEG の画質 (0〜1) */
+  quality?: number;
+  /** これより小さいファイルは縮めない (byte) */
+  skipBelowBytes?: number;
+};
+
+/** ボード・議事録の写真: 画面いっぱいに見ても粗くない大きさ */
+export const PHOTO_OPTIONS: CompressOptions = { maxEdge: MAX_IMAGE_EDGE, quality: JPEG_QUALITY, skipBelowBytes: SKIP_BELOW_BYTES };
+/** プロフィール画像: 丸いアイコン (大きくても 100px 程度) でしか出さないので小さくてよい */
+export const AVATAR_OPTIONS: CompressOptions = { maxEdge: 512, quality: 0.85, skipBelowBytes: 60 * 1024 };
+/** 領収書: 細かい文字や金額が読めるよう、写真より少し大きく・画質も高めに残す */
+export const RECEIPT_OPTIONS: CompressOptions = { maxEdge: 2000, quality: 0.85, skipBelowBytes: SKIP_BELOW_BYTES };
 
 function loadImage(file: File): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -46,12 +63,14 @@ function toJpegName(name: string): string {
   return `${base}.jpg`;
 }
 
-export async function compressImage(file: File): Promise<File> {
-  if (!shouldCompress(file)) return file;
+export async function compressImage(file: File, options: CompressOptions = PHOTO_OPTIONS): Promise<File> {
+  const maxEdge = options.maxEdge ?? MAX_IMAGE_EDGE;
+  const quality = options.quality ?? JPEG_QUALITY;
+  if (!shouldCompress(file, options.skipBelowBytes ?? SKIP_BELOW_BYTES)) return file;
   try {
     // 写真の向き (縦横) は、いまのブラウザでは描画時に自動で反映される
     const img = await loadImage(file);
-    const { width, height } = fitWithin(img.naturalWidth, img.naturalHeight);
+    const { width, height } = fitWithin(img.naturalWidth, img.naturalHeight, maxEdge);
     if (!width || !height) return file;
     const canvas = document.createElement('canvas');
     canvas.width = width;
@@ -62,7 +81,7 @@ export async function compressImage(file: File): Promise<File> {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, width, height);
     ctx.drawImage(img, 0, 0, width, height);
-    const blob: Blob | null = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', JPEG_QUALITY));
+    const blob: Blob | null = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
     if (!blob || blob.size >= file.size) return file;
     return new File([blob], toJpegName(file.name), { type: 'image/jpeg', lastModified: Date.now() });
   } catch (e) {
@@ -71,6 +90,6 @@ export async function compressImage(file: File): Promise<File> {
   }
 }
 
-export function compressImages(files: File[]): Promise<File[]> {
-  return Promise.all(files.map(compressImage));
+export function compressImages(files: File[], options: CompressOptions = PHOTO_OPTIONS): Promise<File[]> {
+  return Promise.all(files.map(f => compressImage(f, options)));
 }
