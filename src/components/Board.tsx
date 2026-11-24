@@ -19,6 +19,7 @@ import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { useIOSPWA } from '../hooks/useIOSPWA';
 import { usePcLayout } from '../hooks/usePcLayout';
+import { PcMenuButton } from './PcMenuButton';
 import { PastYearNote, type FiscalYearState } from './FiscalYear';
 
 interface BoardMember { id: string; name: string }
@@ -662,7 +663,19 @@ export function Board({
           <div className="pc-pane-head">
             <button type="button" className="pc-acc-back" style={{ margin: 0 }} onClick={() => setDetailPost(null)}><X />閉じる</button>
             <span style={{ flex: 1 }} />
-            {hasActions && <button type="button" className="kw-btn is-secondary is-sm" style={{ background: 'var(--kw-surface)' }} onClick={() => setShowActions(true)}>メニュー</button>}
+            {hasActions && (
+              <PcMenuButton
+                label="メニュー"
+                style={{ background: 'var(--kw-surface)' }}
+                items={[
+                  ...(isAdmin ? [{ label: p.pinned ? 'ピン留めを解除' : 'ピン留め', icon: <Pin />, onSelect: () => handleTogglePin(p) }] : []),
+                  ...(canEdit(p) ? [
+                    { label: '編集', icon: <Pencil />, onSelect: () => openEdit(p) },
+                    { label: '削除', icon: <Trash2 />, danger: true, onSelect: () => setDeleteTarget(p) },
+                  ] : []),
+                ]}
+              />
+            )}
           </div>
         ) : (
         <header className="kw-top is-sub" style={{ flex: 'none', maxWidth: 672, width: '100%', margin: '0 auto' }}>

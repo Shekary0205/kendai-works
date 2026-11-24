@@ -120,7 +120,7 @@
 :root[data-theme="win98"] .pc-nav-item.is-on::before{display:none}
 :root[data-theme="win98"] .pc-nav-item.is-on{background:#000080;color:#fff;box-shadow:var(--w98-sunken)}
 :root[data-theme="win98"] .pc-org{color:#000}
-:root[data-theme="win98"] .pc-menu{border-radius:0;box-shadow:var(--w98-window),2px 2px 0 #000}
+:root[data-theme="win98"] :is(.pc-menu,.kw-drop){border-radius:0;box-shadow:var(--w98-window),2px 2px 0 #000}
 :root[data-theme="win98"] .pc-tbl tbody tr:hover{background:#000080;color:#fff}
 
 /* =====================================================================
@@ -162,7 +162,7 @@
 :root[data-theme="kira8bit"] .kw-tabbar{box-shadow:0 -2px 0 0 var(--k8-ink),inset 0 4px 0 0 var(--k8-title)}
 /* PC */
 :root[data-theme="kira8bit"] .pc-nav-item.is-on{box-shadow:var(--k8-ring),3px 3px 0 0 var(--k8-ink)}
-:root[data-theme="kira8bit"] .pc-menu{border-radius:0;box-shadow:var(--k8-ring),4px 4px 0 0 var(--k8-lav)}
+:root[data-theme="kira8bit"] :is(.pc-menu,.kw-drop){border-radius:0;box-shadow:var(--k8-ring),4px 4px 0 0 var(--k8-lav)}
 /* 上のバー (PC の上のバーとスマホの画面上部): ピンクのタイトル帯。白い星を散らし、下は市松のドットと
    インクの線、ラベンダーの硬い影で 8bit の窓のふちにする */
 :root[data-theme="kira8bit"]{
@@ -259,3 +259,7 @@
 :root[data-theme="win98"] .kw-btn.is-text,:root[data-theme="win98"] .kw-more{color:#ffffff}
 :root[data-theme="win98"] :is(.kw-card,.kw-group,.kw-form,.kw-sheet,.kw-stat) :is(.kw-btn.is-text,.kw-more),
 :root[data-theme="win98"].pc-layout .kw.kw-full :is(.kw-btn.is-text,.kw-more){color:#000080}
+:root[data-theme="win98"] .kw-drop{background:#c0c0c0}
+:root[data-theme="win98"] .kw-drop button:not(.is-danger),:root[data-theme="win98"] .kw-drop button:not(.is-danger) svg{color:#000}
+:root[data-theme="win98"] .kw-drop button{border-radius:0}
+:root[data-theme="win98"] .kw-drop button:not(.is-danger):hover,:root[data-theme="win98"] .kw-drop button:not(.is-danger):hover svg{background:#000080;color:#fff}

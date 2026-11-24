@@ -117,11 +117,16 @@
 @media (max-width:1180px){.pc-proj > .kw-body,.pc-acc-form.is-split > .kw-body{display:flex;align-items:stretch}.pc-acc-detail > .kw-body,.pc-cols > .kw-body{columns:1}}
 
 /* ===== 左に一覧・右に中身(PC)。ボード・議事録で使う ===== */
-.pc-split{width:440px !important;max-width:100%}
-.pc-pane{position:fixed;top:72px;left:712px;right:0;bottom:0;width:auto;z-index:20;padding:10px 24px 0 8px;background:var(--kw-bg)}
+/* 左の一覧は、メニューを除いた幅の4割ほど(360〜600px)。右の本文はその残り */
+html.pc-layout{--pc-split-w:clamp(360px,calc((100vw - 272px) * .42),600px)}
+.pc-split{width:var(--pc-split-w,440px) !important;max-width:100%}
+.pc-pane{position:fixed;top:72px;left:calc(272px + var(--pc-split-w,440px));right:0;bottom:0;width:auto;z-index:20;padding:10px 24px 0 8px;background:var(--kw-bg)}
 .pc-pane.is-empty{display:grid;place-items:center;color:var(--kw-sub);font-size:15px}
 .pc-pane-head{flex:none;display:flex;align-items:center;gap:10px;min-height:52px;padding:0 16px}
-@media (max-width:1180px){.pc-split{width:360px !important}.pc-pane{left:632px}}
+/* 右の本文の写真は、画面の高さいっぱいにしない */
+.pc-pane .kw-card a > img{max-height:min(52vh,520px) !important}
+/* 横に送る絞り込みの列は、PC では折り返して全部見せる(マウスでは横に送りにくい) */
+html.pc-layout .kw-chips.is-scroll{flex-wrap:wrap;overflow:visible}
 
 /* ===== スケジュール(PC): 左に月の表、右に選んだ日の予定 ===== */
 .pc-cal{display:grid !important;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:20px 28px;align-items:start;max-width:1240px;margin:0 auto;padding:12px 16px 32px}
@@ -207,3 +212,12 @@ html.pc-layout .kw-sheet > .kw-scroll > .kw-cols > * + *{flex:2 1 0;border-left:
 /* .kw-full の上下の帯や本文に直接付いた横幅の上限(スマホ向け)を、広い窓では外す */
 html.pc-layout .kw-full.is-wide :is(.kw-top,.kw-body,.kw-actionbar){max-width:none !important}
 html.pc-layout .kw-full.is-wide > div{max-width:none !important}
+
+/* ===== ボタンのすぐ下に開くメニュー(PcMenuButton)。.kw の画面の中で使う ===== */
+.kw-drop-wrap{position:relative;display:inline-flex;flex:none}
+.kw-drop{position:absolute;top:calc(100% + 6px);right:0;min-width:200px;background:var(--kw-surface);color:var(--kw-text);border-radius:16px;padding:8px;box-shadow:0 12px 32px rgba(21,23,28,.16);display:flex;flex-direction:column;gap:2px;z-index:40;animation:kw-drop-in .12s ease both}
+.kw-drop button{height:44px;padding:0 14px;border-radius:10px;font-size:15px;font-weight:600;display:flex;align-items:center;gap:10px;white-space:nowrap;text-align:left}
+.kw-drop button svg{width:20px;height:20px;flex:none;color:var(--kw-mute,#8A909C)}
+.kw-drop button:hover{background:var(--kw-fill)}
+.kw-drop button.is-danger,.kw-drop button.is-danger svg{color:var(--kw-ng)}
+@keyframes kw-drop-in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
