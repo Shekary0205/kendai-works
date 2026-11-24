@@ -2831,7 +2831,7 @@ export function AccountingManagement({
           <p className="kw-sub" style={{ padding: '12px 18px' }}>予算項目がありません</p>
         ) : (
           <>
-            <button type="button" className={`pc-accws-b${view === 'list' ? ' is-on' : ''}`} aria-pressed={view === 'list'} onClick={() => { if (view !== 'list') window.history.back(); }}>
+            <button type="button" className={`pc-accws-b${view === 'list' ? ' is-on' : ''}`} aria-current={view === 'list' ? 'true' : undefined} onClick={() => { if (view !== 'list') window.history.back(); }}>
               <span className="pc-accws-b-top"><b>すべての予算項目</b><em className="kw-num">¥{orgRemaining.toLocaleString()}</em></span>
               <span className="pc-accws-b-sub kw-num">予算 ¥{orgTotalBudget.toLocaleString()} ・ 支出済 ¥{orgTotalSpent.toLocaleString()}</span>
             </button>
@@ -2841,7 +2841,7 @@ export function AccountingManagement({
               const on = view !== 'list' && selectedBudget?.id === item.id;
               const rate = item.budget_amount > 0 ? Math.min(100, Math.round((item.spent_amount / item.budget_amount) * 100)) : 0;
               return (
-                <button key={item.id} type="button" className={`pc-accws-b${on ? ' is-on' : ''}`} aria-pressed={on} onClick={() => (clickable ? openBudgetOnPc(item) : setBudgetSheet(item))}>
+                <button key={item.id} type="button" className={`pc-accws-b${on ? ' is-on' : ''}`} aria-current={on ? 'true' : undefined} onClick={() => (clickable ? openBudgetOnPc(item) : setBudgetSheet(item))}>
                   <span className="pc-accws-b-top">
                     <b>{item.name}</b>
                     <em className="kw-num" style={{ color: item.status !== 'approved' ? 'var(--kw-sub)' : item.remaining < 0 ? 'var(--kw-ng)' : undefined }}>{formatCurrency(item.status === 'approved' ? item.remaining : item.budget_amount)}</em>
@@ -4085,7 +4085,7 @@ export function AccountingManagement({
           {sideList.map((expense) => {
             const on = expense.id === selectedExpense.id;
             return (
-              <button key={expense.id} type="button" className={`pc-accws-b${on ? ' is-on' : ''}`} aria-pressed={on} onClick={() => { if (!on) openExpenseDetail(expense, true); }}>
+              <button key={expense.id} type="button" className={`pc-accws-b${on ? ' is-on' : ''}`} aria-current={on ? 'true' : undefined} onClick={() => { if (!on) openExpenseDetail(expense, true); }}>
                 <span className="pc-accws-b-top"><b>{expense.title}</b><em className="kw-num">{formatCurrency(expense.amount)}</em></span>
                 <span className="pc-accws-b-sub">{expenseStatusBadge(on ? selectedExpense : expense)}<span>{expense.created_by_name} ・ {formatDate(expense.created_at)}</span></span>
               </button>

@@ -1106,7 +1106,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
   };
 
   return (
-    <div className={`kw${isPc ? ' pc-cal' : ''}`} style={{ background: 'transparent', overflow: 'visible', gap: 20 }}>
+    <div className={`kw${isPc ? ' pc-cal' : ''}`} style={{ background: 'transparent', overflow: 'visible', gap: 20, visibility: isPc && showEventDetail && selectedEvent ? 'hidden' : undefined }}>
       <PastYearNote fiscal={fiscal} onOpen={onOpenFiscalYear} />
       {/* 月のカレンダー。日付を押すと下にその日の予定が出る */}
       <div className="kw-card" style={{ padding: '16px 12px 12px', gap: 8 }}>
@@ -2252,6 +2252,7 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
   const [showParticipants, setShowParticipants] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const supabase = createClient();
+  const isPc = usePcLayout();
 
   // 共有イベントでなく、他団体のイベントでなく、作成者が自分かadminの場合は編集可能
   const canEdit = !readOnly && !event.isShared && !event.fromOrganizationId && (!event.createdBy || event.createdBy === currentUserId || userRole === 'admin' || userRole === 'attendance_manager');
@@ -2281,6 +2282,86 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
   const orgIds = new Set((organizationMembers || []).map(m => m.id));
   const partIds = new Set((event.participants || []).map(p => p.id));
   const isEveryone = orgIds.size > 0 && partIds.size >= orgIds.size && [...orgIds].every(id => partIds.has(id));
+  // PC: 窓ではなく1画面を使う。左に予定の項目と出席、右に紐付いた議事録の本文
+  if (isPc) {
+    const hasParticipants = !!event.participants && event.participants.length > 0;
+    const ownEvent = !event.isShared && !event.fromOrganizationId;
+    return (
+      <div className="kw pc-pane pc-evpage">
+        <button type="button" className="pc-acc-back" style={{ margin: 0 }} onClick={onClose}><ChevronLeft />スケジュール</button>
+        <header className="pc-evpage-head">
+          <span className={`${event.color}`} style={{ width: 6, alignSelf: 'stretch', minHeight: 40, borderRadius: 3, flex: 'none' }} />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <h1 className="kw-ellip">{event.title}</h1>
+            <p className="kw-sub kw-ellip">
+              {formatEventDate(event.date)} {event.startTime}〜{event.endTime}{event.location ? ` ・ ${event.location}` : ''}
+              {event.isShared ? ` ・ ${event.sharedFrom}から共有` : ''}{event.fromOrganizationName ? ` ・ ${event.fromOrganizationName}のイベント` : ''}
+            </p>
+          </div>
+          {canEdit && (
+            <>
+              <button type="button" className="kw-btn is-danger" onClick={handleDelete} disabled={deleting}><Trash2 />削除</button>
+              <button type="button" className="kw-btn is-primary" onClick={onEdit}><Pencil />編集</button>
+            </>
+          )}
+        </header>
+        <div className={`pc-evpage-cols${ownEvent ? '' : ' is-single'}`}>
+          <aside className="pc-accws-pane pc-evpage-side">
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {kvRow('日付', formatEventDate(event.date))}
+              {kvRow('時間', `${event.startTime} 〜 ${event.endTime}`)}
+              {event.location && kvRow('場所', event.location)}
+              {event.participatingOrganizations && kvRow('参加団体', event.participatingOrganizations)}
+              {event.createdByName && kvRow('作成者', event.createdByName)}
+            </div>
+            {event.description && (
+              <section className="kw-sec">
+                <div className="kw-label">説明</div>
+                <p style={{ fontSize: 15, lineHeight: 1.8, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{event.description}</p>
+              </section>
+            )}
+            {hasParticipants && (
+              <section className="kw-sec">
+                <div className="kw-sec-h">
+                  <h2 style={{ fontSize: 17 }}>参加者 {isEveryone ? '全員' : `${event.participants.length}名`}</h2>
+                  {!isEveryone && (
+                    <button type="button" className="kw-more" onClick={() => setShowParticipants(v => !v)}>
+                      {showParticipants ? '参加者を隠す' : '参加者を見る'}
+                      <ChevronRight className="kw-chev" style={showParticipants ? { transform: 'rotate(90deg)' } : undefined} />
+                    </button>
+                  )}
+                </div>
+                {!isEveryone && showParticipants && (
+                  <div className="kw-chips kw-swap">
+                    {event.participants.map(participant => (
+                      <span key={participant.id} className={`kw-pill${participant.id === currentUserId ? ' is-info' : ''}`}>
+                        {participant.name}{participant.id === currentUserId && ' (自分)'}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+            {hasParticipants && (
+              <AttendanceStatusSection
+                eventId={event.id}
+                organizationId={organizationId}
+                organizationName={organizationName}
+                organizationMembers={organizationMembers}
+                participants={event.participants}
+                eventTitle={event.title}
+                eventDate={event.date}
+                eventStartTime={event.startTime}
+                eventEndTime={event.endTime}
+                userRole={readOnly || event.isShared || event.fromOrganizationId ? 'member' : userRole}
+              />
+            )}
+          </aside>
+          {ownEvent && <LinkedMinutesSection eventId={event.id} organizationId={organizationId} readOnly={readOnly} pane />}
+        </div>
+      </div>
+    );
+  }
   return (
     <div className={`kw${animModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'transparent' }}>
       <button className="kw-scrim" aria-label="閉じる" onClick={handleAnimatedClose} />
@@ -2681,10 +2762,23 @@ interface MinuteSummary {
   is_external?: boolean;
 }
 
-function LinkedMinutesSection({ eventId, organizationId, readOnly = false }: {
+// 議事録の本文の欄(議事録の画面のPC版と同じ見出しと順番)
+const MINUTE_BODY_SECTIONS: [string, string][] = [
+  ['今日の内容', 'today_content'],
+  ['完了した仕事', 'completed_work'],
+  ['進行中の仕事', 'in_progress_work'],
+  ['次回やること', 'next_actions'],
+  ['周知事項', 'announcements'],
+  ['質問・アイデア・やりたいこと', 'questions_ideas'],
+  ['自由記述', 'free_text'],
+];
+
+function LinkedMinutesSection({ eventId, organizationId, readOnly = false, pane = false }: {
   eventId: string;
   organizationId: string;
   readOnly?: boolean;
+  /** PCのイベント詳細の右側。紐付いた議事録の本文をその場で読める形で出す */
+  pane?: boolean;
 }) {
   const supabase = createClient();
   const linkedApiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/events/${organizationId}/${eventId}/linked-minutes`;
@@ -2824,6 +2918,24 @@ function LinkedMinutesSection({ eventId, organizationId, readOnly = false }: {
 
   const linkedIds = new Set(linked.map(m => m.minuteId));
 
+  // PCの右側: 紐付いた議事録の本文を取り、選んだ1件を出す
+  const [bodies, setBodies] = useState<Record<string, Record<string, any>>>({});
+  const [bodyError, setBodyError] = useState(false);
+  const [paneId, setPaneId] = useState<string | null>(null);
+  const linkedKey = linked.map(m => m.minuteId).join(',');
+  useEffect(() => {
+    if (!pane || !linkedKey) return;
+    let cancelled = false;
+    setBodyError(false);
+    (async () => {
+      const { data, error } = await supabase.from('meeting_minutes').select('*').in('id', linkedKey.split(','));
+      if (cancelled) return;
+      if (error) { setBodyError(true); return; }
+      setBodies(Object.fromEntries((data || []).map((row: any) => [row.id, row])));
+    })();
+    return () => { cancelled = true; };
+  }, [pane, linkedKey]);
+
   // カテゴリ一覧（重複排除・出現順）
   const allDepts = useMemo(() => {
     const seen = new Set<string>();
@@ -2845,56 +2957,8 @@ function LinkedMinutesSection({ eventId, organizationId, readOnly = false }: {
     return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
   };
 
-  return (
-    <section className="kw-sec">
-      <div className="kw-sec-h">
-        <h2 style={{ fontSize: 17 }}>関連議事録{linked.length > 0 ? ` ${linked.length}` : ''}</h2>
-        {!readOnly && (
-          <button className="kw-btn is-text" style={{ margin: '-8px -4px -8px 0' }} onClick={handleOpenPicker}>
-            <Plus />議事録を紐付ける
-          </button>
-        )}
-      </div>
-
-      {/* 紐付け済みリスト */}
-      {loadingLinked ? (
-        <div style={{ display: 'grid', placeItems: 'center', padding: 12 }}>
-          <Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} />
-        </div>
-      ) : (
-        <div className="kw-group" style={{ background: 'var(--kw-soft)' }}>
-          {linked.length === 0 && (
-            <div className="kw-row"><span className="kw-row-main"><span>紐付けられた議事録はありません</span></span></div>
-          )}
-          {linked.map(m => {
-            const isOpenable = !!(m.pdf_url || m.pdf_path || m.external_url);
-            const isOpening = openingId === m.minuteId;
-            const isUnlinking = unlinkingId === m.minuteId;
-            return (
-              <div key={m.linkId} className="kw-row">
-                <button
-                  className="kw-row-main"
-                  style={{ textAlign: 'left', flexDirection: 'row', alignItems: 'center', gap: 12 }}
-                  onClick={() => isOpenable && !isOpening && handleOpen(m)}
-                >
-                  <span className="kw-ic" style={{ background: 'var(--kw-surface)' }}>{m.is_external ? <ExternalLink /> : <FileText />}</span>
-                  <span className="kw-row-main">
-                    <b className="kw-ellip">{m.title}</b>
-                    <span>{formatDate(m.meeting_date)}　{m.department}</span>
-                  </span>
-                </button>
-                {isOpening && <Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} />}
-                {!readOnly && (
-                  <button className="kw-icon-btn is-bare" aria-label="紐付けを解除" onClick={() => handleUnlink(m.minuteId)} disabled={isUnlinking} style={{ color: '#8A909C', marginRight: -10 }}>
-                    {isUnlinking ? <Loader2 className="animate-spin" /> : <X />}
-                  </button>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
-
+  const pickerNode = (
+    <>
       {/* 議事録選択ピッカー */}
       {pickerModal.render && createPortal(
         <div className={`kw${pickerModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 60, background: 'transparent' }}>
@@ -2975,6 +3039,124 @@ function LinkedMinutesSection({ eventId, organizationId, readOnly = false }: {
         </div>,
         document.body
       )}
+    </>
+  );
+  if (pane) {
+    const current = linked.find(m => m.minuteId === paneId) || linked[0] || null;
+    const body = current ? bodies[current.minuteId] : null;
+    const shown = body && !current!.is_external ? MINUTE_BODY_SECTIONS.filter(([, key]) => typeof body[key] === 'string' && body[key].trim()) : [];
+    const isOpenable = !!current && !!(current.pdf_url || current.pdf_path || current.external_url);
+    return (
+      <section className="pc-accws-pane pc-evpage-min">
+        <div className="pc-evpage-tabs">
+          <h2>議事録</h2>
+          <div className="kw-chips" style={{ flex: 1, minWidth: 0 }}>
+            {linked.length > 1 && linked.map(m => (
+              <button key={m.linkId} type="button" className={`kw-chip${current?.minuteId === m.minuteId ? ' is-on' : ''}`} aria-pressed={current?.minuteId === m.minuteId} onClick={() => setPaneId(m.minuteId)}>
+                <span className="kw-ellip" style={{ maxWidth: 220 }}>{m.title}</span>
+              </button>
+            ))}
+          </div>
+          {!readOnly && <button type="button" className="kw-btn is-text" onClick={handleOpenPicker}><Plus />議事録を紐付ける</button>}
+        </div>
+        {loadingLinked ? (
+          <div style={{ display: 'grid', placeItems: 'center', padding: 40 }}><Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} /></div>
+        ) : !current ? (
+          <div className="pc-evpage-empty">
+            <span>紐付けられた議事録はありません</span>
+            {!readOnly && <button type="button" className="kw-btn is-tonal is-sm" onClick={handleOpenPicker}><Plus />議事録を紐付ける</button>}
+          </div>
+        ) : (
+          <div className="pc-evpage-body" key={current.minuteId}>
+            <div className="pc-evpage-mh">
+              <h3>{current.title}</h3>
+              {isOpenable && (
+                <button type="button" className="kw-btn is-secondary is-sm" disabled={openingId === current.minuteId} onClick={() => handleOpen(current)}>
+                  {openingId === current.minuteId ? <Loader2 className="animate-spin" /> : <ExternalLink />}{current.is_external ? 'ファイルを開く' : 'PDFを開く'}
+                </button>
+              )}
+              {!readOnly && (
+                <button type="button" className="kw-btn is-text is-sub" disabled={unlinkingId === current.minuteId} onClick={() => handleUnlink(current.minuteId)}>紐付けを外す</button>
+              )}
+            </div>
+            <p className="kw-sub kw-num" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              {current.department && <span className="kw-pill is-info">{current.department}</span>}
+              <span>{formatDate(current.meeting_date)}{body?.location ? ` ・ ${body.location}` : ''}{body?.created_by_name ? ` ・ 作成者: ${body.created_by_name}` : ''}</span>
+            </p>
+            {bodyError ? (
+              <p className="kw-sub" role="alert">議事録の本文を取得できませんでした</p>
+            ) : !body ? (
+              <div style={{ display: 'grid', placeItems: 'center', padding: 32 }}><Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} /></div>
+            ) : (
+              <>
+                {shown.map(([label, key]) => (
+                  <section key={key} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <h4>{label}</h4>
+                    <p style={{ fontSize: 16, lineHeight: 1.8, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{body[key]}</p>
+                  </section>
+                ))}
+                {current.is_external && <span className="kw-sub">外部ファイルとして登録された議事録です。「ファイルを開く」で見られます</span>}
+                {!current.is_external && shown.length === 0 && <span className="kw-sub">本文の記入はありません{isOpenable ? '。「PDFを開く」で見られます' : ''}</span>}
+                {!current.is_external && !!body.image_paths?.length && <span className="kw-sub">写真 {body.image_paths.length}枚はPDFで見られます</span>}
+              </>
+            )}
+          </div>
+        )}
+        {pickerNode}
+      </section>
+    );
+  }
+  return (
+    <section className="kw-sec">
+      <div className="kw-sec-h">
+        <h2 style={{ fontSize: 17 }}>関連議事録{linked.length > 0 ? ` ${linked.length}` : ''}</h2>
+        {!readOnly && (
+          <button className="kw-btn is-text" style={{ margin: '-8px -4px -8px 0' }} onClick={handleOpenPicker}>
+            <Plus />議事録を紐付ける
+          </button>
+        )}
+      </div>
+
+      {/* 紐付け済みリスト */}
+      {loadingLinked ? (
+        <div style={{ display: 'grid', placeItems: 'center', padding: 12 }}>
+          <Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} />
+        </div>
+      ) : (
+        <div className="kw-group" style={{ background: 'var(--kw-soft)' }}>
+          {linked.length === 0 && (
+            <div className="kw-row"><span className="kw-row-main"><span>紐付けられた議事録はありません</span></span></div>
+          )}
+          {linked.map(m => {
+            const isOpenable = !!(m.pdf_url || m.pdf_path || m.external_url);
+            const isOpening = openingId === m.minuteId;
+            const isUnlinking = unlinkingId === m.minuteId;
+            return (
+              <div key={m.linkId} className="kw-row">
+                <button
+                  className="kw-row-main"
+                  style={{ textAlign: 'left', flexDirection: 'row', alignItems: 'center', gap: 12 }}
+                  onClick={() => isOpenable && !isOpening && handleOpen(m)}
+                >
+                  <span className="kw-ic" style={{ background: 'var(--kw-surface)' }}>{m.is_external ? <ExternalLink /> : <FileText />}</span>
+                  <span className="kw-row-main">
+                    <b className="kw-ellip">{m.title}</b>
+                    <span>{formatDate(m.meeting_date)}　{m.department}</span>
+                  </span>
+                </button>
+                {isOpening && <Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} />}
+                {!readOnly && (
+                  <button className="kw-icon-btn is-bare" aria-label="紐付けを解除" onClick={() => handleUnlink(m.minuteId)} disabled={isUnlinking} style={{ color: '#8A909C', marginRight: -10 }}>
+                    {isUnlinking ? <Loader2 className="animate-spin" /> : <X />}
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {pickerNode}
     </section>
   );
 }
