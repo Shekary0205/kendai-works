@@ -228,6 +228,20 @@ html.pc-layout .kw-full.is-wide > div{max-width:none !important}
 .kw-drop button svg{width:20px;height:20px;flex:none;color:var(--kw-mute,#8A909C)}
 .kw-drop button:hover{background:var(--kw-fill)}
 .kw-drop button.is-danger,.kw-drop button.is-danger svg{color:var(--kw-ng)}
+/* スマホ版ヘッダーの団体名: 押すとすぐ下に所属団体の一覧が開く (OrgSwitchDropdown) */
+.kw-org-drop-wrap{position:relative;flex:0 1 auto;min-width:0;display:flex}
+.kw-org-drop-btn{flex:0 1 auto;min-width:0;display:flex;align-items:center;gap:4px;min-height:44px;text-align:left}
+.kw-top .kw-org-drop-btn h1{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kw-org-drop-btn svg{width:20px;height:20px;flex:none;transition:transform .16s ease}
+.kw-org-drop-btn svg.is-open{transform:rotate(180deg)}
+.kw-drop.kw-org-drop{left:0;right:auto;width:min(320px,calc(100vw - 32px));max-height:min(420px,60vh);overflow-y:auto;overscroll-behavior:contain}
+.kw-org-drop button{height:auto;min-height:52px;padding:6px 10px;gap:12px;flex:none;white-space:normal}
+.kw-org-drop button.is-on{color:var(--kw-tab-on);font-weight:700}
+.kw-org-drop .kw-org-drop-ic{width:36px;height:36px;font-size:15px;flex:none;display:grid;place-items:center}
+.kw-org-drop .kw-org-drop-ic.is-plain{color:var(--kw-mute,#8A909C)}
+.kw-org-drop-name{flex:1;min-width:0;line-height:1.35;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.kw-org-drop button svg.kw-org-drop-check{color:var(--kw-tab-on)}
+.kw-org-drop-sep{height:1px;background:var(--kw-line);margin:6px 8px;flex:none}
 @keyframes kw-drop-in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
 
 /* ===== 会計を1画面にまとめる(.pc-accws)。上に全体の残高、下に2列。列の中だけが送れる ===== */
