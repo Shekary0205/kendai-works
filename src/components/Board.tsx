@@ -705,7 +705,7 @@ export function Board({
                       src={u}
                       alt=""
                       style={p.image_urls!.length === 1
-                        ? { width: 'auto', maxWidth: '100%', height: 'auto', maxHeight: 'min(70vh, 640px)', margin: '0 auto', borderRadius: 14, display: 'block', background: 'var(--kw-fill)' }
+                        ? { width: 'auto', maxWidth: '100%', height: 'auto', maxHeight: 'min(65vh, 640px)', margin: '0 auto', borderRadius: 14, display: 'block', background: 'var(--kw-fill)' }
                         : { width: '100%', height: 200, objectFit: 'contain', borderRadius: 14, display: 'block', background: 'var(--kw-fill)' }}
                     />
                   </a>
