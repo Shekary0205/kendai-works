@@ -4095,7 +4095,11 @@ export function AccountingManagement({
     const sideList = sideRows.some(e => e.id === selectedExpense.id) ? sideRows : [selectedExpense, ...sideRows];
     return renderPcShell((
       <>
-        <div className="pc-accws-ph"><h2 className="kw-ellip">{fromBudget ? selectedBudget!.name : 'すべての支出伺い'}</h2><small>{sideList.length}件</small></div>
+        {/* 「閉じる」だけでは一覧へ戻れると分かりにくいので、左上に文字つきの「戻る」を置く(動きは「閉じる」と同じ) */}
+        <div className="pc-accws-ph pc-accws-ph-back">
+          <button type="button" className="pc-acc-back" title={fromBudget ? '予算項目の一覧に戻る' : '一覧に戻る'} onClick={() => window.history.back()}><ChevronLeft />戻る</button>
+          <h2 className="kw-ellip">{fromBudget ? selectedBudget!.name : 'すべての支出伺い'}</h2><small>{sideList.length}件</small>
+        </div>
         <div className="pc-accws-scroll">
           {sideList.map((expense) => {
             const on = expense.id === selectedExpense.id;

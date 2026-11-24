@@ -99,6 +99,8 @@
 .pc-acc-back{display:inline-flex;align-items:center;gap:4px;align-self:flex-start;height:40px;margin:4px 0 0 6px;padding:0 14px 0 8px;border-radius:999px;font-size:15px;font-weight:600;color:var(--kw-sub)}
 .pc-acc-back:hover{background:var(--kw-fill)}
 .pc-acc-back svg{width:20px;height:20px}
+.pc-accws-ph-back{gap:6px;padding-left:8px}
+.pc-accws-ph-back > .pc-acc-back{flex:none;align-self:center;height:36px;margin:0;padding:0 12px 0 6px;font-size:14px;color:var(--kw-p)}
 /* 支出伺いの詳細(PC): 中身を順番どおり左右2列に流す。下の主ボタンは右寄せ */
 .pc-acc-detail > .kw-body,.pc-cols > .kw-body{display:block;columns:2;column-gap:24px}
 .pc-acc-detail > .kw-body > *,.pc-cols > .kw-body > *{break-inside:avoid;margin-bottom:20px}
