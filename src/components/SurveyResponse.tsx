@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { ClipboardList, Loader2, CheckCircle, Lock, Check } from 'lucide-react';
 import { projectId, publicAnonKey } from '../utils/supabase/info';
+import { useKwToast } from './KwToast';
 
 interface SurveyResponseProps {
   token: string;
@@ -14,7 +15,7 @@ interface Question {
   options?: string[];
   required?: boolean;
 }
-interface Section { id: string; title: string; questions: Question[]; }
+interface Section { id: string; title: string; type?: string; questions: Question[]; }
 interface PublicSurvey {
   id: string;
   title: string;
@@ -77,16 +78,28 @@ export function SurveyResponse({ token, onExit }: SurveyResponseProps) {
     return { ...prev, [qid]: cur.includes(opt) ? cur.filter(o => o !== opt) : [...cur, opt] };
   });
 
+  const toast = useKwToast();
+  const [missingIds, setMissingIds] = useState<string[]>([]);
+  // 以前の日程調整セクションはこの画面では答えられないので出さない
+  const shownSections = (survey?.sections || []).filter(sec => sec.type !== 'schedule');
+
   const submit = async () => {
-    if (!survey?.anonymous && !name.trim()) { alert('お名前を入力してください'); return; }
-    // 必須チェック
-    for (const sec of survey?.sections || []) {
+    if (!survey?.anonymous && !name.trim()) { toast.show('お名前を入力してください', 'error'); return; }
+    // 必須チェック (未回答の質問に印を付けて、最初の1つまで送る)
+    const missing: string[] = [];
+    for (const sec of shownSections) {
       for (const q of sec.questions) {
         if (!q.required) continue;
         const a = answers[q.id];
-        const empty = a === undefined || a === '' || (Array.isArray(a) && a.length === 0);
-        if (empty) { alert(`「${q.question}」は必須です`); return; }
+        const empty = a === undefined || (typeof a === 'string' && a.trim() === '') || (Array.isArray(a) && a.length === 0);
+        if (empty) missing.push(q.id);
       }
+    }
+    setMissingIds(missing);
+    if (missing.length > 0) {
+      toast.show(`必須の質問が${missing.length}つ未回答です`, 'error');
+      document.getElementById(`psv-q-${missing[0]}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
     }
     setSubmitting(true);
     try {
@@ -97,12 +110,12 @@ export function SurveyResponse({ token, onExit }: SurveyResponseProps) {
       });
       const r = await res.json();
       if (res.ok && r.success) setSubmitted(true);
-      else if (res.status === 429) alert(r.error || '短時間に回答を送信しすぎです。しばらく時間をおいてからもう一度お試しください');
-      else if (res.status === 409) alert(r.error || 'この端末からは既に回答済みです');
-      else alert(r.error || '送信に失敗しました');
+      else if (res.status === 429) toast.show(r.error || '短時間に回答を送信しすぎです。しばらく時間をおいてからもう一度お試しください', 'error');
+      else if (res.status === 409) toast.show(r.error || 'この端末からは既に回答済みです', 'error');
+      else toast.show(r.error || '送信に失敗しました', 'error');
     } catch (e) {
       console.error('[SurveyResponse] submit error', e);
-      alert('送信に失敗しました');
+      toast.show('送信に失敗しました', 'error');
     } finally {
       setSubmitting(false);
     }
@@ -199,11 +212,11 @@ export function SurveyResponse({ token, onExit }: SurveyResponseProps) {
           )}
 
           {/* 設問 */}
-          {survey.sections.map(sec => (
+          {shownSections.map(sec => (
             <div key={sec.id} className="kw-sec">
-              {sec.title && <div className="kw-sec-h"><h2>{sec.title}</h2></div>}
+              {sec.title.trim() && !/^セクション\s*\d+$/.test(sec.title.trim()) && <div className="kw-sec-h"><h2>{sec.title}</h2></div>}
               {sec.questions.map(q => (
-                <div key={q.id} className="kw-card" style={{ gap: 12 }}>
+                <div key={q.id} id={`psv-q-${q.id}`} className="kw-card" style={{ gap: 12, boxShadow: missingIds.includes(q.id) ? 'inset 0 0 0 2px var(--kw-ng)' : undefined }}>
                   <div style={{ fontWeight: 600 }}>
                     {q.question}{q.required && <span className="kw-req">必須</span>}
                   </div>
@@ -233,7 +246,7 @@ export function SurveyResponse({ token, onExit }: SurveyResponseProps) {
 
           <button
             onClick={submit}
-            disabled={submitting || (!survey.anonymous && !name.trim())}
+            disabled={submitting}
             className="kw-btn is-primary is-block"
           >
             {submitting ? '送信中...' : '回答を送信'}
@@ -241,6 +254,7 @@ export function SurveyResponse({ token, onExit }: SurveyResponseProps) {
         </>
       )}
 
+      {toast.node}
       {onExit && (
         <div style={{ textAlign: 'center' }}>
           <button onClick={onExit} className="kw-btn is-text is-sub">アプリを開く</button>

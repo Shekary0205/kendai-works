@@ -367,3 +367,12 @@ html.pc-layout .pc-cal-return{animation:kw-back var(--kw-mid) var(--kw-ease) bac
 .pc-evpage-mh .kw-btn{height:38px;font-size:13px;padding:0 14px;flex:none}
 .pc-evpage-body h4{font-size:14px;font-weight:700;color:var(--kw-sub)}
 .pc-evpage-empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:var(--kw-sub);font-size:15px}
+
+/* ===== アンケート(PC) ===== */
+/* 作成: 左に名前と回答の設定(画面の中に留める)、右に質問 */
+.pc-sv-create{display:grid !important;grid-template-columns:minmax(0,5fr) minmax(0,7fr);column-gap:28px;align-items:start}
+.pc-sv-create > .pc-sv-create-side{grid-column:1;grid-row:1;position:sticky;top:16px}
+.pc-sv-create > .pc-sv-create-main{grid-column:2;grid-row:1}
+@media (max-width:1180px){.pc-sv-create{display:flex !important}.pc-sv-create > .pc-sv-create-side{position:static}}
+/* 結果: 右側が広いときは集計のカードを2列に並べる */
+.pc-sv-grid{display:grid !important;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));align-items:start}
