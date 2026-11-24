@@ -25,6 +25,7 @@ import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { usePcLayout } from '../hooks/usePcLayout';
 import { PcPageHead, pcWide } from './PcPageHead';
 import { PcMenuButton } from './PcMenuButton';
+import { kwToast } from '../utils/kwToast';
 
 interface Equipment {
   id: string;
@@ -145,6 +146,7 @@ export function EquipmentManagement({
   const [newCategoryName, setNewCategoryName] = useState('');
   const [addingCategory, setAddingCategory] = useState(false);
   const [deletingCategoryId, setDeletingCategoryId] = useState<string | null>(null);
+  const [categoryDeleteTarget, setCategoryDeleteTarget] = useState<EquipmentCategory | null>(null);
   const categoryApiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/equipment-categories/${organizationId}`;
   const [statusFilter, setStatusFilter] = useState<string>('all');
 
@@ -180,7 +182,7 @@ export function EquipmentManagement({
   useBackButtonClose(showAddModal, () => setShowAddModal(false));
   useBackButtonClose(showEditModal, () => {
     setShowEditModal(false);
-    setSelectedEquipment(null);
+    if (!showDetailModal) setSelectedEquipment(null);
   });
   // 開閉アニメーション付きモーダル（履歴・カテゴリ管理）
   const historyModal = useAnimatedModal(showHistoryModal, () => {
@@ -276,14 +278,14 @@ export function EquipmentManagement({
       });
       const result = await response.json();
       if (!response.ok) {
-        alert(result.error || 'カテゴリの追加に失敗しました');
+        kwToast(result.error || 'カテゴリの追加に失敗しました', 'error');
         return;
       }
       setNewCategoryName('');
       await fetchCategories();
     } catch (err) {
       console.error('Add equipment category error:', err);
-      alert('カテゴリの追加に失敗しました');
+      kwToast('カテゴリの追加に失敗しました', 'error');
     } finally {
       setAddingCategory(false);
     }
@@ -291,7 +293,7 @@ export function EquipmentManagement({
 
   // カテゴリ削除（管理者）
   const handleDeleteCategory = async (category: EquipmentCategory) => {
-    if (!confirm(`カテゴリ「${category.name}」を削除しますか？\n（この操作では既存の備品は削除されません）`)) return;
+    setCategoryDeleteTarget(null);
     setDeletingCategoryId(category.id);
     try {
       const supabase = createClient();
@@ -303,13 +305,13 @@ export function EquipmentManagement({
       });
       const result = await response.json();
       if (!response.ok) {
-        alert(result.error || 'カテゴリの削除に失敗しました');
+        kwToast(result.error || 'カテゴリの削除に失敗しました', 'error');
         return;
       }
       await fetchCategories();
     } catch (err) {
       console.error('Delete equipment category error:', err);
-      alert('カテゴリの削除に失敗しました');
+      kwToast('カテゴリの削除に失敗しました', 'error');
     } finally {
       setDeletingCategoryId(null);
     }
@@ -353,12 +355,12 @@ export function EquipmentManagement({
   // 備品を登録
   const handleAdd = async () => {
     if (!formData.name.trim()) {
-      alert('備品名を入力してください');
+      kwToast('備品名を入力してください', 'error');
       return;
     }
 
     if (formData.status === 'lending' && !formData.lendingTo.trim()) {
-      alert('貸し出し先団体を入力してください');
+      kwToast('貸し出し先団体を入力してください', 'error');
       return;
     }
 
@@ -369,7 +371,7 @@ export function EquipmentManagement({
       const { data: { session } } = await supabase.auth.getSession();
 
       if (!session?.access_token) {
-        alert('ログインセッションが切れています');
+        kwToast('ログインセッションが切れています', 'error');
         return;
       }
 
@@ -409,13 +411,13 @@ export function EquipmentManagement({
         setShowAddModal(false);
         resetForm();
         clearImageSelection();
-        alert('備品を登録しました');
+        kwToast('備品を登録しました');
       } else {
-        alert(`エラー: ${result.error}`);
+        kwToast(result.error || '操作に失敗しました', 'error');
       }
     } catch (err) {
       console.error('Add equipment error:', err);
-      alert('備品の登録に失敗しました');
+      kwToast('備品の登録に失敗しました', 'error');
     } finally {
       setIsSubmitting(false);
     }
@@ -425,12 +427,12 @@ export function EquipmentManagement({
   const handleEdit = async () => {
     if (!selectedEquipment) return;
     if (!formData.name.trim()) {
-      alert('備品名を入力してください');
+      kwToast('備品名を入力してください', 'error');
       return;
     }
 
     if (formData.status === 'lending' && !formData.lendingTo.trim()) {
-      alert('貸し出し先団体を入力してください');
+      kwToast('貸し出し先団体を入力してください', 'error');
       return;
     }
 
@@ -441,7 +443,7 @@ export function EquipmentManagement({
       const { data: { session } } = await supabase.auth.getSession();
 
       if (!session?.access_token) {
-        alert('ログインセッションが切れています');
+        kwToast('ログインセッションが切れています', 'error');
         return;
       }
 
@@ -486,16 +488,16 @@ export function EquipmentManagement({
           e.id === selectedEquipment.id ? updatedEquipment : e
         ));
         setShowEditModal(false);
-        setSelectedEquipment(null);
+        if (!showDetailModal) setSelectedEquipment(null);
         resetForm();
         clearImageSelection();
-        alert('備品を更新しました');
+        kwToast('備品を更新しました');
       } else {
-        alert(`エラー: ${result.error}`);
+        kwToast(result.error || '操作に失敗しました', 'error');
       }
     } catch (err) {
       console.error('Edit equipment error:', err);
-      alert('備品の更新に失敗しました');
+      kwToast('備品の更新に失敗しました', 'error');
     } finally {
       setIsSubmitting(false);
     }
@@ -512,7 +514,7 @@ export function EquipmentManagement({
       const { data: { session } } = await supabase.auth.getSession();
 
       if (!session?.access_token) {
-        alert('ログインセッションが切れています');
+        kwToast('ログインセッションが切れています', 'error');
         return;
       }
 
@@ -532,13 +534,13 @@ export function EquipmentManagement({
         setEquipment(equipment.filter(e => e.id !== deleteTarget.id));
         setShowDeleteConfirm(false);
         setDeleteTarget(null);
-        alert('備品を削除しました');
+        kwToast('備品を削除しました');
       } else {
-        alert(`エラー: ${result.error}`);
+        kwToast(result.error || '操作に失敗しました', 'error');
       }
     } catch (err) {
       console.error('Delete equipment error:', err);
-      alert('備品の削除に失敗しました');
+      kwToast('備品の削除に失敗しました', 'error');
     } finally {
       setIsDeleting(false);
     }
@@ -561,7 +563,7 @@ export function EquipmentManagement({
       const { data: { session } } = await supabase.auth.getSession();
 
       if (!session?.access_token) {
-        alert('ログインセッションが切れています');
+        kwToast('ログインセッションが切れています', 'error');
         return;
       }
 
@@ -591,17 +593,17 @@ export function EquipmentManagement({
         setLendingToInput('');
       } else if (response.status === 409) {
         // 他の人が先に状態を変更した: メッセージを出して最新の一覧を読み込み直す
-        alert(result.error || '他の人が先に状態を変更しました。画面を更新してください');
+        kwToast('ほかの人が先に状態を変更したため、最新の状態を読み込みました', 'error');
         setShowStatusDropdown(null);
         setShowLendingToInput(null);
         setLendingToInput('');
         await fetchEquipment();
       } else {
-        alert(`エラー: ${result.error}`);
+        kwToast(result.error || '操作に失敗しました', 'error');
       }
     } catch (err) {
       console.error('Quick status change error:', err);
-      alert('状態の更新に失敗しました');
+      kwToast('状態の更新に失敗しました', 'error');
     } finally {
       setIsUpdatingStatus(false);
     }
@@ -610,8 +612,13 @@ export function EquipmentManagement({
   // 履歴を取得
   const fetchHistory = async (item: Equipment) => {
     setHistoryEquipment(item);
-    setHistoryData([]);
     setShowHistoryModal(true);
+    await loadHistory(item);
+  };
+
+  // 履歴の中身だけを読み込む（PC版の詳細では右の列にそのまま出す）
+  const loadHistory = async (item: Equipment) => {
+    setHistoryData([]);
     setLoadingHistory(true);
 
     try {
@@ -619,7 +626,7 @@ export function EquipmentManagement({
       const { data: { session } } = await supabase.auth.getSession();
 
       if (!session?.access_token) {
-        alert('ログインセッションが切れています');
+        kwToast('ログインセッションが切れています', 'error');
         return;
       }
 
@@ -637,11 +644,11 @@ export function EquipmentManagement({
       if (response.ok && result.history) {
         setHistoryData(result.history);
       } else {
-        alert(`エラー: ${result.error}`);
+        kwToast(result.error || '操作に失敗しました', 'error');
       }
     } catch (err) {
       console.error('Fetch history error:', err);
-      alert('履歴の取得に失敗しました');
+      kwToast('履歴の取得に失敗しました', 'error');
     } finally {
       setLoadingHistory(false);
     }
@@ -769,7 +776,9 @@ export function EquipmentManagement({
 
   const handleEditFromDetail = () => {
     if (!selectedEquipment) return;
-    const target = selectedEquipment;
+    const target = equipment.find(e => e.id === selectedEquipment.id) || selectedEquipment;
+    // PC版は詳細を開いたまま、上に編集の窓を重ねる
+    if (isPc) { openEditModal(target); return; }
     // 詳細モーダルを戻るボタン経由で閉じる (history と同期させる)
     window.history.back();
     // popstate 処理を待ってから edit モーダルを開く
@@ -801,9 +810,18 @@ export function EquipmentManagement({
   });
 
   // 統計情報
-  const totalItems = equipment.reduce((sum, item) => sum + item.quantity, 0);
-  const availableCount = equipment.filter(e => e.status === 'available').length;
   const lendingCount = equipment.filter(e => e.status === 'lending').length;
+  const brokenCount = equipment.filter(e => e.status === 'broken').length;
+
+  // PC版の詳細を開いたとき（と、その備品が更新されたとき）に変更履歴を読み込む
+  const pcDetailId = isPc && showDetailModal ? selectedEquipment?.id ?? null : null;
+  const pcDetailUpdatedAt = pcDetailId ? equipment.find(e => e.id === pcDetailId)?.updated_at : undefined;
+  useEffect(() => {
+    if (!pcDetailId) return;
+    const item = equipment.find(e => e.id === pcDetailId);
+    if (item) loadHistory(item);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pcDetailId, pcDetailUpdatedAt]);
 
   // 日付フォーマット
   const formatDate = (dateString: string | null) => {
@@ -854,6 +872,11 @@ export function EquipmentManagement({
     );
   }
 
+  // PC版の備品詳細は窓でなく、この画面の中に1画面で出す（右の列に変更履歴）
+  const pcDetail = isPc && showDetailModal && selectedEquipment
+    ? (equipment.find(e => e.id === selectedEquipment.id) || selectedEquipment)
+    : null;
+
   const filterActive = categoryFilter !== 'all' || statusFilter !== 'all';
   const noFilter = !searchQuery && !filterActive;
 
@@ -868,6 +891,21 @@ export function EquipmentManagement({
 
   return (
     <div className="kw kw-enter" style={root}>
+      {pcDetail ? (
+        <PcEquipmentDetail
+          key={pcDetail.id}
+          equipment={pcDetail}
+          onBack={() => window.history.back()}
+          onEdit={handleEditFromDetail}
+          onDelete={handleDeleteFromDetail}
+          canDelete={canDeleteEquipment(pcDetail)}
+          onChangeStatus={() => { setShowStatusDropdown(pcDetail.id); setShowLendingToInput(null); }}
+          history={historyData}
+          loadingHistory={loadingHistory}
+          formatDate={formatDate}
+          formatPrice={formatPrice}
+        />
+      ) : (<>
       {header(
         isAdmin ? (
           <button className="kw-icon-btn" aria-label="カテゴリ管理" onClick={() => setShowCategoryModal(true)}><Tag /></button>
@@ -907,6 +945,19 @@ export function EquipmentManagement({
           ))}
         </div>
 
+        {/* 件数 */}
+        {equipment.length > 0 && (
+          <div className="kw-sub" style={{ display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap', fontSize: 13, padding: '0 4px', marginTop: -2 }}>
+            <span>
+              <b className="kw-num" style={{ fontSize: 15, color: 'var(--kw-text)' }}>{filteredEquipment.length}</b>件
+              {filteredEquipment.length !== equipment.length && <span>（全{equipment.length}件）</span>}
+            </span>
+            <span style={{ flex: 1 }} />
+            {lendingCount > 0 && <span>貸し出し中 <b className="kw-num" style={{ color: 'var(--kw-text)' }}>{lendingCount}</b>件</span>}
+            {brokenCount > 0 && <span>故障 <b className="kw-num" style={{ color: 'var(--kw-text)' }}>{brokenCount}</b>件</span>}
+          </div>
+        )}
+
         {filteredEquipment.length === 0 ? (
           <div className="kw-card" style={{ alignItems: 'center', textAlign: 'center', padding: '32px 20px' }}>
             <span className="kw-ic" style={{ width: 56, height: 56 }}><Package /></span>
@@ -938,20 +989,7 @@ export function EquipmentManagement({
                     <td className="is-num">{item.quantity}{item.unit}</td>
                     <td>{item.location || ''}</td>
                     <td>
-                      <button
-                        type="button"
-                        className={`kw-pill ${statusPill[item.status]}`}
-                        style={{ height: 32, padding: '0 12px' }}
-                        aria-label={`状態を変更（${statusLabels[item.status]}）`}
-                        disabled={isUpdatingStatus}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setShowStatusDropdown(item.id);
-                          setShowLendingToInput(null);
-                        }}
-                      >
-                        {statusLabels[item.status]}
-                      </button>
+                      <span className={`kw-pill ${statusPill[item.status]}`}>{statusLabels[item.status]}</span>
                       {item.status === 'lending' && item.lending_to && (
                         <span style={{ marginLeft: 10, fontSize: 13, color: 'var(--kw-p)' }}>{item.lending_to}</span>
                       )}
@@ -963,39 +1001,27 @@ export function EquipmentManagement({
           </div>
         ) : (
           <div className="kw-group kw-swap" key={`${categoryFilter}-${statusFilter}`}>
+            {/* 状態の変更は詳細の「状態を変更」から行う（一覧の札は表示だけ。押し間違いを防ぐ） */}
             {filteredEquipment.map((item) => (
-              <div key={item.id} className="kw-row">
-                <button
-                  type="button"
-                  className="kw-press"
-                  onClick={() => openDetailModal(item)}
-                  style={{ display: 'flex', alignItems: 'center', gap: 14, flex: 1, minWidth: 0, textAlign: 'left' }}
-                >
-                  <EquipmentThumb url={item.image_url} size={52} />
-                  <span className="kw-row-main">
-                    <b className="kw-ellip">{item.name}</b>
-                    <span className="kw-ellip">
-                      {[item.category, `${item.quantity}${item.unit}`, item.location].filter(Boolean).join(' ・ ')}
-                    </span>
-                    {item.status === 'lending' && item.lending_to && (
-                      <span className="kw-ellip" style={{ color: 'var(--kw-p)' }}>{item.lending_to}</span>
-                    )}
+              <button
+                key={item.id}
+                type="button"
+                className="kw-row"
+                onClick={() => openDetailModal(item)}
+                style={{ width: '100%', textAlign: 'left', gap: 14 }}
+              >
+                <EquipmentThumb url={item.image_url} size={52} />
+                <span className="kw-row-main">
+                  <b className="kw-ellip">{item.name}</b>
+                  <span className="kw-ellip">
+                    {[item.category, `${item.quantity}${item.unit}`, item.location].filter(Boolean).join(' ・ ')}
                   </span>
-                </button>
-                <button
-                  type="button"
-                  className={`kw-pill ${statusPill[item.status]}`}
-                  style={{ height: 32, padding: '0 12px' }}
-                  aria-label={`状態を変更（${statusLabels[item.status]}）`}
-                  disabled={isUpdatingStatus}
-                  onClick={() => {
-                    setShowStatusDropdown(item.id);
-                    setShowLendingToInput(null);
-                  }}
-                >
-                  {statusLabels[item.status]}
-                </button>
-              </div>
+                  {item.status === 'lending' && item.lending_to && (
+                    <span className="kw-ellip" style={{ color: 'var(--kw-p)' }}>{item.lending_to}</span>
+                  )}
+                </span>
+                <span className={`kw-pill ${statusPill[item.status]}`}>{statusLabels[item.status]}</span>
+              </button>
             ))}
           </div>
         )}
@@ -1014,6 +1040,7 @@ export function EquipmentManagement({
         </button>
       </div>
       )}
+      </>)}
 
       {/* 追加フォーム */}
       {showAddModal && (
@@ -1050,7 +1077,7 @@ export function EquipmentManagement({
           onSubmit={handleEdit}
           onClose={() => {
             setShowEditModal(false);
-            setSelectedEquipment(null);
+            if (!showDetailModal) setSelectedEquipment(null);
             resetForm();
             clearImageSelection();
           }}
@@ -1068,7 +1095,7 @@ export function EquipmentManagement({
       )}
 
       {/* 詳細（状態の変更は最新の一覧の値を表示する） */}
-      {showDetailModal && selectedEquipment && (
+      {!isPc && showDetailModal && selectedEquipment && (
         <DetailModal
           equipment={equipment.find(e => e.id === selectedEquipment.id) || selectedEquipment}
           onClose={() => {
@@ -1200,7 +1227,7 @@ export function EquipmentManagement({
                       className="kw-icon-btn is-bare"
                       style={{ color: 'var(--kw-ng)' }}
                       aria-label={`カテゴリ「${cat.name}」を削除`}
-                      onClick={() => handleDeleteCategory(cat)}
+                      onClick={() => setCategoryDeleteTarget(cat)}
                       disabled={deletingCategoryId === cat.id}
                     >
                       {deletingCategoryId === cat.id ? <Loader2 className="animate-spin" /> : <Trash2 />}
@@ -1212,6 +1239,17 @@ export function EquipmentManagement({
           </div>
         </div>
       , document.body)}
+
+      {/* カテゴリ削除の確認 */}
+      <ConfirmDialog
+        isOpen={!!categoryDeleteTarget}
+        title="カテゴリの削除"
+        message={`カテゴリ「${categoryDeleteTarget?.name ?? ''}」を削除しますか？\nこのカテゴリの備品は削除されません。`}
+        confirmText="削除する"
+        cancelText="キャンセル"
+        onConfirm={() => { if (categoryDeleteTarget) handleDeleteCategory(categoryDeleteTarget); }}
+        onCancel={() => setCategoryDeleteTarget(null)}
+      />
 
       {/* 削除確認ダイアログ */}
       <ConfirmDialog
@@ -1241,34 +1279,7 @@ export function EquipmentManagement({
               <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={historyModal.requestClose}><X /></button>
             </div>
             <div className="kw-scroll" style={{ gap: 12 }}>
-              {loadingHistory ? (
-                <div style={{ display: 'grid', placeItems: 'center', padding: 32, color: 'var(--kw-sub)' }}><Loader2 className="animate-spin" /></div>
-              ) : historyData.length === 0 ? (
-                <div style={{ display: 'grid', placeItems: 'center', gap: 8, padding: 32, color: 'var(--kw-sub)' }}>
-                  <History />
-                  <span>変更履歴がありません</span>
-                </div>
-              ) : historyData.map((history) => (
-                <div key={history.id} style={{ background: 'var(--kw-soft)', borderRadius: 20, padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                    <span className="kw-ic is-p"><Clock /></span>
-                    <span className="kw-row-main" style={{ minWidth: 0 }}>
-                      <b style={{ fontSize: 15, fontWeight: 600 }}>{history.changed_by_name}</b>
-                      <span style={{ fontSize: 13, color: 'var(--kw-sub)' }}>{new Date(history.created_at).toLocaleString('ja-JP')}</span>
-                    </span>
-                  </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    {history.changes.map((change, idx) => (
-                      <div key={idx} style={{ fontSize: 14, overflowWrap: 'anywhere' }}>
-                        <b style={{ fontWeight: 600 }}>{change.field_label}</b>
-                        <span style={{ color: 'var(--kw-ng)', textDecoration: 'line-through', marginLeft: 8 }}>{change.old_value}</span>
-                        <span style={{ margin: '0 6px', color: 'var(--kw-sub)' }}>→</span>
-                        <span style={{ color: 'var(--kw-ok)' }}>{change.new_value}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ))}
+              <HistoryList history={historyData} loading={loadingHistory} />
             </div>
           </div>
         </div>
@@ -1297,6 +1308,172 @@ function EquipmentThumb({ url, size }: { url: string | null; size: number }) {
         <Package />
       )}
     </span>
+  );
+}
+
+// 変更履歴の時刻（今年は「11月20日 12:00」、それより前は年も付ける）
+function formatHistoryTime(iso: string) {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  const hm = `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const md = `${d.getMonth() + 1}月${d.getDate()}日`;
+  return d.getFullYear() === new Date().getFullYear() ? `${md} ${hm}` : `${d.getFullYear()}年${md} ${hm}`;
+}
+
+// 変更履歴の一覧（スマホの窓と PC の右の列で共通）
+function HistoryList({ history, loading }: { history: EquipmentHistory[]; loading: boolean }) {
+  if (loading) {
+    return <div style={{ display: 'grid', placeItems: 'center', padding: 32, color: 'var(--kw-sub)' }}><Loader2 className="animate-spin" /></div>;
+  }
+  if (history.length === 0) {
+    return (
+      <div style={{ display: 'grid', placeItems: 'center', gap: 8, padding: 32, color: 'var(--kw-sub)' }}>
+        <History />
+        <span>変更履歴がありません</span>
+      </div>
+    );
+  }
+  return (
+    <>
+      {history.map((h) => (
+        <div key={h.id} style={{ background: 'var(--kw-soft)', borderRadius: 20, padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <span className="kw-ic is-p"><Clock /></span>
+            <span className="kw-row-main" style={{ minWidth: 0 }}>
+              <b style={{ fontSize: 15, fontWeight: 600 }}>{h.changed_by_name}</b>
+              <span className="kw-num" style={{ fontSize: 13, color: 'var(--kw-sub)' }}>{formatHistoryTime(h.created_at)}</span>
+            </span>
+          </div>
+          {h.changes.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {h.changes.map((change, idx) => (
+                <div key={idx} style={{ fontSize: 14, overflowWrap: 'anywhere' }}>
+                  <b style={{ fontWeight: 600 }}>{change.field_label}</b>
+                  <span style={{ color: 'var(--kw-ng)', textDecoration: 'line-through', marginLeft: 8 }}>{change.old_value}</span>
+                  <span style={{ margin: '0 6px', color: 'var(--kw-sub)' }}>→</span>
+                  <span style={{ color: 'var(--kw-ok)' }}>{change.new_value}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ))}
+    </>
+  );
+}
+
+// 備品の写真（あるときだけ大きく出す。押すと全画面で拡大）
+function EquipmentPhoto({ equipment, height }: { equipment: Equipment; height: number }) {
+  const [full, setFull] = useState(false);
+  if (!equipment.image_url) return null;
+  return (
+    <>
+      <button
+        type="button"
+        aria-label="写真を拡大"
+        onClick={() => setFull(true)}
+        style={{ height, borderRadius: 20, overflow: 'hidden', background: 'var(--kw-fill)', display: 'block', width: '100%', flex: 'none' }}
+      >
+        <img src={equipment.image_url} alt={equipment.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+      </button>
+      {full && createPortal(
+        <div
+          className="kw kw-swap"
+          style={{ position: 'fixed', inset: 0, zIndex: 70, background: '#000', display: 'grid', placeItems: 'center' }}
+          onClick={() => setFull(false)}
+        >
+          <button
+            onClick={() => setFull(false)}
+            className="kw-icon-btn"
+            aria-label="閉じる"
+            style={{ position: 'absolute', top: 'calc(12px + env(safe-area-inset-top, 0px))', right: 12, background: 'rgba(255,255,255,.2)', color: '#fff' }}
+          >
+            <X />
+          </button>
+          <img src={equipment.image_url} alt={equipment.name} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+        </div>
+      , document.body)}
+    </>
+  );
+}
+
+// 備品の中身（状態・名前・項目）。写真が無いときは名前の横に小さなアイコンを出す
+function EquipmentInfoCard({ equipment, formatDate, formatPrice, hideName }: { equipment: Equipment; hideName?: boolean; formatDate: (d: string | null) => string; formatPrice: (p: number | null) => string }) {
+  const kv = (label: string, value: React.ReactNode) => (
+    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, fontSize: 15 }}>
+      <span style={{ color: 'var(--kw-sub)', flex: 'none' }}>{label}</span>
+      <b className="kw-num" style={{ fontWeight: 600, textAlign: 'right', minWidth: 0, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>{value}</b>
+    </div>
+  );
+  return (
+    <div className="kw-card" style={{ gap: 16 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+        {!equipment.image_url && <EquipmentThumb url={null} size={56} />}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start', minWidth: 0 }}>
+          <span className={`kw-pill ${statusPill[equipment.status]}`}>{statusLabels[equipment.status]}</span>
+          {!hideName && <h2 style={{ fontSize: 22, lineHeight: 1.4, overflowWrap: 'anywhere' }}>{equipment.name}</h2>}
+        </div>
+      </div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {equipment.status === 'lending' && equipment.lending_to && kv('貸し出し先団体', equipment.lending_to)}
+        {kv('カテゴリ', equipment.category || '未設定')}
+        {kv('数量', `${equipment.quantity} ${equipment.unit}`)}
+        {kv('保管場所', equipment.location || '未設定')}
+        {kv('購入日', formatDate(equipment.purchase_date))}
+        {kv('購入価格', formatPrice(equipment.purchase_price))}
+        {equipment.notes && kv('備考', equipment.notes)}
+      </div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 14, borderTop: '1px solid var(--kw-line)', fontSize: 13, color: 'var(--kw-sub)' }}>
+        <span>登録日: {formatDate(equipment.created_at)}</span>
+        <span>更新日: {formatDate(equipment.updated_at)}</span>
+      </div>
+    </div>
+  );
+}
+
+// PC版の備品詳細（1画面。左に写真と中身、右に変更履歴）
+function PcEquipmentDetail({ equipment, onBack, onEdit, onDelete, canDelete, onChangeStatus, history, loadingHistory, formatDate, formatPrice }: {
+  equipment: Equipment;
+  onBack: () => void;
+  onEdit: () => void;
+  onDelete: () => void;
+  canDelete: boolean;
+  onChangeStatus: () => void;
+  history: EquipmentHistory[];
+  loadingHistory: boolean;
+  formatDate: (d: string | null) => string;
+  formatPrice: (p: number | null) => string;
+}) {
+  return (
+    <div className="kw-enter" style={{ display: 'flex', flexDirection: 'column' }}>
+      <PcPageHead title={equipment.name} backLabel="備品" onBack={onBack}>
+        {canDelete ? (
+          <PcMenuButton
+            label="メニュー"
+            className="kw-btn is-tonal"
+            items={[
+              { label: '編集', icon: <Pencil />, onSelect: onEdit },
+              { label: '削除', icon: <Trash2 />, danger: true, onSelect: onDelete },
+            ]}
+          />
+        ) : (
+          <button className="kw-btn is-tonal" onClick={onEdit}><Pencil />編集</button>
+        )}
+        <button className="kw-btn is-primary" onClick={onChangeStatus}>状態を変更</button>
+      </PcPageHead>
+      <main className="kw-body" style={{ paddingTop: 4 }}>
+        <div className="pc-eq-cols">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
+            <EquipmentPhoto equipment={equipment} height={280} />
+            <EquipmentInfoCard equipment={equipment} formatDate={formatDate} formatPrice={formatPrice} hideName />
+          </div>
+          <section className="kw-card" style={{ gap: 12, minWidth: 0 }}>
+            <h2 style={{ fontSize: 17, display: 'flex', alignItems: 'center', gap: 8 }}><History style={{ width: 20, height: 20 }} />変更履歴</h2>
+            <HistoryList history={history} loading={loadingHistory} />
+          </section>
+        </div>
+      </main>
+    </div>
   );
 }
 
@@ -1329,8 +1506,6 @@ interface DetailModalProps {
 }
 
 function DetailModal({ equipment, onClose, onEdit, onHistory, onDelete, canDelete, onChangeStatus, formatDate, formatPrice }: DetailModalProps) {
-  const [showFullImage, setShowFullImage] = useState(false);
-  const isPc = usePcLayout();
   const [menu, setMenu] = useState(false);
   const menuModal = useAnimatedModal(menu, () => setMenu(false));
   // 「…」を閉じて履歴の整合が取れてから、親の「詳細を閉じて次へ進む」処理を呼ぶ
@@ -1340,28 +1515,13 @@ function DetailModal({ equipment, onClose, onEdit, onHistory, onDelete, canDelet
   };
   const menuRow: React.CSSProperties = { width: '100%', textAlign: 'left' };
 
-  const kv = (label: string, value: React.ReactNode) => (
-    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, fontSize: 15 }}>
-      <span style={{ color: 'var(--kw-sub)', flex: 'none' }}>{label}</span>
-      <b className="kw-num" style={{ fontWeight: 600, textAlign: 'right', minWidth: 0, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>{value}</b>
-    </div>
-  );
 
   return (
     <FullScreen wide>
       <header className="kw-top is-sub">
         <button className="kw-icon-btn" aria-label="戻る" onClick={onClose}><ChevronLeft /></button>
         <h1>備品詳細</h1>
-        {canDelete && isPc ? (
-          <PcMenuButton
-            label="メニュー"
-            className="kw-btn is-tonal is-sm"
-            items={[
-              { label: '編集', icon: <Pencil />, onSelect: onEdit },
-              { label: '削除', icon: <Trash2 />, danger: true, onSelect: onDelete },
-            ]}
-          />
-        ) : canDelete ? (
+        {canDelete ? (
           <button className="kw-icon-btn" aria-label="この備品の操作" onClick={() => setMenu(true)}><MoreHorizontal /></button>
         ) : (
           <button className="kw-icon-btn" aria-label="編集" onClick={onEdit}><Pencil /></button>
@@ -1369,46 +1529,8 @@ function DetailModal({ equipment, onClose, onEdit, onHistory, onDelete, canDelet
       </header>
 
       <main className="kw-body" style={{ gap: 16 }}>
-        <div className="kw-cols is-even">
-        <div>
-        {/* 写真 */}
-        {equipment.image_url ? (
-          <button
-            type="button"
-            aria-label="写真を拡大"
-            onClick={() => setShowFullImage(true)}
-            style={{ height: 220, borderRadius: 20, overflow: 'hidden', background: 'var(--kw-fill)', display: 'block', width: '100%' }}
-          >
-            <img src={equipment.image_url} alt={equipment.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-          </button>
-        ) : (
-          <span style={{ height: 160, borderRadius: 20, background: 'var(--kw-fill)', color: '#A3A9B5', display: 'grid', placeItems: 'center', alignContent: 'center', gap: 6 }}>
-            <Package style={{ width: 48, height: 48, margin: '0 auto' }} />
-            <span className="kw-sub">写真なし</span>
-          </span>
-        )}
-
-        </div>
-        <div>
-        <div className="kw-card" style={{ gap: 16 }}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start' }}>
-            <span className={`kw-pill ${statusPill[equipment.status]}`}>{statusLabels[equipment.status]}</span>
-            <h2 style={{ fontSize: 22, lineHeight: 1.4, overflowWrap: 'anywhere' }}>{equipment.name}</h2>
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {equipment.status === 'lending' && equipment.lending_to && kv('貸し出し先団体', equipment.lending_to)}
-            {kv('カテゴリ', equipment.category || '未設定')}
-            {kv('数量', `${equipment.quantity} ${equipment.unit}`)}
-            {kv('保管場所', equipment.location || '未設定')}
-            {kv('購入日', formatDate(equipment.purchase_date))}
-            {kv('購入価格', formatPrice(equipment.purchase_price))}
-            {equipment.notes && kv('備考', equipment.notes)}
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 14, borderTop: '1px solid var(--kw-line)', fontSize: 13, color: 'var(--kw-sub)' }}>
-            <span>登録日: {formatDate(equipment.created_at)}</span>
-            <span>更新日: {formatDate(equipment.updated_at)}</span>
-          </div>
-        </div>
+        <EquipmentPhoto equipment={equipment} height={220} />
+        <EquipmentInfoCard equipment={equipment} formatDate={formatDate} formatPrice={formatPrice} />
 
         <div className="kw-group">
           <button type="button" className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={onHistory}>
@@ -1416,8 +1538,6 @@ function DetailModal({ equipment, onClose, onEdit, onHistory, onDelete, canDelet
             <span className="kw-row-main"><b>変更履歴</b></span>
             <ChevronRight className="kw-chev" />
           </button>
-        </div>
-        </div>
         </div>
       </main>
 
@@ -1445,24 +1565,6 @@ function DetailModal({ equipment, onClose, onEdit, onHistory, onDelete, canDelet
         </div>
       , document.body)}
 
-      {/* 画像フルスクリーン表示 */}
-      {showFullImage && equipment.image_url && createPortal(
-        <div
-          className="kw kw-swap"
-          style={{ position: 'fixed', inset: 0, zIndex: 70, background: '#000', display: 'grid', placeItems: 'center' }}
-          onClick={() => setShowFullImage(false)}
-        >
-          <button
-            onClick={() => setShowFullImage(false)}
-            className="kw-icon-btn"
-            aria-label="閉じる"
-            style={{ position: 'absolute', top: 'calc(12px + env(safe-area-inset-top, 0px))', right: 12, background: 'rgba(255,255,255,.2)', color: '#fff' }}
-          >
-            <X />
-          </button>
-          <img src={equipment.image_url} alt={equipment.name} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
-        </div>
-      , document.body)}
     </FullScreen>
   );
 }
