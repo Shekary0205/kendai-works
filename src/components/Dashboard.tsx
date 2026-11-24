@@ -22,8 +22,11 @@ import { AttendanceSection } from './AttendanceSection';
 import { MeetingMinutes } from './MeetingMinutes';
 import { DepartmentMembers } from './DepartmentMembers';
 import { GoogleDriveSettings } from './GoogleDriveSettings';
+<<<<<<< HEAD
 import { requestDriveNewFilesCheck } from '../utils/driveApi';
 import { isNativeApp } from '../utils/nativePushNotification';
+=======
+>>>>>>> e871be78c5d6f7b794ca02063812a8e241fd3605
 import { GoogleAuth } from './GoogleAuth';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -166,8 +169,13 @@ export function Dashboard({
 
   const _initialDrivePins = readDrivePinsCache();
   const [drivePins, setDrivePins] = useState<DrivePinHome[]>(_initialDrivePins);
+<<<<<<< HEAD
   // ホームのピンや通知から Drive 画面を開くときの、開くファイル・フォルダ
   const [driveInitialItem, setDriveInitialItem] = useState<string | null>(null);
+=======
+  // ピン経由で Drive 画面に遷移する際に target フォルダを指定
+  const [driveInitialFolder, setDriveInitialFolder] = useState<{ id: string; name: string } | null>(null);
+>>>>>>> e871be78c5d6f7b794ca02063812a8e241fd3605
 
   // 議事録/部門メンバーのオーバーレイの開閉は openHomeOverlay の実 history エントリ
   // ＋ handlePopState で管理する（modalHistory マーカーには載せない）。
@@ -1008,7 +1016,11 @@ export function Dashboard({
     } catch { /* ignore */ }
   }, []);
 
+<<<<<<< HEAD
   // Drive ピン留め一覧 (ホーム画面のカード用。ピンは自分だけのもの)。アプリ版では Drive を出さない
+=======
+  // Drive ピン留め一覧 (ホーム画面のカード用)
+>>>>>>> e871be78c5d6f7b794ca02063812a8e241fd3605
   const fetchDrivePins = useCallback(async () => {
     if (isNativeApp()) return;
     try {
@@ -1375,11 +1387,31 @@ export function Dashboard({
                   </section>
                 </div>
               );
+<<<<<<< HEAD
   const homeDrive = !isNativeApp() && drivePins.length > 0 && (
                 <section className="kw-sec">
                   <div className="kw-sec-h">
                     <h2>Drive のピン</h2>
                     <button className="kw-btn is-text" style={{ margin: '-8px -4px -8px 0' }} onClick={() => { setDriveInitialItem(null); setMoreSubView('drive'); }}>
+=======
+  const homeDrive = drivePins.length > 0 && (
+                <div className="bg-white rounded-xl shadow-sm p-4">
+                  <div className="flex items-center justify-between gap-2 mb-3">
+                    <div className="flex items-center gap-2">
+                      <div className="w-8 h-8 bg-amber-50 border border-amber-200 rounded-lg flex items-center justify-center">
+                        <HardDrive className="w-4 h-4 text-amber-600" />
+                      </div>
+                      <h3 className="text-gray-900 font-bold text-sm">ピン留め</h3>
+                      <span className="text-xs text-gray-500">{drivePins.length}件</span>
+                    </div>
+                    <button
+                      onClick={() => {
+                        setDriveInitialFolder(null);
+                        setMoreSubView('drive');
+                      }}
+                      className="text-xs text-blue-600 hover:text-blue-800 font-medium"
+                    >
+>>>>>>> e871be78c5d6f7b794ca02063812a8e241fd3605
                       Drive を開く
                     </button>
                   </div>
@@ -1695,7 +1727,11 @@ export function Dashboard({
                   <section className="kw-sec">
                     <div className="kw-label">Google連携</div>
                     <div className="kw-group">
+<<<<<<< HEAD
                       {([['drive', 'Google Drive'], ['googleAuth', 'Google認証']] as [MoreSubView, string][]).filter(([id]) => id !== 'drive' || !isNativeApp()).map(([id, label]) => (
+=======
+                      {([['drive', 'Google Drive'], ['googleAuth', 'Google認証']] as [MoreSubView, string][]).map(([id, label]) => (
+>>>>>>> e871be78c5d6f7b794ca02063812a8e241fd3605
                         <button key={id} className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => setMoreSubView(id)}>
                           <span className="kw-row-main"><b>{label}</b></span>
                           <ChevronRight className="kw-chev" />
