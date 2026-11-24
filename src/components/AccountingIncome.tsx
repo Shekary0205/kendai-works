@@ -10,6 +10,7 @@ import { createPortal } from 'react-dom';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { usePcLayout } from '../hooks/usePcLayout';
 import { PcPageHead, pcWide } from './PcPageHead';
+import { PcMenuButton } from './PcMenuButton';
 import { getCached, updateCachedData, writeCache } from '../utils/dataCache';
 import { authedFetch } from '../utils/authedFetch';
 
@@ -859,7 +860,19 @@ export function IncomeDetailView({ rootRef, report, canManage, canEdit, canDelet
     <div ref={rootRef} key="acc-incomeDetail" className={`kw kw-enter${isPc ? ' pc-acc-form' : ''}`} style={isPc ? pcWide(incRoot, 880) : incRoot}>
       {isPc ? (
         <PcPageHead title="収入報告" backLabel="収入" onBack={onBack}>
-          {hasMenu && <button type="button" className="kw-btn is-secondary" style={{ background: 'var(--kw-surface)' }} onClick={() => setMenu(true)} disabled={busy}>そのほかの操作</button>}
+          {hasMenu && (
+            <PcMenuButton
+              label="メニュー"
+              className="kw-btn is-secondary"
+              style={{ background: 'var(--kw-surface)' }}
+              disabled={busy}
+              items={[
+                ...(canUnconfirm ? [{ label: '入金確認を取り消す', icon: <RotateCcw style={{ width: 20, height: 20, flex: 'none' }} />, onSelect: onUnconfirm }] : []),
+                ...(canEdit ? [{ label: '編集', icon: <Pencil style={{ width: 20, height: 20, flex: 'none' }} />, onSelect: onEdit }] : []),
+                ...(canDelete ? [{ label: '削除', icon: <Trash2 style={{ width: 20, height: 20, flex: 'none' }} />, danger: true, onSelect: onDelete }] : []),
+              ]}
+            />
+          )}
         </PcPageHead>
       ) : (
       <header className="kw-top is-sub" style={incTop}>

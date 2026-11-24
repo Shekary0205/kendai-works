@@ -8,6 +8,7 @@ import { compressImages, RECEIPT_OPTIONS } from '../utils/imageCompress';
 import { useScrollMemory } from '../hooks/useScrollMemory';
 import { usePcLayout } from '../hooks/usePcLayout';
 import { PcPageHead, pcWide } from './PcPageHead';
+import { PcMenuButton } from './PcMenuButton';
 import { createPortal } from 'react-dom';
 import { withExplicitFiscalYear, PastYearNote, type FiscalYearState } from './FiscalYear';
 import { isPastYearOperationAllowed } from '../utils/fiscalYearRules';
@@ -2705,7 +2706,7 @@ export function AccountingManagement({
                             <td className="is-num"><b style={{ color: item.remaining < 0 ? 'var(--kw-ng)' : undefined }}>{item.status === 'approved' ? formatCurrency(item.remaining) : ''}</b></td>
                             <td style={{ textAlign: 'right' }}>
                               {hasMenu ? (
-                                <button type="button" className="kw-btn is-secondary is-sm" aria-label={`${item.name} の操作`} onClick={(e) => { e.stopPropagation(); setBudgetSheet(item); }}>操作</button>
+                                <button type="button" className="kw-btn is-secondary is-sm" aria-label={`${item.name} の詳細`} onClick={(e) => { e.stopPropagation(); setBudgetSheet(item); }}>詳細</button>
                               ) : (
                                 <ChevronRight style={{ width: 18, height: 18, color: '#A3A9B5', display: 'inline-block' }} />
                               )}
@@ -3389,7 +3390,17 @@ export function AccountingManagement({
             <header className="pc-acc-head">
               <h1>支出伺い詳細</h1>
               {hasMenu && (
-                <button type="button" className="kw-btn is-secondary" style={{ background: 'var(--kw-surface)' }} onClick={() => setExpenseMenu(true)}>そのほかの操作</button>
+                <PcMenuButton
+                  label="メニュー"
+                  className="kw-btn is-secondary"
+                  style={{ background: 'var(--kw-surface)' }}
+                  items={[
+                    ...(menuEdit ? [{ label: '編集して再提出', icon: <Pencil style={{ width: 20, height: 20, flex: 'none' }} />, onSelect: () => startEditExpense(selectedExpense) }] : []),
+                    ...(menuCancelApproval ? [{ label: '承認を取り消す', icon: <RotateCcw style={{ width: 20, height: 20, flex: 'none' }} />, onSelect: () => handleCancelApproval(selectedExpense.id) }] : []),
+                    ...(menuRequestDelete ? [{ label: '削除申請', icon: <Trash2 style={{ width: 20, height: 20, flex: 'none' }} />, danger: true, onSelect: () => handleRequestDelete(selectedExpense.id) }] : []),
+                    ...(menuDeleteRejected ? [{ label: 'この支出伺いを削除', icon: <Trash2 style={{ width: 20, height: 20, flex: 'none' }} />, danger: true, onSelect: () => handleDeleteRejectedExpense(selectedExpense.id) }] : []),
+                  ]}
+                />
               )}
             </header>
           </>

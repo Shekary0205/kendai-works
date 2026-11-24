@@ -6,6 +6,7 @@ import { projectId, publicAnonKey } from '../utils/supabase/info';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { usePcLayout } from '../hooks/usePcLayout';
 import { PcPageHead, pcWide } from './PcPageHead';
+import { PcMenuButton } from './PcMenuButton';
 import {
   ScheduleResultsMatrix, ScheduleResponseForm, Candidate, PollResponse, Mark,
   loadMyEditTokens, saveMyEditToken, removeMyEditToken, loadLegacyResponseId, clearLegacyResponseId,
@@ -466,7 +467,14 @@ export function ScheduleAdjustment({ organizationName, organizationId, currentUs
         {isPc ? (
           <PcPageHead title={selected.title} backLabel="日程調整" onBack={backToList}>
             {canManage && (
-              <button className="kw-btn is-tonal" onClick={() => setShowMenu(true)}>そのほかの操作</button>
+              <PcMenuButton
+                label="メニュー"
+                className="kw-btn is-tonal"
+                items={[
+                  { label: selected.status === 'active' ? '締め切る' : '再開する', icon: selected.status === 'active' ? <Lock /> : <Unlock />, onSelect: () => handleToggleStatus(selected) },
+                  { label: '削除', icon: <Trash2 />, danger: true, onSelect: () => handleDeletePoll(selected) },
+                ]}
+              />
             )}
             <button onClick={() => handleCopy(selected)} className="kw-btn is-primary">
               <Link2 />{copiedId === selected.id ? 'コピー済み' : '回答リンクをコピー'}

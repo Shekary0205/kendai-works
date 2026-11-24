@@ -8,6 +8,7 @@ import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { usePcLayout } from '../hooks/usePcLayout';
 import { PcPageHead, pcWide } from './PcPageHead';
+import { PcMenuButton } from './PcMenuButton';
 
 interface Member {
   id: string;
@@ -698,7 +699,7 @@ export function ManualManagement({
             <span className="kw-sub">「マニュアルを追加」から追加できます</span>
           </div>
         ) : isPc ? (
-          <div className="kw-card" style={{ padding: 0, overflow: 'hidden' }}>
+          <div className="kw-card" style={{ padding: 0, overflow: 'visible' }}>
             <table className="pc-tbl">
               <thead>
                 <tr><th style={{ width: '38%' }}>タイトル</th><th>カテゴリ</th><th>公開範囲</th><th>追加した人</th><th>追加日</th><th /></tr>
@@ -724,17 +725,18 @@ export function ManualManagement({
                       <td style={{ whiteSpace: 'nowrap' }}>{manual.createdByName}</td>
                       <td className="kw-num" style={{ whiteSpace: 'nowrap' }}>{formatDate(manual.created_at)}</td>
                       <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                        <button
-                          className="kw-btn is-tonal is-sm"
-                          disabled={downloading === manual.id}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setMenuTarget(manual);
-                            setShowMenu(true);
-                          }}
-                        >
-                          {downloading === manual.id ? <Loader2 className="animate-spin" /> : null}そのほかの操作
-                        </button>
+<span onClick={(e) => e.stopPropagation()} style={{ display: 'inline-flex' }}>
+                          <PcMenuButton
+                            label="メニュー"
+                            className="kw-btn is-tonal is-sm"
+                            disabled={downloading === manual.id}
+                            items={[
+                              { label: 'PDFを表示', icon: <Eye />, onSelect: () => handleViewPdf(manual) },
+                              { label: 'ダウンロード', icon: <Download />, onSelect: () => handleDownload(manual) },
+                              ...((manual.created_by === currentUserId || currentUserRole === 'admin') ? [{ label: '削除', icon: <Trash2 />, danger: true, onSelect: () => { setDeleteTarget(manual); setShowDeleteConfirm(true); } }] : []),
+                            ]}
+                          />
+                        </span>
                       </td>
                     </tr>
                   );
