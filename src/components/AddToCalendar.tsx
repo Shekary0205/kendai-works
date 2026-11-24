@@ -1,5 +1,8 @@
 import React, { useState } from 'react';
-import { CalendarPlus, ChevronRight, FileDown } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { CalendarPlus, FileDown } from 'lucide-react';
+import { useAnimatedModal } from '../hooks/useAnimatedModal';
+import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { PcMenuButton } from './PcMenuButton';
 import { kwToast } from '../utils/kwToast';
 import {
@@ -32,8 +35,10 @@ async function run(fn: () => Promise<void>, failMessage: string) {
 
 /**
  * 予定の詳細に置く「カレンダーに追加」。
- * - Android アプリ(新しい版): 端末のカレンダーの「新しい予定」画面をそのまま開く
- * - それ以外: 「Googleカレンダー」と「iPhone・PCなどのカレンダー(予定ファイル)」から選ぶ
+ * - PC: 見出しの右のメニューで「Googleカレンダー」「iPhone・PCなどのカレンダー(予定ファイル)」から選ぶ
+ * - スマホ: 押すと画面の中央に窓を出し、「Googleカレンダー」「カレンダー」「戻る」から選ぶ。
+ *   「カレンダー」は、Android アプリ(新しい版)では端末のカレンダーの「新しい予定」画面を開き、
+ *   それ以外では予定ファイル(.ics)を渡す
  */
 export function AddToCalendarButton({ event, pc = false }: { event: CalendarEventInput; pc?: boolean }) {
   const [open, setOpen] = useState(false);
@@ -53,31 +58,64 @@ export function AddToCalendarButton({ event, pc = false }: { event: CalendarEven
     );
   }
 
-  const onMain = async () => {
+  return (
+    <>
+      <button type="button" className="kw-btn is-secondary" style={{ width: '100%' }} aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        <CalendarPlus />カレンダーに追加
+      </button>
+      <AddToCalendarDialog event={event} isOpen={open} onClose={() => setOpen(false)} onGoogle={google} onIcs={ics} />
+    </>
+  );
+}
+
+const WEEK = ['日', '月', '火', '水', '木', '金', '土'];
+
+/** スマホ用: 「Googleカレンダー」「カレンダー」「戻る」の3つのボタンを持つ窓 */
+function AddToCalendarDialog({ event, isOpen, onClose, onGoogle, onIcs }: {
+  event: CalendarEventInput;
+  isOpen: boolean;
+  onClose: () => void;
+  onGoogle: () => void;
+  onIcs: () => void;
+}) {
+  const { render, closing, requestClose } = useAnimatedModal(isOpen, onClose);
+  useBackButtonClose(isOpen, requestClose);
+  if (!render) return null;
+
+  const pick = (fn: () => void | Promise<void>) => { requestClose(); fn(); };
+  const device = async () => {
     if (canOpenDeviceCalendar()) {
       try {
         await openDeviceCalendar(event);
         return;
       } catch (e) {
-        // カレンダーアプリが無い端末などは、選ぶ画面に切り替える
+        // カレンダーアプリが無い端末などは、予定ファイルに切り替える
         console.error('[AddToCalendar] device calendar', e);
       }
     }
-    setOpen(o => !o);
+    onIcs();
   };
+  const d = event.date;
+  const when = `${d.getMonth() + 1}月${d.getDate()}日(${WEEK[d.getDay()]}) ${event.startTime.slice(0, 5)}〜${event.endTime.slice(0, 5)}`;
+  const big: React.CSSProperties = { width: '100%', height: 52, justifyContent: 'flex-start', padding: '0 18px', gap: 12 };
 
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <button type="button" className="kw-btn is-secondary" style={{ width: '100%' }} aria-expanded={open} onClick={onMain}>
-        <CalendarPlus />カレンダーに追加
-        {!canOpenDeviceCalendar() && <ChevronRight className="kw-chev" style={{ marginLeft: 'auto', transform: open ? 'rotate(90deg)' : undefined }} />}
-      </button>
-      {open && (
-        <div className="kw-swap" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <button type="button" className="kw-btn is-secondary is-sm" style={{ width: '100%' }} onClick={google}><GoogleMark />Googleカレンダー</button>
-          <button type="button" className="kw-btn is-secondary is-sm" style={{ width: '100%' }} onClick={ics}><FileDown />iPhone・PCなどのカレンダー</button>
-        </div>
-      )}
-    </div>
+  return createPortal(
+    <div className={`kw${closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 1100, background: 'transparent', display: 'grid', placeItems: 'center', padding: 24 }}>
+      <button className="kw-scrim" aria-label="戻る" onClick={requestClose} />
+      <div
+        className="kw-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="カレンダーに追加"
+        style={{ position: 'relative', width: '100%', maxWidth: 420, background: 'var(--kw-surface)', borderRadius: 24, padding: '24px 20px 20px', display: 'flex', flexDirection: 'column', gap: 10 }}
+      >
+        <b style={{ fontSize: 18 }}>カレンダーに追加</b>
+        <p className="kw-sub" style={{ fontSize: 14, overflowWrap: 'anywhere', marginBottom: 6 }}>{event.title}<br />{when}</p>
+        <button type="button" className="kw-btn is-secondary" style={big} onClick={() => pick(onGoogle)}><GoogleMark />Googleカレンダー</button>
+        <button type="button" className="kw-btn is-secondary" style={big} onClick={() => pick(device)}><CalendarPlus />カレンダー</button>
+        <button type="button" className="kw-btn is-text is-sub" style={{ width: '100%', height: 48, marginTop: 2 }} onClick={requestClose}>戻る</button>
+      </div>
+    </div>,
+    document.body,
   );
 }
