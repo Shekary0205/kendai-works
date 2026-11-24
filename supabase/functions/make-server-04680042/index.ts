@@ -2780,6 +2780,10 @@ async function purgeOrganizationData(supabase: any, organizationId: string, fail
     await delEq('push_subscriptions', 'organization_id');
   });
 
+  await step('団体アイコン', async () => {
+    await delEq('organization_icons', 'organization_id');
+  });
+
   await step('部署', async () => {
     await delEq('organization_member_departments', 'organization_id');
     await delEq('organization_departments', 'organization_id');
@@ -5288,10 +5292,29 @@ app.get("/make-server-04680042/users/organizations", async (c) => {
       return c.json({ error: '団体情報の取得に失敗しました' }, 500);
     }
 
+    // 団体アイコンは画像そのものではなく「版」(更新日時) だけを返す。端末は版が変わったときだけ
+    // GET /organizations/:id/icon で取り直す。表が無い・読めないときはアイコンなし扱いにして一覧は返す。
+    const iconVersionByOrg = new Map<string, string>();
+    const orgIds = Array.from(new Set(memberships.map((m: { organization_id: string }) => m.organization_id).filter(Boolean)));
+    if (orgIds.length > 0) {
+      const { data: icons, error: iconsError } = await supabase
+        .from('organization_icons')
+        .select('organization_id, updated_at')
+        .in('organization_id', orgIds);
+      if (iconsError) {
+        console.warn('Organization icons fetch error:', iconsError.message);
+      } else {
+        for (const row of (icons || []) as Array<{ organization_id: string; updated_at: string }>) {
+          iconVersionByOrg.set(row.organization_id, String(new Date(row.updated_at).getTime()));
+        }
+      }
+    }
+
     const organizations = memberships.map((m: { organization_id: string; organization_name: string; role: string }) => ({
       id: m.organization_id,
       name: m.organization_name,
       role: m.role,
+      iconVersion: iconVersionByOrg.get(m.organization_id) ?? null,
     }));
 
     return c.json({
@@ -5302,6 +5325,112 @@ app.get("/make-server-04680042/users/organizations", async (c) => {
   } catch (error) {
     console.error('Get user organizations error:', error);
     return c.json({ error: `団体情報取得中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// =====================================================
+// 団体アイコン API
+// =====================================================
+// 画像は端末で正方形に縮めた data URL を organization_icons (migration 046) に 1 団体 1 枚で持つ。
+// 読むのは団体のメンバー、設定・削除は管理者だけ。
+
+const ORG_ICON_DATA_URL_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+const ORG_ICON_MAX_CHARS = 200000;
+
+app.get("/make-server-04680042/organizations/:organizationId/icon", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    if (!accessToken) return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    const organizationId = c.req.param('organizationId');
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+
+    const role = await getOrgMemberRole(supabase, user.id, organizationId);
+    if (!role) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const { data, error } = await supabase
+      .from('organization_icons')
+      .select('image_data, updated_at')
+      .eq('organization_id', organizationId)
+      .maybeSingle();
+    if (error) {
+      console.error('Organization icon fetch error:', error);
+      return c.json({ error: '団体アイコンの取得に失敗しました' }, 500);
+    }
+    return c.json({
+      success: true,
+      icon: data?.image_data ?? null,
+      version: data ? String(new Date(data.updated_at).getTime()) : null,
+    });
+  } catch (error) {
+    console.error('Get organization icon error:', error);
+    return c.json({ error: '団体アイコンの取得中にエラーが発生しました' }, 500);
+  }
+});
+
+app.put("/make-server-04680042/organizations/:organizationId/icon", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    if (!accessToken) return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    const organizationId = c.req.param('organizationId');
+    const body = await c.req.json().catch(() => null);
+    const image = body && typeof body.image === 'string' ? body.image : '';
+    if (!image || image.length > ORG_ICON_MAX_CHARS || !ORG_ICON_DATA_URL_RE.test(image)) {
+      return c.json({ error: '画像の形式または大きさが正しくありません' }, 400);
+    }
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+
+    const role = await getOrgMemberRole(supabase, user.id, organizationId);
+    if (role !== 'admin') return c.json({ error: '管理者権限が必要です' }, 403);
+
+    const updatedAt = new Date().toISOString();
+    const { error } = await supabase
+      .from('organization_icons')
+      .upsert({ organization_id: organizationId, image_data: image, updated_at: updatedAt, updated_by: user.id }, { onConflict: 'organization_id' });
+    if (error) {
+      console.error('Organization icon save error:', error);
+      return c.json({ error: '団体アイコンの保存に失敗しました' }, 500);
+    }
+    return c.json({ success: true, version: String(new Date(updatedAt).getTime()) });
+  } catch (error) {
+    console.error('Put organization icon error:', error);
+    return c.json({ error: '団体アイコンの保存中にエラーが発生しました' }, 500);
+  }
+});
+
+app.delete("/make-server-04680042/organizations/:organizationId/icon", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    if (!accessToken) return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    const organizationId = c.req.param('organizationId');
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+
+    const role = await getOrgMemberRole(supabase, user.id, organizationId);
+    if (role !== 'admin') return c.json({ error: '管理者権限が必要です' }, 403);
+
+    const { error } = await supabase.from('organization_icons').delete().eq('organization_id', organizationId);
+    if (error) {
+      console.error('Organization icon delete error:', error);
+      return c.json({ error: '団体アイコンの削除に失敗しました' }, 500);
+    }
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('Delete organization icon error:', error);
+    return c.json({ error: '団体アイコンの削除中にエラーが発生しました' }, 500);
   }
 });
 

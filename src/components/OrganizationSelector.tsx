@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronRight, Loader2, X } from 'lucide-react';
 import { ConfirmDialog } from './ConfirmDialog';
+import { OrgIcon } from './OrgIcon';
 import { useIOSPWA } from '../hooks/useIOSPWA';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { createClient } from '../utils/supabase/client';
@@ -230,7 +231,7 @@ export function OrganizationSelector({
                   style={{ minHeight: 72, background: selectedOrg === org.id ? 'var(--kw-p-soft)' : undefined }}
                   onClick={() => handleSelectOrganization(org)}
                 >
-                  <span className="kw-avatar" style={{ width: 44, height: 44 }}>{org.name.slice(0, 1)}</span>
+                  <OrgIcon organizationId={org.id} organizationName={org.name} style={{ width: 44, height: 44 }} />
                   <span className="kw-row-main">
                     <b className="kw-ellip" style={{ fontSize: 16 }}>{org.name}</b>
                   </span>
