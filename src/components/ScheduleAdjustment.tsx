@@ -92,6 +92,9 @@ const canNativeShare = typeof navigator !== 'undefined' && typeof (navigator as 
 const rootBase: React.CSSProperties = { overflow: 'visible', minHeight: '100%', maxWidth: 672, margin: '0 auto', background: 'transparent' };
 const actionbarStyle: React.CSSProperties = { position: 'sticky', bottom: 0, zIndex: 2, background: 'linear-gradient(to top, var(--kw-bg) 70%, transparent)', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' };
 const fullActionbar: React.CSSProperties = { position: 'sticky', bottom: 0, zIndex: 2, marginTop: 'auto', background: 'linear-gradient(to top, var(--kw-bg) 70%, transparent)', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' };
+// PC の窓: 下の主ボタンは右に寄せる
+const pcActionbar: React.CSSProperties = { ...fullActionbar, justifyContent: 'flex-end' };
+const pcActionBtn: React.CSSProperties = { flex: '0 1 260px' };
 const menuRow: React.CSSProperties = { width: '100%', textAlign: 'left' };
 const iconS: React.CSSProperties = { width: 20, height: 20, flex: 'none' };
 
@@ -176,7 +179,8 @@ export function ScheduleAdjustment({
   void organizationName;
   const supabase = createClient();
   const isPc = usePcLayout();
-  const root = isPc ? pcWide(rootBase) : rootBase;
+  // PC は左に一覧、右に選んだ日程調整（.pc-split / .pc-pane）
+  const root = isPc ? { ...pcWide(rootBase), margin: 0 } : rootBase;
 
   const [polls, setPolls] = useState<Poll[]>([]);
   const [isAdmin, setIsAdmin] = useState(currentUserRole === 'admin' || currentUserRole === 'attendance_manager');
@@ -188,7 +192,6 @@ export function ScheduleAdjustment({
   const [openId, setOpenId] = useState<string | null>(null);
   const [detail, setDetail] = useState<PollDetailData | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
-  const [pcClosing, setPcClosing] = useState(false);
   const activeIdRef = useRef<string | null>(null);
   const [myTokens, setMyTokens] = useState<Record<string, string>>({});
 
@@ -266,7 +269,10 @@ export function ScheduleAdjustment({
     setOpenId(poll.id);
     setDetail(null);
     setDetailLoading(true);
-    setPcClosing(false);
+    // PC で別の日程調整に移ったときは、前の回答フォームや窓を閉じる
+    setRespond(null);
+    setViewResp(null);
+    setViewCand(null);
     setMyTokens(loadMyEditTokens(poll.public_token));
     loadDetail(poll);
   }, [loadDetail]);
@@ -276,14 +282,11 @@ export function ScheduleAdjustment({
     setOpenId(null);
     setDetail(null);
     setShowMenu(false);
-    setPcClosing(false);
+    setRespond(null);
   }, []);
 
-  // 戻るボタン（端末・ブラウザ）で詳細を閉じる。PC は閉じる動きを見せてから消す
-  useBackButtonClose(!!openId, () => {
-    if (isPc) { setPcClosing(true); setTimeout(closeDetailNow, 180); }
-    else closeDetailNow();
-  });
+  // 戻るボタン（端末・ブラウザ）で詳細を閉じる。PC は右の中身を閉じて一覧だけにする
+  useBackButtonClose(!!openId, closeDetailNow);
   const backToList = () => window.history.back();
 
   // PC の左メニューで「日程調整」をもう一度押したら一覧へ戻る
@@ -433,6 +436,27 @@ export function ScheduleAdjustment({
     fetchPolls();
   };
 
+  // ===== 回答フォーム =====
+  const renderRespond = (inline: boolean) => {
+    if (!openPoll || !detail || !respond) return null;
+    const respondingTo = respond.response;
+    return (
+      <RespondScreen
+        inline={inline}
+        title={respondingTo ? (respond.asSelf ? '自分の回答を編集' : `${respondingTo.name} さんの回答を編集`) : respond.asSelf ? '回答する' : '別の人の回答を入力'}
+        pollTitle={detail.poll.title}
+        candidates={sortCandidates(detail.poll.candidates)}
+        initial={respondingTo ? { name: respondingTo.name, comment: respondingTo.comment, marks: respondingTo.marks } : null}
+        lockedName={respond.asSelf ? (detail.viewer?.name || currentUserName || '') : null}
+        submitting={submittingResp}
+        submitLabel={respondingTo ? '更新する' : '回答する'}
+        onSubmit={submitResponse}
+        onClose={() => setRespond(null)}
+        onProxy={respond.asSelf && !respondingTo ? () => setRespond({ response: null, asSelf: false }) : undefined}
+      />
+    );
+  };
+
   // ===== 詳細の中身 =====
   const renderDetail = () => {
     if (!openPoll) return null;
@@ -534,28 +558,44 @@ export function ScheduleAdjustment({
     const comments = <ScheduleComments responses={responses} mineIds={mineIds} onSelect={setViewResp} />;
 
     if (isPc) {
-      return (
-        <div className={`pc-sched-page kw-enter${pcClosing ? ' is-closing' : ''}`} style={{ display: 'flex', flexDirection: 'column' }}>
-          <PcPageHead title={title} backLabel="日程調整" onBack={backToList}>
-            {menuItems.length > 0 && <PcMenuButton label="メニュー" className="kw-btn is-tonal" items={menuItems} />}
-            <button className="kw-btn is-primary" disabled={!open || !d} onClick={openMyForm}>
-              {myLinked ? <Pencil /> : <Plus />}{open ? mainLabel : '締め切られました'}
+      // 回答フォームは右の中で開く（窓を重ねない）
+      if (respond && d) {
+        return createPortal(
+          <div className="kw pc-pane" key={`${openPoll.id}-respond`} style={{ display: 'flex', flexDirection: 'column' }}>
+            {renderRespond(true)}
+          </div>,
+          document.body,
+        );
+      }
+      return createPortal(
+        <div className="kw pc-pane" key={openPoll.id} style={{ display: 'flex', flexDirection: 'column' }}>
+          <div className="pc-pane-head pc-sched-head">
+            <button type="button" className="pc-acc-back" style={{ margin: 0 }} onClick={backToList}><X />閉じる</button>
+            <span style={{ flex: 1 }} />
+            <button type="button" className="kw-btn is-secondary is-sm pc-sched-copy" style={{ background: 'var(--kw-surface)' }} onClick={() => copyLink(openPoll.public_token)}>
+              <Link2 />回答リンクをコピー
             </button>
-          </PcPageHead>
-          <main className="kw-body" style={{ paddingTop: 4, gap: 16 }}>
-            {info}
-            <div className="pc-sched-cols">
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
-                {matrix}
-                {comments}
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
+            {menuItems.length > 0 && (
+              <PcMenuButton label="メニュー" className="kw-btn is-secondary is-sm" style={{ background: 'var(--kw-surface)' }} items={menuItems} />
+            )}
+            <button type="button" className="kw-btn is-primary is-sm" disabled={!open || !d} onClick={openMyForm}>
+              {open ? <>{myLinked ? <Pencil /> : <Plus />}{mainLabel}</> : '締め切られました'}
+            </button>
+          </div>
+          <main className="kw-body" style={{ gap: 16, overflowY: 'auto', overscrollBehavior: 'contain', minHeight: 0, flex: 1, paddingTop: 4 }}>
+            <div className="kw-swap" style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 1040, width: '100%', margin: '0 auto' }}>
+              <h2 style={{ fontSize: 22, fontWeight: 700, lineHeight: 1.4, overflowWrap: 'anywhere', padding: '0 4px' }}>{title}</h2>
+              {info}
+              {matrix}
+              <div className="pc-sched-grid">
                 {targetsSection}
+                {comments}
                 {linkSection}
               </div>
             </div>
           </main>
-        </div>
+        </div>,
+        document.body,
       );
     }
 
@@ -636,7 +676,7 @@ export function ScheduleAdjustment({
           <Search />
           <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="タイトルで検索" aria-label="日程調整を検索" />
         </label>
-        <div className={`kw-chips is-white${isPc ? '' : ' is-scroll'}`} style={isPc ? { flexWrap: 'wrap' } : { margin: '0 -16px', padding: '0 16px' }} aria-label="絞り込み">
+        <div className="kw-chips is-white is-scroll" style={isPc ? undefined : { margin: '0 -16px', padding: '0 16px' }} aria-label="絞り込み">
           {filterChips.map(([key, label, n]) => (
             <button key={key} type="button" className={`kw-chip${filter === key ? ' is-on' : ''}`} aria-pressed={filter === key} onClick={() => setFilter(key)}>
               {label}{n ? <span className="kw-num" style={{ marginLeft: 2 }}>{n}</span> : null}
@@ -652,36 +692,14 @@ export function ScheduleAdjustment({
             <p className="kw-sub" style={{ fontSize: 15 }}>{polls.length === 0 ? '日程調整はまだありません' : '該当する日程調整はありません'}</p>
             {polls.length === 0 && <button onClick={openCreate} className="kw-btn is-tonal is-sm">最初の日程調整を作成</button>}
           </div>
-        ) : isPc ? (
-          <div className="kw-card kw-swap" key={filter} style={{ padding: 0, overflow: 'hidden' }}>
-            <table className="pc-tbl">
-              <thead>
-                <tr><th style={{ width: '42%' }}>件名</th><th>締切</th><th className="is-num">候補</th><th className="is-num">回答</th><th>状態</th></tr>
-              </thead>
-              <tbody>
-                {visiblePolls.map(poll => (
-                  <tr key={poll.id} onClick={() => openDetail(poll)}>
-                    <td>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                        <b style={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{poll.title}</b>
-                        {todoOf(poll) && <span className="kw-pill is-wait">未回答</span>}
-                      </span>
-                    </td>
-                    <td style={{ whiteSpace: 'nowrap' }}>{poll.deadline ? formatDeadline(poll.deadline).replace('まで', '') : <span className="kw-sub">なし</span>}</td>
-                    <td className="is-num">{poll.candidates?.length || 0}件</td>
-                    <td className="is-num">{poll.responseCount || 0}人</td>
-                    <td><span className={`kw-pill ${pollOpen(poll) ? 'is-ok' : ''}`}>{pollOpen(poll) ? '受付中' : '締め切り'}</span></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
         ) : (
           <div className="kw-group kw-swap" key={filter}>
             {visiblePolls.map(poll => {
               const open = pollOpen(poll);
+              const selected = isPc && poll.id === openId;
               return (
-                <button key={poll.id} type="button" className="kw-row" onClick={() => openDetail(poll)} style={{ width: '100%', textAlign: 'left', gap: 14 }}>
+                <button key={poll.id} type="button" className="kw-row" aria-current={selected ? 'true' : undefined} onClick={() => { if (!selected) openDetail(poll); }}
+                  style={{ width: '100%', textAlign: 'left', gap: 14, ...(selected ? { background: 'var(--kw-p-soft)', boxShadow: 'inset 3px 0 0 var(--kw-p)' } : {}) }}>
                   <span className="kw-ic"><Clock /></span>
                   <span className="kw-row-main">
                     <b className="kw-ellip">{poll.title}</b>
@@ -690,7 +708,7 @@ export function ScheduleAdjustment({
                     </span>
                   </span>
                   {todoOf(poll) ? <span className="kw-pill is-wait">未回答</span> : !open ? <span className="kw-pill">締め切り</span> : null}
-                  <ChevronRight className="kw-chev" />
+                  {!isPc && <ChevronRight className="kw-chev" />}
                 </button>
               );
             })}
@@ -707,11 +725,11 @@ export function ScheduleAdjustment({
   );
 
   const detailForOverlay = openPoll && detail ? detail : null;
-  const respondingTo = respond?.response || null;
 
   return (
-    <div className="kw kw-enter" style={root}>
-      {isPc && openPoll ? renderDetail() : listView}
+    <div className={`kw kw-enter${isPc ? ' pc-split pc-sched' : ''}`} style={root}>
+      {isPc && (openPoll ? renderDetail() : createPortal(<div className="kw pc-pane is-empty">日程調整を選ぶと、ここに結果が出ます</div>, document.body))}
+      {listView}
       {!isPc && openPoll && renderDetail()}
 
       {/* 名前を押したとき: その人の回答とコメント */}
@@ -737,20 +755,8 @@ export function ScheduleAdjustment({
         </ScheduleSheet>
       )}
 
-      {/* 回答フォーム */}
-      {openPoll && detailForOverlay && respond && (
-        <RespondScreen
-          title={respondingTo ? (respond.asSelf ? '自分の回答を編集' : `${respondingTo.name} さんの回答を編集`) : respond.asSelf ? '回答する' : '別の人の回答を入力'}
-          candidates={sortCandidates(detailForOverlay.poll.candidates)}
-          initial={respondingTo ? { name: respondingTo.name, comment: respondingTo.comment, marks: respondingTo.marks } : null}
-          lockedName={respond.asSelf ? (detailForOverlay.viewer?.name || currentUserName || '') : null}
-          submitting={submittingResp}
-          submitLabel={respondingTo ? '更新する' : '回答する'}
-          onSubmit={submitResponse}
-          onClose={() => setRespond(null)}
-          onProxy={respond.asSelf && !respondingTo ? () => setRespond({ response: null, asSelf: false }) : undefined}
-        />
-      )}
+      {/* 回答フォーム（PC は右の中で開く） */}
+      {!isPc && renderRespond(false)}
 
       {/* 回答をメンバーにつなぐ */}
       {openPoll && detailForOverlay && (
@@ -840,8 +846,11 @@ export function ScheduleAdjustment({
 // ===============================================================
 // 回答フォーム（全画面）
 // ===============================================================
-function RespondScreen({ title, candidates, initial, lockedName, submitting, submitLabel, onSubmit, onClose, onProxy }: {
+function RespondScreen({ inline, title, pollTitle, candidates, initial, lockedName, submitting, submitLabel, onSubmit, onClose, onProxy }: {
+  /** PC: 右の中にそのまま出す（窓にしない） */
+  inline?: boolean;
   title: string;
+  pollTitle: string;
   candidates: Candidate[];
   initial: { name: string; comment?: string; marks: Record<string, Mark> } | null;
   lockedName: string | null;
@@ -853,14 +862,7 @@ function RespondScreen({ title, candidates, initial, lockedName, submitting, sub
 }) {
   useBackButtonClose(true, onClose);
   const close = () => window.history.back();
-  return (
-    <FullScreen z={55} label={title}>
-      <header className="kw-top is-sub">
-        <button type="button" className="kw-icon-btn" aria-label="閉じる" onClick={close}><X /></button>
-        <h1>{title}</h1>
-        <span className="kw-top-space" />
-      </header>
-      <main className="kw-body" style={{ gap: 16, paddingBottom: 24 }}>
+  const form = (
         <ScheduleResponseForm
           key={`${lockedName ? 'self' : 'proxy'}-${initial?.name || ''}`}
           candidates={candidates}
@@ -876,6 +878,34 @@ function RespondScreen({ title, candidates, initial, lockedName, submitting, sub
             </button>
           ) : undefined}
         />
+  );
+  if (inline) {
+    return (
+      <>
+        <div className="pc-pane-head">
+          <button type="button" className="pc-acc-back" style={{ margin: 0 }} onClick={close}><ChevronLeft />結果に戻る</button>
+        </div>
+        <main className="kw-body" style={{ gap: 16, overflowY: 'auto', overscrollBehavior: 'contain', minHeight: 0, flex: 1, paddingTop: 4, paddingBottom: 24 }}>
+          <div className="kw-swap" style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 720, width: '100%', margin: '0 auto' }}>
+            <div style={{ padding: '0 4px' }}>
+              <h2 style={{ fontSize: 22, fontWeight: 700, lineHeight: 1.4, overflowWrap: 'anywhere' }}>{title}</h2>
+              <p className="kw-sub" style={{ fontSize: 14, overflowWrap: 'anywhere' }}>{pollTitle}</p>
+            </div>
+            <div className="kw-card" style={{ padding: '20px 20px' }}>{form}</div>
+          </div>
+        </main>
+      </>
+    );
+  }
+  return (
+    <FullScreen z={55} label={title}>
+      <header className="kw-top is-sub">
+        <button type="button" className="kw-icon-btn" aria-label="閉じる" onClick={close}><X /></button>
+        <h1>{title}</h1>
+        <span className="kw-top-space" />
+      </header>
+      <main className="kw-body" style={{ gap: 16, paddingBottom: 24 }}>
+        {form}
       </main>
     </FullScreen>
   );
@@ -1038,6 +1068,7 @@ function PollEditor({ mode, initial, responses, organizationId, members, current
   const [saving, setSaving] = useState(false);
   const [confirm, setConfirm] = useState<{ title: string; message: string; confirmText: string; run: () => void } | null>(null);
   const search = useMemberSearch(organizationId);
+  const isPc = usePcLayout();
 
   const current = formatTimeRange(start, end);
   const timesByDate = useMemo(() => {
@@ -1117,14 +1148,8 @@ function PollEditor({ mode, initial, responses, organizationId, members, current
   const before = new Set(initial?.target_user_ids || []);
   const newlyAdded = targets.filter(id => !before.has(id) && id !== currentUserId).length;
 
-  return (
-    <FullScreen z={56} label={mode === 'create' ? '日程調整を作成' : '日程調整を編集'}>
-      <header className="kw-top is-sub">
-        <button type="button" className="kw-icon-btn" aria-label="キャンセル" onClick={requestClose}><X /></button>
-        <h1>{mode === 'create' ? '日程調整を作成' : '日程調整を編集'}</h1>
-        <span className="kw-top-space" />
-      </header>
-      <main className="kw-body" style={{ gap: 18, paddingBottom: 24 }}>
+  const titleDescBlock = (
+    <>
         <div className="kw-field">
           <div className="kw-label">タイトル<span className="kw-req">*</span></div>
           <input type="text" className="kw-input" value={title} maxLength={100} onChange={(e) => setTitle(e.target.value)} placeholder="例：12月の定例会" aria-label="タイトル" />
@@ -1133,7 +1158,9 @@ function PollEditor({ mode, initial, responses, organizationId, members, current
           <div className="kw-label">説明（任意）</div>
           <textarea className="kw-input" value={description} maxLength={2000} onChange={(e) => setDescription(e.target.value)} rows={2} placeholder="場所や補足など" aria-label="説明" style={{ height: 96, padding: '14px 18px' }} />
         </div>
-
+    </>
+  );
+  const candPickBlock = (
         <div className="kw-field">
           <div className="kw-label">候補日時<span className="kw-req">*</span></div>
           <div className="kw-card" style={{ gap: 10, padding: '14px 16px' }}>
@@ -1142,8 +1169,8 @@ function PollEditor({ mode, initial, responses, organizationId, members, current
           </div>
           <CandidateCalendar month={calMonth} onMonthChange={setCalMonth} timesByDate={timesByDate} current={current} onPick={pickDate} />
         </div>
-
-        {cands.length > 0 && (
+  );
+  const candListBlock = cands.length > 0 && (
           <div className="kw-field">
             <div className="kw-label">追加した候補（{cands.length}件）</div>
             <div className="kw-group">
@@ -1161,8 +1188,8 @@ function PollEditor({ mode, initial, responses, organizationId, members, current
               })}
             </div>
           </div>
-        )}
-
+        );
+  const deadlineBlock = (
         <div className="kw-field">
           <div className="kw-group">
             <div className="kw-row" style={{ minHeight: 60 }}>
@@ -1178,7 +1205,8 @@ function PollEditor({ mode, initial, responses, organizationId, members, current
             </div>
           )}
         </div>
-
+  );
+  const membersBlock = (
         <div className="kw-field">
           <div className="kw-label">回答してほしいメンバー</div>
           <div className="kw-seg">
@@ -1217,9 +1245,28 @@ function PollEditor({ mode, initial, responses, organizationId, members, current
             </div>
           )}
         </div>
+  );
+
+  return (
+    <FullScreen z={56} wide={isPc} label={mode === 'create' ? '日程調整を作成' : '日程調整を編集'}>
+      <header className="kw-top is-sub">
+        <button type="button" className="kw-icon-btn" aria-label="キャンセル" onClick={requestClose}><X /></button>
+        <h1>{mode === 'create' ? '日程調整を作成' : '日程調整を編集'}</h1>
+        <span className="kw-top-space" />
+      </header>
+      <main className="kw-body" style={{ gap: 18, paddingBottom: 24 }}>
+        {isPc ? (
+          // PC: 左にタイトル・締切・メンバー、右に候補日時（カレンダーと追加した候補）
+          <div className="kw-cols is-even">
+            <div style={{ gap: 18 }}>{titleDescBlock}{deadlineBlock}{membersBlock}</div>
+            <div style={{ gap: 18 }}>{candPickBlock}{candListBlock}</div>
+          </div>
+        ) : (
+          <>{titleDescBlock}{candPickBlock}{candListBlock}{deadlineBlock}{membersBlock}</>
+        )}
       </main>
-      <div className="kw-actionbar" style={fullActionbar}>
-        <button onClick={save} disabled={saving || !title.trim() || cands.length === 0} className="kw-btn is-primary">
+      <div className="kw-actionbar" style={isPc ? pcActionbar : fullActionbar}>
+        <button onClick={save} disabled={saving || !title.trim() || cands.length === 0} style={isPc ? pcActionBtn : undefined} className="kw-btn is-primary">
           {saving ? <Loader2 className="animate-spin" /> : mode === 'create' ? <Plus /> : <Check />}{mode === 'create' ? '作成する' : '保存する'}
         </button>
       </div>
@@ -1251,6 +1298,7 @@ function AddToCalendarScreen({ organizationId, pollTitle, pollDescription, candi
 }) {
   useBackButtonClose(true, onClose);
   const close = () => window.history.back();
+  const isPc = usePcLayout();
   const times = candidateTimes(candidate);
   const [title, setTitle] = useState(pollTitle);
   const [date, setDate] = useState(candidateDate(candidate));
@@ -1306,7 +1354,7 @@ function AddToCalendarScreen({ organizationId, pollTitle, pollDescription, candi
   );
 
   return (
-    <FullScreen z={57} label="スケジュールに登録">
+    <FullScreen z={57} wide={isPc} label="スケジュールに登録">
       <header className="kw-top is-sub">
         <button type="button" className="kw-icon-btn" aria-label="キャンセル" onClick={close}><X /></button>
         <h1>スケジュールに登録</h1>
@@ -1314,6 +1362,9 @@ function AddToCalendarScreen({ organizationId, pollTitle, pollDescription, candi
       </header>
       <main className="kw-body" style={{ gap: 16, paddingBottom: 24 }}>
         <div className="kw-note is-info"><span>「{candidateOneLine(candidate)}」 ○{t.maru} △{t.sankaku} ×{t.batsu}</span></div>
+        {/* PC: 左に予定の中身、右に参加者と通知 */}
+        <div className="kw-cols">
+        <div>
         <div className="kw-field">
           <div className="kw-label">タイトル<span className="kw-req">*</span></div>
           <input className="kw-input" value={title} maxLength={100} onChange={(e) => setTitle(e.target.value)} aria-label="タイトル" />
@@ -1333,6 +1384,8 @@ function AddToCalendarScreen({ organizationId, pollTitle, pollDescription, candi
           <div className="kw-label">説明（任意）</div>
           <textarea className="kw-input" value={description} onChange={(e) => setDescription(e.target.value)} rows={2} aria-label="説明" style={{ height: 96, padding: '14px 18px' }} />
         </div>
+        </div>
+        <div>
         <div className="kw-field">
           <div className="kw-label">参加者</div>
           <div className="kw-group">
@@ -1342,9 +1395,11 @@ function AddToCalendarScreen({ organizationId, pollTitle, pollDescription, candi
           </div>
           <span className="kw-hint" style={{ marginTop: 6 }}>名前だけで回答した人（メンバーに紐づいていない回答）は参加者に入りません。</span>
         </div>
+        </div>
+        </div>
       </main>
-      <div className="kw-actionbar" style={fullActionbar}>
-        <button className="kw-btn is-primary" disabled={saving} onClick={save}>
+      <div className="kw-actionbar" style={isPc ? pcActionbar : fullActionbar}>
+        <button className="kw-btn is-primary" disabled={saving} onClick={save} style={isPc ? pcActionBtn : undefined}>
           {saving ? <Loader2 className="animate-spin" /> : <CalendarPlus />}登録する
         </button>
       </div>
