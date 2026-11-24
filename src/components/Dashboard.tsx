@@ -24,6 +24,7 @@ import { GmailSettings } from './GmailSettings';
 import { GoogleAuth } from './GoogleAuth';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
+import { MemberSearchInput, useMemberSearch } from './MemberSearchInput';
 import { useIOSPWA } from '../hooks/useIOSPWA';
 import { usePcLayout } from '../hooks/usePcLayout';
 import { PcSidebar, PcTopbar, type PcNavKey } from './PcShell';
@@ -640,6 +641,7 @@ export function Dashboard({
   const [readStatus, setReadStatus] = useState<AnnouncementReadStatus | null>(null);
   const [readStatusLoading, setReadStatusLoading] = useState(false);
   const [readStatusTab, setReadStatusTab] = useState<'read' | 'unread'>('read');
+  const readSearch = useMemberSearch(organizationId);
   const [showAnnouncementDetail, setShowAnnouncementDetail] = useState<Announcement | null>(null);
   const [showAddAnnouncementModal, setShowAddAnnouncementModal] = useState(false);
   const [newAnnouncementTitle, setNewAnnouncementTitle] = useState('');
@@ -729,6 +731,7 @@ export function Dashboard({
     readStatusRequestRef.current = null;
     setReadStatus(null);
     setReadStatusLoading(false);
+    readSearch.setQuery('');
   }, [showAnnouncementDetail]);
 
   const announcementIdsKey = useMemo(
@@ -2074,6 +2077,7 @@ export function Dashboard({
                     </div>
                   ) : (
                     <>
+                      <MemberSearchInput value={readSearch.query} onChange={readSearch.setQuery} />
                       <div className="kw-seg">
                         <button className={readStatusTab === 'read' ? 'is-on' : ''} onClick={() => setReadStatusTab('read')}>既読 {readStatus.readCount}</button>
                         <button className={readStatusTab === 'unread' ? 'is-on' : ''} onClick={() => setReadStatusTab('unread')}>未読 {readStatus.unread.length}</button>
@@ -2082,9 +2086,13 @@ export function Dashboard({
                         {readStatusTab === 'read' ? (
                           readStatus.readers.length === 0 ? (
                             <div className="kw-sub" style={{ padding: '8px 0' }}>まだ誰も読んでいません</div>
+                          ) : readStatus.readers.filter(r => readSearch.matches({ id: r.userId, name: r.name })).length === 0 ? (
+                            <div className="kw-group" style={{ background: 'var(--kw-soft)' }}>
+                              <div className="kw-row"><span className="kw-row-main"><span>該当するメンバーがいません</span></span></div>
+                            </div>
                           ) : (
                             <div className="kw-group" style={{ background: 'var(--kw-soft)' }}>
-                              {readStatus.readers.map(r => (
+                              {readStatus.readers.filter(r => readSearch.matches({ id: r.userId, name: r.name })).map(r => (
                                 <div key={r.userId} className="kw-row">
                                   <div className="kw-row-main"><b className="kw-ellip">{r.name}</b></div>
                                   <span className="kw-sub" style={{ flex: 'none' }}>{formatAnnouncementTime(r.readAt)}</span>
@@ -2095,9 +2103,13 @@ export function Dashboard({
                         ) : (
                           readStatus.unread.length === 0 ? (
                             <div className="kw-sub" style={{ padding: '8px 0' }}>全員が既読です</div>
+                          ) : readStatus.unread.filter(u => readSearch.matches({ id: u.userId, name: u.name })).length === 0 ? (
+                            <div className="kw-group" style={{ background: 'var(--kw-soft)' }}>
+                              <div className="kw-row"><span className="kw-row-main"><span>該当するメンバーがいません</span></span></div>
+                            </div>
                           ) : (
                             <div className="kw-group" style={{ background: 'var(--kw-soft)' }}>
-                              {readStatus.unread.map(u => (
+                              {readStatus.unread.filter(u => readSearch.matches({ id: u.userId, name: u.name })).map(u => (
                                 <div key={u.userId} className="kw-row">
                                   <div className="kw-row-main"><b className="kw-ellip">{u.name}</b></div>
                                 </div>

@@ -8,6 +8,7 @@ import { usePcLayout } from '../hooks/usePcLayout';
 import { PcPageHead, pcWide } from './PcPageHead';
 import { PcMenuButton } from './PcMenuButton';
 import { projectId } from '../utils/supabase/info';
+import { MemberSearchInput, useMemberSearch } from './MemberSearchInput';
 import { getCached, writeCache, updateCachedData } from '../utils/dataCache';
 
 interface ShareMember {
@@ -198,6 +199,8 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
   // 送信先選択用の状態
   const [targetType, setTargetType] = useState<'all' | 'orgs' | 'members'>('all');
   const [targetMemberIds, setTargetMemberIds] = useState<string[]>([]);
+  const targetSearch = useMemberSearch(organizationId);
+  const viewerSearch = useMemberSearch(organizationId);
   // アプリ内回答を受け付けるか（作成時に選択）
   const [allowAppResponse, setAllowAppResponse] = useState(true);
   // 匿名で回答を集めるか（作成時のみ選択可能）
@@ -275,6 +278,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
   // 回答閲覧者モーダルを開く
   const openViewerModal = async () => {
     setViewerLoading(true);
+    viewerSearch.setQuery('');
     setShowViewerModal(true);
     setSelectedViewers(selectedSurvey?.result_viewers || []);
     try {
@@ -1372,10 +1376,13 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
             </div>
             {targetType === 'members' && (
               <div className="kw-field">
+                <MemberSearchInput value={targetSearch.query} onChange={targetSearch.setQuery} style={{ marginBottom: 10 }} />
                 <div className="kw-group kw-scroll" style={{ maxHeight: '16rem', margin: 0, padding: 0, gap: 0 }}>
                   {organizationMembers.length === 0 ? (
                     <p className="kw-sub" style={{ textAlign: 'center', padding: 20 }}>メンバーがいません</p>
-                  ) : organizationMembers.map(m => {
+                  ) : organizationMembers.filter(targetSearch.matches).length === 0 ? (
+                    <div className="kw-row"><span className="kw-row-main"><span>該当するメンバーがいません</span></span></div>
+                  ) : organizationMembers.filter(targetSearch.matches).map(m => {
                     const checked = targetMemberIds.includes(m.id);
                     return (
                       <button
@@ -1732,6 +1739,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
               <button className="kw-icon-btn" style={soft} aria-label="閉じる" onClick={viewerModal.requestClose}><X /></button>
             </div>
 
+            <MemberSearchInput value={viewerSearch.query} onChange={viewerSearch.setQuery} style={{ flex: 'none' }} />
             <div className="kw-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
               {viewerLoading ? (
                 <div style={{ display: 'flex', justifyContent: 'center', padding: '40px 0' }}>
@@ -1764,8 +1772,13 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
                   );
                 };
 
+                const shownViewers = viewerMembers.filter(viewerSearch.matches);
                 return (
-                  <div className="kw-group">{viewerMembers.map(renderMember)}</div>
+                  <div className="kw-group">
+                    {shownViewers.length === 0
+                      ? <div className="kw-row"><span className="kw-row-main"><span>該当するメンバーがいません</span></span></div>
+                      : shownViewers.map(renderMember)}
+                  </div>
                 );
               })()}
             </div>

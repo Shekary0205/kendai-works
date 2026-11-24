@@ -12,6 +12,8 @@ import { createPortal } from 'react-dom';
 import { ChevronLeft, Search, Loader2, Check, Building2, Plus, Trash2, X } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
+import { MemberSearchInput } from './MemberSearchInput';
+import { memberMatchesQuery, useMemberStudentIds } from '../utils/memberSearch';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
 
 interface Member {
@@ -45,6 +47,7 @@ export function DepartmentManagement({ organizationId, organizationName, current
   const [departments, setDepartments] = useState<DepartmentItem[]>([]);
   const [selectedDept, setSelectedDept] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const studentIds = useMemberStudentIds(organizationId);
   const [loading, setLoading] = useState(true);
   const [updatingUserIds, setUpdatingUserIds] = useState<Set<string>>(new Set());
   // 部門作成
@@ -126,10 +129,8 @@ export function DepartmentManagement({ organizationId, organizationName, current
 
   // 検索フィルタ済みメンバー
   const filteredMembers = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return members;
-    return members.filter(m => m.name.toLowerCase().includes(q));
-  }, [members, searchQuery]);
+    return members.filter(m => memberMatchesQuery(m, searchQuery, studentIds));
+  }, [members, searchQuery, studentIds]);
 
   // 部門作成
   const handleCreateDepartment = async () => {
@@ -336,15 +337,7 @@ export function DepartmentManagement({ organizationId, organizationName, current
                 <span className="kw-pill is-info">{deptCountMap.get(selectedDept) || 0}名所属中</span>
               </div>
 
-              <label className="kw-search">
-                <Search />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="名前で検索..."
-                />
-              </label>
+              <MemberSearchInput value={searchQuery} onChange={setSearchQuery} placeholder="名前で検索..." />
 
               {loading ? (
                 <div style={{ display: 'flex', justifyContent: 'center', padding: 24 }}>

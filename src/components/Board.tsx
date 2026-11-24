@@ -14,6 +14,8 @@ import {
 } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
+import { MemberSearchInput } from './MemberSearchInput';
+import { memberMatchesQuery, useMemberStudentIds } from '../utils/memberSearch';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
@@ -202,6 +204,7 @@ export function Board({
   const [formNotify, setFormNotify] = useState(true); // 新規投稿時に通知を送るか
   // 個別共有のメンバー選択時の絞り込み（名前検索 / 部門）
   const [memberSearch, setMemberSearch] = useState('');
+  const studentIds = useMemberStudentIds(organizationId);
   const [memberDeptFilter, setMemberDeptFilter] = useState<string>('all');
   const [formNewImages, setFormNewImages] = useState<File[]>([]);
   const [formKeepPaths, setFormKeepPaths] = useState<string[]>([]); // 編集時に保持する既存パス
@@ -904,16 +907,7 @@ export function Board({
             {/* メンバーを選ぶ */}
             {formVisibility === 'members' && (
               <div className="kw-swap" style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 4 }}>
-                <div className="kw-search">
-                  <Search />
-                  <input
-                    type="text"
-                    value={memberSearch}
-                    onChange={e => setMemberSearch(e.target.value)}
-                    placeholder="メンバーを検索"
-                    aria-label="メンバーを検索"
-                  />
-                </div>
+                <MemberSearchInput value={memberSearch} onChange={setMemberSearch} placeholder="メンバーを検索" />
                 {departments.length > 0 && (
                   <div className="kw-chips is-white is-scroll">
                     {['all', ...departments].map(key => (
@@ -930,9 +924,8 @@ export function Board({
                   </div>
                 )}
                 {(() => {
-                  const q = memberSearch.trim().toLowerCase();
                   const filtered = selectableMembers.filter(m =>
-                    (!q || m.name.toLowerCase().includes(q))
+                    memberMatchesQuery(m, memberSearch, studentIds)
                     && (memberDeptFilter === 'all' || (memberDeptMap.get(m.id) || []).includes(memberDeptFilter))
                   );
                   return (
