@@ -1542,6 +1542,9 @@ CREATE TABLE IF NOT EXISTS "public"."schedule_polls" (
     "created_by_name" "text",
     "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
     "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "deadline" timestamp with time zone,
+    "target_user_ids" "uuid"[] DEFAULT '{}'::"uuid"[] NOT NULL,
+    "reminded_at" timestamp with time zone,
     CONSTRAINT "schedule_polls_status_check" CHECK (("status" = ANY (ARRAY['active'::"text", 'closed'::"text"])))
 );
 
@@ -2784,6 +2787,10 @@ CREATE INDEX "idx_schedule_polls_token" ON "public"."schedule_polls" USING "btre
 
 
 CREATE INDEX "idx_schedule_responses_poll" ON "public"."schedule_poll_responses" USING "btree" ("poll_id", "created_at");
+
+
+
+CREATE UNIQUE INDEX "uq_schedule_responses_poll_user" ON "public"."schedule_poll_responses" USING "btree" ("poll_id", "user_id") WHERE ("user_id" IS NOT NULL);
 
 
 
