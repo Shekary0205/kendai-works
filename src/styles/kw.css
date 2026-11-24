@@ -146,6 +146,8 @@
 .kw-badge{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--kw-badge);color:#fff;font-size:12px;font-weight:700;line-height:1;flex:none}
 .kw-unread{width:9px;height:9px;border-radius:50%;background:var(--kw-badge);flex:none}
 .kw-color{width:10px;height:10px;border-radius:50%;flex:none}
+/* 色分けの細い縦線 (全体通知)。点だと未読の印に見えるので線にする */
+.kw-color-bar{width:4px;align-self:stretch;margin:2px 0;border-radius:4px;flex:none}
 .kw-note{display:flex;gap:10px;align-items:center;padding:14px 16px;border-radius:var(--kw-r-in);background:var(--kw-wait-soft);color:#7A3A05;font-size:14px;font-weight:600}
 .kw-note svg{width:20px;height:20px}
 .kw-note.is-info{background:var(--kw-p-soft);color:#1E3F8F}
