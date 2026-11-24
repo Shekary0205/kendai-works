@@ -263,8 +263,8 @@ export function LegalDocumentModal({ type, onClose }: LegalDocumentModalProps) {
 
   return createPortal(
     <div
-      className="kw kw-full kw-enter"
-      style={{ position: 'fixed', top: 0, left: 0, right: 0, height: '100dvh', zIndex: 60, paddingTop: 'env(safe-area-inset-top, 0px)', overflow: 'hidden', opacity: closing ? 0 : 1, transition: 'opacity .2s ease' }}
+      className={`kw kw-full kw-enter${closing ? ' is-closing' : ''}`}
+      style={{ position: 'fixed', top: 0, left: 0, right: 0, height: '100dvh', zIndex: 60, paddingTop: 'env(safe-area-inset-top, 0px)', overflow: 'hidden' }}
     >
       <header className="kw-top is-sub">
         <button className="kw-icon-btn" aria-label="閉じる" onClick={requestClose}><X /></button>
