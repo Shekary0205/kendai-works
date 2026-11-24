@@ -90,6 +90,7 @@ function NoticeDialog({ isOpen, title, body, where, onClose, onOpenFiscalYear }:
         // 年度ボタンだけを明るく残して、まわりを暗くする
         <div
           aria-hidden="true"
+          className="kw-spot"
           style={{
             position: 'absolute',
             left: rect.left - pad, top: rect.top - pad, width: rect.width + pad * 2, height: rect.height + pad * 2,

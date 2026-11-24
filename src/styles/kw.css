@@ -230,7 +230,12 @@ button.kw-row:active,a.kw-row:active{background:var(--kw-soft)}
 .kw-sheet{animation:kw-sheet-in var(--kw-mid) var(--kw-ease) both}
 .kw-scrim{animation:kw-fade-in var(--kw-mid) ease both}
 .is-closing > .kw-sheet{animation:kw-sheet-out .2s ease-in both}
-.is-closing > .kw-scrim{animation:kw-fade-out .2s ease-in both}
+.is-closing > .kw-scrim,.is-closing > .kw-spot{animation:kw-fade-out .2s ease-in both}
+/* 閉じている途中の窓の中は押せない(二重押しで誤動作しないように)。外枠が押下を受け止める */
+.kw.is-closing *{pointer-events:none !important}
+/* 画面全体に重ねる詳細・登録フォーム(.kw-full): 開くときと逆に、右へ少しずれながら薄くなる */
+@keyframes kw-full-out{from{opacity:1;transform:none}to{opacity:0;transform:translateX(24px)}}
+.kw-full.is-closing{animation:kw-full-out .2s ease-in both}
 /* まんなかに出る確認の窓 */
 @keyframes kw-pop-in{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:none}}
 .kw-dialog{animation:kw-pop-in var(--kw-mid) var(--kw-ease) both}
@@ -285,7 +290,9 @@ input.kw-input:focus,textarea.kw-input:focus{box-shadow:inset 0 0 0 2px var(--kw
 .kw-scroll{overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:20px;min-height:0;margin:0 -20px;padding:2px 20px}
 .kw-scroll > *{flex:none}
 .kw-swatch > span{width:36px;height:36px;border-radius:50%;display:grid;place-items:center}
-.is-closing > .kw-dialog{animation:kw-fade-out .2s ease-in both}
+/* まんなかの確認の窓: 開くときと逆に、少し縮みながら薄くなる */
+@keyframes kw-pop-out{from{opacity:1;transform:none}to{opacity:0;transform:scale(.96)}}
+.is-closing > .kw-dialog{animation:kw-pop-out .16s ease-in both}
 
 /* ボードで足したもの */
 .kw-body > *{flex-shrink:0}
