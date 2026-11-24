@@ -325,20 +325,8 @@
   --theme-bg-size: min(220px, 38vw) auto;
   --theme-bg-position: right 10px bottom 70px;
 }
-/* 認証系画面 (ログイン/団体選択) は黒のグラデーションに白い鬼の紋を重ねる */
-:root[data-theme="gakuyu"] [data-app-shell="auth"] {
-  background-image:
-    url("/themes/gakuyu-oni-bg-dark.png"),
-    radial-gradient(120% 90% at 50% 0%, #2c2c2c 0%, #161616 55%, #050505 100%);
-  background-repeat: no-repeat, no-repeat;
-  background-size: min(280px, 46vw) auto, cover;
-  background-position: right 12px bottom 36px, center;
-}
-/* 黒背景に直接置かれるロゴ・タイトル・説明文を白系にする (カード内のテキストには影響しない) */
-:root[data-theme="gakuyu"] [data-app-shell="auth"] > .w-full > .text-center > div > img { filter: brightness(0) invert(1); }
-:root[data-theme="gakuyu"] [data-app-shell="auth"] > .w-full > .text-center > h1 { color: #f5f5f5; }
-:root[data-theme="gakuyu"] [data-app-shell="auth"] > .w-full > .text-center > p { color: #b8b8b8; }
-:root[data-theme="gakuyu"] [data-app-shell="auth"] > .text-center > p { color: #cfcfcf; }
+/* 認証系画面 (読み込み中・パスワード更新) は新デザインの明るい地のまま。
+   以前の黒い地と白文字の指定は、地が明るくなって文字が読めなくなったので外した */
 
 /* =====================================================================
  * Windows 98 (全ユーザー選択可)
@@ -1055,7 +1043,7 @@
   text-shadow: none;
 }
 /* 選択中 (aria-pressed=true: Settings のテーマカード等) はピンクのリング。inline の boxShadow に勝つため !important */
-:root[data-theme="kira8bit"] button[aria-pressed="true"]:not([class~="rounded-full"]) { box-shadow: var(--k8-ring-pink), 3px 3px 0 0 var(--k8-lav) !important; }
+:root[data-theme="kira8bit"] button[aria-pressed="true"]:not([class~="rounded-full"]):not(.kw-chip) { box-shadow: var(--k8-ring-pink), 3px 3px 0 0 var(--k8-lav) !important; }
 /* 無効 (筐体付きボタンのみ): 沈まない・ラベンダーの面・影と文字影なし。ゴースト/アイコンボタンは元の disabled:opacity-50 のまま */
 :root[data-theme="kira8bit"] button[class*="bg-gradient"]:disabled,
 :root[data-theme="kira8bit"] button[class^="bg-"]:disabled,
@@ -2020,7 +2008,7 @@ img[src*="/themes/kira8bit-"] { image-rendering: pixelated; }
   background-image: linear-gradient(180deg, rgba(255,255,255,.35), rgba(255,255,255,.05) 50%, rgba(255,255,255,0)), linear-gradient(var(--tw-gradient-stops));
 }
 /* 選択中 (aria-pressed=true: Settings のテーマカード等)。inline boxShadow に勝つため !important */
-:root[data-theme="aero"] button[aria-pressed="true"]:not([class~="rounded-full"]) {
+:root[data-theme="aero"] button[aria-pressed="true"]:not([class~="rounded-full"]):not(.kw-chip) {
   box-shadow: 0 0 0 3px rgba(51,153,255,.45), 0 0 12px rgba(51,153,255,.5), 0 6px 18px -4px rgba(var(--aero-sh), .4) !important;
 }
 

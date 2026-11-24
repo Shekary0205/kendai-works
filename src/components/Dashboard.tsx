@@ -3,6 +3,7 @@ import { Calendar, ChevronDown, ChevronRight, Bell, LayoutGrid, Newspaper, Users
 import { createPortal } from 'react-dom';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useFiscalYears, FiscalYearScreen } from './FiscalYear';
+import { FiscalYearNotice } from './FiscalYearNotice';
 import { SharedCalendar } from './SharedCalendar';
 import { Settings as SettingsComponent } from './Settings';
 import { MemberManagement } from './MemberManagement';
@@ -97,6 +98,17 @@ export function Dashboard({
   const [inBoardDetail, setInBoardDetail] = useState(false);
   // 年度（会計・案件・議事録で共通の「いま見ている年度」）
   const fiscal = useFiscalYears(organizationId);
+  // スケジュール・案件の作り直し用の key。今の年度を見ている間は、年度の読み込み完了(null→数字)で
+  // key を変えない(変えると開いていた画面や入力途中の内容が消える)。過去の年度へ切り替えたときと、
+  // ほかの管理者が新しい年度を始めて今の年度が進んだときだけ作り直す。
+  const baseCurrentYearRef = useRef<{ org: string; year: number } | null>(null);
+  if (fiscal.currentYear !== null && baseCurrentYearRef.current?.org !== organizationId) {
+    baseCurrentYearRef.current = { org: organizationId, year: fiscal.currentYear };
+  }
+  const yearViewKey = fiscal.isPast && fiscal.viewYear !== null
+    ? `y${fiscal.viewYear}`
+    : (fiscal.currentYear === null || fiscal.currentYear === baseCurrentYearRef.current?.year ? 'now' : `now${fiscal.currentYear}`);
+  const reloadFiscal = fiscal.reload;
   const [showFiscalYear, setShowFiscalYear] = useState(false);
   const openFiscalYear = () => setShowFiscalYear(true);
   const [inAccountingSub, setInAccountingSub] = useState(false); // 会計で一覧以外の画面を表示中
@@ -208,9 +220,11 @@ export function Dashboard({
     try {
       window.dispatchEvent(new CustomEvent('appRefresh'));
     } catch {}
+    // 年度情報も読み直す
+    reloadFiscal().catch(() => {});
     // 視覚的フィードバック (アイコン回転) は 1 秒で停止
     setTimeout(() => setIsRefreshing(false), 1000);
-  }, [isRefreshing]);
+  }, [isRefreshing, reloadFiscal]);
 
   // 下方向スワイプで更新（Pull-to-Refresh）
   const { containerRef: ptrRef, pull: ptrPull, refreshing: ptrRefreshing, dragging: ptrDragging } = usePullToRefresh(handleRefresh);
@@ -326,6 +340,9 @@ export function Dashboard({
 
   // プッシュ通知クリック時のナビゲーション処理
   const handleNotificationNavigation = useCallback((link: string) => {
+    // PC で重ねて出している議事録・部門別メンバーを閉じる(行き先が隠れないように)
+    setShowMeetingMinutes(false);
+    setShowDeptMembers(false);
     if (link.startsWith('board:')) {
       const targetId = link.replace('board:', '');
       setBoardInitialPostId(targetId);
@@ -1574,7 +1591,8 @@ export function Dashboard({
                   </div>
                   <div className="kw-card">
                     <div className="kw-grid">
-                      {featureTiles.filter(t => t.key !== 'accounting').map(t => (
+                      {/* メニューでは「Google連携」の欄にあるので、Google認証はホームの一覧にだけ足す */}
+                      {[...featureTiles.filter(t => t.key !== 'accounting'), { key: 'googleAuth', label: 'Google認証', icon: KeyRound, badge: 0, onClick: () => setMoreSubView('googleAuth') }].map(t => (
                         <button key={t.key} className="kw-tile" onClick={t.onClick}>
                           <span className="kw-tile-ic"><t.icon /></span>
                           {t.label}
@@ -1618,8 +1636,8 @@ export function Dashboard({
       data-app-shell="dashboard"
       className="fixed inset-0 flex flex-col"
       style={isPc
-        ? { top: 72, left: 272, transform: 'translateZ(0)', background: '#F3F4F6' }
-        : { height: isMobile ? `${layoutHeight}px` : '100dvh', background: '#F3F4F6' }}
+        ? { top: 72, left: 272, transform: 'translateZ(0)', backgroundColor: 'var(--t-bg, #F3F4F6)' }
+        : { height: isMobile ? `${layoutHeight}px` : '100dvh', backgroundColor: 'var(--t-bg, #F3F4F6)' }}
     >
       {/* 共通ヘッダー(新デザイン)。メニューでは画面名、それ以外は団体名(押すと団体の切り替え) */}
       <div className="kw flex-shrink-0" style={isPc ? { display: 'none' } : undefined}>
@@ -1675,12 +1693,15 @@ export function Dashboard({
             <div className="px-4 py-4 space-y-4">
               {/* 出席機能（全団体共通） */}
               <AttendanceSection organizationId={organizationId} currentUserId={userId} userRole={currentUserRole} />
+              {/* 機能の入口は出席のすぐ下(開催中のイベントが無いときは一番上) */}
+              <div className="kw" style={{ background: 'transparent', overflow: 'visible' }}>
+                {homeFeatures}
+              </div>
               {homeTodo}
               {homeGmail}
               {homeDrive}
-              <div className="kw" style={{ background: 'transparent', overflow: 'visible', gap: 28 }}>
+              <div className="kw" style={{ background: 'transparent', overflow: 'visible' }}>
                 {homeAnnouncements}
-                {homeFeatures}
               </div>
             </div>
             )}
@@ -1710,7 +1731,7 @@ export function Dashboard({
         <div style={{ display: activeTab === 'calendar' ? 'flex' : 'none' }} className="h-full flex-col overflow-y-auto animate-view-fade">
           <div className="px-4 py-4">
             <SharedCalendar
-              key={`calendar-${fiscal.viewYear ?? 'now'}`}
+              key={`calendar-${yearViewKey}`}
               fiscal={fiscal}
               onOpenFiscalYear={openFiscalYear}
               organizationName={organizationName}
@@ -1730,7 +1751,7 @@ export function Dashboard({
         <div style={{ display: activeTab === 'projects' ? 'flex' : 'none' }} className="h-full flex-col overflow-y-auto animate-view-fade">
           <div className="px-4 py-4">
             <ProjectManagement
-              key={`projects-${fiscal.viewYear ?? 'now'}`}
+              key={`projects-${yearViewKey}`}
               fiscal={fiscal}
               onOpenFiscalYear={openFiscalYear}
               organizationName={organizationName}
@@ -1899,6 +1920,7 @@ export function Dashboard({
       )}
 
       <FiscalYearScreen isOpen={showFiscalYear} onClose={() => setShowFiscalYear(false)} fiscal={fiscal} />
+      <FiscalYearNotice organizationId={organizationId} fiscal={fiscal} isPc={isPc} onOpenFiscalYear={openFiscalYear} />
 
       {/* 全体通知追加モーダル */}
       {showAddAnnouncementModal && createPortal(
@@ -2061,9 +2083,17 @@ export function Dashboard({
           ビューポート基準にならずヘッダーが残るため、議事録/部門メンバーと同階層
           （ルート直下）で描画する。上余白は全機能で「safe-area + 16px」に統一。 */}
       {activeTab === 'more' && moreSubView === 'accounting' && (
-        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', bottom: isPc || keyboardOpen || inAccountingSub ? 0 : 'calc(66px + env(safe-area-inset-bottom, 0px))', paddingBottom: isPc || keyboardOpen || inAccountingSub ? 'env(safe-area-inset-bottom, 0px)' : 0, overscrollBehavior: 'contain' }}>
+        <div data-app-shell="screen" className="fixed inset-0 z-40 overflow-y-auto" style={{ backgroundColor: 'var(--t-bg, #F3F4F6)', paddingTop: 'env(safe-area-inset-top, 0px)', bottom: isPc || keyboardOpen || inAccountingSub ? 0 : 'calc(66px + env(safe-area-inset-bottom, 0px))', paddingBottom: isPc || keyboardOpen || inAccountingSub ? 'env(safe-area-inset-bottom, 0px)' : 0, overscrollBehavior: 'contain' }}>
+          {/* 年度が決まるまでは会計を描かない。描いてから年度が決まると key が変わって作り直しになり、
+              通知から開いた支出伺いの詳細や入力途中のフォームが消えるため。年度が決まった後は、
+              年度を切り替えたときだけ作り直す（取り直しの一時的な失敗では key を変えない: useFiscalYears） */}
+          {fiscal.loading && !fiscal.available ? (
+            <div style={{ display: 'grid', placeItems: 'center', minHeight: '50vh' }}>
+              <Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} aria-label="読み込み中" />
+            </div>
+          ) : (
           <AccountingManagement
-            key={`accounting-${fiscal.viewYear ?? 'now'}`}
+            key={`accounting-${fiscal.available && fiscal.viewYear !== null ? fiscal.viewYear : 'now'}`}
             fiscal={fiscal}
             onOpenFiscalYear={openFiscalYear}
             organizationName={organizationName}
@@ -2078,10 +2108,11 @@ export function Dashboard({
             initialExpenseId={initialExpenseId}
             onInitialExpenseHandled={() => setInitialExpenseId(null)}
           />
+          )}
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'survey' && (
-        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+        <div data-app-shell="screen" className="fixed inset-0 z-40 overflow-y-auto" style={{ backgroundColor: 'var(--t-bg, #F3F4F6)', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <Survey
             organizationName={organizationName}
             organizationId={organizationId}
@@ -2105,7 +2136,7 @@ export function Dashboard({
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'equipment' && (
-        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+        <div data-app-shell="screen" className="fixed inset-0 z-40 overflow-y-auto" style={{ backgroundColor: 'var(--t-bg, #F3F4F6)', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <EquipmentManagement
             organizationName={organizationName}
             organizationId={organizationId}
@@ -2116,7 +2147,7 @@ export function Dashboard({
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'manual' && (
-        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+        <div data-app-shell="screen" className="fixed inset-0 z-40 overflow-y-auto" style={{ backgroundColor: 'var(--t-bg, #F3F4F6)', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <ManualManagement
               organizationName={organizationName}
               organizationId={organizationId}
@@ -2128,7 +2159,7 @@ export function Dashboard({
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'schedule' && (
-        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+        <div data-app-shell="screen" className="fixed inset-0 z-40 overflow-y-auto" style={{ backgroundColor: 'var(--t-bg, #F3F4F6)', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <ScheduleAdjustment
               organizationName={organizationName}
               organizationId={organizationId}
@@ -2140,7 +2171,7 @@ export function Dashboard({
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'drive' && (
-        <div className="fixed inset-0 z-40 overflow-y-auto animate-view-enter" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+        <div data-app-shell="screen" className="fixed inset-0 z-40 overflow-y-auto animate-view-enter" style={{ backgroundColor: 'var(--t-bg, #F3F4F6)', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <div className="px-4 py-4">
             <GoogleDriveSettings
               organizationId={organizationId}
@@ -2156,7 +2187,7 @@ export function Dashboard({
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'gmail' && (
-        <div className="fixed inset-0 z-40 overflow-y-auto animate-view-enter" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+        <div data-app-shell="screen" className="fixed inset-0 z-40 overflow-y-auto animate-view-enter" style={{ backgroundColor: 'var(--t-bg, #F3F4F6)', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <div className="px-4 py-4">
             <GmailSettings
               organizationId={organizationId}
@@ -2170,7 +2201,7 @@ export function Dashboard({
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'googleAuth' && (
-        <div className="fixed inset-0 z-40 overflow-y-auto animate-view-enter" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+        <div data-app-shell="screen" className="fixed inset-0 z-40 overflow-y-auto animate-view-enter" style={{ backgroundColor: 'var(--t-bg, #F3F4F6)', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <div className="px-4 py-4">
             <GoogleAuth
               organizationId={organizationId}
@@ -2182,7 +2213,7 @@ export function Dashboard({
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'members' && (
-        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+        <div data-app-shell="screen" className="fixed inset-0 z-40 overflow-y-auto" style={{ backgroundColor: 'var(--t-bg, #F3F4F6)', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <MemberManagement
             organizationName={organizationName}
             organizationId={organizationId}
@@ -2196,7 +2227,7 @@ export function Dashboard({
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'settings' && (
-        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+        <div data-app-shell="screen" className="fixed inset-0 z-40 overflow-y-auto" style={{ backgroundColor: 'var(--t-bg, #F3F4F6)', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <SettingsComponent
             organizationName={organizationName}
             organizationId={organizationId}
@@ -2211,7 +2242,7 @@ export function Dashboard({
         </div>
       )}
       {activeTab === 'more' && moreSubView === 'adminSettings' && currentUserRole === 'admin' && (
-        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+        <div data-app-shell="screen" className="fixed inset-0 z-40 overflow-y-auto" style={{ backgroundColor: 'var(--t-bg, #F3F4F6)', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <SettingsComponent
             mode="admin"
             organizationName={organizationName}
@@ -2229,7 +2260,7 @@ export function Dashboard({
 
       {/* 議事録機能（全団体共通、フルスクリーンオーバーレイ） */}
       {showMeetingMinutes && (
-        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+        <div data-app-shell="screen" className="fixed inset-0 z-40 overflow-y-auto" style={{ backgroundColor: 'var(--t-bg, #F3F4F6)', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <MeetingMinutes
               fiscal={fiscal}
               onOpenFiscalYear={openFiscalYear}
@@ -2245,7 +2276,7 @@ export function Dashboard({
 
       {/* 部門別メンバー一覧（部門が1つ以上登録されている団体、フルスクリーンオーバーレイ） */}
       {showDeptMembers && (
-        <div className="fixed inset-0 z-40 overflow-y-auto" style={{ background: '#F3F4F6', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+        <div data-app-shell="screen" className="fixed inset-0 z-40 overflow-y-auto" style={{ backgroundColor: 'var(--t-bg, #F3F4F6)', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <DepartmentMembers
               organizationId={organizationId}
               onBack={() => window.history.back()}

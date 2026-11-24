@@ -3,6 +3,13 @@ import { cors } from "npm:hono@4.13.20/cors";
 import { createClient as _createSupabaseClient } from "npm:@supabase/supabase-js@2.119.2";
 import webpush from "npm:web-push@3.6.7";
 import * as kv from "./kv_store.ts";
+import {
+  isPastFiscalYear,
+  isPastYearOperationAllowed,
+  isSameFiscalYearForBudgetMove,
+  matchFiscalGuardTarget,
+  receiptFiscalYear,
+} from "./fiscal_guard.ts";
 
 // =====================================================
 // Supabase admin client SINGLETON
@@ -969,6 +976,7 @@ app.use(
 // 団体ごとに「今の年度」を持ち、管理者が始めたときだけ次の年度へ進む。
 // 年度で分かれるのは 予算項目・支出伺い(予算項目の年度に従う)・収入報告・案件・議事録・予定・ボードの投稿。
 // 過去の年度の記録は見るだけ。ただし支出伺いは、決算が済むまで進められる (新規登録はできない)。
+// 予算項目・収入報告も、年度をまたいで途中のまま残ったものは最後まで進められる (fiscal_guard.ts)。
 
 // 団体の今の年度 (まだ無い団体は DB 側でその時点の年度を作る)。失敗したら例外。
 async function getCurrentFiscalYear(supabase: any, organizationId: string): Promise<number> {
@@ -988,46 +996,34 @@ async function resolveListFiscalYear(c: any, supabase: any, organizationId: stri
 }
 
 // 過去の年度の記録への変更を止める。対象は 予算項目・収入報告・案件(タスク・コメントを含む)・議事録・予定・ボードの投稿。
+// 予算項目と収入報告は、年度をまたいで途中のまま残ったもの (承認待ち・入金確認待ちなど) を最後まで進められるよう、
+// 操作と状態ごとに判定する (fiscal_guard.ts の isPastYearOperationAllowed)。
 // 権限の確認は各ハンドラーが行う。ここでは年度だけを見るので、トークンの無い要求は素通しして 401 に任せる。
 // 年度が取れない (列がまだ無い など) 場合も素通しする。
-const FISCAL_GUARD_TARGETS: Array<{ pattern: RegExp; table: string }> = [
-  { pattern: /\/accounting\/[^/]+\/budget-items\/([^/]+)/, table: 'budget_items' },
-  { pattern: /\/accounting\/[^/]+\/incomes\/([^/]+)/, table: 'income_reports' },
-  { pattern: /\/projects\/[^/]+\/([^/]+)/, table: 'projects' },
-  { pattern: /\/meeting-minutes\/[^/]+\/([^/]+)/, table: 'meeting_minutes' },
-  // migration 045: 予定 (出席・参加希望・関連議事録を含む) とボードの投稿 (ピン留め・リアクションを含む)
-  { pattern: /\/events\/[^/]+\/([^/]+)/, table: 'events' },
-  { pattern: /\/board\/[^/]+\/([^/]+)/, table: 'board_posts' },
-];
 app.use('/make-server-04680042/*', async (c, next) => {
   const method = c.req.method;
-  if (method === 'GET' || method === 'OPTIONS' || method === 'HEAD') return next();
   if (!c.req.header('Authorization')) return next();
   const path = new URL(c.req.url).pathname;
-  for (const target of FISCAL_GUARD_TARGETS) {
-    const match = path.match(target.pattern);
-    if (!match) continue;
-    const id = match[1];
-    if (!UUID_PATTERN.test(id)) break;
-    try {
-      const supabase = createClient(
-        Deno.env.get('SUPABASE_URL') ?? '',
-        Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
-      );
-      const { data: row, error } = await supabase
-        .from(target.table)
-        .select('organization_id, fiscal_year')
-        .eq('id', id)
-        .maybeSingle();
-      if (error || !row || row.fiscal_year === null || row.fiscal_year === undefined) break;
-      const currentYear = await getCurrentFiscalYear(supabase, row.organization_id);
-      if (Number(row.fiscal_year) < currentYear) {
-        return c.json({ error: '過去の年度の記録は変更できません' }, 409);
-      }
-    } catch (error) {
-      console.error('fiscal year guard error:', error);
+  const target = matchFiscalGuardTarget(method, path);
+  if (!target || !UUID_PATTERN.test(target.id)) return next();
+  try {
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: row, error } = await supabase
+      .from(target.table)
+      .select(target.statusAware ? 'organization_id, fiscal_year, status' : 'organization_id, fiscal_year')
+      .eq('id', target.id)
+      .maybeSingle();
+    if (error || !row || row.fiscal_year === null || row.fiscal_year === undefined) return next();
+    const currentYear = await getCurrentFiscalYear(supabase, row.organization_id);
+    if (isPastFiscalYear(row.fiscal_year, currentYear)
+      && !isPastYearOperationAllowed(target.table, method, target.action, target.statusAware ? row.status : null)) {
+      return c.json({ error: '過去の年度の記録は変更できません', code: 'PAST_FISCAL_YEAR' }, 409);
     }
-    break;
+  } catch (error) {
+    console.error('fiscal year guard error:', error);
   }
   return next();
 });
@@ -17681,6 +17677,19 @@ app.post('/make-server-04680042/accounting/:organizationId/budget-items/:itemId/
       return c.json({ error: '自分が出した削除申請は承認できません。別の管理者が承認する必要があります。', code: 'SELF_APPROVAL' }, 403);
     }
 
+    // 過去の年度の予算項目は、支出伺いがぶら下がっていれば消さない（年度の記録が支出伺いごと消えるため）。
+    // 削除申請の却下で元に戻せる
+    if (isPastFiscalYear(item.fiscal_year, await getCurrentFiscalYear(supabase, organizationId))) {
+      const { count: expenseCount, error: expenseCountError } = await supabase
+        .from('expense_requests')
+        .select('id', { count: 'exact', head: true })
+        .eq('budget_item_id', itemId);
+      if (expenseCountError) throw expenseCountError;
+      if ((expenseCount || 0) > 0) {
+        return c.json({ error: '過去の年度の予算項目に支出伺いがあるため削除できません。削除申請を却下してください', code: 'PAST_FISCAL_YEAR' }, 409);
+      }
+    }
+
     const { error: deleteError } = await supabase
       .from('budget_items')
       .delete()
@@ -17922,10 +17931,11 @@ app.get('/make-server-04680042/accounting/:organizationId/expenses', async (c) =
     const budgetItemIds = [...new Set((expenses || []).map((e: any) => e.budget_item_id))];
     const { data: budgetItems } = await supabase
       .from('budget_items')
-      .select('id, name')
+      .select('id, name, fiscal_year')
       .in('id', budgetItemIds);
     const budgetNameMap: Record<string, string> = {};
-    (budgetItems || []).forEach((b: any) => { budgetNameMap[b.id] = b.name; });
+    const budgetYearMap: Record<string, number | null> = {};
+    (budgetItems || []).forEach((b: any) => { budgetNameMap[b.id] = b.name; budgetYearMap[b.id] = b.fiscal_year ?? null; });
 
     // カテゴリ名・色を紐付ける（団体のカテゴリを 1 回で取得。カテゴリ付きの行が無ければ問い合わせない）
     const categoryMap = new Map<string, { name: string; color: string }>();
@@ -17958,6 +17968,7 @@ app.get('/make-server-04680042/accounting/:organizationId/expenses', async (c) =
         settled_amount: e.settled_amount != null ? Number(e.settled_amount) : null,
         purchase_total: purchaseTotalMap[e.id] || 0,
         budget_item_name: budgetNameMap[e.budget_item_id] || '不明',
+        budget_item_fiscal_year: budgetYearMap[e.budget_item_id] ?? null,
         category_name: e.category_id ? (categoryMap.get(e.category_id)?.name ?? null) : null,
         category_color: e.category_id ? (categoryMap.get(e.category_id)?.color ?? null) : null,
       })),
@@ -18158,10 +18169,10 @@ app.get('/make-server-04680042/accounting/:organizationId/expenses/:expenseId', 
       return c.json({ error: '支出伺いが見つかりません' }, 404);
     }
 
-    // 予算項目名も取得
+    // 予算項目名と年度も取得（年度は編集画面で同じ年度の予算項目だけを選べるようにするため）
     const { data: budgetItem } = await supabase
       .from('budget_items')
-      .select('name')
+      .select('name, fiscal_year')
       .eq('id', expense.budget_item_id)
       .single();
 
@@ -18207,6 +18218,7 @@ app.get('/make-server-04680042/accounting/:organizationId/expenses/:expenseId', 
         change_amount: Number(expense.change_amount || 0),
         settled_amount: expense.settled_amount ? Number(expense.settled_amount) : null,
         budget_item_name: budgetItem?.name || '不明',
+        budget_item_fiscal_year: budgetItem?.fiscal_year ?? null,
         category_name: category?.name ?? null,
         category_color: category?.color ?? null,
         receipts: receiptsWithUrls,
@@ -18402,7 +18414,7 @@ app.put('/make-server-04680042/accounting/:organizationId/expenses/:expenseId', 
     }
     const { data: expense, error: expenseError } = await supabase
       .from('expense_requests')
-      .select('id, status, created_by, title, revision')
+      .select('id, status, created_by, title, revision, budget_item_id')
       .eq('id', expenseId)
       .eq('organization_id', organizationId)
       .maybeSingle();
@@ -18445,13 +18457,30 @@ app.put('/make-server-04680042/accounting/:organizationId/expenses/:expenseId', 
     // 予算項目が承認済みか確認（登録と同じ）
     const { data: budgetItem } = await supabase
       .from('budget_items')
-      .select('name, status, budget_amount')
+      .select('name, status, budget_amount, fiscal_year')
       .eq('id', budgetItemId)
       .eq('organization_id', organizationId)
       .single();
 
     if (!budgetItem || budgetItem.status !== 'approved') {
       return c.json({ error: '指定された予算項目は利用できません' }, 400);
+    }
+
+    // 予算項目を付け替えるときは、元の予算項目と同じ年度のものに限る
+    // （過去の年度の支出伺いを今の年度の予算へ移したり、その逆をしたりしない）
+    if (expense.budget_item_id && String(expense.budget_item_id) !== String(budgetItemId)) {
+      const { data: originalBudget, error: originalBudgetError } = await supabase
+        .from('budget_items')
+        .select('fiscal_year')
+        .eq('id', expense.budget_item_id)
+        .maybeSingle();
+      if (originalBudgetError) throw originalBudgetError;
+      if (!isSameFiscalYearForBudgetMove(originalBudget?.fiscal_year, budgetItem.fiscal_year)) {
+        return c.json({
+          error: '支出伺いの予算項目は、同じ年度の予算項目にしか変更できません',
+          code: 'FISCAL_YEAR_MISMATCH',
+        }, 409);
+      }
     }
 
     // カテゴリ（任意）。空文字 / null / undefined は「カテゴリなし」（編集でカテゴリを外せる）。
@@ -20735,16 +20764,12 @@ app.post('/make-server-04680042/accounting/:organizationId/incomes/:incomeId/unc
 // ==============================
 //   入金確認済みの収入報告の協賛金明細 1 行につき 1 枚、番号を自動採番して控えを記録する（migration 037）。
 //   PDF はブラウザで生成する。発行は登録者本人・会計担当・管理者、取り消しと番号設定は会計担当・管理者。
-//   番号は「年度-3桁」（年度は発行日の 4 月始まり）。次の番号 = max(設定の next_seq, 年度内の発行済み最大 + 1)。
+//   番号は「年度-3桁」（年度は収入報告の年度 = 団体の年度。年度の無い古い行だけ発行日の 4 月始まり）。次の番号 = max(設定の next_seq, 年度内の発行済み最大 + 1)。
 //   取り消した番号は再利用しない。
 //   ⚠️ income_receipts / income_receipt_settings は migration 037 で作成。Edge デプロイより前に適用すること。
 const RECEIPT_HONORIFICS = ['御中', '様'];
 const RECEIPT_RECIPIENT_MAX = 60;
 
-const fiscalYearOf = (dateStr: string) => {
-  const [y, m] = dateStr.split('-').map(Number);
-  return m < 4 ? y - 1 : y;
-};
 const formatReceiptNumber = (fiscalYear: number, seq: number) => `${fiscalYear}-${String(seq).padStart(3, '0')}`;
 
 // 年度内の次の番号（seq）と、発行済みの最大番号を求める
@@ -20827,7 +20852,8 @@ app.post('/make-server-04680042/accounting/:organizationId/incomes/:incomeId/rec
       return c.json({ error: `この明細の領収書は発行済みです（${existing.receipt_number}）`, code: 'RECEIPT_EXISTS', receipt: normalizeIncomeReceipt(existing) }, 409);
     }
 
-    const fiscalYear = fiscalYearOf(issuedDate);
+    // 番号の年度は収入報告の年度 (団体の年度)。年度の無い古い行だけ発行日の暦の年度
+    const fiscalYear = receiptFiscalYear(current.fiscal_year, issuedDate);
     const issuerName = user.user_metadata?.name || 'ユーザー';
     // 同時に発行されて番号がぶつかった場合（一意制約違反）は番号を取り直して数回まで再試行する
     for (let attempt = 0; attempt < 5; attempt++) {

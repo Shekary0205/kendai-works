@@ -299,18 +299,18 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
               <tbody>
                 {members.map(m => (
                   <tr key={m.id} onClick={() => { setSelectedMember({ id: m.id, name: m.name }); navTo('profile'); }}>
-                    <td>
+                    <td className="is-grow">
                       <span style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
                         {m.profileImageUrl ? (
                           <img src={m.profileImageUrl} alt="" style={{ width: 40, height: 40, borderRadius: '50%', objectFit: 'cover', flex: 'none' }} />
                         ) : (
                           <span className="kw-avatar">{m.name.charAt(0)}</span>
                         )}
-                        <b style={{ fontWeight: 600 }}>{m.name}</b>
+                        <b className="kw-ellip" style={{ fontWeight: 600 }}>{m.name}</b>
                       </span>
                     </td>
-                    <td>{[m.faculty, m.department].filter(Boolean).join(' / ')}</td>
-                    <td>{m.grade ? `${m.grade}年` : ''}</td>
+                    <td className="is-nowrap">{[m.faculty, m.department].filter(Boolean).join(' / ')}</td>
+                    <td className="is-nowrap">{m.grade ? `${m.grade}年` : ''}</td>
                   </tr>
                 ))}
               </tbody>

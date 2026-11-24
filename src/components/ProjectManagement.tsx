@@ -186,6 +186,10 @@ export function ProjectManagement({
   const [showDeptSheet, setShowDeptSheet] = useState(false);
   const projActionsModal = useAnimatedModal(showProjActions, () => setShowProjActions(false));
   const deptSheetModal = useAnimatedModal(showDeptSheet, () => setShowDeptSheet(false));
+  // 別のタブに移ったら、案件の操作の窓は閉じる
+  useEffect(() => {
+    if (!isActive) setShowProjActions(false);
+  }, [isActive]);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<{ type: 'project' | 'task'; id: string; projectId?: string; name: string } | null>(null);
 
@@ -955,7 +959,7 @@ export function ProjectManagement({
                       role="checkbox"
                       aria-checked={task.completed}
                       aria-label={task.completed ? '未完了に戻す' : '完了にする'}
-                      disabled={togglingTaskIds.has(task.id)}
+                      disabled={readOnlyYear || togglingTaskIds.has(task.id)}
                       style={{ padding: 8, margin: -8, display: 'grid', placeItems: 'center' }}
                       onClick={(e) => { e.stopPropagation(); toggleTaskComplete(project.id, task.id, !task.completed); }}
                     >
@@ -974,8 +978,8 @@ export function ProjectManagement({
           </section>
         </main>
 
-        {/* この案件の操作 */}
-        {projActionsModal.render && (
+        {/* この案件の操作(PC で左メニュー・上のバーより手前に出すため body に出す) */}
+        {projActionsModal.render && createPortal(
           <div className={`kw${projActionsModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 45, background: 'transparent' }}>
             <button className="kw-scrim" aria-label="閉じる" onClick={projActionsModal.requestClose} />
             <div className="kw-sheet" style={{ gap: 8, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
@@ -1005,8 +1009,7 @@ export function ProjectManagement({
                 )}
               </div>
             </div>
-          </div>
-        )}
+          </div>, document.body)}
       </div>
     ), document.body);
   };
@@ -2104,7 +2107,7 @@ function TaskDetailView({
             {currentTask.location && metaRow(<MapPin />, currentTask.location)}
             {currentTask.assignees.length > 0 && metaRow(<User />, currentTask.assignees.map(a => a.name).join('、'))}
             {currentTask.createdByName && <span className="kw-sub">作成者: {currentTask.createdByName}</span>}
-            <button className={`kw-btn is-block ${currentTask.completed ? 'is-secondary' : 'is-primary'}`} onClick={toggleComplete}>
+            <button className={`kw-btn is-block ${currentTask.completed ? 'is-secondary' : 'is-primary'}`} onClick={toggleComplete} disabled={readOnly}>
               {currentTask.completed ? '未完了に戻す' : '完了にする'}
             </button>
           </div>
@@ -2156,6 +2159,7 @@ function TaskDetailView({
                     aria-label={subtask.completed ? '未完了に戻す' : '完了にする'}
                     style={{ padding: 8, margin: -8, display: 'grid', placeItems: 'center' }}
                     onClick={() => handleToggleSubtask(subtask)}
+                    disabled={readOnly}
                   >
                     <span className={`kw-check${subtask.completed ? ' is-on' : ''}`} style={{ borderRadius: '50%' }}>{subtask.completed && <Check />}</span>
                   </button>
@@ -2188,8 +2192,8 @@ function TaskDetailView({
             ) : comments.length === 0 ? (
               <span className="kw-sub" style={{ fontSize: 14 }}>まだコメントがありません</span>
             ) : comments.map(comment => {
-              const canEditComment = comment.isOwn;
-              const canDeleteComment = comment.isOwn || (currentUserRole === 'admin' && !isCrossOrgProject);
+              const canEditComment = comment.isOwn && !readOnly;
+              const canDeleteComment = !readOnly && (comment.isOwn || (currentUserRole === 'admin' && !isCrossOrgProject));
               return (
                 <div key={comment.id} style={{ display: 'flex', gap: 12 }}>
                   <span className="kw-avatar" style={{ width: 36, height: 36, fontSize: 14 }}>{(comment.userName || 'メ').charAt(0)}</span>

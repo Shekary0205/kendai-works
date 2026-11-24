@@ -441,7 +441,7 @@ export function Survey({ organizationName, organizationId, currentUserId, curren
 
       const result = await response.json();
       if (response.ok && result.success) {
-        alert('アンケートを作成しました。一覧の共有ボタンから回答リンクをコピーできます。');
+        alert('アンケートを作成しました。一覧の「…」（PCでは「そのほかの操作」）の「回答リンクをコピー」から共有できます。');
         resetCreateForm();
         setView('list');
         fetchSurveys();

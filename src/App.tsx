@@ -1007,7 +1007,7 @@ export default function App() {
     return (
       <div
         data-app-shell="auth" className="flex items-center justify-center"
-        style={{ background: '#F3F4F6', minHeight: isIOSPWA ? `${viewportHeight}px` : '100vh' }}
+        style={{ backgroundColor: 'var(--t-bg, #F3F4F6)', minHeight: isIOSPWA ? `${viewportHeight}px` : '100vh' }}
       >
         <div className="text-center">
           <div className="inline-block animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600"></div>
@@ -1042,7 +1042,7 @@ export default function App() {
     return (
       <div
         data-app-shell="auth" className="flex items-center justify-center p-4"
-        style={{ background: '#F3F4F6', minHeight: isIOSPWA ? `${viewportHeight}px` : '100vh' }}
+        style={{ backgroundColor: 'var(--t-bg, #F3F4F6)', minHeight: isIOSPWA ? `${viewportHeight}px` : '100vh' }}
       >
         <div className="w-full max-w-md">
           {/* ロゴとタイトル */}

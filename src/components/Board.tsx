@@ -5,6 +5,8 @@
  * - 一覧・リアクション集計の読み取りは負荷軽減のため直接Supabase/RPCを利用
  */
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react';
+import { getSignedUrls } from '../utils/signedUrlCache';
+import { compressImages } from '../utils/imageCompress';
 import { createPortal } from 'react-dom';
 import {
   Plus, Loader2, X, Search, Trash2, Pencil, ImagePlus, Image as ImageIcon,
@@ -71,6 +73,23 @@ const getPostDepartments = (p: BoardPost): string[] =>
 
 // 投稿の個別共有メンバーID
 const getPostMemberIds = (p: BoardPost): string[] => p.member_ids || [];
+
+// 一覧の上のほうの投稿の画像を、裏で先に読み込んでおく。
+// 詳細を開いたときにはもう端末にあるので、すぐに表示される。
+const PRELOAD_POSTS = 6;
+const preloadedUrls = new Set<string>();
+const preloadImages = (posts: BoardPost[]) => {
+  const urls = posts.slice(0, PRELOAD_POSTS).flatMap(p => p.image_urls || []).filter(u => !preloadedUrls.has(u));
+  if (urls.length === 0) return;
+  const run = () => urls.forEach(u => {
+    preloadedUrls.add(u);
+    const img = new Image();
+    img.decoding = 'async';
+    img.src = u;
+  });
+  const ric = (window as any).requestIdleCallback as ((cb: () => void, o?: { timeout: number }) => number) | undefined;
+  if (ric) ric(run, { timeout: 1500 }); else setTimeout(run, 300);
+};
 
 export function Board({
   organizationId,
@@ -192,6 +211,10 @@ export function Board({
   const [showEmoji, setShowEmoji] = useState(false);
   const actionsModal = useAnimatedModal(showActions, () => setShowActions(false));
   const emojiModal = useAnimatedModal(showEmoji, () => setShowEmoji(false));
+  // 別のタブに移ったら、投稿の操作・リアクションの窓は閉じる
+  useEffect(() => {
+    if (!isActive) { setShowActions(false); setShowEmoji(false); }
+  }, [isActive]);
 
   const [deleteTarget, setDeleteTarget] = useState<BoardPost | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -244,7 +267,10 @@ export function Board({
   }, [organizationId, currentUserId, supabase]);
 
   // 投稿一覧取得（直接Supabase）＋画像署名URL
+  // fetchGenRef: 古い呼び出し（年度の読み込み前の全年度取得など）の遅い応答が、最新の一覧を上書きしないための世代番号
+  const fetchGenRef = useRef(0);
   const fetchPosts = useCallback(async () => {
+    const gen = ++fetchGenRef.current;
     try {
       setLoading(true);
       const base = () => supabase
@@ -259,25 +285,25 @@ export function Board({
         ({ data, error } = await base().order('created_at', { ascending: false }));
       }
       if (error) throw error;
+      if (gen !== fetchGenRef.current) return;
 
       const rows = (data || []) as BoardPost[];
       const allPaths = rows.flatMap(p => p.image_paths || []).filter(Boolean);
-      const urlMap = new Map<string, string>();
-      if (allPaths.length > 0) {
-        const { data: signed } = await supabase.storage
-          .from('meeting-minutes')
-          .createSignedUrls(allPaths, 3600);
-        (signed || []).forEach(s => { if (s.path && s.signedUrl) urlMap.set(s.path, s.signedUrl); });
-      }
+      // 期限内の URL は端末に覚えたものを使い回す (URL が変わらなければ、ブラウザに残った画像がすぐ出る)
+      const urlMap = allPaths.length > 0
+        ? await getSignedUrls('meeting-minutes', allPaths, (ps, exp) => supabase.storage.from('meeting-minutes').createSignedUrls(ps, exp))
+        : new Map<string, string>();
       const enriched = rows.map(p => ({
         ...p,
         image_urls: (p.image_paths || []).map(pp => urlMap.get(pp)).filter((u): u is string => !!u),
       }));
+      if (gen !== fetchGenRef.current) return;
       setPosts(enriched);
+      preloadImages(enriched);
     } catch (e) {
       console.error('[Board] fetch posts error:', e);
     } finally {
-      setLoading(false);
+      if (gen === fetchGenRef.current) setLoading(false);
     }
   }, [organizationId, supabase, listFiscalYear]);
 
@@ -511,7 +537,9 @@ export function Board({
       if (formVisibility === 'department') fd.append('departments', JSON.stringify(formDepts));
       if (formVisibility === 'members') fd.append('memberIds', JSON.stringify(formMemberIds));
       if (!editingPost) fd.append('notify', formNotify ? 'true' : 'false'); // 通知ON/OFF(新規時のみ)
-      formNewImages.forEach((f, i) => fd.append(`image${i}`, f, f.name));
+      // 送る前に端末の中で画面に合う大きさまで縮める (見る人の読み込みが速くなる)
+      const images = await compressImages(formNewImages);
+      images.forEach((f, i) => fd.append(`image${i}`, f, f.name));
       if (editingPost) fd.append('keepImagePaths', JSON.stringify(formKeepPaths));
 
       const url = editingPost ? `${apiBase}/${editingPost.id}` : apiBase;
@@ -689,7 +717,7 @@ export function Board({
                         key={emoji}
                         className={`kw-chip${mine ? ' is-on' : ''}`}
                         aria-pressed={mine}
-                        disabled={reactingEmoji === emoji}
+                        disabled={readOnlyYear || reactingEmoji === emoji}
                         onClick={() => toggleReaction(emoji)}
                       >
                         {emoji} <span className="kw-num">{reactionCounts[emoji] || 0}</span>
@@ -707,8 +735,8 @@ export function Board({
           </div>
         </main>
 
-        {/* この投稿の操作 */}
-        {actionsModal.render && (
+        {/* この投稿の操作(PC で左メニュー・上のバーより手前に出すため body に出す) */}
+        {actionsModal.render && createPortal(
           <div className={`kw${actionsModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 55, background: 'transparent' }}>
             <button className="kw-scrim" aria-label="閉じる" onClick={actionsModal.requestClose} />
             <div className="kw-sheet" style={{ gap: 8, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
@@ -734,11 +762,10 @@ export function Board({
                 )}
               </div>
             </div>
-          </div>
-        )}
+          </div>, document.body)}
 
-        {/* リアクションを選ぶ */}
-        {emojiModal.render && (
+        {/* リアクションを選ぶ(PC で左メニュー・上のバーより手前に出すため body に出す) */}
+        {emojiModal.render && createPortal(
           <div className={`kw${emojiModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 55, background: 'transparent' }}>
             <button className="kw-scrim" aria-label="閉じる" onClick={emojiModal.requestClose} />
             <div className="kw-sheet" style={{ paddingBottom: 'calc(28px + env(safe-area-inset-bottom, 0px))' }}>
@@ -761,8 +788,7 @@ export function Board({
                 })}
               </div>
             </div>
-          </div>
-        )}
+          </div>, document.body)}
 
         {/* 投稿削除確認 */}
         <ConfirmDialog
@@ -994,7 +1020,7 @@ export function Board({
       {isPc && !detailPost && createPortal(<div className="kw pc-pane is-empty" style={isActive ? undefined : { display: 'none' }}>投稿を選ぶと、ここに本文が出ます</div>, document.body)}
       {/* 共通ヘッダー(団体名)が上に表示されるため、ボード独自のタイトル行は設けない。
           検索 input のフォントは 16px（16px 未満だと iOS Safari がフォーカス時に自動ズームする）。 */}
-      <div style={{ flex: 'none', padding: '10px 16px 0', display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div style={{ flex: 'none', padding: '10px 16px 12px', display: 'flex', flexDirection: 'column', gap: 14 }}>
         <PastYearNote fiscal={fiscal} onOpen={onOpenFiscalYear} />
         <div style={{ display: 'flex', gap: 10 }}>
           <label className="kw-search" style={{ flex: 1, minWidth: 0 }}>
@@ -1031,7 +1057,7 @@ export function Board({
       </div>
 
       {/* 一覧 */}
-      <div ref={listScrollRef} style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', padding: '14px 16px 32px' }}>
+      <div ref={listScrollRef} style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', padding: '4px 16px 32px' }}>
         {(loading || !accessReady) ? (
           <div style={{ flex: 1, display: 'grid', placeItems: 'center', color: 'var(--kw-sub)' }}><Loader2 className="animate-spin" /></div>
         ) : filteredPosts.length === 0 ? (

@@ -659,15 +659,16 @@ export function IncomeFormView({ form, onChange, editTarget, creatorName, submit
 
 // ===== 会計設定: 協賛金領収書の番号 =====
 
-// 領収書番号の年度（4 月始まり）
+// 年度の分からない（サーバーが年度に未対応の）ときだけ使う、暦の上の年度（4 月始まり）
 const fiscalYearOfDate = (s: string) => {
   const { y, m } = splitDate(s);
   return m < 4 ? y - 1 : y;
 };
 
-// 次に発行する番号の確認と変更（会計設定モーダル内。会計担当・管理者）
-export function ReceiptNumberSettings({ apiBase }: { apiBase: string }) {
-  const fiscalYear = fiscalYearOfDate(todayString());
+// 次に発行する番号の確認と変更（会計設定モーダル内。会計担当・管理者）。
+// 番号の年度は団体の今の年度（領収書はその収入報告の年度で採番される。年度を始めるまでは前の年度のまま）
+export function ReceiptNumberSettings({ apiBase, fiscalYear: orgFiscalYear }: { apiBase: string; fiscalYear?: number | null }) {
+  const fiscalYear = orgFiscalYear ?? fiscalYearOfDate(todayString());
   const [info, setInfo] = useState<{ nextSeq: number; nextNumber: string; lastNumber: string | null } | null>(null);
   const [input, setInput] = useState('');
   const [saving, setSaving] = useState(false);
@@ -822,11 +823,12 @@ function SponsorshipReceiptSection({ item, receipts, confirmed, canIssue, canVoi
 
 // ===== 収入報告の詳細 =====
 
-export function IncomeDetailView({ rootRef, report, canManage, canEdit, busy, onBack, onConfirm, onUnconfirm, onEdit, onDelete, receiptsEnabled, canIssueReceipt, onIssueReceipt, onDownloadReceipt, onVoidReceipt }: {
+export function IncomeDetailView({ rootRef, report, canManage, canEdit, canDelete: canDeleteProp, busy, onBack, onConfirm, onUnconfirm, onEdit, onDelete, receiptsEnabled, canIssueReceipt, onIssueReceipt, onDownloadReceipt, onVoidReceipt }: {
   rootRef: React.Ref<HTMLDivElement>;
   report: IncomeReport;
   canManage: boolean;  // 入金確認・確認の取り消し・領収書の取り消し（会計担当・管理者）
   canEdit: boolean;    // 編集・削除（会計担当・管理者 / 入金確認前の登録者本人）
+  canDelete?: boolean; // 削除だけ別に決めるとき（過去の年度: 編集は不可、入金確認待ちの削除だけ可）。省略時は canEdit
   busy: boolean;
   onBack: () => void;
   onConfirm: () => void;
@@ -848,7 +850,8 @@ export function IncomeDetailView({ rootRef, report, canManage, canEdit, busy, on
   const [menu, setMenu] = useState(false);
   const menuModal = useAnimatedModal(menu, () => setMenu(false));
   const canUnconfirm = canManage && report.status === 'confirmed';
-  const hasMenu = canUnconfirm || canEdit;
+  const canDelete = canDeleteProp ?? canEdit;
+  const hasMenu = canUnconfirm || canEdit || canDelete;
   const closeMenuThen = (fn: () => void) => { setMenu(false); fn(); };
   const menuRow: React.CSSProperties = { width: '100%', textAlign: 'left' };
 
@@ -970,7 +973,7 @@ export function IncomeDetailView({ rootRef, report, canManage, canEdit, busy, on
                   <Pencil style={{ width: 20, height: 20, flex: 'none' }} /><span className="kw-row-main"><b>編集</b></span>
                 </button>
               )}
-              {canEdit && (
+              {canDelete && (
                 <button type="button" className="kw-row" style={{ ...menuRow, color: 'var(--kw-ng)' }} onClick={() => closeMenuThen(onDelete)}>
                   <Trash2 style={{ width: 20, height: 20, flex: 'none' }} /><span className="kw-row-main"><b>削除</b></span>
                 </button>

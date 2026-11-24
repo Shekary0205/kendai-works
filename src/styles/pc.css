@@ -2,12 +2,13 @@
    幅 1024px 以上のときだけ使う外枠(左のメニューと上のバー)。色はスマホ版 kw.css と同じ。
    すべて .pc の内側だけに効く。初期化は :where で書き、部品の指定より強くしない。 */
 .pc{
-  --pc-bg:#F3F4F6; --pc-surface:#FFFFFF; --pc-text:#15171C; --pc-sub:#5A616D;
-  --pc-line:#ECEEF2; --pc-fill:#E9EBF0; --pc-hover:#F7F8FA;
+  --pc-bg:var(--t-bg,#F3F4F6); --pc-surface:var(--t-surface,#FFFFFF); --pc-text:var(--t-text,#15171C); --pc-sub:var(--t-sub,#5A616D);
+  --pc-line:var(--t-line,#ECEEF2); --pc-fill:var(--t-fill,#E9EBF0); --pc-hover:var(--t-hover,#F7F8FA); --pc-on-p:#FFFFFF; --pc-ink2:var(--t-ink2,#2B303A);
+  --pc-r:16px; --pc-r-item:14px; --pc-shadow:none; --pc-font:inherit;
   --pc-p:var(--color-blue-600,#2563EB); --pc-p-soft:var(--color-blue-50,#EDF3FF);
   --pc-ng:#C8102E; --pc-badge:#E0243A;
   box-sizing:border-box; color:var(--pc-text); background:var(--pc-bg);
-  font-family:inherit; font-size:15px; line-height:1.6;
+  font-family:var(--pc-font); font-size:15px; line-height:1.6;
 }
 :where(.pc-side, .pc-util) *{box-sizing:border-box}
 :where(.pc-side, .pc-util) button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer;text-align:inherit}
@@ -15,7 +16,7 @@
 
 /* 左のメニュー(いつも同じ場所) */
 .pc-side{position:fixed;top:0;left:0;bottom:0;width:272px;z-index:30;display:flex;flex-direction:column;gap:2px;padding:20px 14px 20px 16px;overflow-y:auto}
-.pc-org{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:16px;width:100%;background:var(--pc-surface)}
+.pc-org{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:var(--pc-r);width:100%;background:var(--pc-surface);box-shadow:var(--pc-shadow)}
 .pc-org:hover{background:var(--pc-hover)}
 .pc-logo{width:40px;height:40px;border-radius:12px;background:var(--pc-p);color:#fff;display:grid;place-items:center;font-weight:700;font-size:16px;flex:none}
 .pc-org-text{flex:1;min-width:0}
@@ -25,9 +26,9 @@
 .pc-nav.is-rest{margin-top:0}
 .pc-nav.is-foot{margin-top:auto;padding-top:16px}
 .pc-nav-label{font-size:13px;font-weight:700;color:var(--pc-sub);padding:18px 14px 6px}
-.pc-nav-item{display:flex;align-items:center;gap:14px;height:46px;padding:0 14px;border-radius:14px;font-size:15px;font-weight:600;color:#2B303A;width:100%;flex:none}
+.pc-nav-item{display:flex;align-items:center;gap:14px;height:46px;padding:0 14px;border-radius:var(--pc-r-item);font-size:15px;font-weight:600;color:var(--pc-ink2);width:100%;flex:none}
 .pc-nav-item:hover{background:var(--pc-fill)}
-.pc-nav-item.is-on{background:var(--pc-p);color:#fff}
+.pc-nav-item.is-on{background:var(--pc-p);color:var(--pc-on-p)}
 .pc-nav-item.is-small{height:40px;font-weight:500}
 .pc-nav-item span{flex:1;min-width:0}
 .pc-count{min-width:24px;height:22px;padding:0 7px;border-radius:999px;background:var(--pc-badge);color:#fff;font-size:13px;font-weight:700;display:inline-grid;place-items:center;font-variant-numeric:tabular-nums;flex:none}
@@ -72,7 +73,12 @@
 .pc-tbl td{padding:12px 20px;height:68px;border-bottom:1px solid var(--kw-line);vertical-align:middle}
 .pc-tbl tbody tr:last-child td{border-bottom:0}
 .pc-tbl tbody tr{cursor:pointer}
-.pc-tbl tbody tr:hover{background:#F7F8FA}
+.pc-tbl tbody tr:hover{background:var(--pc-hover,var(--kw-soft))}
+.pc-tbl .is-grow{width:100%;max-width:0;min-width:200px}
+.pc-tbl .is-nowrap{white-space:nowrap}
+.pc-tbl-dept{display:block;max-width:180px}
+/* 幅1024px前後: 余白を詰め、忙しさの列(詳細で見られる)を隠して、表を枠の中に収める */
+@media (max-width:1180px){.pc-tbl th,.pc-tbl td{padding-left:10px;padding-right:10px}.pc-tbl .is-grow{min-width:150px}.pc-tbl-dept{max-width:110px}.pc-tbl .is-wide{display:none}}
 .pc-tbl .is-num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .pc-acc-back{display:inline-flex;align-items:center;gap:4px;align-self:flex-start;height:40px;margin:4px 0 0 6px;padding:0 14px 0 8px;border-radius:999px;font-size:15px;font-weight:600;color:var(--kw-sub)}
 .pc-acc-back:hover{background:var(--kw-fill)}

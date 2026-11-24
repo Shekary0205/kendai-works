@@ -945,7 +945,7 @@ export function MemberManagement({
             <div className="kw-group">
               <table className="pc-tbl">
                 <thead>
-                  <tr><th>名前</th><th>権限</th><th>役職</th>{hasDepartments && <th>部門</th>}<th>参加日</th><th>忙しさ</th><th style={{ width: 120 }}><span className="sr-only">操作</span></th></tr>
+                  <tr><th>名前</th><th>権限</th><th>役職</th>{hasDepartments && <th>部門</th>}<th>参加日</th><th className="is-wide">忙しさ</th><th style={{ width: 120 }}><span className="sr-only">操作</span></th></tr>
                 </thead>
                 <tbody>
                   {filteredMembers.map((member) => {
@@ -958,25 +958,25 @@ export function MemberManagement({
                     const open = () => openMemberDetail({ id: member.id, name: member.name });
                     return (
                       <tr key={member.id} role="button" tabIndex={0} onClick={open} onKeyDown={(e) => { if (e.key === 'Enter') open(); }}>
-                        <td>
-                          <span style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                        <td className="is-grow">
+                          <span style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
                             {member.profileImageUrl ? (
                               <img src={member.profileImageUrl} alt="" style={{ width: 40, height: 40, borderRadius: '50%', objectFit: 'cover', flex: 'none' }} />
                             ) : (
                               <span className="kw-avatar">{(member.name || '?').charAt(0)}</span>
                             )}
                             <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-                              <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><b>{member.name}</b>{isSelf && <span className="kw-pill is-info">あなた</span>}</span>
+                              <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}><b className="kw-ellip">{member.name}</b>{isSelf && <span className="kw-pill is-info">あなた</span>}</span>
                               <span className="kw-sub kw-ellip">{member.email}</span>
                             </span>
                           </span>
                         </td>
-                        <td><span className={`kw-pill ${rolePillClass(member.role)}`}>{roleLabel(member.role)}</span></td>
-                        <td>{member.position || '一般メンバー'}</td>
-                        {hasDepartments && <td>{depts.join('、')}</td>}
+                        <td className="is-nowrap"><span className={`kw-pill ${rolePillClass(member.role)}`}>{roleLabel(member.role)}</span></td>
+                        <td className="is-nowrap">{member.position || '一般メンバー'}</td>
+                        {hasDepartments && <td className="is-nowrap"><span className="kw-ellip pc-tbl-dept" title={depts.join('、')}>{depts.join('、')}</span></td>}
                         <td style={{ whiteSpace: 'nowrap' }}>{new Date(member.joinedDate).toLocaleDateString('ja-JP')}</td>
-                        <td style={{ whiteSpace: 'nowrap' }}>{getBusynessLabel(member.busynessLevel)}</td>
-                        <td style={{ textAlign: 'right' }}>
+                        <td className="is-nowrap is-wide">{getBusynessLabel(member.busynessLevel)}</td>
+                        <td className="is-nowrap" style={{ textAlign: 'right' }}>
                           {actionCount > 1 && (
                             <button type="button" className="kw-btn is-secondary is-sm" aria-label={`${member.name}の操作`} onClick={(e) => { e.stopPropagation(); setActionId(member.id); }}>操作</button>
                           )}

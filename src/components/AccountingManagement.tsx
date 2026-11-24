@@ -8,7 +8,8 @@ import { useScrollMemory } from '../hooks/useScrollMemory';
 import { usePcLayout } from '../hooks/usePcLayout';
 import { PcPageHead, pcWide } from './PcPageHead';
 import { createPortal } from 'react-dom';
-import { withFiscalYear, PastYearNote, type FiscalYearState } from './FiscalYear';
+import { withExplicitFiscalYear, PastYearNote, type FiscalYearState } from './FiscalYear';
+import { isPastYearOperationAllowed } from '../utils/fiscalYearRules';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import {
   useIncomeReports, createIncomeForm, incomeFormFromReport, buildIncomePayload, methodLabel,
@@ -75,6 +76,8 @@ interface ExpenseRequest {
   id: string;
   budget_item_id: string;
   budget_item_name?: string;
+  // 予算項目の年度（一覧・詳細 API が付与。古いサーバーでは無い）
+  budget_item_fiscal_year?: number | null;
   title: string;
   items: string;
   amount: number;
@@ -300,8 +303,9 @@ export function AccountingManagement({
     onModalOpenChange?.(view !== 'list');
   }, [view]);
   useEffect(() => () => onModalOpenChange?.(false), []);
-  // 予算項目: キャッシュから初期値を同期取得
-  const budgetItemsCacheUrl = withFiscalYear(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/accounting/${organizationId}/budget-items`, fiscal);
+  // 予算項目: キャッシュから初期値を同期取得。取得先（＝キャッシュのキー）には今の年度でも年度を数字で付け、
+  // 年度が切り替わった前後で前の年度の一覧が「今の年度」として出ないようにする
+  const budgetItemsCacheUrl = withExplicitFiscalYear(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/accounting/${organizationId}/budget-items`, fiscal);
   const initialBudgetItems = (() => {
     const c = getCached<any>(budgetItemsCacheUrl);
     return c?.data?.items || [];
@@ -367,6 +371,9 @@ export function AccountingManagement({
   const [editingExpense, setEditingExpense] = useState<ExpenseRequest | null>(null);
   // 編集を開くたびに増やす番号。スクロール位置の記憶を編集ごとに分け、毎回フォームの先頭（注意文）から表示する
   const [editSessionId, setEditSessionId] = useState(0);
+  // 支出伺いの編集で選べる予算項目。元の予算項目と年度が違う年度を見ているとき（通知から過去の年度の支出伺いを
+  // 開いた場合など）は、元の年度の予算項目を取り直してそこから選ぶ。null = 見ている年度の一覧（budgetItems）を使う
+  const [editBudgetPool, setEditBudgetPool] = useState<{ year: number; items: BudgetItem[]; status: 'loading' | 'ready' | 'error' } | null>(null);
   // popstate ハンドラ（マウント中 1 回だけ登録）から最新の編集対象を参照するための ref
   const editingExpenseRef = useRef(editingExpense);
   editingExpenseRef.current = editingExpense;
@@ -477,7 +484,7 @@ export function AccountingManagement({
   const purchaseReceiptCameraRef = useRef<HTMLInputElement>(null);
 
   // 収入（収入報告書）: 一覧と API 呼び出しは useIncomeReports、画面遷移はこのコンポーネントで管理する
-  const incomeApi = useIncomeReports(apiBase, withFiscalYear(`${apiBase}/incomes`, fiscal));
+  const incomeApi = useIncomeReports(apiBase, withExplicitFiscalYear(`${apiBase}/incomes`, fiscal));
   const [selectedIncome, setSelectedIncome] = useState<IncomeReport | null>(null);
   // 収入登録フォームの下書き（登録画面を戻るで離れても入力内容を残す）と、編集中の収入報告・編集フォーム
   const [incomeForm, setIncomeForm] = useState<IncomeFormState>(createIncomeForm);
@@ -531,7 +538,7 @@ export function AccountingManagement({
     setSearchError(false);
     (async () => {
       try {
-        const response = await authedFetch(withFiscalYear(`${apiBase}/expenses`, fiscal), { signal: controller.signal });
+        const response = await authedFetch(withExplicitFiscalYear(`${apiBase}/expenses`, fiscal), { signal: controller.signal });
         if (!response.ok) throw new Error('Expenses search failed');
         const result = await response.json();
         if (!Array.isArray(result.expenses)) throw new Error('Invalid expenses');
@@ -687,6 +694,7 @@ export function AccountingManagement({
     setExpensePaymentMethod(draft ? draft.paymentMethod : 'cash');
     setExpenseCategoryId(draft ? draft.categoryId : '');
     setEditingExpense(null);
+    setEditBudgetPool(null);
   }, [view]);
 
   // 収入報告の編集画面から離れたら（戻る・保存完了など）、編集対象と編集フォームを外す
@@ -1053,6 +1061,19 @@ export function AccountingManagement({
     }
   };
 
+  // 編集対象の支出伺いと同じ年度の予算項目を取得する（見ている年度と違う場合だけ）
+  const loadEditBudgetPool = async (year: number) => {
+    try {
+      const res = await authedFetch(`${apiBase}/budget-items?fiscalYear=${year}`);
+      const result = await res.json().catch(() => null);
+      if (!res.ok || !Array.isArray(result?.items)) throw new Error('budget items unavailable');
+      setEditBudgetPool(prev => (prev && prev.year === year ? { year, items: result.items, status: 'ready' } : prev));
+    } catch (error) {
+      console.error('Fetch budget items for edit error:', error);
+      setEditBudgetPool(prev => (prev && prev.year === year ? { ...prev, status: 'error' } : prev));
+    }
+  };
+
   // 支出伺いの編集を開始（管理者・会計担当）。登録フォームの state に編集対象の内容を入れて編集画面へ進む
   const startEditExpense = (expense: ExpenseRequest) => {
     if (!canEditExpense(expense)) return;
@@ -1095,6 +1116,15 @@ export function AccountingManagement({
         ? expense.category_id
         : ''
     );
+    // 予算項目は、元の予算項目と同じ年度のものだけ選べる（サーバーも別の年度への付け替えを 409 で止める）
+    const targetYear = typeof expense.budget_item_fiscal_year === 'number' ? expense.budget_item_fiscal_year : null;
+    const shownYear = fiscal?.available ? fiscal.viewYear : null;
+    if (targetYear !== null && targetYear !== shownYear) {
+      setEditBudgetPool({ year: targetYear, items: [], status: 'loading' });
+      loadEditBudgetPool(targetYear);
+    } else {
+      setEditBudgetPool(null);
+    }
     setEditingExpense(expense);
     setEditSessionId(n => n + 1);
     pushAccViewState('editExpense');
@@ -1108,8 +1138,16 @@ export function AccountingManagement({
     if (!target || submitting) return;
     const payload = buildExpensePayload();
     if (!payload) return;
-    // 承認済みでない支出項目（削除申請中など）のままなら、確認ダイアログの前に知らせる（サーバーも 400 を返す）
-    if (!budgetItems.some(item => item.id === payload.budgetItemId && item.status === 'approved')) {
+    // 承認済みでない支出項目（削除申請中など）のままなら、確認ダイアログの前に知らせる（サーバーも 400 を返す）。
+    // 元の支出伺いと別の年度を見ているときは、元の年度の予算項目（editBudgetPool）から選んだものだけ通す
+    if (editBudgetPool && editBudgetPool.status !== 'ready') {
+      alert(editBudgetPool.status === 'loading'
+        ? '予算項目を読み込み中です。少し待ってからもう一度お試しください。'
+        : `${editBudgetPool.year}年度の予算項目を取得できませんでした。画面を開き直してください。`);
+      return;
+    }
+    const selectableBudgetItems = editBudgetPool ? editBudgetPool.items : budgetItems;
+    if (!selectableBudgetItems.some(item => item.id === payload.budgetItemId && item.status === 'approved')) {
       alert('現在の支出項目は利用できません。別の支出項目を選んでください。');
       return;
     }
@@ -2524,7 +2562,16 @@ export function AccountingManagement({
   // ===== ビュー: 予算項目一覧 =====
   if (view === 'list') {
     const sheetItem = budgetSheet ? (budgetItems.find(b => b.id === budgetSheet.id) || budgetSheet) : null;
-    const canAct = (isAccountant || isAdmin) && !readOnlyYear;
+    const canAct = isAccountant || isAdmin;
+    // 過去の年度では、年度をまたいで途中のまま残った予算項目だけ進められる
+    // （承認待ちの承認・却下、却下済みの削除申請、削除申請中の削除承認・却下。サーバーの年度の判定と同じ）
+    const budgetActionAllowed = (item: BudgetItem, action: 'approve' | 'reject' | 'request-delete' | 'approve-delete' | 'reject-delete') =>
+      !readOnlyYear || isPastYearOperationAllowed('budget_items', 'POST', action, item.status);
+    const budgetHasMenu = (item: BudgetItem) => item.status !== 'pending' && (
+      (canAct && (item.status === 'approved' || item.status === 'rejected') && budgetActionAllowed(item, 'request-delete'))
+      || (isAdmin && item.status === 'delete_requested' && budgetActionAllowed(item, 'reject-delete'))
+      || (canAct && !readOnlyYear)
+    );
     return (
       <div ref={scrollMemoryRef} key="acc-list" className="kw kw-enter" style={isPc ? { ...accRoot, maxWidth: 1240, padding: '18px 16px 0' } : accRoot}>
         {isPc ? (
@@ -2554,7 +2601,7 @@ export function AccountingManagement({
         )}
 
         <main className="kw-body" style={{ gap: 20 }}>
-          <PastYearNote fiscal={fiscal} onOpen={onOpenFiscalYear} />
+          <PastYearNote fiscal={fiscal} onOpen={onOpenFiscalYear} label="新しい登録はできません" />
           {/* 団体全体の予算・残高（承認済み予算項目の合計） */}
           {isPc ? (
             <div className="kw-card" style={{ gap: 16, padding: '22px 28px' }}>
@@ -2644,7 +2691,7 @@ export function AccountingManagement({
                       {budgetItems.map((item) => {
                         const clickable = item.status === 'approved' || item.status === 'delete_requested';
                         const badges = budgetItemBadges(item);
-                        const hasMenu = canAct && item.status !== 'pending';
+                        const hasMenu = budgetHasMenu(item);
                         const open = () => (clickable ? openBudgetDetail(item) : setBudgetSheet(item));
                         return (
                           <tr key={item.id} role="button" tabIndex={0} onClick={open} onKeyDown={(e) => { if (e.key === 'Enter') open(); }}>
@@ -2672,7 +2719,7 @@ export function AccountingManagement({
                     const clickable = item.status === 'approved' || item.status === 'delete_requested';
                     const badges = budgetItemBadges(item);
                     // 承認済みでも管理者・会計担当は削除申請ができるので、操作の窓を開くボタンを出す
-                    const hasMenu = canAct && item.status !== 'pending';
+                    const hasMenu = budgetHasMenu(item);
                     return (
                       <div
                         key={item.id}
@@ -2733,21 +2780,21 @@ export function AccountingManagement({
               </div>
               {sheetItem.description && <p style={{ fontSize: 15, lineHeight: 1.8, whiteSpace: 'pre-wrap', padding: '0 4px' }}>{sheetItem.description}</p>}
 
-              {canAct && sheetItem.status === 'pending' && isOwnBlocked(sheetItem.created_by) && (
+              {canAct && sheetItem.status === 'pending' && budgetActionAllowed(sheetItem, 'approve') && isOwnBlocked(sheetItem.created_by) && (
                 <p className="kw-sub" style={{ padding: '0 4px' }}>他の担当者の承認待ち</p>
               )}
-              {canAct && sheetItem.status === 'pending' && !isOwnBlocked(sheetItem.created_by) && (
+              {canAct && sheetItem.status === 'pending' && budgetActionAllowed(sheetItem, 'approve') && !isOwnBlocked(sheetItem.created_by) && (
                 <div style={{ display: 'flex', gap: 10 }}>
                   <button className="kw-btn is-secondary" style={{ flex: 1 }} onClick={() => { setBudgetSheet(null); handleBudgetAction(sheetItem.id, 'reject'); }}>却下</button>
                   <button className="kw-btn is-primary" style={{ flex: 1 }} onClick={() => { setBudgetSheet(null); handleBudgetAction(sheetItem.id, 'approve'); }}>承認</button>
                 </div>
               )}
-              {canAct && (sheetItem.status === 'approved' || sheetItem.status === 'rejected') && (
+              {canAct && (sheetItem.status === 'approved' || sheetItem.status === 'rejected') && budgetActionAllowed(sheetItem, 'request-delete') && (
                 <button className="kw-btn is-danger" onClick={() => { setBudgetSheet(null); handleBudgetRequestDelete(sheetItem.id); }}>
                   <Trash2 />削除申請
                 </button>
               )}
-              {isAdmin && sheetItem.status === 'delete_requested' && (
+              {isAdmin && sheetItem.status === 'delete_requested' && budgetActionAllowed(sheetItem, 'reject-delete') && (
                 <div style={{ display: 'flex', gap: 10 }}>
                   <button className="kw-btn is-secondary" style={{ flex: 1 }} onClick={() => { setBudgetSheet(null); handleBudgetDeleteAction(sheetItem.id, 'reject-delete'); }}>却下</button>
                   {!isOwnDeleteBlocked(sheetItem.delete_requested_by) && (
@@ -2841,7 +2888,7 @@ export function AccountingManagement({
                                 e.preventDefault();
                                 if (editCategoryName.trim() && !savingCategory) handleSaveCategory();
                               }
-                              if (e.key === 'Escape') cancelEditCategory();
+                              if (e.key === 'Escape') { e.preventDefault(); cancelEditCategory(); }
                             }}
                             maxLength={30}
                             placeholder="カテゴリ名"
@@ -2890,7 +2937,7 @@ export function AccountingManagement({
                     </button>
                   </div>
                   {/* 協賛金領収書の番号（藤龍祭のみ） */}
-                  {receiptsEnabled && <ReceiptNumberSettings apiBase={apiBase} />}
+                  {receiptsEnabled && <ReceiptNumberSettings apiBase={apiBase} fiscalYear={fiscal?.available ? fiscal.currentYear : null} />}
                 </div>
               )}
             </div>
@@ -2933,8 +2980,11 @@ export function AccountingManagement({
       <IncomeDetailView
         rootRef={scrollMemoryRef}
         report={selectedIncome}
-        canManage={(isAdmin || isAccountant) && !readOnlyYear}
+        // 過去の年度でも、入金確認・確認の取り消し・領収書の発行と取り消しはできる（年度をまたいだ収入を最後まで進める）。
+        // 内容の編集はできず、削除は入金確認待ちのものだけ（サーバーの年度の判定と同じ）
+        canManage={isAdmin || isAccountant}
         canEdit={canEditIncome(selectedIncome) && !readOnlyYear}
+        canDelete={canEditIncome(selectedIncome) && (!readOnlyYear || isPastYearOperationAllowed('income_reports', 'DELETE', null, selectedIncome.status))}
         busy={incomeBusy}
         onBack={() => window.history.back()}
         onConfirm={() => handleConfirmIncome(selectedIncome)}
@@ -2942,7 +2992,7 @@ export function AccountingManagement({
         onEdit={() => startEditIncome(selectedIncome)}
         onDelete={() => handleDeleteIncome(selectedIncome)}
         receiptsEnabled={receiptsEnabled}
-        canIssueReceipt={canIssueReceipt(selectedIncome) && !readOnlyYear}
+        canIssueReceipt={canIssueReceipt(selectedIncome)}
         onIssueReceipt={(input) => handleIssueReceipt(selectedIncome, input)}
         onDownloadReceipt={downloadReceipt}
         onVoidReceipt={handleVoidReceipt}
@@ -2953,8 +3003,11 @@ export function AccountingManagement({
   // ===== ビュー: 支出伺い登録 / 支出伺いの編集（修正して再提出） =====
   // 編集は登録フォームと同じ画面・state を使う（編集対象は editingExpense）
   if (view === 'addExpense' || view === 'editExpense') {
-    const approvedItems = budgetItems.filter(item => item.status === 'approved');
     const isEditMode = view === 'editExpense' && !!editingExpense;
+    // 編集では、元の予算項目と同じ年度の予算項目だけを選べる（見ている年度と違えば editBudgetPool）
+    const editPool = isEditMode ? editBudgetPool : null;
+    const optionBudgetItems = editPool ? editPool.items : budgetItems;
+    const approvedItems = optionBudgetItems.filter(item => item.status === 'approved');
     const editTarget = isEditMode ? editingExpense : null;
     const editTargetWasApproved = !!editTarget && (editTarget.status === 'settlement_pending' || editTarget.status === 'approved');
     // 編集対象自身の申請額が予算残高から引かれている（決算待ち等）なら、その予算項目の残高に足し戻して表示する
@@ -2966,7 +3019,7 @@ export function AccountingManagement({
     // 編集対象の支出項目が承認済み一覧に無い（削除申請中など）場合は、選択肢に「利用不可」として残して選び直してもらう
     const editTargetBudgetUnavailable = !!editTarget && !!editTarget.budget_item_id && !approvedItems.some(item => item.id === editTarget.budget_item_id);
     const editTargetBudgetName = editTarget
-      ? (editTarget.budget_item_name || budgetItems.find(item => item.id === editTarget.budget_item_id)?.name || '（利用できない支出項目）')
+      ? (editTarget.budget_item_name || optionBudgetItems.find(item => item.id === editTarget.budget_item_id)?.name || '（利用できない支出項目）')
       : '';
 
     return (
@@ -2997,12 +3050,21 @@ export function AccountingManagement({
                 ))}
                 {editTarget && editTargetBudgetUnavailable && (
                   <option value={editTarget.budget_item_id} disabled>
-                    {`${editTargetBudgetName}（現在・利用不可）`}
+                    {editPool && editPool.status === 'loading' ? `${editTargetBudgetName}（読み込み中）` : `${editTargetBudgetName}（現在・利用不可）`}
                   </option>
                 )}
               </select>
               <ChevronRight />
             </div>
+            {editPool && (
+              <div className="kw-form-row" style={{ minHeight: 0, padding: '10px 18px' }}>
+                <span className="kw-sub" style={{ flex: 1, minWidth: 0, color: editPool.status === 'error' ? 'var(--kw-ng)' : undefined }}>
+                  {editPool.status === 'error'
+                    ? `${editPool.year}年度の予算項目を取得できませんでした`
+                    : `${editPool.year}年度の支出伺いです。${editPool.year}年度の予算項目から選べます`}
+                </span>
+              </div>
+            )}
             {/* カテゴリ（任意）。編集時は、カテゴリ一覧に無い現在のカテゴリ（一覧が古い・取得前など）も選択肢に残して、表示と送信内容をそろえる */}
             {(categories.length > 0 || (isEditMode && expenseCategoryId)) && (
               <div className="kw-form-row">
