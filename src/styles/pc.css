@@ -372,11 +372,15 @@ html.pc-layout .pc-cal-return{animation:kw-back var(--kw-mid) var(--kw-ease) bac
 .pc-eq-cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
 @media (max-width:1180px){.pc-eq-cols{grid-template-columns:minmax(0,1fr)}}
 
-/* 日程調整の詳細(PC): 左に結果の表とコメント、右に未回答と回答リンク */
-.pc-sched-cols{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;align-items:start}
-@media (max-width:1180px){.pc-sched-cols{grid-template-columns:minmax(0,1fr)}}
-.pc-sched-page.is-closing{animation:kw-full-out .18s ease-in both}
-@media (prefers-reduced-motion:reduce){.pc-sched-page.is-closing{animation:none}}
+/* 日程調整(PC): 左に一覧(.pc-split)、右に選んだ日程調整(.pc-pane)。
+   右の中では、結果の表の下に「回答してほしいメンバー・コメント・回答リンク」を、幅に合わせて並べる */
+.pc-sched-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px;align-items:start}
+.pc-sched-grid > *{min-width:0}
+/* 幅が狭いときは、見出しのボタンを見出しの下に回し、右上のボタンは折り返さない(回答リンクのコピーは本文の「回答リンク」にもある) */
+.pc-sched > .pc-acc-head{flex-wrap:wrap;row-gap:12px}
+.pc-sched > .pc-acc-head h1{white-space:nowrap}
+.pc-sched-head > *{white-space:nowrap;flex:none}
+@media (max-width:1279px){.pc-sched-head .pc-sched-copy{display:none}}
 
 /* ===== アンケート(PC) ===== */
 /* 作成: 左に名前と回答の設定(画面の中に留める)、右に質問 */
