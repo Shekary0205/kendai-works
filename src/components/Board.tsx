@@ -662,7 +662,7 @@ export function Board({
           <div className="pc-pane-head">
             <button type="button" className="pc-acc-back" style={{ margin: 0 }} onClick={() => setDetailPost(null)}><X />閉じる</button>
             <span style={{ flex: 1 }} />
-            {hasActions && <button type="button" className="kw-btn is-secondary is-sm" style={{ background: 'var(--kw-surface)' }} onClick={() => setShowActions(true)}>そのほかの操作</button>}
+            {hasActions && <button type="button" className="kw-btn is-secondary is-sm" style={{ background: 'var(--kw-surface)' }} onClick={() => setShowActions(true)}>メニュー</button>}
           </div>
         ) : (
         <header className="kw-top is-sub" style={{ flex: 'none', maxWidth: 672, width: '100%', margin: '0 auto' }}>
