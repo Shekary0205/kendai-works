@@ -463,6 +463,21 @@ export function IncomeListView({ rootRef, incomes, loading, onBack, onAdd, onOpe
       )}
       <main className="kw-body" style={{ gap: 16 }}>
         {/* 入金確認済みの収入（区分別） */}
+        {isPc ? (
+          <div className="kw-card pc-accws-sum">
+            <div><span>入金確認済みの収入</span><b className="is-big">{formatYen(confirmedTotal)}</b></div>
+            {INCOME_CATEGORY_OPTIONS.map(opt => (
+              <div key={opt.value}><span>{opt.summaryLabel}</span><b>{formatYen(summary[opt.value].amount)}</b></div>
+            ))}
+            <span style={{ flex: 1 }} />
+            {pendingCount > 0 && (
+              <span className="pc-accws-todo" style={{ alignItems: 'center' }}>
+                <span className="kw-pill is-wait">入金確認待ち {pendingCount}件</span>
+                <span className="kw-num">{formatYen(pendingTotal)}</span>
+              </span>
+            )}
+          </div>
+        ) : (
         <div className="kw-card" style={{ gap: 14 }}>
           <div>
             <span className="kw-sub">入金確認済みの収入</span>
@@ -484,11 +499,12 @@ export function IncomeListView({ rootRef, incomes, loading, onBack, onAdd, onOpe
           )}
           {onAdd && !isPc && <button className="kw-btn is-primary is-block" onClick={onAdd}><Plus />収入登録</button>}
         </div>
+        )}
 
         <section className="kw-sec">
           <div className="kw-sec-h"><h2>収入報告一覧</h2></div>
           {incomes.length > 0 && (
-            <div className="kw-chips is-white is-scroll" style={{ margin: '0 -16px', padding: '2px 16px' }}>
+            <div className="kw-chips is-white is-scroll" style={isPc ? undefined : { margin: '0 -16px', padding: '2px 16px' }}>
               {filters.map(f => (
                 <button key={f.value} type="button" className={`kw-chip${filter === f.value ? ' is-on' : ''}`} aria-pressed={filter === f.value} onClick={() => setFilter(f.value)}>
                   {f.label}<span className="kw-num">{f.count}</span>
@@ -498,6 +514,30 @@ export function IncomeListView({ rootRef, incomes, loading, onBack, onAdd, onOpe
           )}
           {loading && incomes.length === 0 ? (
             <div style={{ display: 'grid', placeItems: 'center', padding: 32, color: 'var(--kw-sub)' }}><Loader2 className="animate-spin" /></div>
+          ) : isPc && filtered.length > 0 ? (
+            <div className="kw-group kw-swap" key={filter}>
+              <table className="pc-tbl is-dense">
+                <thead>
+                  <tr><th>件名</th><th>内容</th><th>区分</th><th>記入日</th><th>記入者</th><th>状態</th><th className="is-num">金額</th></tr>
+                </thead>
+                <tbody>
+                  {filtered.map(report => {
+                    const categories = INCOME_CATEGORY_OPTIONS.filter(opt => report.items.some(it => it.category === opt.value));
+                    return (
+                      <tr key={report.id} role="button" tabIndex={0} onClick={() => onOpen(report)} onKeyDown={(e) => { if (e.key === 'Enter') onOpen(report); }}>
+                        <td><b className="kw-ellip" style={{ display: 'block', maxWidth: 260 }}>{report.title || '収入報告'}</b></td>
+                        <td className="is-grow"><span className="kw-ellip" style={{ display: 'block' }}>{itemsHeadline(report.items)}</span></td>
+                        <td><span style={{ display: 'flex', gap: 6 }}>{categories.map(opt => <IncomeCategoryChip key={opt.value} category={opt.value} />)}</span></td>
+                        <td className="is-nowrap">{formatDateJa(report.report_date)}</td>
+                        <td className="is-nowrap">{report.created_by_name || '—'}</td>
+                        <td><IncomeStatusBadge status={report.status} /></td>
+                        <td className="is-num"><b>{formatYen(report.total_amount)}</b></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           ) : (
             <div className="kw-group kw-swap" key={filter}>
               {filtered.length === 0 ? (
@@ -557,7 +597,7 @@ export function IncomeFormView({ form, onChange, editTarget, creatorName, submit
   const summary = summarizeIncomeItems(countedItems);
 
   return (
-    <div key={editTarget ? 'acc-editIncome' : 'acc-addIncome'} className={`kw kw-enter${isPc ? ' pc-acc-form' : ''}`} style={isPc ? pcWide(incRoot, 880) : incRoot}>
+    <div key={editTarget ? 'acc-editIncome' : 'acc-addIncome'} className={`kw kw-enter${isPc ? ' pc-acc-form is-split' : ''}`} style={isPc ? pcWide(incRoot) : incRoot}>
       {isPc ? <PcPageHead title={editTarget ? '収入報告の編集' : '収入登録'} backLabel="キャンセル" onBack={onBack} /> : (
       <header className="kw-top is-sub" style={incTop}>
         <button className="kw-icon-btn" aria-label="閉じる" onClick={onBack}><X /></button>
@@ -857,7 +897,7 @@ export function IncomeDetailView({ rootRef, report, canManage, canEdit, canDelet
   const menuRow: React.CSSProperties = { width: '100%', textAlign: 'left' };
 
   return (
-    <div ref={rootRef} key="acc-incomeDetail" className={`kw kw-enter${isPc ? ' pc-acc-form' : ''}`} style={isPc ? pcWide(incRoot, 880) : incRoot}>
+    <div ref={rootRef} key="acc-incomeDetail" className={`kw kw-enter${isPc ? ' pc-acc-form pc-acc-detail' : ''}`} style={isPc ? pcWide(incRoot) : incRoot}>
       {isPc ? (
         <PcPageHead title="収入報告" backLabel="収入" onBack={onBack}>
           {hasMenu && (
