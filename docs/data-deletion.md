@@ -39,13 +39,8 @@
 | schedule_polls | organization_id | |
 | survey_forms / survey_form_responses | organization_id | |
 | shared_surveys | source_organization_id / target_organization_id | 共有元・共有先どちらの行も削除 |
-<<<<<<< HEAD
 | drive_uploads / google_login_records | organization_id | drive_uploads はアプリから Drive に追加したファイルの記録 (migration 051。drive_access_log は 051 で廃止) |
 | organization_drive_pins / organization_drive_settings | organization_id | ピンは個人のもの (051 で user_id を追加)。アカウント削除でもその人のピンを消す |
-=======
-| drive_access_log / google_login_records | organization_id | |
-| organization_drive_pins / organization_drive_settings | organization_id | |
->>>>>>> e871be78c5d6f7b794ca02063812a8e241fd3605
 | organization_totp_secrets | organization_id | |
 | organization_icons | organization_id | 団体アイコン (migration 046。画像は表の中の data URL) |
 | notifications / push_subscriptions | organization_id | |

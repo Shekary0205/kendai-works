@@ -63,12 +63,8 @@ export function PcSidebar({ organizationName, organizationId, organizations, act
     ...(hasDepartments ? [{ key: 'deptMembers' as const, label: '部門別メンバー', icon: LayoutGrid }] : []),
   ];
   const google: Item[] = [
-<<<<<<< HEAD
     // Drive はアプリ版では出さない (PC 幅のアプリはまず無いが、念のためそろえる)
     ...(isNativeApp() ? [] : [{ key: 'drive' as const, label: 'Google Drive', icon: Link2 }]),
-=======
-    { key: 'drive', label: 'Google Drive', icon: Link2 },
->>>>>>> e871be78c5d6f7b794ca02063812a8e241fd3605
     { key: 'googleAuth', label: 'Google認証', icon: Link2 },
   ];
   const foot: Item[] = [
