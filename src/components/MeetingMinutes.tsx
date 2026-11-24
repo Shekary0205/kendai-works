@@ -6,6 +6,8 @@
  * - PDFを開く / 削除
  */
 import { usePcLayout } from '../hooks/usePcLayout';
+import { fitWithin, MAX_IMAGE_EDGE } from '../utils/imageCompress';
+import { getSignedUrls, forgetSignedUrl } from '../utils/signedUrlCache';
 import { PcPageHead, pcWide } from './PcPageHead';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
@@ -173,20 +175,14 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
       if (error) throw error;
 
       const rows = (data || []) as Minute[];
-      // PDF 署名 URL をまとめて生成 (1時間有効)
+      // PDF 署名 URL をまとめて生成
       const paths = rows
         .map(m => m.pdf_path)
         .filter((p): p is string => !!p);
-      let urlMap: Map<string, string> = new Map();
-      if (paths.length > 0) {
-        const { data: signed } = await supabase.storage
-          .from('meeting-minutes')
-          .createSignedUrls(paths, 3600);
-        urlMap = new Map(
-          (signed || []).map(s => [s.path || '', s.signedUrl])
-            .filter(([k, v]) => k && v),
-        );
-      }
+      // 期限内の URL は端末に覚えたものを使い回す (同じ PDF を開き直したときにブラウザに残った分がすぐ出る)
+      const urlMap: Map<string, string> = paths.length > 0
+        ? await getSignedUrls('meeting-minutes', paths, (ps, exp) => supabase.storage.from('meeting-minutes').createSignedUrls(ps, exp))
+        : new Map();
       const enriched = rows.map(m => ({
         ...m,
         pdf_url: m.pdf_path ? urlMap.get(m.pdf_path) : undefined,
@@ -220,10 +216,9 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
       if (error) throw error;
       const cats = (data || []) as Category[];
       setCategories(cats);
-      // activeTab が未設定 or 削除されたカテゴリの場合は先頭に切替
+      // activeTab が '' のときは「すべて」。選んでいたカテゴリが削除されたら「すべて」に戻す
       setActiveTab(prev => {
-        if (cats.length === 0) return '';
-        if (!prev || !cats.some(c => c.name === prev)) return cats[0].name;
+        if (prev && !cats.some(c => c.name === prev)) return '';
         return prev;
       });
     } catch (e) {
@@ -244,9 +239,9 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
     return categories.map(c => c.name);
   }, [categories]);
 
-  // フィルタ済み議事録 (タブでフィルタ)
+  // フィルタ済み議事録 (タブでフィルタ。'' は「すべて」= 選択中の年度の全カテゴリ)
   const filteredMinutes = useMemo(() =>
-    activeTab ? minutes.filter(m => m.department === activeTab) : []
+    activeTab ? minutes.filter(m => m.department === activeTab) : minutes
   , [minutes, activeTab]);
 
   // タブ別の件数
@@ -524,7 +519,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
     };
     // PC 版: 右側に本文を出す（外部ファイルの議事録は開くボタンだけ）
     const renderPcPane = () => {
-      const m = minutes.find(x => x.id === pcSelectedId && x.department === activeTab) || null;
+      const m = filteredMinutes.find(x => x.id === pcSelectedId) || null;
       if (!m) {
         return createPortal(<div className="kw pc-pane is-empty">議事録を選ぶと、ここに本文が出ます</div>, document.body);
       }
@@ -627,10 +622,14 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
           {/* カテゴリ */}
           {tabNames.length > 0 ? (
             <div className="kw-chips is-white is-scroll">
+              <button className={`kw-chip${activeTab === '' ? ' is-on' : ''}`} aria-pressed={activeTab === ''} onClick={() => setActiveTab('')}>
+                すべて
+                {minutes.length > 0 && <span className="kw-num" style={{ fontSize: 12, opacity: 0.7 }}>{minutes.length}</span>}
+              </button>
               {tabNames.map(d => {
                 const count = deptCount.get(d) || 0;
                 return (
-                  <button key={d} className={`kw-chip${activeTab === d ? ' is-on' : ''}`} onClick={() => setActiveTab(d)}>
+                  <button key={d} className={`kw-chip${activeTab === d ? ' is-on' : ''}`} aria-pressed={activeTab === d} onClick={() => setActiveTab(d)}>
                     {d}
                     {count > 0 && <span className="kw-num" style={{ fontSize: 12, opacity: 0.7 }}>{count}</span>}
                   </button>
@@ -701,7 +700,14 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                       <span className="kw-ellip kw-num">
                         {formatDate(m.meeting_date)}{m.location ? ` ・ ${m.location}` : ''}
                       </span>
-                      {m.created_by_name && <span className="kw-ellip">作成者: {m.created_by_name}</span>}
+                      {/* 「すべて」ではどのカテゴリの議事録か分かるように、カテゴリ名を色付きで添える */}
+                      {((!activeTab && m.department) || m.created_by_name) && (
+                        <span className="kw-ellip">
+                          {!activeTab && m.department && <span style={{ color: 'var(--kw-p)', fontWeight: 700 }}>{m.department}</span>}
+                          {!activeTab && m.department && m.created_by_name && ' ・ '}
+                          {m.created_by_name && `作成者: ${m.created_by_name}`}
+                        </span>
+                      )}
                     </div>
                     {!hasPdf && !hasExternal && <span className="kw-pill">PDF未生成</span>}
                     {isPc ? null : canDelete ? (
@@ -1178,12 +1184,15 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
     const loaded: AttachedImage[] = [];
     (async () => {
       try {
-        const { data: signed } = await supabase.storage
-          .from('meeting-minutes')
-          .createSignedUrls(editingMinute.image_paths!, 3600);
-        if (cancelled || !signed) return;
-        for (const s of signed) {
-          if (!s.path || !s.signedUrl) continue;
+        // 期限内の URL は端末に覚えたものを使い回し (ブラウザに残った画像がそのまま使える)、
+        // 何枚あっても 1 枚ずつ待たずにまとめて読み込む
+        const paths = editingMinute.image_paths!.filter(Boolean);
+        const urlMap = await getSignedUrls('meeting-minutes', paths, (ps, exp) => supabase.storage.from('meeting-minutes').createSignedUrls(ps, exp));
+        if (cancelled) return;
+        const results = await Promise.all(paths.map(async (path): Promise<AttachedImage | null> => {
+          const signedUrl = urlMap.get(path);
+          if (!signedUrl) return null;
+          const s = { path, signedUrl };
           try {
             const r = await fetch(s.signedUrl);
             if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -1201,18 +1210,21 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
               im.onerror = () => resolve({ w: 0, h: 0 });
               im.src = dataUrl;
             });
-            loaded.push({
+            return {
               id: s.path,
               dataUrl,
               name: s.path.split('/').pop() || 'image',
               width: dims.w,
               height: dims.h,
               existingPath: s.path,
-            });
+            };
           } catch (e) {
             console.warn('[Minutes] failed to load existing image', s.path, e);
+            forgetSignedUrl('meeting-minutes', s.path);
+            return null;
           }
-        }
+        }));
+        results.forEach(r => { if (r) loaded.push(r); });
         if (!cancelled) setImages(loaded);
       } catch (e) {
         console.warn('[Minutes] failed to load existing images', e);
@@ -1293,9 +1305,8 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
       const reader = new FileReader();
       reader.onload = () => {
         img.onload = () => {
-          const maxW = 1600;
-          let w = img.width, h = img.height;
-          if (w > maxW) { h = (h * maxW) / w; w = maxW; }
+          // 縦長の写真も長い辺で 1600px に収める (以前は幅だけ見ていたので縦長だと 2000px を超えていた)
+          const { width: w, height: h } = fitWithin(img.width, img.height, MAX_IMAGE_EDGE);
           const canvas = document.createElement('canvas');
           canvas.width = w; canvas.height = h;
           const ctx = canvas.getContext('2d');

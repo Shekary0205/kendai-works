@@ -862,6 +862,25 @@ export default function App() {
     })();
   };
 
+  // ダッシュボードを開いたまま別の団体へ切り替える (PC 版の左上のメニュー)。
+  // 団体選択の画面を経ないので履歴は積まない。画面は団体ごとに作り直すので、前の団体のデータは残らない。
+  const handleSwitchOrganization = (organizationId: string) => {
+    const organization = userData?.organizations.find(o => o.id === organizationId);
+    if (!organization || organization.id === selectedOrganization?.id) return;
+    setSelectedOrganization(organization);
+    localStorage.setItem('selectedOrganization', JSON.stringify(organization));
+    (async () => {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (session?.access_token) {
+          prefetchDashboardData(organization.id, session.access_token).catch(() => {});
+        }
+      } catch (e) {
+        console.warn('[handleSwitchOrganization] prefetch failed:', e);
+      }
+    })();
+  };
+
   const handleOrganizationJoined = (org: Organization) => {
     if (userData) {
       setUserDataCached({
@@ -1169,11 +1188,14 @@ export default function App() {
     return (
       <>
         <Dashboard
+          key={selectedOrganization.id}
           organizationName={selectedOrganization.name}
           organizationId={selectedOrganization.id}
           userName={userData.name}
           userId={userData.id}
           onBackToOrganizationSelector={handleBackToOrganizationSelector}
+          organizations={userData.organizations}
+          onSwitchOrganization={handleSwitchOrganization}
           onLogout={handleLogout}
           onPasswordReset={handlePasswordReset}
           onOrganizationJoined={handleOrganizationJoined}

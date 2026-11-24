@@ -7,6 +7,8 @@
   --pc-r:16px; --pc-r-item:14px; --pc-shadow:none; --pc-font:inherit;
   --pc-p:var(--color-blue-600,#2563EB); --pc-p-soft:var(--color-blue-50,#EDF3FF);
   --pc-ng:#C8102E; --pc-badge:#E0243A;
+  /* 左のメニューの選択中と選んでいない項目の色。スマホ版の下のタブバー(--kw-tab-on / --kw-mute)と同じ値にする */
+  --pc-tab-on:var(--kw-tab-on,var(--pc-text)); --pc-mute:var(--kw-mute,#8A909C);
   box-sizing:border-box; color:var(--pc-text); background:var(--pc-bg);
   font-family:var(--pc-font); font-size:15px; line-height:1.6;
 }
@@ -18,21 +20,35 @@
 .pc-side{position:fixed;top:0;left:0;bottom:0;width:272px;z-index:30;display:flex;flex-direction:column;gap:2px;padding:20px 14px 20px 16px;overflow-y:auto}
 .pc-org{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:var(--pc-r);width:100%;background:var(--pc-surface);box-shadow:var(--pc-shadow)}
 .pc-org:hover{background:var(--pc-hover)}
-.pc-logo{width:40px;height:40px;border-radius:12px;background:var(--pc-p);color:#fff;display:grid;place-items:center;font-weight:700;font-size:16px;flex:none}
+.pc-logo{width:40px;height:40px;border-radius:12px;background:var(--pc-fill);color:var(--pc-text);display:grid;place-items:center;font-weight:700;font-size:16px;flex:none}
 .pc-org-text{flex:1;min-width:0}
 .pc-org-name{display:block;font-size:16px;font-weight:700;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pc-org-sub{display:block;font-size:13px;color:var(--pc-sub)}
+.pc-org-chev{width:18px;height:18px;color:var(--pc-mute)}
+/* 団体の切り替え。押すとその場に所属団体の一覧が開く */
+.pc-org-wrap{position:relative;flex:none}
+.pc-menu.pc-org-menu{top:calc(100% + 6px);left:0;right:0;min-width:0;max-height:min(420px,calc(100vh - 120px));overflow-y:auto}
+.pc-org-menu button{height:auto;min-height:52px;padding:6px 10px;gap:12px;flex:none}
+.pc-org-menu button.is-on{color:var(--pc-tab-on);font-weight:700}
+.pc-org-menu-name{flex:1;min-width:0;line-height:1.35;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.pc-logo.is-small{width:36px;height:36px;border-radius:10px;font-size:15px}
+.pc-org-menu-ic{width:36px;height:36px;display:grid;place-items:center;flex:none;color:var(--pc-mute)}
+.pc-org-check{width:20px;height:20px;color:var(--pc-tab-on)}
+.pc-menu-sep{height:1px;background:var(--pc-line,rgba(21,23,28,.08));margin:6px 8px;flex:none}
 .pc-nav{display:flex;flex-direction:column;gap:2px;margin-top:14px}
 .pc-nav.is-rest{margin-top:0}
 .pc-nav.is-foot{margin-top:auto;padding-top:16px}
 .pc-nav-label{font-size:13px;font-weight:700;color:var(--pc-sub);padding:18px 14px 6px}
-.pc-nav-item{display:flex;align-items:center;gap:14px;height:46px;padding:0 14px;border-radius:var(--pc-r-item);font-size:15px;font-weight:600;color:var(--pc-ink2);width:100%;flex:none}
+.pc-nav-item{display:flex;align-items:center;gap:14px;height:46px;padding:0 14px;border-radius:var(--pc-r-item);font-size:15px;font-weight:600;color:var(--pc-sub);width:100%;flex:none;position:relative}
+.pc-nav-item svg{color:var(--pc-mute)}
 .pc-nav-item:hover{background:var(--pc-fill)}
-.pc-nav-item.is-on{background:var(--pc-p);color:var(--pc-on-p)}
+.pc-nav-item.is-on{color:var(--pc-tab-on);font-weight:700}
+.pc-nav-item.is-on svg{color:inherit;stroke-width:2.3}
+.pc-nav-item.is-on::before{content:"";position:absolute;left:0;top:50%;width:3px;height:24px;margin-top:-12px;border-radius:0 3px 3px 0;background:var(--pc-tab-on)}
 .pc-nav-item.is-small{height:40px;font-weight:500}
+.pc-nav-item.is-small.is-on{font-weight:700}
 .pc-nav-item span{flex:1;min-width:0}
 .pc-count{min-width:24px;height:22px;padding:0 7px;border-radius:999px;background:var(--pc-badge);color:#fff;font-size:13px;font-weight:700;display:inline-grid;place-items:center;font-variant-numeric:tabular-nums;flex:none}
-.pc-nav-item.is-on .pc-count{background:#fff;color:var(--pc-p)}
 
 /* 上のバー(年度・更新・通知・自分) */
 .pc-util{position:fixed;top:0;left:272px;right:0;height:72px;z-index:30;display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:0 40px 0 24px}

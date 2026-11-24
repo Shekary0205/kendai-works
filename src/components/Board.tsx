@@ -699,7 +699,15 @@ export function Board({
               <div style={{ display: 'grid', gridTemplateColumns: p.image_urls.length === 1 ? '1fr' : '1fr 1fr', gap: 8 }}>
                 {p.image_urls.map((u, i) => (
                   <a key={i} href={u} target="_blank" rel="noopener noreferrer" style={{ display: 'block' }}>
-                    <img src={u} alt="" style={{ width: '100%', height: p.image_urls!.length === 1 ? 220 : 150, objectFit: 'cover', borderRadius: 14, display: 'block', background: 'var(--kw-fill)' }} />
+                    {/* 切り取らずに画像全体を見せる。1枚は縦横比のまま(縦長は高さの上限まで縮めて中央寄せ)、
+                        複数枚は同じ高さの枠に収めて余白を背景色で埋める。 */}
+                    <img
+                      src={u}
+                      alt=""
+                      style={p.image_urls!.length === 1
+                        ? { width: 'auto', maxWidth: '100%', height: 'auto', maxHeight: 'min(65vh, 640px)', margin: '0 auto', borderRadius: 14, display: 'block', background: 'var(--kw-fill)' }
+                        : { width: '100%', height: 200, objectFit: 'contain', borderRadius: 14, display: 'block', background: 'var(--kw-fill)' }}
+                    />
                   </a>
                 ))}
               </div>
@@ -1113,7 +1121,7 @@ export function Board({
                       )}
                     </div>
                     {thumbUrl ? (
-                      <img src={thumbUrl} alt="" loading="lazy" style={{ width: 64, height: 64, borderRadius: 14, objectFit: 'cover', flex: 'none', background: 'var(--kw-fill)' }} />
+                      <img src={thumbUrl} alt="" loading="lazy" style={{ width: 64, height: 64, borderRadius: 14, objectFit: 'cover', objectPosition: 'center 20%', flex: 'none', background: 'var(--kw-fill)' }} />
                     ) : (p.image_paths && p.image_paths.length > 0) ? (
                       <span style={{ width: 64, height: 64, borderRadius: 14, background: 'var(--kw-fill)', color: '#A3A9B5', display: 'grid', placeItems: 'center', flex: 'none' }}><ImageIcon /></span>
                     ) : null}

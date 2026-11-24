@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X, Target, Calendar, Trash2, AlertTriangle, Link, Palette, Check, ChevronLeft, ChevronRight, FileText, Shield, RefreshCw, Download } from 'lucide-react';
+import { compressImage, AVATAR_OPTIONS } from '../utils/imageCompress';
 import { createPortal } from 'react-dom';
 import { ThemeId, applyTheme, getAppliedTheme, saveUserTheme, getAvailableThemes, subscribeTheme, markThemeChosen } from '../utils/theme';
 import {
@@ -571,7 +572,10 @@ export function Settings({
       formData.append('livingSituation', livingSituation);
       formData.append('birthday', birthday);
       if (profileImageFile) {
-        formData.append('profileImage', profileImageFile);
+        // アイコンの大きさ (512px) まで端末の中で縮めてから送る。数 MB の写真のままだと、
+        // メンバー一覧やチャットでアイコンが出るまで時間がかかる
+        const avatar = await compressImage(profileImageFile, AVATAR_OPTIONS);
+        formData.append('profileImage', avatar, avatar.name);
       }
 
       const response = await fetch(

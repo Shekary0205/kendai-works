@@ -1457,6 +1457,48 @@ async function fetchMemberDirectory(
 }
 // <<< member-directory
 
+// >>> receipt-signed-urls
+// 領収書 (receipts バケット) の表示用署名 URL を、この Edge の実行環境が生きている間だけ覚えておく。
+// 支出伺いの詳細を開くたびに新しい URL を発行すると、ブラウザは同じ画像でも別物とみなして毎回
+// 読み込み直すため表示が遅くなる。期限まで 1 時間以上ある URL はそのまま返す。
+// 呼び出し側 (詳細 API) が団体の権限を確かめてから呼ぶこと。
+const RECEIPT_URL_TTL_SEC = 24 * 60 * 60;
+const RECEIPT_URL_RENEW_BEFORE_MS = 60 * 60 * 1000;
+const RECEIPT_URL_MEMO_MAX = 3000;
+const receiptUrlMemo = new Map<string, { url: string; exp: number }>();
+
+async function signReceiptUrls(supabase: any, paths: (string | null | undefined)[]): Promise<Map<string, string>> {
+  const now = Date.now();
+  const result = new Map<string, string>();
+  const missing: string[] = [];
+  for (const p of Array.from(new Set(paths.filter((x): x is string => typeof x === 'string' && !!x)))) {
+    const e = receiptUrlMemo.get(p);
+    if (e && e.exp - now > RECEIPT_URL_RENEW_BEFORE_MS) result.set(p, e.url);
+    else missing.push(p);
+  }
+  if (missing.length === 0) return result;
+  const { data, error } = await supabase.storage.from('receipts').createSignedUrls(missing, RECEIPT_URL_TTL_SEC);
+  if (error) {
+    console.error('signReceiptUrls: createSignedUrls error:', error);
+    return result;
+  }
+  const exp = now + RECEIPT_URL_TTL_SEC * 1000;
+  for (const s of data || []) {
+    if (s?.path && s?.signedUrl && !s?.error) {
+      result.set(s.path, s.signedUrl);
+      receiptUrlMemo.set(s.path, { url: s.signedUrl, exp });
+    }
+  }
+  // 覚えすぎないよう、古いものから捨てる (Map は入れた順に並ぶ)
+  while (receiptUrlMemo.size > RECEIPT_URL_MEMO_MAX) {
+    const oldest = receiptUrlMemo.keys().next().value;
+    if (oldest === undefined) break;
+    receiptUrlMemo.delete(oldest);
+  }
+  return result;
+}
+// <<< receipt-signed-urls
+
 // Health check endpoint
 app.get("/make-server-04680042/health", (c) => {
   return c.json({ status: "ok" });
@@ -18323,14 +18365,12 @@ app.get('/make-server-04680042/accounting/:organizationId/expenses/:expenseId', 
       .eq('expense_id', expenseId)
       .order('created_at', { ascending: true });
 
-    const receiptsWithUrls = await Promise.all((receipts || []).map(async (receipt: any) => {
-      const { data: signedUrlData } = await supabase.storage
-        .from('receipts')
-        .createSignedUrl(receipt.file_path, 3600);
-      return {
-        ...receipt,
-        url: signedUrlData?.signedUrl || null,
-      };
+    // 領収書の表示用 URL はまとめて 1 回で発行し、同じ領収書には同じ URL を返す (URL が変わらなければ
+    // 端末のブラウザに残った画像がすぐ出る)。領収書のファイルは上書きされない (毎回新しいパス) ので使い回してよい
+    const receiptUrlByPath = await signReceiptUrls(supabase, (receipts || []).map((r: any) => r.file_path));
+    const receiptsWithUrls = (receipts || []).map((receipt: any) => ({
+      ...receipt,
+      url: receiptUrlByPath.get(receipt.file_path) || null,
     }));
 
     // 買い出し記録（途中決算）を取得

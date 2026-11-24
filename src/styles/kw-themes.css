@@ -22,6 +22,7 @@
   background-position:var(--theme-bg-position);
 }
 :root[data-theme] .kw{--kw-tab-on:var(--kw-p);--kw-today:var(--kw-p)}
+:root[data-theme] .pc{--pc-tab-on:var(--kw-tab-on,var(--pc-p))}
 /* themes.css の「全部の入力欄」向けの枠は新デザインの欄には付けない (欄の見た目は kw-input / 各テーマで決める) */
 :root[data-theme] .kw :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),textarea,select):not(.kw-input),
 :root[data-theme] .kw :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),textarea,select):not(.kw-input):focus{
@@ -115,6 +116,8 @@
 /* PC の左メニュー */
 :root[data-theme="win98"] .pc-nav-item{color:#fff}
 :root[data-theme="win98"] .pc-nav-item:hover{background:#006c6c}
+:root[data-theme="win98"] .pc-nav-item svg{color:inherit}
+:root[data-theme="win98"] .pc-nav-item.is-on::before{display:none}
 :root[data-theme="win98"] .pc-nav-item.is-on{background:#000080;color:#fff;box-shadow:var(--w98-sunken)}
 :root[data-theme="win98"] .pc-org{color:#000}
 :root[data-theme="win98"] .pc-menu{border-radius:0;box-shadow:var(--w98-window),2px 2px 0 #000}
@@ -160,6 +163,24 @@
 /* PC */
 :root[data-theme="kira8bit"] .pc-nav-item.is-on{box-shadow:var(--k8-ring),3px 3px 0 0 var(--k8-ink)}
 :root[data-theme="kira8bit"] .pc-menu{border-radius:0;box-shadow:var(--k8-ring),4px 4px 0 0 var(--k8-lav)}
+/* 上のバー (PC の上のバーとスマホの画面上部): ピンクのタイトル帯。白い星を散らし、下は市松のドットと
+   インクの線、ラベンダーの硬い影で 8bit の窓のふちにする */
+:root[data-theme="kira8bit"]{
+  --k8-bar:
+    repeating-conic-gradient(#ff9fcf 0 25%,transparent 0 50%) left bottom/8px 8px repeat-x,
+    radial-gradient(circle,#ffffff 0 2px,transparent 2.5px) 14px 12px/53px 37px,
+    radial-gradient(circle,#ffffff 0 1px,transparent 1.5px) 40px 30px/71px 43px,
+    radial-gradient(circle,var(--k8-star) 0 1.5px,transparent 2px) 31px 22px/127px 47px,
+    linear-gradient(180deg,#ffe0f0 0%,#ffc4e3 100%);
+}
+:root[data-theme="kira8bit"] .pc-util{background:var(--k8-bar);box-shadow:0 2px 0 0 var(--k8-ink),0 6px 0 0 var(--k8-lav)}
+/* スマホの画面上部 (PC では上のバーが見出しの役なので付けない)。会計の見出しは地を塗る指定があるので !important */
+@media (max-width:1023.98px){
+  :root[data-theme="kira8bit"] .kw-top:not(.kw-sheet .kw-top){background:var(--k8-bar) !important;box-shadow:0 -80px 0 0 #ffeaf5,0 2px 0 0 var(--k8-ink),0 6px 0 0 var(--k8-lav) !important;margin-bottom:8px;position:relative;z-index:1}
+}
+/* 右の本文の場所は地を塗らず、空とハートの絵を見せる */
+:root[data-theme="kira8bit"] .pc-pane{background:transparent}
+:root[data-theme="kira8bit"] .pc-pane.is-empty{color:var(--k8-ink)}
 
 /* =====================================================================
  * Frutiger Aero: 空と丘の上に、ガラスの縁をもつ白い窓。つやのあるボタン
@@ -184,7 +205,7 @@
 /* 空にのる見出しは白くふちどる */
 :root[data-theme="aero"] :is(.kw-top h1,.kw-body > .kw-sec > .kw-sec-h h2,.pc-home-title,.pc-acc-head h1){text-shadow:var(--aero-glow)}
 /* ボタン: 二段のつや */
-:root[data-theme="aero"] .kw-btn.is-primary,:root[data-theme="aero"] .pc-nav-item.is-on,:root[data-theme="aero"] .kw-tab-add{background:var(--aero-gloss-strong),linear-gradient(180deg,#47a8f2 0%,#1277cf 55%,#0f63b4 100%);text-shadow:0 1px 1px rgba(0,40,90,.5)}
+:root[data-theme="aero"] .kw-btn.is-primary,:root[data-theme="aero"] .kw-tab-add{background:var(--aero-gloss-strong),linear-gradient(180deg,#47a8f2 0%,#1277cf 55%,#0f63b4 100%);text-shadow:0 1px 1px rgba(0,40,90,.5)}
 :root[data-theme="aero"] :is(.kw-btn.is-secondary,.kw-btn.is-white,.kw-btn.is-tonal,.kw-btn.is-danger,.kw-icon-btn:not(.is-bare),.pc-icon-btn,.pc-year,.pc-me){background:linear-gradient(180deg,#ffffff 0%,#f2f8fd 49%,#dfeaf6 50%,#eaf3fb 100%);box-shadow:inset 0 0 0 1px rgba(255,255,255,.9),0 0 0 1px #a8c0d6}
 :root[data-theme="aero"] .kw-btn.is-tonal{color:#0c4f95}
 :root[data-theme="aero"] .kw-chip{background:linear-gradient(180deg,#ffffff 0%,#f4f9fe 55%,#e4eef8 100%);box-shadow:inset 0 0 0 1px #a8c0d6,inset 0 1px 0 1px #ffffff}
@@ -196,6 +217,26 @@
 :root[data-theme="aero"] .kw-tabbar{background:linear-gradient(180deg,rgba(255,255,255,.82) 0%,rgba(235,245,253,.78) 50%,rgba(214,234,251,.82) 51%,rgba(230,243,253,.9) 100%);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);box-shadow:0 -1px 0 rgba(20,90,160,.3),inset 0 1px 0 #fff}
 /* PC の外枠もすりガラス */
 :root[data-theme="aero"] .pc-side{background:linear-gradient(180deg,rgba(255,255,255,.55),rgba(220,238,252,.65)),var(--aero-panel-image);background-size:auto,cover}
+/* 上のバー (PC の上のバーとスマホの画面上部): 二段のつやのすりガラス。右上から空色の光、左下に若葉色の光、
+   下のふちは白い光の線と青い線 */
+:root[data-theme="aero"]{
+  --aero-bar:
+    radial-gradient(ellipse 60% 140% at 88% -30%,rgba(110,190,255,.55),transparent 70%),
+    radial-gradient(ellipse 45% 120% at 6% 150%,rgba(150,220,110,.40),transparent 70%),
+    linear-gradient(180deg,rgba(255,255,255,.92) 0%,rgba(240,248,254,.80) 48%,rgba(205,230,251,.72) 52%,rgba(226,241,253,.86) 100%);
+  --aero-bar-edge:inset 0 1px 0 #ffffff,inset 0 -1px 0 rgba(255,255,255,.9),0 1px 0 rgba(20,90,160,.35),0 4px 14px rgba(0,60,140,.12);
+}
+:root[data-theme="aero"] .pc-util{background:var(--aero-bar);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);box-shadow:var(--aero-bar-edge)}
+@media (max-width:1023.98px){
+  :root[data-theme="aero"] .kw-top:not(.kw-sheet .kw-top){background:var(--aero-bar),rgba(238,246,253,.6) !important;-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);box-shadow:0 -80px 0 0 #ffffff,var(--aero-bar-edge) !important;margin-bottom:8px;position:relative;z-index:1}
+}
+/* 右の本文の場所: 空を透かすすりガラスの板 */
+:root[data-theme="aero"] .pc-pane{
+  background:linear-gradient(180deg,rgba(255,255,255,.62),rgba(232,244,253,.55));
+  -webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);
+  box-shadow:inset 1px 0 0 rgba(255,255,255,.9),-1px 0 0 rgba(20,90,160,.25);
+}
+:root[data-theme="aero"] .pc-pane.is-empty{color:var(--aero-ink,#0b2a4a);text-shadow:var(--aero-glow)}
 
 /* =====================================================================
  * 廃神社 (公開保留中): 和紙の面、明朝体、朱の差し色
