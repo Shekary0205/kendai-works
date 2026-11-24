@@ -198,6 +198,8 @@
 .kw-step-body{flex:1;min-width:0;display:flex;flex-direction:column;padding-bottom:16px}
 .kw-step-body b{font-size:15px;font-weight:600}
 .kw-step-body span{font-size:13px;color:var(--kw-sub)}
+.kw-step-sub{font-size:inherit;font-weight:inherit}
+.kw-step-sub i,.kw-step-meta i{font-style:normal}
 .kw-bar{height:8px;border-radius:4px;background:var(--kw-fill);overflow:hidden}
 .kw-bar i{display:block;height:100%;border-radius:4px;background:var(--kw-p)}
 

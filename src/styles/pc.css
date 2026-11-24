@@ -244,6 +244,21 @@ html.pc-layout .kw-full.is-wide > div{max-width:none !important}
 .pc-accws-todo{display:flex;gap:6px;flex-wrap:wrap}
 .pc-accws-todo .kw-pill{height:28px;font-size:12px}
 .pc-accws-todo .kw-pill.is-wait{color:var(--kw-wait)}.pc-accws-todo .kw-pill.is-info{color:var(--kw-p)}
+/* 会計の見出しの行に全体の残高をまとめる(案B)。狭い幅では支出済・予算を隠し、やることを1つにまとめる */
+.pc-accws > .pc-acc-head{flex-wrap:nowrap}
+.pc-accws > .pc-acc-head h1{flex:none}
+.pc-acc-headsum{flex:1;min-width:0;display:flex;align-items:center;gap:18px;margin-left:12px;overflow:hidden}
+.pc-acc-headsum > *{flex:none}
+.pc-acc-headsum-bal{display:flex;flex-direction:column;line-height:1.2}
+.pc-acc-headsum-bal span,.pc-acc-headsum-sub{font-size:12px;color:var(--kw-sub)}
+.pc-acc-headsum-bal b{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}
+.pc-acc-headsum-sub{display:flex;flex-direction:column;line-height:1.45;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pc-acc-headsum .kw-bar{flex:0 1 110px;min-width:48px}
+.pc-acc-headsum .pc-accws-todo{flex-wrap:nowrap}
+.pc-acc-headsum .kw-pill{white-space:nowrap}
+.pc-accws-todo-all{display:none !important}
+@media (max-width:1439px){.pc-acc-headsum .pc-accws-todo > :not(.pc-accws-todo-all){display:none !important}.pc-acc-headsum .pc-accws-todo-all{display:inline-flex !important}}
+@media (max-width:1279px){.pc-acc-headsum-sub,.pc-acc-headsum .kw-bar{display:none}}
 .pc-accws-cols{flex:1;min-height:0;display:grid;grid-template-columns:clamp(300px,30%,380px) minmax(0,1fr);gap:16px}
 .pc-accws-pane{background:var(--kw-surface);border-radius:var(--kw-r);box-shadow:var(--kw-shadow);border:var(--kw-edge);display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
 .pc-accws-ph{display:flex;align-items:center;gap:10px;padding:14px 18px 10px;flex:none;min-height:60px}
@@ -277,16 +292,24 @@ html.pc-layout .pc-accws-colwrap > .kw-card{background:var(--kw-soft)}
 .pc-accws-detail .kw-sec > .kw-card,.pc-accws-detail .kw-sec > .kw-group{background:var(--kw-soft)}
 .pc-accws-detail > .kw-actionbar{position:static !important;background:none !important;border-top:1px solid var(--kw-line);padding:12px 20px !important;flex:none;max-width:none !important}
 .pc-accws-detail > .kw-actionbar > *{flex:0 1 200px;height:46px;font-size:15px}
-html.pc-layout .pc-accws-flow{margin-bottom:12px}
+/* 業務フローは低い1段にまとめる。どの段も同じ幅・同じ高さで、現在の段は印と文字の色だけで示す(枠・背景で大きくしない)。
+   括弧の補足と更新者・日付は出さず、段の title で読む(状態は見出しのバッジにも出ている) */
+html.pc-layout .pc-accws-flow{margin-bottom:10px}
 html.pc-layout .pc-accws-flow > .kw-sec-h{display:none}
-html.pc-layout .pc-accws-flow > .kw-card{background:none !important;padding:4px 0 8px !important}
-html.pc-layout .pc-accws-flow .kw-steps{flex-direction:row;align-items:flex-start}
-html.pc-layout .pc-accws-flow .kw-step{flex:1 1 0;flex-direction:column;align-items:center;gap:6px;text-align:center !important;min-width:0;position:relative;padding:4px 2px;border-radius:12px}
-html.pc-layout .pc-accws-flow button.kw-step:hover{background:var(--kw-soft)}
+html.pc-layout .pc-accws-flow > .kw-card{background:none !important;padding:0 !important;box-shadow:none !important;border:0 !important}
+html.pc-layout .pc-accws-flow .kw-steps{flex-direction:row;align-items:stretch}
+html.pc-layout .pc-accws-flow .kw-step{flex:1 1 0;flex-direction:column;align-items:center;justify-content:flex-start;gap:3px;text-align:center !important;min-width:0;width:auto !important;position:relative;margin:0 !important;padding:2px 2px 3px !important;border:0 !important;border-radius:8px;background:none !important;box-shadow:none !important;outline:0;transform:none !important;min-height:0 !important;height:auto !important}
+html.pc-layout .pc-accws-flow button.kw-step:hover{background:var(--kw-soft) !important}
+html.pc-layout .pc-accws-flow button.kw-step:focus-visible{box-shadow:inset 0 0 0 2px var(--kw-p) !important}
 html.pc-layout .pc-accws-flow .kw-step-mark{flex-direction:row;width:100%;justify-content:center}
-html.pc-layout .pc-accws-flow .kw-step-line{position:absolute;top:15px;left:calc(50% + 14px);width:calc(100% - 28px);height:2px;min-height:0;flex:none}
-html.pc-layout .pc-accws-flow .kw-step-body{display:flex;flex-direction:column;align-items:center;font-size:13px;padding:0}
-html.pc-layout .pc-accws-flow .kw-step-body span{font-size:11px;color:var(--kw-sub)}
+html.pc-layout .pc-accws-flow .kw-step-dot{width:18px;height:18px}
+html.pc-layout .pc-accws-flow .kw-step-dot svg{width:11px;height:11px}
+html.pc-layout .pc-accws-flow .kw-step.is-now .kw-step-dot{border-width:5px}
+html.pc-layout .pc-accws-flow .kw-step-line{position:absolute;top:11px;left:calc(50% + 11px);width:calc(100% - 22px);height:2px;min-height:0;flex:none}
+html.pc-layout .pc-accws-flow .kw-step-body{display:flex;flex-direction:column;align-items:center;padding:0;max-width:100%}
+html.pc-layout .pc-accws-flow .kw-step-body b{display:block;font-size:12px;line-height:1.3;word-break:keep-all;overflow-wrap:anywhere}
+html.pc-layout .pc-accws-flow .kw-step.is-now .kw-step-body b{color:var(--kw-p)}
+html.pc-layout .pc-accws-flow :is(.kw-step-sub,.kw-step-meta){display:none}
 @media (max-width:1180px){.pc-accws-cols{grid-template-columns:260px minmax(0,1fr)}html.pc-layout .pc-accws-colwrap{columns:1}}
 html.pc-layout .pc-accws-colwrap{display:block}
 
