@@ -37,8 +37,8 @@ self.addEventListener('fetch', function(event) {
     return;
   }
 
-  // Supabase Edge Function や API リクエストはキャッシュしない
-  if (url.pathname.startsWith('/api') || url.pathname.includes('functions/v1')) {
+  // Supabase Edge Function や API リクエスト、カレンダーの購読用URL (/cal/) はキャッシュしない
+  if (url.pathname.startsWith('/api') || url.pathname.startsWith('/cal/') || url.pathname.includes('functions/v1')) {
     return;
   }
 
