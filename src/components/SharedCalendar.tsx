@@ -2,6 +2,8 @@ import { usePcLayout } from '../hooks/usePcLayout';
 import React, { useState, useEffect, useCallback, useMemo, useRef, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useMemberFilter } from './MemberFilterBar';
+import { MemberSearchInput, useMemberSearch } from './MemberSearchInput';
+import { memberMatchesQuery, useMemberStudentIds } from '../utils/memberSearch';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { Check, ChevronLeft, ChevronRight, Plus, X, Users as UsersIcon, UserPlus, Building2, Send, Pencil, Trash2, Loader2, User, Clock, Calendar as CalendarIcon, MapPin, FileText, CheckSquare, Square, Bell, BellOff, Download, ExternalLink, Link2, Search, SlidersHorizontal } from 'lucide-react';
@@ -1472,6 +1474,8 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
   const [showHopefulRegister, setShowHopefulRegister] = useState(false);
   const [hopefulSelIds, setHopefulSelIds] = useState<string[]>([]);
   const [hopefulSearch, setHopefulSearch] = useState('');
+  const studentIds = useMemberStudentIds(organizationId);
+  const hopefulListSearch = useMemberSearch(organizationId);
   const [hopefulDeptFilter, setHopefulDeptFilter] = useState<string>('all');
   const [savingHopefuls, setSavingHopefuls] = useState(false);
   const supabase = createClient();
@@ -2001,7 +2005,7 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
 
                   {/* 参加希望者（担当者ではないが参加希望のメンバー）と出力の設定 */}
                   <div className="kw-group">
-                    <button className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => setShowHopefulList(true)}>
+                    <button className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => { hopefulListSearch.setQuery(''); setShowHopefulList(true); }}>
                       <UsersIcon style={{ width: 22, height: 22, flex: 'none' }} />
                       <span className="kw-row-main"><b>参加希望者一覧</b></span>
                       <span style={{ fontSize: 14, color: 'var(--kw-sub)' }}>{hopefuls.length}名</span>
@@ -2130,11 +2134,16 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
               <h2>参加希望者 {hopefuls.length}名</h2>
               <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={hopefulListModal.requestClose}><X /></button>
             </div>
+            {hopefuls.length > 0 && (
+              <MemberSearchInput value={hopefulListSearch.query} onChange={hopefulListSearch.setQuery} style={{ flex: 'none', background: 'var(--kw-soft)' }} />
+            )}
             <div className="kw-scroll">
               <div className="kw-group">
                 {hopefuls.length === 0 ? (
                   <div className="kw-row"><span className="kw-row-main"><span>参加希望者はまだ登録されていません</span></span></div>
-                ) : hopefuls.map(h => {
+                ) : hopefuls.filter(hopefulListSearch.matches).length === 0 ? (
+                  <div className="kw-row"><span className="kw-row-main"><span>該当するメンバーがいません</span></span></div>
+                ) : hopefuls.filter(hopefulListSearch.matches).map(h => {
                   const dep = (deptMap.get(h.id) || []).join('・');
                   const sub = [h.grade ? `${h.grade}年` : '', dep].filter(Boolean).join(' / ');
                   return (
@@ -2173,20 +2182,7 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
 
             {/* 検索 + 部門絞り込み */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12, flex: 'none' }}>
-              <label className="kw-search" style={{ background: 'var(--kw-soft)' }}>
-                <Search />
-                <input
-                  type="text"
-                  value={hopefulSearch}
-                  onChange={e => setHopefulSearch(e.target.value)}
-                  placeholder="名前で検索"
-                  aria-label="名前で検索"
-                  style={{ flex: 1, minWidth: 0, background: 'transparent', border: 0, outline: 'none', fontSize: 16, color: 'var(--kw-text)' }}
-                />
-                {hopefulSearch && (
-                  <button type="button" aria-label="検索を消す" onClick={() => setHopefulSearch('')}><X /></button>
-                )}
-              </label>
+              <MemberSearchInput value={hopefulSearch} onChange={setHopefulSearch} placeholder="名前で検索" style={{ background: 'var(--kw-soft)' }} />
               {departments.length > 0 && (
                 <div className="kw-chips">
                   <button type="button" className={`kw-chip${hopefulDeptFilter === 'all' ? ' is-on' : ''}`} onClick={() => setHopefulDeptFilter('all')}>すべて</button>
@@ -2201,14 +2197,13 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
             <div className="kw-scroll" style={{ flex: 1 }}>
               {(() => {
                 const participantIds = new Set(participants.map(p => p.id));
-                const q = hopefulSearch.trim();
                 const selectable = (organizationMembers || []).filter(m => {
                   if (participantIds.has(m.id)) return false; // 担当者は除外
                   if (hopefulDeptFilter !== 'all') {
                     const ud = deptMap.get(m.id) || [];
                     if (!ud.includes(hopefulDeptFilter)) return false;
                   }
-                  if (q && !m.name.includes(q)) return false;
+                  if (!memberMatchesQuery(m, hopefulSearch, studentIds)) return false;
                   return true;
                 });
                 return (

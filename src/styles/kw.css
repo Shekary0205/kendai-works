@@ -345,3 +345,7 @@ html.pc-layout .kw-mcell:hover{background:var(--kw-fill)}
 html.pc-layout .kw-mcell.is-sel:hover{background:var(--kw-p-soft)}
 html.pc-layout .kw-band{height:22px;line-height:22px;font-size:13px;padding:0 6px;border-radius:5px}
 html.pc-layout .kw-mcal-more{font-size:12px;padding-left:6px}
+/* メンバー一覧の検索欄 (MemberSearchInput): ブラウザ標準の消すボタンは出さない (自前の × を使う) */
+.kw-member-search input::-webkit-search-cancel-button,.kw-member-search input::-webkit-search-decoration{-webkit-appearance:none;appearance:none}
+.kw-member-search{flex:none}
+.kw-card .kw-member-search,.kw-sheet .kw-member-search,.kw-dialog .kw-member-search{background:var(--kw-soft)}

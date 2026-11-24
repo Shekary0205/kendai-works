@@ -17,6 +17,7 @@ import { Loader2, CheckCircle2, X, ChevronRight } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { getCached, endpoints } from '../utils/dataCache';
+import { MemberSearchInput, useMemberSearch } from './MemberSearchInput';
 import { useDashboardRealtime } from '../hooks/useDashboardRealtime';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
 
@@ -147,6 +148,7 @@ export function AttendanceSection({ organizationId, currentUserId, userRole = 'm
   const [submittingId, setSubmittingId] = useState<string | null>(null);
   const [attendanceListEventId, setAttendanceListEventId] = useState<string | null>(null);
   useBackButtonClose(!!attendanceListEventId, () => setAttendanceListEventId(null));
+  const rosterSearch = useMemberSearch(organizationId);
   const [attendanceList, setAttendanceList] = useState<{ attendees: { id: string; name: string; attendedAt: string }[]; absentees: { id: string; name: string }[] } | null>(null);
   // 出席者一覧モーダルで開いているイベント (Realtime ハンドラ / 非同期応答のガード用)
   const attendanceListEventIdRef = useRef<string | null>(null);
@@ -630,7 +632,7 @@ export function AttendanceSection({ organizationId, currentUserId, userRole = 'm
   const upcomingEvents = events.filter(ev => !!ev.isUpcoming);
   const closeAttendanceList = () => {
     setAttendanceListClosing(true);
-    window.setTimeout(() => { setAttendanceListEventId(null); setAttendanceListClosing(false); }, 200);
+    window.setTimeout(() => { setAttendanceListEventId(null); setAttendanceListClosing(false); rosterSearch.setQuery(''); }, 200);
   };
 
   return (
@@ -709,6 +711,8 @@ export function AttendanceSection({ organizationId, currentUserId, userRole = 'm
                   <Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} />
                 </div>
               ) : (
+                <>
+                <MemberSearchInput value={rosterSearch.query} onChange={rosterSearch.setQuery} style={{ flex: 'none' }} />
                 <div className="kw-pair">
                   <section className="kw-sec">
                     <div className="kw-label">出席済み {attendanceList.attendees.length}人</div>
@@ -716,7 +720,10 @@ export function AttendanceSection({ organizationId, currentUserId, userRole = 'm
                       {attendanceList.attendees.length === 0 && (
                         <div className="kw-row"><span className="kw-row-main"><span>まだ出席者はいません</span></span></div>
                       )}
-                      {attendanceList.attendees.map(a => (
+                      {attendanceList.attendees.length > 0 && attendanceList.attendees.filter(rosterSearch.matches).length === 0 && (
+                        <div className="kw-row"><span className="kw-row-main"><span>該当するメンバーがいません</span></span></div>
+                      )}
+                      {attendanceList.attendees.filter(rosterSearch.matches).map(a => (
                         <div key={a.id} className="kw-row">
                           <span className="kw-avatar">{(a.name || '').trim().charAt(0)}</span>
                           <span className="kw-row-main"><b className="kw-ellip">{a.name}</b></span>
@@ -736,7 +743,10 @@ export function AttendanceSection({ organizationId, currentUserId, userRole = 'm
                       {attendanceList.absentees.length === 0 && (
                         <div className="kw-row"><span className="kw-row-main"><span>全員出席しています</span></span></div>
                       )}
-                      {attendanceList.absentees.map(a => (
+                      {attendanceList.absentees.length > 0 && attendanceList.absentees.filter(rosterSearch.matches).length === 0 && (
+                        <div className="kw-row"><span className="kw-row-main"><span>該当するメンバーがいません</span></span></div>
+                      )}
+                      {attendanceList.absentees.filter(rosterSearch.matches).map(a => (
                         <div key={a.id} className="kw-row">
                           <span className="kw-avatar">{(a.name || '').trim().charAt(0)}</span>
                           <span className="kw-row-main"><b className="kw-ellip">{a.name}</b></span>
@@ -750,6 +760,7 @@ export function AttendanceSection({ organizationId, currentUserId, userRole = 'm
                     </div>
                   </section>
                 </div>
+                </>
               )}
             </div>
           </div>
