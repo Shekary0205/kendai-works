@@ -267,4 +267,15 @@
 /* ===== 画面の下に留まるボタン置き場 (全テーマ共通) =====
    各画面は「下から地の色へ溶けるグラデーション」を直接指定している。標準では地と同じ色で見えないが、
    背景に絵があるテーマでは四角い帯として浮くので、テーマのときは塗らない (ボタンは自分の地と影で読める) */
-:root[data-theme] [style*="linear-gradient(to top, var(--kw-bg) 70%"]{background:transparent !important}
+/* 背景の絵の上では四角く浮くので塗りを替え、左右の端まで届く「台」にする。台は上に細い線をもち、
+   後ろを流れる一覧の文字はボタンと重ならない。端まで伸ばすのは影 (box-shadow) と clip-path で行う */
+:root[data-theme]{--kw-dock:color-mix(in srgb,var(--t-surface,#fff) 90%,transparent);--kw-dock-line:var(--t-line-strong,#d0d4da)}
+:root[data-theme="aero"]{--kw-dock:rgba(240,247,253,.92);--kw-dock-line:rgba(20,90,160,.28)}
+:root[data-theme="kira8bit"]{--kw-dock:#ffe6f2;--kw-dock-line:var(--k8-ink)}
+:root[data-theme="win98"]{--kw-dock:#c0c0c0;--kw-dock-line:#ffffff}
+:root[data-theme] [style*="linear-gradient(to top, var(--kw-bg) 70%"]{
+  background:var(--kw-dock) !important;
+  box-shadow:0 0 0 100vmax var(--kw-dock),0 -2px 0 100vmax var(--kw-dock-line);
+  clip-path:inset(-2px -100vmax 0 -100vmax);
+  padding-top:12px !important;
+}
