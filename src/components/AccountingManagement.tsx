@@ -2786,10 +2786,33 @@ export function AccountingManagement({
     setDetailExpenses([]);
     fetchBudgetDetail(item.id);
   };
+  const pcTodoTotal = pcTodo.budget + pcTodo.pending + pcTodo.settlement + pcTodo.review;
+  const pcTodoLabel = [
+    pcTodo.budget > 0 && `予算項目の承認待ち ${pcTodo.budget}件`,
+    pcTodo.pending > 0 && `承認待ち ${pcTodo.pending}件`,
+    pcTodo.settlement > 0 && `決算待ち ${pcTodo.settlement}件`,
+    pcTodo.review > 0 && `決算承認待ち ${pcTodo.review}件`,
+  ].filter(Boolean).join('、');
   const renderPcShell = (left: React.ReactNode, right: React.ReactNode) => (
     <div ref={scrollMemoryRef} key="acc-pc" className="kw pc-accws" style={{ background: 'transparent' }}>
       <header className="pc-acc-head">
         <h1>会計</h1>
+        {/* 全体の残高は見出しの行にまとめる(帯の1段をなくして、一覧と詳細を縦に広く使う) */}
+        <div className="pc-acc-headsum">
+          <div className="pc-acc-headsum-bal"><span>残高</span><b style={{ color: orgRemaining < 0 ? 'var(--kw-ng)' : undefined }}>¥{orgRemaining.toLocaleString()}</b></div>
+          <div className="pc-acc-headsum-sub"><span>支出済 ¥{orgTotalSpent.toLocaleString()}</span><span>予算 ¥{orgTotalBudget.toLocaleString()}</span></div>
+          <div className="kw-bar"><i style={{ width: `${Math.min(100, orgUsageRate)}%`, background: orgTotalSpent > orgTotalBudget ? 'var(--kw-ng)' : undefined }} /></div>
+          {pcTodoTotal > 0 && (
+            <span className="pc-accws-todo">
+              {pcTodo.budget > 0 && <span className="kw-pill is-wait">予算項目の承認待ち {pcTodo.budget}件</span>}
+              {pcTodo.pending > 0 && <span className="kw-pill is-wait">承認待ち {pcTodo.pending}件</span>}
+              {pcTodo.settlement > 0 && <span className="kw-pill is-info">決算待ち {pcTodo.settlement}件</span>}
+              {pcTodo.review > 0 && <span className="kw-pill is-wait">決算承認待ち {pcTodo.review}件</span>}
+              {/* 狭い幅では1つにまとめる(内訳は title で読める) */}
+              <span className="kw-pill is-wait pc-accws-todo-all" title={pcTodoLabel}>やること {pcTodoTotal}件</span>
+            </span>
+          )}
+        </div>
         {canManageCategories && (
           <button type="button" className="kw-btn is-secondary" style={{ background: 'var(--kw-surface)' }} onClick={() => { setSettingsPage('home'); setShowSettingsModal(true); }}>
             <Settings />会計設定
@@ -2801,18 +2824,6 @@ export function AccountingManagement({
         )}
       </header>
       <PastYearNote fiscal={fiscal} onOpen={onOpenFiscalYear} label="新しい登録はできません" />
-      <div className="kw-card pc-accws-sum">
-        <div><span>残高</span><b className="is-big" style={{ color: orgRemaining < 0 ? 'var(--kw-ng)' : undefined }}>¥{orgRemaining.toLocaleString()}</b></div>
-        <div><span>支出済</span><b>¥{orgTotalSpent.toLocaleString()}</b></div>
-        <div><span>予算</span><b>¥{orgTotalBudget.toLocaleString()}</b></div>
-        <div className="kw-bar"><i style={{ width: `${Math.min(100, orgUsageRate)}%`, background: orgTotalSpent > orgTotalBudget ? 'var(--kw-ng)' : undefined }} /></div>
-        <span className="pc-accws-todo">
-          {pcTodo.budget > 0 && <span className="kw-pill is-wait">予算項目の承認待ち {pcTodo.budget}件</span>}
-          {pcTodo.pending > 0 && <span className="kw-pill is-wait">承認待ち {pcTodo.pending}件</span>}
-          {pcTodo.settlement > 0 && <span className="kw-pill is-info">決算待ち {pcTodo.settlement}件</span>}
-          {pcTodo.review > 0 && <span className="kw-pill is-wait">決算承認待ち {pcTodo.review}件</span>}
-        </span>
-      </div>
       <div className="pc-accws-cols">
         <aside className="pc-accws-pane">{left}</aside>
         {right}
@@ -3597,6 +3608,10 @@ export function AccountingManagement({
                       // 買い出しまでの段階は決算終了前だけ、決算報告提出済みは決算済みの時だけ変更できる
                       const editable = canEditWorkflow && (isReportStep ? isSettled : !isAfterBuying);
                       const cls = `kw-step${current ? ' is-now' : reached ? ' is-done' : ''}`;
+                      // PCでは段を低く詰めるので、更新者と日付は title(マウスを乗せると出る)で読む
+                      const stepTitle = current && selectedExpense.workflow_updated_by_name && selectedExpense.workflow_updated_at && storedIdx === i
+                        ? `${s.label}(${selectedExpense.workflow_updated_by_name} ・ ${formatDate(selectedExpense.workflow_updated_at)})`
+                        : s.label;
                       const inner = (
                         <>
                           <span className="kw-step-mark">
@@ -3622,14 +3637,14 @@ export function AccountingManagement({
                           className={cls}
                           style={{ textAlign: 'left', width: '100%' }}
                           aria-current={current ? 'step' : undefined}
-                          title={s.label}
+                          title={stepTitle}
                           onClick={() => handleWorkflowStage(selectedExpense.id, current ? (i > 0 ? WORKFLOW_STAGES[i - 1].key : null) : s.key)}
                           disabled={workflowUpdating}
                         >
                           {inner}
                         </button>
                       ) : (
-                        <div key={s.key} className={cls} aria-current={current ? 'step' : undefined} title={s.label}>{inner}</div>
+                        <div key={s.key} className={cls} aria-current={current ? 'step' : undefined} title={stepTitle}>{inner}</div>
                       );
                     })}
                   </div>
