@@ -325,20 +325,8 @@
   --theme-bg-size: min(220px, 38vw) auto;
   --theme-bg-position: right 10px bottom 70px;
 }
-/* 認証系画面 (ログイン/団体選択) は黒のグラデーションに白い鬼の紋を重ねる */
-:root[data-theme="gakuyu"] [data-app-shell="auth"] {
-  background-image:
-    url("/themes/gakuyu-oni-bg-dark.png"),
-    radial-gradient(120% 90% at 50% 0%, #2c2c2c 0%, #161616 55%, #050505 100%);
-  background-repeat: no-repeat, no-repeat;
-  background-size: min(280px, 46vw) auto, cover;
-  background-position: right 12px bottom 36px, center;
-}
-/* 黒背景に直接置かれるロゴ・タイトル・説明文を白系にする (カード内のテキストには影響しない) */
-:root[data-theme="gakuyu"] [data-app-shell="auth"] > .w-full > .text-center > div > img { filter: brightness(0) invert(1); }
-:root[data-theme="gakuyu"] [data-app-shell="auth"] > .w-full > .text-center > h1 { color: #f5f5f5; }
-:root[data-theme="gakuyu"] [data-app-shell="auth"] > .w-full > .text-center > p { color: #b8b8b8; }
-:root[data-theme="gakuyu"] [data-app-shell="auth"] > .text-center > p { color: #cfcfcf; }
+/* 認証系画面 (読み込み中・パスワード更新) は新デザインの明るい地のまま。
+   以前の黒い地と白文字の指定は、地が明るくなって文字が読めなくなったので外した */
 
 /* =====================================================================
  * Windows 98 (全ユーザー選択可)
