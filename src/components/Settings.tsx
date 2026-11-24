@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { compressImage, COMPRESS_PRESETS } from '../utils/imageCompress';
 import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X, Target, Calendar, Trash2, AlertTriangle, Link, Palette, Check, ChevronLeft, ChevronRight, FileText, Shield, RefreshCw, Download } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { ThemeId, applyTheme, getAppliedTheme, saveUserTheme, getAvailableThemes, subscribeTheme, markThemeChosen } from '../utils/theme';
@@ -563,7 +564,7 @@ export function Settings({
       formData.append('livingSituation', livingSituation);
       formData.append('birthday', birthday);
       if (profileImageFile) {
-        formData.append('profileImage', profileImageFile);
+        formData.append('profileImage', await compressImage(profileImageFile, COMPRESS_PRESETS.avatar));
       }
 
       const response = await fetch(

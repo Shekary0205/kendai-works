@@ -46,12 +46,23 @@ function toJpegName(name: string): string {
   return `${base}.jpg`;
 }
 
-export async function compressImage(file: File): Promise<File> {
+export type CompressOptions = { maxEdge?: number; quality?: number };
+
+/** 用途ごとの縮め方。領収書は金額や店名の細かい文字が読めるよう、大きめ・高画質に残す */
+export const COMPRESS_PRESETS = {
+  photo: { maxEdge: MAX_IMAGE_EDGE, quality: JPEG_QUALITY },
+  avatar: { maxEdge: 512, quality: 0.85 },
+  receipt: { maxEdge: 2400, quality: 0.88 },
+} satisfies Record<string, Required<CompressOptions>>;
+
+export async function compressImage(file: File, opts: CompressOptions = {}): Promise<File> {
   if (!shouldCompress(file)) return file;
+  const maxEdge = opts.maxEdge ?? MAX_IMAGE_EDGE;
+  const quality = opts.quality ?? JPEG_QUALITY;
   try {
     // 写真の向き (縦横) は、いまのブラウザでは描画時に自動で反映される
     const img = await loadImage(file);
-    const { width, height } = fitWithin(img.naturalWidth, img.naturalHeight);
+    const { width, height } = fitWithin(img.naturalWidth, img.naturalHeight, maxEdge);
     if (!width || !height) return file;
     const canvas = document.createElement('canvas');
     canvas.width = width;
@@ -62,7 +73,7 @@ export async function compressImage(file: File): Promise<File> {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, width, height);
     ctx.drawImage(img, 0, 0, width, height);
-    const blob: Blob | null = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', JPEG_QUALITY));
+    const blob: Blob | null = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
     if (!blob || blob.size >= file.size) return file;
     return new File([blob], toJpegName(file.name), { type: 'image/jpeg', lastModified: Date.now() });
   } catch (e) {
@@ -71,6 +82,6 @@ export async function compressImage(file: File): Promise<File> {
   }
 }
 
-export function compressImages(files: File[]): Promise<File[]> {
-  return Promise.all(files.map(compressImage));
+export function compressImages(files: File[], opts: CompressOptions = {}): Promise<File[]> {
+  return Promise.all(files.map(f => compressImage(f, opts)));
 }

@@ -79,3 +79,44 @@ export function forgetSignedUrl(bucket: string, path: string): void {
   delete store[keyOf(bucket, path)];
   save(store, Date.now());
 }
+
+// ---- サーバーが発行した URL の使い回し ----
+// 会計の領収書などはサーバーが毎回新しい URL を付けて返す。保存場所 (path) が同じで、
+// 前に受け取った URL がまだ期限内なら、そちらを使って端末に残った画像を表示する。
+// path が毎回別の名前になるもの (領収書・議事録の PDF) にだけ使う。同じ名前で上書きされる
+// プロフィール画像に使うと、変更後も古い画像が出てしまうので使わない。
+const SIGN_MARKER = '/storage/v1/object/sign/';
+const STABLE_MIN_LEFT_MS = 5 * 60 * 1000;
+
+/** 署名付き URL から「バケット/パス」と期限 (ミリ秒) を取り出す。形が違えば null */
+export function parseSignedUrl(url: string): { key: string; exp: number } | null {
+  try {
+    const at = url.indexOf(SIGN_MARKER);
+    if (at < 0) return null;
+    const rest = url.slice(at + SIGN_MARKER.length);
+    const [pathPart, query = ''] = rest.split('?');
+    const token = new URLSearchParams(query).get('token');
+    if (!token) return null;
+    const payload = token.split('.')[1];
+    if (!payload) return null;
+    const json = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')));
+    if (typeof json.exp !== 'number') return null;
+    return { key: decodeURIComponent(pathPart), exp: json.exp * 1000 };
+  } catch {
+    return null;
+  }
+}
+
+export function stableSignedUrl<T extends string | null | undefined>(url: T, now: number = Date.now()): T {
+  if (!url) return url;
+  const parsed = parseSignedUrl(url);
+  if (!parsed) return url;
+  const store = load();
+  const cached = store[parsed.key];
+  if (cached && cached.exp - now > STABLE_MIN_LEFT_MS) return cached.url as T;
+  if (parsed.exp - now > STABLE_MIN_LEFT_MS) {
+    store[parsed.key] = { url, exp: parsed.exp };
+    save(store, now);
+  }
+  return url;
+}

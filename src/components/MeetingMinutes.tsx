@@ -6,6 +6,7 @@
  * - PDFを開く / 削除
  */
 import { usePcLayout } from '../hooks/usePcLayout';
+import { getSignedUrls } from '../utils/signedUrlCache';
 import { PcPageHead, pcWide } from './PcPageHead';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
@@ -177,16 +178,11 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
       const paths = rows
         .map(m => m.pdf_path)
         .filter((p): p is string => !!p);
-      let urlMap: Map<string, string> = new Map();
-      if (paths.length > 0) {
-        const { data: signed } = await supabase.storage
-          .from('meeting-minutes')
-          .createSignedUrls(paths, 3600);
-        urlMap = new Map(
-          (signed || []).map(s => [s.path || '', s.signedUrl])
-            .filter(([k, v]) => k && v),
-        );
-      }
+      // PDF は保存のたびに別の名前になるので、期限内の URL を端末に覚えて使い回す
+      // (同じ URL なら、2 回目からは端末に残った PDF がすぐ開く)
+      const urlMap: Map<string, string> = paths.length > 0
+        ? await getSignedUrls('meeting-minutes', paths, (ps, exp) => supabase.storage.from('meeting-minutes').createSignedUrls(ps, exp))
+        : new Map();
       const enriched = rows.map(m => ({
         ...m,
         pdf_url: m.pdf_path ? urlMap.get(m.pdf_path) : undefined,

@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { stableSignedUrl } from '../utils/signedUrlCache';
+import { compressImage, compressImages, COMPRESS_PRESETS } from '../utils/imageCompress';
 import { ArrowLeft, Plus, Loader2, Wallet, CheckCircle2, XCircle, Clock, ChevronRight, FileText, Trash2, Download, Camera, ImagePlus, X, Receipt, RotateCcw, AlertTriangle, Settings, Tag, Pencil, HandCoins, ChevronLeft, MoreHorizontal, Check } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -1621,7 +1623,7 @@ export function AccountingManagement({
 
       const formData = new FormData();
       for (const file of Array.from(e.target.files)) {
-        formData.append('receipts', file);
+        formData.append('receipts', await compressImage(file, COMPRESS_PRESETS.receipt));
       }
 
       const response = await fetch(`${apiBase}/expenses/${selectedExpense.id}/receipts`, {
@@ -1673,7 +1675,7 @@ export function AccountingManagement({
       formData.append('amount', String(amt));
       formData.append('note', purchaseNote.trim()); // note カラムに購入場所を保存
       if (purchaseMemo.trim()) formData.append('memo', purchaseMemo.trim());
-      for (const file of purchaseFiles) formData.append('receipts', file);
+      for (const file of await compressImages(purchaseFiles, COMPRESS_PRESETS.receipt)) formData.append('receipts', file);
 
       const response = await fetch(`${apiBase}/expenses/${selectedExpense.id}/purchases`, {
         method: 'POST',
@@ -1716,7 +1718,7 @@ export function AccountingManagement({
       const session = await getSession();
       if (!session) return;
       const formData = new FormData();
-      for (const file of files) formData.append('receipts', file);
+      for (const file of await compressImages(files, COMPRESS_PRESETS.receipt)) formData.append('receipts', file);
       const response = await fetch(`${apiBase}/expenses/${selectedExpense.id}/purchases/${purchaseId}/receipts`, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${session.access_token}` },
@@ -3369,8 +3371,8 @@ export function AccountingManagement({
     const noPurchases = purchases.length === 0;
     const thumb = (r: { id: string; url?: string | null; file_name: string }, size: number, onDelete?: () => void, busy?: boolean) => (
       <div key={r.id} style={{ position: 'relative', width: size, height: size, flex: 'none' }}>
-        <a href={r.url || '#'} target="_blank" rel="noopener noreferrer" style={{ display: 'grid', placeItems: 'center', width: size, height: size, borderRadius: 12, overflow: 'hidden', background: 'var(--kw-soft)', color: 'var(--kw-sub)' }}>
-          {r.url ? <img src={r.url} alt={r.file_name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <Receipt style={{ width: 22, height: 22 }} />}
+        <a href={stableSignedUrl(r.url) || '#'} target="_blank" rel="noopener noreferrer" style={{ display: 'grid', placeItems: 'center', width: size, height: size, borderRadius: 12, overflow: 'hidden', background: 'var(--kw-soft)', color: 'var(--kw-sub)' }}>
+          {r.url ? <img src={stableSignedUrl(r.url)} alt={r.file_name} decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <Receipt style={{ width: 22, height: 22 }} />}
         </a>
         {onDelete && (
           <button type="button" onClick={onDelete} disabled={busy} aria-label="この領収書を削除" style={{ position: 'absolute', top: -6, right: -6, width: 24, height: 24, borderRadius: '50%', background: 'var(--kw-text)', color: '#fff', display: 'grid', placeItems: 'center', border: '2px solid var(--kw-surface)' }}>
