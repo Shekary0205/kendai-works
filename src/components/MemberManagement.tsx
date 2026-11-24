@@ -2,8 +2,9 @@ import { usePcLayout } from '../hooks/usePcLayout';
 import { PcPageHead, pcWide } from './PcPageHead';
 import React, { useState, useEffect, useMemo, useRef, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { Shield, Trash2, Loader2, Briefcase, Check, X, Building2, ChevronRight, ChevronLeft, Download, MoreHorizontal, LogOut } from 'lucide-react';
+import { Shield, Trash2, Loader2, Briefcase, Check, X, Building2, ChevronRight, ChevronLeft, Download, MoreHorizontal, LogOut, FileSpreadsheet } from 'lucide-react';
 import { kwToast } from '../utils/kwToast';
+import { saveXlsx, fileStamp } from '../utils/saveXlsx';
 import { PcMenuButton } from './PcMenuButton';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -85,6 +86,12 @@ export function MemberManagement({
   // 列に含めないイベントID（空＝全イベントを列にする。既存の挙動を維持）
   const [matrixExcludedEventIds, setMatrixExcludedEventIds] = useState<string[]>([]);
 
+  // 名簿の書き出し (管理者・出席管理)
+  const [showRoster, setShowRoster] = useState(false);
+  const [rosterScope, setRosterScope] = useState<'all' | 'filtered'>('all');
+  const [rosterGroupBy, setRosterGroupBy] = useState<'none' | 'department' | 'grade' | 'role'>('none');
+  const [rosterExporting, setRosterExporting] = useState(false);
+
   // 権限変更確認ダイアログ用の状態
   const [showRoleConfirm, setShowRoleConfirm] = useState(false);
   const [roleChangeTarget, setRoleChangeTarget] = useState<{ id: string; name: string; newRole: 'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager' } | null>(null);
@@ -120,6 +127,7 @@ export function MemberManagement({
   useBackButtonClose(!!selectedMember, closeMemberDetail);
   // マトリクスのカスタマイズモーダル（開閉アニメーション＋戻るボタン対応）
   const matrixCustomizeModal = useAnimatedModal(showMatrixCustomize, () => setShowMatrixCustomize(false));
+  const rosterModal = useAnimatedModal(showRoster, () => { if (!rosterExporting) setShowRoster(false); });
 
   // 操作 / 権限変更 / 役職編集 / 部門変更の下から出る窓
   const [actionId, setActionId] = useState<string | null>(null);
@@ -168,8 +176,8 @@ export function MemberManagement({
 
   // 部門管理画面/メンバー詳細表示中はタブバーを非表示にする (Dashboard 経由)
   useEffect(() => {
-    onModalOpenChange?.(showDepartmentManagement || !!selectedMember || showMatrixCustomize);
-  }, [showDepartmentManagement, selectedMember, showMatrixCustomize, onModalOpenChange]);
+    onModalOpenChange?.(showDepartmentManagement || !!selectedMember || showMatrixCustomize || showRoster);
+  }, [showDepartmentManagement, selectedMember, showMatrixCustomize, showRoster, onModalOpenChange]);
 
   useEffect(() => {
     return () => onModalOpenChange?.(false);
@@ -769,45 +777,8 @@ export function MemberManagement({
       }
 
       const buffer = await wb.xlsx.writeBuffer();
-      const now = new Date();
-      const yyyy = now.getFullYear();
-      const mm = String(now.getMonth() + 1).padStart(2, '0');
-      const dd = String(now.getDate()).padStart(2, '0');
-      const safeOrg = (organizationName || '団体').replace(/[\\/:*?"<>|]/g, '_');
-      const filename = `出席マトリクス_${safeOrg}_${yyyy}${mm}${dd}.xlsx`;
-      const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-
-      const w = window as any;
-      const isNative = !!(w.Capacitor && (
-        (typeof w.Capacitor.isNativePlatform === 'function' && w.Capacitor.isNativePlatform()) ||
-        w.Capacitor.platform === 'android' || w.Capacitor.platform === 'ios'
-      ));
-      if (isNative) {
-        try {
-          const [{ Filesystem, Directory }, { Share }] = await Promise.all([
-            import('@capacitor/filesystem'), import('@capacitor/share'),
-          ]);
-          const base64 = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onloadend = () => { const res2 = reader.result as string; const idx = res2.indexOf(','); resolve(idx >= 0 ? res2.substring(idx + 1) : res2); };
-            reader.onerror = () => reject(reader.error);
-            reader.readAsDataURL(blob);
-          });
-          const writeResult = await Filesystem.writeFile({ path: filename, data: base64, directory: Directory.Cache });
-          await Share.share({ title: filename, text: `${organizationName} 出席マトリクス`, url: writeResult.uri, dialogTitle: 'Excelファイルを共有/保存' });
-          setShowMatrixCustomize(false);
-          return;
-        } catch (nativeErr: any) {
-          if (nativeErr?.message && nativeErr.message.toLowerCase().includes('cancel')) return;
-          kwToast('保存に失敗しました', 'error');
-          return;
-        }
-      }
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url; a.download = filename; a.rel = 'noopener';
-      document.body.appendChild(a); a.click();
-      setTimeout(() => { try { document.body.removeChild(a); URL.revokeObjectURL(url); } catch {} }, 1000);
+      const r2 = await saveXlsx(buffer, `出席マトリクス_${fileStamp(organizationName)}.xlsx`, `${organizationName} 出席マトリクス`);
+      if (r2 === 'cancelled') return;
       setShowMatrixCustomize(false);
       kwToast('出席マトリクスを書き出しました');
     } catch (e: any) {
@@ -815,6 +786,105 @@ export function MemberManagement({
       kwToast('出力に失敗しました', 'error');
     } finally {
       setMatrixExporting(false);
+    }
+  };
+
+  // ===== 名簿の Excel 書き出し =====
+  // 学年・学部などは出席マトリクスと同じ API から取る (管理者・出席管理だけが読める)
+  const handleExportRoster = async (targetIds: string[] | null) => {
+    if (rosterExporting) return;
+    setRosterExporting(true);
+    try {
+      const r = await loadMatrixData();
+      if (!r) return;
+      const byId = new Map<string, any>((r.members || []).map((m: any) => [m.id, m]));
+      const base = targetIds ? members.filter(m => targetIds.includes(m.id)) : members;
+      type Row = { name: string; sid: string; role: string; position: string; depts: string[]; grade: string; faculty: string; academic: string; course: string; email: string; joined: string; roleKey: Role };
+      const gradeNum = (g: string) => { const mm = String(g || '').match(/\d+/); return mm ? parseInt(mm[0]) : 999; };
+      const rows: Row[] = base.map(m => {
+        const x = byId.get(m.id) || {};
+        const email = m.email || x.email || '';
+        return {
+          name: m.name, sid: email.includes('@') ? email.split('@')[0] : '', role: ROLE_INFO[m.role]?.l || '一般', roleKey: m.role,
+          position: m.position || '', depts: departmentMap.get(m.id) || x.departments || [], grade: x.grade || '',
+          faculty: x.faculty || '', academic: x.academicDepartment || '', course: x.course || '', email,
+          joined: m.joinedDate ? new Date(m.joinedDate).toLocaleDateString('ja-JP') : '',
+        };
+      }).sort((a, b) => (gradeNum(a.grade) - gradeNum(b.grade)) || compareAcademic(a.academic, b.academic) || a.name.localeCompare(b.name, 'ja'));
+      if (rows.length === 0) { kwToast('書き出すメンバーがいません', 'error'); return; }
+
+      const cols: { label: string; width: number; get: (r: Row, i: number) => string }[] = [
+        { label: 'No', width: 5, get: (_r, i) => String(i + 1) },
+        { label: '氏名', width: 18, get: r => r.name },
+        { label: '学籍番号', width: 12, get: r => r.sid },
+        { label: '学年', width: 6, get: r => r.grade ? `${r.grade}年` : '' },
+        { label: '学部', width: 16, get: r => r.faculty },
+        { label: '学科', width: 16, get: r => r.academic },
+        { label: 'コース', width: 12, get: r => r.course },
+        { label: '権限', width: 9, get: r => r.role },
+        { label: '役職', width: 12, get: r => r.position },
+        ...(hasDepartments ? [{ label: '部門', width: 20, get: (r: Row) => r.depts.join(' / ') }] : []),
+        { label: 'メール', width: 26, get: r => r.email },
+        { label: '参加日', width: 11, get: r => r.joined },
+      ];
+
+      const ExcelJSModule: any = await import('exceljs');
+      const ExcelJS: any = ExcelJSModule.default || ExcelJSModule;
+      const wb = new ExcelJS.Workbook();
+      const used = new Set<string>();
+      const addSheet = (rawName: string, title: string, list: Row[]) => {
+        let name = (rawName || 'シート').replace(/[:\\/?*\[\]]/g, '_').substring(0, 31) || 'シート';
+        let n = 1;
+        while (used.has(name)) name = `${name.substring(0, 28)}_${n++}`;
+        used.add(name);
+        const sh = wb.addWorksheet(name);
+        sh.columns = cols.map(c => ({ width: c.width }));
+        sh.getCell('A1').value = `${organizationName} 名簿${title ? ' - ' + title : ''}`;
+        sh.getCell('A1').font = { size: 14, bold: true };
+        sh.getCell('A2').value = `${list.length}人 ・ ${new Date().toLocaleDateString('ja-JP')} 時点`;
+        sh.getCell('A2').font = { size: 10, color: { argb: 'FF555555' } };
+        const head = sh.getRow(4);
+        cols.forEach((c, i) => {
+          const cell = head.getCell(i + 1);
+          cell.value = c.label;
+          cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF4F46E5' } };
+          cell.alignment = { vertical: 'middle', horizontal: 'center' };
+        });
+        list.forEach((row, idx) => {
+          const xr = sh.getRow(5 + idx);
+          cols.forEach((c, i) => {
+            const cell = xr.getCell(i + 1);
+            cell.value = c.get(row, idx);
+            cell.border = { bottom: { style: 'thin', color: { argb: 'FFEEEEEE' } } };
+          });
+          xr.commit();
+        });
+        sh.views = [{ state: 'frozen', xSplit: 2, ySplit: 4 }];
+        sh.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4, column: cols.length } };
+      };
+
+      addSheet('全員', '', rows);
+      if (rosterGroupBy === 'department' && hasDepartments) {
+        for (const d of departments) { const l = rows.filter(x => x.depts.includes(d)); if (l.length) addSheet(d, d, l); }
+        const none = rows.filter(x => x.depts.length === 0); if (none.length) addSheet('部門未所属', '部門未所属', none);
+      } else if (rosterGroupBy === 'grade') {
+        const keys = Array.from(new Set(rows.map(x => x.grade || ''))).sort((a, b) => gradeNum(a) - gradeNum(b));
+        for (const g of keys) { const l = g ? `${g}年` : '学年未設定'; addSheet(l, l, rows.filter(x => (x.grade || '') === g)); }
+      } else if (rosterGroupBy === 'role') {
+        for (const rk of ROLE_ORDER) { const l = rows.filter(x => x.roleKey === rk); if (l.length) addSheet(ROLE_INFO[rk].l, ROLE_INFO[rk].l, l); }
+      }
+
+      const buffer = await wb.xlsx.writeBuffer();
+      const res = await saveXlsx(buffer, `名簿_${fileStamp(organizationName)}.xlsx`, `${organizationName} 名簿`);
+      if (res === 'cancelled') return;
+      setShowRoster(false);
+      kwToast(`名簿を書き出しました(${rows.length}人)`);
+    } catch (e) {
+      console.error('[Roster] export error:', e);
+      kwToast('名簿の書き出しに失敗しました', 'error');
+    } finally {
+      setRosterExporting(false);
     }
   };
 
@@ -1146,6 +1216,7 @@ export function MemberManagement({
             <PcMenuButton label="メニュー" className="kw-btn is-secondary" style={{ background: 'var(--kw-surface)' }}
               items={[
                 ...(currentUserRole === 'admin' ? [{ label: '部門管理', icon: <Building2 />, onSelect: () => setShowDepartmentManagement(true) }] : []),
+                ...(canExportMatrix ? [{ label: '名簿を書き出す', icon: <FileSpreadsheet />, onSelect: () => setShowRoster(true) }] : []),
                 ...(canExportMatrix ? [{ label: '出席マトリクスを書き出す', icon: <Download />, onSelect: () => setShowMatrixCustomize(true) }] : []),
               ]} />
           )}
@@ -1254,6 +1325,13 @@ export function MemberManagement({
               </button>
             )}
             {canExportMatrix && (
+              <button className="kw-row" onClick={() => setShowRoster(true)}>
+                <span className="kw-ic"><FileSpreadsheet /></span>
+                <span className="kw-row-main"><b>名簿を書き出す</b></span>
+                <ChevronRight className="kw-chev" />
+              </button>
+            )}
+            {canExportMatrix && (
               <button className="kw-row" onClick={() => setShowMatrixCustomize(true)}>
                 <span className="kw-ic"><Download /></span>
                 <span className="kw-row-main"><b>出席マトリクス出力</b></span>
@@ -1267,6 +1345,43 @@ export function MemberManagement({
       </main>
 
       {renderSheets()}
+
+      {/* 名簿の書き出し */}
+      <KwSheet
+        modal={rosterModal}
+        title="名簿を書き出す"
+        locked={rosterExporting}
+        footer={
+          <button className="kw-btn is-primary is-block" disabled={rosterExporting} onClick={() => handleExportRoster(rosterScope === 'filtered' && isFiltering ? filteredMembers.map(m => m.id) : null)}>
+            {rosterExporting ? <Loader2 className="animate-spin" /> : <FileSpreadsheet />}
+            {rosterExporting ? '作成中...' : 'Excelで書き出す'}
+          </button>
+        }
+      >
+        <div className="kw-field">
+          <div className="kw-label">書き出す人</div>
+          <div className="kw-group">
+            {[{ k: 'all', l: `全員(${members.length}人)` }, { k: 'filtered', l: `今の絞り込み・検索の結果(${filteredMembers.length}人)` }].map(o => (
+              <button key={o.k} className="kw-row" disabled={o.k === 'filtered' && !isFiltering} style={o.k === 'filtered' && !isFiltering ? { opacity: 0.45 } : undefined} onClick={() => setRosterScope(o.k as 'all' | 'filtered')}>
+                <span className="kw-row-main"><b>{o.l}</b></span>
+                <span className={`kw-radio${(rosterScope === o.k || (!isFiltering && o.k === 'all')) ? ' is-on' : ''}`} />
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="kw-field">
+          <div className="kw-label">シートの分け方</div>
+          <div className="kw-group">
+            {[{ k: 'none', l: '分けない(全員のみ)' }, ...(hasDepartments ? [{ k: 'department', l: '部門ごと' }] : []), { k: 'grade', l: '学年ごと' }, { k: 'role', l: '権限ごと' }].map(o => (
+              <button key={o.k} className="kw-row" onClick={() => setRosterGroupBy(o.k as typeof rosterGroupBy)}>
+                <span className="kw-row-main"><b>{o.l}</b></span>
+                <span className={`kw-radio${rosterGroupBy === o.k ? ' is-on' : ''}`} />
+              </button>
+            ))}
+          </div>
+        </div>
+        <p className="kw-sub" style={{ padding: '0 4px' }}>氏名・学籍番号・学年・学部・学科・コース・権限・役職{hasDepartments ? '・部門' : ''}・メール・参加日が入ります。学年や学部は本人のプロフィールの内容です。</p>
+      </KwSheet>
 
       {/* 出席マトリクス出力 カスタマイズ */}
       <KwSheet
