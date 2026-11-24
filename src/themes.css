@@ -2058,7 +2058,7 @@ img[src*="/themes/kira8bit-"] { image-rendering: pixelated; }
   --tw-shadow: inset 0 2px 4px rgba(0,30,70,.45);
   box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
 }
-/* survey Segmented / Drive・Gmail のタブ容器 = 沈んだ溝、選択肢はカプセル (aqua-ios より) */
+/* survey Segmented / Drive のタブ容器 = 沈んだ溝、選択肢はカプセル (aqua-ios より) */
 :root[data-theme="aero"] div[class~="bg-white"][class~="rounded-xl"][class~="p-1"],
 :root[data-theme="aero"] div[class~="bg-white"][class~="rounded-xl"][class~="p-1.5"] {
   background-color: rgba(226, 236, 246, .85); background-image: none;
