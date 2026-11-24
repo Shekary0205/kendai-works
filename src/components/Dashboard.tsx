@@ -22,6 +22,8 @@ import { AttendanceSection } from './AttendanceSection';
 import { MeetingMinutes } from './MeetingMinutes';
 import { DepartmentMembers } from './DepartmentMembers';
 import { GoogleDriveSettings } from './GoogleDriveSettings';
+import { requestDriveNewFilesCheck } from '../utils/driveApi';
+import { isNativeApp } from '../utils/nativePushNotification';
 import { GmailSettings } from './GmailSettings';
 import { GoogleAuth } from './GoogleAuth';
 import { createClient } from '../utils/supabase/client';
@@ -192,8 +194,8 @@ export function Dashboard({
   const _initialDrivePins = readDrivePinsCache();
   const _initialGmail = readGmailHomeCache();
   const [drivePins, setDrivePins] = useState<DrivePinHome[]>(_initialDrivePins);
-  // ピン経由で Drive 画面に遷移する際に target フォルダを指定
-  const [driveInitialFolder, setDriveInitialFolder] = useState<{ id: string; name: string } | null>(null);
+  // ホームのピンや通知から Drive 画面を開くときの、開くファイル・フォルダ
+  const [driveInitialItem, setDriveInitialItem] = useState<string | null>(null);
 
   // ホーム: 今日届いた受信メール (キャッシュがあればそれで即時表示)
   const [todayInbox, setTodayInbox] = useState<GmailHomeMsg[]>(_initialGmail?.messages || []);
@@ -383,6 +385,13 @@ export function Dashboard({
       setInitialSurveyId(surveyId);
       setActiveTabState('more');
       setMoreSubView('survey');
+    } else if (link === 'drive' || link.startsWith('drive:')) {
+      // Drive の新着ファイルの通知。アプリ版では Drive を出さない
+      if (!isNativeApp()) {
+        setDriveInitialItem(link.startsWith('drive:') ? link.slice('drive:'.length) : null);
+        setActiveTabState('more');
+        setMoreSubView('drive');
+      }
     } else if (link.startsWith('schedulePoll:')) {
       setInitialSchedulePollId(link.replace('schedulePoll:', ''));
       setActiveTabState('more');
@@ -1022,8 +1031,9 @@ export function Dashboard({
     return () => window.removeEventListener('appRefresh', onRefresh);
   }, [currentUserRole]);
 
-  // Drive ピン留め一覧 (ホーム画面のカード用)
+  // Drive ピン留め一覧 (ホーム画面のカード用。ピンは自分だけのもの)。アプリ版では Drive を出さない
   const fetchDrivePins = useCallback(async () => {
+    if (isNativeApp()) return;
     try {
       const supabase = createClient();
       const { data: { session } } = await supabase.auth.getSession();
@@ -1042,6 +1052,8 @@ export function Dashboard({
       }));
       setDrivePins(list);
       writeDrivePinsCache(list);
+      // 連携している団体では、Drive で直接追加された新着ファイルの確認も頼む (サーバー側で 10 分に 1 回まで)
+      if (json.configured) requestDriveNewFilesCheck(organizationId);
     } catch (e) {
       // 連携未設定や Drive 設定なしの団体では呼んでも害がないが
       // ネットワーク例外も握り潰す (ホーム表示の補助機能なので)
@@ -1051,6 +1063,9 @@ export function Dashboard({
 
   useEffect(() => {
     fetchDrivePins();
+    const onChanged = () => { fetchDrivePins(); };
+    window.addEventListener('kw-drive-pins-changed', onChanged);
+    return () => window.removeEventListener('kw-drive-pins-changed', onChanged);
   }, [fetchDrivePins]);
 
   // 今日届いた Gmail 受信メール (Gmail 連携済みのときだけ表示) - 団体単位
@@ -1473,102 +1488,35 @@ export function Dashboard({
                   )}
                 </div>
               );
-  const homeDrive = drivePins.length > 0 && (
-                <div className="bg-white rounded-xl shadow-sm p-4">
-                  <div className="flex items-center justify-between gap-2 mb-3">
-                    <div className="flex items-center gap-2">
-                      <div className="w-8 h-8 bg-amber-50 border border-amber-200 rounded-lg flex items-center justify-center">
-                        <HardDrive className="w-4 h-4 text-amber-600" />
-                      </div>
-                      <h3 className="text-gray-900 font-bold text-sm">ピン留め</h3>
-                      <span className="text-xs text-gray-500">{drivePins.length}件</span>
-                    </div>
-                    <button
-                      onClick={() => {
-                        setDriveInitialFolder(null);
-                        setMoreSubView('drive');
-                      }}
-                      className="text-xs text-blue-600 hover:text-blue-800 font-medium"
-                    >
+  const homeDrive = !isNativeApp() && drivePins.length > 0 && (
+                <section className="kw-sec">
+                  <div className="kw-sec-h">
+                    <h2>Drive のピン</h2>
+                    <button className="kw-btn is-text" style={{ margin: '-8px -4px -8px 0' }} onClick={() => { setDriveInitialItem(null); setMoreSubView('drive'); }}>
                       Drive を開く
                     </button>
                   </div>
-                  <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="kw-group">
                     {drivePins.map((p) => {
                       const isFolder = p.mimeType === 'application/vnd.google-apps.folder';
                       return (
-                        <li
+                        <button
                           key={p.id}
-                          className="flex items-center gap-2 px-3 py-2 bg-amber-50/40 border border-amber-200 rounded-lg cursor-pointer hover:bg-amber-100/60 active:bg-amber-100 transition-colors animate-pin-appear"
-                          onClick={() => {
-                            if (isFolder) {
-                              // フォルダ → Drive 画面に遷移して該当フォルダを開く
-                              setDriveInitialFolder({ id: p.id, name: p.name });
-                              setMoreSubView('drive');
-                            } else if (isGoogleDriveWebLink(p.webViewLink)) {
-                              // ファイル → Drive で開く (新規タブ) + アクセスログ記録
-                              // (ピンのリンクは DB の値なので Google ドキュメント / Drive の URL のときだけ開く)
-                              (async () => {
-                                try {
-                                  const supabase = createClient();
-                                  const { data: { session } } = await supabase.auth.getSession();
-                                  if (session) {
-                                    fetch(
-                                      `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/drive-access-log`,
-                                      {
-                                        method: 'POST',
-                                        headers: {
-                                          Authorization: `Bearer ${session.access_token}`,
-                                          'Content-Type': 'application/json',
-                                        },
-                                        body: JSON.stringify({
-                                          fileId: p.id,
-                                          fileName: p.name,
-                                          mimeType: p.mimeType,
-                                          via: 'pin-home',
-                                        }),
-                                      },
-                                    ).catch(() => { /* ignore */ });
-                                  }
-                                } catch { /* ignore */ }
-                              })();
-                              {
-                                // ネイティブは既定ブラウザ（@capacitor/browser）、Webは新規タブ。
-                                // Googleフォーム等がアプリ内WebViewで開けない問題を回避。
-                                // フォームの編集URL(/edit)は iOS Safari でループするため
-                                // 回答ビュー(/viewform)に変換して開く（GoogleDriveSettings と同様）。
-                                let url = p.webViewLink;
-                                if (url && p.mimeType === 'application/vnd.google-apps.form') {
-                                  url = url.replace(/\/edit(?=$|[?#])/, '/viewform');
-                                }
-                                const w = window as any;
-                                const isNative = !!(w.Capacitor && (
-                                  (typeof w.Capacitor.isNativePlatform === 'function' && w.Capacitor.isNativePlatform()) ||
-                                  w.Capacitor.platform === 'android' || w.Capacitor.platform === 'ios'
-                                ));
-                                if (isNative) {
-                                  import('@capacitor/browser').then((m: any) => {
-                                    if (m?.Browser?.open) m.Browser.open({ url });
-                                    else window.open(url, '_blank');
-                                  }).catch(() => window.open(url, '_blank'));
-                                } else {
-                                  window.open(url, '_blank', 'noopener,noreferrer');
-                                }
-                              }
-                            }
-                          }}
+                          className="kw-row"
+                          style={{ width: '100%', textAlign: 'left' }}
+                          onClick={() => { setDriveInitialItem(p.id); setMoreSubView('drive'); }}
                         >
-                          <div className="w-7 h-7 flex items-center justify-center flex-shrink-0 bg-white rounded">
-                            {isFolder
-                              ? <Folder className="w-4 h-4 text-blue-500" />
-                              : <FileText className="w-4 h-4 text-gray-600" />}
-                          </div>
-                          <span className="flex-1 min-w-0 text-sm text-gray-900 truncate">{p.name}</span>
-                        </li>
+                          <span className={`kw-ic${isFolder ? ' is-p' : ''}`}>{isFolder ? <Folder /> : <FileText />}</span>
+                          <span className="kw-row-main">
+                            <b className="kw-ellip">{p.name}</b>
+                            <span>{isFolder ? 'フォルダ' : 'ファイル'}</span>
+                          </span>
+                          <ChevronRight className="kw-chev" />
+                        </button>
                       );
                     })}
-                  </ul>
-                </div>
+                  </div>
+                </section>
               );
   const homeAnnouncements = (
                 <section className="kw-sec">
@@ -1862,7 +1810,7 @@ export function Dashboard({
                   <section className="kw-sec">
                     <div className="kw-label">Google連携</div>
                     <div className="kw-group">
-                      {([['drive', 'Google Drive'], ['gmail', 'Gmail'], ['googleAuth', 'Google認証']] as [MoreSubView, string][]).map(([id, label]) => (
+                      {([['drive', 'Google Drive'], ['gmail', 'Gmail'], ['googleAuth', 'Google認証']] as [MoreSubView, string][]).filter(([id]) => id !== 'drive' || !isNativeApp()).map(([id, label]) => (
                         <button key={id} className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => setMoreSubView(id)}>
                           <span className="kw-row-main"><b>{label}</b></span>
                           <ChevronRight className="kw-chev" />
@@ -2259,16 +2207,17 @@ export function Dashboard({
             />
         </div>
       )}
-      {activeTab === 'more' && moreSubView === 'drive' && (
-        <div data-app-shell="screen" className="fixed inset-0 z-40 overflow-y-auto animate-view-enter" style={{ backgroundColor: 'var(--t-bg, #F3F4F6)', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
-          <div className="px-4 py-4">
+      {activeTab === 'more' && moreSubView === 'drive' && !isNativeApp() && (
+        <div data-app-shell="screen" className="fixed inset-0 z-40 overflow-y-auto" style={{ backgroundColor: 'var(--t-bg, #F3F4F6)', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+          <div>
             <GoogleDriveSettings
               organizationId={organizationId}
               organizationName={organizationName}
               currentUserRole={currentUserRole}
-              initialFolder={driveInitialFolder}
+              initialItemId={driveInitialItem}
+              onInitialItemHandled={() => setDriveInitialItem(null)}
               onBack={() => {
-                setDriveInitialFolder(null);
+                setDriveInitialItem(null);
                 window.history.back();
               }}
             />

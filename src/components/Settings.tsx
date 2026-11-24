@@ -132,9 +132,10 @@ export function Settings({
     { key: 'member', label: 'メンバー（加入・権限変更）' },
     { key: 'survey', label: 'アンケート' },
     { key: 'schedule_poll', label: '日程調整（回答の依頼）' },
+    { key: 'drive', label: 'Google Drive（新しいファイル）' },
   ];
   const [notifPrefs, setNotifPrefs] = useState<Record<string, boolean>>(
-    () => Object.fromEntries(['board', 'schedule', 'task', 'project', 'accounting', 'manual', 'member', 'survey', 'schedule_poll'].map(k => [k, true]))
+    () => Object.fromEntries(['board', 'schedule', 'task', 'project', 'accounting', 'manual', 'member', 'survey', 'schedule_poll', 'drive'].map(k => [k, true]))
   );
   const [savingNotifKey, setSavingNotifKey] = useState<string | null>(null);
 
