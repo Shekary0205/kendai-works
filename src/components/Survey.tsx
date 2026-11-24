@@ -11,7 +11,7 @@ import { usePcLayout } from '../hooks/usePcLayout';
 import { PcPageHead, pcWide } from './PcPageHead';
 import { PcMenuButton } from './PcMenuButton';
 import { ConfirmDialog } from './ConfirmDialog';
-import { useKwToast } from './KwToast';
+import { kwToast } from '../utils/kwToast';
 import { projectId } from '../utils/supabase/info';
 import { MemberSearchInput, useMemberSearch } from './MemberSearchInput';
 import { getCached, writeCache, updateCachedData } from '../utils/dataCache';
@@ -118,7 +118,7 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
   const [surveys, setSurveys] = useState<Survey[]>(() => getCached<Survey[]>(surveyListUrl)?.data ?? []);
   const [loading, setLoading] = useState(() => !getCached(surveyListUrl));
   const isPc = usePcLayout();
-  const toast = useKwToast();
+  const toast = { show: (m: string, kind: 'ok' | 'error' = 'ok') => kwToast(m, kind === 'error' ? 'error' : 'info') };
   const supabase = createClient();
 
   // ---- 画面の切り替え ----
@@ -1542,7 +1542,6 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
         onConfirm={() => confirmState?.onConfirm()}
         onCancel={() => { confirmState?.onCancel?.(); setConfirmState(null); }}
       />
-      {toast.node}
     </div>
   );
 }

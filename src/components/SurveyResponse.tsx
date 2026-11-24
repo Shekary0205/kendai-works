@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { ClipboardList, Loader2, CheckCircle, Lock, Check } from 'lucide-react';
 import { projectId, publicAnonKey } from '../utils/supabase/info';
-import { useKwToast } from './KwToast';
+import { kwToast } from '../utils/kwToast';
 
 interface SurveyResponseProps {
   token: string;
@@ -78,7 +78,7 @@ export function SurveyResponse({ token, onExit }: SurveyResponseProps) {
     return { ...prev, [qid]: cur.includes(opt) ? cur.filter(o => o !== opt) : [...cur, opt] };
   });
 
-  const toast = useKwToast();
+  const toast = { show: (m: string, kind: 'ok' | 'error' = 'ok') => kwToast(m, kind === 'error' ? 'error' : 'info') };
   const [missingIds, setMissingIds] = useState<string[]>([]);
   // 以前の日程調整セクションはこの画面では答えられないので出さない
   const shownSections = (survey?.sections || []).filter(sec => sec.type !== 'schedule');
@@ -254,7 +254,6 @@ export function SurveyResponse({ token, onExit }: SurveyResponseProps) {
         </>
       )}
 
-      {toast.node}
       {onExit && (
         <div style={{ textAlign: 'center' }}>
           <button onClick={onExit} className="kw-btn is-text is-sub">アプリを開く</button>
