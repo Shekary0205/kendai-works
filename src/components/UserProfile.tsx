@@ -8,6 +8,8 @@ interface UserProfileProps {
   userId: string;
   userName: string;
   departments?: string[]; // この団体での所属部門
+  /** 一覧で表示していたアイコンの URL。端末に読み込み済みなので、これを使うとすぐ出る */
+  imageUrl?: string | null;
   onBack: () => void;
 }
 
@@ -37,7 +39,7 @@ interface UserProfileData {
   timetable?: { [key: string]: string };
 }
 
-export function UserProfile({ userId, userName, departments = [], onBack }: UserProfileProps) {
+export function UserProfile({ userId, userName, departments = [], imageUrl, onBack }: UserProfileProps) {
   const supabase = createClient();
 
   // 同一ユーザーのプロフィール URL。dataCache のキーにもなる。
@@ -185,8 +187,10 @@ export function UserProfile({ userId, userName, departments = [], onBack }: User
           {/* アイコンと基本情報 */}
           <div className="kw-card" style={{ alignItems: 'center', textAlign: 'center', gap: 10 }}>
             <div className="kw-avatar" style={{ width: 72, height: 72, overflow: 'hidden' }}>
-              {profile.profileImageUrl ? (
-                <img src={profile.profileImageUrl} alt={profile.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+              {/* 一覧のアイコンと同じ URL を優先する (サーバーは開くたびに別の URL を付けるため、
+                  そちらを使うと毎回読み込み直しになり、表示まで少し待つ) */}
+              {(imageUrl || profile.profileImageUrl) ? (
+                <img src={(imageUrl || profile.profileImageUrl)!} alt={profile.name} decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
               ) : (
                 <User style={{ width: 34, height: 34 }} />
               )}

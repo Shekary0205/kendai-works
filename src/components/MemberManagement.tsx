@@ -80,7 +80,7 @@ export function MemberManagement({
   const [isSavingPosition, setIsSavingPosition] = useState(false);
 
   // プロフィール表示用の状態
-  const [selectedMember, setSelectedMember] = useState<{ id: string; name: string } | null>(null);
+  const [selectedMember, setSelectedMember] = useState<{ id: string; name: string; profileImageUrl?: string | null } | null>(null);
 
   // 部門管理画面表示用
   const [showDepartmentManagement, setShowDepartmentManagement] = useState(false);
@@ -120,7 +120,7 @@ export function MemberManagement({
     }
     return null;
   };
-  const openMemberDetail = (m: { id: string; name: string }) => {
+  const openMemberDetail = (m: { id: string; name: string; profileImageUrl?: string | null }) => {
     const sp = getScrollParent(listRootRef.current);
     savedScrollRef.current = sp ? sp.scrollTop : 0;
     setSelectedMember(m);
@@ -831,6 +831,7 @@ export function MemberManagement({
         userId={selectedMember.id}
         userName={selectedMember.name}
         departments={departmentMap.get(selectedMember.id) || []}
+        imageUrl={selectedMember.profileImageUrl}
         onBack={() => setSelectedMember(null)}
       />
     );
@@ -955,7 +956,7 @@ export function MemberManagement({
                     const canDel = currentUserRole === 'admin' || isSelf;
                     const actionCount = (canRole ? 1 : 0) + (canPos ? 1 : 0) + (canDel ? 1 : 0);
                     const depts = hasDepartments ? (departmentMap.get(member.id) || []) : [];
-                    const open = () => openMemberDetail({ id: member.id, name: member.name });
+                    const open = () => openMemberDetail({ id: member.id, name: member.name, profileImageUrl: member.profileImageUrl });
                     return (
                       <tr key={member.id} role="button" tabIndex={0} onClick={open} onKeyDown={(e) => { if (e.key === 'Enter') open(); }}>
                         <td className="is-grow">
@@ -1006,8 +1007,8 @@ export function MemberManagement({
                     role="button"
                     tabIndex={0}
                     style={{ cursor: 'pointer', alignItems: 'flex-start' }}
-                    onClick={() => openMemberDetail({ id: member.id, name: member.name })}
-                    onKeyDown={(e) => { if (e.key === 'Enter') openMemberDetail({ id: member.id, name: member.name }); }}
+                    onClick={() => openMemberDetail({ id: member.id, name: member.name, profileImageUrl: member.profileImageUrl })}
+                    onKeyDown={(e) => { if (e.key === 'Enter') openMemberDetail({ id: member.id, name: member.name, profileImageUrl: member.profileImageUrl }); }}
                   >
                     {member.profileImageUrl ? (
                       <img src={member.profileImageUrl} alt={member.name} style={{ width: 40, height: 40, borderRadius: '50%', objectFit: 'cover', flex: 'none', marginTop: 2 }} />
