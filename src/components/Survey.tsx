@@ -47,6 +47,8 @@ interface SurveyQuestion {
   question: string;
   options?: string[];
   required: boolean;
+  // 選択式に「その他(自由記入)」を出すか
+  allow_other?: boolean;
 }
 
 interface SurveySection {
@@ -82,6 +84,12 @@ interface Survey {
   // 表示先（'all' = 全員 / 'members' = 指定メンバー）
   target_type?: 'all' | 'orgs' | 'members';
   target_members?: string[];
+  // 締切日時 (ISO)。過ぎるとサーバーが締め切りとして返す (closed_by_deadline)
+  deadline?: string;
+  closed_by_deadline?: boolean;
+  // 自分の回答 (回答済みのとき)
+  my_answers?: { [questionId: string]: string | string[] };
+  my_submitted_at?: string;
 }
 
 interface SurveyResponse {
@@ -103,6 +111,24 @@ const TYPE_LABEL: Record<QuestionType, string> = { text: '記述式', single: '�
 const API = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
 // 記述式の回答は最初にこの件数だけ出し、残りは「すべて表示」で開く
 const TEXT_PREVIEW = 5;
+
+// 「その他」の回答は「その他: <記入>」の文字列で保存する。入力中は OTHER を選択肢の代わりに持つ
+const OTHER_PREFIX = 'その他: ';
+const OTHER = '__other__';
+const isOtherValue = (v: unknown): v is string => typeof v === 'string' && v.startsWith(OTHER_PREFIX);
+
+// 日時の表示 (11/30(日) 23:59)
+const formatDeadline = (iso: string) => {
+  const d = new Date(iso);
+  const w = ['日', '月', '火', '水', '木', '金', '土'][d.getDay()];
+  return `${d.getMonth() + 1}/${d.getDate()}(${w}) ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+// <input type="datetime-local"> の値 ⇔ ISO
+const toLocalInput = (iso: string) => {
+  const d = new Date(iso);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+};
 
 let idSeq = 0;
 const newId = (prefix: string) => `${prefix}-${Date.now()}-${++idSeq}`;
@@ -157,9 +183,18 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
   const [anonymous, setAnonymous] = useState(false);
   // 送信しようとして足りなかった項目に印を付ける
   const [showErrors, setShowErrors] = useState(false);
+  // 締切日時 (datetime-local の値。空なら締切なし)
+  const [deadlineInput, setDeadlineInput] = useState('');
+  // 編集中のアンケート (null なら新規作成)
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const editSnapshotRef = useRef('');
 
   // 回答
   const [answers, setAnswers] = useState<{ [questionId: string]: string | string[] }>({});
+  // 「その他」の記入 (質問 id → 文字)
+  const [otherTexts, setOtherTexts] = useState<Record<string, string>>({});
+  // 自分の回答を直しているか
+  const [editingResponse, setEditingResponse] = useState(false);
   const [submittingResponse, setSubmittingResponse] = useState(false);
   const [missingIds, setMissingIds] = useState<string[]>([]);
 
@@ -239,7 +274,7 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
   };
   const goTo = (v: View) => {
     if (viewRef.current === 'list') listScrollRef.current = window.scrollY;
-    if (v !== 'list' && viewRef.current === 'list') pushHistory(v);
+    if (v !== 'list' && v !== viewRef.current) pushHistory(v);
     setDir('fwd');
     setViewState(v);
     requestAnimationFrame(() => window.scrollTo(0, 0));
@@ -249,6 +284,7 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
     setDir('back');
     setViewState('list');
     setAnswering(false);
+    setEditingResponse(false);
     setMissingIds([]);
     if (!isPc) setSelectedId(null);
     const y = listScrollRef.current;
@@ -256,8 +292,11 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
   };
 
   // 作成の入力があるか (途中で戻るときに確認する)
-  const createDirty = newSurveyTitle.trim() !== '' || newSurveyDescription.trim() !== ''
-    || newSurveySections.some(s => s.title.trim() !== '' || s.questions.length > 0);
+  const formSnapshot = () => JSON.stringify([newSurveyTitle, newSurveyDescription, newSurveySections, targetType, targetMemberIds, allowAppResponse, anonymous, deadlineInput]);
+  const createDirty = editingId
+    ? formSnapshot() !== editSnapshotRef.current
+    : newSurveyTitle.trim() !== '' || newSurveyDescription.trim() !== ''
+      || newSurveySections.some(s => s.title.trim() !== '' || s.questions.length > 0);
   const answerDirty = Object.values(answers).some(a => (Array.isArray(a) ? a.length > 0 : !!a && a.trim() !== ''));
   const dirtyRef = useRef(false);
   dirtyRef.current = (view === 'create' && createDirty) || (answering && answerDirty);
@@ -265,22 +304,36 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
   const askDiscard = (then: () => void) => {
     const isCreate = viewRef.current === 'create';
     setConfirmState({
-      title: isCreate ? '作成をやめますか' : '回答をやめますか',
-      message: isCreate ? '入力した内容は消えます。' : '入力した回答は送信されずに消えます。',
+      title: isCreate ? (editingId ? '編集をやめますか' : '作成をやめますか') : '回答をやめますか',
+      message: isCreate ? (editingId ? '変更した内容は保存されません。' : '入力した内容は消えます。') : '入力した回答は送信されずに消えます。',
       confirmText: 'やめる',
       danger: true,
       onConfirm: () => { setConfirmState(null); then(); },
     });
   };
 
-  // 一覧へ戻る (画面の戻るボタン・削除・作成のあとなど)。
-  // 先に画面を戻し、積んだ履歴は少し待ってから取り除く (確認の窓が閉じるときの履歴操作と重ならないように)
-  const leaveToList = () => {
+  // 戻った先の画面を出す (一覧、またはスマホで編集から戻ったときの中身)
+  const landOn = (target: View) => {
     if (viewRef.current === 'create') resetCreateForm();
+    if (target === 'detail') {
+      setDir('back');
+      setViewState('detail');
+      requestAnimationFrame(() => window.scrollTo(0, 0));
+    } else {
+      landOnList();
+    }
+  };
+  // スマホで中身から編集を開いたときは中身へ、それ以外は一覧へ戻る
+  const backTarget = (): View => (viewRef.current === 'create' && editingId && !isPc ? 'detail' : 'list');
+
+  // 1つ前の画面へ戻る (画面の戻るボタン・削除・作成のあとなど)。
+  // 先に画面を戻し、積んだ履歴は少し待ってから取り除く (確認の窓が閉じるときの履歴操作と重ならないように)
+  const leaveView = () => {
+    const from = viewRef.current;
     dirtyRef.current = false;
-    landOnList();
+    landOn(backTarget());
     window.setTimeout(() => {
-      if ((window.history.state as { surveyView?: string } | null)?.surveyView) {
+      if ((window.history.state as { surveyView?: string } | null)?.surveyView === from) {
         try { window.history.back(); } catch {}
       }
     }, 350);
@@ -291,46 +344,52 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
     if (view === 'list') return;
     const handler = (e: PopStateEvent) => {
       const st = e.state as { __modalLayer?: boolean; surveyView?: string } | null;
-      // 窓の開け閉めの履歴操作 (まだこの画面の履歴の上にいる) は無視する
-      if (st?.__modalLayer || st?.surveyView) return;
+      if (st?.__modalLayer) return;
+      const target: View = st?.surveyView === 'detail' ? 'detail' : st?.surveyView === 'create' ? 'create' : 'list';
+      // 窓の開け閉めの履歴操作 (まだこの画面の履歴の上にいる) や、進むは無視する
+      if (target === viewRef.current || target === 'create') return;
       if (dirtyRef.current) {
         // 入力中: 確認し、やめないなら履歴を積み直す
+        const isCreate = viewRef.current === 'create';
         setConfirmState({
-          title: viewRef.current === 'create' ? '作成をやめますか' : '回答をやめますか',
-          message: viewRef.current === 'create' ? '入力した内容は消えます。' : '入力した回答は送信されずに消えます。',
+          title: isCreate ? (editingId ? '編集をやめますか' : '作成をやめますか') : '回答をやめますか',
+          message: isCreate ? (editingId ? '変更した内容は保存されません。' : '入力した内容は消えます。') : '入力した回答は送信されずに消えます。',
           confirmText: 'やめる',
           danger: true,
           onConfirm: () => {
             setConfirmState(null);
-            if (viewRef.current === 'create') resetCreateForm();
             dirtyRef.current = false;
-            landOnList();
+            setAnswering(false);
+            setEditingResponse(false);
+            landOn(target);
           },
           onCancel: () => { window.setTimeout(() => pushHistory(viewRef.current), 350); },
         });
         return;
       }
-      if (viewRef.current === 'create') resetCreateForm();
-      landOnList();
+      landOn(target);
     };
     window.addEventListener('popstate', handler);
     return () => window.removeEventListener('popstate', handler);
-  }, [view]);
+  }, [view, editingId]);
 
   // 画面の「戻る」
   const handleBack = () => {
     if (view === 'list') { onBack(); return; }
-    if (dirtyRef.current) askDiscard(leaveToList); else leaveToList();
+    if (dirtyRef.current) askDiscard(leaveView); else leaveView();
   };
 
   const openSurvey = (survey: Survey, opts: { answer?: boolean } = {}) => {
     const proceed = () => {
       setSelectedId(survey.id);
       setAnswers({});
+      setOtherTexts({});
+      setEditingResponse(false);
       setMissingIds([]);
       setExpandedTexts({});
       setResultMode('byQuestion');
-      setAnswering(!!opts.answer);
+      setAnswering(false);
+      if (opts.answer) startAnswering(survey);
       if (canViewResults(survey)) fetchResponses(survey);
       if (!isPc) goTo('detail');
     };
@@ -446,7 +505,33 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
     setAllowAppResponse(true);
     setAnonymous(false);
     setShowErrors(false);
+    setDeadlineInput('');
+    setEditingId(null);
     targetSearch.setQuery('');
+  };
+
+  // 編集を始める (作成者のみ)。以前の日程調整セクションは画面に出さず、サーバーがそのまま残す
+  const startEdit = (survey: Survey) => {
+    const secs = survey.sections.filter(sec => sec.type !== 'schedule').map(sec => ({
+      ...sec,
+      title: /^セクション\s*\d+$/.test(sec.title.trim()) ? '' : sec.title,
+      questions: sec.questions.map(q => ({ ...q, options: q.options ? [...q.options] : undefined })),
+    }));
+    const t = survey.target_type === 'members' ? 'members' : 'all';
+    const members = survey.target_type === 'members' ? [...(survey.target_members || [])] : [];
+    const dl = survey.deadline && !survey.closed_by_deadline ? toLocalInput(survey.deadline) : '';
+    setNewSurveyTitle(survey.title);
+    setNewSurveyDescription(survey.description || '');
+    setNewSurveySections(secs.length > 0 ? secs : [newSection()]);
+    setTargetType(t);
+    setTargetMemberIds(members);
+    setAllowAppResponse(survey.allow_app_response !== false);
+    setAnonymous(survey.anonymous === true);
+    setDeadlineInput(dl);
+    setShowErrors(false);
+    setEditingId(survey.id);
+    editSnapshotRef.current = JSON.stringify([survey.title, survey.description || '', secs.length > 0 ? secs : [], t, members, survey.allow_app_response !== false, survey.anonymous === true, dl]);
+    goTo('create');
   };
 
   const startCreate = () => {
@@ -462,6 +547,7 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
       ...q,
       question: q.question.trim(),
       options: q.type === 'text' ? undefined : (q.options || []).map(o => o.trim()).filter(Boolean),
+      allow_other: q.type !== 'text' && q.allow_other === true ? true : undefined,
     })),
   }));
 
@@ -474,6 +560,11 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
     if (qs.some(q => q.type !== 'text' && (q.options || []).filter(o => o.trim()).length === 0)) list.push('選択肢が空の質問があります');
     if (qs.some(q => q.type !== 'text' && new Set((q.options || []).map(o => o.trim()).filter(Boolean)).size !== (q.options || []).map(o => o.trim()).filter(Boolean).length)) list.push('同じ選択肢が2つある質問があります');
     if (targetType === 'members' && targetMemberIds.length === 0) list.push('表示するメンバーを1人以上選んでください');
+    if (deadlineInput) {
+      const t = new Date(deadlineInput).getTime();
+      if (!Number.isFinite(t) || t <= Date.now()) list.push('締切日時は今より後にしてください');
+    }
+    if (qs.some(q => q.type !== 'text' && (q.options || []).some(o => o.trim() === 'その他') && q.allow_other)) list.push('「その他」を出す質問に「その他」という選択肢があります');
     return list;
   };
 
@@ -490,19 +581,40 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
     try {
       const session = await getSession();
       if (!session) return;
+      const deadline = deadlineInput ? new Date(deadlineInput).toISOString() : null;
+      const body = {
+        title: newSurveyTitle.trim(),
+        description: newSurveyDescription.trim(),
+        sections,
+        survey_type: 'general',
+        allowAppResponse,
+        anonymous,
+        targetType,
+        targetMembers: targetType === 'members' ? targetMemberIds : [],
+        deadline,
+      };
+      if (editingId) {
+        const editing = surveys.find(x => x.id === editingId);
+        const res = await fetch(`${surveyListUrl}/${editingId}`, {
+          method: 'PUT',
+          headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
+          // 締切を変えていないときは元の値を送る (過ぎた締切もそのまま認めてもらう)
+          body: JSON.stringify({ ...body, deadline: deadline ?? null, ...(editing?.deadline && !deadlineInput && editing.closed_by_deadline ? { deadline: editing.deadline } : {}) }),
+        });
+        const r = await res.json().catch(() => ({}));
+        if (!res.ok || !r.success) { toast.show(r.error || '保存できませんでした', 'error'); return; }
+        const merge = (list: Survey[]) => list.map(x => (x.id === editingId ? { ...x, ...r.survey, response_count: x.response_count, has_responded: x.has_responded, my_answers: x.my_answers, result_viewers: x.result_viewers } : x));
+        setSurveys(merge);
+        updateCachedData<Survey[]>(surveyListUrl, cur => merge(cur || []));
+        toast.show('変更を保存しました');
+        setSelectedId(editingId);
+        leaveView();
+        return;
+      }
       const response = await fetch(surveyListUrl, {
         method: 'POST',
         headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: newSurveyTitle.trim(),
-          description: newSurveyDescription.trim(),
-          sections,
-          survey_type: 'general',
-          allowAppResponse,
-          anonymous,
-          targetType,
-          targetMembers: targetType === 'members' ? targetMemberIds : [],
-        }),
+        body: JSON.stringify(body),
       });
       const result = await response.json();
       if (response.ok && result.success) {
@@ -520,7 +632,7 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
         setResponses([]);
         setResultMode('byQuestion');
         if (isPc) {
-          leaveToList();
+          leaveView();
         } else {
           try { window.history.replaceState({ ...(window.history.state || {}), surveyView: 'detail' }, '', window.location.href); } catch {}
           setDir('fwd');
@@ -584,18 +696,25 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
   const handleSubmitResponse = async () => {
     const survey = selectedSurvey;
     if (!survey) return;
+    // 「その他」を選んだ質問は、記入と合わせて「その他: <記入>」にする
+    const finalAnswers: { [qid: string]: string | string[] } = {};
     const missing: string[] = [];
     for (const section of survey.sections) {
       if (section.type === 'schedule') continue;
       for (const q of section.questions) {
-        if (!q.required) continue;
-        const a = answers[q.id];
-        if (a === undefined || (typeof a === 'string' && a.trim() === '') || (Array.isArray(a) && a.length === 0)) missing.push(q.id);
+        let a = answers[q.id];
+        const other = (otherTexts[q.id] || '').trim();
+        let otherEmpty = false;
+        if (a === OTHER) { a = OTHER_PREFIX + other; otherEmpty = !other; }
+        else if (Array.isArray(a) && a.includes(OTHER)) { a = a.map(v => (v === OTHER ? OTHER_PREFIX + other : v)); otherEmpty = !other; }
+        if (a !== undefined) finalAnswers[q.id] = a;
+        const empty = a === undefined || (typeof a === 'string' && a.trim() === '') || (Array.isArray(a) && a.length === 0);
+        if ((q.required && empty) || otherEmpty) missing.push(q.id);
       }
     }
     setMissingIds(missing);
     if (missing.length > 0) {
-      toast.show(`必須の質問が${missing.length}つ未回答です`, 'error');
+      toast.show(`未回答の質問が${missing.length}つあります`, 'error');
       document.getElementById(`sv-q-${missing[0]}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
@@ -604,22 +723,27 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
       const session = await getSession();
       if (!session) return;
       const response = await fetch(`${API}/surveys/${surveyOrgIdOf(survey)}/${survey.id}/respond`, {
-        method: 'POST',
+        method: editingResponse ? 'PUT' : 'POST',
         headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ answers, respondentOrganizationId: organizationId }),
+        body: JSON.stringify({ answers: finalAnswers, respondentOrganizationId: organizationId }),
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) { toast.show(result.error || '回答を送信できませんでした', 'error'); return; }
-      toast.show('回答を送信しました。ありがとうございました');
-      const mark = (list: Survey[]) => list.map(s => (s.id === survey.id ? { ...s, has_responded: true, response_count: (s.response_count || 0) + 1 } : s));
+      const wasEdit = editingResponse;
+      toast.show(wasEdit ? '回答を直しました' : '回答を送信しました。ありがとうございました');
+      const now = new Date().toISOString();
+      const mark = (list: Survey[]) => list.map(s => (s.id === survey.id
+        ? { ...s, has_responded: true, my_answers: finalAnswers, my_submitted_at: now, response_count: (s.response_count || 0) + (wasEdit ? 0 : 1) }
+        : s));
       setSurveys(mark);
       updateCachedData<Survey[]>(surveyListUrl, cur => mark(cur || []));
       setAnswers({});
+      setOtherTexts({});
       setAnswering(false);
+      setEditingResponse(false);
       dirtyRef.current = false;
-      onSurveyResponded?.(survey.id);
+      if (!wasEdit) onSurveyResponded?.(survey.id);
       if (canViewResults(survey)) fetchResponses(survey);
-      else if (!isPc) leaveToList();
     } catch (e) {
       console.error('Submit response error:', e);
       toast.show('回答を送信できませんでした', 'error');
@@ -627,6 +751,55 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
       setSubmittingResponse(false);
     }
   };
+
+  // 回答フォームを開く。直すときは自分の回答を入れておく
+  const startAnswering = (survey: Survey, edit = false) => {
+    const init: { [qid: string]: string | string[] } = {};
+    const others: Record<string, string> = {};
+    if (edit && survey.my_answers) {
+      for (const [qid, v] of Object.entries(survey.my_answers)) {
+        if (isOtherValue(v)) { init[qid] = OTHER; others[qid] = v.slice(OTHER_PREFIX.length); }
+        else if (Array.isArray(v)) {
+          const o = v.find(isOtherValue);
+          init[qid] = v.map(x => (isOtherValue(x) ? OTHER : x));
+          if (o) others[qid] = o.slice(OTHER_PREFIX.length);
+        } else init[qid] = v;
+      }
+    }
+    setAnswers(init);
+    setOtherTexts(others);
+    setMissingIds([]);
+    setEditingResponse(edit);
+    setAnswering(true);
+  };
+
+  // ---- 受付の再開 ----
+  const reopenSurvey = async (survey: Survey) => {
+    try {
+      const session = await getSession();
+      if (!session) return;
+      const res = await fetch(`${API}/surveys/${organizationId}/${survey.id}/reopen`, {
+        method: 'PATCH', headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' }, body: '{}',
+      });
+      const r = await res.json().catch(() => ({}));
+      if (!res.ok || !r.success) { toast.show(r.error || '再開できませんでした', 'error'); return; }
+      const merge = (list: Survey[]) => list.map(x => (x.id === survey.id ? { ...x, ...r.survey, response_count: x.response_count, has_responded: x.has_responded, my_answers: x.my_answers, result_viewers: x.result_viewers, closed_at: undefined, closed_by_deadline: undefined } : x));
+      setSurveys(merge);
+      updateCachedData<Survey[]>(surveyListUrl, cur => merge(cur || []));
+      toast.show('受付を再開しました');
+    } catch (e) {
+      console.error('Reopen survey error:', e);
+      toast.show('再開できませんでした', 'error');
+    }
+  };
+  const handleReopenSurvey = (survey: Survey) => setConfirmState({
+    title: '受付を再開しますか',
+    message: survey.closed_by_deadline
+      ? '締切日時を過ぎたため締め切られています。再開すると締切日時はなくなります(編集で決め直せます)。'
+      : 'もう一度回答を受け付けます。',
+    confirmText: '再開する',
+    onConfirm: () => { setConfirmState(null); reopenSurvey(survey); },
+  });
 
   // ---- 締め切り・削除 ----
   const closeSurvey = async (surveyId: string) => {
@@ -666,7 +839,7 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
     updateCachedData<Survey[]>(surveyListUrl, cur => (cur || []).filter(s => s.id !== surveyId));
     if (selectedId === surveyId) {
       if (isPc) setSelectedId(null);
-      else leaveToList();
+      else leaveView();
     }
     const rollback = (msg: string) => { setSurveys(previous); writeCache(surveyListUrl, previous); toast.show(msg, 'error'); };
     try {
@@ -765,7 +938,9 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
     }
     if (owner) list.push({ key: 'viewers', label: '結果を見られるメンバー', icon: <UserPlus />, run: () => openViewerModal(survey) });
     if (canViewResults(survey)) list.push({ key: 'export', label: 'Excelに書き出す', icon: <Download />, run: () => handleExport(survey) });
+    if (owner && !survey.is_shared) list.push({ key: 'edit', label: '編集', icon: <PenLine />, run: () => startEdit(survey) });
     if (owner && survey.is_active !== false) list.push({ key: 'close', label: '締め切る', icon: <Lock />, run: () => handleCloseSurvey(survey.id) });
+    if (owner && survey.is_active === false && !survey.is_shared) list.push({ key: 'reopen', label: '受付を再開', icon: <Lock />, run: () => handleReopenSurvey(survey) });
     if (owner) list.push({ key: 'delete', label: '削除', icon: <Trash2 />, danger: true, run: () => handleDeleteSurvey(survey.id) });
     return list;
   };
@@ -851,21 +1026,25 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
                 )}
                 {q.type === 'single' && (
                   <div role="radiogroup" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {(q.options || []).map(opt =>
-                      optionRow('radio', answers[q.id] === opt, opt, () => setAnswers(prev => ({ ...prev, [q.id]: prev[q.id] === opt && !q.required ? '' : opt }))),
+                    {[...(q.options || []), ...(q.allow_other ? [OTHER] : [])].map(opt =>
+                      optionRow('radio', answers[q.id] === opt, opt === OTHER ? 'その他' : opt, () => setAnswers(prev => ({ ...prev, [q.id]: prev[q.id] === opt && !q.required ? '' : opt }))),
                     )}
                   </div>
                 )}
                 {q.type === 'multiple' && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {(q.options || []).map(opt => {
+                    {[...(q.options || []), ...(q.allow_other ? [OTHER] : [])].map(opt => {
                       const arr = (answers[q.id] as string[]) || [];
-                      return optionRow('check', arr.includes(opt), opt, () => setAnswers(prev => {
-                        const cur = (prev[q.id] as string[]) || [];
+                      return optionRow('check', arr.includes(opt), opt === OTHER ? 'その他' : opt, () => setAnswers(prev => {
+                        const cur = Array.isArray(prev[q.id]) ? (prev[q.id] as string[]) : [];
                         return { ...prev, [q.id]: cur.includes(opt) ? cur.filter(o => o !== opt) : [...cur, opt] };
                       }));
                     })}
                   </div>
+                )}
+                {q.allow_other && (answers[q.id] === OTHER || (Array.isArray(answers[q.id]) && (answers[q.id] as string[]).includes(OTHER))) && (
+                  <input type="text" className="kw-input kw-swap" value={otherTexts[q.id] || ''} maxLength={400} placeholder="「その他」の内容を入力" aria-label="その他の内容"
+                    onChange={(e) => setOtherTexts(prev => ({ ...prev, [q.id]: e.target.value }))} />
                 )}
                 {missing && <span style={{ color: 'var(--kw-ng)', fontSize: 13, fontWeight: 600 }}>回答してください</span>}
               </div>
@@ -970,16 +1149,23 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
                       </div>
                     );
                   }
-                  const opts = question.options || [];
+                  const otherTexts: string[] = [];
+                  const opts = [...(question.options || [])];
                   const counts: Record<string, number> = {};
                   opts.forEach(o => { counts[o] = 0; });
                   let answered = 0;
+                  let otherCount = 0;
                   for (const r of responses) {
                     const a = r.answers[question.id];
                     const arr = Array.isArray(a) ? a : (typeof a === 'string' && a ? [a] : []);
                     if (arr.length > 0) answered++;
-                    (question.type === 'multiple' ? arr : arr.slice(0, 1)).forEach(v => { if (v in counts) counts[v]++; });
+                    (question.type === 'multiple' ? arr : arr.slice(0, 1)).forEach(v => {
+                      if (v in counts) counts[v]++;
+                      else if (isOtherValue(v)) { otherCount++; if (v.slice(OTHER_PREFIX.length).trim()) otherTexts.push(v.slice(OTHER_PREFIX.length)); }
+                    });
                   }
+                  // 「その他」(または以前の選択肢にない回答) は最後に1行でまとめる
+                  if (question.allow_other || otherCount > 0) { opts.push('その他'); counts['その他'] = (counts['その他'] || 0) + otherCount; }
                   const max = Math.max(0, ...opts.map(o => counts[o]));
                   return (
                     <div key={question.id} className="kw-card" style={{ gap: 14 }}>
@@ -1002,6 +1188,19 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
                           </div>
                         );
                       })}
+                      {otherTexts.length > 0 && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                          <span className="kw-sub" style={{ fontSize: 13 }}>「その他」の内容</span>
+                          {(expandedTexts[question.id] ? otherTexts : otherTexts.slice(0, TEXT_PREVIEW)).map((t, i) => (
+                            <div key={i} style={{ background: 'var(--kw-soft)', borderRadius: 12, padding: '8px 12px', overflowWrap: 'anywhere', fontSize: 14 }}>{t}</div>
+                          ))}
+                          {otherTexts.length > TEXT_PREVIEW && (
+                            <button className="kw-btn is-text is-sm" style={{ alignSelf: 'flex-start' }} onClick={() => setExpandedTexts(p => ({ ...p, [question.id]: !p[question.id] }))}>
+                              {expandedTexts[question.id] ? '少なく表示' : `すべて表示(${otherTexts.length}件)`}
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -1053,8 +1252,40 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
         {canViewResults(survey) && <>{' ・ '}<span style={{ whiteSpace: 'nowrap' }}>回答 <span className="kw-num">{survey.response_count}</span>件</span></>}
         {survey.allow_app_response === false && <>{' ・ '}<span style={{ whiteSpace: 'nowrap' }}>リンクからだけ回答</span></>}
       </span>
+      {survey.deadline && (
+        <span style={{ fontSize: 14, fontWeight: 600, color: survey.is_active === false ? 'var(--kw-sub)' : 'var(--kw-wait)' }}>
+          締切 <span className="kw-num">{formatDeadline(survey.deadline)}</span>{survey.closed_by_deadline ? '(終了)' : ''}
+        </span>
+      )}
     </div>
   );
+
+  // 自分の回答 (回答済みのとき)。受付中なら直せる
+  const renderMyAnswers = (survey: Survey) => {
+    const qs = survey.sections.filter(sec => sec.type !== 'schedule').flatMap(sec => sec.questions);
+    const mine = survey.my_answers || {};
+    return (
+      <div className="kw-card" style={{ gap: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <b style={{ flex: 1 }}>あなたの回答</b>
+          {survey.my_submitted_at && <span className="kw-sub kw-num" style={{ fontSize: 13 }}>{formatDate(survey.my_submitted_at)}</span>}
+        </div>
+        {qs.map(q => {
+          const a = mine[q.id];
+          const text = Array.isArray(a) ? a.join('、') : a;
+          return (
+            <div key={q.id}>
+              <div className="kw-sub" style={{ fontSize: 13, overflowWrap: 'anywhere' }}>{q.question}</div>
+              <div style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap', color: text ? undefined : 'var(--kw-sub)' }}>{text || '未回答'}</div>
+            </div>
+          );
+        })}
+        {canAnswer(survey) && (
+          <button className="kw-btn is-tonal is-sm" style={{ alignSelf: 'flex-start' }} onClick={() => startAnswering(survey, true)}><PenLine />回答を直す</button>
+        )}
+      </div>
+    );
+  };
 
   // 中身の本文 (スマホの detail と PC の右側で共通)
   const showRespondFor = (s: Survey) => answering || (!canViewResults(s) && canAnswer(s) && !s.has_responded);
@@ -1071,8 +1302,9 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
       <>
         {renderSummary(survey)}
         {canAnswer(survey) && !survey.has_responded && (
-          <button className="kw-btn is-primary is-block" onClick={() => { setAnswers({}); setMissingIds([]); setAnswering(true); }}><PenLine />回答する</button>
+          <button className="kw-btn is-primary is-block" onClick={() => startAnswering(survey)}><PenLine />回答する</button>
         )}
+        {survey.has_responded && survey.my_answers && renderMyAnswers(survey)}
         {canViewResults(survey) ? renderResults(survey) : (
           <div className="kw-card" style={{ alignItems: 'center', textAlign: 'center', padding: '28px 20px', gap: 8 }}>
             <span className={`kw-ic${survey.has_responded ? ' is-ok' : ''}`} style={{ width: 52, height: 52 }}>{survey.has_responded ? <Check /> : <Lock />}</span>
@@ -1086,11 +1318,14 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
 
   const respondBar = (survey: Survey) => (
     <div className="kw-actionbar" style={{ position: 'sticky', bottom: 0, zIndex: 2, background: 'linear-gradient(to top, var(--kw-bg) 70%, transparent)', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' }}>
-      {canViewResults(survey) && (
-        <button className="kw-btn is-secondary" onClick={() => { if (answerDirty) askDiscard(() => setAnswering(false)); else setAnswering(false); }}>やめる</button>
+      {(canViewResults(survey) || editingResponse) && (
+        <button className="kw-btn is-secondary" onClick={() => {
+          const stop = () => { setAnswering(false); setEditingResponse(false); };
+          if (answerDirty && !editingResponse) askDiscard(stop); else stop();
+        }}>やめる</button>
       )}
       <button className="kw-btn is-primary" onClick={handleSubmitResponse} disabled={submittingResponse}>
-        {submittingResponse ? (<><Loader2 className="animate-spin" />送信中...</>) : (<><Check />回答を送信</>)}
+        {submittingResponse ? (<><Loader2 className="animate-spin" />送信中...</>) : (<><Check />{editingResponse ? '直した回答を送信' : '回答を送信'}</>)}
       </button>
     </div>
   );
@@ -1130,10 +1365,14 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
             <div className="kw-card" style={{ gap: 18 }}>
               <div className="kw-field">
                 <div className="kw-label">名前</div>
-                <div className="kw-seg">
-                  <button type="button" className={!anonymous ? 'is-on' : ''} aria-pressed={!anonymous} onClick={() => setAnonymous(false)}>記名</button>
-                  <button type="button" className={anonymous ? 'is-on' : ''} aria-pressed={anonymous} onClick={() => setAnonymous(true)}>匿名</button>
-                </div>
+                {editingId ? (
+                  <b style={{ fontSize: 15 }}>{anonymous ? '匿名' : '記名'}</b>
+                ) : (
+                  <div className="kw-seg">
+                    <button type="button" className={!anonymous ? 'is-on' : ''} aria-pressed={!anonymous} onClick={() => setAnonymous(false)}>記名</button>
+                    <button type="button" className={anonymous ? 'is-on' : ''} aria-pressed={anonymous} onClick={() => setAnonymous(true)}>匿名</button>
+                  </div>
+                )}
                 <div className="kw-hint">{anonymous ? '誰が答えたかは作成者にも分かりません。' : '回答者の名前が、作成者と結果を見られるメンバーに表示されます。'}作成後は変えられません。</div>
               </div>
               <div className="kw-field">
@@ -1143,6 +1382,23 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
                   <button type="button" className={!allowAppResponse ? 'is-on' : ''} aria-pressed={!allowAppResponse} onClick={() => setAllowAppResponse(false)}>リンクだけ</button>
                 </div>
                 <div className="kw-hint">{allowAppResponse ? 'メンバーはアプリから回答でき、回答リンクを送った人も回答できます。' : 'アプリには回答ボタンを出さず、回答リンクからだけ受け付けます。'}</div>
+              </div>
+              <div className="kw-field">
+                <div className="kw-label">締切</div>
+                <div className="kw-seg">
+                  <button type="button" className={!deadlineInput ? 'is-on' : ''} aria-pressed={!deadlineInput} onClick={() => setDeadlineInput('')}>決めない</button>
+                  <button type="button" className={deadlineInput ? 'is-on' : ''} aria-pressed={!!deadlineInput} onClick={() => {
+                    if (deadlineInput) return;
+                    // 初期値は1週間後の23:59
+                    const d = new Date(Date.now() + 7 * 864e5); d.setHours(23, 59, 0, 0);
+                    setDeadlineInput(toLocalInput(d.toISOString()));
+                  }}>日時を決める</button>
+                </div>
+                {deadlineInput && (
+                  <input type="datetime-local" className="kw-input kw-swap" value={deadlineInput} onChange={(e) => setDeadlineInput(e.target.value)} aria-label="締切日時"
+                    style={{ WebkitAppearance: 'none', appearance: 'none', minWidth: 0, boxShadow: showErrors && new Date(deadlineInput).getTime() <= Date.now() ? 'inset 0 0 0 2px var(--kw-ng)' : undefined }} />
+                )}
+                <div className="kw-hint">{deadlineInput ? 'この日時を過ぎると、自動で受付を終えます。' : '手で締め切るまで受け付けます。'}</div>
               </div>
               <div className="kw-field">
                 <div className="kw-label">表示するメンバー</div>
@@ -1180,6 +1436,9 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
         {/* 質問 */}
         <div className="pc-sv-create-main" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div className="kw-sec-h" style={{ padding: '0 4px' }}><h2>質問</h2><span className="kw-sub">{qCount}問</span></div>
+          {editingId && (surveys.find(x => x.id === editingId)?.response_count || 0) > 0 && (
+            <div className="kw-note is-info">回答が集まっています。質問や選択肢を消すと、その分の回答は結果に出なくなります。</div>
+          )}
           {newSurveySections.map((section, si) => (
             <div key={section.id} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               {multiSection && (
@@ -1250,6 +1509,12 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
                         <button type="button" className="kw-btn is-text is-sm" style={{ alignSelf: 'flex-start' }} onClick={() => patchQuestion(section.id, question.id, q => ({ ...q, options: [...(q.options || []), ''] }))}>
                           <Plus />選択肢を追加
                         </button>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                          <span style={{ fontSize: 14 }}>「その他(自由記入)」を出す</span>
+                          <button type="button" role="switch" aria-checked={!!question.allow_other} aria-label="その他を出す"
+                            className={`kw-switch${question.allow_other ? ' is-on' : ''}`}
+                            onClick={() => patchQuestion(section.id, question.id, q => ({ ...q, allow_other: !q.allow_other }))} />
+                        </div>
                       </div>
                     )}
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, borderTop: '1px solid var(--kw-line)', paddingTop: 10 }}>
@@ -1336,7 +1601,7 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
     );
   };
 
-  const headerTitle = view === 'create' ? 'アンケートを作成' : view === 'detail' ? (selectedSurvey?.title || 'アンケート') : 'アンケート';
+  const headerTitle = view === 'create' ? (editingId ? 'アンケートを編集' : 'アンケートを作成') : view === 'detail' ? (selectedSurvey?.title || 'アンケート') : 'アンケート';
 
   return (
     <div
@@ -1351,7 +1616,7 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
           {view === 'list' && <button className="kw-btn is-primary" onClick={startCreate}><Plus />アンケートを作成</button>}
           {view === 'create' && (
             <button className="kw-btn is-primary" onClick={handleCreateSurvey} disabled={isCreating}>
-              {isCreating ? (<><Loader2 className="animate-spin" />作成中...</>) : (<><Check />作成する</>)}
+              {isCreating ? (<><Loader2 className="animate-spin" />保存中...</>) : (<><Check />{editingId ? '変更を保存' : '作成する'}</>)}
             </button>
           )}
         </PcPageHead>
@@ -1410,6 +1675,7 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
                         <span style={{ whiteSpace: 'nowrap' }}>{survey.is_shared ? `${survey.source_organization_name}から共有` : survey.created_by_name}</span>
                         {' ・ '}<span className="kw-num" style={{ whiteSpace: 'nowrap' }}>{formatDate(survey.created_at)}</span>
                         {canViewResults(survey) && <>{' ・ '}<span style={{ whiteSpace: 'nowrap' }}>回答 <span className="kw-num">{survey.response_count}</span>件</span></>}
+                        {survey.deadline && survey.is_active !== false && <>{' ・ '}<span style={{ whiteSpace: 'nowrap', color: 'var(--kw-wait)', fontWeight: 600 }}>締切 <span className="kw-num">{formatDeadline(survey.deadline)}</span></span></>}
                       </span>
                     </button>
                     {todo && (
@@ -1433,7 +1699,7 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
           {!isPc && (
             <div className="kw-actionbar" style={{ position: 'sticky', bottom: 0, zIndex: 2, background: 'linear-gradient(to top, var(--kw-bg) 70%, transparent)', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' }}>
               <button className="kw-btn is-primary" onClick={handleCreateSurvey} disabled={isCreating}>
-                {isCreating ? (<><Loader2 className="animate-spin" />作成中...</>) : (<><Check />アンケートを作成</>)}
+                {isCreating ? (<><Loader2 className="animate-spin" />保存中...</>) : (<><Check />{editingId ? '変更を保存' : 'アンケートを作成'}</>)}
               </button>
             </div>
           )}
