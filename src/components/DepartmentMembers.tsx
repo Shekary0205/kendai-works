@@ -12,6 +12,7 @@ import {
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { UserProfile } from './UserProfile';
+import { MemberSearchInput, useMemberSearch } from './MemberSearchInput';
 import { useScrollMemory } from '../hooks/useScrollMemory';
 
 
@@ -60,6 +61,8 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
 
   const [members, setMembers] = useState<Member[]>([]);
   const [loadingMembers, setLoadingMembers] = useState(false);
+  const memberSearch = useMemberSearch(organizationId);
+  const shownMembers = members.filter(memberSearch.matches);
 
   const [attendanceData, setAttendanceData] = useState<AttendanceMember[]>([]);
   const [loadingAttendance, setLoadingAttendance] = useState(false);
@@ -171,6 +174,7 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
 
   const handleSelectDept = (dept: string) => {
     setSelectedDept(dept);
+    memberSearch.setQuery('');
     navTo('list');
     fetchMembers(dept);
   };
@@ -234,6 +238,7 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
   if (view === 'attendance') {
     return (
       <AttendanceView
+        organizationId={organizationId}
         department={selectedDept}
         loading={loadingAttendance}
         data={attendanceData}
@@ -281,6 +286,10 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
           </button>
         </div>
 
+        {!loadingMembers && members.length > 0 && (
+          <MemberSearchInput value={memberSearch.query} onChange={memberSearch.setQuery} />
+        )}
+
         {loadingMembers ? (
           <div style={{ display: 'flex', justifyContent: 'center', padding: 40 }}>
             <Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} />
@@ -291,14 +300,18 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
             <p style={{ fontWeight: 600 }}>メンバーがまだいません</p>
             <p className="kw-sub">部門管理から部門所属を設定してください</p>
           </div>
+        ) : shownMembers.length === 0 ? (
+          <div className="kw-group">
+            <div className="kw-row"><span className="kw-row-main"><span>該当するメンバーがいません</span></span></div>
+          </div>
         ) : isPc ? (
           <div className="kw-card" style={{ padding: 0, overflow: 'hidden' }}>
             <table className="pc-tbl">
               <thead>
-                <tr><th>名前（{members.length}名）</th><th>学部・学科</th><th>学年</th></tr>
+                <tr><th>名前（{memberSearch.isActive ? `${shownMembers.length} / ` : ''}{members.length}名）</th><th>学部・学科</th><th>学年</th></tr>
               </thead>
               <tbody>
-                {members.map(m => (
+                {shownMembers.map(m => (
                   <tr key={m.id} onClick={() => { setSelectedMember({ id: m.id, name: m.name, profileImageUrl: m.profileImageUrl }); navTo('profile'); }}>
                     <td className="is-grow">
                       <span style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
@@ -319,7 +332,7 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
           </div>
         ) : (
           <div className="kw-group">
-            {members.map(m => (
+            {shownMembers.map(m => (
               <button
                 key={m.id}
                 className="kw-row"
@@ -354,13 +367,16 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
 const rootStyle: React.CSSProperties = { overflow: 'visible', minHeight: '100%', maxWidth: 672, margin: '0 auto', background: 'transparent' };
 
 // ===================== 出席状況詳細ビュー =====================
-function AttendanceView({ department, loading, data, onBack }: {
+function AttendanceView({ organizationId, department, loading, data, onBack }: {
+  organizationId: string;
   department: string;
   loading: boolean;
   data: AttendanceMember[];
   onBack: () => void;
 }) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const search = useMemberSearch(organizationId);
+  const shownData = data.filter(search.matches);
 
   const formatDate = (iso: string) => {
     const d = new Date(iso);
@@ -386,8 +402,13 @@ function AttendanceView({ department, loading, data, onBack }: {
             <p className="kw-sub">過去のイベントが記録されると表示されます</p>
           </div>
         ) : (
+          <>
+          <MemberSearchInput value={search.query} onChange={search.setQuery} />
           <div className="kw-group">
-            {data.map(m => {
+            {shownData.length === 0 && (
+              <div className="kw-row"><span className="kw-row-main"><span>該当するメンバーがいません</span></span></div>
+            )}
+            {shownData.map(m => {
               const isOpen = expandedId === m.id;
               return (
                 <div key={m.id} style={{ display: 'flex', flexDirection: 'column' }}>
@@ -437,6 +458,7 @@ function AttendanceView({ department, loading, data, onBack }: {
               );
             })}
           </div>
+          </>
         )}
       </main>
     </div>

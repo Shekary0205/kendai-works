@@ -5,6 +5,8 @@ import { createPortal } from 'react-dom';
 import { Shield, Trash2, Loader2, Briefcase, Check, X, Building2, ChevronRight, ChevronLeft, Search, Download, MoreHorizontal, SlidersHorizontal } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
+import { MemberSearchInput } from './MemberSearchInput';
+import { memberMatchesQuery, useMemberStudentIds } from '../utils/memberSearch';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
@@ -759,14 +761,11 @@ export function MemberManagement({
   // 絞り込み後のメンバー
   // - 名前検索は全団体で有効 (部分一致・大小無視)
   // - 部門 / 権限フィルタは部門が登録されている団体のみ
+  const studentIds = useMemberStudentIds(organizationId);
   const filteredMembers = useMemo(() => {
-    const nameQuery = filterName.trim().toLowerCase();
     return members.filter(m => {
       // 名前検索 (部分一致)
-      if (nameQuery) {
-        const name = (m.name || '').toLowerCase();
-        if (!name.includes(nameQuery)) return false;
-      }
+      if (!memberMatchesQuery(m, filterName, studentIds)) return false;
       // 部門が登録されている団体の追加フィルタ
       if (hasDepartments) {
         if (filterDepartment) {
@@ -783,7 +782,7 @@ export function MemberManagement({
       }
       return true;
     });
-  }, [members, departmentMap, filterDepartment, filterRole, filterName, hasDepartments]);
+  }, [members, departmentMap, filterDepartment, filterRole, filterName, hasDepartments, studentIds]);
 
   const isFiltering = !!filterName || (hasDepartments && (!!filterDepartment || !!filterRole));
 
@@ -912,20 +911,8 @@ export function MemberManagement({
           ))}
         </div>
 
-        <div className="kw-search">
-          <Search />
-          <input
-            type="text"
-            value={filterName}
-            onChange={(e) => setFilterName(e.target.value)}
-            placeholder="名前で検索"
-          />
-          {filterName && (
-            <button type="button" onClick={() => setFilterName('')} aria-label="検索をクリア" style={{ display: 'grid', placeItems: 'center' }}>
-              <X style={{ width: 18, height: 18 }} />
-            </button>
-          )}
-        </div>
+        <MemberSearchInput value={filterName} onChange={setFilterName} placeholder="名前で検索" />
+
 
         <section className="kw-sec">
           <div className="kw-sec-h">

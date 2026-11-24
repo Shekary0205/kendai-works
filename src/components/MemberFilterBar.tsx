@@ -1,7 +1,9 @@
 /**
  * メンバー絞り込みフィルタ
+ * - 氏名・学籍番号の検索欄 (MemberSearchInput。打つたびに絞り込む)
  * - 部門（部門が1つ以上登録されている全団体）
  * - 役職（管理者 / 会計 / メンバー / 役職入力値）
+ * 検索と部門・役職は同時に効く (全部に合う人だけ filterMember が true)。
  *
  * 使い方:
  *   const { filterMember, FilterBar } = useMemberFilter({
@@ -14,10 +16,13 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Filter, X } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
+import { MemberSearchInput } from './MemberSearchInput';
+import { memberMatchesQuery, useMemberStudentIds } from '../utils/memberSearch';
 
 export interface FilterableMember {
   id: string;
   name: string;
+  email?: string;
   role?: 'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager' | string;
   position?: string;
 }
@@ -85,6 +90,8 @@ export function useMemberFilter({ organizationId, organizationName, members }: U
   const [selectedDept, setSelectedDept] = useState<string | null>(null);
   const [selectedRole, setSelectedRole] = useState<string | null>(null);
   const [showFilter, setShowFilter] = useState(false);
+  const [query, setQuery] = useState('');
+  const studentIds = useMemberStudentIds(organizationId);
   const lastFetchRef = useRef<number>(0);
   const supabase = createClient();
 
@@ -172,8 +179,10 @@ export function useMemberFilter({ organizationId, organizationName, members }: U
     }
     // 役職フィルタ
     if (selectedRole && m.role !== selectedRole) return false;
+    // 氏名・学籍番号の検索
+    if (!memberMatchesQuery(m, query, studentIds)) return false;
     return true;
-  }, [selectedDept, selectedRole, deptMap]);
+  }, [selectedDept, selectedRole, deptMap, query, studentIds]);
 
   const hasActiveFilter = !!(selectedDept || selectedRole);
 
@@ -187,9 +196,11 @@ export function useMemberFilter({ organizationId, organizationName, members }: U
   };
 
   // フィルタUI
-  const FilterBar = () => {
-    // 部門が無く、役職も1種類しかない場合はフィルタ自体を出さない
-    if (!hasDepartments && availableRoles.length <= 1) return null;
+  // FilterBar は毎回作り直すと検索欄が作り直されて入力中に文字入力が途切れる
+  // (キーボードが閉じる) ため、関数自体は1度だけ作り、中身は最新の値を ref から読む。
+  // 呼び出し側は今までどおり <FilterBar /> と書けばよい。
+  const renderBar = () => {
+    const hasChips = hasDepartments || availableRoles.length > 1;
 
     const chip = (key: string, label: string, on: boolean, onClick: () => void) => (
       <button key={key} type="button" className={`kw-chip${on ? ' is-on' : ''}`} aria-pressed={on} style={{ height: 36 }} onClick={onClick}>
@@ -198,21 +209,26 @@ export function useMemberFilter({ organizationId, organizationName, members }: U
     );
     return (
       <div className="kw" style={{ background: 'transparent', overflow: 'visible', gap: 10 }}>
-        <div className="kw-chips is-outline">
-          <button
-            type="button"
-            className={`kw-chip${hasActiveFilter ? ' is-on' : ''}`}
-            aria-expanded={showFilter}
-            style={{ height: 36 }}
-            onClick={() => setShowFilter(!showFilter)}
-          >
-            <Filter style={{ width: 16, height: 16 }} />
-            絞り込み
-            {hasActiveFilter && <span className="kw-num">{[selectedDept, selectedRole].filter(Boolean).length}</span>}
-          </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <MemberSearchInput value={query} onChange={setQuery} style={{ flex: 1, minWidth: 0 }} />
+          {hasChips && (
+            <div className="kw-chips is-outline" style={{ flex: 'none' }}>
+              <button
+                type="button"
+                className={`kw-chip${hasActiveFilter ? ' is-on' : ''}`}
+                aria-expanded={showFilter}
+                style={{ height: 44 }}
+                onClick={() => setShowFilter(!showFilter)}
+              >
+                <Filter style={{ width: 16, height: 16 }} />
+                絞り込み
+                {hasActiveFilter && <span className="kw-num">{[selectedDept, selectedRole].filter(Boolean).length}</span>}
+              </button>
+            </div>
+          )}
         </div>
 
-        {showFilter && (
+        {hasChips && showFilter && (
           <div className="kw-swap" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {/* 部門 (部門が登録されている団体のみ) */}
             {hasDepartments && (
@@ -240,6 +256,9 @@ export function useMemberFilter({ organizationId, organizationName, members }: U
       </div>
     );
   };
+  const renderRef = useRef(renderBar);
+  renderRef.current = renderBar;
+  const FilterBar = useMemo(() => function MemberFilterBar() { return renderRef.current(); }, []);
 
   return {
     filterMember,
@@ -252,5 +271,7 @@ export function useMemberFilter({ organizationId, organizationName, members }: U
     selectedRole,
     setSelectedDept,
     setSelectedRole,
+    query,
+    setQuery,
   };
 }

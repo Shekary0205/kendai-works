@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Plus, X, Search, FileText, Download, Trash2, Loader2, Users, Lock, Globe, Upload, Eye, Tag, ChevronLeft, MoreHorizontal, Check } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
+import { MemberSearchInput, useMemberSearch } from './MemberSearchInput';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
@@ -851,6 +852,7 @@ export function ManualManagement({
       {/* マニュアル追加モーダル */}
       <ManualModal
         isOpen={showAddModal}
+        organizationId={organizationId}
         organizationMembers={organizationMembers}
         categories={categories}
         onClose={() => setShowAddModal(false)}
@@ -1126,19 +1128,21 @@ function CategoryManageModal({ isOpen, categories, currentUserRole, onClose, onA
 // マニュアル追加モーダル
 interface ManualModalProps {
   isOpen: boolean;
+  organizationId: string;
   organizationMembers: Member[];
   categories: ManualCategory[];
   onClose: () => void;
   onSave: (formData: FormData) => Promise<void>;
 }
 
-function ManualModal({ isOpen, organizationMembers, categories, onClose, onSave }: ManualModalProps) {
+function ManualModal({ isOpen, organizationId, organizationMembers, categories, onClose, onSave }: ManualModalProps) {
   const { render, closing, requestClose } = useAnimatedModal(isOpen, onClose);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState(categories.length > 0 ? categories[0].id : '');
   const [shareType, setShareType] = useState('all');
   const [selectedMembers, setSelectedMembers] = useState<string[]>([]);
+  const memberSearch = useMemberSearch(organizationId);
   const [file, setFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
   const [dragOver, setDragOver] = useState(false);
@@ -1293,8 +1297,12 @@ function ManualModal({ isOpen, organizationMembers, categories, onClose, onSave 
             {shareType === 'specific' && (
               <div className="kw-field">
                 <div className="kw-label">共有するメンバー<span className="kw-req">必須</span></div>
+                <MemberSearchInput value={memberSearch.query} onChange={memberSearch.setQuery} />
                 <div className="kw-group" style={{ maxHeight: 240, overflowY: 'auto' }}>
-                  {organizationMembers.map((member) => {
+                  {organizationMembers.filter(memberSearch.matches).length === 0 && (
+                    <div className="kw-row"><span className="kw-row-main"><span>該当するメンバーがいません</span></span></div>
+                  )}
+                  {organizationMembers.filter(memberSearch.matches).map((member) => {
                     const on = selectedMembers.includes(member.id);
                     return (
                       <button
