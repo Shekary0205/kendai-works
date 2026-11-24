@@ -1843,7 +1843,7 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
   const screen = (
     <div
       key={isEditing ? 'minutes-edit' : 'minutes-create'}
-      className="kw kw-full kw-enter"
+      className="kw kw-full is-wide kw-enter"
       style={{ position: 'fixed', inset: 0, zIndex: 50, height: lockedHeight ? `${lockedHeight}px` : '100dvh', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
     >
       <header className="kw-top is-sub" style={{ flex: 'none', maxWidth: 672, width: '100%', margin: '0 auto' }}>
@@ -1859,6 +1859,8 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
         className="kw-body"
         style={{ gap: 16, overflowY: 'auto', overflowX: 'hidden', overscrollBehavior: 'contain', minHeight: 0, maxWidth: 672, width: '100%', margin: '0 auto' }}
       >
+        <div className="kw-cols is-even">
+        <div>
         {/* 下書き復元バナー (新規作成モードのみ) */}
         {!isEditing && draftRestored && lastSavedAt && (
           <div className="kw-note is-info">
@@ -1946,6 +1948,8 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
           </Field>
         </div>
 
+        </div>
+        <div>
         {/* 任意項目 */}
         <div className="kw-card">
           <Field label="完了した仕事">
@@ -2086,6 +2090,8 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
             )}
           </div>
         )}
+        </div>
+        </div>
       </form>
 
       {/* フッター（キーボード表示中は非表示にして誤タップを防ぐ） */}

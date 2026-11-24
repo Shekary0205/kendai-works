@@ -2493,7 +2493,7 @@ function EventModal({ date, event, organizationId, organizationName, organizatio
       <button className="kw-scrim" aria-label="閉じる" onClick={handleAnimatedClose} />
       <form
         onSubmit={handleSubmit}
-        className="kw-sheet"
+        className="kw-sheet is-wide"
         style={{ maxHeight: '92vh', gap: 16, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}
       >
         <span className="kw-grab" />
@@ -2503,6 +2503,8 @@ function EventModal({ date, event, organizationId, organizationName, organizatio
         </div>
 
         <div className="kw-scroll">
+          <div className="kw-cols is-even">
+          <div>
           {/* イベント名 */}
           <input
             type="text"
@@ -2558,6 +2560,8 @@ function EventModal({ date, event, organizationId, organizationName, organizatio
             </div>
           </div>
 
+          </div>
+          <div>
           {/* 参加者選択 */}
           <section className="kw-sec">
             <div className="kw-sec-h">
@@ -2621,6 +2625,8 @@ function EventModal({ date, event, organizationId, organizationName, organizatio
             placeholder="参加団体（複数は「、」で区切る）"
             aria-label="参加団体"
           />
+          </div>
+          </div>
         </div>
 
         {/* ボタン（スクロールの外に固定） */}

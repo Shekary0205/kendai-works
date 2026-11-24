@@ -1246,19 +1246,20 @@ function AssigneePicker({ members, selected, onChange, filterMember, FilterBar }
 }
 
 // 作成・編集の全画面フォームの外枠
-function FormScreen({ title, onClose, onSubmit, saving, submitLabel, height, children }: {
+function FormScreen({ title, onClose, onSubmit, saving, submitLabel, height, wide, children }: {
   title: string;
   onClose: () => void;
   onSubmit: (e: React.FormEvent) => void;
   saving: boolean;
   submitLabel: string;
   height?: string;
+  wide?: boolean;
   children: React.ReactNode;
 }) {
   return (
     <form
       onSubmit={onSubmit}
-      className="kw kw-full kw-enter"
+      className={`kw kw-full kw-enter${wide ? ' is-wide' : ''}`}
       style={{ position: 'fixed', inset: 0, zIndex: 50, height, paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
     >
       <header className="kw-top is-sub" style={{ flex: 'none', maxWidth: 672, width: '100%', margin: '0 auto' }}>
@@ -1351,12 +1352,15 @@ function ProjectModal({ mode, project, organizationId, organizationName, organiz
   return (
     <FormScreen
       title={mode === 'create' ? '新規案件追加' : '案件編集'}
+      wide
       onClose={onClose}
       onSubmit={handleSubmit}
       saving={saving}
       submitLabel={mode === 'create' ? '追加' : '保存'}
       height={isMobile ? `${viewportHeight}px` : undefined}
     >
+      <div className="kw-cols is-even">
+<div>
       <input type="text" className="kw-input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="案件名" aria-label="案件名" required />
       <textarea className="kw-input" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="説明" aria-label="説明" style={{ height: 120, padding: '16px 18px', resize: 'none', lineHeight: 1.7 }} />
 
@@ -1373,6 +1377,8 @@ function ProjectModal({ mode, project, organizationId, organizationName, organiz
         </div>
       )}
 
+</div>
+<div>
       <div className="kw-form">
         <div className="kw-form-row">
           <label>開始日</label>
@@ -1400,6 +1406,8 @@ function ProjectModal({ mode, project, organizationId, organizationName, organiz
           </div>
         </div>
       )}
+</div>
+</div>
     </FormScreen>
   );
 }
@@ -2044,7 +2052,7 @@ function TaskDetailView({
 
   return (
     <div
-      className="kw kw-full kw-enter"
+      className="kw kw-full is-wide kw-enter"
       style={{ position: 'fixed', inset: 0, zIndex: 50, height: isMobile ? `${viewportHeight}px` : undefined, paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
     >
       <header className="kw-top is-sub" style={{ flex: 'none', ...wide }}>
@@ -2056,6 +2064,8 @@ function TaskDetailView({
       </header>
 
       <main className="kw-body" style={{ gap: 20, overflowY: 'auto', overscrollBehavior: 'contain', minHeight: 0, ...wide }}>
+        <div className="kw-cols">
+        <div>
         {isEditingTask ? (
           /* 編集モード */
           <div className="kw-swap" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -2106,6 +2116,8 @@ function TaskDetailView({
           </div>
         )}
 
+        </div>
+        <div>
         {/* サブタスク */}
         {task.todo_id && (
           <section className="kw-sec">
@@ -2230,6 +2242,8 @@ function TaskDetailView({
           </div>
           <div ref={commentsEndRef} />
         </section>
+        </div>
+        </div>
       </main>
 
       {/* コメント入力 - 画面下部に固定 */}
