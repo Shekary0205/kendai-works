@@ -2,8 +2,9 @@ import { usePcLayout } from '../hooks/usePcLayout';
 import { PcPageHead, pcWide } from './PcPageHead';
 import React, { useState, useEffect, useMemo, useRef, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { Shield, Trash2, Loader2, Briefcase, Check, X, Building2, ChevronRight, ChevronLeft, Download, MoreHorizontal, LogOut } from 'lucide-react';
+import { Shield, Trash2, Loader2, Briefcase, Check, X, Building2, ChevronRight, ChevronLeft, Download, MoreHorizontal, LogOut, FileSpreadsheet } from 'lucide-react';
 import { kwToast } from '../utils/kwToast';
+import { saveXlsx, fileStamp } from '../utils/saveXlsx';
 import { PcMenuButton } from './PcMenuButton';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -16,6 +17,7 @@ import { compareAcademic, academicRank } from '../utils/academicOrder';
 import { UserProfile } from './UserProfile';
 import { DepartmentManagement } from './DepartmentManagement';
 import { getCached, endpoints } from '../utils/dataCache';
+import { fetchJoinRequests, decideJoinRequest, formatRequestedAt, JoinRequest } from '../utils/joinRequests';
 
 interface Member {
   id: string;
@@ -85,6 +87,22 @@ export function MemberManagement({
   // 列に含めないイベントID（空＝全イベントを列にする。既存の挙動を維持）
   const [matrixExcludedEventIds, setMatrixExcludedEventIds] = useState<string[]>([]);
 
+  // まとめて操作 (管理者)
+  const [selectMode, setSelectMode] = useState(false);
+  const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
+  const [bulkSheet, setBulkSheet] = useState<null | 'dept' | 'role'>(null);
+  const [bulkDeptMode, setBulkDeptMode] = useState<'add' | 'remove'>('add');
+  const [bulkDepts, setBulkDepts] = useState<string[]>([]);
+  const [bulkRole, setBulkRole] = useState<Member['role']>('member');
+  const [bulkBusy, setBulkBusy] = useState<null | { done: number; total: number }>(null);
+  const [bulkConfirm, setBulkConfirm] = useState<null | 'role' | 'delete'>(null);
+
+  // 名簿の書き出し (管理者・出席管理)
+  const [showRoster, setShowRoster] = useState(false);
+  const [rosterScope, setRosterScope] = useState<'all' | 'filtered'>('all');
+  const [rosterGroupBy, setRosterGroupBy] = useState<'none' | 'department' | 'grade' | 'role'>('none');
+  const [rosterExporting, setRosterExporting] = useState(false);
+
   // 権限変更確認ダイアログ用の状態
   const [showRoleConfirm, setShowRoleConfirm] = useState(false);
   const [roleChangeTarget, setRoleChangeTarget] = useState<{ id: string; name: string; newRole: 'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager' } | null>(null);
@@ -120,6 +138,10 @@ export function MemberManagement({
   useBackButtonClose(!!selectedMember, closeMemberDetail);
   // マトリクスのカスタマイズモーダル（開閉アニメーション＋戻るボタン対応）
   const matrixCustomizeModal = useAnimatedModal(showMatrixCustomize, () => setShowMatrixCustomize(false));
+  const bulkDeptModal = useAnimatedModal(bulkSheet === 'dept', () => { if (!bulkBusy) setBulkSheet(null); });
+  const bulkRoleModal = useAnimatedModal(bulkSheet === 'role', () => { if (!bulkBusy) setBulkSheet(null); });
+  useBackButtonClose(selectMode, () => { setSelectMode(false); setCheckedIds(new Set()); });
+  const rosterModal = useAnimatedModal(showRoster, () => { if (!rosterExporting) setShowRoster(false); });
 
   // 操作 / 権限変更 / 役職編集 / 部門変更の下から出る窓
   const [actionId, setActionId] = useState<string | null>(null);
@@ -168,8 +190,8 @@ export function MemberManagement({
 
   // 部門管理画面/メンバー詳細表示中はタブバーを非表示にする (Dashboard 経由)
   useEffect(() => {
-    onModalOpenChange?.(showDepartmentManagement || !!selectedMember || showMatrixCustomize);
-  }, [showDepartmentManagement, selectedMember, showMatrixCustomize, onModalOpenChange]);
+    onModalOpenChange?.(showDepartmentManagement || !!selectedMember || showMatrixCustomize || showRoster);
+  }, [showDepartmentManagement, selectedMember, showMatrixCustomize, showRoster, onModalOpenChange]);
 
   useEffect(() => {
     return () => onModalOpenChange?.(false);
@@ -204,6 +226,36 @@ export function MemberManagement({
     window.addEventListener('appRefresh', onRefresh);
     return () => window.removeEventListener('appRefresh', onRefresh);
   }, []);
+
+  // 参加の承認 (承認制の団体だけ、承認待ちの人がここに並ぶ。管理者のみ)
+  const [joinRequests, setJoinRequests] = useState<JoinRequest[]>([]);
+  const [joinBusyId, setJoinBusyId] = useState<string | null>(null);
+  const [rejectTarget, setRejectTarget] = useState<JoinRequest | null>(null);
+  useEffect(() => {
+    if (currentUserRole !== 'admin') { setJoinRequests([]); return; }
+    let alive = true;
+    fetchJoinRequests(organizationId)
+      .then(list => { if (alive) setJoinRequests(list); })
+      .catch(e => console.warn('Fetch join requests failed:', e));
+    return () => { alive = false; };
+  }, [organizationId, currentUserRole, memberRefreshTick]);
+
+  const handleDecideJoin = async (r: JoinRequest, decision: 'approve' | 'reject') => {
+    setJoinBusyId(r.userId);
+    try {
+      await decideJoinRequest(organizationId, r.userId, decision);
+      setJoinRequests(list => list.filter(x => x.userId !== r.userId));
+      kwToast(decision === 'approve' ? `${r.name}さんの参加を承認しました` : `${r.name}さんの参加を見送りました`);
+      if (decision === 'approve') setMemberRefreshTick(t => t + 1);
+    } catch (e: any) {
+      kwToast(e?.message || (decision === 'approve' ? '承認に失敗しました' : '見送りに失敗しました'), 'error');
+      // ほかの管理者が対応済みなどで食い違ったときは一覧を取り直す
+      fetchJoinRequests(organizationId).then(setJoinRequests).catch(() => {});
+    } finally {
+      setJoinBusyId(null);
+      setRejectTarget(null);
+    }
+  };
 
   useEffect(() => {
     const fetchMembers = async () => {
@@ -769,45 +821,8 @@ export function MemberManagement({
       }
 
       const buffer = await wb.xlsx.writeBuffer();
-      const now = new Date();
-      const yyyy = now.getFullYear();
-      const mm = String(now.getMonth() + 1).padStart(2, '0');
-      const dd = String(now.getDate()).padStart(2, '0');
-      const safeOrg = (organizationName || '団体').replace(/[\\/:*?"<>|]/g, '_');
-      const filename = `出席マトリクス_${safeOrg}_${yyyy}${mm}${dd}.xlsx`;
-      const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-
-      const w = window as any;
-      const isNative = !!(w.Capacitor && (
-        (typeof w.Capacitor.isNativePlatform === 'function' && w.Capacitor.isNativePlatform()) ||
-        w.Capacitor.platform === 'android' || w.Capacitor.platform === 'ios'
-      ));
-      if (isNative) {
-        try {
-          const [{ Filesystem, Directory }, { Share }] = await Promise.all([
-            import('@capacitor/filesystem'), import('@capacitor/share'),
-          ]);
-          const base64 = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onloadend = () => { const res2 = reader.result as string; const idx = res2.indexOf(','); resolve(idx >= 0 ? res2.substring(idx + 1) : res2); };
-            reader.onerror = () => reject(reader.error);
-            reader.readAsDataURL(blob);
-          });
-          const writeResult = await Filesystem.writeFile({ path: filename, data: base64, directory: Directory.Cache });
-          await Share.share({ title: filename, text: `${organizationName} 出席マトリクス`, url: writeResult.uri, dialogTitle: 'Excelファイルを共有/保存' });
-          setShowMatrixCustomize(false);
-          return;
-        } catch (nativeErr: any) {
-          if (nativeErr?.message && nativeErr.message.toLowerCase().includes('cancel')) return;
-          kwToast('保存に失敗しました', 'error');
-          return;
-        }
-      }
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url; a.download = filename; a.rel = 'noopener';
-      document.body.appendChild(a); a.click();
-      setTimeout(() => { try { document.body.removeChild(a); URL.revokeObjectURL(url); } catch {} }, 1000);
+      const r2 = await saveXlsx(buffer, `出席マトリクス_${fileStamp(organizationName)}.xlsx`, `${organizationName} 出席マトリクス`);
+      if (r2 === 'cancelled') return;
       setShowMatrixCustomize(false);
       kwToast('出席マトリクスを書き出しました');
     } catch (e: any) {
@@ -815,6 +830,190 @@ export function MemberManagement({
       kwToast('出力に失敗しました', 'error');
     } finally {
       setMatrixExporting(false);
+    }
+  };
+
+  // ===== まとめて操作 =====
+  const endSelectMode = () => { setSelectMode(false); setCheckedIds(new Set()); };
+  const toggleChecked = (id: string) => setCheckedIds(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}`;
+
+  /** 選んだ人に1人ずつ同じ操作をする。終わったら成功・失敗の数を返す */
+  const runBulk = async (ids: string[], one: (id: string, token: string) => Promise<Response>) => {
+    const supabase = createClient();
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.access_token) { kwToast('ログインセッションが切れています', 'error'); return null; }
+    let ok = 0; const failed: { id: string; error: string }[] = [];
+    setBulkBusy({ done: 0, total: ids.length });
+    for (let i = 0; i < ids.length; i++) {
+      try {
+        const res = await one(ids[i], session.access_token);
+        if (res.ok) ok++;
+        else { const r = await res.json().catch(() => ({})); failed.push({ id: ids[i], error: r.error || '' }); }
+      } catch { failed.push({ id: ids[i], error: '' }); }
+      setBulkBusy({ done: i + 1, total: ids.length });
+    }
+    setBulkBusy(null);
+    return { ok, failed };
+  };
+  const reportBulk = (done: (n: number) => string, r: { ok: number; failed: { id: string; error: string }[] }) => {
+    if (r.failed.length === 0) { kwToast(done(r.ok)); return; }
+    const first = r.failed[0];
+    const who = members.find(m => m.id === first.id)?.name || '';
+    kwToast(`${done(r.ok)}。${r.failed.length}人は失敗しました${who ? `(${who}さん${first.error ? ': ' + first.error : ''})` : ''}`, 'error');
+  };
+
+  const bulkApplyDepts = async () => {
+    const ids = Array.from(checkedIds);
+    if (ids.length === 0 || bulkDepts.length === 0) return;
+    const next = new Map<string, string[]>();
+    for (const id of ids) {
+      const cur = departmentMap.get(id) || [];
+      const n = bulkDeptMode === 'add' ? Array.from(new Set([...cur, ...bulkDepts])) : cur.filter(d => !bulkDepts.includes(d));
+      if (n.length !== cur.length || n.some(d => !cur.includes(d))) next.set(id, n);
+    }
+    if (next.size === 0) { kwToast('変わる人がいませんでした'); setBulkSheet(null); return; }
+    const r = await runBulk(Array.from(next.keys()), (id, token) => fetch(`${apiBase}/users/${id}/departments`, {
+      method: 'PUT', headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ departments: next.get(id) }),
+    }));
+    if (!r) return;
+    const failedIds = new Set(r.failed.map(f => f.id));
+    setDepartmentMap(prev => { const m = new Map(prev); next.forEach((v, k) => { if (!failedIds.has(k)) m.set(k, v); }); return m; });
+    try { window.dispatchEvent(new CustomEvent('memberDepartmentsUpdated')); } catch {}
+    reportBulk(n => `${n}人の部門を変更しました`, r);
+    setBulkSheet(null);
+    if (r.failed.length === 0) endSelectMode();
+  };
+
+  const bulkApplyRole = async () => {
+    const ids = Array.from(checkedIds).filter(id => id !== currentUserId && members.find(m => m.id === id)?.role !== bulkRole);
+    setBulkConfirm(null);
+    if (ids.length === 0) { kwToast('変わる人がいませんでした'); setBulkSheet(null); return; }
+    const r = await runBulk(ids, (id, token) => fetch(`${apiBase}/members/${id}`, {
+      method: 'PUT', headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role: bulkRole }),
+    }));
+    if (!r) return;
+    const failedIds = new Set(r.failed.map(f => f.id));
+    setMembers(prev => prev.map(m => ids.includes(m.id) && !failedIds.has(m.id) ? { ...m, role: bulkRole } : m));
+    reportBulk(n => `${n}人の権限を「${ROLE_INFO[bulkRole].l}」に変更しました`, r);
+    setBulkSheet(null);
+    if (r.failed.length === 0) endSelectMode();
+  };
+
+  const bulkDelete = async () => {
+    const ids = Array.from(checkedIds).filter(id => id !== currentUserId);
+    setBulkConfirm(null);
+    if (ids.length === 0) return;
+    const r = await runBulk(ids, (id, token) => fetch(`${apiBase}/members/${id}`, {
+      method: 'DELETE', headers: { 'Authorization': `Bearer ${token}` },
+    }));
+    if (!r) return;
+    const failedIds = new Set(r.failed.map(f => f.id));
+    setMembers(prev => prev.filter(m => !ids.includes(m.id) || failedIds.has(m.id)));
+    if (selectedMember && ids.includes(selectedMember.id) && !failedIds.has(selectedMember.id)) closeMemberDetail();
+    reportBulk(n => `${n}人を削除しました`, r);
+    setCheckedIds(new Set(failedIds));
+    if (r.failed.length === 0) endSelectMode();
+  };
+
+  // ===== 名簿の Excel 書き出し =====
+  // 学年・学部などは出席マトリクスと同じ API から取る (管理者・出席管理だけが読める)
+  const handleExportRoster = async (targetIds: string[] | null) => {
+    if (rosterExporting) return;
+    setRosterExporting(true);
+    try {
+      const r = await loadMatrixData();
+      if (!r) return;
+      const byId = new Map<string, any>((r.members || []).map((m: any) => [m.id, m]));
+      const base = targetIds ? members.filter(m => targetIds.includes(m.id)) : members;
+      type Row = { name: string; sid: string; role: string; position: string; depts: string[]; grade: string; faculty: string; academic: string; course: string; email: string; joined: string; roleKey: Role };
+      const gradeNum = (g: string) => { const mm = String(g || '').match(/\d+/); return mm ? parseInt(mm[0]) : 999; };
+      const rows: Row[] = base.map(m => {
+        const x = byId.get(m.id) || {};
+        const email = m.email || x.email || '';
+        return {
+          name: m.name, sid: email.includes('@') ? email.split('@')[0] : '', role: ROLE_INFO[m.role]?.l || '一般', roleKey: m.role,
+          position: m.position || '', depts: departmentMap.get(m.id) || x.departments || [], grade: x.grade || '',
+          faculty: x.faculty || '', academic: x.academicDepartment || '', course: x.course || '', email,
+          joined: m.joinedDate ? new Date(m.joinedDate).toLocaleDateString('ja-JP') : '',
+        };
+      }).sort((a, b) => (gradeNum(a.grade) - gradeNum(b.grade)) || compareAcademic(a.academic, b.academic) || a.name.localeCompare(b.name, 'ja'));
+      if (rows.length === 0) { kwToast('書き出すメンバーがいません', 'error'); return; }
+
+      const cols: { label: string; width: number; get: (r: Row, i: number) => string }[] = [
+        { label: 'No', width: 5, get: (_r, i) => String(i + 1) },
+        { label: '氏名', width: 18, get: r => r.name },
+        { label: '学籍番号', width: 12, get: r => r.sid },
+        { label: '学年', width: 6, get: r => r.grade ? `${r.grade}年` : '' },
+        { label: '学部', width: 16, get: r => r.faculty },
+        { label: '学科', width: 16, get: r => r.academic },
+        { label: 'コース', width: 12, get: r => r.course },
+        { label: '権限', width: 9, get: r => r.role },
+        { label: '役職', width: 12, get: r => r.position },
+        ...(hasDepartments ? [{ label: '部門', width: 20, get: (r: Row) => r.depts.join(' / ') }] : []),
+        { label: 'メール', width: 26, get: r => r.email },
+        { label: '参加日', width: 11, get: r => r.joined },
+      ];
+
+      const ExcelJSModule: any = await import('exceljs');
+      const ExcelJS: any = ExcelJSModule.default || ExcelJSModule;
+      const wb = new ExcelJS.Workbook();
+      const used = new Set<string>();
+      const addSheet = (rawName: string, title: string, list: Row[]) => {
+        let name = (rawName || 'シート').replace(/[:\\/?*\[\]]/g, '_').substring(0, 31) || 'シート';
+        let n = 1;
+        while (used.has(name)) name = `${name.substring(0, 28)}_${n++}`;
+        used.add(name);
+        const sh = wb.addWorksheet(name);
+        sh.columns = cols.map(c => ({ width: c.width }));
+        sh.getCell('A1').value = `${organizationName} 名簿${title ? ' - ' + title : ''}`;
+        sh.getCell('A1').font = { size: 14, bold: true };
+        sh.getCell('A2').value = `${list.length}人 ・ ${new Date().toLocaleDateString('ja-JP')} 時点`;
+        sh.getCell('A2').font = { size: 10, color: { argb: 'FF555555' } };
+        const head = sh.getRow(4);
+        cols.forEach((c, i) => {
+          const cell = head.getCell(i + 1);
+          cell.value = c.label;
+          cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF4F46E5' } };
+          cell.alignment = { vertical: 'middle', horizontal: 'center' };
+        });
+        list.forEach((row, idx) => {
+          const xr = sh.getRow(5 + idx);
+          cols.forEach((c, i) => {
+            const cell = xr.getCell(i + 1);
+            cell.value = c.get(row, idx);
+            cell.border = { bottom: { style: 'thin', color: { argb: 'FFEEEEEE' } } };
+          });
+          xr.commit();
+        });
+        sh.views = [{ state: 'frozen', xSplit: 2, ySplit: 4 }];
+        sh.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4, column: cols.length } };
+      };
+
+      addSheet('全員', '', rows);
+      if (rosterGroupBy === 'department' && hasDepartments) {
+        for (const d of departments) { const l = rows.filter(x => x.depts.includes(d)); if (l.length) addSheet(d, d, l); }
+        const none = rows.filter(x => x.depts.length === 0); if (none.length) addSheet('部門未所属', '部門未所属', none);
+      } else if (rosterGroupBy === 'grade') {
+        const keys = Array.from(new Set(rows.map(x => x.grade || ''))).sort((a, b) => gradeNum(a) - gradeNum(b));
+        for (const g of keys) { const l = g ? `${g}年` : '学年未設定'; addSheet(l, l, rows.filter(x => (x.grade || '') === g)); }
+      } else if (rosterGroupBy === 'role') {
+        for (const rk of ROLE_ORDER) { const l = rows.filter(x => x.roleKey === rk); if (l.length) addSheet(ROLE_INFO[rk].l, ROLE_INFO[rk].l, l); }
+      }
+
+      const buffer = await wb.xlsx.writeBuffer();
+      const res = await saveXlsx(buffer, `名簿_${fileStamp(organizationName)}.xlsx`, `${organizationName} 名簿`);
+      if (res === 'cancelled') return;
+      setShowRoster(false);
+      kwToast(`名簿を書き出しました(${rows.length}人)`);
+    } catch (e) {
+      console.error('[Roster] export error:', e);
+      kwToast('名簿の書き出しに失敗しました', 'error');
+    } finally {
+      setRosterExporting(false);
     }
   };
 
@@ -1105,6 +1304,71 @@ export function MemberManagement({
         <p className="kw-sub" style={{ padding: '0 4px' }}>複数の部門を選べます。何も選ばなければ部門未所属になります。</p>
       </KwSheet>
 
+      {/* まとめて: 部門 */}
+      <KwSheet modal={bulkDeptModal} title={`${checkedIds.size}人の部門を変更`} locked={!!bulkBusy} footer={
+        <button className="kw-btn is-primary is-block" disabled={!!bulkBusy || bulkDepts.length === 0} onClick={bulkApplyDepts}>
+          {bulkBusy ? <><Loader2 className="animate-spin" />処理中 {bulkBusy.done} / {bulkBusy.total}</> : bulkDeptMode === 'add' ? '選んだ部門に入れる' : '選んだ部門から外す'}
+        </button>
+      }>
+        <div className="kw-chips" role="tablist">
+          {([['add', '部門に入れる'], ['remove', '部門から外す']] as const).map(([k, l]) => (
+            <button key={k} type="button" className={`kw-chip${bulkDeptMode === k ? ' is-on' : ''}`} aria-pressed={bulkDeptMode === k} onClick={() => setBulkDeptMode(k)}>{l}</button>
+          ))}
+        </div>
+        <div className="kw-group">
+          {departments.map(d => {
+            const on = bulkDepts.includes(d);
+            return (
+              <button key={d} className="kw-row" aria-pressed={on} onClick={() => setBulkDepts(prev => on ? prev.filter(x => x !== d) : [...prev, d])}>
+                <span className="kw-row-main"><b>{d}</b></span>
+                <span className={`kw-check${on ? ' is-on' : ''}`}>{on && <Check />}</span>
+              </button>
+            );
+          })}
+        </div>
+        <p className="kw-sub" style={{ padding: '0 4px' }}>{bulkDeptMode === 'add' ? 'いまの所属はそのままで、選んだ部門が足されます。' : '選んだ部門からだけ外れます。ほかの所属はそのままです。'}</p>
+      </KwSheet>
+
+      {/* まとめて: 権限 */}
+      <KwSheet modal={bulkRoleModal} title={`${checkedIds.size}人の権限を変更`} locked={!!bulkBusy} footer={
+        <button className="kw-btn is-primary is-block" disabled={!!bulkBusy} onClick={() => setBulkConfirm('role')}>
+          {bulkBusy ? <><Loader2 className="animate-spin" />処理中 {bulkBusy.done} / {bulkBusy.total}</> : '変更'}
+        </button>
+      }>
+        <div className="kw-group">
+          {ROLE_ORDER.map(r => (
+            <button key={r} className="kw-row" onClick={() => setBulkRole(r)} aria-pressed={bulkRole === r}>
+              <span className="kw-row-main"><b>{ROLE_INFO[r].l}</b><span>{ROLE_INFO[r].desc}</span></span>
+              <span className={`kw-radio${bulkRole === r ? ' is-on' : ''}`} />
+            </button>
+          ))}
+        </div>
+        {checkedIds.has(currentUserId) && <p className="kw-sub" style={{ padding: '0 4px' }}>自分の権限は変わりません。</p>}
+      </KwSheet>
+
+      <ConfirmDialog
+        isOpen={bulkConfirm === 'role'}
+        title="権限をまとめて変更しますか"
+        message={`選んだ${Array.from(checkedIds).filter(id => id !== currentUserId).length}人の権限を「${ROLE_INFO[bulkRole].l}」にします。\n${ROLE_INFO[bulkRole].desc}`}
+        confirmText="変更する"
+        onConfirm={bulkApplyRole}
+        onCancel={() => setBulkConfirm(null)}
+      />
+      <ConfirmDialog
+        isOpen={bulkConfirm === 'delete'}
+        title="まとめて削除しますか"
+        message={(() => {
+          const ids = Array.from(checkedIds).filter(id => id !== currentUserId);
+          const names = ids.map(id => members.find(m => m.id === id)?.name).filter(Boolean) as string[];
+          const list = names.slice(0, 5).join('、') + (names.length > 5 ? ` ほか${names.length - 5}人` : '');
+          return `${list}(${ids.length}人)を${organizationName}から削除します。もう一度参加するには招待が必要です。${checkedIds.has(currentUserId) ? '\n自分は削除されません。' : ''}`;
+        })()}
+        confirmText="削除する"
+        danger
+        onConfirm={bulkDelete}
+        onCancel={() => setBulkConfirm(null)}
+      />
+
       {/* 権限変更確認ダイアログ */}
       <ConfirmDialog
         isOpen={showRoleConfirm}
@@ -1114,6 +1378,17 @@ export function MemberManagement({
         cancelText="キャンセル"
         onConfirm={executeRoleChange}
         onCancel={cancelRoleChange}
+      />
+
+      {/* 参加を見送る確認 */}
+      <ConfirmDialog
+        isOpen={!!rejectTarget}
+        title="参加を見送りますか"
+        message={rejectTarget ? `${rejectTarget.name}さんの参加の申請を見送ります。本人の画面からは承認待ちが消えます。もう一度参加するには、改めて招待が必要です。` : ''}
+        confirmText={joinBusyId ? '処理中...' : '見送る'}
+        cancelText="キャンセル"
+        onConfirm={() => { if (rejectTarget) handleDecideJoin(rejectTarget, 'reject'); }}
+        onCancel={() => { if (!joinBusyId) setRejectTarget(null); }}
       />
 
       {/* 削除・退出の確認 */}
@@ -1145,7 +1420,9 @@ export function MemberManagement({
           {(currentUserRole === 'admin' || canExportMatrix) && (
             <PcMenuButton label="メニュー" className="kw-btn is-secondary" style={{ background: 'var(--kw-surface)' }}
               items={[
+                ...(currentUserRole === 'admin' ? [{ label: 'まとめて選ぶ', icon: <Check />, onSelect: () => setSelectMode(true) }] : []),
                 ...(currentUserRole === 'admin' ? [{ label: '部門管理', icon: <Building2 />, onSelect: () => setShowDepartmentManagement(true) }] : []),
+                ...(canExportMatrix ? [{ label: '名簿を書き出す', icon: <FileSpreadsheet />, onSelect: () => setShowRoster(true) }] : []),
                 ...(canExportMatrix ? [{ label: '出席マトリクスを書き出す', icon: <Download />, onSelect: () => setShowMatrixCustomize(true) }] : []),
               ]} />
           )}
@@ -1154,12 +1431,45 @@ export function MemberManagement({
       <header className="kw-top is-sub">
         {backBtn}
         <h1>メンバー管理</h1>
-        <span className="kw-top-space" />
+        {currentUserRole === 'admin' ? (
+          <button type="button" className="kw-btn is-text" style={{ minWidth: 44, padding: '0 6px', fontWeight: 700 }} onClick={() => selectMode ? endSelectMode() : setSelectMode(true)}>
+            {selectMode ? '完了' : '選択'}
+          </button>
+        ) : <span className="kw-top-space" />}
       </header>
       )}
 
       <main className="kw-body" style={{ gap: 14 }}>
         {!isPc && <p className="kw-sub" style={{ padding: '0 4px' }}>{organizationName}</p>}
+
+        {joinRequests.length > 0 && !selectMode && (
+          <section className="kw-sec" aria-label="参加の承認待ち">
+            <div className="kw-sec-h"><h2>承認待ち <span className="kw-num" style={{ color: 'var(--kw-p)' }}>{joinRequests.length}</span>人</h2></div>
+            <div className="kw-group">
+              {joinRequests.map(r => {
+                const busy = joinBusyId === r.userId;
+                const profile = [r.grade, r.department || r.faculty].filter(Boolean).join(' ');
+                const when = formatRequestedAt(r.requestedAt);
+                return (
+                  <div key={r.userId} className="kw-row" style={{ minHeight: 64 }}>
+                    <span className="kw-avatar" aria-hidden="true">{Array.from((r.name || '').trim())[0] ?? ''}</span>
+                    <span className="kw-row-main">
+                      <b className="kw-ellip">{r.name}</b>
+                      {profile && <span className="kw-ellip">{profile}</span>}
+                      {when && <span className="kw-ellip">{when}に申請</span>}
+                    </span>
+                    <span style={{ display: 'flex', gap: 4, flex: 'none', alignItems: 'center' }}>
+                      <button type="button" className="kw-btn is-text is-sub is-sm" style={{ padding: '0 8px' }} disabled={busy} onClick={() => setRejectTarget(r)}>見送る</button>
+                      <button type="button" className="kw-btn is-primary is-sm" style={{ padding: '0 14px' }} disabled={busy} onClick={() => handleDecideJoin(r, 'approve')}>
+                        {busy ? <Loader2 className="animate-spin" /> : null}承認
+                      </button>
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
         <MemberSearchInput value={filterName} onChange={setFilterName} placeholder="名前・学籍番号で検索" />
 
@@ -1181,9 +1491,25 @@ export function MemberManagement({
           </div>
         )}
 
-        <div className="kw-sub" style={{ fontSize: 13, padding: '0 4px', marginTop: -2 }}>
-          <b className="kw-num" style={{ fontSize: 15, color: 'var(--kw-text)' }}>{filteredMembers.length}</b>人
-          {isFiltering && <span>（全{members.length}人）</span>}
+        <div className="kw-sub" style={{ fontSize: 13, padding: '0 4px', marginTop: -2, display: 'flex', alignItems: 'center', gap: 8, minHeight: 28 }}>
+          <span>
+            <b className="kw-num" style={{ fontSize: 15, color: 'var(--kw-text)' }}>{filteredMembers.length}</b>人
+            {isFiltering && <span>（全{members.length}人）</span>}
+          </span>
+          {selectMode && (() => {
+            const visible = filteredMembers.map(m => m.id);
+            const allOn = visible.length > 0 && visible.every(id => checkedIds.has(id));
+            return (
+              <>
+                <span style={{ flex: 1 }} />
+                <b style={{ color: 'var(--kw-p)' }}>{checkedIds.size}人を選択中</b>
+                <button type="button" className="kw-btn is-text is-sm" onClick={() => setCheckedIds(prev => { const n = new Set(prev); visible.forEach(id => allOn ? n.delete(id) : n.add(id)); return n; })}>
+                  {allOn ? 'すべて外す' : 'すべて選ぶ'}
+                </button>
+                {isPc && <button type="button" className="kw-btn is-text is-sm" onClick={endSelectMode}>やめる</button>}
+              </>
+            );
+          })()}
         </div>
 
         {members.length === 0 ? (
@@ -1201,9 +1527,10 @@ export function MemberManagement({
               const isSelf = member.id === currentUserId;
               const acts = memberActions(member);
               const depts = hasDepartments ? (departmentMap.get(member.id) || []) : [];
-              const isSel = isPc && selectedMember?.id === member.id;
+              const isSel = isPc && !selectMode && selectedMember?.id === member.id;
               const sub = [member.position, depts.join('、')].filter(Boolean).join(' ・ ');
-              const open = () => selectMember({ id: member.id, name: member.name, profileImageUrl: member.profileImageUrl });
+              const checked = checkedIds.has(member.id);
+              const open = () => selectMode ? toggleChecked(member.id) : selectMember({ id: member.id, name: member.name, profileImageUrl: member.profileImageUrl });
               return (
                 <div
                   key={member.id}
@@ -1211,10 +1538,12 @@ export function MemberManagement({
                   role="button"
                   tabIndex={0}
                   aria-current={isSel ? 'true' : undefined}
-                  style={{ cursor: 'pointer', ...(isSel ? { background: 'var(--kw-p-soft)', boxShadow: 'inset 3px 0 0 var(--kw-p)' } : null) }}
+                  aria-pressed={selectMode ? checked : undefined}
+                  style={{ cursor: 'pointer', ...(isSel || (selectMode && checked) ? { background: 'var(--kw-p-soft)' } : null), ...(isSel ? { boxShadow: 'inset 3px 0 0 var(--kw-p)' } : null) }}
                   onClick={open}
                   onKeyDown={(e) => { if (e.key === 'Enter') open(); }}
                 >
+                  {selectMode && <span className={`kw-check${checked ? ' is-on' : ''}`} style={{ flex: 'none' }}>{checked && <Check />}</span>}
                   {member.profileImageUrl ? (
                     <img src={member.profileImageUrl} alt="" style={{ width: 40, height: 40, borderRadius: '50%', objectFit: 'cover', flex: 'none' }} />
                   ) : (
@@ -1228,7 +1557,7 @@ export function MemberManagement({
                     </span>
                     {sub && <span className="kw-ellip">{sub}</span>}
                   </span>
-                  {!isPc && acts.length > 0 && (
+                  {!isPc && !selectMode && acts.length > 0 && (
                     <button
                       className="kw-icon-btn is-bare"
                       aria-label={`${member.name}のメニュー`}
@@ -1237,19 +1566,37 @@ export function MemberManagement({
                       <MoreHorizontal />
                     </button>
                   )}
-                  {isPc && <ChevronRight className="kw-chev" />}
+                  {isPc && !selectMode && <ChevronRight className="kw-chev" />}
                 </div>
               );
             })}
           </div>
         )}
 
-        {!isPc && (currentUserRole === 'admin' || canExportMatrix) && (
+        {selectMode && (
+          <div className="kw-card" style={{ position: 'sticky', bottom: 'calc(12px + env(safe-area-inset-bottom, 0px))', zIndex: 5, flexDirection: 'row', flexWrap: 'wrap', gap: 8, padding: 10, boxShadow: '0 6px 24px rgba(0,0,0,.12)' }}>
+            {hasDepartments && (
+              <button type="button" className="kw-btn is-secondary is-sm" style={{ flex: 1 }} disabled={checkedIds.size === 0 || !!bulkBusy} onClick={() => { setBulkDeptMode('add'); setBulkDepts([]); setBulkSheet('dept'); }}><Building2 />部門を変更</button>
+            )}
+            <button type="button" className="kw-btn is-secondary is-sm" style={{ flex: 1 }} disabled={checkedIds.size === 0 || !!bulkBusy} onClick={() => { setBulkRole('member'); setBulkSheet('role'); }}><Shield />権限を変更</button>
+            <button type="button" className="kw-btn is-secondary is-sm" style={{ flex: 1, color: 'var(--kw-ng)' }} disabled={checkedIds.size === 0 || !!bulkBusy || (checkedIds.size === 1 && checkedIds.has(currentUserId))} onClick={() => setBulkConfirm('delete')}><Trash2 />削除</button>
+            {bulkBusy && <span className="kw-sub" style={{ width: '100%', textAlign: 'center' }}><Loader2 className="animate-spin" style={{ width: 14, height: 14, verticalAlign: -2 }} /> 処理中 {bulkBusy.done} / {bulkBusy.total}</span>}
+          </div>
+        )}
+
+        {!selectMode && !isPc && (currentUserRole === 'admin' || canExportMatrix) && (
           <div className="kw-group">
             {currentUserRole === 'admin' && (
               <button className="kw-row" onClick={() => setShowDepartmentManagement(true)}>
                 <span className="kw-ic"><Building2 /></span>
                 <span className="kw-row-main"><b>部門管理</b></span>
+                <ChevronRight className="kw-chev" />
+              </button>
+            )}
+            {canExportMatrix && (
+              <button className="kw-row" onClick={() => setShowRoster(true)}>
+                <span className="kw-ic"><FileSpreadsheet /></span>
+                <span className="kw-row-main"><b>名簿を書き出す</b></span>
                 <ChevronRight className="kw-chev" />
               </button>
             )}
@@ -1267,6 +1614,43 @@ export function MemberManagement({
       </main>
 
       {renderSheets()}
+
+      {/* 名簿の書き出し */}
+      <KwSheet
+        modal={rosterModal}
+        title="名簿を書き出す"
+        locked={rosterExporting}
+        footer={
+          <button className="kw-btn is-primary is-block" disabled={rosterExporting} onClick={() => handleExportRoster(rosterScope === 'filtered' && isFiltering ? filteredMembers.map(m => m.id) : null)}>
+            {rosterExporting ? <Loader2 className="animate-spin" /> : <FileSpreadsheet />}
+            {rosterExporting ? '作成中...' : 'Excelで書き出す'}
+          </button>
+        }
+      >
+        <div className="kw-field">
+          <div className="kw-label">書き出す人</div>
+          <div className="kw-group">
+            {[{ k: 'all', l: `全員(${members.length}人)` }, { k: 'filtered', l: `今の絞り込み・検索の結果(${filteredMembers.length}人)` }].map(o => (
+              <button key={o.k} className="kw-row" disabled={o.k === 'filtered' && !isFiltering} style={o.k === 'filtered' && !isFiltering ? { opacity: 0.45 } : undefined} onClick={() => setRosterScope(o.k as 'all' | 'filtered')}>
+                <span className="kw-row-main"><b>{o.l}</b></span>
+                <span className={`kw-radio${(rosterScope === o.k || (!isFiltering && o.k === 'all')) ? ' is-on' : ''}`} />
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="kw-field">
+          <div className="kw-label">シートの分け方</div>
+          <div className="kw-group">
+            {[{ k: 'none', l: '分けない(全員のみ)' }, ...(hasDepartments ? [{ k: 'department', l: '部門ごと' }] : []), { k: 'grade', l: '学年ごと' }, { k: 'role', l: '権限ごと' }].map(o => (
+              <button key={o.k} className="kw-row" onClick={() => setRosterGroupBy(o.k as typeof rosterGroupBy)}>
+                <span className="kw-row-main"><b>{o.l}</b></span>
+                <span className={`kw-radio${rosterGroupBy === o.k ? ' is-on' : ''}`} />
+              </button>
+            ))}
+          </div>
+        </div>
+        <p className="kw-sub" style={{ padding: '0 4px' }}>氏名・学籍番号・学年・学部・学科・コース・権限・役職{hasDepartments ? '・部門' : ''}・メール・参加日が入ります。学年や学部は本人のプロフィールの内容です。</p>
+      </KwSheet>
 
       {/* 出席マトリクス出力 カスタマイズ */}
       <KwSheet

@@ -18,6 +18,7 @@ import { syncOrgIconVersions, resetOrgIconMemory } from './utils/orgIcon';
 import { setNativePushUserId } from './utils/nativePushNotification';
 import { resyncWebPushSubscription, cleanupWebPushOnLogout, resetWebPushResyncState, finalizeWebPushLogout, discardWebPushPendingLogout } from './utils/pushNotification';
 import { applyTheme, bindThemeScope, fetchUserTheme, getCachedUserTheme, getThemeChoiceSeq, DEFAULT_THEME } from './utils/theme';
+import { kwToast } from './utils/kwToast';
 
 type ScreenType = 'login' | 'register' | 'inviteLanding' | 'passwordReset' | 'updatePassword' | 'organizationSelector' | 'dashboard' | 'scheduleResponse' | 'surveyResponse';
 
@@ -537,6 +538,9 @@ export default function App() {
               } catch (e) {
                 console.error('Failed to re-fetch organizations:', e);
               }
+            } else if (joinResult.pending) {
+              // 承認制の団体: 団体選択画面に「承認待ち」として出る
+              kwToast(joinResult.message || '参加を申請しました。管理者の承認をお待ちください', 'info', 4000);
             } else if (!joinResult.alreadyMember) {
               // 既に所属の場合はサイレント、それ以外はエラー表示
               if (joinResult.error) {
@@ -742,6 +746,8 @@ export default function App() {
               } catch (e) {
                 console.error('Failed to re-fetch organizations:', e);
               }
+            } else if (joinResult.pending) {
+              kwToast(joinResult.message || '参加を申請しました。管理者の承認をお待ちください', 'info', 4000);
             }
           } catch (error) {
             console.error('Auto-join error:', error);

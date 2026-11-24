@@ -1545,6 +1545,91 @@ async function createUnconfirmedSignupUser(supabase: any, params: { email: strin
 }
 
 // 確認済みのユーザーに、登録時に保留していた団体所属を反映し、既存メンバーへ通知する
+// =====================================================
+// 参加の承認 (migration 050)
+// =====================================================
+// 既定は招待で即参加。管理者が承認制をオンにした団体だけ、招待で参加しようとした人を
+// organization_join_requests に「承認待ち」で入れ、管理者の承認で organization_members に入れる。
+// 表が無い・読めないとき (050 の適用前) は、これまでどおり即参加として扱う。
+async function isJoinApprovalRequired(supabase: any, organizationId: string): Promise<boolean> {
+  try {
+    const { data, error } = await supabase
+      .from('organization_join_settings')
+      .select('approval_required')
+      .eq('organization_id', organizationId)
+      .maybeSingle();
+    if (error) {
+      console.warn('[JoinApproval] settings read failed:', error.message);
+      return false;
+    }
+    return !!data?.approval_required;
+  } catch (e) {
+    console.warn('[JoinApproval] settings read error:', e);
+    return false;
+  }
+}
+
+// 承認待ちの申請を作り、管理者に知らせる。すでに申請中なら何もしない (通知も重ねない)。
+async function createJoinRequest(supabase: any, opts: {
+  user: any;
+  organizationId: string;
+  organizationName: string;
+  invitedBy: string | null;
+  name?: string;
+  via: 'code' | 'link' | 'signup';
+}): Promise<{ error: any }> {
+  const { user, organizationId, organizationName, invitedBy, via } = opts;
+  const name = opts.name || user.user_metadata?.name || user.email || 'メンバー';
+  const { data: existing } = await supabase
+    .from('organization_join_requests')
+    .select('user_id')
+    .eq('organization_id', organizationId)
+    .eq('user_id', user.id)
+    .maybeSingle();
+  if (existing) return { error: null };
+
+  const { error } = await supabase
+    .from('organization_join_requests')
+    .insert({
+      organization_id: organizationId,
+      user_id: user.id,
+      organization_name: organizationName,
+      user_name: name,
+      user_email: user.email || null,
+      invited_by: invitedBy,
+      via,
+    });
+  if (error) return { error };
+
+  const { data: admins } = await supabase
+    .from('organization_members')
+    .select('user_id')
+    .eq('organization_id', organizationId)
+    .eq('role', 'admin');
+  for (const a of admins || []) {
+    await createNotification(
+      supabase,
+      a.user_id,
+      organizationId,
+      'join_request',
+      '参加の申請が届きました',
+      `${name}さんが${organizationName}への参加を申請しました`,
+      user.id,
+      name,
+      undefined,
+      '/members'
+    );
+  }
+  return { error: null };
+}
+
+// 承認待ちになったときの応答。古いアプリは success と organization があると参加できたものとして
+// 団体を一覧に足してしまうため、success は false にし、error にも同じ案内文を入れる (古いアプリはそれを表示する)。
+function joinPendingBody(organizationName: string) {
+  const msg = `${organizationName}への参加を申請しました。管理者が承認すると使えるようになります。`;
+  return { success: false, pending: true, message: msg, error: msg, organizationName };
+}
+
 async function finalizePendingMembership(supabase: any, user: any): Promise<void> {
   if (!user?.email_confirmed_at) return;
   const key = `${PENDING_MEMBERSHIP_PREFIX}${user.id}`;
@@ -1558,7 +1643,22 @@ async function finalizePendingMembership(supabase: any, user: any): Promise<void
     .eq('organization_id', pending.organizationId)
     .maybeSingle();
 
-  if (!existing) {
+  if (!existing && await isJoinApprovalRequired(supabase, pending.organizationId)) {
+    // 承認制の団体: 所属にはせず、承認待ちの申請にする
+    const { error: reqError } = await createJoinRequest(supabase, {
+      user,
+      organizationId: pending.organizationId,
+      organizationName: pending.organizationName,
+      invitedBy: pending.invitedBy || null,
+      name: pending.name,
+      via: 'signup',
+    });
+    if (reqError) {
+      // 次回のログインでやり直せるよう、保留情報は残す
+      console.error('[Signup] create join request error:', reqError);
+      return;
+    }
+  } else if (!existing) {
     const { error: memberError } = await supabase
       .from('organization_members')
       .insert({
@@ -2072,36 +2172,52 @@ app.post("/make-server-04680042/organizations/join", async (c) => {
       return c.json({ error: 'この団体には既に所属しています' }, 400);
     }
 
-    // organization_members に追加
-    const { error: insertError } = await supabase
-      .from('organization_members')
-      .insert({
-        user_id: user.id,
-        organization_id: inviteData.organizationId,
-        organization_name: inviteData.organizationName,
-        role: 'member',
-        invited_by: inviteData.createdBy === 'system' ? null : inviteData.createdBy,
+    // 承認制の団体は、所属にせず承認待ちの申請にする (招待コードの扱いは即参加と同じ)
+    const needsApproval = await isJoinApprovalRequired(supabase, inviteData.organizationId);
+    if (needsApproval) {
+      const { error: reqError } = await createJoinRequest(supabase, {
+        user,
+        organizationId: inviteData.organizationId,
+        organizationName: inviteData.organizationName,
+        invitedBy: inviteData.createdBy === 'system' ? null : inviteData.createdBy,
+        via: 'code',
       });
-
-    if (insertError) {
-      console.error('Join organization error:', insertError);
-      return c.json({ error: '団体への参加に失敗しました' }, 500);
-    }
-
-    // user_metadata.organizations を更新
-    const currentOrgs = user.user_metadata?.organizations || [];
-    const { error: updateError } = await supabase.auth.admin.updateUserById(
-      user.id,
-      {
-        user_metadata: {
-          ...user.user_metadata,
-          organizations: [...currentOrgs, inviteData.organizationId],
-        },
+      if (reqError) {
+        console.error('Create join request error:', reqError);
+        return c.json({ error: '参加の申請に失敗しました' }, 500);
       }
-    );
+    } else {
+      // organization_members に追加
+      const { error: insertError } = await supabase
+        .from('organization_members')
+        .insert({
+          user_id: user.id,
+          organization_id: inviteData.organizationId,
+          organization_name: inviteData.organizationName,
+          role: 'member',
+          invited_by: inviteData.createdBy === 'system' ? null : inviteData.createdBy,
+        });
 
-    if (updateError) {
-      console.error('User metadata update error:', updateError);
+      if (insertError) {
+        console.error('Join organization error:', insertError);
+        return c.json({ error: '団体への参加に失敗しました' }, 500);
+      }
+
+      // user_metadata.organizations を更新
+      const currentOrgs = user.user_metadata?.organizations || [];
+      const { error: updateError } = await supabase.auth.admin.updateUserById(
+        user.id,
+        {
+          user_metadata: {
+            ...user.user_metadata,
+            organizations: [...currentOrgs, inviteData.organizationId],
+          },
+        }
+      );
+
+      if (updateError) {
+        console.error('User metadata update error:', updateError);
+      }
     }
 
     // 招待コードを削除（永続コードは保持）
@@ -2115,11 +2231,15 @@ app.post("/make-server-04680042/organizations/join", async (c) => {
       await kv.set(orgCodesKey, updatedCodes);
     }
 
-    console.log('User joined organization:', {
+    console.log(needsApproval ? 'User requested to join organization:' : 'User joined organization:', {
       userId: user.id,
       organizationId: inviteData.organizationId,
       permanent: !!inviteData.permanent,
     });
+
+    if (needsApproval) {
+      return c.json(joinPendingBody(inviteData.organizationName));
+    }
 
     return c.json({
       success: true,
@@ -2133,6 +2253,271 @@ app.post("/make-server-04680042/organizations/join", async (c) => {
   } catch (error) {
     console.error('Join organization error:', error);
     return c.json({ error: `参加処理中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// =====================================================
+// 参加の承認 API (migration 050)
+// =====================================================
+async function requireOrgAdminFresh(c: any, organizationId: string) {
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+  if (!accessToken) return { res: c.json({ error: 'Unauthorized' }, 401) };
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
+  if (authError || !user) return { res: c.json({ error: 'Unauthorized' }, 401) };
+  const { data: membership } = await supabase
+    .from('organization_members').select('role, organization_name').eq('user_id', user.id)
+    .eq('organization_id', organizationId).maybeSingle();
+  if (!membership) return { res: c.json({ error: 'この団体のメンバーではありません' }, 403) };
+  if (membership.role !== 'admin') return { res: c.json({ error: '管理者のみ操作可能です' }, 403) };
+  return { supabase, user, organizationName: membership.organization_name as string };
+}
+
+// 承認制の設定と承認待ちの人数 (管理者のみ)
+app.get("/make-server-04680042/organizations/:organizationId/join-settings", async (c) => {
+  try {
+    const organizationId = c.req.param('organizationId');
+    const g = await requireOrgAdminFresh(c, organizationId);
+    if (g.res) return g.res;
+    const { data: row, error } = await g.supabase
+      .from('organization_join_settings').select('approval_required')
+      .eq('organization_id', organizationId).maybeSingle();
+    if (error) return c.json({ error: '設定の取得に失敗しました' }, 500);
+    const { count } = await g.supabase
+      .from('organization_join_requests').select('user_id', { count: 'exact', head: true })
+      .eq('organization_id', organizationId);
+    return c.json({ success: true, approvalRequired: !!row?.approval_required, pendingCount: count || 0 });
+  } catch (error) {
+    console.error('Get join settings error:', error);
+    return c.json({ error: '設定の取得に失敗しました' }, 500);
+  }
+});
+
+app.put("/make-server-04680042/organizations/:organizationId/join-settings", async (c) => {
+  try {
+    const organizationId = c.req.param('organizationId');
+    const body = await c.req.json().catch(() => ({}));
+    if (typeof body?.approvalRequired !== 'boolean') return c.json({ error: '設定の値が正しくありません' }, 400);
+    const g = await requireOrgAdminFresh(c, organizationId);
+    if (g.res) return g.res;
+    const { error } = await g.supabase
+      .from('organization_join_settings')
+      .upsert({
+        organization_id: organizationId,
+        approval_required: body.approvalRequired,
+        updated_at: new Date().toISOString(),
+        updated_by: g.user.id,
+      }, { onConflict: 'organization_id' });
+    if (error) {
+      console.error('Update join settings error:', error);
+      return c.json({ error: '設定の保存に失敗しました' }, 500);
+    }
+    return c.json({ success: true, approvalRequired: body.approvalRequired });
+  } catch (error) {
+    console.error('Update join settings error:', error);
+    return c.json({ error: '設定の保存に失敗しました' }, 500);
+  }
+});
+
+// 承認待ちの一覧 (管理者のみ)
+app.get("/make-server-04680042/organizations/:organizationId/join-requests", async (c) => {
+  try {
+    const organizationId = c.req.param('organizationId');
+    const g = await requireOrgAdminFresh(c, organizationId);
+    if (g.res) return g.res;
+    const { data, error } = await g.supabase
+      .from('organization_join_requests')
+      .select('user_id, user_name, user_email, via, created_at')
+      .eq('organization_id', organizationId)
+      .order('created_at', { ascending: true });
+    if (error) return c.json({ error: '承認待ちの取得に失敗しました' }, 500);
+    const requests = [];
+    for (const r of (data || []) as any[]) {
+      // 学年・学科は本人のプロフィール (user_metadata) から。取れなくても一覧は返す
+      let meta: any = {};
+      try {
+        const { data: u } = await g.supabase.auth.admin.getUserById(r.user_id);
+        meta = u?.user?.user_metadata || {};
+      } catch (_) { /* 無視 */ }
+      requests.push({
+        userId: r.user_id,
+        name: meta.name || r.user_name || '',
+        email: r.user_email || '',
+        via: r.via,
+        requestedAt: r.created_at,
+        grade: meta.grade || '',
+        faculty: meta.faculty || '',
+        department: meta.department || '',
+      });
+    }
+    return c.json({ success: true, requests });
+  } catch (error) {
+    console.error('Get join requests error:', error);
+    return c.json({ error: '承認待ちの取得に失敗しました' }, 500);
+  }
+});
+
+// 承認する (管理者のみ)
+app.post("/make-server-04680042/organizations/:organizationId/join-requests/:userId/approve", async (c) => {
+  try {
+    const organizationId = c.req.param('organizationId');
+    const targetId = c.req.param('userId');
+    const g = await requireOrgAdminFresh(c, organizationId);
+    if (g.res) return g.res;
+    const supabase = g.supabase;
+
+    const { data: reqRow } = await supabase
+      .from('organization_join_requests').select('*')
+      .eq('organization_id', organizationId).eq('user_id', targetId).maybeSingle();
+    if (!reqRow) return c.json({ error: 'この申請は見つかりません (ほかの管理者が対応済みの可能性があります)' }, 404);
+
+    const orgName = g.organizationName || reqRow.organization_name || '';
+    const { data: existing } = await supabase
+      .from('organization_members').select('user_id')
+      .eq('organization_id', organizationId).eq('user_id', targetId).maybeSingle();
+    if (!existing) {
+      const { error: insertError } = await supabase
+        .from('organization_members')
+        .insert({
+          user_id: targetId,
+          organization_id: organizationId,
+          organization_name: orgName,
+          role: 'member',
+          invited_by: reqRow.invited_by || null,
+        });
+      if (insertError) {
+        console.error('Approve join request insert error:', insertError);
+        return c.json({ error: '承認に失敗しました' }, 500);
+      }
+    }
+    await supabase.from('organization_join_requests').delete()
+      .eq('organization_id', organizationId).eq('user_id', targetId);
+
+    // user_metadata.organizations にも入れる (取得失敗時の予備の一覧で使われる)
+    let name = reqRow.user_name || 'メンバー';
+    try {
+      const { data: u } = await supabase.auth.admin.getUserById(targetId);
+      if (u?.user) {
+        const meta = u.user.user_metadata || {};
+        name = meta.name || name;
+        const orgs: string[] = Array.isArray(meta.organizations) ? meta.organizations : [];
+        if (!orgs.includes(organizationId)) {
+          await supabase.auth.admin.updateUserById(targetId, {
+            user_metadata: { ...meta, organizations: [...orgs, organizationId] },
+          });
+        }
+      }
+    } catch (e) { console.error('Approve join request metadata error:', e); }
+
+    if (!existing) {
+      const approverName = g.user.user_metadata?.name || '管理者';
+      await createNotification(
+        supabase, targetId, organizationId, 'join_approved',
+        '参加が承認されました', `${orgName}に参加できるようになりました`,
+        g.user.id, approverName, undefined, '/'
+      );
+      const { data: others } = await supabase
+        .from('organization_members').select('user_id')
+        .eq('organization_id', organizationId).neq('user_id', targetId);
+      for (const m of others || []) {
+        await createNotification(
+          supabase, m.user_id, organizationId, 'new_member',
+          '新メンバーが加入しました', `${name}さんが${orgName}に加入しました`,
+          targetId, name, undefined, '/members'
+        );
+      }
+    }
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('Approve join request error:', error);
+    return c.json({ error: '承認に失敗しました' }, 500);
+  }
+});
+
+// 見送る (管理者のみ)。申請を消すだけで、本人の団体一覧からは「承認待ち」が消える
+app.post("/make-server-04680042/organizations/:organizationId/join-requests/:userId/reject", async (c) => {
+  try {
+    const organizationId = c.req.param('organizationId');
+    const targetId = c.req.param('userId');
+    const g = await requireOrgAdminFresh(c, organizationId);
+    if (g.res) return g.res;
+    const { data: deleted, error } = await g.supabase
+      .from('organization_join_requests').delete()
+      .eq('organization_id', organizationId).eq('user_id', targetId).select('user_id');
+    if (error) return c.json({ error: '見送りに失敗しました' }, 500);
+    if (!deleted || deleted.length === 0) return c.json({ error: 'この申請は見つかりません (ほかの管理者が対応済みの可能性があります)' }, 404);
+    // 新規登録時に入れた予備の団体 ID を外す (所属していない団体を指したままにしない)
+    try {
+      const { data: u } = await g.supabase.auth.admin.getUserById(targetId);
+      const meta = u?.user?.user_metadata || {};
+      if (Array.isArray(meta.organizations) && meta.organizations.includes(organizationId)) {
+        await g.supabase.auth.admin.updateUserById(targetId, {
+          user_metadata: { ...meta, organizations: meta.organizations.filter((o: string) => o !== organizationId) },
+        });
+      }
+    } catch (e) { console.error('Reject join request metadata error:', e); }
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('Reject join request error:', error);
+    return c.json({ error: '見送りに失敗しました' }, 500);
+  }
+});
+
+// 自分の承認待ち (団体選択画面に出す)
+app.get("/make-server-04680042/users/join-requests", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+    const { data, error } = await supabase
+      .from('organization_join_requests')
+      .select('organization_id, organization_name, created_at')
+      .eq('user_id', user.id)
+      .order('created_at', { ascending: true });
+    // 表が無い (050 の適用前) ときは空として返す
+    if (error) return c.json({ success: true, requests: [] });
+    return c.json({
+      success: true,
+      requests: (data || []).map((r: any) => ({
+        organizationId: r.organization_id,
+        organizationName: r.organization_name || '',
+        requestedAt: r.created_at,
+      })),
+    });
+  } catch (error) {
+    console.error('Get my join requests error:', error);
+    return c.json({ error: '承認待ちの取得に失敗しました' }, 500);
+  }
+});
+
+// 自分の申請を取り下げる
+app.delete("/make-server-04680042/users/join-requests/:organizationId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    const organizationId = c.req.param('organizationId');
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+    const { error } = await supabase
+      .from('organization_join_requests').delete()
+      .eq('organization_id', organizationId).eq('user_id', user.id);
+    if (error) return c.json({ error: '取り下げに失敗しました' }, 500);
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('Cancel join request error:', error);
+    return c.json({ error: '取り下げに失敗しました' }, 500);
   }
 });
 
@@ -2783,6 +3168,11 @@ async function purgeOrganizationData(supabase: any, organizationId: string, fail
 
   await step('団体アイコン', async () => {
     await delEq('organization_icons', 'organization_id');
+  });
+
+  await step('参加の承認 (設定・承認待ち)', async () => {
+    await delEq('organization_join_requests', 'organization_id');
+    await delEq('organization_join_settings', 'organization_id');
   });
 
   await step('部署', async () => {
@@ -13005,6 +13395,8 @@ const NOTIFICATION_FEATURE: Record<string, string> = {
   manual_added: 'manual',
   new_member: 'member',
   role_changed: 'member',
+  join_request: 'member',
+  join_approved: 'member',
   survey: 'survey',
   schedule_poll: 'schedule_poll',
   budget_approved: 'accounting',
@@ -13085,6 +13477,8 @@ async function createNotification(
       'project_assigned',
       'role_changed',
       'new_member',
+      'join_request',
+      'join_approved',
       'manual_added',
       'survey',
       'schedule_poll',
@@ -13390,6 +13784,7 @@ app.post("/make-server-04680042/users/account/delete", async (c) => {
     // 所属レコードを削除
     try { await supabase.from('organization_member_departments').delete().eq('user_id', userId); } catch (e) { console.error('delete member_departments error:', e); }
     try { await supabase.from('organization_members').delete().eq('user_id', userId); } catch (e) { console.error('delete organization_members error:', e); }
+    try { await supabase.from('organization_join_requests').delete().eq('user_id', userId); } catch (e) { console.error('delete join_requests error:', e); }
 
     // 通知・プッシュ購読を削除
     try { await supabase.from('notifications').delete().eq('user_id', userId); } catch (e) { console.error('delete notifications error:', e); }
@@ -17238,6 +17633,23 @@ app.post("/make-server-04680042/invite-links/join", async (c) => {
 
     if (existingMember) {
       return c.json({ error: 'この団体には既に所属しています', alreadyMember: true }, 400);
+    }
+
+    // 承認制の団体は、所属にせず承認待ちの申請にする
+    if (await isJoinApprovalRequired(supabase, inviteData.organizationId)) {
+      const { error: reqError } = await createJoinRequest(supabase, {
+        user,
+        organizationId: inviteData.organizationId,
+        organizationName: inviteData.organizationName,
+        invitedBy: inviteData.createdBy || null,
+        via: 'link',
+      });
+      if (reqError) {
+        console.error('Create join request (link) error:', reqError);
+        return c.json({ error: '参加の申請に失敗しました' }, 500);
+      }
+      console.log('User requested to join via invite link:', { userId: user.id, organizationId: inviteData.organizationId });
+      return c.json(joinPendingBody(inviteData.organizationName));
     }
 
     // organization_members に追加
