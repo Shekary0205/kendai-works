@@ -45,7 +45,7 @@ export function EmojiPickerSheet({ open, onClose, onPick, selected, zIndex = 60 
       <button
         key={emoji}
         type="button"
-        className="kw-emoji-cell"
+        className="kw-emoji-cell kw-reaction"
         aria-label={emoji}
         aria-pressed={mine}
         onClick={() => pick(emoji)}
@@ -79,7 +79,7 @@ export function EmojiPickerSheet({ open, onClose, onPick, selected, zIndex = 60 
           role="tabpanel"
           style={{
             display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(46px, 1fr))', justifyItems: 'center',
-            alignContent: 'start', gap: 4, height: 'min(260px, 40dvh)', overflowY: 'auto', overscrollBehavior: 'contain', flex: 'none',
+            alignContent: 'start', gap: 4, padding: 4, height: 'min(260px, 40dvh)', overflowY: 'auto', overscrollBehavior: 'contain', flex: 'none',
           }}
         >
           {current.map(cell)}
