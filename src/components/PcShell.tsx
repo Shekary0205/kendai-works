@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Home, Newspaper, Calendar, Wallet, Folder, FileText, BookOpen, Package, ClipboardList, Clock, Users, LayoutGrid,
-  Link2, Settings, Shield, ChevronsUpDown, ChevronDown, RefreshCw, Bell, LogOut,
+  Link2, Settings, Shield, ChevronsUpDown, ChevronDown, RefreshCw, Bell, LogOut, Check, Plus,
 } from 'lucide-react';
 
 /** 左メニューの行き先。Dashboard がこのキーを今の画面の状態に読み替える。 */
@@ -14,16 +14,36 @@ type Item = { key: PcNavKey; label: string; icon: typeof Home; badge?: number };
 
 interface PcSidebarProps {
   organizationName: string;
+  organizationId: string;
+  /** 所属している団体。左上のメニューに並べる */
+  organizations: { id: string; name: string }[];
   active: PcNavKey | null;
   onNavigate: (key: PcNavKey) => void;
-  onSwitchOrganization: () => void;
+  /** メニューで別の団体を選んだとき。その場で切り替える */
+  onSwitchOrganization: (organizationId: string) => void;
+  /** 団体選択の画面へ進む(参加・作成はそこで行う) */
+  onOpenOrganizationSelector: () => void;
   badges: { board: number; accounting: number; projects: number };
   isAdmin: boolean;
   hasDepartments: boolean;
 }
 
 /** PC 版の左メニュー。よく使う5つを大きく、残りを「そのほかの機能」にまとめる。 */
-export function PcSidebar({ organizationName, active, onNavigate, onSwitchOrganization, badges, isAdmin, hasDepartments }: PcSidebarProps) {
+export function PcSidebar({ organizationName, organizationId, organizations, active, onNavigate, onSwitchOrganization, onOpenOrganizationSelector, badges, isAdmin, hasDepartments }: PcSidebarProps) {
+  const [orgOpen, setOrgOpen] = useState(false);
+  const orgWrapRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!orgOpen) return;
+    const onDown = (e: MouseEvent) => { if (orgWrapRef.current && !orgWrapRef.current.contains(e.target as Node)) setOrgOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); setOrgOpen(false); } };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); };
+  }, [orgOpen]);
+  // 一覧にいまの団体が無い(読み込み前など)ときも、いまの団体は必ず出す
+  const orgList = organizations.some(o => o.id === organizationId)
+    ? organizations
+    : [{ id: organizationId, name: organizationName }, ...organizations];
   const main: Item[] = [
     { key: 'home', label: 'ホーム', icon: Home },
     { key: 'board', label: 'ボード', icon: Newspaper, badge: badges.board },
@@ -63,14 +83,41 @@ export function PcSidebar({ organizationName, active, onNavigate, onSwitchOrgani
   );
   return (
     <nav className="pc pc-side" aria-label="メインメニュー">
-      <button className="pc-org" onClick={onSwitchOrganization} aria-label="団体を切り替える">
-        <span className="pc-logo" aria-hidden="true">{Array.from(organizationName.trim())[0] ?? ''}</span>
-        <span className="pc-org-text">
-          <span className="pc-org-name">{organizationName}</span>
-          <span className="pc-org-sub">団体を切り替える</span>
-        </span>
-        <ChevronsUpDown aria-hidden="true" style={{ width: 18, height: 18, color: '#8A909C' }} />
-      </button>
+      <div className="pc-org-wrap" ref={orgWrapRef}>
+        <button className="pc-org" onClick={() => setOrgOpen(o => !o)} aria-haspopup="menu" aria-expanded={orgOpen} aria-label={`団体を切り替える（いまは${organizationName}）`}>
+          <span className="pc-logo" aria-hidden="true">{Array.from(organizationName.trim())[0] ?? ''}</span>
+          <span className="pc-org-text">
+            <span className="pc-org-name">{organizationName}</span>
+            <span className="pc-org-sub">団体を切り替える</span>
+          </span>
+          <ChevronsUpDown aria-hidden="true" className="pc-org-chev" />
+        </button>
+        {orgOpen && (
+          <div className="pc-menu pc-org-menu" role="menu">
+            {orgList.map(o => {
+              const on = o.id === organizationId;
+              return (
+                <button
+                  key={o.id}
+                  role="menuitemradio"
+                  aria-checked={on}
+                  className={on ? 'is-on' : undefined}
+                  onClick={() => { setOrgOpen(false); if (!on) onSwitchOrganization(o.id); }}
+                >
+                  <span className="pc-logo is-small" aria-hidden="true">{Array.from(o.name.trim())[0] ?? ''}</span>
+                  <span className="pc-org-menu-name">{o.name}</span>
+                  {on && <Check aria-hidden="true" className="pc-org-check" />}
+                </button>
+              );
+            })}
+            <div className="pc-menu-sep" role="separator" />
+            <button role="menuitem" onClick={() => { setOrgOpen(false); onOpenOrganizationSelector(); }}>
+              <span className="pc-org-menu-ic" aria-hidden="true"><Plus /></span>
+              <span className="pc-org-menu-name">団体に参加・作成</span>
+            </button>
+          </div>
+        )}
+      </div>
       <div className="pc-nav">{main.map(it => row(it, false))}</div>
       <div className="pc-nav is-rest">
         <div className="pc-nav-label">そのほかの機能</div>
