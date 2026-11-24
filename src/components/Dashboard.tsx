@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { Calendar, ChevronDown, ChevronRight, Bell, LayoutGrid, Newspaper, Users, Settings, LogOut, ArrowLeft, Plus, Folder, BookOpen, Megaphone, X, Check, Trash2, Clock, Loader2, Package, ClipboardList, Building2, Wallet, Home, Menu, FileText, RefreshCw, HardDrive, Mail, ShieldCheck, Eye, KeyRound } from 'lucide-react';
+import { Calendar, ChevronDown, ChevronRight, Bell, LayoutGrid, Newspaper, Users, Settings, LogOut, ArrowLeft, Plus, Folder, BookOpen, Megaphone, X, Check, Trash2, Clock, Loader2, Package, ClipboardList, Building2, Wallet, Home, Menu, FileText, RefreshCw, HardDrive, Mail, ShieldCheck, Eye, KeyRound, SmilePlus } from 'lucide-react';
 import { OrgIcon } from './OrgIcon';
 import { createPortal } from 'react-dom';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -36,6 +36,8 @@ import {
 } from '../utils/dataCache';
 import { useDashboardRealtime } from '../hooks/useDashboardRealtime';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
+import { EmojiPickerSheet } from './EmojiPickerSheet';
+import { MAX_REACTIONS_PER_USER, isReactionEmoji, orderReactionEmojis, rememberEmoji } from '../utils/emoji';
 
 interface Organization {
   id: string;
@@ -63,8 +65,7 @@ interface DashboardProps {
 }
 
 // 全体通知の絵文字リアクション（記名）。
-// 増減する場合は Edge (make-server-04680042/index.ts) の ANNOUNCEMENT_REACTION_EMOJIS も必ず合わせる。
-const ANNOUNCEMENT_REACTION_EMOJIS = ['👍', '❤️', '😆', '😮', '🎉', '🙏'];
+// 好きな絵文字を選べる。よく使う6つ(utils/emoji の QUICK_REACTION_EMOJIS)は常に並べる。
 
 // Drive ピンのリンクは DB (とその localStorage キャッシュ) の値なので、Google ドキュメント / Drive の URL のときだけ開く。
 // GoogleDriveSettings の isGoogleDriveWebLink と同じ判定。
@@ -632,6 +633,9 @@ export function Dashboard({
   const [myReactionKeys, setMyReactionKeys] = useState<Set<string>>(new Set());
   const [reactionsLoading, setReactionsLoading] = useState(false);
   const [reactingKey, setReactingKey] = useState<string | null>(null);
+  // 通知ごとの絵文字の並び（開いたときに件数順で決め、押しても位置が動かないようにする）
+  const [reactionOrder, setReactionOrder] = useState<Record<string, string[]>>({});
+  const [showReactionPicker, setShowReactionPicker] = useState(false);
   // 管理者向け既読状況（詳細モーダル内）
   const [readStatus, setReadStatus] = useState<AnnouncementReadStatus | null>(null);
   const [readStatusLoading, setReadStatusLoading] = useState(false);
@@ -830,6 +834,8 @@ export function Dashboard({
           byEmoji[row.emoji] = Number(row.cnt);
         });
         setReactionCounts(prev => ({ ...prev, [announcementId]: byEmoji }));
+        const mineForOrder = new Set<string>((mineRes.data || []).map((row: { emoji: string }) => row.emoji));
+        setReactionOrder(prev => ({ ...prev, [announcementId]: orderReactionEmojis(byEmoji, mineForOrder, { alwaysQuick: true }) }));
       }
 
       if (mineRes.error) {
@@ -904,9 +910,14 @@ export function Dashboard({
   }, []);
 
   const toggleAnnouncementReaction = async (announcementId: string, emoji: string) => {
-    if (reactingKey) return;
+    if (reactingKey || !isReactionEmoji(emoji)) return;
     const key = `${announcementId}:${emoji}`;
     const willReact = !myReactionKeys.has(key);
+    if (willReact && [...myReactionKeys].filter(k => k.startsWith(`${announcementId}:`)).length >= MAX_REACTIONS_PER_USER) {
+      alert(`1つの通知に付けられるリアクションは${MAX_REACTIONS_PER_USER}種類までです`);
+      return;
+    }
+    if (willReact) rememberEmoji(emoji);
     setReactingKey(key);
     // 楽観的更新
     setMyReactionKeys(prev => {
@@ -1999,7 +2010,11 @@ export function Dashboard({
                     <div style={{ display: 'grid', placeItems: 'center', padding: 12 }}><Loader2 className="animate-spin" style={{ width: 20, height: 20, color: 'var(--kw-p)' }} /></div>
                   ) : (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                      {ANNOUNCEMENT_REACTION_EMOJIS.map(emoji => {
+                      {orderReactionEmojis(
+                        reactionCounts[showAnnouncementDetail.id] || {},
+                        new Set([...myReactionKeys].filter(k => k.startsWith(`${showAnnouncementDetail.id}:`)).map(k => k.slice(showAnnouncementDetail.id.length + 1))),
+                        { alwaysQuick: true, prevOrder: reactionOrder[showAnnouncementDetail.id] },
+                      ).map(emoji => {
                         const { count, mine } = getReactionEntry(showAnnouncementDetail.id, emoji);
                         return (
                           <button
@@ -2019,6 +2034,20 @@ export function Dashboard({
                           </button>
                         );
                       })}
+                      <button
+                        type="button"
+                        aria-label="ほかの絵文字でリアクション"
+                        onClick={() => setShowReactionPicker(true)}
+                        style={{ display: 'flex', alignItems: 'center', gap: 6, height: 40, padding: '0 14px', borderRadius: 999, background: 'var(--kw-soft)', color: 'var(--kw-sub)', fontSize: 14, fontWeight: 600 }}
+                      >
+                        <SmilePlus style={{ width: 20, height: 20 }} />追加
+                      </button>
+                      <EmojiPickerSheet
+                        open={showReactionPicker}
+                        onClose={() => setShowReactionPicker(false)}
+                        onPick={emoji => toggleAnnouncementReaction(showAnnouncementDetail.id, emoji)}
+                        selected={new Set([...myReactionKeys].filter(k => k.startsWith(`${showAnnouncementDetail.id}:`)).map(k => k.slice(showAnnouncementDetail.id.length + 1)))}
+                      />
                     </div>
                   )}
                 </div>
