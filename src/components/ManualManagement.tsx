@@ -407,7 +407,7 @@ export function ManualManagement({
 
   // 共通の「URL を外部ブラウザで開く」ロジック
   // ネイティブ: Capacitor Browser → App.openUrl → location.href の順でフォールバック
-  // Web: window.open で新規タブ (失敗時は location.href)
+  // Web: 新しいタブで開く(今のタブは移動しない)
   const openUrlExternal = async (url: string, opts?: { placeholder?: Window | null }) => {
     const w = window as any;
     const isNative = !!(w.Capacitor && (
@@ -450,10 +450,18 @@ export function ManualManagement({
         placeholder.close();
       }
     }
-    const opened = window.open(url, '_blank', 'noopener,noreferrer');
-    if (!opened) {
-      window.location.href = url;
-    }
+    // 新しいタブで開くだけにする。以前は window.open(url, '_blank', 'noopener') の戻り値で
+    // 失敗を判定し、失敗なら今のタブも PDF へ移していたが、noopener を付けると
+    // 開けても必ず null が返るため、毎回「新しいタブ」と「今のタブ」の2か所で開いていた
+    // (今のタブはアプリが PDF に置き換わり、戻ると読み込み直しの白い画面になる)。
+    // リンクを押したのと同じ扱いにすれば、今のタブは決して移動しない。
+    const link = document.createElement('a');
+    link.href = url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
   };
 
   // マニュアルをデフォルトブラウザで開く (議事録機能と同じ挙動)
@@ -934,11 +942,14 @@ function ManualDetail({ manual, closing, categoryInfo, canDelete, busy, formatDa
   );
   return createPortal(
     <div
-      className="kw kw-full kw-enter"
+      // 閉じるときは is-closing でほかの窓と同じ動き(kw.css / pc.css の kw-full)にする。
+      // 以前の opacity の切り替えは kw-enter の動き(最後の状態を保つ)に上書きされて効かず、
+      // さらに「透明=自分で閉じている」と見なされて共通の閉じる動き(utils/modalExit.ts)も
+      // 付かなかったため、一瞬で消えていた。
+      className={`kw kw-full kw-enter${closing ? ' is-closing' : ''}`}
       style={{
         position: 'fixed', inset: 0, zIndex: 50, overflow: 'hidden',
         paddingTop: 'env(safe-area-inset-top, 0px)',
-        opacity: closing ? 0 : 1, transition: 'opacity .2s ease',
       }}
     >
       <div style={{ display: 'flex', flexDirection: 'column', width: '100%', maxWidth: 672, margin: '0 auto', flex: 1, minHeight: 0 }}>
@@ -1211,11 +1222,14 @@ function ManualModal({ isOpen, organizationId, organizationMembers, categories, 
 
   return createPortal(
     <div
-      className="kw kw-full kw-enter"
+      // 閉じるときは is-closing でほかの窓と同じ動き(kw.css / pc.css の kw-full)にする。
+      // 以前の opacity の切り替えは kw-enter の動き(最後の状態を保つ)に上書きされて効かず、
+      // さらに「透明=自分で閉じている」と見なされて共通の閉じる動き(utils/modalExit.ts)も
+      // 付かなかったため、一瞬で消えていた。
+      className={`kw kw-full kw-enter${closing ? ' is-closing' : ''}`}
       style={{
         position: 'fixed', inset: 0, zIndex: 50, overflow: 'hidden',
         paddingTop: 'env(safe-area-inset-top, 0px)',
-        opacity: closing ? 0 : 1, transition: 'opacity .2s ease',
       }}
     >
       <div style={{ display: 'flex', flexDirection: 'column', width: '100%', maxWidth: 672, margin: '0 auto', flex: 1, minHeight: 0 }}>
