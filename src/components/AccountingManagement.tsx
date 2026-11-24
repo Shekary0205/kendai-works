@@ -2633,7 +2633,7 @@ export function AccountingManagement({
         {settingsModal.render && canManageCategories && createPortal(
           <div className={`kw${settingsModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'transparent' }}>
             <button className="kw-scrim" aria-label="閉じる" onClick={settingsModal.requestClose} />
-            <div className="kw-sheet" style={{ height: '90vh', gap: 16, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+            <div className="kw-sheet" style={{ height: isPc && settingsPage === 'home' ? undefined : '90vh', gap: 16, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
               <span className="kw-grab" />
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
                 {settingsPage !== 'home' && (
@@ -3268,7 +3268,7 @@ export function AccountingManagement({
               <button type="button" className="kw-btn is-text" style={{ margin: '-8px -4px -8px 0' }} onClick={addExpenseItem}><Plus />行を追加</button>
             </div>
             {expenseItems.map((item, index) => (
-              <div key={index} className="kw-form">
+              <div key={index} className="kw-form pc-item-row">
                 <div className="kw-form-row" style={{ paddingRight: 6 }}>
                   <input type="text" aria-label="購入品目" value={item.name} onChange={(e) => updateExpenseItem(index, 'name', e.target.value)} placeholder="購入品目" style={{ textAlign: 'left', fontWeight: 600 }} />
                   <button type="button" className="kw-icon-btn is-bare" aria-label="この行を削除" onClick={() => removeExpenseItem(index)} disabled={expenseItems.length <= 1}>
