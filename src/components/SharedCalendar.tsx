@@ -103,6 +103,8 @@ interface SharedCalendarProps {
   /** 年度の切り替え。過去の年度を見ているあいだは見るだけ */
   fiscal?: FiscalYearState | null;
   onOpenFiscalYear?: () => void;
+  /** PC: スケジュールの画面が表に出ているか。左メニューで別の機能へ移ったら、1画面の予定の詳細を閉じる */
+  isActive?: boolean;
 }
 
 // 団体リスト（共有先選択用）
@@ -114,7 +116,7 @@ const ORGANIZATIONS = [
   { id: 'org-005', name: '部長会' },
 ];
 
-export function SharedCalendar({ organizationName, organizationId, organizationMembers, currentUserId, userRole = 'member', onNavigateToTask, initialShowTasks = false, onShowTasksChange, onModalOpenChange, fiscal, onOpenFiscalYear }: SharedCalendarProps) {
+export function SharedCalendar({ organizationName, organizationId, organizationMembers, currentUserId, userRole = 'member', onNavigateToTask, initialShowTasks = false, onShowTasksChange, onModalOpenChange, fiscal, onOpenFiscalYear, isActive = true }: SharedCalendarProps) {
   // 幅 1024px 以上では、左に月の表、右に選んだ日の予定を並べる
   const isPc = usePcLayout();
   // PCの月の表は画面の高さに収めるので、升目の高さから出せる帯の数を決める
@@ -188,6 +190,10 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
   // PC: 詳細の1画面から戻ってきたときだけ、月の表をふわっと出す(最初の表示では動かさない)
   const detailWasOpen = useRef(false);
   if (showEventDetail) detailWasOpen.current = true;
+  // PC の詳細は画面の外枠(body)に出しているので、別の機能へ移ったら閉じる(残ると上にかぶさる)
+  useEffect(() => {
+    if (isPc && !isActive) { setShowEventDetail(false); detailWasOpen.current = false; }
+  }, [isPc, isActive]);
   // 新デザイン: カレンダーの下に一覧を出す日と、表示の設定の窓
   const [dayView, setDayView] = useState<Date>(() => new Date());
   const [showFilter, setShowFilter] = useState(false);
@@ -1276,7 +1282,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       )}
 
       {/* イベント詳細モーダル（createPortalでoverflow:hidden親のクリップを回避） */}
-      {showEventDetail && selectedEvent && createPortal(
+      {showEventDetail && selectedEvent && (!isPc || isActive) && createPortal(
         <EventDetailModal
           event={selectedEvent}
           organizationId={organizationId}
