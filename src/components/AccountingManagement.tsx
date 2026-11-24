@@ -3604,9 +3604,13 @@ export function AccountingManagement({
                             <span className="kw-step-line" />
                           </span>
                           <span className="kw-step-body">
-                            <b style={{ color: reached ? undefined : 'var(--kw-sub)', fontWeight: current ? 700 : undefined }}>{s.label}</b>
+                            {/* 「受取済み（買い出し中）」の括弧はPCでは2行目に小さく出す（横並びで1段の幅が狭いため） */}
+                            <b style={{ color: reached ? undefined : 'var(--kw-sub)', fontWeight: current ? 700 : undefined }}>
+                              {s.label.split('（')[0].split(/(?=提出済み)/).map((part, k) => <React.Fragment key={k}>{k > 0 && <wbr />}{part}</React.Fragment>)}
+                              {s.label.includes('（') && <small className="kw-step-sub"><i>（</i>{s.label.split('（')[1].replace('）', '')}<i>）</i></small>}
+                            </b>
                             {current && selectedExpense.workflow_stage && storedIdx === i && selectedExpense.workflow_updated_by_name && selectedExpense.workflow_updated_at && (
-                              <span>{selectedExpense.workflow_updated_by_name} ・ {formatDate(selectedExpense.workflow_updated_at)}</span>
+                              <span className="kw-step-meta" title={`${selectedExpense.workflow_updated_by_name} ・ ${formatDate(selectedExpense.workflow_updated_at)}`}><span>{selectedExpense.workflow_updated_by_name}</span><i> ・ </i><span>{formatDate(selectedExpense.workflow_updated_at)}</span></span>
                             )}
                           </span>
                         </>
@@ -3617,14 +3621,15 @@ export function AccountingManagement({
                           type="button"
                           className={cls}
                           style={{ textAlign: 'left', width: '100%' }}
-                          aria-pressed={current}
+                          aria-current={current ? 'step' : undefined}
+                          title={s.label}
                           onClick={() => handleWorkflowStage(selectedExpense.id, current ? (i > 0 ? WORKFLOW_STAGES[i - 1].key : null) : s.key)}
                           disabled={workflowUpdating}
                         >
                           {inner}
                         </button>
                       ) : (
-                        <div key={s.key} className={cls}>{inner}</div>
+                        <div key={s.key} className={cls} aria-current={current ? 'step' : undefined} title={s.label}>{inner}</div>
                       );
                     })}
                   </div>
