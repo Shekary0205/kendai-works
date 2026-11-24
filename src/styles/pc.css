@@ -174,3 +174,13 @@ html.pc-layout .kw-pc-hide{display:none}
 html.pc-layout .kw-skin{max-width:1240px}
 html.pc-layout .kw-skin > :not(.kw-skin-head){margin-left:16px;margin-right:16px;width:auto}
 html.pc-layout .kw-skin.is-narrow > :not(.kw-skin-head){max-width:760px}
+
+/* ===== 押せる行・カードは、マウスを乗せたら色を変える(PC だけ。スマホは押したときの色のまま) ===== */
+html.pc-layout .kw :is(button,a,[role="button"],.kw-press).kw-row:hover,
+html.pc-layout .kw .kw-row:has(> button.kw-row-main:hover),
+html.pc-layout .kw :is(button,[role="button"]):is(.kw-card,.kw-group,.kw-stat):hover{background:var(--kw-soft)}
+/* 地が薄い色の一覧(下から出る窓の中など)では、もう一段濃くする */
+html.pc-layout .kw .kw-sheet .kw-group :is(button,a,[role="button"],.kw-press).kw-row:hover{background:var(--kw-fill)}
+html.pc-layout .kw :is(button,[role="button"]):is(.kw-card,.kw-group){transition:background-color var(--kw-fast) ease}
+html.pc-layout .kw button.kw-tile:hover .kw-tile-ic{background:var(--kw-fill)}
+html.pc-layout .kw button.kw-more:hover{color:var(--kw-text)}
