@@ -2022,6 +2022,7 @@ export function Dashboard({
                         return (
                           <button
                             key={emoji}
+                            className="kw-reaction"
                             onClick={() => toggleAnnouncementReaction(showAnnouncementDetail.id, emoji)}
                             disabled={!!reactingKey}
                             aria-pressed={mine}
