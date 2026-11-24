@@ -352,3 +352,16 @@ html.pc-layout .kw-mcal-more{font-size:12px;padding-left:6px}
 .kw-member-search input::-webkit-search-cancel-button,.kw-member-search input::-webkit-search-decoration{-webkit-appearance:none;appearance:none}
 .kw-member-search{flex:none}
 .kw-card .kw-member-search,.kw-sheet .kw-member-search,.kw-dialog .kw-member-search{background:var(--kw-soft)}
+
+/* ===== 下に短く出るお知らせ(utils/kwToast.ts) ===== */
+.kw-toast-holder{position:fixed;left:0;right:0;bottom:calc(96px + env(safe-area-inset-bottom,0px));z-index:1200;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none;padding:0 16px}
+.kw-toast{max-width:min(440px,100%);padding:12px 18px;border-radius:14px;background:rgba(21,23,28,.92);color:#fff;font-size:15px;font-weight:600;line-height:1.5;box-shadow:0 8px 24px rgba(21,23,28,.2);overflow-wrap:anywhere;animation:kw-toast-in .18s ease both}
+.kw-toast.is-ng{background:#C62828}
+.kw-toast.is-out{animation:kw-toast-out .2s ease-in both}
+@keyframes kw-toast-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes kw-toast-out{to{opacity:0;transform:translateY(8px)}}
+html.pc-layout .kw-toast-holder{bottom:32px;left:272px}
+:root[data-theme="win98"] .kw-toast{border-radius:0;background:#ffffe1;color:#000;box-shadow:inset -1px -1px #0a0a0a,inset 1px 1px #fff,2px 2px 0 #000}
+:root[data-theme="win98"] .kw-toast.is-ng{background:#ffffe1;color:#c00000}
+:root[data-theme="kira8bit"] .kw-toast{border-radius:0}
+@media (prefers-reduced-motion:reduce){.kw-toast,.kw-toast.is-out{animation:none}}
