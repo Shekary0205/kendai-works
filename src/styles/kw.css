@@ -3,15 +3,22 @@
    すべて .kw の内側だけに効くので、.kw を付けていない既存の画面の見た目は変わらない。
    --kw-p / --kw-p-soft は着せ替えテーマ(themes.css)の青系トークンに追従する。 */
 .kw{
-  --kw-bg:#F3F4F6; --kw-surface:#FFFFFF; --kw-text:#15171C; --kw-sub:#6B7280;
-  --kw-line:#EEF0F3; --kw-line-strong:#D5D9E0; --kw-fill:#ECEEF2; --kw-soft:#F3F4F6;
+  /* 地・面・文字・線は :root の --t-* (themes.css) に追従する。PC の外枠 (pc.css) も同じ値を使う */
+  --kw-bg:var(--t-bg,#F3F4F6); --kw-surface:var(--t-surface,#FFFFFF); --kw-text:var(--t-text,#15171C); --kw-sub:var(--t-sub,#6B7280);
+  --kw-line:var(--t-line,#EEF0F3); --kw-line-strong:var(--t-line-strong,#D5D9E0); --kw-fill:var(--t-fill,#ECEEF2); --kw-soft:var(--t-soft,#F3F4F6);
   --kw-p:var(--color-blue-600,#2563EB); --kw-p-soft:var(--color-blue-50,#EFF4FF);
   --kw-ok:#147A3D; --kw-ok-soft:#E8F6EE;
   --kw-wait:#A14B06; --kw-wait-soft:#FFF3E0;
   --kw-ng:#C8102E; --kw-ng-soft:#FDECEF; --kw-badge:#E0243A;
+  /* 着せ替えテーマ(themes.css)が上書きする見た目のトークン。既定値は標準の見た目 */
+  --kw-on-p:#FFFFFF; --kw-ink2:#2B303A; --kw-icon:#A3A9B5; --kw-mute:#8A909C; --kw-ph:#9AA0AC;
+  --kw-r:20px; --kw-r-in:16px; --kw-r-btn:999px; --kw-r-sheet:28px;
+  --kw-shadow:none; --kw-edge:none; --kw-btn-shadow:none;
+  --kw-tabbar:var(--kw-surface); --kw-tab-on:var(--kw-text); --kw-today:var(--kw-text);
+  --kw-font:inherit;
   width:100%; box-sizing:border-box; display:flex; flex-direction:column; position:relative; overflow:hidden;
   background:var(--kw-bg); color:var(--kw-text);
-  font-family:inherit; font-size:15px; line-height:1.5;
+  font-family:var(--kw-font); font-size:15px; line-height:1.5;
 }
 .kw *{box-sizing:border-box}
 :where(.kw) :where(h1,h2,h3,p){margin:0}
@@ -46,41 +53,41 @@
 .kw-label{font-size:13px;font-weight:600;color:var(--kw-sub);padding:0 4px}
 
 /* 白い面と行 (線で囲まない) */
-.kw-card{background:var(--kw-surface);border-radius:20px;padding:20px;display:flex;flex-direction:column;gap:16px}
-.kw-group{background:var(--kw-surface);border-radius:20px;overflow:hidden;display:flex;flex-direction:column}
+.kw-card{background:var(--kw-surface);border-radius:var(--kw-r);box-shadow:var(--kw-shadow);border:var(--kw-edge);padding:20px;display:flex;flex-direction:column;gap:16px}
+.kw-group{background:var(--kw-surface);border-radius:var(--kw-r);box-shadow:var(--kw-shadow);border:var(--kw-edge);overflow:hidden;display:flex;flex-direction:column}
 .kw-row{display:flex;align-items:center;gap:14px;min-height:64px;padding:12px 16px 12px 18px;position:relative}
 .kw-row + .kw-row::before{content:"";position:absolute;top:0;left:18px;right:0;height:1px;background:var(--kw-line)}
 .kw-row-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
 .kw-row-main b{font-size:15px;font-weight:600}
 .kw-row-main span{font-size:13px;color:var(--kw-sub)}
-.kw-chev{width:18px;height:18px;color:#A3A9B5}
-.kw-ic{width:40px;height:40px;border-radius:50%;background:var(--kw-soft);color:#2B303A;display:grid;place-items:center;flex:none}
+.kw-chev{width:18px;height:18px;color:var(--kw-icon)}
+.kw-ic{width:40px;height:40px;border-radius:50%;background:var(--kw-soft);color:var(--kw-ink2);display:grid;place-items:center;flex:none}
 .kw-ic svg{width:22px;height:22px}
 .kw-ic.is-p{background:var(--kw-p-soft);color:var(--kw-p)}
 .kw-ic.is-wait{background:var(--kw-wait-soft);color:var(--kw-wait)}
 .kw-ic.is-ok{background:var(--kw-ok-soft);color:var(--kw-ok)}
 .kw-ic.is-ng{background:var(--kw-ng-soft);color:var(--kw-ng)}
-.kw-ic.is-plain{background:var(--kw-soft);color:#2B303A}
+.kw-ic.is-plain{background:var(--kw-soft);color:var(--kw-ink2)}
 .kw-avatar{width:40px;height:40px;border-radius:50%;background:#E3E7EE;color:#333A47;display:grid;place-items:center;font-size:15px;font-weight:700;flex:none}
 
 /* 数で知らせる面 (ホームの「やること」) */
 .kw-stats{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.kw-stat{background:var(--kw-surface);border-radius:20px;padding:16px 18px;display:flex;flex-direction:column;gap:6px}
+.kw-stat{background:var(--kw-surface);border-radius:var(--kw-r);box-shadow:var(--kw-shadow);border:var(--kw-edge);padding:16px 18px;display:flex;flex-direction:column;gap:6px}
 .kw-stat span{font-size:13px;font-weight:600;color:var(--kw-sub)}
 .kw-stat b{font-size:30px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
 .kw-stat b small{font-size:14px;font-weight:600;margin-left:3px}
 
 /* ボタン: 主(is-primary) / ふつう(is-secondary) / 控えめ(is-tonal, is-text) / 削除(is-danger)。主ボタンは1画面に1つ */
-.kw-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:54px;padding:0 24px;border-radius:999px;font-size:16px;font-weight:700;white-space:nowrap}
+.kw-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:54px;padding:0 24px;border-radius:var(--kw-r-btn);font-size:16px;font-weight:700;white-space:nowrap}
 .kw-btn svg{width:20px;height:20px}
-.kw-btn.is-primary{background:var(--kw-p);color:#fff}
+.kw-btn.is-primary{background:var(--kw-p);color:var(--kw-on-p);box-shadow:var(--kw-btn-shadow)}
 .kw-btn.is-secondary{background:var(--kw-fill);color:var(--kw-text)}
 .kw-btn.is-white{background:var(--kw-surface);color:var(--kw-text)}
 .kw-btn.is-tonal{background:var(--kw-p-soft);color:var(--kw-p)}
 .kw-btn.is-danger{background:var(--kw-ng-soft);color:var(--kw-ng)}
 .kw-btn.is-text{color:var(--kw-p);height:44px;padding:0 8px;font-size:14px}
 .kw-btn.is-text.is-sub{color:var(--kw-sub);font-weight:500}
-.kw-btn.is-off{background:var(--kw-fill);color:#8A909C}
+.kw-btn.is-off{background:var(--kw-fill);color:var(--kw-mute)}
 .kw-btn.is-block{width:100%}
 .kw-btn.is-sm{height:44px;font-size:14px;padding:0 18px}
 .kw-actionbar{display:flex;gap:10px;padding:12px 16px 24px;margin-top:auto}
@@ -90,22 +97,22 @@
 .kw-field{display:flex;flex-direction:column;gap:8px}
 .kw-field label{font-size:13px;font-weight:600;color:var(--kw-sub);padding:0 4px;display:flex;justify-content:space-between}
 .kw-req{font-size:12px;font-weight:700;color:var(--kw-ng);margin-left:6px}
-.kw-input{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;height:56px;border-radius:16px;border:0;background:var(--kw-surface);padding:0 18px;font-size:16px;font-family:inherit;color:var(--kw-text)}
+.kw-input{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;height:56px;border-radius:var(--kw-r-in);border:0;background:var(--kw-surface);padding:0 18px;font-size:16px;font-family:inherit;color:var(--kw-text)}
 .kw-card .kw-input,.kw-sheet .kw-input{background:var(--kw-soft)}
 .kw-input.is-focus{box-shadow:inset 0 0 0 2px var(--kw-p)}
 .kw-input.is-area{height:120px;align-items:flex-start;padding:16px 18px}
-.kw-input.is-empty{color:#9AA0AC}
-.kw-input svg{width:20px;height:20px;color:#A3A9B5}
+.kw-input.is-empty{color:var(--kw-ph)}
+.kw-input svg{width:20px;height:20px;color:var(--kw-icon)}
 .kw-hint{font-size:13px;color:var(--kw-sub);padding:0 4px}
 /* まとめて入力する面: 1行に 項目名と値 */
-.kw-form{background:var(--kw-surface);border-radius:20px;overflow:hidden;display:flex;flex-direction:column}
+.kw-form{background:var(--kw-surface);border-radius:var(--kw-r);box-shadow:var(--kw-shadow);border:var(--kw-edge);overflow:hidden;display:flex;flex-direction:column}
 .kw-form-row{display:flex;align-items:center;gap:12px;min-height:58px;padding:0 18px;position:relative;font-size:16px}
 .kw-form-row + .kw-form-row::before{content:"";position:absolute;top:0;left:18px;right:0;height:1px;background:var(--kw-line)}
 .kw-form-row label{width:96px;flex:none;font-size:14px;font-weight:600}
 .kw-form-row .kw-val{flex:1;min-width:0;display:flex;align-items:center;justify-content:space-between;gap:6px}
-.kw-form-row .is-empty{color:#9AA0AC}
-.kw-form-row svg{width:18px;height:18px;color:#A3A9B5}
-.kw-search{display:flex;align-items:center;gap:8px;height:48px;border-radius:999px;background:var(--kw-surface);padding:0 18px;color:#9AA0AC;font-size:15px}
+.kw-form-row .is-empty{color:var(--kw-ph)}
+.kw-form-row svg{width:18px;height:18px;color:var(--kw-icon)}
+.kw-search{display:flex;align-items:center;gap:8px;height:48px;border-radius:var(--kw-r-btn);background:var(--kw-surface);padding:0 18px;color:var(--kw-ph);font-size:15px}
 .kw-search svg{width:20px;height:20px}
 .kw-switch{width:52px;height:32px;border-radius:16px;background:#C6CBD4;position:relative;flex:none}
 .kw-switch::after{content:"";position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:50%;background:#fff}
@@ -139,32 +146,32 @@
 .kw-badge{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--kw-badge);color:#fff;font-size:12px;font-weight:700;line-height:1;flex:none}
 .kw-unread{width:9px;height:9px;border-radius:50%;background:var(--kw-badge);flex:none}
 .kw-color{width:10px;height:10px;border-radius:50%;flex:none}
-.kw-note{display:flex;gap:10px;align-items:center;padding:14px 16px;border-radius:16px;background:var(--kw-wait-soft);color:#7A3A05;font-size:14px;font-weight:600}
+.kw-note{display:flex;gap:10px;align-items:center;padding:14px 16px;border-radius:var(--kw-r-in);background:var(--kw-wait-soft);color:#7A3A05;font-size:14px;font-weight:600}
 .kw-note svg{width:20px;height:20px}
 .kw-note.is-info{background:var(--kw-p-soft);color:#1E3F8F}
 
 /* 機能の入口 (アイコン+名前) */
 .kw-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px 0}
 .kw-tile{display:flex;flex-direction:column;align-items:center;gap:8px;font-size:12px;font-weight:500;text-align:center;position:relative;line-height:1.3}
-.kw-tile-ic{width:52px;height:52px;border-radius:50%;background:var(--kw-surface);color:#2B303A;display:grid;place-items:center}
+.kw-tile-ic{width:52px;height:52px;border-radius:50%;background:var(--kw-surface);color:var(--kw-ink2);display:grid;place-items:center}
 .kw-card .kw-tile-ic{background:var(--kw-soft)}
 .kw-tile-ic svg{width:24px;height:24px}
 .kw-tile .kw-badge{position:absolute;top:-4px;left:calc(50% + 12px);box-shadow:0 0 0 2px var(--kw-surface)}
 
 /* 下のタブ */
-.kw-tabbar{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:end;background:var(--kw-surface);padding:8px 4px 16px;margin-top:auto;box-shadow:0 -1px 0 var(--kw-line)}
-.kw-tab{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:3px;min-height:50px;font-size:11px;font-weight:600;color:#8A909C;position:relative}
+.kw-tabbar{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:end;background:var(--kw-tabbar);padding:8px 4px 16px;margin-top:auto;box-shadow:0 -1px 0 var(--kw-line)}
+.kw-tab{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:3px;min-height:50px;font-size:11px;font-weight:600;color:var(--kw-mute);position:relative}
 .kw-tab svg{width:26px;height:26px}
-.kw-tab.is-on{color:var(--kw-text)}
+.kw-tab.is-on{color:var(--kw-tab-on)}
 .kw-tab.is-on svg{stroke-width:2.3}
 .kw-tab .kw-badge{position:absolute;top:0;left:calc(50% + 6px);box-shadow:0 0 0 2px var(--kw-surface)}
-.kw-tab-add{width:48px;height:48px;border-radius:50%;background:var(--kw-p);color:#fff;display:grid;place-items:center}
+.kw-tab-add{width:48px;height:48px;border-radius:50%;background:var(--kw-p);color:var(--kw-on-p);display:grid;place-items:center}
 .kw-tab-add svg{width:26px;height:26px;stroke-width:2.4}
 .kw-tab.is-add{justify-content:center}
 
 /* 下から出るシート */
 .kw-scrim{position:absolute;inset:0;background:rgba(16,18,24,.45)}
-.kw-sheet{position:absolute;left:0;right:0;bottom:0;background:var(--kw-surface);border-radius:28px 28px 0 0;padding:10px 20px 28px;display:flex;flex-direction:column;gap:20px}
+.kw-sheet{position:absolute;left:0;right:0;bottom:0;background:var(--kw-surface);border-radius:var(--kw-r-sheet) var(--kw-r-sheet) 0 0;padding:10px 20px 28px;display:flex;flex-direction:column;gap:20px}
 .kw-grab{width:40px;height:4px;border-radius:2px;background:var(--kw-line-strong);align-self:center}
 .kw-sheet h2{font-size:20px;font-weight:700}
 .kw-sheet .kw-grid{gap:22px 0}
@@ -196,8 +203,8 @@
 .kw-cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));row-gap:2px;justify-items:center}
 .kw-cal span{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-size:15px;position:relative}
 .kw-cal span.is-head{height:28px;font-size:12px;font-weight:600;color:var(--kw-sub)}
-.kw-cal span.is-out{color:#8A909C}
-.kw-cal span.is-today{background:var(--kw-text);color:#fff;font-weight:700}
+.kw-cal span.is-out{color:var(--kw-mute)}
+.kw-cal span.is-today{background:var(--kw-today);color:#fff;font-weight:700}
 .kw-cal span.is-sel{background:var(--kw-p-soft);color:var(--kw-p);font-weight:700}
 .kw-cal span.has-ev::after{content:"";position:absolute;bottom:5px;width:5px;height:5px;border-radius:50%;background:var(--kw-p)}
 .kw-cal span.is-today.has-ev::after{background:#fff}
@@ -238,7 +245,7 @@ button.kw-row:active,a.kw-row:active{background:var(--kw-soft)}
 /* 下のタブ: 選んだ位置へしるしがすべり、アイコンが小さくはずむ */
 .kw-tabbar{position:relative}
 .kw-tab-ind{position:absolute;top:0;left:4px;width:calc((100% - 8px) / 5);height:3px;display:flex;justify-content:center;pointer-events:none;transition:transform .32s var(--kw-ease),opacity var(--kw-fast) ease}
-.kw-tab-ind::after{content:"";width:28px;height:3px;border-radius:0 0 3px 3px;background:var(--kw-text)}
+.kw-tab-ind::after{content:"";width:28px;height:3px;border-radius:0 0 3px 3px;background:var(--kw-tab-on)}
 @keyframes kw-tab-pop{0%{transform:scale(.82)}60%{transform:scale(1.12)}100%{transform:none}}
 .kw-tab.is-on svg{animation:kw-tab-pop .32s var(--kw-ease) both}
 .kw-tab:active svg{transform:scale(.9)}
@@ -251,12 +258,12 @@ button.kw-row:active,a.kw-row:active{background:var(--kw-soft)}
 /* カレンダーの日付をボタンで置くとき(span と同じ見た目) */
 .kw-cal button{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-size:15px;position:relative;transition:background-color var(--kw-fast) ease,color var(--kw-fast) ease,transform var(--kw-fast) var(--kw-ease)}
 .kw-cal button:active{transform:scale(.9)}
-.kw-cal button.is-out{color:#8A909C}
+.kw-cal button.is-out{color:var(--kw-mute)}
 .kw-cal button.is-sun{color:var(--kw-ng)}
 .kw-cal button.is-sat{color:var(--kw-p)}
-.kw-cal button.is-today{background:var(--kw-text);color:#fff;font-weight:700}
+.kw-cal button.is-today{background:var(--kw-today);color:#fff;font-weight:700}
 .kw-cal button.is-sel{background:var(--kw-p-soft);color:var(--kw-p);font-weight:700}
-.kw-cal button.is-today.is-sel{box-shadow:0 0 0 3px var(--kw-surface),0 0 0 5px var(--kw-p);background:var(--kw-text);color:#fff}
+.kw-cal button.is-today.is-sel{box-shadow:0 0 0 3px var(--kw-surface),0 0 0 5px var(--kw-p);background:var(--kw-today);color:#fff}
 .kw-cal button.has-ev::after{content:"";position:absolute;bottom:5px;width:5px;height:5px;border-radius:50%;background:var(--kw-p)}
 .kw-cal button.is-today.has-ev::after{background:#fff}
 /* 窓の中に置いたまとまり(灰色の面)の行は、左右の余白を保つ */
@@ -267,7 +274,7 @@ button.kw-row:active,a.kw-row:active{background:var(--kw-soft)}
 /* 実際の入力欄(input / textarea)に kw-input を付けたとき */
 input.kw-input,textarea.kw-input{display:block;outline:0;appearance:none;-webkit-appearance:none;transition:box-shadow var(--kw-fast) ease}
 textarea.kw-input{resize:none;line-height:1.6}
-input.kw-input::placeholder,textarea.kw-input::placeholder{color:#9AA0AC}
+input.kw-input::placeholder,textarea.kw-input::placeholder{color:var(--kw-ph)}
 input.kw-input:focus,textarea.kw-input:focus{box-shadow:inset 0 0 0 2px var(--kw-p)}
 /* 表の行の右側に置く入力欄(日付・時刻など) */
 .kw-form-row input{flex:1;min-width:0;border:0;outline:0;background:none;font:inherit;font-size:16px;color:var(--kw-text);text-align:right;height:44px;appearance:none;-webkit-appearance:none}
@@ -287,7 +294,7 @@ input.kw-input:focus,textarea.kw-input:focus{box-shadow:inset 0 0 0 2px var(--kw
 .kw-chips.is-scroll{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
 .kw-chips.is-scroll::-webkit-scrollbar{display:none}
 .kw-search input{flex:1;min-width:0;background:transparent;border:0;outline:0;font:inherit;font-size:16px;color:var(--kw-text);padding:0}
-.kw-search input::placeholder{color:#9AA0AC}
+.kw-search input::placeholder{color:var(--kw-ph)}
 .kw-btn:disabled,.kw-seg > :disabled,.kw-icon-btn:disabled{opacity:.4;cursor:default}
 .kw-press{transition:transform var(--kw-fast) var(--kw-ease)}
 .kw-press:active{transform:scale(.985)}
@@ -308,10 +315,10 @@ button.kw-row{width:100%;text-align:left}
 .kw-mnum{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:12px;flex:none;margin-bottom:1px}
 .kw-mcell.is-sun .kw-mnum{color:var(--kw-ng)}
 .kw-mcell.is-sat .kw-mnum{color:var(--kw-p)}
-.kw-mcell.is-out .kw-mnum{color:#8A909C}
+.kw-mcell.is-out .kw-mnum{color:var(--kw-mute)}
 .kw-mcell.is-sel{background:var(--kw-p-soft)}
 .kw-mcell.is-sel .kw-mnum{color:var(--kw-p);font-weight:700}
-.kw-mcell.is-today .kw-mnum{background:var(--kw-text);color:#fff;font-weight:700}
+.kw-mcell.is-today .kw-mnum{background:var(--kw-today);color:#fff;font-weight:700}
 .kw-mcell.is-today.is-sel .kw-mnum{box-shadow:0 0 0 2px var(--kw-surface),0 0 0 3.5px var(--kw-p)}
 .kw-band{display:block;height:16px;border-radius:4px;border-left:3px solid var(--c);background:color-mix(in srgb,var(--c) 22%,#fff);font-size:10px;line-height:16px;padding:0 3px;white-space:nowrap;overflow:hidden;text-overflow:clip;flex:none;min-width:0;color:#15171C}
 .kw-band.is-done{text-decoration:line-through;opacity:.7}
