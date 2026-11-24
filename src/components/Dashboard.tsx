@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Calendar, ChevronDown, ChevronRight, Bell, LayoutGrid, Newspaper, Users, Settings, LogOut, ArrowLeft, Plus, Folder, BookOpen, Megaphone, X, Check, Trash2, Clock, Loader2, Package, ClipboardList, Building2, Wallet, Home, Menu, FileText, RefreshCw, HardDrive, Mail, ShieldCheck, Eye, KeyRound, SmilePlus } from 'lucide-react';
 import { OrgIcon } from './OrgIcon';
+import { OrgSwitchDropdown } from './OrgSwitchDropdown';
 import { createPortal } from 'react-dom';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useFiscalYears, FiscalYearScreen } from './FiscalYear';
@@ -1348,17 +1349,16 @@ export function Dashboard({
   };
 
   // 共通ヘッダーの部品(会計の一覧でも同じものを使う)
-  // 押せるのは団体名と矢印の部分だけ (残りの余白は押しても何も起きない)
+  // 団体名を押すと、すぐ下に所属団体の一覧が開いてその場で切り替わる (PC 版の左上と同じ中身)
   const orgSwitchButton = (
     <>
-            <button
-              onClick={onBackToOrganizationSelector}
-              aria-label="団体を切り替える"
-              style={{ flex: '0 1 auto', minWidth: 0, display: 'flex', alignItems: 'center', gap: 4, minHeight: 44, textAlign: 'left' }}
-            >
-              <h1 style={{ flex: '0 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{organizationName}</h1>
-              <ChevronDown style={{ width: 20, height: 20, flex: 'none' }} />
-            </button>
+            <OrgSwitchDropdown
+              organizationName={organizationName}
+              organizationId={organizationId}
+              organizations={organizations ?? []}
+              onSwitchOrganization={(id) => { if (onSwitchOrganization) onSwitchOrganization(id); else onBackToOrganizationSelector(); }}
+              onOpenOrganizationSelector={onBackToOrganizationSelector}
+            />
             <span style={{ flex: 1 }} />
     </>
   );
@@ -1665,7 +1665,8 @@ export function Dashboard({
         : { height: isMobile ? `${layoutHeight}px` : '100dvh', backgroundColor: 'var(--t-bg, #F3F4F6)' }}
     >
       {/* 共通ヘッダー(新デザイン)。メニューでは画面名、それ以外は団体名(押すと団体の切り替え) */}
-      <div className="kw flex-shrink-0" style={isPc ? { display: 'none' } : undefined}>
+      {/* 団体名のメニューがヘッダーの下へ開くので、はみ出しを切らずに本文より手前に置く */}
+      <div className="kw flex-shrink-0" style={isPc ? { display: 'none' } : { overflow: 'visible', zIndex: 20 }}>
         <header className="kw-top">
           {activeTab === 'more' ? (
             <h1>メニュー</h1>
