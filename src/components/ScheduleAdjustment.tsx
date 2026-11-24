@@ -14,6 +14,7 @@ import { PcMenuButton } from './PcMenuButton';
 import { ConfirmDialog } from './ConfirmDialog';
 import { MemberSearchInput, useMemberSearch } from './MemberSearchInput';
 import { kwToast } from '../utils/kwToast';
+import { TimeField, TimeRangeField } from './TimePicker';
 import {
   ScheduleResultsMatrix, ScheduleResponseForm, ScheduleComments, ScheduleSheet, ResponseDetail, CandidateBreakdown,
   responseActionIcons, Candidate, PollResponse, Mark,
@@ -1137,12 +1138,7 @@ function PollEditor({ mode, initial, responses, organizationId, members, current
           <div className="kw-label">候補日時<span className="kw-req">*</span></div>
           <div className="kw-card" style={{ gap: 10, padding: '14px 16px' }}>
             <span className="kw-sub" style={{ fontSize: 13 }}>時刻を決めてから、カレンダーの日付を押します（時刻は空でもかまいません）</span>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <input type="time" className="kw-input" value={start} onChange={(e) => setStart(e.target.value)} aria-label="始まりの時刻" style={{ flex: 1, minWidth: 0, height: 48, padding: "0 12px" }} />
-              <span className="kw-sub">〜</span>
-              <input type="time" className="kw-input" value={end} onChange={(e) => setEnd(e.target.value)} aria-label="終わりの時刻" style={{ flex: 1, minWidth: 0, height: 48, padding: "0 12px" }} />
-              {(start || end) && <button type="button" className="kw-icon-btn" style={{ background: 'var(--kw-soft)', flex: 'none' }} aria-label="時刻を消す" onClick={() => { setStart(''); setEnd(''); }}><X /></button>}
-            </div>
+            <TimeRangeField start={start} end={end} onChange={(s, e) => { setStart(s); setEnd(e); }} clearable placeholder="なし" />
           </div>
           <CandidateCalendar month={calMonth} onMonthChange={setCalMonth} timesByDate={timesByDate} current={current} onPick={pickDate} />
         </div>
@@ -1178,7 +1174,7 @@ function PollEditor({ mode, initial, responses, organizationId, members, current
           {useDeadline && (
             <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
               <input type="date" className="kw-input" value={dlDate} min={toDateKey(new Date())} onChange={(e) => setDlDate(e.target.value)} aria-label="締切日" style={{ flex: 3, minWidth: 0 }} />
-              <input type="time" className="kw-input" value={dlTime} onChange={(e) => setDlTime(e.target.value || '23:59')} aria-label="締切の時刻" style={{ flex: 2, minWidth: 0 }} />
+              <TimeField value={dlTime} onChange={(v) => setDlTime(v || '23:59')} label="締切の時刻" style={{ flex: 2, minWidth: 0 }} />
             </div>
           )}
         </div>
@@ -1325,10 +1321,8 @@ function AddToCalendarScreen({ organizationId, pollTitle, pollDescription, candi
         <div className="kw-field">
           <div className="kw-label">日時<span className="kw-req">*</span></div>
           <input type="date" className="kw-input" value={date} onChange={(e) => setDate(e.target.value)} aria-label="日付" />
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
-            <input type="time" className="kw-input" value={start} onChange={(e) => setStart(e.target.value)} aria-label="始まりの時刻" style={{ flex: 1, minWidth: 0 }} />
-            <span className="kw-sub">〜</span>
-            <input type="time" className="kw-input" value={end} onChange={(e) => setEnd(e.target.value)} aria-label="終わりの時刻" style={{ flex: 1, minWidth: 0 }} />
+          <div style={{ display: 'flex', marginTop: 8 }}>
+            <TimeRangeField start={start} end={end} onChange={(s, e) => { setStart(s); setEnd(e); }} surface="surface" />
           </div>
         </div>
         <div className="kw-field">
