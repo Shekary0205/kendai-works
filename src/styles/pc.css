@@ -229,3 +229,62 @@ html.pc-layout .kw-full.is-wide > div{max-width:none !important}
 .kw-drop button:hover{background:var(--kw-fill)}
 .kw-drop button.is-danger,.kw-drop button.is-danger svg{color:var(--kw-ng)}
 @keyframes kw-drop-in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+
+/* ===== 会計を1画面にまとめる(.pc-accws)。上に全体の残高、下に2列。列の中だけが送れる ===== */
+.pc-accws{display:flex !important;flex-direction:column;gap:14px;height:max(calc(100vh - 88px),560px);max-width:1320px;margin:0 auto;padding:12px 32px 16px;overflow:hidden !important}
+.pc-accws > .pc-acc-head{padding:0;flex:none}
+.pc-accws > .pc-acc-head .kw-btn{height:44px;font-size:14px;padding:0 18px}
+.pc-accws > .kw-note{flex:none}
+.pc-accws-sum{flex:none;flex-direction:row !important;align-items:center;flex-wrap:wrap;gap:8px 36px !important;padding:14px 24px !important}
+.pc-accws-sum > div:not(.kw-bar){display:flex;flex-direction:column}
+.pc-accws-sum span{font-size:12px;color:var(--kw-sub)}
+.pc-accws-sum b{font-size:19px;font-weight:700;line-height:1.25;font-variant-numeric:tabular-nums}
+.pc-accws-sum b.is-big{font-size:28px}
+.pc-accws-sum .kw-bar{flex:1 1 140px;min-width:120px}
+.pc-accws-todo{display:flex;gap:6px;flex-wrap:wrap}
+.pc-accws-todo .kw-pill{height:28px;font-size:12px}
+.pc-accws-todo .kw-pill.is-wait{color:var(--kw-wait)}.pc-accws-todo .kw-pill.is-info{color:var(--kw-p)}
+.pc-accws-cols{flex:1;min-height:0;display:grid;grid-template-columns:clamp(300px,30%,380px) minmax(0,1fr);gap:16px}
+.pc-accws-pane{background:var(--kw-surface);border-radius:var(--kw-r);box-shadow:var(--kw-shadow);border:var(--kw-edge);display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
+.pc-accws-ph{display:flex;align-items:center;gap:10px;padding:14px 18px 10px;flex:none;min-height:60px}
+.pc-accws-ph h2{font-size:17px;font-weight:700;min-width:0}
+.pc-accws-ph small{font-size:13px;color:var(--kw-sub);white-space:nowrap}
+.pc-accws-ph .kw-btn.is-sm{height:36px;font-size:13px;padding:0 14px;flex:none}
+.pc-accws-ph.is-detail{border-bottom:1px solid var(--kw-line);padding-bottom:14px}
+.pc-accws-ph.is-detail h2{font-size:19px}
+.pc-accws-tools{display:flex;flex-direction:column;gap:8px;padding:0 18px 12px;flex:none}
+.pc-accws-tools .kw-expense-search{background:var(--kw-soft)}
+.pc-accws-tools .kw-chip{height:34px;font-size:13px;padding:0 12px}
+.pc-accws-scroll{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
+.pc-accws-b{display:flex;flex-direction:column;gap:5px;width:100%;text-align:left;padding:11px 18px;border-top:1px solid var(--kw-line)}
+.pc-accws-b:hover{background:var(--pc-hover,var(--kw-soft))}
+.pc-accws-b.is-on{background:var(--kw-p-soft);box-shadow:inset 3px 0 0 var(--kw-p)}
+.pc-accws-b-top{display:flex;align-items:baseline;gap:10px}
+.pc-accws-b-top b{flex:1;min-width:0;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pc-accws-b-top em{font-style:normal;font-weight:700;flex:none}
+.pc-accws-b-sub{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--kw-sub);min-width:0}
+.pc-accws-b .kw-bar{height:4px}
+.pc-tbl.is-dense{font-size:14px}
+.pc-tbl.is-dense th{padding:9px 14px;font-size:12px;background:var(--kw-soft);border-top:1px solid var(--kw-line);position:sticky;top:0;z-index:1}
+.pc-tbl.is-dense td{padding:6px 14px;height:46px}
+.pc-tbl.is-dense tbody tr:last-child td{border-bottom:1px solid var(--kw-line)}
+/* 右の詳細: 見出しと下のボタンは動かず、中だけ送れる。業務フローは横1列 */
+.pc-accws-detail > .kw-body{display:block;columns:auto;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:16px 20px 4px !important;max-width:none !important}
+html.pc-layout .pc-accws-colwrap{columns:2;column-gap:20px}
+html.pc-layout .pc-accws-colwrap > *{break-inside:avoid;margin-bottom:16px}
+html.pc-layout .pc-accws-colwrap > .kw-card{background:var(--kw-soft)}
+.pc-accws-detail .kw-sec > .kw-card,.pc-accws-detail .kw-sec > .kw-group{background:var(--kw-soft)}
+.pc-accws-detail > .kw-actionbar{position:static !important;background:none !important;border-top:1px solid var(--kw-line);padding:12px 20px !important;flex:none;max-width:none !important}
+.pc-accws-detail > .kw-actionbar > *{flex:0 1 200px;height:46px;font-size:15px}
+html.pc-layout .pc-accws-flow{margin-bottom:12px}
+html.pc-layout .pc-accws-flow > .kw-sec-h{display:none}
+html.pc-layout .pc-accws-flow > .kw-card{background:none !important;padding:4px 0 8px !important}
+html.pc-layout .pc-accws-flow .kw-steps{flex-direction:row;align-items:flex-start}
+html.pc-layout .pc-accws-flow .kw-step{flex:1 1 0;flex-direction:column;align-items:center;gap:6px;text-align:center !important;min-width:0;position:relative;padding:4px 2px;border-radius:12px}
+html.pc-layout .pc-accws-flow button.kw-step:hover{background:var(--kw-soft)}
+html.pc-layout .pc-accws-flow .kw-step-mark{flex-direction:row;width:100%;justify-content:center}
+html.pc-layout .pc-accws-flow .kw-step-line{position:absolute;top:15px;left:calc(50% + 14px);width:calc(100% - 28px);height:2px;min-height:0;flex:none}
+html.pc-layout .pc-accws-flow .kw-step-body{display:flex;flex-direction:column;align-items:center;font-size:13px;padding:0}
+html.pc-layout .pc-accws-flow .kw-step-body span{font-size:11px;color:var(--kw-sub)}
+@media (max-width:1180px){.pc-accws-cols{grid-template-columns:260px minmax(0,1fr)}html.pc-layout .pc-accws-colwrap{columns:1}}
+html.pc-layout .pc-accws-colwrap{display:block}

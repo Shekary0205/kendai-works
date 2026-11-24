@@ -320,6 +320,8 @@ export function AccountingManagement({
   const [searchRetry, setSearchRetry] = useState(0);
   const searchScope = `${organizationId}:${currentUserId}`;
   const searchingExpenses = expenseQuery.trim().length > 0;
+  // PCの会計は最初から全部の支出伺いを右に出すので、検索していなくても一覧を取る
+  const wantAllExpenses = searchingExpenses || isPc;
 
   const [loading, setLoading] = useState(initialBudgetItems.length === 0);
   const [submitting, setSubmitting] = useState(false);
@@ -533,7 +535,7 @@ export function AccountingManagement({
   // 入力開始時に一覧を取得し、以後の入力は手元で即時に絞り込む。
   // 詳細から戻った際は再取得し、承認・編集・削除後の結果を反映する。
   useEffect(() => {
-    if (view !== 'list' || !searchingExpenses) return;
+    if (view !== 'list' || !wantAllExpenses) return;
     let cancelled = false;
     const controller = new AbortController();
     setSearchData(null);
@@ -550,7 +552,7 @@ export function AccountingManagement({
       }
     })();
     return () => { cancelled = true; controller.abort(); };
-  }, [apiBase, searchScope, view, searchingExpenses, searchRetry]);
+  }, [apiBase, searchScope, view, wantAllExpenses, searchRetry]);
 
   // カテゴリ（ラベル）一覧取得（キャッシュファースト）
   const categoriesUrl = `${apiBase}/categories`;
@@ -1924,12 +1926,13 @@ export function AccountingManagement({
     setView('budgetDetail');
   };
 
-  const openExpenseDetail = async (expense: ExpenseRequest) => {
+  // replace: PCで詳細を開いたまま別の支出伺いに切り替えるとき(履歴は積まない)
+  const openExpenseDetail = async (expense: ExpenseRequest, replace = false) => {
     // 1) まずは既存データで即座に詳細画面へ遷移（フリーズ感を避ける）
     setSelectedExpense(expense);
     setShowSettlementForm(false);
     setShowReceipts(false);
-    pushAccViewState('expenseDetail');
+    if (!replace) pushAccViewState('expenseDetail');
     setView('expenseDetail');
     setDetailLoading(true);
     // 2) バックグラウンドで最新の詳細 (receipts 等を含む) を取得
@@ -2564,7 +2567,7 @@ export function AccountingManagement({
   const orgUsageRate = orgTotalBudget > 0 ? Math.round((orgTotalSpent / orgTotalBudget) * 100) : 0;
 
   // ===== ビュー: 予算項目一覧 =====
-  if (view === 'list') {
+  // 予算項目の窓と会計設定の窓。スマホは一覧の画面で、PCは会計の1画面のどこからでも開く
     const sheetItem = budgetSheet ? (budgetItems.find(b => b.id === budgetSheet.id) || budgetSheet) : null;
     const canAct = isAccountant || isAdmin;
     // 過去の年度では、年度をまたいで途中のまま残った予算項目だけ進められる
@@ -2576,6 +2579,337 @@ export function AccountingManagement({
       || (isAdmin && item.status === 'delete_requested' && budgetActionAllowed(item, 'reject-delete'))
       || (canAct && !readOnlyYear)
     );
+  const renderListModals = () => (
+    <>
+        {/* 予算項目の操作（承認・却下・削除申請・削除承認） */}
+        {budgetSheetModal.render && sheetItem && createPortal(
+          <div className={`kw${budgetSheetModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'transparent' }}>
+            <button className="kw-scrim" aria-label="閉じる" onClick={budgetSheetModal.requestClose} />
+            <div className="kw-sheet" style={{ gap: 16, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+              <span className="kw-grab" />
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+                <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start' }}>
+                  {sheetItem.status !== 'approved' && statusBadge(sheetItem.status)}
+                  <h2 style={{ overflowWrap: 'anywhere' }}>{sheetItem.name}</h2>
+                </div>
+                <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={budgetSheetModal.requestClose}><X /></button>
+              </div>
+              <div className="kw-card" style={{ background: 'var(--kw-soft)', gap: 12 }}>
+                {accKv('予算額', formatCurrency(sheetItem.budget_amount))}
+                {sheetItem.status === 'approved' && accKv('支出済', formatCurrency(sheetItem.spent_amount))}
+                {sheetItem.status === 'approved' && accKv('残高', formatCurrency(sheetItem.remaining))}
+                {sheetItem.created_by_name && accKv('登録者', sheetItem.created_by_name)}
+                {sheetItem.status === 'delete_requested' && sheetItem.delete_requested_by_name && accKv('削除申請', sheetItem.delete_requested_by_name)}
+              </div>
+              {sheetItem.description && <p style={{ fontSize: 15, lineHeight: 1.8, whiteSpace: 'pre-wrap', padding: '0 4px' }}>{sheetItem.description}</p>}
+
+              {canAct && sheetItem.status === 'pending' && budgetActionAllowed(sheetItem, 'approve') && isOwnBlocked(sheetItem.created_by) && (
+                <p className="kw-sub" style={{ padding: '0 4px' }}>他の担当者の承認待ち</p>
+              )}
+              {canAct && sheetItem.status === 'pending' && budgetActionAllowed(sheetItem, 'approve') && !isOwnBlocked(sheetItem.created_by) && (
+                <div style={{ display: 'flex', gap: 10 }}>
+                  <button className="kw-btn is-secondary" style={{ flex: 1 }} onClick={() => { setBudgetSheet(null); handleBudgetAction(sheetItem.id, 'reject'); }}>却下</button>
+                  <button className="kw-btn is-primary" style={{ flex: 1 }} onClick={() => { setBudgetSheet(null); handleBudgetAction(sheetItem.id, 'approve'); }}>承認</button>
+                </div>
+              )}
+              {canAct && (sheetItem.status === 'approved' || sheetItem.status === 'rejected') && budgetActionAllowed(sheetItem, 'request-delete') && (
+                <button className="kw-btn is-danger" onClick={() => { setBudgetSheet(null); handleBudgetRequestDelete(sheetItem.id); }}>
+                  <Trash2 />削除申請
+                </button>
+              )}
+              {isAdmin && sheetItem.status === 'delete_requested' && budgetActionAllowed(sheetItem, 'reject-delete') && (
+                <div style={{ display: 'flex', gap: 10 }}>
+                  <button className="kw-btn is-secondary" style={{ flex: 1 }} onClick={() => { setBudgetSheet(null); handleBudgetDeleteAction(sheetItem.id, 'reject-delete'); }}>却下</button>
+                  {!isOwnDeleteBlocked(sheetItem.delete_requested_by) && (
+                    <button className="kw-btn is-danger" style={{ flex: 1 }} onClick={() => { setBudgetSheet(null); handleBudgetDeleteAction(sheetItem.id, 'approve-delete'); }}>削除承認</button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        , document.body)}
+
+        {/* 会計設定（管理者・会計担当）: カテゴリ（ラベル）管理と予算項目登録 */}
+        {settingsModal.render && canManageCategories && createPortal(
+          <div className={`kw${settingsModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'transparent' }}>
+            <button className="kw-scrim" aria-label="閉じる" onClick={settingsModal.requestClose} />
+            <div className="kw-sheet" style={{ height: '90vh', gap: 16, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
+              <span className="kw-grab" />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
+                {settingsPage !== 'home' && (
+                  <button type="button" className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="設定トップに戻る" onClick={() => setSettingsPage('home')}><ChevronLeft /></button>
+                )}
+                <h2 style={{ flex: 1 }}>{settingsPage === 'addBudget' ? '予算項目登録' : settingsPage === 'categories' ? 'カテゴリ' : '会計設定'}</h2>
+                <button type="button" className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={settingsModal.requestClose}><X /></button>
+              </div>
+
+              {settingsPage === 'addBudget' ? (
+                /* 予算項目登録フォーム（管理者のみ） */
+                <>
+                  <div className="kw-scroll kw-enter" style={{ flex: 1 }}>
+                    <input type="text" className="kw-input" value={budgetForm.name} onChange={(e) => setBudgetForm({ ...budgetForm, name: e.target.value })} placeholder="項目名" aria-label="項目名" />
+                    <textarea className="kw-input" value={budgetForm.description} onChange={(e) => setBudgetForm({ ...budgetForm, description: e.target.value })} placeholder="予算説明" aria-label="予算説明" style={{ height: 120, padding: '16px 18px', resize: 'none', lineHeight: 1.7 }} />
+                    <div className="kw-form">
+                      <div className="kw-form-row">
+                        <label>予算金額</label>
+                        <span style={{ color: 'var(--kw-sub)', marginLeft: 'auto' }}>¥</span>
+                        <input type="number" inputMode="numeric" aria-label="予算金額" value={budgetForm.budgetAmount} onChange={(e) => setBudgetForm({ ...budgetForm, budgetAmount: e.target.value })} placeholder="0" min="0" style={{ flex: 'none', width: 140 }} />
+                      </div>
+                    </div>
+                  </div>
+                  <button type="button" className="kw-btn is-primary" style={{ flex: 'none' }} onClick={handleCreateBudget} disabled={submitting}>
+                    {submitting ? '登録中...' : '予算項目を登録'}
+                  </button>
+                </>
+              ) : settingsPage === 'categories' ? (
+                <div className="kw-scroll kw-enter" style={{ flex: 1 }}>
+                  {/* 追加: 名前 ＋ 色 */}
+                  <div className="kw-card" style={{ background: 'var(--kw-soft)', gap: 14 }}>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <input
+                        type="text"
+                        className="kw-input"
+                        value={newCategoryName}
+                        onChange={(e) => setNewCategoryName(e.target.value)}
+                        onKeyDown={(e) => {
+                          // IME の変換確定 Enter（isComposing / keyCode 229）では送信しない。処理中の連打も無視
+                          if (e.key === 'Enter' && !(e.nativeEvent as any).isComposing && e.keyCode !== 229) {
+                            e.preventDefault();
+                            if (newCategoryName.trim() && !addingCategory) handleAddCategory();
+                          }
+                        }}
+                        placeholder="新しいカテゴリ名"
+                        aria-label="新しいカテゴリ名"
+                        maxLength={30}
+                        style={{ background: 'var(--kw-surface)', height: 48, flex: 1, minWidth: 0 }}
+                      />
+                      <button type="button" className="kw-btn is-primary is-sm" style={{ height: 48, flex: 'none' }} onClick={handleAddCategory} disabled={addingCategory || !newCategoryName.trim()}>
+                        {addingCategory ? <Loader2 className="animate-spin" /> : <Plus />}
+                        追加
+                      </button>
+                    </div>
+                    <CategoryColorPicker value={newCategoryColor} onChange={setNewCategoryColor} />
+                    <div><CategoryChip name={newCategoryName.trim() || 'カテゴリ名'} color={newCategoryColor} /></div>
+                  </div>
+
+                  {/* カテゴリ一覧（編集・削除） */}
+                  <div className="kw-group">
+                    {categories.length === 0 && (
+                      <div className="kw-row"><span className="kw-row-main"><span>カテゴリがありません</span></span></div>
+                    )}
+                    {categories.map((cat) => (
+                      editingCategoryId === cat.id ? (
+                        <div key={cat.id} className="kw-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 12, paddingTop: 16, paddingBottom: 16 }}>
+                          <input
+                            type="text"
+                            className="kw-input"
+                            value={editCategoryName}
+                            onChange={(e) => setEditCategoryName(e.target.value)}
+                            onKeyDown={(e) => {
+                              // IME の変換確定 Enter（isComposing / keyCode 229）では保存しない。処理中の連打も無視
+                              if (e.key === 'Enter' && !(e.nativeEvent as any).isComposing && e.keyCode !== 229) {
+                                e.preventDefault();
+                                if (editCategoryName.trim() && !savingCategory) handleSaveCategory();
+                              }
+                              if (e.key === 'Escape') { e.preventDefault(); cancelEditCategory(); }
+                            }}
+                            maxLength={30}
+                            placeholder="カテゴリ名"
+                            aria-label="カテゴリ名"
+                            style={{ background: 'var(--kw-surface)', height: 48 }}
+                            autoFocus
+                          />
+                          <CategoryColorPicker value={editCategoryColor} onChange={setEditCategoryColor} />
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <span style={{ flex: 1, minWidth: 0 }}><CategoryChip name={editCategoryName.trim() || cat.name} color={editCategoryColor} /></span>
+                            <button type="button" className="kw-btn is-white is-sm" style={{ height: 40 }} onClick={cancelEditCategory} disabled={savingCategory}>キャンセル</button>
+                            <button type="button" className="kw-btn is-primary is-sm" style={{ height: 40 }} onClick={handleSaveCategory} disabled={savingCategory || !editCategoryName.trim()}>
+                              {savingCategory && <Loader2 className="animate-spin" />}
+                              保存
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div key={cat.id} className="kw-row" style={{ minHeight: 56, paddingRight: 6 }}>
+                          <span className="kw-row-main" style={{ alignItems: 'flex-start' }}><CategoryChip name={cat.name} color={cat.color} /></span>
+                          <button type="button" className="kw-icon-btn is-bare" aria-label={`${cat.name} を編集`} style={{ color: '#6B7280' }} onClick={() => startEditCategory(cat)} disabled={deletingCategoryId === cat.id}>
+                            <Pencil style={{ width: 20, height: 20 }} />
+                          </button>
+                          <button type="button" className="kw-icon-btn is-bare" aria-label={`${cat.name} を削除`} style={{ color: 'var(--kw-ng)' }} onClick={() => handleDeleteCategory(cat)} disabled={deletingCategoryId === cat.id}>
+                            {deletingCategoryId === cat.id ? <Loader2 className="animate-spin" style={{ width: 20, height: 20 }} /> : <Trash2 style={{ width: 20, height: 20 }} />}
+                          </button>
+                        </div>
+                      )
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="kw-scroll kw-back" style={{ flex: 1 }}>
+                  <div className="kw-group">
+                    {/* 予算項目登録（管理者のみ。会計担当は承認側なので登録ボタンは出さない） */}
+                    {isAdmin && (
+                      <button type="button" className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => setSettingsPage('addBudget')}>
+                        <span className="kw-row-main"><b>予算項目登録</b></span>
+                        <ChevronRight style={{ width: 18, height: 18, color: '#A3A9B5' }} />
+                      </button>
+                    )}
+                    <button type="button" className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => setSettingsPage('categories')}>
+                      <span className="kw-row-main"><b>カテゴリ</b></span>
+                      <span className="kw-sub kw-num" style={{ fontSize: 14 }}>{categories.length}</span>
+                      <ChevronRight style={{ width: 18, height: 18, color: '#A3A9B5' }} />
+                    </button>
+                  </div>
+                  {/* 協賛金領収書の番号（藤龍祭のみ） */}
+                  {receiptsEnabled && <ReceiptNumberSettings apiBase={apiBase} fiscalYear={fiscal?.available ? fiscal.currentYear : null} />}
+                </div>
+              )}
+            </div>
+          </div>
+        , document.body)}
+    </>
+  );
+
+  // ===== PC: 会計を1画面にまとめる(上に全体の残高、左に予算項目または支出伺いの一覧、右に表または詳細) =====
+  const pcTodo = budgetItems.reduce((acc, b) => (b.status === 'approved' ? {
+    pending: acc.pending + (b.pending_count || 0),
+    settlement: acc.settlement + (b.settlement_pending_count || 0),
+    review: acc.review + (b.settlement_review_count || 0),
+    budget: acc.budget,
+  } : { ...acc, budget: acc.budget + (b.status === 'pending' ? 1 : 0) }), { pending: 0, settlement: 0, review: 0, budget: 0 });
+  // PCでは予算項目を選び直しても履歴を積まない(戻るは1回で会計の最初に戻る)
+  const openBudgetOnPc = (item: BudgetItem) => {
+    if (view !== 'budgetDetail') { openBudgetDetail(item); return; }
+    if (selectedBudget?.id === item.id) return;
+    setSelectedBudget(item);
+    setDetailCategoryFilter('all');
+    setDetailExpenseQuery('');
+    setDetailExpenses([]);
+    fetchBudgetDetail(item.id);
+  };
+  const renderPcShell = (left: React.ReactNode, right: React.ReactNode) => (
+    <div ref={scrollMemoryRef} key="acc-pc" className="kw pc-accws" style={{ background: 'transparent' }}>
+      <header className="pc-acc-head">
+        <h1>会計</h1>
+        {canManageCategories && (
+          <button type="button" className="kw-btn is-secondary" style={{ background: 'var(--kw-surface)' }} onClick={() => { setSettingsPage('home'); setShowSettingsModal(true); }}>
+            <Settings />会計設定
+          </button>
+        )}
+        <button type="button" className="kw-btn is-secondary" style={{ background: 'var(--kw-surface)' }} onClick={openIncomeList}>収入</button>
+        {!readOnlyYear && (
+          <button type="button" className="kw-btn is-primary" onClick={() => { pushAccViewState('addExpense'); setView('addExpense'); }}><Plus />支出伺い登録</button>
+        )}
+      </header>
+      <PastYearNote fiscal={fiscal} onOpen={onOpenFiscalYear} label="新しい登録はできません" />
+      <div className="kw-card pc-accws-sum">
+        <div><span>残高</span><b className="is-big" style={{ color: orgRemaining < 0 ? 'var(--kw-ng)' : undefined }}>¥{orgRemaining.toLocaleString()}</b></div>
+        <div><span>支出済</span><b>¥{orgTotalSpent.toLocaleString()}</b></div>
+        <div><span>予算</span><b>¥{orgTotalBudget.toLocaleString()}</b></div>
+        <div className="kw-bar"><i style={{ width: `${Math.min(100, orgUsageRate)}%`, background: orgTotalSpent > orgTotalBudget ? 'var(--kw-ng)' : undefined }} /></div>
+        <span className="pc-accws-todo">
+          {pcTodo.budget > 0 && <span className="kw-pill is-wait">予算項目の承認待ち {pcTodo.budget}件</span>}
+          {pcTodo.pending > 0 && <span className="kw-pill is-wait">承認待ち {pcTodo.pending}件</span>}
+          {pcTodo.settlement > 0 && <span className="kw-pill is-info">決算待ち {pcTodo.settlement}件</span>}
+          {pcTodo.review > 0 && <span className="kw-pill is-wait">決算承認待ち {pcTodo.review}件</span>}
+        </span>
+      </div>
+      <div className="pc-accws-cols">
+        <aside className="pc-accws-pane">{left}</aside>
+        {right}
+      </div>
+      {renderListModals()}
+    </div>
+  );
+  // 左の列: 予算項目。選んだ項目の支出伺いが右に出る
+  const renderPcBudgets = () => (
+    <>
+      <div className="pc-accws-ph"><h2>予算項目</h2><small>{budgetItems.length}件</small></div>
+      <div className="pc-accws-scroll">
+        {loading ? (
+          <div style={{ display: 'grid', placeItems: 'center', padding: 32, color: 'var(--kw-sub)' }}><Loader2 className="animate-spin" /></div>
+        ) : budgetItems.length === 0 ? (
+          <p className="kw-sub" style={{ padding: '12px 18px' }}>予算項目がありません</p>
+        ) : (
+          <>
+            <button type="button" className={`pc-accws-b${view === 'list' ? ' is-on' : ''}`} aria-pressed={view === 'list'} onClick={() => { if (view !== 'list') window.history.back(); }}>
+              <span className="pc-accws-b-top"><b>すべての予算項目</b><em className="kw-num">¥{orgRemaining.toLocaleString()}</em></span>
+              <span className="pc-accws-b-sub kw-num">予算 ¥{orgTotalBudget.toLocaleString()} ・ 支出済 ¥{orgTotalSpent.toLocaleString()}</span>
+            </button>
+            {budgetItems.map((item) => {
+              const clickable = item.status === 'approved' || item.status === 'delete_requested';
+              const badges = budgetItemBadges(item);
+              const on = view !== 'list' && selectedBudget?.id === item.id;
+              const rate = item.budget_amount > 0 ? Math.min(100, Math.round((item.spent_amount / item.budget_amount) * 100)) : 0;
+              return (
+                <button key={item.id} type="button" className={`pc-accws-b${on ? ' is-on' : ''}`} aria-pressed={on} onClick={() => (clickable ? openBudgetOnPc(item) : setBudgetSheet(item))}>
+                  <span className="pc-accws-b-top">
+                    <b>{item.name}</b>
+                    <em className="kw-num" style={{ color: item.status !== 'approved' ? 'var(--kw-sub)' : item.remaining < 0 ? 'var(--kw-ng)' : undefined }}>{formatCurrency(item.status === 'approved' ? item.remaining : item.budget_amount)}</em>
+                  </span>
+                  <span className="pc-accws-b-sub kw-num">
+                    {item.status === 'approved' ? `予算 ${formatCurrency(item.budget_amount)} ・ 支出済 ${formatCurrency(item.spent_amount)}` : `予算 ${formatCurrency(item.budget_amount)}`}
+                  </span>
+                  {badges && <span style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>{badges}</span>}
+                  {item.status === 'approved' && <span className="kw-bar"><i style={{ width: `${rate}%`, background: item.remaining < 0 ? 'var(--kw-ng)' : undefined }} /></span>}
+                </button>
+              );
+            })}
+          </>
+        )}
+      </div>
+    </>
+  );
+  // 右の表: 支出伺い。行を詰めて1画面に多く出す
+  const renderPcExpenseTable = (rows: ExpenseRequest[], withBudget: boolean) => (
+    <table className="pc-tbl is-dense">
+      <thead>
+        <tr><th>件名</th>{withBudget ? <th>予算項目</th> : <th>カテゴリ</th>}<th>申請者</th><th>登録日</th><th>状態</th><th className="is-num">金額</th><th className="is-num">残金</th></tr>
+      </thead>
+      <tbody>
+        {rows.map((expense) => {
+          const cat = resolveCategory(expense);
+          const remaining = expenseRemaining(expense);
+          return (
+            <tr key={expense.id} role="button" tabIndex={0} onClick={() => openExpenseDetail(expense)} onKeyDown={(e) => { if (e.key === 'Enter') openExpenseDetail(expense); }}>
+              <td className="is-grow"><b className="kw-ellip" style={{ display: 'block' }}>{expense.title}</b></td>
+              {withBudget && <td><span className="kw-ellip" style={{ display: 'block', maxWidth: 160 }}>{expense.budget_item_name}</span></td>}
+              {!withBudget && <td>{cat && <CategoryChip name={cat.name} color={cat.color} />}</td>}
+              <td className="is-nowrap">{expense.created_by_name}</td>
+              <td className="is-nowrap">{formatDate(expense.created_at)}</td>
+              <td>{expenseStatusBadge(expense)}</td>
+              <td className="is-num"><b>{formatCurrency(expense.amount)}</b></td>
+              <td className="is-num" style={{ fontWeight: 700, color: remaining !== null && remaining < 0 ? 'var(--kw-ng)' : 'var(--kw-ok)' }}>{remaining !== null ? formatCurrency(remaining) : ''}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+  if (isPc && view === 'list') {
+    const ready = !searchError && searchData?.scope === searchScope;
+    const matches = ready ? searchData!.expenses.filter(e => matchesExpenseSearch(e, expenseQuery)) : [];
+    return renderPcShell(renderPcBudgets(), (
+      <section className="pc-accws-pane">
+        <div className="pc-accws-ph"><h2>すべての支出伺い</h2>{ready && <small>{matches.length}件</small>}</div>
+        <div className="pc-accws-tools"><ExpenseSearchInput value={expenseQuery} onChange={setExpenseQuery} /></div>
+        <div className="pc-accws-scroll">
+          {searchError ? (
+            <div className="kw-row" role="alert">
+              <span className="kw-row-main"><b>支出伺いを取得できませんでした</b></span>
+              <button type="button" className="kw-btn is-tonal is-sm" style={{ height: 40 }} onClick={() => setSearchRetry(n => n + 1)}>再試行</button>
+            </div>
+          ) : !ready ? (
+            <div role="status" aria-label="読み込み中" style={{ display: 'grid', placeItems: 'center', padding: 32, color: 'var(--kw-sub)' }}><Loader2 className="animate-spin" /></div>
+          ) : matches.length === 0 ? (
+            <p className="kw-sub" role="status" style={{ padding: '12px 18px' }}>{searchingExpenses ? '該当する支出伺いはありません' : '支出伺いはまだありません'}</p>
+          ) : renderPcExpenseTable(matches, true)}
+        </div>
+      </section>
+    ));
+  }
+
+
+  if (view === 'list') {
     return (
       <div ref={scrollMemoryRef} key="acc-list" className="kw kw-enter" style={isPc ? { ...accRoot, maxWidth: 1240, padding: '18px 16px 0' } : accRoot}>
         {isPc ? (
@@ -2762,191 +3096,7 @@ export function AccountingManagement({
           )}
         </main>
 
-        {/* 予算項目の操作（承認・却下・削除申請・削除承認） */}
-        {budgetSheetModal.render && sheetItem && createPortal(
-          <div className={`kw${budgetSheetModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'transparent' }}>
-            <button className="kw-scrim" aria-label="閉じる" onClick={budgetSheetModal.requestClose} />
-            <div className="kw-sheet" style={{ gap: 16, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
-              <span className="kw-grab" />
-              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
-                <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start' }}>
-                  {sheetItem.status !== 'approved' && statusBadge(sheetItem.status)}
-                  <h2 style={{ overflowWrap: 'anywhere' }}>{sheetItem.name}</h2>
-                </div>
-                <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={budgetSheetModal.requestClose}><X /></button>
-              </div>
-              <div className="kw-card" style={{ background: 'var(--kw-soft)', gap: 12 }}>
-                {accKv('予算額', formatCurrency(sheetItem.budget_amount))}
-                {sheetItem.status === 'approved' && accKv('支出済', formatCurrency(sheetItem.spent_amount))}
-                {sheetItem.status === 'approved' && accKv('残高', formatCurrency(sheetItem.remaining))}
-                {sheetItem.created_by_name && accKv('登録者', sheetItem.created_by_name)}
-                {sheetItem.status === 'delete_requested' && sheetItem.delete_requested_by_name && accKv('削除申請', sheetItem.delete_requested_by_name)}
-              </div>
-              {sheetItem.description && <p style={{ fontSize: 15, lineHeight: 1.8, whiteSpace: 'pre-wrap', padding: '0 4px' }}>{sheetItem.description}</p>}
-
-              {canAct && sheetItem.status === 'pending' && budgetActionAllowed(sheetItem, 'approve') && isOwnBlocked(sheetItem.created_by) && (
-                <p className="kw-sub" style={{ padding: '0 4px' }}>他の担当者の承認待ち</p>
-              )}
-              {canAct && sheetItem.status === 'pending' && budgetActionAllowed(sheetItem, 'approve') && !isOwnBlocked(sheetItem.created_by) && (
-                <div style={{ display: 'flex', gap: 10 }}>
-                  <button className="kw-btn is-secondary" style={{ flex: 1 }} onClick={() => { setBudgetSheet(null); handleBudgetAction(sheetItem.id, 'reject'); }}>却下</button>
-                  <button className="kw-btn is-primary" style={{ flex: 1 }} onClick={() => { setBudgetSheet(null); handleBudgetAction(sheetItem.id, 'approve'); }}>承認</button>
-                </div>
-              )}
-              {canAct && (sheetItem.status === 'approved' || sheetItem.status === 'rejected') && budgetActionAllowed(sheetItem, 'request-delete') && (
-                <button className="kw-btn is-danger" onClick={() => { setBudgetSheet(null); handleBudgetRequestDelete(sheetItem.id); }}>
-                  <Trash2 />削除申請
-                </button>
-              )}
-              {isAdmin && sheetItem.status === 'delete_requested' && budgetActionAllowed(sheetItem, 'reject-delete') && (
-                <div style={{ display: 'flex', gap: 10 }}>
-                  <button className="kw-btn is-secondary" style={{ flex: 1 }} onClick={() => { setBudgetSheet(null); handleBudgetDeleteAction(sheetItem.id, 'reject-delete'); }}>却下</button>
-                  {!isOwnDeleteBlocked(sheetItem.delete_requested_by) && (
-                    <button className="kw-btn is-danger" style={{ flex: 1 }} onClick={() => { setBudgetSheet(null); handleBudgetDeleteAction(sheetItem.id, 'approve-delete'); }}>削除承認</button>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-        , document.body)}
-
-        {/* 会計設定（管理者・会計担当）: カテゴリ（ラベル）管理と予算項目登録 */}
-        {settingsModal.render && canManageCategories && createPortal(
-          <div className={`kw${settingsModal.closing ? ' is-closing' : ''}`} style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'transparent' }}>
-            <button className="kw-scrim" aria-label="閉じる" onClick={settingsModal.requestClose} />
-            <div className="kw-sheet" style={{ height: '90vh', gap: 16, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}>
-              <span className="kw-grab" />
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
-                {settingsPage !== 'home' && (
-                  <button type="button" className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="設定トップに戻る" onClick={() => setSettingsPage('home')}><ChevronLeft /></button>
-                )}
-                <h2 style={{ flex: 1 }}>{settingsPage === 'addBudget' ? '予算項目登録' : settingsPage === 'categories' ? 'カテゴリ' : '会計設定'}</h2>
-                <button type="button" className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={settingsModal.requestClose}><X /></button>
-              </div>
-
-              {settingsPage === 'addBudget' ? (
-                /* 予算項目登録フォーム（管理者のみ） */
-                <>
-                  <div className="kw-scroll kw-enter" style={{ flex: 1 }}>
-                    <input type="text" className="kw-input" value={budgetForm.name} onChange={(e) => setBudgetForm({ ...budgetForm, name: e.target.value })} placeholder="項目名" aria-label="項目名" />
-                    <textarea className="kw-input" value={budgetForm.description} onChange={(e) => setBudgetForm({ ...budgetForm, description: e.target.value })} placeholder="予算説明" aria-label="予算説明" style={{ height: 120, padding: '16px 18px', resize: 'none', lineHeight: 1.7 }} />
-                    <div className="kw-form">
-                      <div className="kw-form-row">
-                        <label>予算金額</label>
-                        <span style={{ color: 'var(--kw-sub)', marginLeft: 'auto' }}>¥</span>
-                        <input type="number" inputMode="numeric" aria-label="予算金額" value={budgetForm.budgetAmount} onChange={(e) => setBudgetForm({ ...budgetForm, budgetAmount: e.target.value })} placeholder="0" min="0" style={{ flex: 'none', width: 140 }} />
-                      </div>
-                    </div>
-                  </div>
-                  <button type="button" className="kw-btn is-primary" style={{ flex: 'none' }} onClick={handleCreateBudget} disabled={submitting}>
-                    {submitting ? '登録中...' : '予算項目を登録'}
-                  </button>
-                </>
-              ) : settingsPage === 'categories' ? (
-                <div className="kw-scroll kw-enter" style={{ flex: 1 }}>
-                  {/* 追加: 名前 ＋ 色 */}
-                  <div className="kw-card" style={{ background: 'var(--kw-soft)', gap: 14 }}>
-                    <div style={{ display: 'flex', gap: 8 }}>
-                      <input
-                        type="text"
-                        className="kw-input"
-                        value={newCategoryName}
-                        onChange={(e) => setNewCategoryName(e.target.value)}
-                        onKeyDown={(e) => {
-                          // IME の変換確定 Enter（isComposing / keyCode 229）では送信しない。処理中の連打も無視
-                          if (e.key === 'Enter' && !(e.nativeEvent as any).isComposing && e.keyCode !== 229) {
-                            e.preventDefault();
-                            if (newCategoryName.trim() && !addingCategory) handleAddCategory();
-                          }
-                        }}
-                        placeholder="新しいカテゴリ名"
-                        aria-label="新しいカテゴリ名"
-                        maxLength={30}
-                        style={{ background: 'var(--kw-surface)', height: 48, flex: 1, minWidth: 0 }}
-                      />
-                      <button type="button" className="kw-btn is-primary is-sm" style={{ height: 48, flex: 'none' }} onClick={handleAddCategory} disabled={addingCategory || !newCategoryName.trim()}>
-                        {addingCategory ? <Loader2 className="animate-spin" /> : <Plus />}
-                        追加
-                      </button>
-                    </div>
-                    <CategoryColorPicker value={newCategoryColor} onChange={setNewCategoryColor} />
-                    <div><CategoryChip name={newCategoryName.trim() || 'カテゴリ名'} color={newCategoryColor} /></div>
-                  </div>
-
-                  {/* カテゴリ一覧（編集・削除） */}
-                  <div className="kw-group">
-                    {categories.length === 0 && (
-                      <div className="kw-row"><span className="kw-row-main"><span>カテゴリがありません</span></span></div>
-                    )}
-                    {categories.map((cat) => (
-                      editingCategoryId === cat.id ? (
-                        <div key={cat.id} className="kw-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 12, paddingTop: 16, paddingBottom: 16 }}>
-                          <input
-                            type="text"
-                            className="kw-input"
-                            value={editCategoryName}
-                            onChange={(e) => setEditCategoryName(e.target.value)}
-                            onKeyDown={(e) => {
-                              // IME の変換確定 Enter（isComposing / keyCode 229）では保存しない。処理中の連打も無視
-                              if (e.key === 'Enter' && !(e.nativeEvent as any).isComposing && e.keyCode !== 229) {
-                                e.preventDefault();
-                                if (editCategoryName.trim() && !savingCategory) handleSaveCategory();
-                              }
-                              if (e.key === 'Escape') { e.preventDefault(); cancelEditCategory(); }
-                            }}
-                            maxLength={30}
-                            placeholder="カテゴリ名"
-                            aria-label="カテゴリ名"
-                            style={{ background: 'var(--kw-surface)', height: 48 }}
-                            autoFocus
-                          />
-                          <CategoryColorPicker value={editCategoryColor} onChange={setEditCategoryColor} />
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <span style={{ flex: 1, minWidth: 0 }}><CategoryChip name={editCategoryName.trim() || cat.name} color={editCategoryColor} /></span>
-                            <button type="button" className="kw-btn is-white is-sm" style={{ height: 40 }} onClick={cancelEditCategory} disabled={savingCategory}>キャンセル</button>
-                            <button type="button" className="kw-btn is-primary is-sm" style={{ height: 40 }} onClick={handleSaveCategory} disabled={savingCategory || !editCategoryName.trim()}>
-                              {savingCategory && <Loader2 className="animate-spin" />}
-                              保存
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <div key={cat.id} className="kw-row" style={{ minHeight: 56, paddingRight: 6 }}>
-                          <span className="kw-row-main" style={{ alignItems: 'flex-start' }}><CategoryChip name={cat.name} color={cat.color} /></span>
-                          <button type="button" className="kw-icon-btn is-bare" aria-label={`${cat.name} を編集`} style={{ color: '#6B7280' }} onClick={() => startEditCategory(cat)} disabled={deletingCategoryId === cat.id}>
-                            <Pencil style={{ width: 20, height: 20 }} />
-                          </button>
-                          <button type="button" className="kw-icon-btn is-bare" aria-label={`${cat.name} を削除`} style={{ color: 'var(--kw-ng)' }} onClick={() => handleDeleteCategory(cat)} disabled={deletingCategoryId === cat.id}>
-                            {deletingCategoryId === cat.id ? <Loader2 className="animate-spin" style={{ width: 20, height: 20 }} /> : <Trash2 style={{ width: 20, height: 20 }} />}
-                          </button>
-                        </div>
-                      )
-                    ))}
-                  </div>
-                </div>
-              ) : (
-                <div className="kw-scroll kw-back" style={{ flex: 1 }}>
-                  <div className="kw-group">
-                    {/* 予算項目登録（管理者のみ。会計担当は承認側なので登録ボタンは出さない） */}
-                    {isAdmin && (
-                      <button type="button" className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => setSettingsPage('addBudget')}>
-                        <span className="kw-row-main"><b>予算項目登録</b></span>
-                        <ChevronRight style={{ width: 18, height: 18, color: '#A3A9B5' }} />
-                      </button>
-                    )}
-                    <button type="button" className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => setSettingsPage('categories')}>
-                      <span className="kw-row-main"><b>カテゴリ</b></span>
-                      <span className="kw-sub kw-num" style={{ fontSize: 14 }}>{categories.length}</span>
-                      <ChevronRight style={{ width: 18, height: 18, color: '#A3A9B5' }} />
-                    </button>
-                  </div>
-                  {/* 協賛金領収書の番号（藤龍祭のみ） */}
-                  {receiptsEnabled && <ReceiptNumberSettings apiBase={apiBase} fiscalYear={fiscal?.available ? fiscal.currentYear : null} />}
-                </div>
-              )}
-            </div>
-          </div>
-        , document.body)}
+        {renderListModals()}
       </div>
     );
   }
@@ -3201,6 +3351,52 @@ export function AccountingManagement({
     const filteredRemainingTotal = filteredDetailExpenses.reduce((sum, e) => sum + (expenseRemaining(e) ?? 0), 0);
     const showFilteredTotals = !detailLoading && filteredDetailExpenses.length > 0;
     const spentRate = selectedBudget.budget_amount > 0 ? Math.min(100, Math.round((selectedBudget.spent_amount / selectedBudget.budget_amount) * 100)) : 0;
+    if (isPc) {
+      return renderPcShell(renderPcBudgets(), (
+        <section className="pc-accws-pane">
+          <div className="pc-accws-ph">
+            <h2 className="kw-ellip">{selectedBudget.name}</h2>
+            {showFilteredTotals && (
+              <small className="kw-num" aria-label={`絞り込み中の合計: 支出済 ${formatCurrency(filteredSpentTotal)} 残金 ${formatCurrency(filteredRemainingTotal)}`}>
+                {filteredDetailExpenses.length}件 ・ 支出済 {formatCurrency(filteredSpentTotal)} ・ <span style={{ color: filteredRemainingTotal < 0 ? 'var(--kw-ng)' : 'var(--kw-ok)', fontWeight: 700 }}>残金 {formatCurrency(filteredRemainingTotal)}</span>
+              </small>
+            )}
+            <span style={{ flex: 1 }} />
+            <button type="button" className="kw-btn is-secondary is-sm" onClick={() => setBudgetSheet(selectedBudget)}>詳細</button>
+          </div>
+          <div className="pc-accws-tools">
+            <ExpenseSearchInput value={detailExpenseQuery} onChange={setDetailExpenseQuery} />
+            {showCategoryFilter && (
+              <div className="kw-chips">
+                <button type="button" className={`kw-chip${activeCategoryFilter === 'all' ? ' is-on' : ''}`} aria-pressed={activeCategoryFilter === 'all'} onClick={() => setDetailCategoryFilter('all')}>すべて</button>
+                {filterCategories.map((cat) => {
+                  const selected = activeCategoryFilter === cat.id;
+                  const safe = isHexColor(cat.color) ? cat.color : DEFAULT_CATEGORY_COLOR;
+                  return (
+                    <button key={cat.id} type="button" className={`kw-chip${selected ? ' is-on' : ''}`} title={cat.name} aria-pressed={selected} onClick={() => setDetailCategoryFilter(cat.id)}>
+                      <span style={{ width: 8, height: 8, borderRadius: '50%', backgroundColor: safe, flex: 'none' }} />
+                      {cat.name}
+                    </button>
+                  );
+                })}
+                {hasUncategorizedExpense && (
+                  <button type="button" className={`kw-chip${activeCategoryFilter === 'none' ? ' is-on' : ''}`} aria-pressed={activeCategoryFilter === 'none'} onClick={() => setDetailCategoryFilter('none')}>カテゴリなし</button>
+                )}
+              </div>
+            )}
+          </div>
+          <div className="pc-accws-scroll">
+            {detailLoading && detailExpenses.length === 0 ? (
+              <div style={{ display: 'grid', placeItems: 'center', padding: 32, color: 'var(--kw-sub)' }}><Loader2 className="animate-spin" /></div>
+            ) : detailExpenses.length === 0 ? (
+              <p className="kw-sub" style={{ padding: '12px 18px' }}>支出伺いはまだありません</p>
+            ) : filteredDetailExpenses.length === 0 ? (
+              <p className="kw-sub" style={{ padding: '12px 18px' }}>この条件に合う支出伺いはありません</p>
+            ) : renderPcExpenseTable(filteredDetailExpenses, false)}
+          </div>
+        </section>
+      ));
+    }
     return (
       <div ref={scrollMemoryRef} key="acc-budgetDetail" className="kw kw-enter" style={isPc ? { ...accRoot, maxWidth: 1240, padding: '18px 16px 0' } : accRoot}>
         {isPc ? (
@@ -3382,18 +3578,74 @@ export function AccountingManagement({
         )}
       </div>
     );
-    return (
-      <div ref={scrollMemoryRef} key="acc-expenseDetail" className={`kw kw-enter${isPc ? ' pc-acc-detail' : ''}`} style={isPc ? { ...accRoot, maxWidth: 1240, padding: '18px 16px 0' } : accRoot}>
+    const flowSection = selectedExpense.status !== 'rejected' && selectedExpense.status !== 'delete_requested' && (() => {
+            const isSettled = selectedExpense.status === 'settled';
+            const isAfterBuying = isSettled || selectedExpense.status === 'settlement_review';
+            const storedIdx = workflowStageIndex(selectedExpense.workflow_stage);
+            // 決算終了後は買い出しまでの段階（1〜5）をすべて完了扱いにする（旧データで段階が未設定でも同じ）
+            const curIdx = isAfterBuying ? Math.max(storedIdx, REPORT_SUBMITTED_INDEX - 1) : storedIdx;
+            const canEditWorkflow = canManage;
+            return (
+              <section className="kw-sec pc-accws-flow">
+                <div className="kw-sec-h"><h2>業務フロー</h2></div>
+                <div className="kw-card" style={{ gap: 0, paddingBottom: 6 }}>
+                  <div className="kw-steps">
+                    {WORKFLOW_STAGES.map((s, i) => {
+                      const isReportStep = i === REPORT_SUBMITTED_INDEX;
+                      const reached = curIdx >= i;
+                      const current = curIdx === i;
+                      // 買い出しまでの段階は決算終了前だけ、決算報告提出済みは決算済みの時だけ変更できる
+                      const editable = canEditWorkflow && (isReportStep ? isSettled : !isAfterBuying);
+                      const cls = `kw-step${current ? ' is-now' : reached ? ' is-done' : ''}`;
+                      const inner = (
+                        <>
+                          <span className="kw-step-mark">
+                            <span className="kw-step-dot">{reached && !current && <Check />}</span>
+                            <span className="kw-step-line" />
+                          </span>
+                          <span className="kw-step-body">
+                            <b style={{ color: reached ? undefined : 'var(--kw-sub)', fontWeight: current ? 700 : undefined }}>{s.label}</b>
+                            {current && selectedExpense.workflow_stage && storedIdx === i && selectedExpense.workflow_updated_by_name && selectedExpense.workflow_updated_at && (
+                              <span>{selectedExpense.workflow_updated_by_name} ・ {formatDate(selectedExpense.workflow_updated_at)}</span>
+                            )}
+                          </span>
+                        </>
+                      );
+                      return editable ? (
+                        <button
+                          key={s.key}
+                          type="button"
+                          className={cls}
+                          style={{ textAlign: 'left', width: '100%' }}
+                          aria-pressed={current}
+                          onClick={() => handleWorkflowStage(selectedExpense.id, current ? (i > 0 ? WORKFLOW_STAGES[i - 1].key : null) : s.key)}
+                          disabled={workflowUpdating}
+                        >
+                          {inner}
+                        </button>
+                      ) : (
+                        <div key={s.key} className={cls}>{inner}</div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </section>
+            );
+          })();
+    const detailRoot = (
+      <div {...(isPc ? { className: 'pc-accws-pane pc-accws-detail pc-acc-detail' } : { ref: scrollMemoryRef, className: 'kw kw-enter', style: accRoot })} key="acc-expenseDetail">
         {isPc ? (
           <>
-            <button type="button" className="pc-acc-back" onClick={() => window.history.back()}><ChevronLeft />戻る</button>
-            <header className="pc-acc-head">
-              <h1>支出伺い詳細</h1>
+            <header className="pc-accws-ph is-detail">
+              {expenseStatusBadge(selectedExpense)}
+              <h2 className="kw-ellip">{selectedExpense.title}</h2>
+              {detailLoading && <Loader2 className="animate-spin" style={{ width: 16, height: 16, color: 'var(--kw-sub)', flex: 'none' }} />}
+              <span style={{ flex: 1 }} />
+              <b className="kw-num" style={{ fontSize: 22, flex: 'none' }}>{formatCurrency(selectedExpense.amount)}</b>
               {hasMenu && (
                 <PcMenuButton
                   label="メニュー"
-                  className="kw-btn is-secondary"
-                  style={{ background: 'var(--kw-surface)' }}
+                  className="kw-btn is-secondary is-sm"
                   items={[
                     ...(menuEdit ? [{ label: '編集して再提出', icon: <Pencil style={{ width: 20, height: 20, flex: 'none' }} />, onSelect: () => startEditExpense(selectedExpense) }] : []),
                     ...(menuCancelApproval ? [{ label: '承認を取り消す', icon: <RotateCcw style={{ width: 20, height: 20, flex: 'none' }} />, onSelect: () => handleCancelApproval(selectedExpense.id) }] : []),
@@ -3402,6 +3654,7 @@ export function AccountingManagement({
                   ]}
                 />
               )}
+              <button type="button" className="kw-btn is-text is-sub" style={{ flex: 'none' }} onClick={() => window.history.back()}><X style={{ width: 18, height: 18 }} />閉じる</button>
             </header>
           </>
         ) : (
@@ -3414,15 +3667,22 @@ export function AccountingManagement({
         </header>
         )}
         <main className="kw-body" style={{ gap: 16 }}>
-          {/* 概要 */}
+          {/* PCでは業務フローを上に横1列で出す */}
+          {isPc && flowSection}
+          <div className="pc-accws-colwrap">
+          {/* 概要(PCでは状態・件名・金額を窓の見出しに出すので、ここは項目だけ) */}
           <div className="kw-card" style={{ gap: 14 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              {expenseStatusBadge(selectedExpense)}
-              {detailLoading && <Loader2 className="animate-spin" style={{ width: 16, height: 16, color: 'var(--kw-sub)' }} />}
-            </div>
-            <h2 style={{ fontSize: 20, fontWeight: 700, lineHeight: 1.4, overflowWrap: 'anywhere' }}>{selectedExpense.title}</h2>
-            <div className="kw-amount">{formatCurrency(selectedExpense.amount)}</div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 14, borderTop: '1px solid var(--kw-line)' }}>
+            {!isPc && (
+              <>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  {expenseStatusBadge(selectedExpense)}
+                  {detailLoading && <Loader2 className="animate-spin" style={{ width: 16, height: 16, color: 'var(--kw-sub)' }} />}
+                </div>
+                <h2 style={{ fontSize: 20, fontWeight: 700, lineHeight: 1.4, overflowWrap: 'anywhere' }}>{selectedExpense.title}</h2>
+                <div className="kw-amount">{formatCurrency(selectedExpense.amount)}</div>
+              </>
+            )}
+            <div style={isPc ? { display: 'flex', flexDirection: 'column', gap: 12 } : { display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 14, borderTop: '1px solid var(--kw-line)' }}>
               {accKv('支出項目', selectedExpense.budget_item_name || '—')}
               {/* カテゴリ（ラベル）。管理者・会計担当・申請者本人は変更できる */}
               {(() => {
@@ -3542,60 +3802,7 @@ export function AccountingManagement({
 
           {/* 業務フロー（大学への提出〜入金〜決算報告）: 印刷待ち→押印待ち→押印済み→提出済み→受取済み（買い出し中）→（決算終了・決算承認）→決算報告提出済み。
               ここで設定した段階が支出伺いのステータスとして表示される。最終段階「決算報告提出済み」は決算承認後（決算済み）にだけ設定できる */}
-          {selectedExpense.status !== 'rejected' && selectedExpense.status !== 'delete_requested' && (() => {
-            const isSettled = selectedExpense.status === 'settled';
-            const isAfterBuying = isSettled || selectedExpense.status === 'settlement_review';
-            const storedIdx = workflowStageIndex(selectedExpense.workflow_stage);
-            // 決算終了後は買い出しまでの段階（1〜5）をすべて完了扱いにする（旧データで段階が未設定でも同じ）
-            const curIdx = isAfterBuying ? Math.max(storedIdx, REPORT_SUBMITTED_INDEX - 1) : storedIdx;
-            const canEditWorkflow = canManage;
-            return (
-              <section className="kw-sec">
-                <div className="kw-sec-h"><h2>業務フロー</h2></div>
-                <div className="kw-card" style={{ gap: 0, paddingBottom: 6 }}>
-                  <div className="kw-steps">
-                    {WORKFLOW_STAGES.map((s, i) => {
-                      const isReportStep = i === REPORT_SUBMITTED_INDEX;
-                      const reached = curIdx >= i;
-                      const current = curIdx === i;
-                      // 買い出しまでの段階は決算終了前だけ、決算報告提出済みは決算済みの時だけ変更できる
-                      const editable = canEditWorkflow && (isReportStep ? isSettled : !isAfterBuying);
-                      const cls = `kw-step${current ? ' is-now' : reached ? ' is-done' : ''}`;
-                      const inner = (
-                        <>
-                          <span className="kw-step-mark">
-                            <span className="kw-step-dot">{reached && !current && <Check />}</span>
-                            <span className="kw-step-line" />
-                          </span>
-                          <span className="kw-step-body">
-                            <b style={{ color: reached ? undefined : 'var(--kw-sub)', fontWeight: current ? 700 : undefined }}>{s.label}</b>
-                            {current && selectedExpense.workflow_stage && storedIdx === i && selectedExpense.workflow_updated_by_name && selectedExpense.workflow_updated_at && (
-                              <span>{selectedExpense.workflow_updated_by_name} ・ {formatDate(selectedExpense.workflow_updated_at)}</span>
-                            )}
-                          </span>
-                        </>
-                      );
-                      return editable ? (
-                        <button
-                          key={s.key}
-                          type="button"
-                          className={cls}
-                          style={{ textAlign: 'left', width: '100%' }}
-                          aria-pressed={current}
-                          onClick={() => handleWorkflowStage(selectedExpense.id, current ? (i > 0 ? WORKFLOW_STAGES[i - 1].key : null) : s.key)}
-                          disabled={workflowUpdating}
-                        >
-                          {inner}
-                        </button>
-                      ) : (
-                        <div key={s.key} className={cls}>{inner}</div>
-                      );
-                    })}
-                  </div>
-                </div>
-              </section>
-            );
-          })()}
+          {!isPc && flowSection}
 
           {/* 途中決算（買い出し記録）: 決算待ちの間、複数回の買い出しを記録して残金を把握する */}
           {(selectedExpense.status === 'settlement_pending' || purchases.length > 0) && (
@@ -3764,6 +3971,7 @@ export function AccountingManagement({
           {selectedExpense.status === 'delete_requested' && (!isAdmin || isOwnDeleteBlocked(selectedExpense.delete_requested_by)) && (
             <div className="kw-note"><Clock />{isAdmin ? '別の管理者の承認待ちです' : '削除申請中です'}</div>
           )}
+          </div>
         </main>
 
         {/* 画面下の主な操作 */}
@@ -3860,6 +4068,27 @@ export function AccountingManagement({
         , document.body)}
       </div>
     );
+    if (!isPc) return detailRoot;
+    // PC: 左に支出伺いの一覧(選んでいた予算項目のもの。全体から開いたときは全体)、右に詳細
+    const fromBudget = !!selectedBudget && selectedExpense.budget_item_id === selectedBudget.id;
+    const sideRows = fromBudget ? detailExpenses : (searchData?.expenses ?? []);
+    const sideList = sideRows.some(e => e.id === selectedExpense.id) ? sideRows : [selectedExpense, ...sideRows];
+    return renderPcShell((
+      <>
+        <div className="pc-accws-ph"><h2 className="kw-ellip">{fromBudget ? selectedBudget!.name : 'すべての支出伺い'}</h2><small>{sideList.length}件</small></div>
+        <div className="pc-accws-scroll">
+          {sideList.map((expense) => {
+            const on = expense.id === selectedExpense.id;
+            return (
+              <button key={expense.id} type="button" className={`pc-accws-b${on ? ' is-on' : ''}`} aria-pressed={on} onClick={() => { if (!on) openExpenseDetail(expense, true); }}>
+                <span className="pc-accws-b-top"><b>{expense.title}</b><em className="kw-num">{formatCurrency(expense.amount)}</em></span>
+                <span className="pc-accws-b-sub">{expenseStatusBadge(on ? selectedExpense : expense)}<span>{expense.created_by_name} ・ {formatDate(expense.created_at)}</span></span>
+              </button>
+            );
+          })}
+        </div>
+      </>
+    ), detailRoot);
   }
 
   return null;
