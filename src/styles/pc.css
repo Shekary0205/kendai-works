@@ -303,6 +303,15 @@ html.pc-layout .pc-item-row > .kw-form-row > b{height:40px;display:flex;align-it
 
 /* ===== イベント詳細(PC): 窓をやめて1画面。左に予定と出席、右に議事録の本文 ===== */
 .pc-evpage{left:272px;display:flex !important;flex-direction:column;gap:12px;padding:12px 32px 16px;overflow:hidden}
+/* 開くときは右から少しずれて現れ、「スケジュール」で戻るときは逆に右へ引いて、月の表が左から戻る。
+   開く動きは終わったあとに変形を残さない(中から出す窓の位置がずれないように) */
+@keyframes pc-evpage-out{from{opacity:1;transform:none}to{opacity:0;transform:translateX(24px)}}
+html.pc-layout .pc-evpage{animation:kw-enter var(--kw-mid) var(--kw-ease) backwards}
+html.pc-layout .pc-evpage.is-closing{animation:pc-evpage-out .2s ease-in both}
+html.pc-layout .pc-cal-return{animation:kw-back var(--kw-mid) var(--kw-ease) backwards}
+@media (prefers-reduced-motion: reduce){
+  html.pc-layout .pc-evpage,html.pc-layout .pc-evpage.is-closing,html.pc-layout .pc-cal-return{animation:none}
+}
 .pc-evpage-head{display:flex;align-items:center;gap:12px;flex:none}
 .pc-evpage-head h1{font-size:26px;font-weight:700;line-height:1.3}
 .pc-evpage-head .kw-btn{height:44px;font-size:14px;padding:0 20px;flex:none}

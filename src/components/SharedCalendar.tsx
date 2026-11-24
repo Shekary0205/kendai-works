@@ -185,6 +185,9 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
   const fetchGenRef = useRef(0);
   const [showEventModal, setShowEventModal] = useState(false);
   const [showEventDetail, setShowEventDetail] = useState(false);
+  // PC: 詳細の1画面から戻ってきたときだけ、月の表をふわっと出す(最初の表示では動かさない)
+  const detailWasOpen = useRef(false);
+  if (showEventDetail) detailWasOpen.current = true;
   // 新デザイン: カレンダーの下に一覧を出す日と、表示の設定の窓
   const [dayView, setDayView] = useState<Date>(() => new Date());
   const [showFilter, setShowFilter] = useState(false);
@@ -1106,7 +1109,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
   };
 
   return (
-    <div className={`kw${isPc ? ' pc-cal' : ''}`} style={{ background: 'transparent', overflow: 'visible', gap: 20, visibility: isPc && showEventDetail && selectedEvent ? 'hidden' : undefined }}>
+    <div className={`kw${isPc ? ' pc-cal' : ''}${isPc && detailWasOpen.current && !(showEventDetail && selectedEvent) ? ' pc-cal-return' : ''}`} style={{ background: 'transparent', overflow: 'visible', gap: 20, visibility: isPc && showEventDetail && selectedEvent ? 'hidden' : undefined }}>
       <PastYearNote fiscal={fiscal} onOpen={onOpenFiscalYear} />
       {/* 月のカレンダー。日付を押すと下にその日の予定が出る */}
       <div className="kw-card" style={{ padding: '16px 12px 12px', gap: 8 }}>
@@ -2287,8 +2290,8 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
     const hasParticipants = !!event.participants && event.participants.length > 0;
     const ownEvent = !event.isShared && !event.fromOrganizationId;
     return (
-      <div className="kw pc-pane pc-evpage">
-        <button type="button" className="pc-acc-back" style={{ margin: 0 }} onClick={onClose}><ChevronLeft />スケジュール</button>
+      <div className={`kw pc-pane pc-evpage${animModal.closing ? ' is-closing' : ''}`}>
+        <button type="button" className="pc-acc-back" style={{ margin: 0 }} onClick={handleAnimatedClose}><ChevronLeft />スケジュール</button>
         <header className="pc-evpage-head">
           <span className={`${event.color}`} style={{ width: 6, alignSelf: 'stretch', minHeight: 40, borderRadius: 3, flex: 'none' }} />
           <div style={{ flex: 1, minWidth: 0 }}>
