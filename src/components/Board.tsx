@@ -1020,7 +1020,7 @@ export function Board({
       {isPc && !detailPost && createPortal(<div className="kw pc-pane is-empty" style={isActive ? undefined : { display: 'none' }}>投稿を選ぶと、ここに本文が出ます</div>, document.body)}
       {/* 共通ヘッダー(団体名)が上に表示されるため、ボード独自のタイトル行は設けない。
           検索 input のフォントは 16px（16px 未満だと iOS Safari がフォーカス時に自動ズームする）。 */}
-      <div style={{ flex: 'none', padding: '10px 16px 0', display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div style={{ flex: 'none', padding: '10px 16px 12px', display: 'flex', flexDirection: 'column', gap: 14 }}>
         <PastYearNote fiscal={fiscal} onOpen={onOpenFiscalYear} />
         <div style={{ display: 'flex', gap: 10 }}>
           <label className="kw-search" style={{ flex: 1, minWidth: 0 }}>
@@ -1057,7 +1057,7 @@ export function Board({
       </div>
 
       {/* 一覧 */}
-      <div ref={listScrollRef} style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', padding: '14px 16px 32px' }}>
+      <div ref={listScrollRef} style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', padding: '4px 16px 32px' }}>
         {(loading || !accessReady) ? (
           <div style={{ flex: 1, display: 'grid', placeItems: 'center', color: 'var(--kw-sub)' }}><Loader2 className="animate-spin" /></div>
         ) : filteredPosts.length === 0 ? (

@@ -293,6 +293,8 @@ input.kw-input:focus,textarea.kw-input:focus{box-shadow:inset 0 0 0 2px var(--kw
 .kw-body > .kw-chips .kw-chip.is-on{background:var(--kw-p-soft)}
 .kw-chips.is-scroll{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
 .kw-chips.is-scroll::-webkit-scrollbar{display:none}
+/* 横に流す列は上下を切り取るので、ボタンの枠が端末の丸めで欠けないよう上下に少しすき間をとる (見た目の位置は変えない) */
+.kw-chips.is-scroll{padding-top:4px !important;padding-bottom:4px !important;margin-top:-4px !important;margin-bottom:-4px !important}
 .kw-search input{flex:1;min-width:0;background:transparent;border:0;outline:0;font:inherit;font-size:16px;color:var(--kw-text);padding:0}
 .kw-search input::placeholder{color:var(--kw-ph)}
 .kw-btn:disabled,.kw-seg > :disabled,.kw-icon-btn:disabled{opacity:.4;cursor:default}

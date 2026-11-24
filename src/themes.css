@@ -1043,7 +1043,7 @@
   text-shadow: none;
 }
 /* 選択中 (aria-pressed=true: Settings のテーマカード等) はピンクのリング。inline の boxShadow に勝つため !important */
-:root[data-theme="kira8bit"] button[aria-pressed="true"]:not([class~="rounded-full"]) { box-shadow: var(--k8-ring-pink), 3px 3px 0 0 var(--k8-lav) !important; }
+:root[data-theme="kira8bit"] button[aria-pressed="true"]:not([class~="rounded-full"]):not(.kw-chip) { box-shadow: var(--k8-ring-pink), 3px 3px 0 0 var(--k8-lav) !important; }
 /* 無効 (筐体付きボタンのみ): 沈まない・ラベンダーの面・影と文字影なし。ゴースト/アイコンボタンは元の disabled:opacity-50 のまま */
 :root[data-theme="kira8bit"] button[class*="bg-gradient"]:disabled,
 :root[data-theme="kira8bit"] button[class^="bg-"]:disabled,
@@ -2008,7 +2008,7 @@ img[src*="/themes/kira8bit-"] { image-rendering: pixelated; }
   background-image: linear-gradient(180deg, rgba(255,255,255,.35), rgba(255,255,255,.05) 50%, rgba(255,255,255,0)), linear-gradient(var(--tw-gradient-stops));
 }
 /* 選択中 (aria-pressed=true: Settings のテーマカード等)。inline boxShadow に勝つため !important */
-:root[data-theme="aero"] button[aria-pressed="true"]:not([class~="rounded-full"]) {
+:root[data-theme="aero"] button[aria-pressed="true"]:not([class~="rounded-full"]):not(.kw-chip) {
   box-shadow: 0 0 0 3px rgba(51,153,255,.45), 0 0 12px rgba(51,153,255,.5), 0 6px 18px -4px rgba(var(--aero-sh), .4) !important;
 }
 
