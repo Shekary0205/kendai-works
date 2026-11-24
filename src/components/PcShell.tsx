@@ -3,6 +3,7 @@ import {
   Home, Newspaper, Calendar, Wallet, Folder, FileText, BookOpen, Package, ClipboardList, Clock, Users, LayoutGrid,
   Link2, Settings, Shield, ChevronsUpDown, ChevronDown, RefreshCw, Bell, LogOut,
 } from 'lucide-react';
+import { OrgIcon } from './OrgIcon';
 
 /** 左メニューの行き先。Dashboard がこのキーを今の画面の状態に読み替える。 */
 export type PcNavKey =
@@ -14,6 +15,7 @@ type Item = { key: PcNavKey; label: string; icon: typeof Home; badge?: number };
 
 interface PcSidebarProps {
   organizationName: string;
+  organizationId?: string;
   active: PcNavKey | null;
   onNavigate: (key: PcNavKey) => void;
   onSwitchOrganization: () => void;
@@ -23,7 +25,7 @@ interface PcSidebarProps {
 }
 
 /** PC 版の左メニュー。よく使う5つを大きく、残りを「そのほかの機能」にまとめる。 */
-export function PcSidebar({ organizationName, active, onNavigate, onSwitchOrganization, badges, isAdmin, hasDepartments }: PcSidebarProps) {
+export function PcSidebar({ organizationName, organizationId, active, onNavigate, onSwitchOrganization, badges, isAdmin, hasDepartments }: PcSidebarProps) {
   const main: Item[] = [
     { key: 'home', label: 'ホーム', icon: Home },
     { key: 'board', label: 'ボード', icon: Newspaper, badge: badges.board },
@@ -64,7 +66,7 @@ export function PcSidebar({ organizationName, active, onNavigate, onSwitchOrgani
   return (
     <nav className="pc pc-side" aria-label="メインメニュー">
       <button className="pc-org" onClick={onSwitchOrganization} aria-label="団体を切り替える">
-        <span className="pc-logo" aria-hidden="true">{Array.from(organizationName.trim())[0] ?? ''}</span>
+        <OrgIcon className="pc-logo" organizationId={organizationId} organizationName={organizationName} />
         <span className="pc-org-text">
           <span className="pc-org-name">{organizationName}</span>
           <span className="pc-org-sub">団体を切り替える</span>
