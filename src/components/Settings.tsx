@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X, Target, Calendar, Trash2, AlertTriangle, Link, Palette, Check, ChevronLeft, ChevronRight, FileText, FileUp, Shield, RefreshCw, Download, CalendarPlus, LayoutGrid, Share, SquarePlus, MoreVertical, MoreHorizontal } from 'lucide-react';
+import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X, Target, Calendar, Trash2, AlertTriangle, Link, Palette, Check, ChevronLeft, ChevronRight, FileText, FileUp, Shield, RefreshCw, Download, CalendarPlus, LayoutGrid, Share, SquarePlus, MoreVertical, MoreHorizontal, Share2, MessageCircle } from 'lucide-react';
+import { APP_URL, APP_SHARE_TEXT, APP_SHARE_MESSAGE, canShareApp, shareApp, openLineShare } from '../utils/shareApp';
 import { useInstallPrompt, promptInstall } from '../utils/installPrompt';
 import { compressImage, AVATAR_OPTIONS } from '../utils/imageCompress';
 import { createPortal } from 'react-dom';
@@ -49,7 +50,7 @@ interface DeleteRequest {
   status: 'pending' | 'ready';
 }
 
-type SettingsPage = 'profile' | 'theme' | 'timetable' | 'orgs' | 'goal' | 'busy' | 'notify' | 'join' | 'calendar' | 'orgInfo' | 'invite' | 'install';
+type SettingsPage = 'profile' | 'theme' | 'timetable' | 'orgs' | 'goal' | 'busy' | 'notify' | 'join' | 'calendar' | 'orgInfo' | 'invite' | 'install' | 'share';
 
 interface SettingsProps {
   organizationName: string;
@@ -1489,7 +1490,7 @@ export function Settings({
   const pageTitles: Record<SettingsPage, string> = {
     profile: 'プロフィール設定', theme: 'テーマ・外観', orgs: '所属団体', goal: '目標・やりたいこと',
     busy: '忙しさメーター', notify: '通知', join: '他の団体に参加', calendar: 'カレンダーで購読',
-    timetable: '時間割', orgInfo: '団体の情報', invite: '参加と招待', install: 'ホーム画面に追加',
+    timetable: '時間割', orgInfo: '団体の情報', invite: '参加と招待', install: 'ホーム画面に追加', share: 'KENDAI WORKS を紹介',
   };
   // PC で右側に出している項目の行（薄い背景と左の色帯）
   const selStyle: React.CSSProperties = { background: 'var(--kw-p-soft)', boxShadow: 'inset 3px 0 0 var(--kw-p)' };
@@ -1861,6 +1862,41 @@ export function Settings({
         </div>
       </>
     );
+
+    // ===== KENDAI WORKS を紹介（アプリのURLと紹介文を送る。団体への招待とは別） =====
+    if (p === 'share') {
+      const canShare = canShareApp();
+      const onShare = async () => {
+        const r = await shareApp();
+        if (r === 'unavailable') kwToast('共有メニューを開けませんでした。コピーして送ってください', 'error');
+      };
+      const onCopy = async () => {
+        if (await copyToClipboard(APP_SHARE_MESSAGE)) kwToast('紹介文とリンクをコピーしました');
+        else kwToast('コピーできませんでした', 'error');
+      };
+      return (
+        <main className="kw-body" style={{ ...pageBody, gap: 20 }}>
+          <p className="kw-sub" style={{ fontSize: 14, lineHeight: 1.7, padding: '0 4px' }}>
+            友だちや他の団体に KENDAI WORKS を知らせます。送るのはアプリのリンクだけで、この団体への招待にはなりません。
+          </p>
+          <section className="kw-card" style={{ gap: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <img src="/icon-192x192.png" alt="" width={48} height={48} style={{ borderRadius: 12, flex: 'none' }} />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+                <b style={{ fontSize: 16 }}>KENDAI WORKS</b>
+                <span className="kw-sub kw-ellip" style={{ fontSize: 13 }}>{APP_URL.replace(/^https:\/\//, '')}</span>
+              </div>
+            </div>
+            <p style={{ fontSize: 14, lineHeight: 1.7, margin: 0, overflowWrap: 'anywhere' }}>{APP_SHARE_TEXT}<br />{APP_URL}</p>
+          </section>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, ...(isPc ? { maxWidth: 360 } : null) }}>
+            {canShare && <button type="button" className="kw-btn is-primary" onClick={onShare}><Share2 />共有する</button>}
+            <button type="button" className={`kw-btn ${canShare ? 'is-secondary' : 'is-primary'}`} onClick={() => { void openLineShare(); }}><MessageCircle />LINEで送る</button>
+            <button type="button" className="kw-btn is-secondary" onClick={onCopy}><Copy />紹介文とリンクをコピー</button>
+          </div>
+        </main>
+      );
+    }
 
     // ===== ホーム画面に追加（インストールの確認を出せないときの手順） =====
     if (p === 'install') {
@@ -2239,6 +2275,7 @@ export function Settings({
             {navRow(<UserPlus style={ic} />, '他の団体に参加', () => go('join'), undefined, false, on('join'))}
             {/* Android アプリの中では出さない */}
             {install.platform !== 'native' && navRow(<Smartphone style={ic} />, 'ホーム画面に追加', () => (install.canPrompt ? handleInstall() : go('install')), installValue, false, on('install'))}
+            {navRow(<Share2 style={ic} />, 'KENDAI WORKS を紹介', () => go('share'), undefined, false, on('share'))}
           </div>
 
           {/* 規約・ポリシー */}
