@@ -3674,7 +3674,6 @@ export function AccountingManagement({
                   ]}
                 />
               )}
-              <button type="button" className="kw-btn is-text is-sub" style={{ flex: 'none' }} onClick={() => window.history.back()}><X style={{ width: 18, height: 18 }} />閉じる</button>
             </header>
           </>
         ) : (
@@ -4095,7 +4094,7 @@ export function AccountingManagement({
     const sideList = sideRows.some(e => e.id === selectedExpense.id) ? sideRows : [selectedExpense, ...sideRows];
     return renderPcShell((
       <>
-        {/* 「閉じる」だけでは一覧へ戻れると分かりにくいので、左上に文字つきの「戻る」を置く(動きは「閉じる」と同じ) */}
+        {/* 一覧へ戻る操作は左上の文字つきの「戻る」に一本化する(詳細の右上の「閉じる」は置かない) */}
         <div className="pc-accws-ph pc-accws-ph-back">
           <button type="button" className="pc-acc-back" title={fromBudget ? '予算項目の一覧に戻る' : '一覧に戻る'} onClick={() => window.history.back()}><ChevronLeft />戻る</button>
           <h2 className="kw-ellip">{fromBudget ? selectedBudget!.name : 'すべての支出伺い'}</h2><small>{sideList.length}件</small>

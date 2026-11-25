@@ -162,7 +162,7 @@ export function clearCache(url?: string): void {
  * (画面テーマなど、個人情報を含まない端末設定は残す)
  */
 const USER_LOCAL_DATA_PREFIXES = [
-  'kw-',                    // API キャッシュ (kw-cache:) や Gmail/Drive/ピン留め/出席状態などの画面キャッシュ
+  'kw-',                    // API キャッシュ (kw-cache:) や Drive/ピン留め/出席状態などの画面キャッシュ
   'read_announcements_',    // お知らせの既読
   'pendingInvite',          // 招待リンクの一時保存
   'schedule_resp_tokens:',  // 日程調整の回答編集トークン

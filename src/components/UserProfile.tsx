@@ -11,6 +11,14 @@ interface UserProfileProps {
   /** 一覧で表示していたアイコンの URL。端末に読み込み済みなので、これを使うとすぐ出る */
   imageUrl?: string | null;
   onBack: () => void;
+  /** PC の右側に埋め込むとき。自前のヘッダーと外枠を出さない */
+  embedded?: boolean;
+  /** ヘッダー右に置くボタン (メンバー管理の操作メニューなど) */
+  headerRight?: React.ReactNode;
+  /** アイコンと名前のすぐ下に差し込む中身 (この団体での権限・役職・部門など) */
+  orgSection?: React.ReactNode;
+  /** 戻るときの動き */
+  animClass?: string;
 }
 
 /** 誕生日 "YYYY-MM-DD" を "YYYY年M月D日" に整形 (形式が違えばそのまま表示) */
@@ -39,7 +47,7 @@ interface UserProfileData {
   timetable?: { [key: string]: string };
 }
 
-export function UserProfile({ userId, userName, departments = [], imageUrl, onBack }: UserProfileProps) {
+export function UserProfile({ userId, userName, departments = [], imageUrl, onBack, embedded, headerRight, orgSection, animClass = 'kw-enter' }: UserProfileProps) {
   const supabase = createClient();
 
   // 同一ユーザーのプロフィール URL。dataCache のキーにもなる。
@@ -131,20 +139,22 @@ export function UserProfile({ userId, userName, departments = [], imageUrl, onBa
 
   const root: React.CSSProperties = { overflow: 'visible', minHeight: '100%', maxWidth: 672, margin: '0 auto', background: 'transparent' };
 
-  const header = (
+  const header = embedded ? null : (
     <header className="kw-top is-sub">
       <button className="kw-icon-btn" aria-label="戻る" onClick={onBack}><ChevronLeft /></button>
       <h1>プロフィール</h1>
-      <span className="kw-top-space" />
+      {headerRight ?? <span className="kw-top-space" />}
     </header>
   );
+  const rootClass = embedded ? 'kw-swap' : `kw ${animClass}`;
+  const rootStyle: React.CSSProperties = embedded ? { display: 'flex', flexDirection: 'column', maxWidth: 820, width: '100%', margin: '0 auto' } : root;
 
   // エラーかつキャッシュも無い場合だけエラー画面を出す
   // → 既にキャッシュからプロフィールが見えている状態で背景フェッチが失敗しても、
   //   表示中の情報を保持する
   if (error && !profile) {
     return (
-      <div className="kw kw-enter" style={root}>
+      <div className={rootClass} style={rootStyle}>
         {header}
         <main className="kw-body" style={{ gap: 16 }}>
           <div className="kw-note is-ng" style={{ background: 'var(--kw-ng-soft)', color: 'var(--kw-ng)' }}>{error}</div>
@@ -172,7 +182,7 @@ export function UserProfile({ userId, userName, departments = [], imageUrl, onBa
   ].filter((r): r is { label: string; value: string } => r !== null) : [];
 
   return (
-    <div className="kw kw-enter" style={root}>
+    <div className={rootClass} style={rootStyle}>
       {header}
 
       <main className="kw-body" style={{ gap: 16 }}>
@@ -202,6 +212,8 @@ export function UserProfile({ userId, userName, departments = [], imageUrl, onBa
             </div>
           </div>
 
+          {orgSection}
+
           {/* 忙しさ */}
           <section className="kw-sec">
             <div className="kw-sec-h"><h2>忙しさ</h2></div>
@@ -229,7 +241,7 @@ export function UserProfile({ userId, userName, departments = [], imageUrl, onBa
           )}
 
           {/* 所属部門（この団体） */}
-          {departments.length > 0 && (
+          {departments.length > 0 && !orgSection && (
             <section className="kw-sec">
               <div className="kw-sec-h"><h2>所属部門</h2></div>
               <div className="kw-card" style={{ padding: 16 }}>

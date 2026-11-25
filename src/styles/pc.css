@@ -230,6 +230,20 @@ html.pc-layout .kw-full.is-wide > div{max-width:none !important}
 .kw-drop button svg{width:20px;height:20px;flex:none;color:var(--kw-mute,#8A909C)}
 .kw-drop button:hover{background:var(--kw-fill)}
 .kw-drop button.is-danger,.kw-drop button.is-danger svg{color:var(--kw-ng)}
+/* スマホ版ヘッダーの団体名: 押すとすぐ下に所属団体の一覧が開く (OrgSwitchDropdown) */
+.kw-org-drop-wrap{position:relative;flex:0 1 auto;min-width:0;display:flex}
+.kw-org-drop-btn{flex:0 1 auto;min-width:0;display:flex;align-items:center;gap:4px;min-height:44px;text-align:left}
+.kw-top .kw-org-drop-btn h1{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kw-org-drop-btn svg{width:20px;height:20px;flex:none;transition:transform .16s ease}
+.kw-org-drop-btn svg.is-open{transform:rotate(180deg)}
+.kw-drop.kw-org-drop{left:0;right:auto;width:min(320px,calc(100vw - 32px));max-height:min(420px,60vh);overflow-y:auto;overscroll-behavior:contain}
+.kw-org-drop button{height:auto;min-height:52px;padding:6px 10px;gap:12px;flex:none;white-space:normal}
+.kw-org-drop button.is-on{color:var(--kw-tab-on);font-weight:700}
+.kw-org-drop .kw-org-drop-ic{width:36px;height:36px;font-size:15px;flex:none;display:grid;place-items:center}
+.kw-org-drop .kw-org-drop-ic.is-plain{color:var(--kw-mute,#8A909C)}
+.kw-org-drop-name{flex:1;min-width:0;line-height:1.35;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.kw-org-drop button svg.kw-org-drop-check{color:var(--kw-tab-on)}
+.kw-org-drop-sep{height:1px;background:var(--kw-line);margin:6px 8px;flex:none}
 @keyframes kw-drop-in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
 
 /* ===== 会計を1画面にまとめる(.pc-accws)。上に全体の残高、下に2列。列の中だけが送れる ===== */
@@ -353,3 +367,26 @@ html.pc-layout .pc-cal-return{animation:kw-back var(--kw-mid) var(--kw-ease) bac
 .pc-evpage-mh .kw-btn{height:38px;font-size:13px;padding:0 14px;flex:none}
 .pc-evpage-body h4{font-size:14px;font-weight:700;color:var(--kw-sub)}
 .pc-evpage-empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:var(--kw-sub);font-size:15px}
+
+/* 備品詳細(PC、1画面): 左に写真と中身、右に変更履歴 */
+.pc-eq-cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
+@media (max-width:1180px){.pc-eq-cols{grid-template-columns:minmax(0,1fr)}}
+
+/* 日程調整(PC): 左に一覧(.pc-split)、右に選んだ日程調整(.pc-pane)。
+   右の中では、結果の表の下に「回答してほしいメンバー・コメント・回答リンク」を、幅に合わせて並べる */
+.pc-sched-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px;align-items:start}
+.pc-sched-grid > *{min-width:0}
+/* 幅が狭いときは、見出しのボタンを見出しの下に回し、右上のボタンは折り返さない(回答リンクのコピーは本文の「回答リンク」にもある) */
+.pc-sched > .pc-acc-head{flex-wrap:wrap;row-gap:12px}
+.pc-sched > .pc-acc-head h1{white-space:nowrap}
+.pc-sched-head > *{white-space:nowrap;flex:none}
+@media (max-width:1279px){.pc-sched-head .pc-sched-copy{display:none}}
+
+/* ===== アンケート(PC) ===== */
+/* 作成: 左に名前と回答の設定(画面の中に留める)、右に質問 */
+.pc-sv-create{display:grid !important;grid-template-columns:minmax(0,5fr) minmax(0,7fr);column-gap:28px;align-items:start}
+.pc-sv-create > .pc-sv-create-side{grid-column:1;grid-row:1;position:sticky;top:16px}
+.pc-sv-create > .pc-sv-create-main{grid-column:2;grid-row:1}
+@media (max-width:1180px){.pc-sv-create{display:flex !important}.pc-sv-create > .pc-sv-create-side{position:static}}
+/* 結果: 右側が広いときは集計のカードを2列に並べる */
+.pc-sv-grid{display:grid !important;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));align-items:start}

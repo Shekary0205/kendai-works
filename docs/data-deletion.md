@@ -39,10 +39,9 @@
 | schedule_polls | organization_id | |
 | survey_forms / survey_form_responses | organization_id | |
 | shared_surveys | source_organization_id / target_organization_id | 共有元・共有先どちらの行も削除 |
-| gmail_draft_approvals / gmail_unreplied_dismissed / organization_gmail_tokens | organization_id | |
-| drive_access_log / google_login_records | organization_id | |
-| organization_drive_pins / organization_drive_settings | organization_id | |
-| organization_totp_secrets | organization_id | |
+| drive_uploads / google_login_records | organization_id | drive_uploads はアプリから Drive に追加したファイルの記録 (migration 051。drive_access_log は 051 で廃止) |
+| organization_drive_pins / organization_drive_settings | organization_id | ピンは個人のもの (051 で user_id を追加)。アカウント削除でもその人のピンを消す |
+| organization_totp_secrets / google_login_roster | organization_id | google_login_roster はGoogle認証でログインしたことのある人の名簿 (migration 053) |
 | organization_icons | organization_id | 団体アイコン (migration 046。画像は表の中の data URL) |
 | notifications / push_subscriptions | organization_id | |
 | organization_departments / organization_member_departments | organization_id | |
@@ -80,11 +79,11 @@
 | chat_group_message_reactions / chat_group_message_reads | chat_group_messages (message_id) | あり |
 | schedule_poll_responses | schedule_polls (poll_id) | あり |
 | survey_form_responses | survey_forms (survey_id) | あり |
-| gmail_draft_approval_grants | gmail_draft_approvals (approval_id) | あり |
 
 ### 削除しないもの
 
-- 団体に属さないテーブル: accounts, cleared_departments, fully_cleared_users, survey_responses (学籍番号アンケート), festival_projects, festival_secrets, profiles, user_gmail_tokens, kv_store_04680042_survey_bak。
+- 団体に属さないテーブル: accounts, cleared_departments, fully_cleared_users, survey_responses (学籍番号アンケート), festival_projects, festival_secrets, profiles, kv_store_04680042_survey_bak。
+- `calendar_feed_tokens` (カレンダーの購読用URL、migration 048): 人ごとの行で団体に属さない。配信のたびに今の所属団体だけを読むので、団体を消せばその予定は次の更新で出なくなる。アカウントを消すと外部キーで一緒に消える。
 - `survey_form_responses.respondent_organization_id` がこの団体の行 (他団体のアンケートへ、この団体として回答した行): 他団体の集計を変えないため残す。必要なら別途検討。
 - `events.participating_organizations` (text) に他団体のイベントがこの団体名を含む記述: 他団体のデータなので触らない。
 - `projects.drive_folder_id` 等が指す Google Drive 上のフォルダ・ファイル: 外部サービスのため削除しない (DB の参照のみ消える)。

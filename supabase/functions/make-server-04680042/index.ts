@@ -10,6 +10,7 @@ import {
   matchFiscalGuardTarget,
   receiptFiscalYear,
 } from "./fiscal_guard.ts";
+import { buildFeedIcs, isFeedEventVisible, parseFeedFile, type FeedEventRow } from "./calendar_feed.ts";
 
 // =====================================================
 // Supabase admin client SINGLETON
@@ -393,138 +394,6 @@ if (VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY) {
 }
 
 // =====================================================
-// Gmail 連携 (OAuth 2.0 ユーザー認証)
-// =====================================================
-// 必要な環境変数:
-//   GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET
-// (Drive 用のサービスアカウントとは別物。GCP の OAuth 2.0 Client (Web) を作成)
-// =====================================================
-const GOOGLE_OAUTH_CLIENT_ID = Deno.env.get('GOOGLE_OAUTH_CLIENT_ID') || '';
-const GOOGLE_OAUTH_CLIENT_SECRET = Deno.env.get('GOOGLE_OAUTH_CLIENT_SECRET') || '';
-
-async function exchangeGmailAuthCode(code: string, redirectUri: string): Promise<{
-  access_token: string; refresh_token?: string; expires_in: number; scope: string; id_token?: string;
-} | { error: string }> {
-  if (!GOOGLE_OAUTH_CLIENT_ID || !GOOGLE_OAUTH_CLIENT_SECRET) {
-    return { error: 'OAuth クライアントが未設定です (GOOGLE_OAUTH_CLIENT_ID / SECRET)' };
-  }
-  const res = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      code,
-      client_id: GOOGLE_OAUTH_CLIENT_ID,
-      client_secret: GOOGLE_OAUTH_CLIENT_SECRET,
-      redirect_uri: redirectUri,
-      grant_type: 'authorization_code',
-    }),
-  });
-  if (!res.ok) {
-    const t = await res.text();
-    return { error: `Token exchange 失敗 (${res.status}): ${t}` };
-  }
-  return await res.json();
-}
-
-async function refreshGmailAccessToken(refreshToken: string): Promise<{ access_token: string; expires_in: number } | { error: string }> {
-  if (!GOOGLE_OAUTH_CLIENT_ID || !GOOGLE_OAUTH_CLIENT_SECRET) {
-    return { error: 'OAuth クライアントが未設定です' };
-  }
-  const res = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      refresh_token: refreshToken,
-      client_id: GOOGLE_OAUTH_CLIENT_ID,
-      client_secret: GOOGLE_OAUTH_CLIENT_SECRET,
-      grant_type: 'refresh_token',
-    }),
-  });
-  if (!res.ok) {
-    const t = await res.text();
-    return { error: `Refresh 失敗 (${res.status}): ${t}` };
-  }
-  return await res.json();
-}
-
-// 団体単位の有効なアクセストークンを取得 (期限切れなら自動 refresh)
-// 団体単位の Gmail 連携: 管理者が一度連携すれば、団体メンバー全員が共有して使う
-async function getOrgGmailAccessToken(supabase: any, organizationId: string): Promise<{ token: string; email: string } | { error: string }> {
-  const { data: row } = await supabase
-    .from('organization_gmail_tokens').select('*').eq('organization_id', organizationId).maybeSingle();
-  if (!row) return { error: '団体の Gmail が未連携です。管理者に連携を依頼してください。' };
-
-  const now = Date.now();
-  const exp = row.token_expires_at ? new Date(row.token_expires_at).getTime() : 0;
-  if (row.access_token && exp - 60_000 > now) {
-    return { token: row.access_token, email: row.email };
-  }
-  const refreshed = await refreshGmailAccessToken(row.refresh_token);
-  if ('error' in refreshed) return { error: refreshed.error };
-  const newExp = new Date(Date.now() + (refreshed.expires_in || 3600) * 1000).toISOString();
-  await supabase.from('organization_gmail_tokens').update({
-    access_token: refreshed.access_token,
-    token_expires_at: newExp,
-    updated_at: new Date().toISOString(),
-  }).eq('organization_id', organizationId);
-  return { token: refreshed.access_token, email: row.email };
-}
-
-// Gmail の下書き ID (例: r-1234567890123456789)。body から受け取って API の URL に埋め込むときの検証用
-const GMAIL_DRAFT_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
-
-async function gmailFetch(token: string, path: string, init: RequestInit = {}): Promise<Response> {
-  const url = path.startsWith('http') ? path : `https://gmail.googleapis.com/gmail/v1${path}`;
-  return await fetch(url, {
-    ...init,
-    headers: {
-      'Authorization': `Bearer ${token}`,
-      ...(init.headers || {}),
-    },
-  });
-}
-
-// メッセージ本体から件名・送信者・要約を抽出
-function parseGmailMessage(msg: any): { subject: string; from: string; to: string; date: string; snippet: string; threadId: string; id: string; labelIds: string[] } {
-  const headers: Array<{ name: string; value: string }> = msg?.payload?.headers || [];
-  const h = (n: string) => headers.find(hh => hh.name?.toLowerCase() === n.toLowerCase())?.value || '';
-  return {
-    id: msg.id,
-    threadId: msg.threadId,
-    subject: h('Subject') || '(件名なし)',
-    from: h('From'),
-    to: h('To'),
-    date: h('Date') || msg.internalDate || '',
-    snippet: msg.snippet || '',
-    labelIds: msg.labelIds || [],
-  };
-}
-
-// base64url のメッセージ本体をデコード (簡易版、text/plain のみ抽出)
-function extractGmailPlainBody(msg: any): string {
-  const decode = (b64: string) => {
-    try {
-      const norm = b64.replace(/-/g, '+').replace(/_/g, '/');
-      return decodeURIComponent(escape(atob(norm)));
-    } catch {
-      try { return atob(b64.replace(/-/g, '+').replace(/_/g, '/')); } catch { return ''; }
-    }
-  };
-  const walk = (part: any): string => {
-    if (!part) return '';
-    if (part.mimeType === 'text/plain' && part.body?.data) return decode(part.body.data);
-    if (Array.isArray(part.parts)) {
-      for (const p of part.parts) {
-        const t = walk(p);
-        if (t) return t;
-      }
-    }
-    return '';
-  };
-  return walk(msg.payload) || msg.snippet || '';
-}
-
-// =====================================================
 // Google Drive 連携 (サービスアカウント JWT 方式)
 // =====================================================
 // 必要な環境変数:
@@ -673,32 +542,6 @@ async function getDriveFolder(folderId: string): Promise<{ id: string; name: str
       webViewLink: data.webViewLink,
       driveId: data.driveId,
     };
-  } catch (e: any) {
-    return { error: e?.message || 'unknown', status: 500 };
-  }
-}
-
-// Drive にフォルダを作成 (parent の中に)
-async function createDriveFolder(name: string, parentId: string): Promise<{ id: string; webViewLink: string; name: string } | { error: string; status: number }> {
-  try {
-    const res = await driveFetch(
-      '/files?supportsAllDrives=true&fields=id,name,webViewLink',
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          name,
-          mimeType: 'application/vnd.google-apps.folder',
-          parents: [parentId],
-        }),
-      },
-    );
-    if (!res.ok) {
-      const text = await res.text();
-      console.error('[Drive] createFolder error:', res.status, text);
-      return { error: text, status: res.status };
-    }
-    const data = await res.json();
-    return { id: data.id, name: data.name, webViewLink: data.webViewLink };
   } catch (e: any) {
     return { error: e?.message || 'unknown', status: 500 };
   }
@@ -905,27 +748,11 @@ async function filterDriveItemsInsideRoot<T extends { id?: string; parents?: str
   return (files || []).filter((_, i) => flags[i]);
 }
 
-// Drive 上のフォルダ名を更新
-async function renameDriveFolder(folderId: string, newName: string): Promise<boolean> {
-  try {
-    const res = await driveFetch(
-      `/files/${encodeURIComponent(folderId)}?supportsAllDrives=true`,
-      {
-        method: 'PATCH',
-        body: JSON.stringify({ name: newName }),
-      },
-    );
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
-
 const app = new Hono();
 
 // アクセスログ (hono/logger の代わり)。hono/logger はクエリ文字列ごとパスを出すため、回答の編集トークンや
 // 公開リンクのトークンがログに残っていた。クエリは出さず、公開リンクのトークンはパスから伏せる。
-const LOG_REDACTED_PATH_RE = /\/(public-survey|invite-links\/validate|schedule-polls\/by-token)\/[^/]+/;
+const LOG_REDACTED_PATH_RE = /\/(public-survey|invite-links\/validate|schedule-polls\/by-token|calendar-feed)\/[^/]+/;
 function pathForAccessLog(url: string): string {
   let pathname: string;
   try {
@@ -1544,6 +1371,91 @@ async function createUnconfirmedSignupUser(supabase: any, params: { email: strin
 }
 
 // 確認済みのユーザーに、登録時に保留していた団体所属を反映し、既存メンバーへ通知する
+// =====================================================
+// 参加の承認 (migration 050)
+// =====================================================
+// 既定は招待で即参加。管理者が承認制をオンにした団体だけ、招待で参加しようとした人を
+// organization_join_requests に「承認待ち」で入れ、管理者の承認で organization_members に入れる。
+// 表が無い・読めないとき (050 の適用前) は、これまでどおり即参加として扱う。
+async function isJoinApprovalRequired(supabase: any, organizationId: string): Promise<boolean> {
+  try {
+    const { data, error } = await supabase
+      .from('organization_join_settings')
+      .select('approval_required')
+      .eq('organization_id', organizationId)
+      .maybeSingle();
+    if (error) {
+      console.warn('[JoinApproval] settings read failed:', error.message);
+      return false;
+    }
+    return !!data?.approval_required;
+  } catch (e) {
+    console.warn('[JoinApproval] settings read error:', e);
+    return false;
+  }
+}
+
+// 承認待ちの申請を作り、管理者に知らせる。すでに申請中なら何もしない (通知も重ねない)。
+async function createJoinRequest(supabase: any, opts: {
+  user: any;
+  organizationId: string;
+  organizationName: string;
+  invitedBy: string | null;
+  name?: string;
+  via: 'code' | 'link' | 'signup';
+}): Promise<{ error: any }> {
+  const { user, organizationId, organizationName, invitedBy, via } = opts;
+  const name = opts.name || user.user_metadata?.name || user.email || 'メンバー';
+  const { data: existing } = await supabase
+    .from('organization_join_requests')
+    .select('user_id')
+    .eq('organization_id', organizationId)
+    .eq('user_id', user.id)
+    .maybeSingle();
+  if (existing) return { error: null };
+
+  const { error } = await supabase
+    .from('organization_join_requests')
+    .insert({
+      organization_id: organizationId,
+      user_id: user.id,
+      organization_name: organizationName,
+      user_name: name,
+      user_email: user.email || null,
+      invited_by: invitedBy,
+      via,
+    });
+  if (error) return { error };
+
+  const { data: admins } = await supabase
+    .from('organization_members')
+    .select('user_id')
+    .eq('organization_id', organizationId)
+    .eq('role', 'admin');
+  for (const a of admins || []) {
+    await createNotification(
+      supabase,
+      a.user_id,
+      organizationId,
+      'join_request',
+      '参加の申請が届きました',
+      `${name}さんが${organizationName}への参加を申請しました`,
+      user.id,
+      name,
+      undefined,
+      '/members'
+    );
+  }
+  return { error: null };
+}
+
+// 承認待ちになったときの応答。古いアプリは success と organization があると参加できたものとして
+// 団体を一覧に足してしまうため、success は false にし、error にも同じ案内文を入れる (古いアプリはそれを表示する)。
+function joinPendingBody(organizationName: string) {
+  const msg = `${organizationName}への参加を申請しました。管理者が承認すると使えるようになります。`;
+  return { success: false, pending: true, message: msg, error: msg, organizationName };
+}
+
 async function finalizePendingMembership(supabase: any, user: any): Promise<void> {
   if (!user?.email_confirmed_at) return;
   const key = `${PENDING_MEMBERSHIP_PREFIX}${user.id}`;
@@ -1557,7 +1469,22 @@ async function finalizePendingMembership(supabase: any, user: any): Promise<void
     .eq('organization_id', pending.organizationId)
     .maybeSingle();
 
-  if (!existing) {
+  if (!existing && await isJoinApprovalRequired(supabase, pending.organizationId)) {
+    // 承認制の団体: 所属にはせず、承認待ちの申請にする
+    const { error: reqError } = await createJoinRequest(supabase, {
+      user,
+      organizationId: pending.organizationId,
+      organizationName: pending.organizationName,
+      invitedBy: pending.invitedBy || null,
+      name: pending.name,
+      via: 'signup',
+    });
+    if (reqError) {
+      // 次回のログインでやり直せるよう、保留情報は残す
+      console.error('[Signup] create join request error:', reqError);
+      return;
+    }
+  } else if (!existing) {
     const { error: memberError } = await supabase
       .from('organization_members')
       .insert({
@@ -2071,36 +1998,52 @@ app.post("/make-server-04680042/organizations/join", async (c) => {
       return c.json({ error: 'この団体には既に所属しています' }, 400);
     }
 
-    // organization_members に追加
-    const { error: insertError } = await supabase
-      .from('organization_members')
-      .insert({
-        user_id: user.id,
-        organization_id: inviteData.organizationId,
-        organization_name: inviteData.organizationName,
-        role: 'member',
-        invited_by: inviteData.createdBy === 'system' ? null : inviteData.createdBy,
+    // 承認制の団体は、所属にせず承認待ちの申請にする (招待コードの扱いは即参加と同じ)
+    const needsApproval = await isJoinApprovalRequired(supabase, inviteData.organizationId);
+    if (needsApproval) {
+      const { error: reqError } = await createJoinRequest(supabase, {
+        user,
+        organizationId: inviteData.organizationId,
+        organizationName: inviteData.organizationName,
+        invitedBy: inviteData.createdBy === 'system' ? null : inviteData.createdBy,
+        via: 'code',
       });
-
-    if (insertError) {
-      console.error('Join organization error:', insertError);
-      return c.json({ error: '団体への参加に失敗しました' }, 500);
-    }
-
-    // user_metadata.organizations を更新
-    const currentOrgs = user.user_metadata?.organizations || [];
-    const { error: updateError } = await supabase.auth.admin.updateUserById(
-      user.id,
-      {
-        user_metadata: {
-          ...user.user_metadata,
-          organizations: [...currentOrgs, inviteData.organizationId],
-        },
+      if (reqError) {
+        console.error('Create join request error:', reqError);
+        return c.json({ error: '参加の申請に失敗しました' }, 500);
       }
-    );
+    } else {
+      // organization_members に追加
+      const { error: insertError } = await supabase
+        .from('organization_members')
+        .insert({
+          user_id: user.id,
+          organization_id: inviteData.organizationId,
+          organization_name: inviteData.organizationName,
+          role: 'member',
+          invited_by: inviteData.createdBy === 'system' ? null : inviteData.createdBy,
+        });
 
-    if (updateError) {
-      console.error('User metadata update error:', updateError);
+      if (insertError) {
+        console.error('Join organization error:', insertError);
+        return c.json({ error: '団体への参加に失敗しました' }, 500);
+      }
+
+      // user_metadata.organizations を更新
+      const currentOrgs = user.user_metadata?.organizations || [];
+      const { error: updateError } = await supabase.auth.admin.updateUserById(
+        user.id,
+        {
+          user_metadata: {
+            ...user.user_metadata,
+            organizations: [...currentOrgs, inviteData.organizationId],
+          },
+        }
+      );
+
+      if (updateError) {
+        console.error('User metadata update error:', updateError);
+      }
     }
 
     // 招待コードを削除（永続コードは保持）
@@ -2114,11 +2057,15 @@ app.post("/make-server-04680042/organizations/join", async (c) => {
       await kv.set(orgCodesKey, updatedCodes);
     }
 
-    console.log('User joined organization:', {
+    console.log(needsApproval ? 'User requested to join organization:' : 'User joined organization:', {
       userId: user.id,
       organizationId: inviteData.organizationId,
       permanent: !!inviteData.permanent,
     });
+
+    if (needsApproval) {
+      return c.json(joinPendingBody(inviteData.organizationName));
+    }
 
     return c.json({
       success: true,
@@ -2132,6 +2079,271 @@ app.post("/make-server-04680042/organizations/join", async (c) => {
   } catch (error) {
     console.error('Join organization error:', error);
     return c.json({ error: `参加処理中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// =====================================================
+// 参加の承認 API (migration 050)
+// =====================================================
+async function requireOrgAdminFresh(c: any, organizationId: string) {
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+  if (!accessToken) return { res: c.json({ error: 'Unauthorized' }, 401) };
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
+  if (authError || !user) return { res: c.json({ error: 'Unauthorized' }, 401) };
+  const { data: membership } = await supabase
+    .from('organization_members').select('role, organization_name').eq('user_id', user.id)
+    .eq('organization_id', organizationId).maybeSingle();
+  if (!membership) return { res: c.json({ error: 'この団体のメンバーではありません' }, 403) };
+  if (membership.role !== 'admin') return { res: c.json({ error: '管理者のみ操作可能です' }, 403) };
+  return { supabase, user, organizationName: membership.organization_name as string };
+}
+
+// 承認制の設定と承認待ちの人数 (管理者のみ)
+app.get("/make-server-04680042/organizations/:organizationId/join-settings", async (c) => {
+  try {
+    const organizationId = c.req.param('organizationId');
+    const g = await requireOrgAdminFresh(c, organizationId);
+    if (g.res) return g.res;
+    const { data: row, error } = await g.supabase
+      .from('organization_join_settings').select('approval_required')
+      .eq('organization_id', organizationId).maybeSingle();
+    if (error) return c.json({ error: '設定の取得に失敗しました' }, 500);
+    const { count } = await g.supabase
+      .from('organization_join_requests').select('user_id', { count: 'exact', head: true })
+      .eq('organization_id', organizationId);
+    return c.json({ success: true, approvalRequired: !!row?.approval_required, pendingCount: count || 0 });
+  } catch (error) {
+    console.error('Get join settings error:', error);
+    return c.json({ error: '設定の取得に失敗しました' }, 500);
+  }
+});
+
+app.put("/make-server-04680042/organizations/:organizationId/join-settings", async (c) => {
+  try {
+    const organizationId = c.req.param('organizationId');
+    const body = await c.req.json().catch(() => ({}));
+    if (typeof body?.approvalRequired !== 'boolean') return c.json({ error: '設定の値が正しくありません' }, 400);
+    const g = await requireOrgAdminFresh(c, organizationId);
+    if (g.res) return g.res;
+    const { error } = await g.supabase
+      .from('organization_join_settings')
+      .upsert({
+        organization_id: organizationId,
+        approval_required: body.approvalRequired,
+        updated_at: new Date().toISOString(),
+        updated_by: g.user.id,
+      }, { onConflict: 'organization_id' });
+    if (error) {
+      console.error('Update join settings error:', error);
+      return c.json({ error: '設定の保存に失敗しました' }, 500);
+    }
+    return c.json({ success: true, approvalRequired: body.approvalRequired });
+  } catch (error) {
+    console.error('Update join settings error:', error);
+    return c.json({ error: '設定の保存に失敗しました' }, 500);
+  }
+});
+
+// 承認待ちの一覧 (管理者のみ)
+app.get("/make-server-04680042/organizations/:organizationId/join-requests", async (c) => {
+  try {
+    const organizationId = c.req.param('organizationId');
+    const g = await requireOrgAdminFresh(c, organizationId);
+    if (g.res) return g.res;
+    const { data, error } = await g.supabase
+      .from('organization_join_requests')
+      .select('user_id, user_name, user_email, via, created_at')
+      .eq('organization_id', organizationId)
+      .order('created_at', { ascending: true });
+    if (error) return c.json({ error: '承認待ちの取得に失敗しました' }, 500);
+    const requests = [];
+    for (const r of (data || []) as any[]) {
+      // 学年・学科は本人のプロフィール (user_metadata) から。取れなくても一覧は返す
+      let meta: any = {};
+      try {
+        const { data: u } = await g.supabase.auth.admin.getUserById(r.user_id);
+        meta = u?.user?.user_metadata || {};
+      } catch (_) { /* 無視 */ }
+      requests.push({
+        userId: r.user_id,
+        name: meta.name || r.user_name || '',
+        email: r.user_email || '',
+        via: r.via,
+        requestedAt: r.created_at,
+        grade: meta.grade || '',
+        faculty: meta.faculty || '',
+        department: meta.department || '',
+      });
+    }
+    return c.json({ success: true, requests });
+  } catch (error) {
+    console.error('Get join requests error:', error);
+    return c.json({ error: '承認待ちの取得に失敗しました' }, 500);
+  }
+});
+
+// 承認する (管理者のみ)
+app.post("/make-server-04680042/organizations/:organizationId/join-requests/:userId/approve", async (c) => {
+  try {
+    const organizationId = c.req.param('organizationId');
+    const targetId = c.req.param('userId');
+    const g = await requireOrgAdminFresh(c, organizationId);
+    if (g.res) return g.res;
+    const supabase = g.supabase;
+
+    const { data: reqRow } = await supabase
+      .from('organization_join_requests').select('*')
+      .eq('organization_id', organizationId).eq('user_id', targetId).maybeSingle();
+    if (!reqRow) return c.json({ error: 'この申請は見つかりません (ほかの管理者が対応済みの可能性があります)' }, 404);
+
+    const orgName = g.organizationName || reqRow.organization_name || '';
+    const { data: existing } = await supabase
+      .from('organization_members').select('user_id')
+      .eq('organization_id', organizationId).eq('user_id', targetId).maybeSingle();
+    if (!existing) {
+      const { error: insertError } = await supabase
+        .from('organization_members')
+        .insert({
+          user_id: targetId,
+          organization_id: organizationId,
+          organization_name: orgName,
+          role: 'member',
+          invited_by: reqRow.invited_by || null,
+        });
+      if (insertError) {
+        console.error('Approve join request insert error:', insertError);
+        return c.json({ error: '承認に失敗しました' }, 500);
+      }
+    }
+    await supabase.from('organization_join_requests').delete()
+      .eq('organization_id', organizationId).eq('user_id', targetId);
+
+    // user_metadata.organizations にも入れる (取得失敗時の予備の一覧で使われる)
+    let name = reqRow.user_name || 'メンバー';
+    try {
+      const { data: u } = await supabase.auth.admin.getUserById(targetId);
+      if (u?.user) {
+        const meta = u.user.user_metadata || {};
+        name = meta.name || name;
+        const orgs: string[] = Array.isArray(meta.organizations) ? meta.organizations : [];
+        if (!orgs.includes(organizationId)) {
+          await supabase.auth.admin.updateUserById(targetId, {
+            user_metadata: { ...meta, organizations: [...orgs, organizationId] },
+          });
+        }
+      }
+    } catch (e) { console.error('Approve join request metadata error:', e); }
+
+    if (!existing) {
+      const approverName = g.user.user_metadata?.name || '管理者';
+      await createNotification(
+        supabase, targetId, organizationId, 'join_approved',
+        '参加が承認されました', `${orgName}に参加できるようになりました`,
+        g.user.id, approverName, undefined, '/'
+      );
+      const { data: others } = await supabase
+        .from('organization_members').select('user_id')
+        .eq('organization_id', organizationId).neq('user_id', targetId);
+      for (const m of others || []) {
+        await createNotification(
+          supabase, m.user_id, organizationId, 'new_member',
+          '新メンバーが加入しました', `${name}さんが${orgName}に加入しました`,
+          targetId, name, undefined, '/members'
+        );
+      }
+    }
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('Approve join request error:', error);
+    return c.json({ error: '承認に失敗しました' }, 500);
+  }
+});
+
+// 見送る (管理者のみ)。申請を消すだけで、本人の団体一覧からは「承認待ち」が消える
+app.post("/make-server-04680042/organizations/:organizationId/join-requests/:userId/reject", async (c) => {
+  try {
+    const organizationId = c.req.param('organizationId');
+    const targetId = c.req.param('userId');
+    const g = await requireOrgAdminFresh(c, organizationId);
+    if (g.res) return g.res;
+    const { data: deleted, error } = await g.supabase
+      .from('organization_join_requests').delete()
+      .eq('organization_id', organizationId).eq('user_id', targetId).select('user_id');
+    if (error) return c.json({ error: '見送りに失敗しました' }, 500);
+    if (!deleted || deleted.length === 0) return c.json({ error: 'この申請は見つかりません (ほかの管理者が対応済みの可能性があります)' }, 404);
+    // 新規登録時に入れた予備の団体 ID を外す (所属していない団体を指したままにしない)
+    try {
+      const { data: u } = await g.supabase.auth.admin.getUserById(targetId);
+      const meta = u?.user?.user_metadata || {};
+      if (Array.isArray(meta.organizations) && meta.organizations.includes(organizationId)) {
+        await g.supabase.auth.admin.updateUserById(targetId, {
+          user_metadata: { ...meta, organizations: meta.organizations.filter((o: string) => o !== organizationId) },
+        });
+      }
+    } catch (e) { console.error('Reject join request metadata error:', e); }
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('Reject join request error:', error);
+    return c.json({ error: '見送りに失敗しました' }, 500);
+  }
+});
+
+// 自分の承認待ち (団体選択画面に出す)
+app.get("/make-server-04680042/users/join-requests", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+    const { data, error } = await supabase
+      .from('organization_join_requests')
+      .select('organization_id, organization_name, created_at')
+      .eq('user_id', user.id)
+      .order('created_at', { ascending: true });
+    // 表が無い (050 の適用前) ときは空として返す
+    if (error) return c.json({ success: true, requests: [] });
+    return c.json({
+      success: true,
+      requests: (data || []).map((r: any) => ({
+        organizationId: r.organization_id,
+        organizationName: r.organization_name || '',
+        requestedAt: r.created_at,
+      })),
+    });
+  } catch (error) {
+    console.error('Get my join requests error:', error);
+    return c.json({ error: '承認待ちの取得に失敗しました' }, 500);
+  }
+});
+
+// 自分の申請を取り下げる
+app.delete("/make-server-04680042/users/join-requests/:organizationId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    const organizationId = c.req.param('organizationId');
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+    const { error } = await supabase
+      .from('organization_join_requests').delete()
+      .eq('organization_id', organizationId).eq('user_id', user.id);
+    if (error) return c.json({ error: '取り下げに失敗しました' }, 500);
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('Cancel join request error:', error);
+    return c.json({ error: '取り下げに失敗しました' }, 500);
   }
 });
 
@@ -2765,13 +2977,11 @@ async function purgeOrganizationData(supabase: any, organizationId: string, fail
     await delEq('shared_surveys', 'target_organization_id');
   });
 
-  await step('Gmail / Drive / ログ', async () => {
-    const approvalIds = await orgDeleteIds(supabase, 'gmail_draft_approvals', 'organization_id', [org]);
-    await orgDeleteIn(supabase, 'gmail_draft_approval_grants', 'approval_id', approvalIds);
+  await step('Drive / ログ', async () => {
+    // Gmail 機能は 2026-11 に廃止 (表は migration 052 で削除済み)
     for (const t of [
-      'gmail_draft_approvals', 'gmail_unreplied_dismissed', 'organization_gmail_tokens',
-      'drive_access_log', 'google_login_records', 'organization_drive_pins', 'organization_drive_settings',
-      'organization_totp_secrets',
+      'drive_uploads', 'google_login_records', 'organization_drive_pins', 'organization_drive_settings',
+      'organization_totp_secrets', 'google_login_roster',
     ]) await delEq(t, 'organization_id');
   });
 
@@ -2782,6 +2992,11 @@ async function purgeOrganizationData(supabase: any, organizationId: string, fail
 
   await step('団体アイコン', async () => {
     await delEq('organization_icons', 'organization_id');
+  });
+
+  await step('参加の承認 (設定・承認待ち)', async () => {
+    await delEq('organization_join_requests', 'organization_id');
+    await delEq('organization_join_settings', 'organization_id');
   });
 
   await step('部署', async () => {
@@ -3231,6 +3446,60 @@ app.delete("/make-server-04680042/organizations/:organizationId/department-list/
     return c.json({ success: true });
   } catch (error) {
     console.error('Delete department error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// 部門名を変更（管理者のみ）。body: { name }
+// 部門名は所属・ボード・案件などにも文字のまま入っているため、DB 関数 (migration 049) で 1 つのトランザクションとしてまとめて書き換える
+app.put("/make-server-04680042/organizations/:organizationId/department-list/:deptId", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const deptId = c.req.param('deptId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const body = await c.req.json().catch(() => ({}));
+    const name = typeof body?.name === 'string' ? body.name.trim() : '';
+    if (!name) return c.json({ error: '部門名を入力してください' }, 400);
+    if (name.length > 30) return c.json({ error: '部門名は30文字以内で入力してください' }, 400);
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+
+    const { data: membership } = await supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    if (membership.role !== 'admin') return c.json({ error: '管理者のみ操作可能です' }, 403);
+
+    const { data: dept } = await supabase
+      .from('organization_departments').select('id, name')
+      .eq('id', deptId).eq('organization_id', organizationId).maybeSingle();
+    if (!dept) return c.json({ error: '部門が見つかりません' }, 404);
+    if (dept.name === name) return c.json({ success: true, department: { id: dept.id, name } });
+
+    const { error: rpcError } = await supabase.rpc('rename_organization_department', {
+      p_organization_id: organizationId,
+      p_old_name: dept.name,
+      p_new_name: name,
+    });
+    if (rpcError) {
+      const msg = String(rpcError.message || '');
+      if (rpcError.code === '23505' || msg.includes('duplicate')) return c.json({ error: '同じ名前の部門がすでにあります' }, 409);
+      if (rpcError.code === 'P0002' || msg.includes('not_found')) return c.json({ error: '部門が見つかりません' }, 404);
+      console.error('Rename department error:', rpcError);
+      return c.json({ error: '部門名の変更に失敗しました' }, 500);
+    }
+
+    return c.json({ success: true, department: { id: dept.id, name }, oldName: dept.name });
+  } catch (error) {
+    console.error('Rename department error:', error);
     return c.json({ error: `エラー: ${error.message}` }, 500);
   }
 });
@@ -5605,6 +5874,198 @@ async function resolveEventAccess(
 }
 
 // イベント一覧取得エンドポイント
+// =====================================================
+// カレンダーの購読用URL (migration 048)
+// =====================================================
+// 端末のカレンダーに「URLで追加」してもらうと、スケジュールの予定が自動で入り、変更・削除も反映される。
+// カレンダーのアプリはログインできないので、人ごとの秘密の鍵を URL に入れて本人を見分ける。
+//   GET    /calendar-feed/settings  … 自分の購読の状態 (鍵・参加する予定だけか)。無ければ feed: null
+//   POST   /calendar-feed/settings  … 購読を始める / 鍵を作り直す (regenerate) / 参加する予定だけにする (onlyParticipating)
+//   DELETE /calendar-feed/settings  … 購読をやめる (URL が使えなくなる)
+//   GET    /calendar-feed/<鍵>.ics  … 予定ファイル。トークン不要。画面からは https://kendai-works.vercel.app/cal/<鍵>.ics で配る
+// 中身は配信のたびに作る。今入っている団体の予定だけを、アプリと同じ見え方の決まりで出す (calendar_feed.ts)。
+// 期間は 90 日前から先のすべて (年度は問わない)。
+const CALENDAR_FEED_PAST_DAYS = 90;
+const CALENDAR_FEED_MAX_EVENTS = 5000;
+
+function newCalendarFeedToken(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  let bin = '';
+  bytes.forEach((b) => { bin += String.fromCharCode(b); });
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function calendarFeedView(row: any) {
+  if (!row) return null;
+  return {
+    token: row.token,
+    onlyParticipating: !!row.only_participating,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    lastFetchedAt: row.last_fetched_at,
+  };
+}
+
+async function calendarFeedUser(c: any) {
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+  if (!accessToken) return { error: c.json({ error: 'Unauthorized: トークンが必要です' }, 401) };
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+  const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+  if (authError || !user) return { error: c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401) };
+  return { supabase, user };
+}
+
+app.get('/make-server-04680042/calendar-feed/settings', async (c) => {
+  try {
+    const auth = await calendarFeedUser(c);
+    if ('error' in auth) return auth.error;
+    const { data, error } = await auth.supabase
+      .from('calendar_feed_tokens')
+      .select('token, only_participating, created_at, updated_at, last_fetched_at')
+      .eq('user_id', auth.user.id)
+      .maybeSingle();
+    if (error) throw error;
+    return c.json({ success: true, feed: calendarFeedView(data) });
+  } catch (error) {
+    console.error('calendar feed settings error:', error);
+    return c.json({ error: '購読の状態を取得できませんでした' }, 500);
+  }
+});
+
+app.post('/make-server-04680042/calendar-feed/settings', async (c) => {
+  try {
+    const auth = await calendarFeedUser(c);
+    if ('error' in auth) return auth.error;
+    const body = await c.req.json().catch(() => ({}));
+    const regenerate = body?.regenerate === true;
+    const onlyParticipating = typeof body?.onlyParticipating === 'boolean' ? body.onlyParticipating : undefined;
+
+    const { data: existing, error: readError } = await auth.supabase
+      .from('calendar_feed_tokens')
+      .select('token, only_participating')
+      .eq('user_id', auth.user.id)
+      .maybeSingle();
+    if (readError) throw readError;
+
+    const now = new Date().toISOString();
+    const row = {
+      user_id: auth.user.id,
+      token: !existing || regenerate ? newCalendarFeedToken() : existing.token,
+      only_participating: onlyParticipating ?? !!existing?.only_participating,
+      updated_at: now,
+      ...(existing ? {} : { created_at: now }),
+      ...(regenerate ? { last_fetched_at: null } : {}),
+    };
+    const { data, error } = await auth.supabase
+      .from('calendar_feed_tokens')
+      .upsert(row, { onConflict: 'user_id' })
+      .select('token, only_participating, created_at, updated_at, last_fetched_at')
+      .single();
+    if (error) throw error;
+    return c.json({ success: true, feed: calendarFeedView(data) });
+  } catch (error) {
+    console.error('calendar feed update error:', error);
+    return c.json({ error: '購読の設定を保存できませんでした' }, 500);
+  }
+});
+
+app.delete('/make-server-04680042/calendar-feed/settings', async (c) => {
+  try {
+    const auth = await calendarFeedUser(c);
+    if ('error' in auth) return auth.error;
+    const { error } = await auth.supabase.from('calendar_feed_tokens').delete().eq('user_id', auth.user.id);
+    if (error) throw error;
+    return c.json({ success: true, feed: null });
+  } catch (error) {
+    console.error('calendar feed delete error:', error);
+    return c.json({ error: '購読をやめられませんでした' }, 500);
+  }
+});
+
+app.get('/make-server-04680042/calendar-feed/:file', async (c) => {
+  const token = parseFeedFile(c.req.param('file'));
+  if (!token) return c.text('Not Found', 404);
+  try {
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: feed, error: feedError } = await supabase
+      .from('calendar_feed_tokens')
+      .select('user_id, only_participating, last_fetched_at')
+      .eq('token', token)
+      .maybeSingle();
+    if (feedError) throw feedError;
+    if (!feed) return c.text('Not Found', 404);
+    const userId: string = feed.user_id;
+
+    // 今入っている団体
+    const { data: memberships, error: memberError } = await supabase
+      .from('organization_members')
+      .select('organization_id, organization_name')
+      .eq('user_id', userId);
+    if (memberError) throw memberError;
+    const orgNames = new Map<string, string>();
+    (memberships || []).forEach((m: any) => { if (m.organization_id) orgNames.set(m.organization_id, m.organization_name || ''); });
+    const orgIds = Array.from(orgNames.keys());
+
+    // 90 日前 (日本時間) から先の予定
+    const jstToday = new Date(Date.now() + 9 * 3600000);
+    jstToday.setUTCDate(jstToday.getUTCDate() - CALENDAR_FEED_PAST_DAYS);
+    const fromDate = jstToday.toISOString().slice(0, 10);
+    const events: FeedEventRow[] = [];
+    if (orgIds.length > 0) {
+      for (let offset = 0; offset < CALENDAR_FEED_MAX_EVENTS; offset += POSTGREST_MAX_ROWS) {
+        const { data, error } = await supabase
+          .from('events')
+          .select('id, organization_id, title, description, event_date, start_time, end_time, location, created_by, participants_only, created_at, updated_at')
+          .in('organization_id', orgIds)
+          .gte('event_date', fromDate)
+          .order('event_date', { ascending: true })
+          .order('id', { ascending: true })
+          .range(offset, offset + POSTGREST_MAX_ROWS - 1);
+        if (error) throw error;
+        events.push(...(data || []));
+        if (!data || data.length < POSTGREST_MAX_ROWS) break;
+      }
+    }
+
+    // 自分が参加者に入っている予定
+    const joined = await selectRowsIn(
+      supabase, 'event_participants', 'event_id', 'event_id', events.map((e) => e.id),
+      (q: any) => q.eq('user_id', userId),
+    );
+    const joinedIds = new Set<string>((joined || []).map((r: any) => r.event_id));
+    const me = new Set([userId]);
+    const visible = events.filter((ev) => isFeedEventVisible(ev, userId, joinedIds.has(ev.id) ? me : undefined, !!feed.only_participating));
+
+    const ics = buildFeedIcs(visible, {
+      calendarName: orgNames.size === 1 ? `${Array.from(orgNames.values())[0]} (KENDAI WORKS)` : 'KENDAI WORKS',
+      orgNameById: orgNames.size > 1 ? orgNames : undefined,
+    });
+
+    // 最後に取りに来た時刻 (画面で「つながっているか」を見せる)。10 分に 1 回だけ書く
+    const last = feed.last_fetched_at ? new Date(feed.last_fetched_at).getTime() : 0;
+    if (Date.now() - last > 10 * 60000) {
+      supabase.from('calendar_feed_tokens').update({ last_fetched_at: new Date().toISOString() }).eq('token', token)
+        .then(({ error }: any) => { if (error) console.error('calendar feed touch error:', error); });
+    }
+
+    return c.body(ics, 200, {
+      'Content-Type': 'text/calendar; charset=utf-8',
+      'Content-Disposition': 'inline; filename="kendai-works.ics"',
+      'Cache-Control': 'private, max-age=900',
+    });
+  } catch (error) {
+    console.error('calendar feed error:', error);
+    return c.text('Internal Server Error', 500);
+  }
+});
+
 app.get("/make-server-04680042/events/:organizationId", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
@@ -7712,43 +8173,275 @@ app.post("/make-server-04680042/projects/:organizationId", async (c) => {
 });
 
 // =====================================================
-// Google Drive 連携 設定 / フォルダ管理エンドポイント
+// Google Drive 連携 エンドポイント
 // =====================================================
+// - 団体の管理者がルートフォルダを 1 つ登録し、全団体共通のサービスアカウントで読み書きする
+// - どの API も「団体のルートフォルダの中か」を確かめてから Drive に触る (他団体の Drive を覗けないように)
+// - ピンは個人のもの (organization_drive_pins.user_id)。アクセス履歴は取らない (051 で廃止)
+// - アプリから追加したファイルは drive_uploads に記録し、一覧の「追加した人」と新着通知に使う
+
+// 一覧・検索で Drive から受け取る項目
+const DRIVE_FILE_FIELDS = 'id,name,mimeType,webViewLink,modifiedTime,createdTime,size,parents,driveId,lastModifyingUser(displayName)';
+// アプリ内で見る・保存するときの上限 (Edge Function を通すため)
+const DRIVE_CONTENT_MAX_BYTES = 100 * 1024 * 1024;
+// 新着ファイルの確認は団体ごとに 10 分に 1 回まで
+const DRIVE_NEW_FILES_INTERVAL_MS = 10 * 60 * 1000;
+// Google ドキュメント類を書き出すときの形式 (見る: PDF / 保存: Office 形式)
+const DRIVE_EXPORTS: Record<string, { view: string; download: string; ext: string }> = {
+  'application/vnd.google-apps.document': { view: 'application/pdf', download: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', ext: 'docx' },
+  'application/vnd.google-apps.spreadsheet': { view: 'application/pdf', download: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', ext: 'xlsx' },
+  'application/vnd.google-apps.presentation': { view: 'application/pdf', download: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', ext: 'pptx' },
+  'application/vnd.google-apps.drawing': { view: 'application/pdf', download: 'application/pdf', ext: 'pdf' },
+};
+
+type DriveCtx = {
+  supabase: any;
+  user: any;
+  role: string;
+  organizationId: string;
+  settings: any;
+};
+
+// 認証・メンバー確認・Drive 設定の取得をまとめる。失敗したときは res に返す応答が入る
+async function driveContext(
+  c: any,
+  opts: { fresh?: boolean; admin?: boolean; needSettings?: boolean } = {},
+): Promise<{ ctx: DriveCtx; res?: undefined } | { ctx?: undefined; res: Response }> {
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+  const organizationId = c.req.param('organizationId');
+  if (!accessToken) return { res: c.json({ error: 'Unauthorized' }, 401) };
+  const supabase = createClient();
+  // 重大操作 (設定の変更) はログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
+  const { data: { user } } = opts.fresh ? await getAuthUserFresh(accessToken) : await supabase.auth.getUser(accessToken);
+  if (!user) return { res: c.json({ error: 'Unauthorized' }, 401) };
+  const { data: membership } = await supabase
+    .from('organization_members').select('role').eq('user_id', user.id)
+    .eq('organization_id', organizationId).maybeSingle();
+  if (!membership) return { res: c.json({ error: 'メンバーではありません' }, 403) };
+  if (opts.admin && membership.role !== 'admin') return { res: c.json({ error: '管理者権限が必要です' }, 403) };
+  let settings: any = null;
+  if (opts.needSettings) {
+    const { data } = await supabase
+      .from('organization_drive_settings').select('*')
+      .eq('organization_id', organizationId).maybeSingle();
+    if (!data?.root_folder_id) return { res: c.json({ error: 'Drive 連携が設定されていません' }, 400) };
+    if (!getGoogleServiceAccount()) {
+      return { res: c.json({ error: 'Drive 連携の準備ができていません。管理者に連絡してください' }, 500) };
+    }
+    settings = data;
+  }
+  return { ctx: { supabase, user, role: membership.role, organizationId, settings } };
+}
+
+// Drive API の失敗を利用者向けの文にする (英語の生のエラーは出さず、ログにだけ残す)
+async function driveApiError(c: any, res: Response, where: string) {
+  const text = await res.text().catch(() => '');
+  console.error(`[Drive] ${where} failed:`, res.status, text.slice(0, 500));
+  if (res.status === 404) return c.json({ error: 'ファイルが見つかりません。削除・移動された可能性があります' }, 404);
+  if (res.status === 403) return c.json({ error: 'Drive の権限が足りません。管理者に連携設定を確認してもらってください' }, 403);
+  if (res.status === 429) return c.json({ error: 'Drive が混み合っています。少し待ってからもう一度お試しください' }, 503);
+  return c.json({ error: 'Drive との通信に失敗しました。時間をおいて再度お試しください' }, 502);
+}
+
+// 画面に渡すファイル情報 (Drive の生の値のうち必要なものだけ)
+function toClientDriveFile(f: any, uploaders: Map<string, string>, folderNames?: Map<string, string>) {
+  const parent = Array.isArray(f?.parents) ? f.parents[0] : undefined;
+  return {
+    id: f.id,
+    name: f.name,
+    mimeType: f.mimeType,
+    webViewLink: f.webViewLink,
+    modifiedTime: f.modifiedTime,
+    createdTime: f.createdTime,
+    size: f.size,
+    parentId: parent || null,
+    folderName: parent && folderNames ? folderNames.get(parent) || null : undefined,
+    modifiedBy: f.lastModifyingUser?.displayName || null,
+    uploadedBy: uploaders.get(f.id) || null,
+  };
+}
+
+// アプリから追加したファイルの「追加した人」の名前を引く
+async function driveUploaderNames(supabase: any, organizationId: string, fileIds: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const ids = Array.from(new Set(fileIds.filter(Boolean)));
+  if (ids.length === 0) return out;
+  try {
+    const rows: any[] = [];
+    for (let i = 0; i < ids.length; i += 200) {
+      const { data } = await supabase
+        .from('drive_uploads').select('drive_file_id, user_id')
+        .eq('organization_id', organizationId).in('drive_file_id', ids.slice(i, i + 200));
+      rows.push(...(data || []));
+    }
+    const userIds = Array.from(new Set(rows.map(r => r.user_id)));
+    if (userIds.length === 0) return out;
+    const { data: profiles } = await supabase.from('public_user_profiles').select('id, name').in('id', userIds);
+    const names = new Map<string, string>((profiles || []).map((p: any) => [p.id, p.name || '']));
+    for (const r of rows) {
+      const n = names.get(r.user_id);
+      if (n) out.set(r.drive_file_id, n);
+    }
+  } catch (e) {
+    console.error('[Drive] uploader lookup error:', e);
+  }
+  return out;
+}
+
+// フォルダ名のキャッシュ (検索結果に「どのフォルダにあるか」を出すため)
+const _driveNameCache = new Map<string, { name: string; exp: number }>();
+async function driveFolderNames(ids: string[], rootFolderId: string, rootName: string): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const todo: string[] = [];
+  for (const id of Array.from(new Set(ids.filter(Boolean)))) {
+    if (id === rootFolderId) { out.set(id, rootName); continue; }
+    const hit = _driveNameCache.get(id);
+    if (hit && hit.exp > Date.now()) out.set(id, hit.name);
+    else todo.push(id);
+  }
+  // 1 回の検索で問い合わせるのは 30 件まで (残りはフォルダ名なしで返す)
+  await mapWithConcurrency(todo.slice(0, 30), DRIVE_FILTER_CONCURRENCY, async (id) => {
+    try {
+      const res = await driveFetch(`/files/${encodeURIComponent(id)}?supportsAllDrives=true&fields=id,name`);
+      if (!res.ok) { await res.text().catch(() => ''); return; }
+      const data = await res.json();
+      if (typeof data?.name === 'string') {
+        out.set(id, data.name);
+        if (_driveNameCache.size >= DRIVE_PARENT_CACHE_MAX) {
+          const oldest = _driveNameCache.keys().next().value;
+          if (oldest !== undefined) _driveNameCache.delete(oldest);
+        }
+        _driveNameCache.set(id, { name: data.name, exp: Date.now() + DRIVE_PARENT_CACHE_TTL_MS });
+      }
+    } catch { /* 名前なしで返す */ }
+  });
+  return out;
+}
+
+// ルートからそのファイルの親フォルダまでの道すじ ([ルート, …, 親])。ピンや通知からフォルダを開くときのパンくず用。
+// たどれなかったときは [ルート] だけを返す
+async function driveAncestorPath(itemId: string, rootFolderId: string, rootName: string): Promise<{ id: string; name: string }[]> {
+  const ids: string[] = [];
+  let cur = itemId;
+  for (let i = 0; i < DRIVE_ANCESTOR_MAX_DEPTH; i++) {
+    const info = await getDriveParentInfo(cur);
+    if (info === 'error' || info === 'notfound' || info.parents.length === 0) return [{ id: rootFolderId, name: rootName }];
+    const parent = info.parents[0];
+    if (parent === rootFolderId) break;
+    if (info.driveId && info.driveId === rootFolderId && parent === info.driveId) break;
+    ids.unshift(parent);
+    cur = parent;
+    if (i === DRIVE_ANCESTOR_MAX_DEPTH - 1) return [{ id: rootFolderId, name: rootName }];
+  }
+  const names = await driveFolderNames(ids, rootFolderId, rootName);
+  return [{ id: rootFolderId, name: rootName }, ...ids.map(id => ({ id, name: names.get(id) || 'フォルダ' }))];
+}
+
+// 団体のルートフォルダの中から条件 (q) に合うファイルを探す。検索・最近の更新・新着の確認で使う。
+// - ルートが共有ドライブの中なら、まずそのドライブだけを探す (corpora=drive)。
+//   サービスアカウントがフォルダ単位でしか共有されていないと 403/404 になるので、そのときは全ドライブを探す。
+// - ルートと所属ドライブが違うものは除き、ルートが共有ドライブそのものでなければ親をたどってルートの中のものだけ残す。
+async function searchDriveInsideRoot(
+  rootFolderId: string,
+  q: string,
+  opts: { orderBy?: string; maxResults?: number; maxPages?: number } = {},
+): Promise<{ files: any[] } | { error: 'notfound' | 'lookup' } | { apiError: Response }> {
+  const rootInfo = await getDriveParentInfo(rootFolderId);
+  if (rootInfo === 'error') return { error: 'lookup' };
+  if (rootInfo === 'notfound') return { error: 'notfound' };
+  const rootDriveId = rootInfo.driveId;
+  const rootIsDrive = !!rootDriveId && rootDriveId === rootFolderId;
+  let useDriveCorpora = !!rootDriveId;
+  const maxResults = opts.maxResults ?? 100;
+  const maxPages = opts.maxPages ?? 3;
+
+  const buildParams = (pageToken: string) => {
+    const params = new URLSearchParams({
+      q,
+      pageSize: '100',
+      supportsAllDrives: 'true',
+      includeItemsFromAllDrives: 'true',
+      fields: `nextPageToken,files(${DRIVE_FILE_FIELDS})`,
+    });
+    if (opts.orderBy) params.set('orderBy', opts.orderBy);
+    if (useDriveCorpora && rootDriveId) {
+      params.set('corpora', 'drive');
+      params.set('driveId', rootDriveId);
+    } else {
+      params.set('corpora', 'allDrives');
+    }
+    if (pageToken) params.set('pageToken', pageToken);
+    return params;
+  };
+
+  const lookupBudget: DriveLookupBudget = { remaining: DRIVE_FILTER_MAX_LOOKUPS };
+  const files: any[] = [];
+  let nextPageToken = '';
+  let page = 0;
+  while (page < (useDriveCorpora && rootIsDrive ? 1 : maxPages) && files.length < maxResults) {
+    const res = await driveFetch(`/files?${buildParams(nextPageToken).toString()}`);
+    if (!res.ok) {
+      if (page === 0 && useDriveCorpora && (res.status === 403 || res.status === 404)) {
+        await res.text().catch(() => '');
+        useDriveCorpora = false;
+        continue;
+      }
+      if (page > 0) { await res.text().catch(() => ''); break; }
+      return { apiError: res };
+    }
+    const data = await res.json();
+    const pageFiles = Array.isArray(data.files) ? data.files : [];
+    primeDriveParentCache(pageFiles);
+    const sameDrive = pageFiles.filter((f: any) => (f?.driveId || null) === rootDriveId);
+    const kept = rootIsDrive ? sameDrive : await filterDriveItemsInsideRoot(sameDrive, rootFolderId, lookupBudget);
+    files.push(...kept.filter((f: any) => f.id !== rootFolderId));
+    page++;
+    nextPageToken = data.nextPageToken || '';
+    if (!nextPageToken) break;
+  }
+  return { files: files.slice(0, maxResults) };
+}
 
 // 団体の Drive 設定を取得
 app.get("/make-server-04680042/organizations/:organizationId/drive-settings", async (c) => {
   try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
-
-    const supabase = createClient();
-    const { data: { user } } = await supabase.auth.getUser(accessToken);
-    if (!user) return c.json({ error: 'Unauthorized' }, 401);
-
-    const { data: membership } = await supabase
-      .from('organization_members').select('role').eq('user_id', user.id)
-      .eq('organization_id', organizationId).maybeSingle();
-    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
-
+    const r = await driveContext(c);
+    if (r.res) return r.res;
+    const { supabase, role, organizationId } = r.ctx;
     const { data: settings } = await supabase
       .from('organization_drive_settings')
-      .select('*')
+      .select('organization_id, root_folder_id, root_folder_name, root_folder_url')
       .eq('organization_id', organizationId)
       .maybeSingle();
-
     const sa = getGoogleServiceAccount();
-
+    // アプリから追加できるか (サービスアカウントには保存容量がないため、共有ドライブの中だけ追加できる)
+    let canUpload = true;
+    let inSharedDrive: boolean | null = null;
+    if (settings?.root_folder_id && sa) {
+      const info = await getDriveParentInfo(settings.root_folder_id);
+      if (info !== 'error' && info !== 'notfound') {
+        inSharedDrive = !!info.driveId;
+        canUpload = inSharedDrive;
+      }
+    }
+    const isAdmin = role === 'admin';
     return c.json({
       success: true,
-      settings: settings || null,
-      // クライアント側の表示判定用
+      settings: settings ? {
+        root_folder_name: settings.root_folder_name,
+        root_folder_url: settings.root_folder_url,
+        root_folder_id: settings.root_folder_id,
+      } : null,
       serviceAccountConfigured: !!sa,
-      serviceAccountEmail: sa?.client_email || null,
+      // 共有先のメールアドレスは連携を設定する管理者にだけ返す
+      serviceAccountEmail: isAdmin ? sa?.client_email || null : null,
+      canUpload,
+      inSharedDrive,
+      isAdmin,
     });
   } catch (error: any) {
     console.error('Get drive settings error:', error);
-    return c.json({ error: `エラー: ${error.message}` }, 500);
+    return c.json({ error: '設定の取得に失敗しました' }, 500);
   }
 });
 
@@ -7756,32 +8449,19 @@ app.get("/make-server-04680042/organizations/:organizationId/drive-settings", as
 // body: { rootFolderId }
 app.post("/make-server-04680042/organizations/:organizationId/drive-settings", async (c) => {
   try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
-
-    const supabase = createClient();
-    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
-    const { data: { user } } = await getAuthUserFresh(accessToken);
-    if (!user) return c.json({ error: 'Unauthorized' }, 401);
-
-    const { data: membership } = await supabase
-      .from('organization_members').select('role').eq('user_id', user.id)
-      .eq('organization_id', organizationId).maybeSingle();
-    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
-    if (membership.role !== 'admin') {
-      return c.json({ error: '管理者権限が必要です' }, 403);
-    }
+    const r = await driveContext(c, { fresh: true, admin: true });
+    if (r.res) return r.res;
+    const { supabase, user, organizationId } = r.ctx;
 
     const sa = getGoogleServiceAccount();
     if (!sa) {
-      return c.json({ error: 'Google サービスアカウントが Edge Function に設定されていません (GOOGLE_SERVICE_ACCOUNT_JSON)' }, 500);
+      return c.json({ error: 'Drive 連携の準備ができていません (サーバーにサービスアカウントが設定されていません)' }, 500);
     }
 
     const body = await c.req.json().catch(() => ({}));
     const rootFolderId = (body.rootFolderId || '').toString().trim();
-    if (!rootFolderId) {
-      return c.json({ error: 'フォルダ ID が必要です' }, 400);
+    if (!rootFolderId || !/^[A-Za-z0-9_-]{5,200}$/.test(rootFolderId)) {
+      return c.json({ error: 'フォルダの URL または ID を確認してください' }, 400);
     }
 
     // 検証: フォルダ取得を試みる
@@ -7791,17 +8471,15 @@ app.post("/make-server-04680042/organizations/:organizationId/drive-settings", a
       // (他団体のドライブ名・ID) はヒントとして返さない
       let hint: string;
       if (folder.status === 404) {
-        hint = `指定された ID のフォルダが見つかりません。
-
-考えられる原因:
-  1. ID をコピーミスしている (Drive の URL の "/folders/" 以降が正しい ID)
-  2. サービスアカウント "${sa.client_email}" が、このフォルダ (またはその親の共有ドライブ) のメンバーになっていない
-  3. 直近で共有を追加した場合、反映に数分かかることがあります`;
+        hint = `フォルダが見つかりません。次のどれかが原因です。
+・URL や ID のコピーまちがい (Drive の URL の "/folders/" より後ろが ID です)
+・下のメールアドレスが、そのフォルダ (またはそのフォルダがある共有ドライブ) に共有されていない
+・共有したばかりで、まだ反映されていない (数分かかることがあります)`;
       } else if (folder.status === 403) {
-        hint = `アクセス権がありません。
-"${sa.client_email}" を該当フォルダ (または共有ドライブ全体) に「コンテンツ管理者」で共有してください。`;
+        hint = 'フォルダを読む権限がありません。下のメールアドレスを、そのフォルダ (または共有ドライブ) に「投稿者」以上で共有してください。';
       } else {
-        hint = `Drive API エラー (HTTP ${folder.status}):\n${folder.error}`;
+        console.error('[Drive] settings folder lookup failed:', folder.status, folder.error);
+        hint = 'Drive との通信に失敗しました。時間をおいて再度お試しください。';
       }
       return c.json({ error: hint }, 400);
     }
@@ -7874,7 +8552,12 @@ app.post("/make-server-04680042/organizations/:organizationId/drive-settings", a
       return c.json({ error: 'Drive の確認に失敗しました。時間をおいて再度お試しください' }, 500);
     }
 
-    // upsert
+
+    const { data: before } = await supabase
+      .from('organization_drive_settings').select('root_folder_id')
+      .eq('organization_id', organizationId).maybeSingle();
+    const changed = before?.root_folder_id !== folder.id;
+    const nowIso = new Date().toISOString();
     const { error: upsertErr } = await supabase
       .from('organization_drive_settings')
       .upsert({
@@ -7883,320 +8566,386 @@ app.post("/make-server-04680042/organizations/:organizationId/drive-settings", a
         root_folder_name: folder.name,
         root_folder_url: folder.webViewLink,
         configured_by: user.id,
-        updated_at: new Date().toISOString(),
+        updated_at: nowIso,
+        // 連携先を変えたときは、これより前に作られたファイルを新着として知らせない
+        ...(changed ? { new_files_checked_at: null, new_files_seen_until: nowIso } : {}),
       });
     if (upsertErr) {
       console.error('Upsert drive settings error:', upsertErr);
       return c.json({ error: '設定の保存に失敗しました' }, 500);
     }
+    if (changed) {
+      // 前の連携先のピン・追加の記録は、新しい連携先では開けないので消す
+      await supabase.from('organization_drive_pins').delete().eq('organization_id', organizationId);
+      await supabase.from('drive_uploads').delete().eq('organization_id', organizationId);
+    }
 
     return c.json({
       success: true,
       settings: {
-        organization_id: organizationId,
         root_folder_id: folder.id,
         root_folder_name: folder.name,
         root_folder_url: folder.webViewLink,
       },
+      canUpload: !!folder.driveId,
+      inSharedDrive: !!folder.driveId,
     });
   } catch (error: any) {
     console.error('Save drive settings error:', error);
-    return c.json({ error: `エラー: ${error.message}` }, 500);
+    return c.json({ error: '設定の保存に失敗しました' }, 500);
   }
 });
 
 // 団体の Drive 設定を解除 (admin のみ。Drive 上のフォルダは削除しない)
 app.delete("/make-server-04680042/organizations/:organizationId/drive-settings", async (c) => {
   try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
-    const supabase = createClient();
-    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
-    const { data: { user } } = await getAuthUserFresh(accessToken);
-    if (!user) return c.json({ error: 'Unauthorized' }, 401);
-    const { data: membership } = await supabase
-      .from('organization_members').select('role').eq('user_id', user.id)
-      .eq('organization_id', organizationId).maybeSingle();
-    if (!membership || membership.role !== 'admin') {
-      return c.json({ error: '管理者権限が必要です' }, 403);
+    const r = await driveContext(c, { fresh: true, admin: true });
+    if (r.res) return r.res;
+    const { supabase, organizationId } = r.ctx;
+    for (const t of ['organization_drive_settings', 'organization_drive_pins', 'drive_uploads']) {
+      const { error } = await supabase.from(t).delete().eq('organization_id', organizationId);
+      if (error) {
+        console.error('Delete drive settings error:', t, error);
+        return c.json({ error: '連携の解除に失敗しました' }, 500);
+      }
     }
-    await supabase
-      .from('organization_drive_settings')
-      .delete()
-      .eq('organization_id', organizationId);
     return c.json({ success: true });
   } catch (error: any) {
     console.error('Delete drive settings error:', error);
-    return c.json({ error: `エラー: ${error.message}` }, 500);
+    return c.json({ error: '連携の解除に失敗しました' }, 500);
   }
 });
 
-// Drive フォルダの中身一覧
-// クエリ: folderId (省略時は団体の rootFolderId)、pageToken (続きを取得)、search (フォルダ内検索)
+// フォルダの中身の一覧
+// クエリ: folderId (省略時は団体のルート)、pageToken (続き)、sort (name | modified)
 app.get("/make-server-04680042/organizations/:organizationId/drive-list", async (c) => {
   try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
-    const supabase = createClient();
-    const { data: { user } } = await supabase.auth.getUser(accessToken);
-    if (!user) return c.json({ error: 'Unauthorized' }, 401);
-    const { data: membership } = await supabase
-      .from('organization_members').select('role').eq('user_id', user.id)
-      .eq('organization_id', organizationId).maybeSingle();
-    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
-
-    const { data: settings } = await supabase
-      .from('organization_drive_settings')
-      .select('root_folder_id')
-      .eq('organization_id', organizationId)
-      .maybeSingle();
-    if (!settings?.root_folder_id) {
-      return c.json({ error: 'Drive 連携が設定されていません' }, 400);
-    }
-
-    const sa = getGoogleServiceAccount();
-    if (!sa) {
-      return c.json({ error: 'Google サービスアカウントが Edge Function に設定されていません' }, 500);
-    }
+    const r = await driveContext(c, { needSettings: true });
+    if (r.res) return r.res;
+    const { supabase, organizationId, settings } = r.ctx;
 
     const folderId = c.req.query('folderId') || settings.root_folder_id;
     const pageToken = c.req.query('pageToken') || '';
-    const search = (c.req.query('search') || '').trim();
+    const sort = c.req.query('sort') === 'modified' ? 'modified' : 'name';
 
-    // 団体のルートフォルダ配下のフォルダだけ一覧できる (他団体の Drive を覗けないように)
+    // 団体のルートフォルダの中のフォルダだけ一覧できる (他団体の Drive を覗けないように)
     const scope = await checkDriveItemInsideRoot(folderId, settings.root_folder_id);
     if (scope !== 'inside') return driveOutsideRootResponse(c, scope);
 
-    // クエリ式組み立て: 親フォルダ指定 + ゴミ箱除外 + 必要に応じて検索
-    const safeFolderId = escapeDriveQueryValue(folderId);
-    let q = `'${safeFolderId}' in parents and trashed = false`;
-    if (search) {
-      const safeSearch = escapeDriveQueryValue(search);
-      q += ` and name contains '${safeSearch}'`;
-    }
-
     const params = new URLSearchParams({
-      q,
+      q: `'${escapeDriveQueryValue(folderId)}' in parents and trashed = false`,
       pageSize: '100',
       supportsAllDrives: 'true',
       includeItemsFromAllDrives: 'true',
       corpora: 'allDrives',
-      fields: 'nextPageToken,files(id,name,mimeType,webViewLink,iconLink,thumbnailLink,modifiedTime,size,parents,driveId)',
-      orderBy: 'folder,name',
+      fields: `nextPageToken,files(${DRIVE_FILE_FIELDS})`,
+      orderBy: sort === 'modified' ? 'folder,modifiedTime desc' : 'folder,name',
     });
     if (pageToken) params.set('pageToken', pageToken);
 
     const res = await driveFetch(`/files?${params.toString()}`);
-    if (!res.ok) {
-      const text = await res.text();
-      return c.json({ error: `Drive API エラー (${res.status}): ${text}` }, res.status === 403 ? 403 : 500);
-    }
+    if (!res.ok) return await driveApiError(c, res, 'list');
     const data = await res.json();
+    const files = Array.isArray(data.files) ? data.files : [];
     // 一覧に含まれるサブフォルダの親情報をキャッシュしておく (次にそのフォルダへ入るときの判定用)
-    primeDriveParentCache(data.files || []);
+    primeDriveParentCache(files);
+    const uploaders = await driveUploaderNames(supabase, organizationId, files.map((f: any) => f.id));
     return c.json({
       success: true,
-      files: data.files || [],
+      files: files.map((f: any) => toClientDriveFile(f, uploaders)),
       nextPageToken: data.nextPageToken || null,
     });
   } catch (error: any) {
-    return c.json({ error: `エラー: ${error.message}` }, 500);
+    console.error('Drive list error:', error);
+    return c.json({ error: 'ファイル一覧の取得に失敗しました' }, 500);
   }
 });
 
-// === ピン留め ===
-// 一覧
+// 団体の Drive 全体からの検索 (ファイル名と、Drive が読める本文)
+// クエリ: q (検索語、1〜100 文字)
+app.get("/make-server-04680042/organizations/:organizationId/drive-search", async (c) => {
+  try {
+    const r = await driveContext(c, { needSettings: true });
+    if (r.res) return r.res;
+    const { supabase, organizationId, settings } = r.ctx;
+    const term = (c.req.query('q') || '').trim().slice(0, 100);
+    if (!term) return c.json({ success: true, files: [] });
+    const safe = escapeDriveQueryValue(term);
+    // 本文検索 (fullText) のときは Drive が並べ替えを受け付けないので、関連の高い順のまま返す
+    const found = await searchDriveInsideRoot(
+      settings.root_folder_id,
+      `(name contains '${safe}' or fullText contains '${safe}') and trashed = false`,
+      { maxResults: 50, maxPages: 3 },
+    );
+    if ('apiError' in found) return await driveApiError(c, found.apiError, 'search');
+    if ('error' in found) {
+      return c.json({ error: found.error === 'notfound' ? '連携しているフォルダが見つかりません。管理者に連携設定を確認してもらってください' : 'Drive の確認に失敗しました。時間をおいて再度お試しください' }, found.error === 'notfound' ? 400 : 500);
+    }
+    // 名前に一致するものを先に並べる
+    const lower = term.toLowerCase();
+    const files = [...found.files].sort((a, b) => {
+      const an = String(a.name || '').toLowerCase().includes(lower) ? 0 : 1;
+      const bn = String(b.name || '').toLowerCase().includes(lower) ? 0 : 1;
+      return an - bn;
+    });
+    const [uploaders, folderNames] = await Promise.all([
+      driveUploaderNames(supabase, organizationId, files.map((f: any) => f.id)),
+      driveFolderNames(files.map((f: any) => f.parents?.[0]), settings.root_folder_id, settings.root_folder_name || 'ルート'),
+    ]);
+    return c.json({ success: true, files: files.map((f: any) => toClientDriveFile(f, uploaders, folderNames)) });
+  } catch (error: any) {
+    console.error('Drive search error:', error);
+    return c.json({ error: '検索に失敗しました' }, 500);
+  }
+});
+
+// 最近追加・更新されたファイル (フォルダは含めない)
+// クエリ: days (1〜30、既定 7)
+app.get("/make-server-04680042/organizations/:organizationId/drive-recent", async (c) => {
+  try {
+    const r = await driveContext(c, { needSettings: true });
+    if (r.res) return r.res;
+    const { supabase, organizationId, settings } = r.ctx;
+    const days = Math.min(Math.max(parseInt(c.req.query('days') || '7', 10) || 7, 1), 30);
+    const sinceIso = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+    const found = await searchDriveInsideRoot(
+      settings.root_folder_id,
+      `trashed = false and modifiedTime > '${sinceIso}' and mimeType != '${DRIVE_FOLDER_MIME}'`,
+      { orderBy: 'modifiedTime desc', maxResults: 100, maxPages: 3 },
+    );
+    if ('apiError' in found) return await driveApiError(c, found.apiError, 'recent');
+    if ('error' in found) {
+      return c.json({ error: found.error === 'notfound' ? '連携しているフォルダが見つかりません。管理者に連携設定を確認してもらってください' : 'Drive の確認に失敗しました。時間をおいて再度お試しください' }, found.error === 'notfound' ? 400 : 500);
+    }
+    const [uploaders, folderNames] = await Promise.all([
+      driveUploaderNames(supabase, organizationId, found.files.map((f: any) => f.id)),
+      driveFolderNames(found.files.map((f: any) => f.parents?.[0]), settings.root_folder_id, settings.root_folder_name || 'ルート'),
+    ]);
+    return c.json({ success: true, files: found.files.map((f: any) => toClientDriveFile(f, uploaders, folderNames)), days });
+  } catch (error: any) {
+    console.error('Drive recent error:', error);
+    return c.json({ error: '最近のファイルの取得に失敗しました' }, 500);
+  }
+});
+
+// 1 件のファイル・フォルダの情報 (ピンや通知から開くとき用)
+app.get("/make-server-04680042/organizations/:organizationId/drive-file/:fileId", async (c) => {
+  try {
+    const r = await driveContext(c, { needSettings: true });
+    if (r.res) return r.res;
+    const { supabase, organizationId, settings } = r.ctx;
+    const fileId = c.req.param('fileId');
+    const scope = await checkDriveItemInsideRoot(fileId, settings.root_folder_id);
+    if (scope !== 'inside') return driveOutsideRootResponse(c, scope);
+    const res = await driveFetch(`/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=${encodeURIComponent(DRIVE_FILE_FIELDS + ',trashed')}`);
+    if (!res.ok) return await driveApiError(c, res, 'file');
+    const f = await res.json();
+    if (f.trashed) return c.json({ error: 'このファイルはゴミ箱に移動されています' }, 404);
+    const rootName = settings.root_folder_name || 'ルート';
+    const [uploaders, folderNames, path] = await Promise.all([
+      driveUploaderNames(supabase, organizationId, [f.id]),
+      driveFolderNames([f.parents?.[0]], settings.root_folder_id, rootName),
+      f.id === settings.root_folder_id ? Promise.resolve([]) : driveAncestorPath(f.id, settings.root_folder_id, rootName),
+    ]);
+    return c.json({ success: true, file: toClientDriveFile(f, uploaders, folderNames), path });
+  } catch (error: any) {
+    console.error('Drive file error:', error);
+    return c.json({ error: 'ファイルの情報の取得に失敗しました' }, 500);
+  }
+});
+
+// ファイルの中身 (アプリ内で見る・保存する)。サービスアカウントで取り出して、そのまま流す。
+// クエリ: mode=view (見る。Google ドキュメント類は PDF) | download (保存。Google ドキュメント類は Office 形式)
+// 応答は必ず「添付ファイル」として返し、画面は fetch で受け取って種類を自分で決めて表示する
+// (HTML や SVG などをこのドメインのページとして開かせないため)
+app.get("/make-server-04680042/organizations/:organizationId/drive-file/:fileId/content", async (c) => {
+  try {
+    const r = await driveContext(c, { needSettings: true });
+    if (r.res) return r.res;
+    const { settings } = r.ctx;
+    const fileId = c.req.param('fileId');
+    const mode = c.req.query('mode') === 'download' ? 'download' : 'view';
+    const scope = await checkDriveItemInsideRoot(fileId, settings.root_folder_id);
+    if (scope !== 'inside') return driveOutsideRootResponse(c, scope);
+
+    const metaRes = await driveFetch(`/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=id,name,mimeType,size,trashed`);
+    if (!metaRes.ok) return await driveApiError(c, metaRes, 'content meta');
+    const meta = await metaRes.json();
+    if (meta.trashed) return c.json({ error: 'このファイルはゴミ箱に移動されています' }, 404);
+    const mime = String(meta.mimeType || '');
+    let name = String(meta.name || 'file');
+    let upstream: Response;
+    let contentType: string;
+    if (mime.startsWith('application/vnd.google-apps.')) {
+      const ex = DRIVE_EXPORTS[mime];
+      if (!ex) return c.json({ error: 'この種類のファイルはアプリ内で開けません。「Google で開く」を使ってください' }, 415);
+      contentType = mode === 'view' ? ex.view : ex.download;
+      const ext = mode === 'view' ? 'pdf' : ex.ext;
+      if (!name.toLowerCase().endsWith(`.${ext}`)) name = `${name}.${ext}`;
+      upstream = await driveFetch(`/files/${encodeURIComponent(fileId)}/export?mimeType=${encodeURIComponent(contentType)}`);
+      // Google の書き出しは 10MB までなので、大きいものは Google で開いてもらう
+      if (!upstream.ok && upstream.status === 403) {
+        const text = await upstream.text().catch(() => '');
+        if (/exportSizeLimitExceeded/i.test(text)) {
+          return c.json({ error: 'ファイルが大きいため、アプリ内では開けません。「Google で開く」を使ってください' }, 413);
+        }
+        console.error('[Drive] export failed:', upstream.status, text.slice(0, 300));
+        return c.json({ error: 'Drive の権限が足りません。管理者に連携設定を確認してもらってください' }, 403);
+      }
+    } else {
+      const size = Number(meta.size || 0);
+      if (size > DRIVE_CONTENT_MAX_BYTES) {
+        return c.json({ error: `ファイルが大きいため (${Math.round(size / 1024 / 1024)}MB)、アプリ内では開けません。「Google で開く」を使ってください` }, 413);
+      }
+      contentType = mime || 'application/octet-stream';
+      upstream = await driveFetch(`/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`);
+    }
+    if (!upstream.ok || !upstream.body) return await driveApiError(c, upstream, 'content');
+    const headers: Record<string, string> = {
+      'Content-Type': contentType,
+      'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}`,
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'private, no-store',
+      'Access-Control-Expose-Headers': 'Content-Disposition, Content-Length, X-File-Name',
+      'X-File-Name': encodeURIComponent(name),
+    };
+    const len = upstream.headers.get('content-length');
+    if (len) headers['Content-Length'] = len;
+    return c.body(upstream.body, 200, headers);
+  } catch (error: any) {
+    console.error('Drive content error:', error);
+    return c.json({ error: 'ファイルの取り出しに失敗しました' }, 500);
+  }
+});
+
+// === ピン留め (個人) ===
+// 一覧 (自分のピンだけ。連携していない団体では空)
 app.get("/make-server-04680042/organizations/:organizationId/drive-pins", async (c) => {
   try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
-    const supabase = createClient();
-    const { data: { user } } = await supabase.auth.getUser(accessToken);
-    if (!user) return c.json({ error: 'Unauthorized' }, 401);
-    const { data: membership } = await supabase
-      .from('organization_members').select('role').eq('user_id', user.id)
+    const r = await driveContext(c);
+    if (r.res) return r.res;
+    const { supabase, user, organizationId } = r.ctx;
+    const { data: settings } = await supabase
+      .from('organization_drive_settings').select('root_folder_id')
       .eq('organization_id', organizationId).maybeSingle();
-    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
-
+    if (!settings?.root_folder_id) return c.json({ success: true, pins: [], configured: false });
     const { data: pins } = await supabase
       .from('organization_drive_pins')
-      .select('*')
+      .select('drive_file_id, name, mime_type, web_view_link, pinned_at')
       .eq('organization_id', organizationId)
+      .eq('user_id', user.id)
       .order('pinned_at', { ascending: false });
-    return c.json({ success: true, pins: pins || [] });
+    return c.json({ success: true, pins: pins || [], configured: true });
   } catch (error: any) {
-    return c.json({ error: `エラー: ${error.message}` }, 500);
+    console.error('Drive pins error:', error);
+    return c.json({ error: 'ピンの取得に失敗しました' }, 500);
   }
 });
 
-// 追加 (body: { fileId }。name / mimeType / webViewLink / iconLink は送られても使わず Drive から取得する)
+// 追加 (body: { fileId }。名前・種類・リンクは Drive から取り直す)
 app.post("/make-server-04680042/organizations/:organizationId/drive-pins", async (c) => {
   try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
-    const supabase = createClient();
-    const { data: { user } } = await supabase.auth.getUser(accessToken);
-    if (!user) return c.json({ error: 'Unauthorized' }, 401);
-    const { data: membership } = await supabase
-      .from('organization_members').select('role').eq('user_id', user.id)
-      .eq('organization_id', organizationId).maybeSingle();
-    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
-
+    const r = await driveContext(c, { needSettings: true });
+    if (r.res) return r.res;
+    const { supabase, user, organizationId, settings } = r.ctx;
     const body = await c.req.json().catch(() => ({}));
     const fileId = (body.fileId || '').toString().trim();
     if (!fileId) return c.json({ error: 'fileId が必要です' }, 400);
 
-    // 団体のルートフォルダ配下のファイル・フォルダだけピン留めできる
-    const { data: settings } = await supabase
-      .from('organization_drive_settings')
-      .select('root_folder_id')
-      .eq('organization_id', organizationId)
-      .maybeSingle();
-    if (!settings?.root_folder_id) {
-      return c.json({ error: 'Drive 連携が設定されていません' }, 400);
-    }
-    if (!getGoogleServiceAccount()) return c.json({ error: 'Google サービスアカウント未設定' }, 500);
+    // 団体のルートフォルダの中のファイル・フォルダだけピン留めできる
     const scope = await checkDriveItemInsideRoot(fileId, settings.root_folder_id);
     if (scope !== 'inside') return driveOutsideRootResponse(c, scope);
 
-    // 名前・種類・リンクはクライアントの値を使わず Drive から取り直す
-    // (任意の URL をピンのリンクとして保存させ、他のメンバーに開かせることができないように)
     const metaRes = await driveFetch(
-      `/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=id,name,mimeType,webViewLink,iconLink`,
+      `/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=id,name,mimeType,webViewLink`,
     );
-    if (!metaRes.ok) {
-      await metaRes.text().catch(() => '');
-      if (metaRes.status === 404 || metaRes.status === 400) return driveOutsideRootResponse(c, 'outside');
-      console.error('[Drive] pin metadata lookup failed:', metaRes.status);
-      return driveOutsideRootResponse(c, 'error');
-    }
+    if (!metaRes.ok) return await driveApiError(c, metaRes, 'pin meta');
     const meta = await metaRes.json();
     const pinInfo = {
       name: typeof meta?.name === 'string' ? meta.name : '',
       mime_type: typeof meta?.mimeType === 'string' ? meta.mimeType : '',
       web_view_link: typeof meta?.webViewLink === 'string' && meta.webViewLink ? meta.webViewLink : null,
-      icon_link: typeof meta?.iconLink === 'string' && meta.iconLink ? meta.iconLink : null,
     };
+    // 1 人 50 件まで
+    const { count } = await supabase
+      .from('organization_drive_pins').select('drive_file_id', { count: 'exact', head: true })
+      .eq('organization_id', organizationId).eq('user_id', user.id);
+    if ((count || 0) >= 50) return c.json({ error: 'ピンは 50 件までです。使わないピンを外してください' }, 400);
 
-    // 未登録なら追加する。登録済みのピンは、ピン留めした人・日時を上書きしない
-    const { error: insertErr } = await supabase
+    const { data: pin, error: upsertErr } = await supabase
       .from('organization_drive_pins')
       .upsert({
         organization_id: organizationId,
+        user_id: user.id,
         drive_file_id: fileId,
         ...pinInfo,
         pinned_by: user.id,
         pinned_at: new Date().toISOString(),
-      }, { onConflict: 'organization_id,drive_file_id', ignoreDuplicates: true });
-    if (insertErr) {
-      console.error('[Drive] pin upsert error:', insertErr);
-      return c.json({ error: 'ピン留めに失敗しました' }, 500);
-    }
-    // 表示用の情報だけは Drive の最新値にそろえる (以前に保存されたクライアント由来の値も置き換える)
-    const { error: updateErr, data: pin } = await supabase
-      .from('organization_drive_pins')
-      .update(pinInfo)
-      .eq('organization_id', organizationId)
-      .eq('drive_file_id', fileId)
-      .select()
+      }, { onConflict: 'organization_id,user_id,drive_file_id' })
+      .select('drive_file_id, name, mime_type, web_view_link, pinned_at')
       .single();
-    if (updateErr) {
-      console.error('[Drive] pin update error:', updateErr);
+    if (upsertErr) {
+      console.error('[Drive] pin upsert error:', upsertErr);
       return c.json({ error: 'ピン留めに失敗しました' }, 500);
     }
     return c.json({ success: true, pin });
   } catch (error: any) {
-    return c.json({ error: `エラー: ${error.message}` }, 500);
+    console.error('Drive pin error:', error);
+    return c.json({ error: 'ピン留めに失敗しました' }, 500);
   }
 });
 
-// 解除
+// 解除 (自分のピンだけ)
 app.delete("/make-server-04680042/organizations/:organizationId/drive-pins/:fileId", async (c) => {
   try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-    const fileId = c.req.param('fileId');
-    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
-    const supabase = createClient();
-    const { data: { user } } = await supabase.auth.getUser(accessToken);
-    if (!user) return c.json({ error: 'Unauthorized' }, 401);
-    const { data: membership } = await supabase
-      .from('organization_members').select('role').eq('user_id', user.id)
-      .eq('organization_id', organizationId).maybeSingle();
-    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
-
-    await supabase
+    const r = await driveContext(c);
+    if (r.res) return r.res;
+    const { supabase, user, organizationId } = r.ctx;
+    const { error } = await supabase
       .from('organization_drive_pins')
       .delete()
       .eq('organization_id', organizationId)
-      .eq('drive_file_id', fileId);
+      .eq('user_id', user.id)
+      .eq('drive_file_id', c.req.param('fileId'));
+    if (error) {
+      console.error('[Drive] unpin error:', error);
+      return c.json({ error: 'ピンを外せませんでした' }, 500);
+    }
     return c.json({ success: true });
   } catch (error: any) {
-    return c.json({ error: `エラー: ${error.message}` }, 500);
+    console.error('Drive unpin error:', error);
+    return c.json({ error: 'ピンを外せませんでした' }, 500);
   }
 });
 
-// Drive へのファイルアップロード (Edge Function プロキシ経由)
-// - クライアントから multipart/form-data でファイル本体を受け取り、
-//   サービスアカウントで Drive multipart upload に転送する。
-// - 直接ブラウザから Drive へ PUT する方式は CORS の壁で失敗しやすかったため、
-//   サーバー経由で確実に動かす方式へ変更。
-// - Supabase Edge Function のリクエストボディ上限の都合で 25MB 程度が現実的な上限。
-//
-// FormData fields:
-//   file:           File 本体 (必須)
-//   parentFolderId: 投稿先フォルダ (省略時は団体ルート)
+// Drive へのファイルの追加 (Edge Function を通してサービスアカウントで送る)
+// - Edge Function のリクエストの大きさの都合で、1 ファイル 25MB まで
+// - 追加した人を drive_uploads に記録する (Drive 上はサービスアカウントが作ったことになるため)
+// FormData: file (必須)、parentFolderId (省略時は団体のルート)
 app.post("/make-server-04680042/organizations/:organizationId/drive-upload", async (c) => {
   try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
-    const supabase = createClient();
-    const { data: { user } } = await supabase.auth.getUser(accessToken);
-    if (!user) return c.json({ error: 'Unauthorized' }, 401);
-    const { data: membership } = await supabase
-      .from('organization_members').select('role').eq('user_id', user.id)
-      .eq('organization_id', organizationId).maybeSingle();
-    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
-
-    const sa = getGoogleServiceAccount();
-    if (!sa) return c.json({ error: 'Google サービスアカウント未設定' }, 500);
-
-    const { data: settings } = await supabase
-      .from('organization_drive_settings')
-      .select('root_folder_id')
-      .eq('organization_id', organizationId)
-      .maybeSingle();
-    if (!settings?.root_folder_id) {
-      return c.json({ error: 'Drive 連携が設定されていません' }, 400);
-    }
+    const r = await driveContext(c, { needSettings: true });
+    if (r.res) return r.res;
+    const { supabase, user, organizationId, settings } = r.ctx;
 
     const formData = await c.req.formData();
     const file = formData.get('file') as File | null;
     const rawParentFolderId = formData.get('parentFolderId');
     const parentFolderId = (typeof rawParentFolderId === 'string' ? rawParentFolderId.trim() : '') || settings.root_folder_id;
-    if (!file) {
-      return c.json({ error: 'file が必要です' }, 400);
-    }
+    if (!file || typeof (file as any).arrayBuffer !== 'function') return c.json({ error: 'ファイルが必要です' }, 400);
+    if (file.size > 25 * 1024 * 1024) return c.json({ error: 'ファイルが大きすぎます (25MB まで)' }, 413);
+    const fileName = String(file.name || 'file').slice(0, 250);
 
-    // 団体のルートフォルダ配下にだけアップロードできる (他団体の Drive へ書き込めないように)
+    // 団体のルートフォルダの中にだけ追加できる (他団体の Drive へ書き込めないように)
     const scope = await checkDriveItemInsideRoot(parentFolderId, settings.root_folder_id);
     if (scope !== 'inside') return driveOutsideRootResponse(c, scope);
 
     const token = await getGoogleAccessToken();
-    if (!token) return c.json({ error: 'Drive 認証に失敗しました' }, 500);
+    if (!token) return c.json({ error: 'Drive の認証に失敗しました。時間をおいて再度お試しください' }, 500);
 
     const fileBytes = new Uint8Array(await file.arrayBuffer());
     const mimeType = file.type || 'application/octet-stream';
-    const metadata = JSON.stringify({
-      name: file.name,
-      parents: [parentFolderId],
-      mimeType,
-    });
+    const metadata = JSON.stringify({ name: fileName, parents: [parentFolderId], mimeType });
 
     // Drive の multipart/related ボディを手作業で組み立てる
     const boundary = '-----kendai_works_' + crypto.randomUUID().replace(/-/g, '');
@@ -8215,7 +8964,7 @@ app.post("/make-server-04680042/organizations/:organizationId/drive-upload", asy
     body.set(tail, head.byteLength + fileBytes.byteLength);
 
     const driveRes = await fetch(
-      'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,name,webViewLink,mimeType,modifiedTime,size,iconLink',
+      `https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=${encodeURIComponent(DRIVE_FILE_FIELDS)}`,
       {
         method: 'POST',
         headers: {
@@ -8228,261 +8977,126 @@ app.post("/make-server-04680042/organizations/:organizationId/drive-upload", asy
     );
     if (!driveRes.ok) {
       const text = await driveRes.text().catch(() => '');
-      console.error('[Drive] multipart upload failed:', driveRes.status, text);
-      return c.json({ error: `Drive アップロード失敗 (${driveRes.status}): ${text}` }, 500);
+      console.error('[Drive] multipart upload failed:', driveRes.status, text.slice(0, 500));
+      if (/storageQuotaExceeded|storage quota/i.test(text)) {
+        return c.json({ error: '連携しているフォルダが共有ドライブの中にないため、アプリからは追加できません。管理者に連携設定を確認してもらってください' }, 400);
+      }
+      if (driveRes.status === 403) {
+        return c.json({ error: 'Drive に追加する権限がありません。管理者に連携設定を確認してもらってください' }, 403);
+      }
+      return c.json({ error: 'Drive への追加に失敗しました。時間をおいて再度お試しください' }, 502);
     }
     const data = await driveRes.json();
-    return c.json({ success: true, file: data });
+    const { error: logErr } = await supabase.from('drive_uploads').upsert({
+      organization_id: organizationId,
+      drive_file_id: data.id,
+      user_id: user.id,
+      file_name: data.name || fileName,
+    });
+    if (logErr) console.error('[Drive] upload record error:', logErr);
+    const uploaders = await driveUploaderNames(supabase, organizationId, [data.id]);
+    return c.json({ success: true, file: toClientDriveFile(data, uploaders) });
   } catch (error: any) {
     console.error('Upload error:', error);
-    return c.json({ error: `エラー: ${error.message}` }, 500);
+    return c.json({ error: 'Drive への追加に失敗しました' }, 500);
   }
 });
 
-// 最近更新されたファイル一覧
-// クエリ:
-//   - days=1   : 当日 (ローカル日付の 00:00:00 以降)
-//   - days=N   : N 日前以降 (24h * N)
-//   - includeFolders=1: フォルダも含める (デフォルトはファイルのみ)
-app.get("/make-server-04680042/organizations/:organizationId/drive-recent", async (c) => {
+// アプリから追加したファイルを、ほかのメンバーに知らせる (追加し終えたあとにまとめて 1 回呼ぶ)
+// body: { fileIds: string[] } … 自分がこの 1 時間に追加したものだけが対象
+app.post("/make-server-04680042/organizations/:organizationId/drive-upload/notify", async (c) => {
   try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
-    const supabase = createClient();
-    const { data: { user } } = await supabase.auth.getUser(accessToken);
-    if (!user) return c.json({ error: 'Unauthorized' }, 401);
-    const { data: membership } = await supabase
-      .from('organization_members').select('role').eq('user_id', user.id)
-      .eq('organization_id', organizationId).maybeSingle();
-    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
-
-    const sa = getGoogleServiceAccount();
-    if (!sa) return c.json({ error: 'Google サービスアカウント未設定' }, 500);
-
-    const { data: settings } = await supabase
-      .from('organization_drive_settings')
-      .select('root_folder_id')
-      .eq('organization_id', organizationId)
-      .maybeSingle();
-    if (!settings?.root_folder_id) {
-      return c.json({ error: 'Drive 連携が設定されていません' }, 400);
-    }
-
-    const daysParam = parseInt(c.req.query('days') || '7', 10);
-    const days = Math.min(Math.max(daysParam || 7, 1), 90);
-    const includeFolders = c.req.query('includeFolders') === '1';
-    const mode = c.req.query('mode') || 'rolling'; // 'rolling' (24h*N) or 'today'
-
-    // 開始時刻 (UTC)
-    let sinceIso: string;
-    if (mode === 'today') {
-      // クライアントの日付の 00:00 (JST) → UTC に変換
-      // Edge Function は UTC で動くので、JST の 00:00 = UTC の前日 15:00
-      const nowJst = new Date(Date.now() + 9 * 60 * 60 * 1000); // shift to JST
-      const y = nowJst.getUTCFullYear();
-      const m = nowJst.getUTCMonth();
-      const d = nowJst.getUTCDate();
-      const startJst = new Date(Date.UTC(y, m, d, 0, 0, 0));
-      const startUtc = new Date(startJst.getTime() - 9 * 60 * 60 * 1000);
-      sinceIso = startUtc.toISOString();
-    } else {
-      sinceIso = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
-    }
-
-    // 検索範囲を団体のルートフォルダ配下に限定する (サービスアカウントは全団体共通のため、
-    // 全ドライブを検索すると他団体のファイルまで返ってしまう)
-    // - ルートが共有ドライブ内 (共有ドライブそのもの / その中のフォルダ): まずそのドライブだけを検索する (corpora=drive)。
-    //   サービスアカウントがフォルダ単位でしか共有されていないと corpora=drive は 403/404 になるため、
-    //   そのときは全ドライブ検索 (corpora=allDrives) に切り替える。
-    // - ルートが My Drive のフォルダ等: 全ドライブを検索する (corpora=allDrives)。
-    // どの場合も、ルートと所属ドライブが違うものを除き、ルートが共有ドライブそのものでなければ
-    // さらに親を辿ってルート配下のものだけ残す。
-    const rootInfo = await getDriveParentInfo(settings.root_folder_id);
-    if (rootInfo === 'error') {
-      return c.json({ error: 'Drive の確認に失敗しました。時間をおいて再度お試しください' }, 500);
-    }
-    if (rootInfo === 'notfound') {
-      return c.json({ error: 'Drive 連携のルートフォルダにアクセスできません。連携設定を確認してください' }, 400);
-    }
-    const rootDriveId = rootInfo.driveId;
-    // ルートが共有ドライブそのものか (そのドライブ内のものはすべてルート配下なので親を辿る必要がない)
-    const rootIsDrive = !!rootDriveId && rootDriveId === settings.root_folder_id;
-    let useDriveCorpora = !!rootDriveId;
-
-    // Drive クエリ: ゴミ箱除外 + 更新時刻フィルタ + フォルダ除外 (デフォルト)
-    const qParts = [
-      'trashed = false',
-      `modifiedTime > '${sinceIso}'`,
-    ];
-    if (!includeFolders) {
-      qParts.push("mimeType != 'application/vnd.google-apps.folder'");
-    }
-    const q = qParts.join(' and ');
-
-    const buildParams = (pageToken: string) => {
-      const params = new URLSearchParams({
-        q,
-        pageSize: '100',
-        supportsAllDrives: 'true',
-        includeItemsFromAllDrives: 'true',
-        orderBy: 'modifiedTime desc',
-        fields: 'nextPageToken,files(id,name,mimeType,webViewLink,iconLink,thumbnailLink,modifiedTime,size,parents,driveId)',
-      });
-      if (useDriveCorpora && rootDriveId) {
-        params.set('corpora', 'drive');
-        params.set('driveId', rootDriveId);
-      } else {
-        params.set('corpora', 'allDrives');
-      }
-      if (pageToken) params.set('pageToken', pageToken);
-      return params;
-    };
-
-    // 絞り込むと件数が減るため、数ページ先まで見て最大 100 件にそろえる
-    // (親の問い合わせ回数の上限はページをまたいで共有する)。
-    // ルートが共有ドライブそのもので corpora=drive が使えるときは絞り込みで減らないので 1 ページだけ
-    const maxResults = 100;
-    const lookupBudget: DriveLookupBudget = { remaining: DRIVE_FILTER_MAX_LOOKUPS };
-    const files: any[] = [];
-    let nextPageToken = '';
-    let page = 0;
-    while (page < (useDriveCorpora && rootIsDrive ? 1 : 3) && files.length < maxResults) {
-      const res = await driveFetch(`/files?${buildParams(nextPageToken).toString()}`);
-      if (!res.ok) {
-        const text = await res.text();
-        // corpora=drive が使えない (共有ドライブのメンバーでない等) ときは全ドライブ検索でやり直す
-        if (page === 0 && useDriveCorpora && (res.status === 403 || res.status === 404)) {
-          useDriveCorpora = false;
-          continue;
-        }
-        // 2 ページ目以降の失敗は、それまでに取れた分を返す
-        if (page > 0) break;
-        return c.json({ error: `Drive API エラー (${res.status}): ${text}` }, res.status === 403 ? 403 : 500);
-      }
-      const data = await res.json();
-      const pageFiles = Array.isArray(data.files) ? data.files : [];
-      primeDriveParentCache(pageFiles);
-      // ルートと所属ドライブが違うもの (他の共有ドライブ / ルートが共有ドライブ内なら My Drive 側) は配下になり得ない
-      // (corpora=drive で検索したときも念のため同じ条件で絞る)
-      const sameDrive = pageFiles.filter((f: any) => (f?.driveId || null) === rootDriveId);
-      // ルートが共有ドライブそのものなら同じドライブのものはすべて配下。それ以外は親を辿ってルート配下のものだけ残す
-      // (判定できなかったものはその項目だけ除外される)
-      const kept = rootIsDrive
-        ? sameDrive
-        : await filterDriveItemsInsideRoot(sameDrive, settings.root_folder_id, lookupBudget);
-      files.push(...kept);
-      page++;
-      nextPageToken = data.nextPageToken || '';
-      if (!nextPageToken) break;
-    }
-    return c.json({
-      success: true,
-      files: files.slice(0, maxResults),
-      since: sinceIso,
-      mode,
-      days,
-    });
-  } catch (error: any) {
-    return c.json({ error: `エラー: ${error.message}` }, 500);
-  }
-});
-
-// === アクセスログ ===
-// 記録 (誰でも、自分の行為のみ)
-// body: { fileId, fileName, mimeType?, via? }
-app.post("/make-server-04680042/organizations/:organizationId/drive-access-log", async (c) => {
-  try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
-    const supabase = createClient();
-    const { data: { user } } = await supabase.auth.getUser(accessToken);
-    if (!user) return c.json({ error: 'Unauthorized' }, 401);
-    const { data: membership } = await supabase
-      .from('organization_members').select('role').eq('user_id', user.id)
-      .eq('organization_id', organizationId).maybeSingle();
-    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
-
+    const r = await driveContext(c, { needSettings: true });
+    if (r.res) return r.res;
+    const { supabase, user, organizationId } = r.ctx;
     const body = await c.req.json().catch(() => ({}));
-    const fileId = (body.fileId || '').toString().trim();
-    if (!fileId) return c.json({ error: 'fileId が必要です' }, 400);
-
-    const { error: insErr } = await supabase
-      .from('drive_access_log')
-      .insert({
-        organization_id: organizationId,
-        user_id: user.id,
-        drive_file_id: fileId,
-        file_name: body.fileName || null,
-        mime_type: body.mimeType || null,
-        via: body.via || null,
-      });
-    if (insErr) {
-      console.error('[Drive] access log insert error:', insErr);
-      return c.json({ error: 'ログ記録に失敗しました' }, 500);
-    }
-    return c.json({ success: true });
+    const ids: string[] = Array.isArray(body.fileIds) ? body.fileIds.filter((x: any) => typeof x === 'string').slice(0, 100) : [];
+    const folderId = typeof body.folderId === 'string' ? body.folderId : '';
+    if (ids.length === 0) return c.json({ success: true, notified: 0 });
+    const since = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    const { data: rows } = await supabase
+      .from('drive_uploads').select('drive_file_id, file_name, created_at')
+      .eq('organization_id', organizationId).eq('user_id', user.id)
+      .in('drive_file_id', ids).gte('created_at', since)
+      .order('created_at', { ascending: true });
+    const list = rows || [];
+    if (list.length === 0) return c.json({ success: true, notified: 0 });
+    const { data: profile } = await supabase.from('public_user_profiles').select('name').eq('id', user.id).maybeSingle();
+    const who = profile?.name || 'メンバー';
+    const first = list[0].file_name || 'ファイル';
+    const message = list.length === 1
+      ? `${who}さんが「${first}」を追加しました`
+      : `${who}さんが「${first}」ほか${list.length - 1}件を追加しました`;
+    // 通知を押したら、追加したフォルダを開く (フォルダが団体の中かは開くときに確かめる)
+    const link = folderId && /^[A-Za-z0-9_-]{5,200}$/.test(folderId) ? `drive:${folderId}` : 'drive';
+    await notifyOrgMembers(supabase, organizationId, 'drive_file', 'Google Drive に新しいファイル', message, user.id, who, undefined, link);
+    return c.json({ success: true, notified: list.length });
   } catch (error: any) {
-    return c.json({ error: `エラー: ${error.message}` }, 500);
+    console.error('Drive upload notify error:', error);
+    return c.json({ error: '通知に失敗しました' }, 500);
   }
 });
 
-// 取得 (管理者のみ)
-// クエリ: ?limit=200&before=ISO_DATE
-app.get("/make-server-04680042/organizations/:organizationId/drive-access-log", async (c) => {
+// Drive で直接追加された新着ファイルを確かめて、メンバーに知らせる。
+// 定期実行の仕組みが無いため、メンバーがアプリ (ホーム・Drive の画面) を開いたときに呼ばれる。
+// 団体ごとに 10 分に 1 回まで。アプリから追加したもの (drive_uploads) は追加したときに知らせているので除く。
+app.post("/make-server-04680042/organizations/:organizationId/drive-new-files/check", async (c) => {
   try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
-    const supabase = createClient();
-    const { data: { user } } = await supabase.auth.getUser(accessToken);
-    if (!user) return c.json({ error: 'Unauthorized' }, 401);
-    const { data: membership } = await supabase
-      .from('organization_members').select('role').eq('user_id', user.id)
-      .eq('organization_id', organizationId).maybeSingle();
-    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
-    if (membership.role !== 'admin') {
-      return c.json({ error: '管理者権限が必要です' }, 403);
-    }
-
-    const limit = Math.min(Math.max(parseInt(c.req.query('limit') || '200', 10), 1), 1000);
-
-    let query = supabase
-      .from('drive_access_log')
-      .select('*')
+    const r = await driveContext(c, { needSettings: true });
+    if (r.res) return r.res;
+    const { supabase, organizationId, settings } = r.ctx;
+    const nowIso = new Date().toISOString();
+    const limitIso = new Date(Date.now() - DRIVE_NEW_FILES_INTERVAL_MS).toISOString();
+    // 確認の順番取り (同時に呼ばれても 1 回だけ進む)
+    const { data: claimed, error: claimErr } = await supabase
+      .from('organization_drive_settings')
+      .update({ new_files_checked_at: nowIso })
       .eq('organization_id', organizationId)
-      .order('accessed_at', { ascending: false })
-      .limit(limit);
-    const before = c.req.query('before');
-    if (before) query = query.lt('accessed_at', before);
-
-    const { data: logs, error: logsErr } = await query;
-    if (logsErr) {
-      console.error('[Drive] access log fetch error:', logsErr);
-      return c.json({ error: 'ログ取得に失敗しました' }, 500);
+      .eq('root_folder_id', settings.root_folder_id)
+      .or(`new_files_checked_at.is.null,new_files_checked_at.lt.${limitIso}`)
+      .select('new_files_seen_until');
+    if (claimErr) {
+      console.error('[Drive] new files claim error:', claimErr);
+      return c.json({ success: true, checked: false });
     }
-
-    // ユーザー名を結合
-    const userIds = Array.from(new Set((logs || []).map(l => l.user_id)));
-    let nameMap = new Map<string, string>();
-    if (userIds.length > 0) {
-      const { data: profiles } = await supabase
-        .from('public_user_profiles')
-        .select('id, name, email')
-        .in('id', userIds);
-      for (const p of profiles || []) {
-        nameMap.set(p.id, p.name || p.email || '');
-      }
+    if (!claimed || claimed.length === 0) return c.json({ success: true, checked: false });
+    const seenUntil: string | null = claimed[0].new_files_seen_until;
+    if (!seenUntil) {
+      // はじめての確認: いまより前のファイルは知らせない
+      await supabase.from('organization_drive_settings').update({ new_files_seen_until: nowIso }).eq('organization_id', organizationId);
+      return c.json({ success: true, checked: true, notified: 0 });
     }
-    const enriched = (logs || []).map(l => ({
-      ...l,
-      user_name: nameMap.get(l.user_id) || 'Unknown',
-    }));
-
-    return c.json({ success: true, logs: enriched });
+    const found = await searchDriveInsideRoot(
+      settings.root_folder_id,
+      `trashed = false and createdTime > '${seenUntil}' and mimeType != '${DRIVE_FOLDER_MIME}'`,
+      { orderBy: 'createdTime desc', maxResults: 50, maxPages: 2 },
+    );
+    if ('apiError' in found) {
+      await found.apiError.text().catch(() => '');
+      return c.json({ success: true, checked: false });
+    }
+    if ('error' in found) return c.json({ success: true, checked: false });
+    const files = found.files;
+    if (files.length === 0) return c.json({ success: true, checked: true, notified: 0 });
+    const latest = files.reduce((m: string, f: any) => (f.createdTime && f.createdTime > m ? f.createdTime : m), seenUntil);
+    const { data: uploadedRows } = await supabase
+      .from('drive_uploads').select('drive_file_id')
+      .eq('organization_id', organizationId).in('drive_file_id', files.map((f: any) => f.id));
+    const appIds = new Set((uploadedRows || []).map((r: any) => r.drive_file_id));
+    const outside = files.filter((f: any) => !appIds.has(f.id));
+    await supabase.from('organization_drive_settings').update({ new_files_seen_until: latest }).eq('organization_id', organizationId);
+    if (outside.length === 0) return c.json({ success: true, checked: true, notified: 0 });
+    const first = outside[outside.length - 1];
+    const message = outside.length === 1
+      ? `「${first.name}」が追加されました`
+      : `「${first.name}」ほか${outside.length - 1}件のファイルが追加されました`;
+    const parents = new Set(outside.map((f: any) => f.parents?.[0]).filter(Boolean));
+    const link = parents.size === 1 ? `drive:${Array.from(parents)[0]}` : 'drive';
+    await notifyOrgMembers(supabase, organizationId, 'drive_file', 'Google Drive に新しいファイル', message, '', 'Google Drive', undefined, link);
+    return c.json({ success: true, checked: true, notified: outside.length });
   } catch (error: any) {
-    return c.json({ error: `エラー: ${error.message}` }, 500);
+    console.error('Drive new files check error:', error);
+    return c.json({ success: true, checked: false });
   }
 });
 
@@ -8588,6 +9202,50 @@ function parseGoogleLoginDevice(input: any):
 // <<< google-login-device
 
 const GOOGLE_LOGIN_WINDOW_MS = 60 * 60 * 1000; // 「はい」からコードを表示できる時間
+// コードの発行記録 (IP・ブラウザの情報を含む) を残す期間。名簿 (google_login_roster) は消さない
+const GOOGLE_LOGIN_RECORD_KEEP_MS = 14 * 24 * 60 * 60 * 1000;
+const GOOGLE_LOGIN_ROSTER_DEVICES_MAX = 10;
+
+// 2週間より古い発行記録を消す (全団体分。発行・一覧のたびに呼ぶ。失敗しても処理は続ける)
+async function purgeOldGoogleLoginRecords(supabase: any) {
+  const cutoff = new Date(Date.now() - GOOGLE_LOGIN_RECORD_KEEP_MS).toISOString();
+  const { error } = await supabase.from('google_login_records').delete().lt('created_at', cutoff);
+  if (error) console.error('google-login purge error:', error);
+}
+
+// ログインしたことのあるメンバーの名簿を更新する (1人1行。氏名・日時・ログイン端末・回数)
+async function recordGoogleLoginRoster(
+  supabase: any, organizationId: string, userId: string, userName: string | null, device: string, atIso: string,
+) {
+  const { data: row, error: selectError } = await supabase
+    .from('google_login_roster')
+    .select('login_devices, login_count')
+    .eq('organization_id', organizationId)
+    .eq('user_id', userId)
+    .maybeSingle();
+  if (selectError) { console.error('google-login roster select error:', selectError); return; }
+  const devices = [device, ...((row?.login_devices as string[] | null) || []).filter(d => d !== device)]
+    .slice(0, GOOGLE_LOGIN_ROSTER_DEVICES_MAX);
+  const { error } = row
+    ? await supabase.from('google_login_roster').update({
+        user_name: userName,
+        last_login_at: atIso,
+        last_login_device: device,
+        login_devices: devices,
+        login_count: (row.login_count || 0) + 1,
+      }).eq('organization_id', organizationId).eq('user_id', userId)
+    : await supabase.from('google_login_roster').insert({
+        organization_id: organizationId,
+        user_id: userId,
+        user_name: userName,
+        first_login_at: atIso,
+        last_login_at: atIso,
+        last_login_device: device,
+        login_devices: devices,
+        login_count: 1,
+      });
+  if (error) console.error('google-login roster write error:', error);
+}
 const GOOGLE_LOGIN_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // 認証と所属確認。fresh=true はセッションの失効まで Auth サーバーで確かめる (コード発行・キー操作)
@@ -8751,6 +9409,27 @@ app.post("/make-server-04680042/organizations/:organizationId/google-login/sessi
       return c.json({ error: 'ログインの記録に失敗したため、コードを表示できません。もう一度お試しください' }, 500);
     }
 
+    // 名簿の更新・管理者への通知・古い記録の削除は、コードの表示を待たせないよう裏で行う
+    const afterSession = (async () => {
+      await recordGoogleLoginRoster(supabase, organizationId, user.id, userName, device.label, nowIso);
+      const { data: org } = await supabase.from('organizations').select('name').eq('id', organizationId).maybeSingle();
+      const { data: admins } = await supabase
+        .from('organization_members').select('user_id')
+        .eq('organization_id', organizationId).eq('role', 'admin');
+      for (const a of admins || []) {
+        if (a.user_id === user.id) continue;
+        await createNotification(
+          supabase, a.user_id, organizationId, 'google_login',
+          'Google認証でログインがありました',
+          `${userName || 'メンバー'}さんが${org?.name ? `${org.name}の` : ''}Googleアカウントにログインします (${device.label})`,
+          user.id, userName || undefined, record.id, 'googleAuth:records',
+        );
+      }
+      await purgeOldGoogleLoginRecords(supabase);
+    })().catch(err => console.error('google-login after-session error:', err));
+    // 応答を返したあとも裏の処理を最後まで走らせる (Supabase Edge Runtime の waitUntil があれば使う)
+    try { (globalThis as any).EdgeRuntime?.waitUntil?.(afterSession); } catch { /* 無い環境では fire-and-forget */ }
+
     return c.json({
       success: true,
       session: {
@@ -8868,6 +9547,8 @@ app.get("/make-server-04680042/organizations/:organizationId/google-login/record
     const before = c.req.query('before') || null;
     if (before && isNaN(new Date(before).getTime())) return c.json({ error: '不正なカーソルです' }, 400);
 
+    await purgeOldGoogleLoginRecords(supabase);
+
     let query = supabase
       .from('google_login_records')
       .select('id, user_id, user_name, ip, user_agent, login_device, login_device_detail, created_at, expires_at, ended_at, last_code_at')
@@ -8904,6 +9585,49 @@ app.get("/make-server-04680042/organizations/:organizationId/google-login/record
         };
       }),
       hasMore: (rows || []).length === limit,
+    });
+  } catch (error: any) {
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// ログインしたことのあるメンバーの名簿 (管理者のみ)。発行記録と違い2週間では消えない
+app.get("/make-server-04680042/organizations/:organizationId/google-login/roster", async (c) => {
+  try {
+    const auth = await authorizeGoogleLoginRequest(c, { adminOnly: true });
+    if ('res' in auth) return auth.res;
+    const { supabase, organizationId } = auth;
+    const { data: rows, error } = await supabase
+      .from('google_login_roster')
+      .select('user_id, user_name, first_login_at, last_login_at, last_login_device, login_devices, login_count')
+      .eq('organization_id', organizationId)
+      .order('last_login_at', { ascending: false })
+      .limit(500);
+    if (error) {
+      console.error('google-login roster select error:', error);
+      return c.json({ error: '名簿の取得に失敗しました' }, 500);
+    }
+    // いまの所属 (退会した人は「退会済み」と出す)
+    const ids = (rows || []).map((r: any) => r.user_id);
+    const memberIds = new Set<string>();
+    if (ids.length > 0) {
+      const { data: members } = await supabase
+        .from('organization_members').select('user_id')
+        .eq('organization_id', organizationId).in('user_id', ids);
+      for (const m of members || []) memberIds.add(m.user_id);
+    }
+    return c.json({
+      success: true,
+      roster: (rows || []).map((r: any) => ({
+        userId: r.user_id,
+        userName: r.user_name,
+        firstLoginAt: r.first_login_at,
+        lastLoginAt: r.last_login_at,
+        lastLoginDevice: r.last_login_device,
+        loginDevices: r.login_devices || [],
+        loginCount: r.login_count || 0,
+        isMember: memberIds.has(r.user_id),
+      })),
     });
   } catch (error: any) {
     return c.json({ error: `エラー: ${error.message}` }, 500);
@@ -8964,569 +9688,6 @@ app.delete("/make-server-04680042/organizations/:organizationId/google-login/set
       .is('ended_at', null)
       .gt('expires_at', nowIso);
     if (endError) console.error('google-login end on delete error:', endError);
-    return c.json({ success: true });
-  } catch (error: any) {
-    return c.json({ error: `エラー: ${error.message}` }, 500);
-  }
-});
-
-// =====================================================
-// Gmail 連携 エンドポイント
-// =====================================================
-
-// 連携設定情報 (フロントが OAuth URL を組み立てるための公開情報)
-app.get("/make-server-04680042/me/gmail/oauth-config", async (c) => {
-  return c.json({
-    success: true,
-    clientId: GOOGLE_OAUTH_CLIENT_ID || null,
-    configured: !!(GOOGLE_OAUTH_CLIENT_ID && GOOGLE_OAUTH_CLIENT_SECRET),
-  });
-});
-
-// 団体の Gmail 連携状態確認 (どのメンバーでも閲覧可)
-app.get("/make-server-04680042/organizations/:organizationId/gmail/status", async (c) => {
-  try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
-    const supabase = createClient();
-    const { data: { user } } = await supabase.auth.getUser(accessToken);
-    if (!user) return c.json({ error: 'Unauthorized' }, 401);
-    const { data: membership } = await supabase
-      .from('organization_members').select('role').eq('user_id', user.id)
-      .eq('organization_id', organizationId).maybeSingle();
-    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
-
-    const { data: row } = await supabase
-      .from('organization_gmail_tokens')
-      .select('email, connected_at, scope, connected_by')
-      .eq('organization_id', organizationId)
-      .maybeSingle();
-
-    let connectedByName: string | null = null;
-    if (row?.connected_by) {
-      const { data: p } = await supabase
-        .from('public_user_profiles').select('name, email').eq('id', row.connected_by).maybeSingle();
-      connectedByName = p?.name || p?.email || null;
-    }
-    return c.json({
-      success: true,
-      connected: !!row,
-      email: row?.email || null,
-      connectedAt: row?.connected_at || null,
-      connectedByName,
-      isAdmin: membership.role === 'admin',
-    });
-  } catch (error: any) {
-    return c.json({ error: `エラー: ${error.message}` }, 500);
-  }
-});
-
-// OAuth コードをトークンに交換して団体単位で保存 (管理者のみ)
-// body: { code, redirectUri }
-app.post("/make-server-04680042/organizations/:organizationId/gmail/connect", async (c) => {
-  try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
-    const supabase = createClient();
-    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
-    const { data: { user } } = await getAuthUserFresh(accessToken);
-    if (!user) return c.json({ error: 'Unauthorized' }, 401);
-    const { data: membership } = await supabase
-      .from('organization_members').select('role').eq('user_id', user.id)
-      .eq('organization_id', organizationId).maybeSingle();
-    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
-    if (membership.role !== 'admin') return c.json({ error: '管理者権限が必要です' }, 403);
-
-    const body = await c.req.json().catch(() => ({}));
-    const { code, redirectUri } = body || {};
-    if (!code || !redirectUri) return c.json({ error: 'code と redirectUri が必要です' }, 400);
-
-    const tok = await exchangeGmailAuthCode(code, redirectUri);
-    if ('error' in tok) return c.json({ error: tok.error }, 400);
-    if (!tok.refresh_token) {
-      return c.json({ error: 'refresh_token が返されませんでした (OAuth 設定で access_type=offline と prompt=consent が必要)' }, 400);
-    }
-
-    const profRes = await gmailFetch(tok.access_token, '/users/me/profile');
-    let email = '';
-    if (profRes.ok) {
-      const prof = await profRes.json();
-      email = prof.emailAddress || '';
-    }
-
-    const expiresAt = new Date(Date.now() + (tok.expires_in || 3600) * 1000).toISOString();
-    await supabase.from('organization_gmail_tokens').upsert({
-      organization_id: organizationId,
-      email,
-      refresh_token: tok.refresh_token,
-      access_token: tok.access_token,
-      token_expires_at: expiresAt,
-      scope: tok.scope || null,
-      connected_by: user.id,
-      updated_at: new Date().toISOString(),
-    }, { onConflict: 'organization_id' });
-    return c.json({ success: true, email });
-  } catch (error: any) {
-    console.error('[Gmail] connect error:', error);
-    return c.json({ error: `エラー: ${error.message}` }, 500);
-  }
-});
-
-// 連携解除 (管理者のみ)
-app.post("/make-server-04680042/organizations/:organizationId/gmail/disconnect", async (c) => {
-  try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
-    const supabase = createClient();
-    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
-    const { data: { user } } = await getAuthUserFresh(accessToken);
-    if (!user) return c.json({ error: 'Unauthorized' }, 401);
-    const { data: membership } = await supabase
-      .from('organization_members').select('role').eq('user_id', user.id)
-      .eq('organization_id', organizationId).maybeSingle();
-    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
-    if (membership.role !== 'admin') return c.json({ error: '管理者権限が必要です' }, 403);
-
-    const { data: row } = await supabase
-      .from('organization_gmail_tokens').select('refresh_token')
-      .eq('organization_id', organizationId).maybeSingle();
-    if (row?.refresh_token) {
-      try {
-        await fetch('https://oauth2.googleapis.com/revoke?token=' + encodeURIComponent(row.refresh_token), { method: 'POST' });
-      } catch { /* ignore */ }
-    }
-    await supabase.from('organization_gmail_tokens').delete().eq('organization_id', organizationId);
-    return c.json({ success: true });
-  } catch (error: any) {
-    return c.json({ error: `エラー: ${error.message}` }, 500);
-  }
-});
-
-// 受信箱を取得 (最新N件) - 団体単位
-app.get("/make-server-04680042/organizations/:organizationId/gmail/inbox", async (c) => {
-  try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
-    const supabase = createClient();
-    const { data: { user } } = await supabase.auth.getUser(accessToken);
-    if (!user) return c.json({ error: 'Unauthorized' }, 401);
-    const { data: membership } = await supabase
-      .from('organization_members').select('role').eq('user_id', user.id)
-      .eq('organization_id', organizationId).maybeSingle();
-    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
-
-    const tokInfo = await getOrgGmailAccessToken(supabase, organizationId);
-    if ('error' in tokInfo) return c.json({ error: tokInfo.error }, 400);
-
-    const limit = Math.min(Math.max(parseInt(c.req.query('limit') || '20', 10), 1), 50);
-    // ページング用: pageToken があれば次ページを取得。nextPageToken を返して
-    // フロント側で「次へ／前へ」遷移できるようにする。
-    const pageToken = c.req.query('pageToken') || '';
-    let listPath = `/users/me/messages?labelIds=INBOX&maxResults=${limit}&q=${encodeURIComponent('-in:trash -in:spam')}`;
-    if (pageToken) listPath += `&pageToken=${encodeURIComponent(pageToken)}`;
-    const listRes = await gmailFetch(tokInfo.token, listPath);
-    if (!listRes.ok) {
-      return c.json({ error: `Gmail API エラー (${listRes.status})` }, 500);
-    }
-    const list = await listRes.json();
-    const ids: string[] = (list.messages || []).map((m: any) => m.id);
-
-    const msgs = await Promise.all(ids.map(async (id) => {
-      const r = await gmailFetch(tokInfo.token, `/users/me/messages/${id}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Date&metadataHeaders=To`);
-      if (!r.ok) return null;
-      return parseGmailMessage(await r.json());
-    }));
-    return c.json({ success: true, messages: msgs.filter(Boolean), email: tokInfo.email, nextPageToken: list.nextPageToken || null });
-  } catch (error: any) {
-    return c.json({ error: `エラー: ${error.message}` }, 500);
-  }
-});
-
-// 直近 N 日 (デフォルト 30) で団体が返信していないスレッドを取得
-// 「確認済み」にした thread_id は団体単位で除外する
-app.get("/make-server-04680042/organizations/:organizationId/gmail/unreplied", async (c) => {
-  try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
-    const supabase = createClient();
-    const { data: { user } } = await supabase.auth.getUser(accessToken);
-    if (!user) return c.json({ error: 'Unauthorized' }, 401);
-    const { data: membership } = await supabase
-      .from('organization_members').select('role').eq('user_id', user.id)
-      .eq('organization_id', organizationId).maybeSingle();
-    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
-
-    const tokInfo = await getOrgGmailAccessToken(supabase, organizationId);
-    if ('error' in tokInfo) return c.json({ error: tokInfo.error }, 400);
-
-    const days = Math.min(Math.max(parseInt(c.req.query('days') || '30', 10), 1), 90);
-    const q = `in:inbox newer_than:${days}d`;
-    const listRes = await gmailFetch(tokInfo.token, `/users/me/threads?maxResults=50&q=${encodeURIComponent(q)}`);
-    if (!listRes.ok) return c.json({ error: `Gmail API エラー (${listRes.status})` }, 500);
-    const list = await listRes.json();
-    const threads: any[] = list.threads || [];
-
-    const { data: dismissed } = await supabase
-      .from('gmail_unreplied_dismissed')
-      .select('thread_id')
-      .eq('organization_id', organizationId);
-    const dismissedSet = new Set((dismissed || []).map((d: any) => d.thread_id));
-
-    const out: any[] = [];
-    for (const t of threads) {
-      if (dismissedSet.has(t.id)) continue;
-      const tr = await gmailFetch(tokInfo.token, `/users/me/threads/${t.id}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Date&metadataHeaders=To`);
-      if (!tr.ok) continue;
-      const td = await tr.json();
-      const messages: any[] = td.messages || [];
-      const hasSent = messages.some((m: any) => (m.labelIds || []).includes('SENT'));
-      if (hasSent) continue;
-      const latest = messages[messages.length - 1];
-      out.push({ ...parseGmailMessage(latest), threadId: t.id });
-    }
-    return c.json({ success: true, threads: out, email: tokInfo.email });
-  } catch (error: any) {
-    return c.json({ error: `エラー: ${error.message}` }, 500);
-  }
-});
-
-// 未返信スレッドを団体単位で「確認済み」にする
-app.post("/make-server-04680042/organizations/:organizationId/gmail/unreplied/dismiss", async (c) => {
-  try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
-    const supabase = createClient();
-    const { data: { user } } = await supabase.auth.getUser(accessToken);
-    if (!user) return c.json({ error: 'Unauthorized' }, 401);
-    const { data: membership } = await supabase
-      .from('organization_members').select('role').eq('user_id', user.id)
-      .eq('organization_id', organizationId).maybeSingle();
-    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
-
-    const body = await c.req.json().catch(() => ({}));
-    const threadId = (body.threadId || '').toString().trim();
-    if (!threadId) return c.json({ error: 'threadId が必要です' }, 400);
-    const { error: insErr } = await supabase
-      .from('gmail_unreplied_dismissed')
-      .upsert({
-        organization_id: organizationId,
-        thread_id: threadId,
-        dismissed_by_user_id: user.id,
-        dismissed_at: new Date().toISOString(),
-      }, { onConflict: 'organization_id,thread_id' });
-    if (insErr) return c.json({ error: '保存に失敗しました' }, 500);
-    return c.json({ success: true });
-  } catch (error: any) {
-    return c.json({ error: `エラー: ${error.message}` }, 500);
-  }
-});
-
-// メール本体 (件名・送信者・本文) を取得 - アプリ内プレビュー用 (団体単位)
-app.get("/make-server-04680042/organizations/:organizationId/gmail/message", async (c) => {
-  try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
-    const supabase = createClient();
-    const { data: { user } } = await supabase.auth.getUser(accessToken);
-    if (!user) return c.json({ error: 'Unauthorized' }, 401);
-    const { data: membership } = await supabase
-      .from('organization_members').select('role').eq('user_id', user.id)
-      .eq('organization_id', organizationId).maybeSingle();
-    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
-
-    const tokInfo = await getOrgGmailAccessToken(supabase, organizationId);
-    if ('error' in tokInfo) return c.json({ error: tokInfo.error }, 400);
-
-    const messageId = c.req.query('id') || '';
-    const threadId = c.req.query('threadId') || '';
-
-    let resolvedMessageId = messageId;
-    if (!resolvedMessageId && threadId) {
-      const tr = await gmailFetch(tokInfo.token, `/users/me/threads/${threadId}?format=metadata`);
-      if (!tr.ok) return c.json({ error: 'スレッドが見つかりません' }, 404);
-      const td = await tr.json();
-      const msgs: any[] = td.messages || [];
-      if (msgs.length === 0) return c.json({ error: 'メッセージがありません' }, 404);
-      resolvedMessageId = msgs[msgs.length - 1].id;
-    }
-    if (!resolvedMessageId) return c.json({ error: 'id か threadId が必要です' }, 400);
-
-    const r = await gmailFetch(tokInfo.token, `/users/me/messages/${resolvedMessageId}?format=full`);
-    if (!r.ok) return c.json({ error: `Gmail API エラー (${r.status})` }, 500);
-    const msg = await r.json();
-    const meta = parseGmailMessage(msg);
-    const body = extractGmailPlainBody(msg);
-    // text/html も抽出 (もしあれば)
-    let html = '';
-    const findHtml = (part: any): string => {
-      if (!part) return '';
-      if (part.mimeType === 'text/html' && part.body?.data) {
-        try {
-          const norm = part.body.data.replace(/-/g, '+').replace(/_/g, '/');
-          return decodeURIComponent(escape(atob(norm)));
-        } catch { return ''; }
-      }
-      if (Array.isArray(part.parts)) {
-        for (const p of part.parts) {
-          const t = findHtml(p);
-          if (t) return t;
-        }
-      }
-      return '';
-    };
-    html = findHtml(msg.payload);
-
-    return c.json({
-      success: true,
-      message: {
-        ...meta,
-        body,         // text/plain
-        html,         // text/html (sanitize はクライアント側で iframe srcdoc 経由)
-      },
-    });
-  } catch (error: any) {
-    return c.json({ error: `エラー: ${error.message}` }, 500);
-  }
-});
-
-// 団体の下書き一覧
-app.get("/make-server-04680042/organizations/:organizationId/gmail/drafts-list", async (c) => {
-  try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
-    const supabase = createClient();
-    const { data: { user } } = await supabase.auth.getUser(accessToken);
-    if (!user) return c.json({ error: 'Unauthorized' }, 401);
-    const { data: membership } = await supabase
-      .from('organization_members').select('role').eq('user_id', user.id)
-      .eq('organization_id', organizationId).maybeSingle();
-    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
-
-    const tokInfo = await getOrgGmailAccessToken(supabase, organizationId);
-    if ('error' in tokInfo) return c.json({ error: tokInfo.error }, 400);
-
-    const listRes = await gmailFetch(tokInfo.token, '/users/me/drafts?maxResults=50');
-    if (!listRes.ok) return c.json({ error: `Gmail API エラー (${listRes.status})` }, 500);
-    const list = await listRes.json();
-    const ids: string[] = (list.drafts || []).map((d: any) => d.id);
-    const drafts = await Promise.all(ids.map(async (id) => {
-      const r = await gmailFetch(tokInfo.token, `/users/me/drafts/${id}?format=metadata&metadataHeaders=Subject&metadataHeaders=To&metadataHeaders=From`);
-      if (!r.ok) return null;
-      const d = await r.json();
-      const m = parseGmailMessage(d.message);
-      return {
-        id: d.id,                  // draft ID
-        messageId: d.message?.id,  // message ID
-        subject: m.subject,
-        to: m.to,
-        from: m.from,
-        snippet: m.snippet,
-      };
-    }));
-    return c.json({ success: true, drafts: drafts.filter(Boolean) });
-  } catch (error: any) {
-    return c.json({ error: `エラー: ${error.message}` }, 500);
-  }
-});
-
-// 下書きを「送信許可」のために組織内に共有
-// body: { draftId } - 認証ユーザーは draft の所有者
-app.post("/make-server-04680042/organizations/:organizationId/gmail/drafts/share", async (c) => {
-  try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
-    const supabase = createClient();
-    const { data: { user } } = await supabase.auth.getUser(accessToken);
-    if (!user) return c.json({ error: 'Unauthorized' }, 401);
-    const { data: membership } = await supabase
-      .from('organization_members').select('role').eq('user_id', user.id)
-      .eq('organization_id', organizationId).maybeSingle();
-    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
-
-    const body = await c.req.json().catch(() => ({}));
-    const draftId = (body.draftId || '').toString().trim();
-    if (!draftId) return c.json({ error: 'draftId が必要です' }, 400);
-    // Gmail の下書き ID は英数字と - _ だけ (URL のパスに埋め込むので、それ以外は受け付けない)
-    if (!GMAIL_DRAFT_ID_RE.test(draftId)) return c.json({ error: '下書きが見つかりません' }, 404);
-
-    // Gmail は団体単位の連携 (下書きも団体の Gmail のもの)。個人連携の頃の getUserGmailAccessToken は
-    // 団体単位へ切り替えたときに削除されていて、このルートだけ未定義の関数を呼んで 500 になっていた
-    const tokInfo = await getOrgGmailAccessToken(supabase, organizationId);
-    if ('error' in tokInfo) return c.json({ error: tokInfo.error }, 400);
-    // 下書き本体取得 (件名・宛先・本文プレビュー)
-    const dr = await gmailFetch(tokInfo.token, `/users/me/drafts/${draftId}?format=full`);
-    if (!dr.ok) return c.json({ error: '下書きが見つかりません' }, 404);
-    const d = await dr.json();
-    const m = parseGmailMessage(d.message);
-    const bodyText = extractGmailPlainBody(d.message);
-
-    const { data: upserted, error: upErr } = await supabase
-      .from('gmail_draft_approvals')
-      .upsert({
-        organization_id: organizationId,
-        draft_id: draftId,
-        draft_owner_user_id: user.id,
-        subject: m.subject,
-        to_recipients: m.to,
-        body_preview: (bodyText || m.snippet || '').substring(0, 500),
-        message_id: d.message?.id || null,
-        shared_at: new Date().toISOString(),
-      }, { onConflict: 'organization_id,draft_id' })
-      .select()
-      .single();
-    if (upErr) {
-      console.error('[Gmail] share draft upsert error:', upErr);
-      return c.json({ error: '共有の保存に失敗しました' }, 500);
-    }
-    return c.json({ success: true, approval: upserted });
-  } catch (error: any) {
-    return c.json({ error: `エラー: ${error.message}` }, 500);
-  }
-});
-
-// 共有された下書き一覧と承認状況を取得
-app.get("/make-server-04680042/organizations/:organizationId/gmail/draft-approvals", async (c) => {
-  try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
-    const supabase = createClient();
-    const { data: { user } } = await supabase.auth.getUser(accessToken);
-    if (!user) return c.json({ error: 'Unauthorized' }, 401);
-    const { data: membership } = await supabase
-      .from('organization_members').select('role').eq('user_id', user.id)
-      .eq('organization_id', organizationId).maybeSingle();
-    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
-
-    const { data: approvals } = await supabase
-      .from('gmail_draft_approvals')
-      .select('*')
-      .eq('organization_id', organizationId)
-      .order('shared_at', { ascending: false });
-
-    const approvalIds = (approvals || []).map((a: any) => a.id);
-    const { data: grants } = approvalIds.length > 0
-      ? await supabase
-          .from('gmail_draft_approval_grants')
-          .select('*')
-          .in('approval_id', approvalIds)
-      : { data: [] as any[] };
-
-    // 全関係ユーザーの名前を解決
-    const userIds = new Set<string>();
-    for (const a of approvals || []) userIds.add(a.draft_owner_user_id);
-    for (const g of grants || []) userIds.add(g.approver_user_id);
-    const nameMap = new Map<string, string>();
-    if (userIds.size > 0) {
-      const { data: profiles } = await supabase
-        .from('public_user_profiles').select('id, name, email').in('id', Array.from(userIds));
-      for (const p of profiles || []) nameMap.set(p.id, p.name || p.email || '');
-    }
-
-    const enriched = (approvals || []).map((a: any) => {
-      const myGrants = (grants || []).filter((g: any) => g.approval_id === a.id);
-      return {
-        ...a,
-        owner_name: nameMap.get(a.draft_owner_user_id) || 'Unknown',
-        approvers: myGrants.map((g: any) => ({
-          user_id: g.approver_user_id,
-          name: nameMap.get(g.approver_user_id) || 'Unknown',
-          approved_at: g.approved_at,
-        })),
-        approval_count: myGrants.length,
-        i_approved: myGrants.some((g: any) => g.approver_user_id === user.id),
-      };
-    });
-
-    return c.json({ success: true, approvals: enriched, currentUserId: user.id });
-  } catch (error: any) {
-    return c.json({ error: `エラー: ${error.message}` }, 500);
-  }
-});
-
-// 下書きに「確認」(approve) を付ける
-// body: { approvalId } または { draftId }
-app.post("/make-server-04680042/organizations/:organizationId/gmail/drafts/approve", async (c) => {
-  try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
-    const supabase = createClient();
-    // 重大操作: ログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
-    const { data: { user } } = await getAuthUserFresh(accessToken);
-    if (!user) return c.json({ error: 'Unauthorized' }, 401);
-    const { data: membership } = await supabase
-      .from('organization_members').select('role').eq('user_id', user.id)
-      .eq('organization_id', organizationId).maybeSingle();
-    if (!membership) return c.json({ error: 'メンバーではありません' }, 403);
-
-    const body = await c.req.json().catch(() => ({}));
-    const requestedApprovalId = (body.approvalId || '').toString().trim();
-    const draftId = (body.draftId || '').toString().trim();
-    if (!requestedApprovalId && !draftId) return c.json({ error: 'approvalId か draftId が必要です' }, 400);
-    if (requestedApprovalId && !USER_ID_UUID_RE.test(requestedApprovalId)) {
-      return c.json({ error: '共有された下書きが見つかりません' }, 404);
-    }
-    // approvalId を直接指定された場合も、この団体で共有された下書きかを引き直して確かめる
-    // (他団体の承認依頼に確認者として自分を足せないように)
-    let approvalQuery = supabase.from('gmail_draft_approvals').select('id').eq('organization_id', organizationId);
-    approvalQuery = requestedApprovalId ? approvalQuery.eq('id', requestedApprovalId) : approvalQuery.eq('draft_id', draftId);
-    const { data: approval, error: approvalError } = await approvalQuery.maybeSingle();
-    if (approvalError) {
-      console.error('[Gmail] approve lookup error:', approvalError);
-      return c.json({ error: '承認の登録に失敗しました' }, 500);
-    }
-    if (!approval) return c.json({ error: '共有された下書きが見つかりません' }, 404);
-    const approvalId = approval.id;
-
-    const { error: insErr } = await supabase
-      .from('gmail_draft_approval_grants')
-      .upsert({
-        approval_id: approvalId,
-        approver_user_id: user.id,
-        approved_at: new Date().toISOString(),
-      }, { onConflict: 'approval_id,approver_user_id' });
-    if (insErr) {
-      console.error('[Gmail] approve error:', insErr);
-      return c.json({ error: '承認の登録に失敗しました' }, 500);
-    }
-    return c.json({ success: true });
-  } catch (error: any) {
-    return c.json({ error: `エラー: ${error.message}` }, 500);
-  }
-});
-
-// 自分の承認を取り消す
-app.post("/make-server-04680042/organizations/:organizationId/gmail/drafts/unapprove", async (c) => {
-  try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
-    const supabase = createClient();
-    const { data: { user } } = await supabase.auth.getUser(accessToken);
-    if (!user) return c.json({ error: 'Unauthorized' }, 401);
-    const body = await c.req.json().catch(() => ({}));
-    let approvalId = (body.approvalId || '').toString().trim();
-    const draftId = (body.draftId || '').toString().trim();
-    if (!approvalId && draftId) {
-      const { data: a } = await supabase.from('gmail_draft_approvals')
-        .select('id').eq('organization_id', organizationId).eq('draft_id', draftId).maybeSingle();
-      if (a) approvalId = a.id;
-    }
-    if (!approvalId) return c.json({ error: 'approvalId か draftId が必要です' }, 400);
-    await supabase.from('gmail_draft_approval_grants')
-      .delete()
-      .eq('approval_id', approvalId)
-      .eq('approver_user_id', user.id);
     return c.json({ success: true });
   } catch (error: any) {
     return c.json({ error: `エラー: ${error.message}` }, 500);
@@ -12758,7 +12919,11 @@ const NOTIFICATION_FEATURE: Record<string, string> = {
   manual_added: 'manual',
   new_member: 'member',
   role_changed: 'member',
+  join_request: 'member',
+  join_approved: 'member',
   survey: 'survey',
+  schedule_poll: 'schedule_poll',
+  drive_file: 'drive',
   budget_approved: 'accounting',
   budget_rejected: 'accounting',
   budget_delete_requested: 'accounting',
@@ -12772,6 +12937,7 @@ const NOTIFICATION_FEATURE: Record<string, string> = {
   expense_settlement_rejected: 'accounting',
   income_submitted: 'accounting',
   income_confirmed: 'accounting',
+  google_login: 'google_auth',
 };
 
 // 受信者の機能別通知設定を確認（無効ならアプリ内通知もプッシュも作成しない）。
@@ -12837,8 +13003,12 @@ async function createNotification(
       'project_assigned',
       'role_changed',
       'new_member',
+      'join_request',
+      'join_approved',
       'manual_added',
       'survey',
+      'schedule_poll',
+      'drive_file',
       'announcement',
       'expense_submitted',
       'expense_approved',
@@ -12848,6 +13018,7 @@ async function createNotification(
       'income_submitted',
       'income_confirmed',
       'event_participant',
+      'google_login',
     ];
     if (pushNotificationTypes.includes(type)) {
       sendPushNotification(supabase, userId, organizationId, {
@@ -12903,7 +13074,7 @@ async function notifyOrgMembers(
 }
 
 // 機能別通知設定: 既定値
-const NOTIFICATION_PREF_KEYS = ['board', 'schedule', 'task', 'project', 'accounting', 'manual', 'member', 'survey'];
+const NOTIFICATION_PREF_KEYS = ['board', 'schedule', 'task', 'project', 'accounting', 'manual', 'member', 'survey', 'schedule_poll', 'drive', 'google_auth'];
 const defaultNotificationPrefs = () => Object.fromEntries(NOTIFICATION_PREF_KEYS.map(k => [k, true]));
 
 // 機能別通知設定: 取得
@@ -13141,6 +13312,9 @@ app.post("/make-server-04680042/users/account/delete", async (c) => {
     // 所属レコードを削除
     try { await supabase.from('organization_member_departments').delete().eq('user_id', userId); } catch (e) { console.error('delete member_departments error:', e); }
     try { await supabase.from('organization_members').delete().eq('user_id', userId); } catch (e) { console.error('delete organization_members error:', e); }
+    try { await supabase.from('organization_join_requests').delete().eq('user_id', userId); } catch (e) { console.error('delete join_requests error:', e); }
+    // Drive の個人のピン (追加したファイルの記録 drive_uploads は団体のファイルの情報として残す)
+    try { await supabase.from('organization_drive_pins').delete().eq('user_id', userId); } catch (e) { console.error('delete drive pins error:', e); }
 
     // 通知・プッシュ購読を削除
     try { await supabase.from('notifications').delete().eq('user_id', userId); } catch (e) { console.error('delete notifications error:', e); }
@@ -15425,6 +15599,49 @@ function isSurveyVisibleToUser(survey: any, userId: string): boolean {
   return true; // 'all' or undefined → 全員に表示
 }
 
+// 受付を終えているか (手で締め切った、または締切日時を過ぎた)
+function isSurveyClosed(survey: any): boolean {
+  if (survey?.is_active === false) return true;
+  const t = typeof survey?.deadline === 'string' ? Date.parse(survey.deadline) : NaN;
+  return Number.isFinite(t) && Date.now() >= t;
+}
+
+// 締切日時の入力 (ISO 文字列 / null / 未指定)。未来の日時で、1年以内に限る
+const SURVEY_DEADLINE_MAX_MS = 366 * 24 * 60 * 60 * 1000;
+function parseSurveyDeadline(value: unknown): { error: string } | { deadline: string | null } {
+  if (value === undefined || value === null || value === '') return { deadline: null };
+  if (typeof value !== 'string' || value.length > 40) return { error: '締切日時の形式が正しくありません' };
+  const t = Date.parse(value);
+  if (!Number.isFinite(t)) return { error: '締切日時の形式が正しくありません' };
+  if (t <= Date.now()) return { error: '締切日時は今より後にしてください' };
+  if (t - Date.now() > SURVEY_DEADLINE_MAX_MS) return { error: '締切日時は1年以内にしてください' };
+  return { deadline: new Date(t).toISOString() };
+}
+
+// 「特定のメンバー」の指定を確かめる (作成・編集で共通)
+async function parseSurveyTargets(supabase: any, organizationId: string, targetType: unknown, targetMembers: unknown):
+  Promise<{ error: string } | { targetType: 'all' | 'members'; targetMemberIds: string[] }> {
+  if (targetType !== undefined && targetType !== null && targetType !== 'all' && targetType !== 'members') {
+    return { error: '表示するメンバーの指定が正しくありません' };
+  }
+  if (targetType !== 'members') return { targetType: 'all', targetMemberIds: [] };
+  if (!Array.isArray(targetMembers) || targetMembers.length === 0) {
+    return { error: '表示するメンバーを1人以上選択してください' };
+  }
+  if (!targetMembers.every((id: unknown) => typeof id === 'string' && UUID_PATTERN.test(id))) {
+    return { error: '表示するメンバーの指定が正しくありません' };
+  }
+  const ids = Array.from(new Set(targetMembers as string[]));
+  if (ids.length > SURVEY_TARGET_MEMBERS_MAX) return { error: `表示するメンバーは${SURVEY_TARGET_MEMBERS_MAX}人までです` };
+  const memberRows = await selectRowsIn(supabase, 'organization_members', 'user_id', 'user_id', ids,
+    (q: any) => q.eq('organization_id', organizationId));
+  const orgMemberIds = new Set((memberRows as Array<{ user_id: string }>).map((r) => r.user_id));
+  if (!ids.every((id) => orgMemberIds.has(id))) {
+    return { error: '表示するメンバーに団体のメンバーでない人が含まれています' };
+  }
+  return { targetType: 'members', targetMemberIds: ids };
+}
+
 // アンケート作成・回答閲覧者の入力上限 (作成画面から送られる内容はこの範囲に収まる)
 const SURVEY_TITLE_MAX = 200;
 const SURVEY_DESCRIPTION_MAX = 5000;
@@ -15492,6 +15709,8 @@ function buildSurveySections(sections: unknown): { error: string } | { sections:
         return { error: `質問文は${SURVEY_QUESTION_TEXT_MAX}文字以内で入力してください` };
       }
       const question: any = { id: q.id, type: q.type, question: q.question, required: q.required === true };
+      // 選択式の「その他(自由記入)」。回答は「その他: <記入>」の文字列で届く
+      if (q.type !== 'text' && q.allow_other === true) question.allow_other = true;
       // 記述式は選択肢なし (送られない)。あるときは文字列の配列に限る (日程調整の質問は記述式でも候補を選択肢に持つ)
       if (q.options !== undefined && q.options !== null) {
         if (!Array.isArray(q.options) || !q.options.every((opt: unknown) => typeof opt === 'string')) {
@@ -15674,13 +15893,22 @@ async function surveyAnonymousRespondentHash(surveyId: string, userId: string): 
   return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-// 回答者が回答済みか (匿名アンケートはハッシュで、記名アンケートは user_id で判定)
-async function hasRespondedToSurvey(survey: any, responses: any[], userId: string): Promise<boolean> {
+// 本人の回答 (匿名アンケートはハッシュで、記名アンケートは user_id で探す)。なければ null
+async function findOwnSurveyResponse(survey: any, responses: any[], userId: string): Promise<any | null> {
   if (survey?.anonymous === true) {
     const hash = await surveyAnonymousRespondentHash(survey.id, userId);
-    return responses.some((r: any) => r.respondent_hash === hash);
+    return responses.find((r: any) => r.respondent_hash === hash) || null;
   }
-  return responses.some((r: any) => r.user_id === userId);
+  return responses.find((r: any) => r.user_id === userId) || null;
+}
+
+// 一覧に返す形。締切日時を過ぎたものは締め切りとして返し、公開リンクの鍵は返さない
+function surveyForList(survey: any): any {
+  const { public_token: _publicToken, ...rest } = survey;
+  if (survey.is_active !== false && isSurveyClosed(survey)) {
+    return { ...rest, is_active: false, closed_at: survey.deadline, closed_by_deadline: true };
+  }
+  return rest;
 }
 
 // 回答に付けるプロフィール画像のパスが、アップロード処理が使う profiles/<本人の id>/avatar.<拡張子> の形か。
@@ -15724,12 +15952,14 @@ app.get("/make-server-04680042/surveys/:organizationId", async (c) => {
     // 各アンケートの回答数と回答済みかどうかを確認
     const allSurveysWithStats = await Promise.all(surveysData.map(async (survey: any) => {
       const responses = await loadSurveyResponses(survey.id);
-      const hasResponded = await hasRespondedToSurvey(survey, responses, user.id);
+      const mine = await findOwnSurveyResponse(survey, responses, user.id);
 
       return {
-        ...survey,
+        ...surveyForList(survey),
         response_count: responses.length,
-        has_responded: hasResponded,
+        has_responded: !!mine,
+        my_answers: mine ? mine.answers : undefined,
+        my_submitted_at: mine ? (mine.updated_at || mine.submitted_at) : undefined,
         is_shared: false,
       };
     }));
@@ -15770,12 +16000,14 @@ app.get("/make-server-04680042/surveys/:organizationId", async (c) => {
           // 共有分にも同じ表示条件を適用する (アプリ内回答の判定と揃える)
           if (sharedSurveyIds.includes(sourceSurvey.id) && isSurveyVisibleToUser(sourceSurvey, user.id)) {
             const responses = await loadSurveyResponses(sourceSurvey.id);
-            const hasResponded = await hasRespondedToSurvey(sourceSurvey, responses, user.id);
+            const mine = await findOwnSurveyResponse(sourceSurvey, responses, user.id);
 
             surveysWithStats.push({
-              ...sourceSurvey,
+              ...surveyForList(sourceSurvey),
               response_count: responses.length,
-              has_responded: hasResponded,
+              has_responded: !!mine,
+              my_answers: mine ? mine.answers : undefined,
+              my_submitted_at: mine ? (mine.updated_at || mine.submitted_at) : undefined,
               is_shared: true,
               source_organization_id: sourceOrgId,
               source_organization_name: sourceOrgName,
@@ -15849,7 +16081,7 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
       return c.json({ error: 'この団体のメンバーではありません' }, 403);
     }
 
-    const { title, description, sections, sharedOrganizations, targetType, targetMembers, allowAppResponse, anonymous } = await c.req.json();
+    const { title, description, sections, sharedOrganizations, targetType, targetMembers, allowAppResponse, anonymous, deadline } = await c.req.json();
 
     if (typeof title !== 'string' || !title.trim() || !Array.isArray(sections) || sections.length === 0) {
       return c.json({ error: 'タイトルとセクションは必須です' }, 400);
@@ -15869,31 +16101,13 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
       return c.json({ error: builtSections.error }, 400);
     }
 
-    // 送信先タイプは「全員」か「特定のメンバー」だけ (未指定は従来どおり全員に表示)
-    if (targetType !== undefined && targetType !== null && targetType !== 'all' && targetType !== 'members') {
-      return c.json({ error: '表示するメンバーの指定が正しくありません' }, 400);
-    }
-    // 「特定のメンバー」は、パスの団体のメンバーを1人以上指定する (0人や団体外の人は受け付けない)
-    let targetMemberIds: string[] = [];
-    if (targetType === 'members') {
-      if (!Array.isArray(targetMembers) || targetMembers.length === 0) {
-        return c.json({ error: '表示するメンバーを1人以上選択してください' }, 400);
-      }
-      if (!targetMembers.every((id: unknown) => typeof id === 'string' && UUID_PATTERN.test(id))) {
-        return c.json({ error: '表示するメンバーの指定が正しくありません' }, 400);
-      }
-      targetMemberIds = Array.from(new Set(targetMembers as string[]));
-      if (targetMemberIds.length > SURVEY_TARGET_MEMBERS_MAX) {
-        return c.json({ error: `表示するメンバーは${SURVEY_TARGET_MEMBERS_MAX}人までです` }, 400);
-      }
-      // メンバー判定は selectRowsIn で取る (素の .in() は 1000 行で黙って欠ける)
-      const memberRows = await selectRowsIn(supabase, 'organization_members', 'user_id', 'user_id', targetMemberIds,
-        (q) => q.eq('organization_id', organizationId));
-      const orgMemberIds = new Set((memberRows as Array<{ user_id: string }>).map((r) => r.user_id));
-      if (!targetMemberIds.every((id) => orgMemberIds.has(id))) {
-        return c.json({ error: '表示するメンバーに団体のメンバーでない人が含まれています' }, 400);
-      }
-    }
+    // 表示するメンバー (「全員」か「特定のメンバー」)
+    const targets = await parseSurveyTargets(supabase, organizationId, targetType, targetMembers);
+    if ('error' in targets) return c.json({ error: targets.error }, 400);
+    const targetMemberIds = targets.targetMemberIds;
+    // 締切日時 (任意)
+    const parsedDeadline = parseSurveyDeadline(deadline);
+    if ('error' in parsedDeadline) return c.json({ error: parsedDeadline.error }, 400);
 
     // 新しいアンケートを作成
     const newSurvey: any = {
@@ -15915,6 +16129,9 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
 
     // 匿名で回答を集めるか (未指定は記名。作成後は変更できない)
     newSurvey.anonymous = anonymous === true;
+
+    // 締切日時 (この日時を過ぎると受付を終える)
+    if (parsedDeadline.deadline) newSurvey.deadline = parsedDeadline.deadline;
 
     // 送信先タイプを保存
     if (targetType) {
@@ -15942,7 +16159,7 @@ app.post("/make-server-04680042/surveys/:organizationId", async (c) => {
 
     return c.json({
       success: true,
-      survey: newSurvey,
+      survey: surveyForList(newSurvey),
     });
 
   } catch (error) {
@@ -16079,6 +16296,154 @@ app.patch("/make-server-04680042/surveys/:organizationId/:surveyId/close", async
   }
 });
 
+// アンケートの作成者が、自分のアンケートを読み込む共通処理 (編集・再開)。
+// 問題があれば Response、なければ { user, survey, surveysKey }
+async function loadOwnSurveyForChange(c: any, organizationId: string, surveyId: string): Promise<Response | { user: any; survey: any; surveysKey: string; supabase: any }> {
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+  if (!accessToken) return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
+  if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+  if (!(await getOrgMemberRole(supabase, user.id, organizationId))) {
+    return c.json({ error: 'この団体のメンバーではありません' }, 403);
+  }
+  const surveysKey = `surveys:${organizationId}`;
+  const surveys = await kv.get(surveysKey) || [];
+  const survey = surveys.find((s: any) => s.id === surveyId);
+  if (!survey) return c.json({ error: 'アンケートが見つかりません' }, 404);
+  if (survey.created_by !== user.id) return c.json({ error: '作成者だけが変更できます' }, 403);
+  return { user, survey, surveysKey, supabase };
+}
+
+// アンケートの編集 (作成者のみ)。記名・匿名は変えられない。
+// 回答が集まったあとに質問を消しても、その質問への回答は残る (結果には出なくなる)。
+app.put("/make-server-04680042/surveys/:organizationId/:surveyId", async (c) => {
+  try {
+    const organizationId = c.req.param('organizationId');
+    const surveyId = c.req.param('surveyId');
+    const loaded = await loadOwnSurveyForChange(c, organizationId, surveyId);
+    if (loaded instanceof Response) return loaded;
+    const { survey, surveysKey, supabase } = loaded;
+
+    const { title, description, sections, targetType, targetMembers, allowAppResponse, deadline } = await c.req.json();
+    if (typeof title !== 'string' || !title.trim()) return c.json({ error: 'アンケート名を入力してください' }, 400);
+    if (title.length > SURVEY_TITLE_MAX) return c.json({ error: `アンケート名は${SURVEY_TITLE_MAX}文字以内で入力してください` }, 400);
+    if (description !== undefined && description !== null && typeof description !== 'string') {
+      return c.json({ error: '説明の形式が正しくありません' }, 400);
+    }
+    if (typeof description === 'string' && description.length > SURVEY_DESCRIPTION_MAX) {
+      return c.json({ error: `説明は${SURVEY_DESCRIPTION_MAX}文字以内で入力してください` }, 400);
+    }
+    const builtSections = buildSurveySections(sections);
+    if ('error' in builtSections) return c.json({ error: builtSections.error }, 400);
+    // 以前の日程調整セクションは、編集画面に出さないので元のまま残す
+    const keptSchedule = (Array.isArray(survey.sections) ? survey.sections : []).filter((sec: any) => sec?.type === 'schedule');
+    const targets = await parseSurveyTargets(supabase, organizationId, targetType, targetMembers);
+    if ('error' in targets) return c.json({ error: targets.error }, 400);
+    // 締切日時: 変えないときは元の値を送ってくるので、過去でも同じ値ならそのまま認める
+    let nextDeadline: string | null;
+    if (deadline && typeof deadline === 'string' && survey.deadline && Date.parse(deadline) === Date.parse(survey.deadline)) {
+      nextDeadline = survey.deadline;
+    } else {
+      const parsed = parseSurveyDeadline(deadline);
+      if ('error' in parsed) return c.json({ error: parsed.error }, 400);
+      nextDeadline = parsed.deadline;
+    }
+
+    let updated: any = null;
+    await mutateSurveyList(surveysKey, (list) => list.map((s: any) => {
+      if (s.id !== surveyId) return s;
+      const next: any = {
+        ...s,
+        title: title.trim(),
+        description: typeof description === 'string' ? description : '',
+        sections: [...keptSchedule, ...builtSections.sections],
+        allow_app_response: allowAppResponse !== false,
+        target_type: targets.targetType,
+        updated_at: new Date().toISOString(),
+      };
+      if (targets.targetType === 'members') next.target_members = targets.targetMemberIds;
+      else delete next.target_members;
+      if (nextDeadline) next.deadline = nextDeadline; else delete next.deadline;
+      updated = next;
+      return next;
+    }));
+    if (!updated) return c.json({ error: 'アンケートが見つかりません' }, 404);
+    return c.json({ success: true, survey: surveyForList(updated) });
+  } catch (error) {
+    console.error('Update survey error:', error);
+    return c.json({ error: `アンケートの更新中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// 締め切ったアンケートの受付を再開する (作成者のみ)。過ぎた締切日時は消す
+app.patch("/make-server-04680042/surveys/:organizationId/:surveyId/reopen", async (c) => {
+  try {
+    const organizationId = c.req.param('organizationId');
+    const surveyId = c.req.param('surveyId');
+    const loaded = await loadOwnSurveyForChange(c, organizationId, surveyId);
+    if (loaded instanceof Response) return loaded;
+    const { surveysKey } = loaded;
+    const { deadline } = await c.req.json().catch(() => ({}));
+    const parsed = parseSurveyDeadline(deadline);
+    if ('error' in parsed) return c.json({ error: parsed.error }, 400);
+    let updated: any = null;
+    await mutateSurveyList(surveysKey, (list) => list.map((s: any) => {
+      if (s.id !== surveyId) return s;
+      const next: any = { ...s, is_active: true };
+      delete next.closed_at;
+      if (parsed.deadline) next.deadline = parsed.deadline; else delete next.deadline;
+      updated = next;
+      return next;
+    }));
+    if (!updated) return c.json({ error: 'アンケートが見つかりません' }, 404);
+    return c.json({ success: true, survey: surveyForList(updated) });
+  } catch (error) {
+    console.error('Reopen survey error:', error);
+    return c.json({ error: `受付の再開中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// 自分の回答を直す (アプリ内で回答した本人のみ。受付中に限る)
+app.put("/make-server-04680042/surveys/:organizationId/:surveyId/respond", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const surveyId = c.req.param('surveyId');
+    if (!accessToken) return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+
+    const surveys = await kv.get(`surveys:${organizationId}`) || [];
+    const survey = surveys.find((s: any) => s.id === surveyId);
+    if (!survey) return c.json({ error: 'アンケートが見つかりません' }, 404);
+    if (isSurveyClosed(survey)) return c.json({ error: 'このアンケートは締め切られているため、回答を直せません' }, 400);
+
+    const { answers } = await c.req.json();
+    const answersError = validateSurveyAnswers(survey, answers);
+    if (answersError) return c.json({ error: answersError }, 400);
+    if (JSON.stringify(answers).length > SURVEY_PUBLIC_RESPONSE_JSON_MAX) return c.json({ error: '回答の内容が長すぎます' }, 400);
+
+    // 本人の回答だけを探す (記名は user_id、匿名はハッシュ)。見つからなければ直せない
+    const responses = await loadSurveyResponses(surveyId);
+    const mine = await findOwnSurveyResponse(survey, responses, user.id);
+    if (!mine) return c.json({ error: '直せる回答が見つかりません' }, 404);
+
+    await saveEditedSurveyResponse(surveyId, { ...mine, answers, updated_at: new Date().toISOString() });
+    return c.json({ success: true, message: '回答を更新しました' });
+  } catch (error) {
+    console.error('Update survey response error:', error);
+    return c.json({ error: `回答の更新中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
 // アンケート回答
 app.post("/make-server-04680042/surveys/:organizationId/:surveyId/respond", async (c) => {
   try {
@@ -16159,8 +16524,8 @@ app.post("/make-server-04680042/surveys/:organizationId/:surveyId/respond", asyn
       return c.json({ error: 'このアンケートの回答対象ではありません' }, 403);
     }
 
-    // 締め切り済みなら回答を受け付けない
-    if (survey.is_active === false) {
+    // 締め切り済み (締切日時を過ぎたものも) なら回答を受け付けない
+    if (isSurveyClosed(survey)) {
       return c.json({ error: 'このアンケートは締め切られています' }, 400);
     }
 
@@ -16467,9 +16832,12 @@ app.get("/make-server-04680042/public-survey/:token", async (c) => {
           title: sec.title,
           questions: (sec.questions || []).map((q: any) => ({
             id: q.id, type: q.type, question: q.question, options: q.options || [], required: !!q.required,
+            allow_other: q.allow_other === true,
           })),
+          type: sec.type === 'schedule' ? 'schedule' : undefined,
         })),
-        is_active: survey.is_active !== false,
+        is_active: !isSurveyClosed(survey),
+        deadline: survey.deadline || null,
         anonymous: survey.anonymous === true,
         createdByName: survey.created_by_name || '',
         organizationName,
@@ -16507,7 +16875,7 @@ app.post("/make-server-04680042/public-survey/:token/respond", async (c) => {
         return c.json({ error: `お名前は${SURVEY_RESPONDENT_NAME_MAX}文字以内で入力してください` }, 400);
       }
     }
-    if (survey.is_active === false) return c.json({ error: 'このアンケートは締め切られています' }, 400);
+    if (isSurveyClosed(survey)) return c.json({ error: 'このアンケートは締め切られています' }, 400);
 
     // 回答はこのアンケートの質問 id → 文字列 / 文字列の配列 の形に限る (アプリ内回答と同じ確認)
     const answersError = validateSurveyAnswers(survey, answers);
@@ -16795,6 +17163,23 @@ app.post("/make-server-04680042/invite-links/join", async (c) => {
 
     if (existingMember) {
       return c.json({ error: 'この団体には既に所属しています', alreadyMember: true }, 400);
+    }
+
+    // 承認制の団体は、所属にせず承認待ちの申請にする
+    if (await isJoinApprovalRequired(supabase, inviteData.organizationId)) {
+      const { error: reqError } = await createJoinRequest(supabase, {
+        user,
+        organizationId: inviteData.organizationId,
+        organizationName: inviteData.organizationName,
+        invitedBy: inviteData.createdBy || null,
+        via: 'link',
+      });
+      if (reqError) {
+        console.error('Create join request (link) error:', reqError);
+        return c.json({ error: '参加の申請に失敗しました' }, 500);
+      }
+      console.log('User requested to join via invite link:', { userId: user.id, organizationId: inviteData.organizationId });
+      return c.json(joinPendingBody(inviteData.organizationName));
     }
 
     // organization_members に追加
@@ -21206,119 +21591,90 @@ app.put('/make-server-04680042/accounting/:organizationId/receipt-settings', asy
 // ============================================================
 // 日程調整（調整さん風）API
 // schedule_polls / schedule_poll_responses
+//   - 公開リンク(public_token)で団体外の人も名前を入れて回答できる
+//   - ログイン中の人の回答は user_id で紐づけ、1人1回答にする (047 の一意索引)
+//   - deadline(締切)を過ぎた日程調整は回答を受け付けない
+//   - target_user_ids(回答してほしいメンバー)には作成・追加のときに通知し、未回答を一覧にできる
 // ============================================================
 
-// 作成（団体メンバー）
-app.post("/make-server-04680042/organizations/:organizationId/schedule-polls", async (c) => {
-  try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-    if (!accessToken) return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+const SCHEDULE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SCHEDULE_LIMITS = {
+  title: 100,
+  description: 2000,
+  candidates: 60,
+  candidateLabel: 80,
+  name: 50,
+  comment: 500,
+  targets: 500,
+  responsesPerPoll: 500,
+};
+const SCHEDULE_REMIND_INTERVAL_MS = 60 * 60 * 1000; // 再通知は1時間に1回まで
+const SCHEDULE_MARKS = new Set(['maru', 'sankaku', 'batsu']);
+const SCHEDULE_POLL_COLUMNS = 'id, organization_id, title, description, candidates, public_token, status, deadline, target_user_ids, reminded_at, created_by, created_by_name, created_at, updated_at';
 
-    const body = await c.req.json();
-    const title = (body.title || '').toString().trim();
-    const description = (body.description || '').toString();
-    const candidates = Array.isArray(body.candidates) ? body.candidates : [];
-    if (!title) return c.json({ error: 'タイトルを入力してください' }, 400);
-    if (candidates.length === 0) return c.json({ error: '候補日時を1つ以上追加してください' }, 400);
+const scheduleServiceClient = () => createClient(
+  Deno.env.get('SUPABASE_URL') ?? '',
+  Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+);
 
-    const supabase = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
-    );
-    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
-    if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+// 締切を過ぎていないか、締め切られていないか
+function isSchedulePollOpen(poll: { status: string; deadline?: string | null }): boolean {
+  if (poll.status !== 'active') return false;
+  if (poll.deadline && new Date(poll.deadline).getTime() <= Date.now()) return false;
+  return true;
+}
 
-    const { data: membership } = await supabase
-      .from('organization_members').select('role')
-      .eq('user_id', user.id).eq('organization_id', organizationId).maybeSingle();
-    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
-
-    // 候補を正規化（id, label, sortKey のみ保持）
-    const normCandidates = candidates.map((cd: any, i: number) => ({
-      id: (cd.id || `c-${i}`).toString(),
-      label: (cd.label || '').toString(),
-      sortKey: (cd.sortKey || '').toString(),
-    }));
-
-    const { data: poll, error: insErr } = await supabase
-      .from('schedule_polls')
-      .insert({
-        organization_id: organizationId,
-        title,
-        description,
-        candidates: normCandidates,
-        created_by: user.id,
-        created_by_name: user.user_metadata?.name || user.email || '',
-      })
-      .select('id, title, description, candidates, public_token, status, created_by, created_by_name, created_at')
-      .single();
-    if (insErr) {
-      console.error('Create schedule poll error:', insErr);
-      return c.json({ error: '日程調整の作成に失敗しました' }, 500);
-    }
-    return c.json({ success: true, poll });
-  } catch (error) {
-    console.error('Create schedule poll error:', error);
-    return c.json({ error: `エラー: ${error.message}` }, 500);
+// 候補の正規化。id / label / sortKey に加え、日付(YYYY-MM-DD)と開始・終了時刻(HH:MM)を持てる。
+// 返り値が文字列ならエラー。
+function normalizeScheduleCandidates(input: unknown): any[] | string {
+  if (!Array.isArray(input)) return '候補日時を1つ以上追加してください';
+  if (input.length === 0) return '候補日時を1つ以上追加してください';
+  if (input.length > SCHEDULE_LIMITS.candidates) return `候補日時は${SCHEDULE_LIMITS.candidates}件までです`;
+  const seen = new Set<string>();
+  const out: any[] = [];
+  for (let i = 0; i < input.length; i++) {
+    const cd: any = input[i] || {};
+    const id = (cd.id || `c-${i}`).toString().slice(0, 60);
+    if (seen.has(id)) return '候補日時が重複しています';
+    seen.add(id);
+    const label = (cd.label || '').toString().trim().slice(0, SCHEDULE_LIMITS.candidateLabel);
+    if (!label) return '候補日時の表示が空です';
+    const date = typeof cd.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(cd.date) ? cd.date : '';
+    const start = typeof cd.start === 'string' && /^\d{2}:\d{2}$/.test(cd.start) ? cd.start : '';
+    const end = typeof cd.end === 'string' && /^\d{2}:\d{2}$/.test(cd.end) ? cd.end : '';
+    out.push({ id, label, sortKey: (cd.sortKey || '').toString().slice(0, 80), ...(date ? { date } : {}), ...(start ? { start } : {}), ...(end ? { end } : {}) });
   }
-});
+  return out;
+}
 
-// 一覧（団体メンバー）。回答数付き
-app.get("/make-server-04680042/organizations/:organizationId/schedule-polls", async (c) => {
-  try {
-    const accessToken = c.req.header('Authorization')?.split(' ')[1];
-    const organizationId = c.req.param('organizationId');
-    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+// 締切の正規化: null / '' なら締切なし。それ以外は日時として読めるものだけ。
+function normalizeScheduleDeadline(input: unknown): { ok: true; value: string | null } | { ok: false; error: string } {
+  if (input === null || input === undefined || input === '') return { ok: true, value: null };
+  const d = new Date(String(input));
+  if (Number.isNaN(d.getTime())) return { ok: false, error: '締切日の形式が正しくありません' };
+  return { ok: true, value: d.toISOString() };
+}
 
-    const supabase = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
-    );
-    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
-    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+// 回答してほしいメンバー: 重複を除き、この団体のメンバーだけ残す
+async function filterScheduleTargets(supabase: any, organizationId: string, input: unknown): Promise<string[] | string> {
+  if (input === undefined || input === null) return [];
+  if (!Array.isArray(input)) return '回答してほしいメンバーの形式が正しくありません';
+  const ids = Array.from(new Set(input.map((v) => String(v)).filter((v) => SCHEDULE_UUID_RE.test(v))));
+  if (ids.length > SCHEDULE_LIMITS.targets) return `回答してほしいメンバーは${SCHEDULE_LIMITS.targets}人までです`;
+  if (ids.length === 0) return [];
+  const rows = await selectRowsIn(supabase, 'organization_members', 'user_id', 'user_id', ids, (q: any) => q.eq('organization_id', organizationId));
+  const valid = new Set(rows.map((r: any) => r.user_id));
+  return ids.filter((id) => valid.has(id));
+}
 
-    const { data: membership } = await supabase
-      .from('organization_members').select('role')
-      .eq('user_id', user.id).eq('organization_id', organizationId).maybeSingle();
-    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+async function getScheduleMembership(supabase: any, userId: string, organizationId: string) {
+  const { data } = await supabase
+    .from('organization_members').select('role')
+    .eq('user_id', userId).eq('organization_id', organizationId).maybeSingle();
+  return data as { role: string } | null;
+}
 
-    const { data: polls, error: fetchErr } = await supabase
-      .from('schedule_polls')
-      .select('id, title, description, candidates, public_token, status, created_by, created_by_name, created_at')
-      .eq('organization_id', organizationId)
-      .order('created_at', { ascending: false });
-    if (fetchErr) {
-      console.error('List schedule polls error:', fetchErr);
-      return c.json({ error: '一覧の取得に失敗しました' }, 500);
-    }
-
-    // 回答数をまとめて取得 (以前は調査ごとに count クエリを投げていた)。
-    // 1 つの調査で 1000 件以上の回答がある場合だけ、その調査を従来どおり count で数え直す
-    const responseRows = await selectRowsIn(
-      supabase, 'schedule_poll_responses', 'poll_id', 'poll_id', (polls || []).map((p: any) => p.id),
-    );
-    const responseCountByPoll = new Map<string, number>();
-    for (const row of responseRows) responseCountByPoll.set(row.poll_id, (responseCountByPoll.get(row.poll_id) || 0) + 1);
-    await Promise.all([...responseCountByPoll].filter(([, n]) => n >= POSTGREST_MAX_ROWS).map(async ([pollId]) => {
-      const { count } = await supabase
-        .from('schedule_poll_responses')
-        .select('id', { count: 'exact', head: true })
-        .eq('poll_id', pollId);
-      responseCountByPoll.set(pollId, count || 0);
-    }));
-    const withCounts = (polls || []).map((p: any) => ({
-      ...p, responseCount: responseCountByPoll.get(p.id) || 0, isOwner: p.created_by === user.id,
-    }));
-
-    return c.json({ success: true, polls: withCounts, isAdmin: membership.role === 'admin' || membership.role === 'attendance_manager' });
-  } catch (error) {
-    console.error('List schedule polls error:', error);
-    return c.json({ error: `エラー: ${error.message}` }, 500);
-  }
-});
-
-// --- 日程調整: 回答の本人確認まわりの共通ヘルパー ---
+const isScheduleManagerRole = (role?: string | null) => role === 'admin' || role === 'attendance_manager';
 
 // Authorization ヘッダーからログインユーザーを任意で取得（anonキー/未ログイン/無効なら null）
 async function getOptionalPollUser(c: any, supabase: any): Promise<any | null> {
@@ -21342,16 +21698,12 @@ async function canManageSchedulePoll(
   user: any | null,
 ): Promise<boolean> {
   if (!user) return false;
-  // 団体を抜けた作成者は管理できない（PATCH/DELETE ルートと同じく所属を先に確認）
-  const { data: membership } = await supabase
-    .from('organization_members').select('role')
-    .eq('user_id', user.id).eq('organization_id', poll.organization_id).maybeSingle();
+  // 団体を抜けた作成者は管理できない
+  const membership = await getScheduleMembership(supabase, user.id, poll.organization_id);
   if (!membership) return false;
   if (poll.created_by === user.id) return true;
-  return membership.role === 'admin' || membership.role === 'attendance_manager';
+  return isScheduleManagerRole(membership.role);
 }
-
-const SCHEDULE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // 回答が本人のものか（editToken 一致、またはログインユーザー一致）
 function isOwnScheduleResponse(
@@ -21364,9 +21716,164 @@ function isOwnScheduleResponse(
   return false;
 }
 
+const scheduleUserName = (user: any) => (user?.user_metadata?.name || user?.email || '').toString().slice(0, SCHEDULE_LIMITS.name);
+
+// 回答依頼の通知 (作成者自身には送らない。通知設定 schedule_poll は createNotification 側で判定)
+async function notifySchedulePollTargets(
+  supabase: any, poll: { id: string; organization_id: string; title: string }, userIds: string[],
+  sender: { id: string; name: string }, kind: 'new' | 'remind',
+) {
+  const targets = userIds.filter((id) => id !== sender.id);
+  const title = kind === 'remind' ? `日程調整の回答をお願いします: ${poll.title}` : `日程調整: ${poll.title}`;
+  const message = kind === 'remind'
+    ? `${sender.name}さんから、まだ回答していない日程調整のお知らせです`
+    : `${sender.name}さんから日程調整の回答依頼が届きました`;
+  for (let i = 0; i < targets.length; i += 10) {
+    await Promise.all(targets.slice(i, i + 10).map((uid) =>
+      createNotification(supabase, uid, poll.organization_id, 'schedule_poll', title, message, sender.id, sender.name, poll.id, `schedulePoll:${poll.id}`)
+        .catch((e: any) => console.error('Schedule poll notify error:', e))
+    ));
+  }
+}
+
+// 回答の読み込み（1000件超でも漏らさないようページング）
+async function loadSchedulePollResponses(supabase: any, pollId: string): Promise<any[]> {
+  const responses: any[] = [];
+  let from = 0;
+  const pageSize = 1000;
+  while (true) {
+    const { data: rows, error } = await supabase
+      .from('schedule_poll_responses')
+      .select('id, user_id, respondent_name, comment, marks, created_at, updated_at')
+      .eq('poll_id', pollId)
+      .order('created_at', { ascending: true })
+      .range(from, from + pageSize - 1);
+    if (error) throw new Error(`回答の取得に失敗しました: ${error.message}`);
+    const list = rows || [];
+    responses.push(...list);
+    if (list.length < pageSize) break;
+    from += pageSize;
+  }
+  return responses;
+}
+
+// 作成（団体メンバー）
+app.post("/make-server-04680042/organizations/:organizationId/schedule-polls", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    if (!accessToken) return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+
+    const body = await c.req.json();
+    const title = (body.title || '').toString().trim();
+    const description = (body.description || '').toString();
+    if (!title) return c.json({ error: 'タイトルを入力してください' }, 400);
+    if (title.length > SCHEDULE_LIMITS.title) return c.json({ error: `タイトルは${SCHEDULE_LIMITS.title}文字までです` }, 400);
+    if (description.length > SCHEDULE_LIMITS.description) return c.json({ error: `説明は${SCHEDULE_LIMITS.description}文字までです` }, 400);
+    const candidates = normalizeScheduleCandidates(body.candidates);
+    if (typeof candidates === 'string') return c.json({ error: candidates }, 400);
+    const deadline = normalizeScheduleDeadline(body.deadline);
+    if (!deadline.ok) return c.json({ error: deadline.error }, 400);
+    if (deadline.value && new Date(deadline.value).getTime() <= Date.now()) return c.json({ error: '締切日は今より後にしてください' }, 400);
+
+    const supabase = scheduleServiceClient();
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    const membership = await getScheduleMembership(supabase, user.id, organizationId);
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const targets = await filterScheduleTargets(supabase, organizationId, body.targetUserIds);
+    if (typeof targets === 'string') return c.json({ error: targets }, 400);
+
+    const senderName = scheduleUserName(user);
+    const { data: poll, error: insErr } = await supabase
+      .from('schedule_polls')
+      .insert({
+        organization_id: organizationId,
+        title,
+        description,
+        candidates,
+        deadline: deadline.value,
+        target_user_ids: targets,
+        created_by: user.id,
+        created_by_name: senderName,
+      })
+      .select(SCHEDULE_POLL_COLUMNS)
+      .single();
+    if (insErr) {
+      console.error('Create schedule poll error:', insErr);
+      return c.json({ error: '日程調整の作成に失敗しました' }, 500);
+    }
+    await notifySchedulePollTargets(supabase, poll, targets, { id: user.id, name: senderName || 'メンバー' }, 'new');
+    return c.json({ success: true, poll: { ...poll, isOwner: true, responseCount: 0, isOpen: isSchedulePollOpen(poll) } });
+  } catch (error) {
+    console.error('Create schedule poll error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// 一覧（団体メンバー）。回答数・自分が回答したか・回答を頼まれているか付き
+app.get("/make-server-04680042/organizations/:organizationId/schedule-polls", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+
+    const supabase = scheduleServiceClient();
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+    const membership = await getScheduleMembership(supabase, user.id, organizationId);
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const { data: polls, error: fetchErr } = await supabase
+      .from('schedule_polls')
+      .select(SCHEDULE_POLL_COLUMNS)
+      .eq('organization_id', organizationId)
+      .order('created_at', { ascending: false });
+    if (fetchErr) {
+      console.error('List schedule polls error:', fetchErr);
+      return c.json({ error: '一覧の取得に失敗しました' }, 500);
+    }
+
+    // 回答数と、メンバーの回答(紐づけ)をまとめて取得
+    const responseRows = await selectRowsIn(
+      supabase, 'schedule_poll_responses', 'poll_id, user_id', 'poll_id', (polls || []).map((p: any) => p.id),
+    );
+    const countByPoll = new Map<string, number>();
+    const answeredByPoll = new Map<string, Set<string>>();
+    for (const row of responseRows) {
+      countByPoll.set(row.poll_id, (countByPoll.get(row.poll_id) || 0) + 1);
+      if (row.user_id) {
+        if (!answeredByPoll.has(row.poll_id)) answeredByPoll.set(row.poll_id, new Set());
+        answeredByPoll.get(row.poll_id)!.add(row.user_id);
+      }
+    }
+    const isManager = isScheduleManagerRole(membership.role);
+    const list = (polls || []).map((p: any) => {
+      const answered = answeredByPoll.get(p.id) || new Set<string>();
+      const targets: string[] = p.target_user_ids || [];
+      return {
+        ...p,
+        responseCount: countByPoll.get(p.id) || 0,
+        isOwner: p.created_by === user.id,
+        isOpen: isSchedulePollOpen(p),
+        myResponded: answered.has(user.id),
+        isTarget: targets.includes(user.id),
+        unansweredCount: targets.filter((id) => !answered.has(id)).length,
+      };
+    });
+
+    return c.json({ success: true, polls: list, isAdmin: isManager });
+  } catch (error) {
+    console.error('List schedule polls error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
 // 公開取得（認証不要）: 公開トークンで本体＋回答を返す
-// ログイン中なら各回答に isMine（自分の回答か）、viewerCanManage（作成者/管理者か）を付与する。
-// edit_token / user_id は返さない。
+// ログイン中なら各回答に isMine、作成者/管理者なら viewerCanManage を付ける。
+// 団体のメンバーが見ているときだけ、回答と紐づいたメンバーID・回答してほしいメンバーを返す
+// (団体外の人には部員の ID を渡さない)。edit_token は返さない。
 app.get("/make-server-04680042/schedule-polls/by-token/:token", async (c) => {
   try {
     const token = c.req.param('token');
@@ -21374,13 +21881,10 @@ app.get("/make-server-04680042/schedule-polls/by-token/:token", async (c) => {
     // UUID でないトークン（リンクが途中で切れた等）は DB に投げると 22P02 で 500 になるため先に弾く
     if (!SCHEDULE_UUID_RE.test(token)) return c.json({ valid: false, error: '無効なリンクです' }, 404);
 
-    const supabase = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
-    );
+    const supabase = scheduleServiceClient();
     const { data: poll, error: pollErr } = await supabase
       .from('schedule_polls')
-      .select('id, organization_id, title, description, candidates, status, created_by, created_by_name, created_at')
+      .select(SCHEDULE_POLL_COLUMNS)
       .eq('public_token', token)
       .maybeSingle();
     if (pollErr) {
@@ -21390,7 +21894,8 @@ app.get("/make-server-04680042/schedule-polls/by-token/:token", async (c) => {
     if (!poll) return c.json({ valid: false, error: '無効なリンクです' }, 404);
 
     const viewer = await getOptionalPollUser(c, supabase);
-    const viewerCanManage = await canManageSchedulePoll(supabase, poll, viewer);
+    const viewerMembership = viewer ? await getScheduleMembership(supabase, viewer.id, poll.organization_id) : null;
+    const viewerCanManage = !!viewerMembership && (poll.created_by === viewer.id || isScheduleManagerRole(viewerMembership.role));
 
     // 団体名
     let organizationName = '';
@@ -21399,23 +21904,8 @@ app.get("/make-server-04680042/schedule-polls/by-token/:token", async (c) => {
       .eq('organization_id', poll.organization_id).limit(1).maybeSingle();
     if (om) organizationName = om.organization_name || '';
 
-    // 回答（1000件超でも漏らさないようページング）
-    const responses: any[] = [];
-    let from = 0;
-    const pageSize = 1000;
-    while (true) {
-      const { data: rows, error: rErr } = await supabase
-        .from('schedule_poll_responses')
-        .select('id, user_id, respondent_name, comment, marks, created_at')
-        .eq('poll_id', poll.id)
-        .order('created_at', { ascending: true })
-        .range(from, from + pageSize - 1);
-      if (rErr) { console.error('Get responses error:', rErr); break; }
-      const list = rows || [];
-      responses.push(...list);
-      if (list.length < pageSize) break;
-      from += pageSize;
-    }
+    const responses = await loadSchedulePollResponses(supabase, poll.id);
+    const isMember = !!viewerMembership;
 
     return c.json({
       valid: true,
@@ -21425,84 +21915,144 @@ app.get("/make-server-04680042/schedule-polls/by-token/:token", async (c) => {
         description: poll.description,
         candidates: poll.candidates || [],
         status: poll.status,
+        deadline: poll.deadline,
+        isOpen: isSchedulePollOpen(poll),
+        createdBy: isMember ? poll.created_by : undefined,
         createdByName: poll.created_by_name || '',
+        organizationId: isMember ? poll.organization_id : undefined,
         organizationName,
+        targetUserIds: isMember ? (poll.target_user_ids || []) : [],
+        remindedAt: isMember ? poll.reminded_at : null,
+        updatedAt: poll.updated_at,
       },
       viewerCanManage,
+      // ログイン中の人には、その人の名前を返す (回答フォームの名前に使う)
+      viewer: viewer ? { name: scheduleUserName(viewer), isMember } : null,
       responses: responses.map((r: any) => ({
         id: r.id,
         name: r.respondent_name,
         comment: r.comment || '',
         marks: r.marks || {},
         createdAt: r.created_at,
+        updatedAt: r.updated_at,
         isMine: !!(viewer && r.user_id && r.user_id === viewer.id),
+        isMember: !!r.user_id,
+        userId: isMember ? (r.user_id || null) : undefined,
       })),
     });
   } catch (error) {
     console.error('Get poll by token error:', error);
-    return c.json({ valid: false, error: 'スケジュールの取得に失敗しました' }, 500);
+    return c.json({ valid: false, error: '日程調整の取得に失敗しました' }, 500);
   }
 });
 
-// 公開回答の登録/更新（認証不要）
-// 新規: 回答を作成し editToken を返す（回答者の端末にのみ保存される秘密）。ログイン中なら user_id も記録。
-// 更新: responseId + editToken の一致、またはログインユーザー（user_id）の一致が必要。他人の回答は編集不可。
+// 回答の登録/更新（認証不要）
+// - ログイン中で asSelf (既定) の回答は、その人の回答として紐づける。既に回答があればそれを更新する (1人1回答)。
+// - asSelf=false は「別の人の分を代わりに入力する」回答で、紐づけない。
+// - 編集: responseId + editToken の一致、またはログインユーザー一致が必要。
 app.post("/make-server-04680042/schedule-polls/by-token/:token/respond", async (c) => {
   try {
     const token = c.req.param('token');
     const body = await c.req.json();
-    const name = (body.name || '').toString().trim();
-    const comment = (body.comment || '').toString();
-    const marks = (body.marks && typeof body.marks === 'object') ? body.marks : {};
+    const comment = (body.comment || '').toString().trim();
+    const rawMarks = (body.marks && typeof body.marks === 'object' && !Array.isArray(body.marks)) ? body.marks : {};
     const responseId = body.responseId ? body.responseId.toString() : null;
     const editToken = body.editToken ? body.editToken.toString() : null;
+    const asSelf = body.asSelf !== false;
     if (!token) return c.json({ error: 'トークンが必要です' }, 400);
     if (!SCHEDULE_UUID_RE.test(token)) return c.json({ error: '無効なリンクです' }, 404);
-    if (!name) return c.json({ error: '名前を入力してください' }, 400);
+    if (comment.length > SCHEDULE_LIMITS.comment) return c.json({ error: `コメントは${SCHEDULE_LIMITS.comment}文字までです` }, 400);
 
-    const supabase = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
-    );
+    const supabase = scheduleServiceClient();
     const { data: poll } = await supabase
-      .from('schedule_polls').select('id, status').eq('public_token', token).maybeSingle();
+      .from('schedule_polls').select('id, status, deadline, candidates').eq('public_token', token).maybeSingle();
     if (!poll) return c.json({ error: '無効なリンクです' }, 404);
-    if (poll.status !== 'active') return c.json({ error: 'この日程調整は締め切られています' }, 400);
+    if (!isSchedulePollOpen(poll)) return c.json({ error: 'この日程調整は締め切られています' }, 400);
+
+    // 今ある候補の ○△× だけを受け付ける
+    const candidateIds = new Set((poll.candidates || []).map((cd: any) => String(cd.id)));
+    const marks: Record<string, string> = {};
+    for (const [k, v] of Object.entries(rawMarks)) {
+      if (candidateIds.has(k) && SCHEDULE_MARKS.has(String(v))) marks[k] = String(v);
+    }
 
     const viewer = await getOptionalPollUser(c, supabase);
+    const linkSelf = !!viewer && asSelf;
+    // 紐づける回答の名前は、ログイン中の人の名前を使う (別の名前で本人の回答を作れないように)
+    const name = (linkSelf ? (scheduleUserName(viewer) || (body.name || '').toString().trim()) : (body.name || '').toString().trim()).slice(0, SCHEDULE_LIMITS.name);
+    if (!name) return c.json({ error: '名前を入力してください' }, 400);
 
-    if (responseId) {
-      if (!SCHEDULE_UUID_RE.test(responseId)) return c.json({ error: '対象の回答が見つかりません' }, 404);
+    // 自分の回答が既にあるか (1人1回答)
+    let mineRow: any = null;
+    if (linkSelf) {
+      const { data } = await supabase
+        .from('schedule_poll_responses').select('id, user_id, edit_token')
+        .eq('poll_id', poll.id).eq('user_id', viewer.id).maybeSingle();
+      mineRow = data || null;
+    }
+
+    let targetId: string | null = responseId;
+    if (targetId) {
+      if (!SCHEDULE_UUID_RE.test(targetId)) return c.json({ error: '対象の回答が見つかりません' }, 404);
       const { data: existing, error: exErr } = await supabase
         .from('schedule_poll_responses')
         .select('id, user_id, edit_token')
-        .eq('id', responseId).eq('poll_id', poll.id)
+        .eq('id', targetId).eq('poll_id', poll.id)
         .maybeSingle();
       if (exErr) { console.error('Find response error:', exErr); return c.json({ error: '回答の更新に失敗しました' }, 500); }
       if (!existing) return c.json({ error: '対象の回答が見つかりません' }, 404);
       if (!isOwnScheduleResponse(existing, editToken, viewer)) {
         return c.json({ error: '自分の回答のみ編集できます' }, 403);
       }
-
       const patch: Record<string, any> = { respondent_name: name, comment, marks, updated_at: new Date().toISOString() };
-      // 公開リンクで回答した後にログインして編集した場合は、以後ログインでも編集できるよう紐付ける
-      if (viewer && !existing.user_id) patch.user_id = viewer.id;
-
+      // 公開リンクで回答した後にログインして編集した場合は、本人の回答がまだ無ければ紐づける
+      if (linkSelf && !existing.user_id && !mineRow) patch.user_id = viewer.id;
+      // 紐づいていない回答 (代わりに入力した分) は、名前を入力どおりにする
+      if (!existing.user_id && !patch.user_id) patch.respondent_name = ((body.name || '').toString().trim() || name).slice(0, SCHEDULE_LIMITS.name);
       const { data: updated, error: upErr } = await supabase
         .from('schedule_poll_responses')
         .update(patch)
-        .eq('id', responseId).eq('poll_id', poll.id)
+        .eq('id', targetId).eq('poll_id', poll.id)
         .select('id, edit_token').maybeSingle();
       if (upErr) { console.error('Update response error:', upErr); return c.json({ error: '回答の更新に失敗しました' }, 500); }
       if (!updated) return c.json({ error: '対象の回答が見つかりません' }, 404);
       return c.json({ success: true, responseId: updated.id, editToken: updated.edit_token });
     }
 
+    if (mineRow) {
+      // 既に本人の回答がある: 新しく作らずに上書きする
+      const { data: updated, error: upErr } = await supabase
+        .from('schedule_poll_responses')
+        .update({ respondent_name: name, comment, marks, updated_at: new Date().toISOString() })
+        .eq('id', mineRow.id).eq('poll_id', poll.id)
+        .select('id, edit_token').maybeSingle();
+      if (upErr || !updated) { console.error('Update own response error:', upErr); return c.json({ error: '回答の更新に失敗しました' }, 500); }
+      return c.json({ success: true, responseId: updated.id, editToken: updated.edit_token });
+    }
+
+    const { count } = await supabase
+      .from('schedule_poll_responses').select('id', { count: 'exact', head: true }).eq('poll_id', poll.id);
+    if ((count || 0) >= SCHEDULE_LIMITS.responsesPerPoll) {
+      return c.json({ error: `回答は${SCHEDULE_LIMITS.responsesPerPoll}件までです` }, 400);
+    }
+
     const { data: created, error: insErr } = await supabase
       .from('schedule_poll_responses')
-      .insert({ poll_id: poll.id, user_id: viewer?.id ?? null, respondent_name: name, comment, marks })
+      .insert({ poll_id: poll.id, user_id: linkSelf ? viewer.id : null, respondent_name: name, comment, marks })
       .select('id, edit_token').single();
-    if (insErr) { console.error('Insert response error:', insErr); return c.json({ error: '回答の送信に失敗しました' }, 500); }
+    if (insErr) {
+      // 同時に2回送ったなどで一意索引に当たったときは、本人の回答を上書きする
+      if (insErr.code === '23505' && linkSelf) {
+        const { data: again } = await supabase
+          .from('schedule_poll_responses')
+          .update({ respondent_name: name, comment, marks, updated_at: new Date().toISOString() })
+          .eq('poll_id', poll.id).eq('user_id', viewer.id)
+          .select('id, edit_token').maybeSingle();
+        if (again) return c.json({ success: true, responseId: again.id, editToken: again.edit_token });
+      }
+      console.error('Insert response error:', insErr);
+      return c.json({ error: '回答の送信に失敗しました' }, 500);
+    }
     return c.json({ success: true, responseId: created.id, editToken: created.edit_token });
   } catch (error) {
     console.error('Respond schedule poll error:', error);
@@ -21510,7 +22060,7 @@ app.post("/make-server-04680042/schedule-polls/by-token/:token/respond", async (
   }
 });
 
-// 公開回答の削除（認証不要）
+// 回答の削除（認証不要）
 // 本人（editToken 一致 or ログインユーザー一致）、または日程調整の作成者/団体管理者のみ削除できる。
 // 締め切り後は作成者/管理者のみ削除できる（回答者が集計結果を後から変えられないようにする）。
 // editToken は X-Edit-Token ヘッダーで受け取る (URL に載せるとアクセスログに残るため)。
@@ -21521,12 +22071,9 @@ app.delete("/make-server-04680042/schedule-polls/by-token/:token/responses/:resp
     const responseId = c.req.param('responseId');
     const editToken = (c.req.header('X-Edit-Token') || c.req.query('editToken') || '').toString() || null;
     if (!SCHEDULE_UUID_RE.test(token || '')) return c.json({ error: '無効なリンクです' }, 404);
-    const supabase = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
-    );
+    const supabase = scheduleServiceClient();
     const { data: poll } = await supabase
-      .from('schedule_polls').select('id, organization_id, created_by, status').eq('public_token', token).maybeSingle();
+      .from('schedule_polls').select('id, organization_id, created_by, status, deadline').eq('public_token', token).maybeSingle();
     if (!poll) return c.json({ error: '無効なリンクです' }, 404);
     if (!SCHEDULE_UUID_RE.test(responseId || '')) return c.json({ error: '対象の回答が見つかりません' }, 404);
 
@@ -21540,7 +22087,7 @@ app.delete("/make-server-04680042/schedule-polls/by-token/:token/responses/:resp
 
     const viewer = await getOptionalPollUser(c, supabase);
     const own = isOwnScheduleResponse(existing, editToken, viewer);
-    const closed = poll.status !== 'active';
+    const closed = !isSchedulePollOpen(poll);
     let manage = false;
     if (!own || closed) manage = await canManageSchedulePoll(supabase, poll, viewer);
     if (!own && !manage) return c.json({ error: '自分の回答のみ削除できます' }, 403);
@@ -21556,75 +22103,199 @@ app.delete("/make-server-04680042/schedule-polls/by-token/:token/responses/:resp
   }
 });
 
-// ステータス変更（締切/再開）: 作成者または管理者
+// 回答とメンバーの紐づけ（作成者・管理者）: 公開リンクから名前で答えた人を、団体のメンバーにつなぐ。
+// userId: null で紐づけを外す。
+app.patch("/make-server-04680042/schedule-polls/by-token/:token/responses/:responseId/member", async (c) => {
+  try {
+    const token = c.req.param('token');
+    const responseId = c.req.param('responseId');
+    if (!SCHEDULE_UUID_RE.test(token || '') || !SCHEDULE_UUID_RE.test(responseId || '')) return c.json({ error: '対象の回答が見つかりません' }, 404);
+    const body = await c.req.json();
+    const userId = body.userId ? String(body.userId) : null;
+    if (userId && !SCHEDULE_UUID_RE.test(userId)) return c.json({ error: 'メンバーが見つかりません' }, 400);
+
+    const supabase = scheduleServiceClient();
+    const { data: poll } = await supabase
+      .from('schedule_polls').select('id, organization_id, created_by').eq('public_token', token).maybeSingle();
+    if (!poll) return c.json({ error: '無効なリンクです' }, 404);
+    const viewer = await getOptionalPollUser(c, supabase);
+    if (!(await canManageSchedulePoll(supabase, poll, viewer))) return c.json({ error: '作成者または管理者のみ操作できます' }, 403);
+
+    if (userId) {
+      const member = await getScheduleMembership(supabase, userId, poll.organization_id);
+      if (!member) return c.json({ error: 'この団体のメンバーではありません' }, 400);
+      const { data: dup } = await supabase
+        .from('schedule_poll_responses').select('id').eq('poll_id', poll.id).eq('user_id', userId).maybeSingle();
+      if (dup && dup.id !== responseId) return c.json({ error: 'このメンバーの回答は既にあります' }, 409);
+    }
+    const { data: updated, error: upErr } = await supabase
+      .from('schedule_poll_responses')
+      .update({ user_id: userId })
+      .eq('id', responseId).eq('poll_id', poll.id)
+      .select('id').maybeSingle();
+    if (upErr) {
+      if (upErr.code === '23505') return c.json({ error: 'このメンバーの回答は既にあります' }, 409);
+      console.error('Link response error:', upErr);
+      return c.json({ error: '紐づけに失敗しました' }, 500);
+    }
+    if (!updated) return c.json({ error: '対象の回答が見つかりません' }, 404);
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('Link response error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// 変更（作成者または管理者）: 締切/再開、タイトル・説明・候補・締切日・回答してほしいメンバー
 app.patch("/make-server-04680042/organizations/:organizationId/schedule-polls/:pollId", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
     const organizationId = c.req.param('organizationId');
     const pollId = c.req.param('pollId');
     if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    if (!SCHEDULE_UUID_RE.test(pollId || '')) return c.json({ error: '日程調整が見つかりません' }, 404);
     const body = await c.req.json();
-    const status = body.status === 'closed' ? 'closed' : 'active';
 
-    const supabase = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
-    );
+    const supabase = scheduleServiceClient();
     const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
     if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
-    const { data: membership } = await supabase
-      .from('organization_members').select('role')
-      .eq('user_id', user.id).eq('organization_id', organizationId).maybeSingle();
+    const membership = await getScheduleMembership(supabase, user.id, organizationId);
     if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
 
     const { data: poll } = await supabase
-      .from('schedule_polls').select('id, created_by')
+      .from('schedule_polls').select(SCHEDULE_POLL_COLUMNS)
       .eq('id', pollId).eq('organization_id', organizationId).maybeSingle();
     if (!poll) return c.json({ error: '日程調整が見つかりません' }, 404);
-    if (poll.created_by !== user.id && membership.role !== 'admin' && membership.role !== 'attendance_manager') {
+    if (poll.created_by !== user.id && !isScheduleManagerRole(membership.role)) {
       return c.json({ error: '作成者または管理者のみ操作できます' }, 403);
     }
 
-    const { error: upErr } = await supabase
+    const patch: Record<string, any> = { updated_at: new Date().toISOString() };
+    if (body.status !== undefined) patch.status = body.status === 'closed' ? 'closed' : 'active';
+    if (body.title !== undefined) {
+      const title = (body.title || '').toString().trim();
+      if (!title) return c.json({ error: 'タイトルを入力してください' }, 400);
+      if (title.length > SCHEDULE_LIMITS.title) return c.json({ error: `タイトルは${SCHEDULE_LIMITS.title}文字までです` }, 400);
+      patch.title = title;
+    }
+    if (body.description !== undefined) {
+      const description = (body.description || '').toString();
+      if (description.length > SCHEDULE_LIMITS.description) return c.json({ error: `説明は${SCHEDULE_LIMITS.description}文字までです` }, 400);
+      patch.description = description;
+    }
+    if (body.candidates !== undefined) {
+      const candidates = normalizeScheduleCandidates(body.candidates);
+      if (typeof candidates === 'string') return c.json({ error: candidates }, 400);
+      patch.candidates = candidates;
+    }
+    if (body.deadline !== undefined) {
+      const deadline = normalizeScheduleDeadline(body.deadline);
+      if (!deadline.ok) return c.json({ error: deadline.error }, 400);
+      patch.deadline = deadline.value;
+    }
+    let newTargets: string[] = [];
+    if (body.targetUserIds !== undefined) {
+      const targets = await filterScheduleTargets(supabase, organizationId, body.targetUserIds);
+      if (typeof targets === 'string') return c.json({ error: targets }, 400);
+      const before = new Set<string>(poll.target_user_ids || []);
+      newTargets = targets.filter((id) => !before.has(id));
+      patch.target_user_ids = targets;
+    }
+
+    const next = { ...poll, ...patch };
+    // 受付中に戻すのに締切日が過ぎたままのときは、締切日を変えてもらう
+    if (patch.status === 'active' && next.deadline && new Date(next.deadline).getTime() <= Date.now()) {
+      return c.json({ error: '締切日を過ぎています。締切日を変えるか、締切日をなしにしてください' }, 400);
+    }
+
+    const { data: updated, error: upErr } = await supabase
       .from('schedule_polls')
-      .update({ status, updated_at: new Date().toISOString() })
-      .eq('id', pollId);
-    if (upErr) { console.error('Update poll status error:', upErr); return c.json({ error: '更新に失敗しました' }, 500); }
-    return c.json({ success: true, status });
+      .update(patch)
+      .eq('id', pollId).eq('organization_id', organizationId)
+      .select(SCHEDULE_POLL_COLUMNS).maybeSingle();
+    if (upErr) { console.error('Update poll error:', upErr); return c.json({ error: '更新に失敗しました' }, 500); }
+    if (!updated) return c.json({ error: '日程調整が見つかりません' }, 404);
+
+    // 新しく選ばれた人に回答依頼を送る (受付中のときだけ)
+    if (newTargets.length > 0 && isSchedulePollOpen(updated)) {
+      await notifySchedulePollTargets(supabase, updated, newTargets, { id: user.id, name: scheduleUserName(user) || 'メンバー' }, 'new');
+    }
+    return c.json({ success: true, status: updated.status, poll: { ...updated, isOpen: isSchedulePollOpen(updated) } });
   } catch (error) {
-    console.error('Update poll status error:', error);
+    console.error('Update poll error:', error);
     return c.json({ error: `エラー: ${error.message}` }, 500);
   }
 });
 
-// 削除: 作成者または管理者
+// 未回答の人へ再通知（作成者または管理者）。1時間に1回まで
+app.post("/make-server-04680042/organizations/:organizationId/schedule-polls/:pollId/remind", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    const organizationId = c.req.param('organizationId');
+    const pollId = c.req.param('pollId');
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    if (!SCHEDULE_UUID_RE.test(pollId || '')) return c.json({ error: '日程調整が見つかりません' }, 404);
+
+    const supabase = scheduleServiceClient();
+    const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+    const membership = await getScheduleMembership(supabase, user.id, organizationId);
+    if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+
+    const { data: poll } = await supabase
+      .from('schedule_polls').select(SCHEDULE_POLL_COLUMNS)
+      .eq('id', pollId).eq('organization_id', organizationId).maybeSingle();
+    if (!poll) return c.json({ error: '日程調整が見つかりません' }, 404);
+    if (poll.created_by !== user.id && !isScheduleManagerRole(membership.role)) {
+      return c.json({ error: '作成者または管理者のみ操作できます' }, 403);
+    }
+    if (!isSchedulePollOpen(poll)) return c.json({ error: '締め切られた日程調整には通知できません' }, 400);
+    if (poll.reminded_at && Date.now() - new Date(poll.reminded_at).getTime() < SCHEDULE_REMIND_INTERVAL_MS) {
+      return c.json({ error: 'お知らせは1時間に1回まで送れます。少し時間をおいてください' }, 429);
+    }
+
+    const { data: rows } = await supabase
+      .from('schedule_poll_responses').select('user_id').eq('poll_id', poll.id).not('user_id', 'is', null);
+    const answered = new Set((rows || []).map((r: any) => r.user_id));
+    // 団体を抜けた人には送らない
+    const stillMembers = await filterScheduleTargets(supabase, organizationId, poll.target_user_ids || []);
+    if (typeof stillMembers === 'string') return c.json({ error: stillMembers }, 400);
+    const unanswered = stillMembers.filter((id) => !answered.has(id) && id !== user.id);
+    if (unanswered.length === 0) return c.json({ error: '未回答の人はいません' }, 400);
+
+    const now = new Date().toISOString();
+    await supabase.from('schedule_polls').update({ reminded_at: now }).eq('id', poll.id);
+    await notifySchedulePollTargets(supabase, poll, unanswered, { id: user.id, name: scheduleUserName(user) || 'メンバー' }, 'remind');
+    return c.json({ success: true, count: unanswered.length, remindedAt: now });
+  } catch (error) {
+    console.error('Remind poll error:', error);
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// 削除: 作成者または管理者 (回答は外部キーの ON DELETE CASCADE で一緒に消える)
 app.delete("/make-server-04680042/organizations/:organizationId/schedule-polls/:pollId", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
     const organizationId = c.req.param('organizationId');
     const pollId = c.req.param('pollId');
     if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    if (!SCHEDULE_UUID_RE.test(pollId || '')) return c.json({ error: '日程調整が見つかりません' }, 404);
 
-    const supabase = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
-    );
+    const supabase = scheduleServiceClient();
     const { data: { user }, error: authError } = await supabase.auth.getUser(accessToken);
     if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
-    const { data: membership } = await supabase
-      .from('organization_members').select('role')
-      .eq('user_id', user.id).eq('organization_id', organizationId).maybeSingle();
+    const membership = await getScheduleMembership(supabase, user.id, organizationId);
     if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
 
     const { data: poll } = await supabase
       .from('schedule_polls').select('id, created_by')
       .eq('id', pollId).eq('organization_id', organizationId).maybeSingle();
     if (!poll) return c.json({ error: '日程調整が見つかりません' }, 404);
-    if (poll.created_by !== user.id && membership.role !== 'admin' && membership.role !== 'attendance_manager') {
+    if (poll.created_by !== user.id && !isScheduleManagerRole(membership.role)) {
       return c.json({ error: '作成者または管理者のみ削除できます' }, 403);
     }
 
-    await supabase.from('schedule_poll_responses').delete().eq('poll_id', pollId);
     const { error: delErr } = await supabase.from('schedule_polls').delete().eq('id', pollId);
     if (delErr) { console.error('Delete poll error:', delErr); return c.json({ error: '削除に失敗しました' }, 500); }
     return c.json({ success: true });

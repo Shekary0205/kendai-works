@@ -4,7 +4,7 @@ import { usePcLayout } from '../hooks/usePcLayout';
 import { PcPageHead } from './PcPageHead';
 
 /**
- * Google 連携の画面(Drive / Gmail / Google 認証)の見出し。
+ * Google 連携の画面(Drive / Google 認証)の見出し。
  * スマホでは上のバー(戻る・画面名・右の操作)、PC では大きな画面名と文字つきのボタンを出す。
  * 中身の画面は従来の作りのままなので、見出しだけを .kw の部品で描く。
  */

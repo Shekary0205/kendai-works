@@ -12,6 +12,11 @@ import { projectId } from '../utils/supabase/info';
 import { prefetch, endpoints, getCached, writeCache } from '../utils/dataCache';
 import { compareAcademic, academicRank } from '../utils/academicOrder';
 import { PastYearNote, withFiscalYear, type FiscalYearState } from './FiscalYear';
+import { AddToCalendarButton } from './AddToCalendar';
+import { TimePickerSheet, showTime, type TimeTab } from './TimePicker';
+
+// 予定の登録・編集で、時刻の行の右に置く押せる値
+const TIME_ROW_BTN: React.CSSProperties = { flex: 1, minWidth: 0, height: 44, textAlign: 'right', fontSize: 16, color: 'var(--kw-text)', cursor: 'pointer' };
 
 // 日付文字列（YYYY-MM-DD または ISO形式）をローカルタイムゾーンのDateオブジェクトに変換
 const parseDateString = (dateString: string): Date => {
@@ -2281,6 +2286,16 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
   };
 
   if (!animModal.render) return null;
+  // 端末のカレンダーへ追加するときの内容
+  const calendarInput = {
+    id: event.id,
+    title: event.title,
+    date: event.date,
+    startTime: event.startTime,
+    endTime: event.endTime,
+    location: event.location,
+    description: event.description,
+  };
   const kvRow = (label: string, value: React.ReactNode) => (
     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, fontSize: 15 }}>
       <span style={{ color: 'var(--kw-sub)', flex: 'none' }}>{label}</span>
@@ -2307,6 +2322,7 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
               {event.isShared ? ` ・ ${event.sharedFrom}から共有` : ''}{event.fromOrganizationName ? ` ・ ${event.fromOrganizationName}のイベント` : ''}
             </p>
           </div>
+          <AddToCalendarButton event={calendarInput} pc />
           {canEdit && (
             <>
               <button type="button" className="kw-btn is-danger" onClick={handleDelete} disabled={deleting}><Trash2 />削除</button>
@@ -2402,6 +2418,11 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
           {event.description && (
             <p style={{ fontSize: 15, lineHeight: 1.8, whiteSpace: 'pre-wrap', padding: '0 4px' }}>{event.description}</p>
           )}
+
+          {/* カレンダーに追加: いちばん下(関連議事録 order:1 のさらに下) */}
+          <div style={{ order: 2 }}>
+            <AddToCalendarButton event={calendarInput} />
+          </div>
 
           {/* 関連議事録セクション（他団体イベントは表示しない） */}
           {!event.isShared && !event.fromOrganizationId && (
@@ -2518,6 +2539,7 @@ function EventModal({ date, event, organizationId, organizationName, organizatio
   const [eventDate, setEventDate] = useState(event?.date || date || new Date());
   const [startTime, setStartTime] = useState(event?.startTime || '09:00');
   const [endTime, setEndTime] = useState(event?.endTime || '10:00');
+  const [timeTab, setTimeTab] = useState<TimeTab | null>(null);
   const [location, setLocation] = useState(event?.location || '');
   const [description, setDescription] = useState(event?.description || '');
   const [selectedParticipants, setSelectedParticipants] = useState<string[]>(
@@ -2629,13 +2651,15 @@ function EventModal({ date, event, organizationId, organizationName, organizatio
             </div>
             <div className="kw-form-row">
               <label>開始時刻</label>
-              <input type="time" aria-label="開始時刻" value={startTime} onChange={(e) => setStartTime(e.target.value)} required />
+              <button type="button" className="kw-time-field kw-num" aria-label={`開始時刻 ${showTime(startTime)}`} aria-haspopup="dialog" onClick={() => setTimeTab('start')} style={TIME_ROW_BTN}>{showTime(startTime)}</button>
             </div>
             <div className="kw-form-row">
               <label>終了時刻{endsNextDay && '（翌日）'}</label>
-              <input type="time" aria-label="終了時刻" value={endTime} onChange={(e) => setEndTime(e.target.value)} required />
+              <button type="button" className="kw-time-field kw-num" aria-label={`終了時刻 ${showTime(endTime)}`} aria-haspopup="dialog" onClick={() => setTimeTab('end')} style={TIME_ROW_BTN}>{showTime(endTime)}</button>
             </div>
           </div>
+          <TimePickerSheet open={timeTab !== null} onClose={() => setTimeTab(null)} range start={startTime} end={endTime} initialTab={timeTab || 'start'}
+            startLabel="開始" endLabel="終了" onDone={(s, e) => { setStartTime(s); setEndTime(e); }} />
           {sameStartEnd && (
             <p style={{ fontSize: 13, color: 'var(--kw-ng)', padding: '0 4px', marginTop: -12 }}>開始時刻と終了時刻が同じです。終了時刻を変更してください。</p>
           )}

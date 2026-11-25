@@ -1,1406 +1,1103 @@
 /**
- * Google Drive 連携 (その他機能)
- * - 管理者: 共有ドライブの「ルートフォルダ ID」を入力して連携設定
- * - 全メンバー: 連携状態の確認 + Drive 内のファイル / フォルダをアプリ内で閲覧
+ * Google Drive (団体の共有フォルダ)
+ * - 管理者が登録した団体のフォルダの中を、メンバーがアプリ内で見る・探す・保存する・追加する
+ * - スマホは 1 列 (ファイルを押すと全画面で中身)、PC は左に一覧・右に中身
+ * - ピンは自分だけのもの。アクセス履歴は取らない
  *
- * 仕組み:
- * - Edge Function (GOOGLE_SERVICE_ACCOUNT_JSON 環境変数) で Drive API を呼ぶ
- * - サービスアカウントの client_email を共有ドライブに「コンテンツ管理者」で
- *   共有しておく必要がある
+ * 仕組み: Edge Function が全団体共通のサービスアカウントで Drive を読み書きする。
+ * メンバー本人の Google アカウントに共有がなくても、アプリ内では見たり保存したりできる。
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
-  ArrowLeft,
-  HardDrive,
-  ExternalLink,
-  CheckCircle2,
-  AlertTriangle,
-  Loader2,
-  Folder,
-  FolderOpen,
-  Trash2,
-  Settings as SettingsIcon,
-  Info,
-  Copy,
-  Check,
-  ChevronRight,
-  Home,
-  RefreshCw,
-  Search,
-  FileText,
-  FileSpreadsheet,
-  Image as ImageIcon,
-  Film,
-  Music,
-  FileArchive,
-  File as FileIcon,
-  Pin,
-  PinOff,
-  Upload,
-  Clock,
-  CalendarRange,
-  History,
-  User as UserIcon,
+  ChevronLeft, ChevronRight, Search, X, Folder, FileText, FileSpreadsheet, Presentation, Image as ImageIcon,
+  Film, Music, FileArchive, File as FileIcon, ClipboardList, Pin, PinOff, Upload, Download, ExternalLink,
+  Settings as SettingsIcon, Loader2, Copy, Check, RefreshCw, Clock, HardDrive, ArrowDownUp,
 } from 'lucide-react';
+import { usePcLayout } from '../hooks/usePcLayout';
+import { useBackButtonClose } from '../hooks/useBackButtonClose';
+import { useAnimatedModal } from '../hooks/useAnimatedModal';
+import { PcPageHead, pcWide } from './PcPageHead';
+import { ConfirmDialog } from './ConfirmDialog';
+import { DriveViewer } from './DriveViewer';
+import { kwToast } from '../utils/kwToast';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
-import { GoogleScreenHead } from './GoogleScreenHead';
-
-// ピンのリンクは DB に保存された値なので、Google ドキュメント / Drive の URL のときだけ開く
-// (以前はクライアントが送った任意の URL を保存できたため)
-const isGoogleDriveWebLink = (url?: string | null): url is string =>
-  typeof url === 'string' && (url.startsWith('https://docs.google.com/') || url.startsWith('https://drive.google.com/'));
+import {
+  DriveFile, DrivePin, DRIVE_FOLDER_MIME, driveApi, driveKind, driveViewMode, extractDriveFolderId,
+  fetchDriveContent, formatDriveDate, formatDriveSize, openInGoogle, pinToFile, requestDriveNewFilesCheck, saveBlobAs,
+} from '../utils/driveApi';
 
 interface GoogleDriveSettingsProps {
   organizationId: string;
   organizationName: string;
   currentUserRole: 'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager';
   onBack: () => void;
-  // 外部 (例: ホーム画面のピン留め) から特定フォルダを開いた状態でこの画面に
-  // 入る場合に指定する。指定されている場合、ロード後にパンくずを
-  // ルート → そのフォルダ までセットして表示する。
-  initialFolder?: { id: string; name: string } | null;
+  /** ホームのピンや通知から開くときのファイル・フォルダの ID */
+  initialItemId?: string | null;
+  onInitialItemHandled?: () => void;
 }
 
-interface DriveSettings {
-  organization_id: string;
+interface DriveSettingsState {
   root_folder_id: string;
   root_folder_name?: string;
   root_folder_url?: string;
 }
 
-interface DriveItem {
-  id: string;
-  name: string;
-  mimeType: string;
-  webViewLink?: string;
-  iconLink?: string;
-  thumbnailLink?: string;
-  modifiedTime?: string;
-  size?: string;
+type Crumb = { id: string; name: string };
+type Tab = 'files' | 'recent' | 'pins';
+type Sort = 'name' | 'modified';
+
+const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+const UPLOAD_CONCURRENCY = 3;
+const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
+
+// ===== 小さな部品 =====
+
+function FileKindIcon({ file }: { file: DriveFile }) {
+  const k = driveKind(file.mimeType, file.name);
+  const map: Record<string, [React.ReactNode, string]> = {
+    folder: [<Folder key="i" />, ' is-p'],
+    doc: [<FileText key="i" />, ' is-p'],
+    pdf: [<FileText key="i" />, ' is-ng'],
+    sheet: [<FileSpreadsheet key="i" />, ' is-ok'],
+    slide: [<Presentation key="i" />, ' is-wait'],
+    image: [<ImageIcon key="i" />, ' is-plain'],
+    video: [<Film key="i" />, ' is-plain'],
+    audio: [<Music key="i" />, ' is-plain'],
+    form: [<ClipboardList key="i" />, ' is-p'],
+    archive: [<FileArchive key="i" />, ' is-plain'],
+    text: [<FileText key="i" />, ' is-plain'],
+    other: [<FileIcon key="i" />, ' is-plain'],
+  };
+  const [icon, cls] = map[k] || map.other;
+  return <span className={`kw-ic${cls}`}>{icon}</span>;
 }
 
-interface BreadcrumbEntry {
-  id: string;
-  name: string;
-}
+const kindLabel = (f: DriveFile) => ({
+  folder: 'フォルダ', doc: 'ドキュメント', pdf: 'PDF', sheet: 'スプレッドシート', slide: 'スライド', image: '画像',
+  video: '動画', audio: '音声', form: 'Google フォーム', archive: '圧縮ファイル', text: 'テキスト', other: 'ファイル',
+} as Record<string, string>)[driveKind(f.mimeType, f.name)] || 'ファイル';
 
-const FOLDER_MIME = 'application/vnd.google-apps.folder';
-
-// MIME → アイコン
-function FileTypeIcon({ mimeType, className = 'w-5 h-5' }: { mimeType: string; className?: string }) {
-  if (mimeType === FOLDER_MIME) return <Folder className={`${className} text-blue-500`} />;
-  if (mimeType.includes('spreadsheet')) return <FileSpreadsheet className={`${className} text-emerald-600`} />;
-  if (mimeType.includes('document') || mimeType === 'application/pdf') return <FileText className={`${className} text-red-500`} />;
-  if (mimeType.startsWith('image/')) return <ImageIcon className={`${className} text-purple-500`} />;
-  if (mimeType.startsWith('video/')) return <Film className={`${className} text-pink-500`} />;
-  if (mimeType.startsWith('audio/')) return <Music className={`${className} text-orange-500`} />;
-  if (mimeType.includes('zip') || mimeType.includes('rar') || mimeType.includes('7z') || mimeType.includes('tar')) {
-    return <FileArchive className={`${className} text-amber-600`} />;
+/** 一覧の 1 行の下の文 (更新日・大きさ・誰が) */
+function rowMeta(f: DriveFile, withFolder: boolean) {
+  const parts: string[] = [];
+  if (withFolder && f.folderName) parts.push(f.folderName);
+  const d = formatDriveDate(f.modifiedTime);
+  if (d) parts.push(d);
+  if (f.mimeType !== DRIVE_FOLDER_MIME) {
+    const s = formatDriveSize(f.size);
+    if (s) parts.push(s);
   }
-  return <FileIcon className={`${className} text-gray-500`} />;
+  const who = f.uploadedBy ? `${f.uploadedBy}さんが追加` : f.modifiedBy && !/gserviceaccount|サービス/i.test(f.modifiedBy) ? f.modifiedBy : '';
+  if (who) parts.push(who);
+  return parts.join(' ・ ');
 }
 
-// バイト数を表示用にフォーマット
-function formatSize(size?: string): string {
-  if (!size) return '';
-  const n = Number(size);
-  if (!Number.isFinite(n) || n <= 0) return '';
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  let i = 0;
-  let v = n;
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024;
-    i++;
-  }
-  return `${v.toFixed(v < 10 ? 1 : 0)} ${units[i]}`;
+function DriveRow({ file, selected, pinned, withFolder, onOpen, trailing }: {
+  file: DriveFile;
+  selected?: boolean;
+  pinned?: boolean;
+  withFolder?: boolean;
+  onOpen: () => void;
+  trailing?: React.ReactNode;
+}) {
+  const isFolder = file.mimeType === DRIVE_FOLDER_MIME;
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      className="kw-row"
+      aria-current={selected ? 'true' : undefined}
+      style={{ cursor: 'pointer', background: selected ? 'var(--kw-p-soft)' : undefined }}
+      onClick={onOpen}
+      onKeyDown={(e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); onOpen(); } }}
+    >
+      <FileKindIcon file={file} />
+      <div className="kw-row-main">
+        <b className="kw-ellip" title={file.name}>{file.name}</b>
+        <span className="kw-ellip">{rowMeta(file, !!withFolder) || kindLabel(file)}</span>
+      </div>
+      {pinned && <Pin className="kw-drive-pinmark" aria-label="ピン留め中" />}
+      {trailing}
+      {isFolder && !trailing && <ChevronRight className="kw-chev" />}
+    </div>
+  );
 }
 
-// 更新日時表示
-function formatDate(iso?: string): string {
-  if (!iso) return '';
-  try {
-    const d = new Date(iso);
-    const now = new Date();
-    const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
-    if (sameDay) return `今日 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-    return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
-  } catch {
-    return '';
-  }
+function EmptyCard({ icon, title, sub, children }: { icon: React.ReactNode; title: string; sub?: string; children?: React.ReactNode }) {
+  return (
+    <div className="kw-card kw-swap" style={{ alignItems: 'center', textAlign: 'center', padding: '36px 20px', gap: 10 }}>
+      <span className="kw-ic">{icon}</span>
+      <b>{title}</b>
+      {sub && <span className="kw-sub" style={{ whiteSpace: 'pre-wrap' }}>{sub}</span>}
+      {children}
+    </div>
+  );
 }
+
+function LoadingCard() {
+  return (
+    <div className="kw-card" style={{ alignItems: 'center', padding: 32 }}>
+      <Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} />
+    </div>
+  );
+}
+
+// ===== ファイルの中身 (スマホは全画面、PC は右側) =====
+
+function FileDetail({ organizationId, file, pinned, onTogglePin, isPc, onClose, closing }: {
+  organizationId: string;
+  file: DriveFile;
+  pinned: boolean;
+  onTogglePin: () => void;
+  isPc: boolean;
+  onClose: () => void;
+  closing?: boolean;
+}) {
+  const [saving, setSaving] = useState(false);
+  const mode = driveViewMode(file);
+  const canSave = mode !== 'google';
+  const canOpenGoogle = !!file.webViewLink;
+
+  const save = async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      const { blob, name } = await fetchDriveContent(organizationId, file.id, 'download');
+      saveBlobAs(blob, name);
+    } catch (e: any) {
+      kwToast(e?.message || '保存に失敗しました', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const info: [string, string][] = [
+    ['種類', kindLabel(file)],
+    ...(formatDriveSize(file.size) ? [['大きさ', formatDriveSize(file.size)] as [string, string]] : []),
+    ...(file.folderName ? [['場所', file.folderName] as [string, string]] : []),
+    ...(file.modifiedTime ? [['更新', `${formatDriveDate(file.modifiedTime)}${file.modifiedBy && !/gserviceaccount/i.test(file.modifiedBy) ? `(${file.modifiedBy})` : ''}`] as [string, string]] : []),
+    ...(file.uploadedBy ? [['追加した人', `${file.uploadedBy}(アプリから追加)`] as [string, string]] : []),
+  ];
+
+  const actions = (
+    <>
+      {canSave && (
+        <button type="button" className="kw-btn is-primary is-sm" disabled={saving} onClick={save}>
+          {saving ? <Loader2 className="animate-spin" /> : <Download />}保存
+        </button>
+      )}
+      {canOpenGoogle && (
+        <button type="button" className="kw-btn is-secondary is-sm" style={{ background: 'var(--kw-surface)' }} onClick={() => openInGoogle(file)}>
+          <ExternalLink />Google で開く
+        </button>
+      )}
+      <button type="button" className="kw-btn is-text is-sm" onClick={onTogglePin}>
+        {pinned ? <PinOff /> : <Pin />}{pinned ? 'ピンを外す' : 'ピン留め'}
+      </button>
+    </>
+  );
+
+  const body = (
+    <main className="kw-body" style={{ gap: 16, ...(isPc ? { overflowY: 'auto', overscrollBehavior: 'contain', minHeight: 0 } : {}) }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <h2 style={{ fontSize: isPc ? 22 : 19, fontWeight: 700, lineHeight: 1.4, overflowWrap: 'anywhere' }}>{file.name}</h2>
+        <span className="kw-sub">{info.map(([k, v]) => `${k}: ${v}`).join(' ・ ')}</span>
+      </div>
+      {!isPc && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>{actions}</div>}
+      <div className="kw-card kw-drive-view">
+        <DriveViewer organizationId={organizationId} file={file} />
+      </div>
+    </main>
+  );
+
+  if (isPc) {
+    return (
+      <div className={`kw pc-pane${closing ? ' is-closing' : ''}`} key={file.id}>
+        <div className="pc-pane-head">
+          <button type="button" className="pc-acc-back" style={{ margin: 0 }} onClick={onClose}><X />閉じる</button>
+          <span style={{ flex: 1 }} />
+          {actions}
+        </div>
+        {body}
+      </div>
+    );
+  }
+  return (
+    <div
+      className={`kw kw-full kw-enter${closing ? ' is-closing' : ''}`}
+      style={{ position: 'fixed', inset: 0, zIndex: 50, overflowX: 'hidden', overflowY: 'auto', overscrollBehavior: 'contain', paddingTop: 'env(safe-area-inset-top, 0px)' }}
+    >
+      <div style={{ width: '100%', maxWidth: 720, margin: '0 auto', minHeight: '100%', display: 'flex', flexDirection: 'column' }}>
+        <header className="kw-top is-sub">
+          <button className="kw-icon-btn" aria-label="戻る" onClick={onClose}><ChevronLeft /></button>
+          <h1 className="kw-ellip">{kindLabel(file)}</h1>
+          <span className="kw-top-space" />
+        </header>
+        {body}
+      </div>
+    </div>
+  );
+}
+
+// ===== 連携の設定 (管理者) =====
+
+function DriveSettingsWindow({ organizationId, settings, serviceAccountEmail, serviceAccountConfigured, inSharedDrive, onSaved, onDisconnected, onClose }: {
+  organizationId: string;
+  settings: DriveSettingsState | null;
+  serviceAccountEmail: string | null;
+  serviceAccountConfigured: boolean;
+  inSharedDrive: boolean | null;
+  onSaved: (s: DriveSettingsState, inSharedDrive: boolean) => void;
+  onDisconnected: () => void;
+  onClose: () => void;
+}) {
+  const isPc = usePcLayout();
+  const [input, setInput] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  const [confirmChange, setConfirmChange] = useState(false);
+  const modal = useAnimatedModal(true, onClose);
+
+  const doSave = async () => {
+    const id = extractDriveFolderId(input);
+    if (!id) { setError('フォルダの URL か ID を入力してください'); return; }
+    setSaving(true);
+    setError(null);
+    try {
+      const json = await driveApi(organizationId, '/drive-settings', { method: 'POST', body: JSON.stringify({ rootFolderId: id }) });
+      onSaved(json.settings, !!json.inSharedDrive);
+      kwToast(settings ? '連携先を変更しました' : 'Drive と連携しました');
+      modal.requestClose();
+    } catch (e: any) {
+      setError(e?.message || '保存に失敗しました');
+    } finally {
+      setSaving(false);
+    }
+  };
+  const save = () => {
+    if (settings && extractDriveFolderId(input) !== settings.root_folder_id) { setConfirmChange(true); return; }
+    doSave();
+  };
+  const disconnect = async () => {
+    setConfirmDisconnect(false);
+    try {
+      await driveApi(organizationId, '/drive-settings', { method: 'DELETE' });
+      kwToast('Drive との連携を解除しました');
+      onDisconnected();
+      modal.requestClose();
+    } catch (e: any) {
+      kwToast(e?.message || '解除に失敗しました', 'error');
+    }
+  };
+  const copy = async () => {
+    if (!serviceAccountEmail) return;
+    try { await navigator.clipboard.writeText(serviceAccountEmail); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* ignore */ }
+  };
+
+  if (!modal.render) return null;
+  return createPortal(
+    <div
+      className={`kw kw-full kw-enter${modal.closing ? ' is-closing' : ''}`}
+      style={{ position: 'fixed', inset: 0, zIndex: 60, overflowX: 'hidden', overflowY: 'auto', overscrollBehavior: 'contain', paddingTop: 'env(safe-area-inset-top, 0px)' }}
+    >
+      <div style={{ width: '100%', maxWidth: 672, margin: '0 auto', minHeight: '100%', display: 'flex', flexDirection: 'column' }}>
+        {isPc ? (
+          <div style={{ padding: '18px 16px 0' }}>
+            <PcPageHead title="Drive 連携の設定" backLabel="閉じる" onBack={modal.requestClose} />
+          </div>
+        ) : (
+          <header className="kw-top is-sub">
+            <button className="kw-icon-btn" aria-label="閉じる" onClick={modal.requestClose}><X /></button>
+            <h1>連携の設定</h1>
+            <span className="kw-top-space" />
+          </header>
+        )}
+        <main className="kw-body" style={{ gap: 20 }}>
+          {settings && (
+            <section className="kw-sec">
+              <div className="kw-label">いま連携しているフォルダ</div>
+              <div className="kw-group">
+                <div className="kw-row">
+                  <span className="kw-ic is-p"><Folder /></span>
+                  <div className="kw-row-main">
+                    <b className="kw-ellip">{settings.root_folder_name || 'フォルダ'}</b>
+                    <span>{inSharedDrive === false ? 'マイドライブのフォルダです(アプリからは追加できません)' : '共有ドライブのフォルダです'}</span>
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {!serviceAccountConfigured ? (
+            <div className="kw-card"><b>連携の準備ができていません</b><span className="kw-sub">サーバーに Google のサービスアカウントが設定されていません。開発の担当者に連絡してください。</span></div>
+          ) : (
+            <section className="kw-sec">
+              <div className="kw-label">{settings ? '連携先を変える' : '連携のしかた'}</div>
+              <div className="kw-card" style={{ gap: 14 }}>
+                <ol className="kw-drive-steps">
+                  <li>Google Drive の<b>共有ドライブ</b>の中に、団体で使うフォルダを用意します(マイドライブのフォルダだと、アプリからファイルを追加できません)。</li>
+                  <li>
+                    そのフォルダを、次のメールアドレスに<b>「投稿者」</b>で共有します。
+                    {serviceAccountEmail && (
+                      <span className="kw-drive-email">
+                        <code>{serviceAccountEmail}</code>
+                        <button type="button" className="kw-btn is-secondary is-sm" onClick={copy}>{copied ? <Check /> : <Copy />}{copied ? 'コピーしました' : 'コピー'}</button>
+                      </span>
+                    )}
+                  </li>
+                  <li>フォルダを開いたときのアドレス(URL)を下に貼り付けて、{settings ? '「変更する」' : '「連携する」'}を押します。</li>
+                </ol>
+                <label className="kw-field">
+                  <span className="kw-label" style={{ padding: 0 }}>フォルダの URL</span>
+                  <input
+                    className="kw-input"
+                    style={{ background: 'var(--kw-fill)' }}
+                    type="text"
+                    inputMode="url"
+                    value={input}
+                    onChange={(e) => setInput(e.target.value)}
+                    placeholder="https://drive.google.com/drive/folders/…"
+                  />
+                </label>
+                {error && <p className="kw-drive-error">{error}</p>}
+                <button type="button" className="kw-btn is-primary is-block" disabled={saving || !input.trim()} onClick={save}>
+                  {saving && <Loader2 className="animate-spin" />}{settings ? '変更する' : '連携する'}
+                </button>
+              </div>
+            </section>
+          )}
+
+          {settings && (
+            <section className="kw-sec">
+              <div className="kw-label">連携をやめる</div>
+              <div className="kw-card" style={{ gap: 12 }}>
+                <span className="kw-sub">Drive のフォルダとファイルは消えません。メンバーのピンは消えます。やめたあとは、Drive 側でも上のメールアドレスの共有を外してください。</span>
+                <button type="button" className="kw-btn is-danger is-block" onClick={() => setConfirmDisconnect(true)}>連携を解除</button>
+              </div>
+            </section>
+          )}
+        </main>
+      </div>
+      <ConfirmDialog
+        isOpen={confirmDisconnect}
+        title="Drive との連携を解除しますか"
+        message="Drive のフォルダとファイルは消えません。メンバーがアプリで付けたピンは消えます。"
+        confirmText="解除する"
+        danger
+        onConfirm={disconnect}
+        onCancel={() => setConfirmDisconnect(false)}
+      />
+      <ConfirmDialog
+        isOpen={confirmChange}
+        title="連携するフォルダを変えますか"
+        message="メンバーがアプリで付けたピンは消えます。前のフォルダのファイルはアプリから見られなくなります。"
+        confirmText="変更する"
+        onConfirm={() => { setConfirmChange(false); doSave(); }}
+        onCancel={() => setConfirmChange(false)}
+      />
+    </div>,
+    document.body,
+  );
+}
+
+// ===== 画面本体 =====
 
 export function GoogleDriveSettings({
   organizationId,
   organizationName,
   currentUserRole,
   onBack,
-  initialFolder,
+  initialItemId,
+  onInitialItemHandled,
 }: GoogleDriveSettingsProps) {
-  const supabase = createClient();
-  const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
+  const isPc = usePcLayout();
+  const isAdmin = currentUserRole === 'admin';
 
+  // 設定
   const [loading, setLoading] = useState(true);
-  const [settings, setSettings] = useState<DriveSettings | null>(null);
-  const [serviceAccountEmail, setServiceAccountEmail] = useState<string | null>(null);
-  const [serviceAccountConfigured, setServiceAccountConfigured] = useState(false);
+  const [settings, setSettings] = useState<DriveSettingsState | null>(null);
+  const [saConfigured, setSaConfigured] = useState(true);
+  const [saEmail, setSaEmail] = useState<string | null>(null);
+  const [canUpload, setCanUpload] = useState(true);
+  const [inSharedDrive, setInSharedDrive] = useState<boolean | null>(null);
   const [showSettings, setShowSettings] = useState(false);
 
-  // ブラウザ状態
-  const [breadcrumb, setBreadcrumb] = useState<BreadcrumbEntry[]>([]);
-  const [items, setItems] = useState<DriveItem[]>([]);
-  const [browserLoading, setBrowserLoading] = useState(false);
-  const [browserError, setBrowserError] = useState<string | null>(null);
+  // 表示
+  const [tab, setTab] = useState<Tab>('files');
+  const [crumbs, setCrumbs] = useState<Crumb[]>([]);
+  const [sort, setSort] = useState<Sort>('name');
+  const [items, setItems] = useState<DriveFile[]>([]);
+  const [nextToken, setNextToken] = useState<string | null>(null);
+  const [listLoading, setListLoading] = useState(false);
+  const [moreLoading, setMoreLoading] = useState(false);
+  const [listError, setListError] = useState<string | null>(null);
+  const navToken = useRef(0);
+  const cacheRef = useRef(new Map<string, { files: DriveFile[]; next: string | null }>());
+
+  // 検索
   const [searchInput, setSearchInput] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
+  const [searchResults, setSearchResults] = useState<DriveFile[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
 
-  // 設定編集
-  const [folderInput, setFolderInput] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
-
-  // ピン留め
-  const [pins, setPins] = useState<DriveItem[]>([]);
-  const [pinnedIds, setPinnedIds] = useState<Set<string>>(new Set());
-
-  // 階層移動アニメーション方向: 'forward' (深く入る) / 'back' (戻る) / null (初期表示)
-  const [navDirection, setNavDirection] = useState<'forward' | 'back' | null>(null);
-  const prevDepthRef = useRef(0);
-
-  // ピンボタンのパルスアニメーション (toggle 後 0.4 秒だけ点灯)
-  const [pulsedPinId, setPulsedPinId] = useState<string | null>(null);
-
-  // フォルダごとのアイテムキャッシュ。
-  // 内部メモリ (Map) と localStorage の二段構成:
-  //   - 同セッション内ナビゲーションは Map で即時応答
-  //   - アプリ起動直後でも localStorage から「前回開いたときの中身」を初期表示し、
-  //     裏で fresh データを取りに行く (初回ロード体感ゼロ化)
-  // 検索結果はキャッシュ対象外。
-  const folderCacheRef = useRef<Map<string, DriveItem[]>>(new Map());
-  const folderLsKey = (folderId: string) => `kw-drive-cache:${organizationId}:${folderId}`;
-  const readLsCache = (folderId: string): DriveItem[] | null => {
-    try {
-      const raw = localStorage.getItem(folderLsKey(folderId));
-      if (!raw) return null;
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed as DriveItem[];
-    } catch { /* ignore */ }
-    return null;
-  };
-  const writeLsCache = (folderId: string, items: DriveItem[]) => {
-    try {
-      localStorage.setItem(folderLsKey(folderId), JSON.stringify(items));
-    } catch { /* ignore (容量超過など) */ }
-  };
-  const clearLsCache = () => {
-    try {
-      const prefix = `kw-drive-cache:${organizationId}:`;
-      const keys = Object.keys(localStorage).filter(k => k.startsWith(prefix));
-      keys.forEach(k => localStorage.removeItem(k));
-    } catch { /* ignore */ }
-  };
-
-  // 古い stale な fetch がアクティブな表示を上書きしないようにするための
-  // ナビゲーショントークン。enterFolder 等で +1 され、loadItems は自分の
-  // 開始時のトークンと現在のトークンが一致するときだけ setItems する。
-  const navTokenRef = useRef(0);
-
-  // アップロード state
-  const [uploading, setUploading] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState<{ current: number; total: number; name: string } | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-
-  // 表示モード: 'browse' (通常のフォルダブラウザ) / 'today' / 'recent7' / 'log' (admin)
-  type ViewMode = 'browse' | 'today' | 'recent7' | 'log';
-  const [viewMode, setViewMode] = useState<ViewMode>('browse');
-  const [recentItems, setRecentItems] = useState<DriveItem[]>([]);
+  // 最近
+  const [recent, setRecent] = useState<DriveFile[] | null>(null);
   const [recentLoading, setRecentLoading] = useState(false);
   const [recentError, setRecentError] = useState<string | null>(null);
 
-  // アクセスログ (管理者のみ)
-  type AccessLogEntry = {
-    id: string;
-    user_id: string;
-    user_name: string;
-    drive_file_id: string;
-    file_name: string | null;
-    mime_type: string | null;
-    via: string | null;
-    accessed_at: string;
-  };
-  const [accessLogs, setAccessLogs] = useState<AccessLogEntry[]>([]);
-  const [accessLogLoading, setAccessLogLoading] = useState(false);
-  const [accessLogError, setAccessLogError] = useState<string | null>(null);
+  // ピン (自分の)
+  const [pins, setPins] = useState<DrivePin[]>([]);
+  const pinnedIds = useMemo(() => new Set(pins.map(p => p.drive_file_id)), [pins]);
 
-  const loadAccessLogs = async () => {
-    if (!isAdmin) return;
-    setAccessLogLoading(true);
-    setAccessLogError(null);
+  // 開いているファイル
+  const [selected, setSelected] = useState<DriveFile | null>(null);
+  const [closingDetail, setClosingDetail] = useState(false);
+
+  // 追加
+  const [uploading, setUploading] = useState<{ done: number; total: number; percent: number } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [dragOver, setDragOver] = useState(false);
+
+  const currentFolder = crumbs.length > 0 ? crumbs[crumbs.length - 1] : null;
+  const depth = crumbs.length;
+
+  // ---- 読み込み ----
+  const lsKey = (folderId: string, s: Sort) => `kw-drive-cache:${organizationId}:${folderId}:${s}`;
+  const readLs = (folderId: string, s: Sort) => {
+    try { const raw = localStorage.getItem(lsKey(folderId, s)); const v = raw ? JSON.parse(raw) : null; return Array.isArray(v) ? v as DriveFile[] : null; } catch { return null; }
+  };
+  const writeLs = (folderId: string, s: Sort, files: DriveFile[]) => {
+    try { localStorage.setItem(lsKey(folderId, s), JSON.stringify(files.slice(0, 200))); } catch { /* 容量超過など */ }
+  };
+  const clearLs = () => {
+    try { Object.keys(localStorage).filter(k => k.startsWith(`kw-drive-cache:${organizationId}:`)).forEach(k => localStorage.removeItem(k)); } catch { /* ignore */ }
+  };
+
+  const loadFolder = useCallback(async (folderId: string, s: Sort, opts: { force?: boolean } = {}) => {
+    const my = ++navToken.current;
+    const key = `${folderId}:${s}`;
+    const mem = opts.force ? null : cacheRef.current.get(key);
+    const ls = opts.force || mem ? null : readLs(folderId, s);
+    if (mem) { setItems(mem.files); setNextToken(mem.next); setListLoading(false); }
+    else if (ls) { setItems(ls); setNextToken(null); setListLoading(false); }
+    else { setItems([]); setNextToken(null); setListLoading(true); }
+    setListError(null);
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-      const res = await fetch(
-        `${apiBase}/organizations/${organizationId}/drive-access-log?limit=200`,
-        { headers: { Authorization: `Bearer ${session.access_token}` } },
-      );
-      const json = await res.json();
-      if (!res.ok) {
-        setAccessLogError(json.error || 'アクセスログ取得に失敗しました');
-        setAccessLogs([]);
-      } else {
-        setAccessLogs(json.logs || []);
-      }
+      const json = await driveApi(organizationId, `/drive-list?${new URLSearchParams({ folderId, sort: s })}`);
+      if (my !== navToken.current) return;
+      const files = (json.files || []) as DriveFile[];
+      cacheRef.current.set(key, { files, next: json.nextPageToken || null });
+      writeLs(folderId, s, files);
+      setItems(files);
+      setNextToken(json.nextPageToken || null);
     } catch (e: any) {
-      setAccessLogError(e?.message || 'エラーが発生しました');
-      setAccessLogs([]);
+      if (my !== navToken.current) return;
+      if (!mem && !ls) { setListError(e?.message || 'ファイル一覧の取得に失敗しました'); setItems([]); }
     } finally {
-      setAccessLogLoading(false);
+      if (my === navToken.current) setListLoading(false);
     }
-  };
-
-  useEffect(() => {
-    if (viewMode === 'log') loadAccessLogs();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewMode]);
-
-  // ファイル開封ログ記録 (best-effort、失敗しても無視)
-  const recordAccess = (item: { id: string; name?: string; mimeType?: string }, via: string) => {
-    (async () => {
-      try {
-        const { data: { session } } = await supabase.auth.getSession();
-        if (!session) return;
-        await fetch(
-          `${apiBase}/organizations/${organizationId}/drive-access-log`,
-          {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${session.access_token}`,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              fileId: item.id,
-              fileName: item.name || null,
-              mimeType: item.mimeType || null,
-              via,
-            }),
-          },
-        );
-      } catch { /* ignore */ }
-    })();
-  };
-
-  // ファイル（Googleフォーム含む）を既定のブラウザで開く。
-  // - ネイティブアプリ: @capacitor/browser（なければ window.open）で外部ブラウザを起動
-  //   （target="_blank" だとアプリ内WebViewで開きフォームが表示できないことがあるため）
-  // - Webブラウザ: 新規タブ
-  const openInBrowser = async (
-    item: { id: string; name?: string; mimeType?: string; webViewLink?: string },
-    via: string,
-  ) => {
-    if (!item.webViewLink) return;
-    recordAccess({ id: item.id, name: item.name, mimeType: item.mimeType }, via);
-    // Google フォームの編集URL(/edit)は iOS Safari で「フォーム⇄ブラウザ」が
-    // ループして開けない不具合があるため、回答ビュー(/viewform)に変換して開く。
-    // (ドキュメント/スプレッドシートの /edit は問題ないが、フォームの編集画面のみ
-    //  モバイルで特殊な遷移をする。ドライブから共有フォームを開く目的は通常
-    //  「回答/閲覧」なので /viewform の方が素直に開ける)
-    let url = item.webViewLink;
-    if (item.mimeType === 'application/vnd.google-apps.form') {
-      url = url.replace(/\/edit(?=$|[?#])/, '/viewform');
-    }
-    const w = window as any;
-    const isNative = !!(w.Capacitor && (
-      (typeof w.Capacitor.isNativePlatform === 'function' && w.Capacitor.isNativePlatform()) ||
-      w.Capacitor.platform === 'android' || w.Capacitor.platform === 'ios'
-    ));
-    if (isNative) {
-      try {
-        const mod = await import('@capacitor/browser').catch(() => null as any);
-        if (mod?.Browser?.open) { await mod.Browser.open({ url }); return; }
-      } catch { /* フォールバックへ */ }
-      window.open(url, '_blank');
-      return;
-    }
-    window.open(url, '_blank', 'noopener,noreferrer');
-  };
-
-  // モード切替時に該当モードのデータをロード
-  const loadRecent = async (mode: 'today' | 'recent7') => {
-    setRecentLoading(true);
-    setRecentError(null);
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-      const params = new URLSearchParams();
-      if (mode === 'today') {
-        params.set('mode', 'today');
-      } else {
-        params.set('days', '7');
-      }
-      const res = await fetch(
-        `${apiBase}/organizations/${organizationId}/drive-recent?${params.toString()}`,
-        { headers: { Authorization: `Bearer ${session.access_token}` } },
-      );
-      const json = await res.json();
-      if (!res.ok) {
-        setRecentError(json.error || '取得に失敗しました');
-        setRecentItems([]);
-      } else {
-        setRecentItems(json.files || []);
-      }
-    } catch (e: any) {
-      setRecentError(e?.message || 'エラーが発生しました');
-      setRecentItems([]);
-    } finally {
-      setRecentLoading(false);
-    }
-  };
-
-  // モードが today/recent7 になったら fetch
-  useEffect(() => {
-    if (viewMode === 'today' || viewMode === 'recent7') {
-      loadRecent(viewMode);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewMode]);
-
-  const isAdmin = currentUserRole === 'admin';
-  const currentFolderId = breadcrumb.length > 0 ? breadcrumb[breadcrumb.length - 1].id : null;
-
-  // breadcrumb の変化方向を追跡してアニメーションクラスを切替
-  useEffect(() => {
-    const curr = breadcrumb.length;
-    const prev = prevDepthRef.current;
-    if (curr === 0) {
-      setNavDirection(null);
-    } else if (curr > prev) {
-      setNavDirection(prev === 0 ? null : 'forward'); // 初期表示時は無し
-    } else if (curr < prev) {
-      setNavDirection('back');
-    }
-    prevDepthRef.current = curr;
-  }, [breadcrumb.length]);
-  // 戻るボタンの動作:
-  //   - 設定パネル展開中 → パネルを閉じる
-  //   - サブフォルダ表示中 → 1 階層上のフォルダへ
-  //   - ルート表示中 (breadcrumb.length <= 1) → 親 (その他メニュー) に戻る
-  const isAtRoot = breadcrumb.length <= 1;
-  const handleBack = () => {
-    if (showSettings) {
-      setShowSettings(false);
-      return;
-    }
-    if (!isAtRoot) {
-      const next = breadcrumb.slice(0, -1);
-      const targetId = next.length > 0 ? next[next.length - 1].id : null;
-      if (targetId) applyFolderSync(targetId);
-      setBreadcrumb(next);
-      setSearchInput('');
-      setSearchTerm('');
-    } else {
-      onBack();
-    }
-  };
-
-  // ハードウェアバックボタン (Android / ブラウザ戻る) で 1 階層ずつ戻る。
-  //   useBackButtonClose は isOpen のフリップでしか再走しないので、
-  //   フォルダ階層が変化するたびマーカーを再プッシュできない。
-  //   そのため breadcrumb.length が変わるたびに自前で history.pushState する。
-  useEffect(() => {
-    if (isAtRoot) return; // ルート時は親(Dashboard)の戻る制御に任せる
-    try {
-      window.history.pushState(
-        { ...(window.history.state || {}), driveDepth: breadcrumb.length },
-        '',
-        window.location.href,
-      );
-    } catch { /* ignore */ }
-    const handler = () => {
-      // 戻る押下 → 1 階層上へ
-      // applyFolderSync を同じハンドラ内で呼んで items を即座に切り替え、
-      // 「戻った後に前の階層の中身が一瞬残る」現象を防ぐ。
-      const next = breadcrumb.length > 1 ? breadcrumb.slice(0, -1) : breadcrumb;
-      const targetId = next.length > 0 ? next[next.length - 1].id : null;
-      if (targetId) applyFolderSync(targetId);
-      setBreadcrumb(next);
-      setSearchInput('');
-      setSearchTerm('');
-    };
-    window.addEventListener('popstate', handler);
-    return () => window.removeEventListener('popstate', handler);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [breadcrumb.length, isAtRoot]);
-
-  // 設定読み込み
-  const loadSettings = async () => {
-    setLoading(true);
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-      const headers = { Authorization: `Bearer ${session.access_token}` };
-      const res = await fetch(`${apiBase}/organizations/${organizationId}/drive-settings`, { headers });
-      const json = await res.json();
-      if (res.ok) {
-        setSettings(json.settings || null);
-        setServiceAccountEmail(json.serviceAccountEmail || null);
-        setServiceAccountConfigured(!!json.serviceAccountConfigured);
-        if (json.settings?.root_folder_id) {
-          setFolderInput(json.settings.root_folder_id);
-          const rootCrumb = {
-            id: json.settings.root_folder_id,
-            name: json.settings.root_folder_name || 'ルート',
-          };
-          const targetId = initialFolder && initialFolder.id !== rootCrumb.id
-            ? initialFolder.id
-            : rootCrumb.id;
-          // 起動直後でも localStorage キャッシュがあれば即時表示
-          // (applyFolderSync が memory + LS の順でルックアップ)
-          applyFolderSync(targetId);
-          if (initialFolder && initialFolder.id !== rootCrumb.id) {
-            setBreadcrumb([rootCrumb, { id: initialFolder.id, name: initialFolder.name }]);
-          } else {
-            setBreadcrumb([rootCrumb]);
-          }
-        }
-      }
-    } catch (e) {
-      console.error('[Drive] load settings error:', e);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // ブラウザ: フォルダ内のアイテム一覧 (キャッシュ優先 + 裏側で fresh 更新)
-  // navTokenRef で stale 判定: フェッチ開始時のトークンと現在のトークンが
-  // 一致しない場合は別フォルダにナビゲーション済みなので setState 全て破棄。
-  const loadItems = async (folderId: string, search: string = '') => {
-    const myToken = navTokenRef.current;
-    const stillMine = () => myToken === navTokenRef.current;
-
-    const useCache = !search;
-    const memCached = useCache ? folderCacheRef.current.get(folderId) : null;
-    const lsCached = useCache && !memCached ? readLsCache(folderId) : null;
-
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-      const params = new URLSearchParams({ folderId });
-      if (search) params.set('search', search);
-      const res = await fetch(
-        `${apiBase}/organizations/${organizationId}/drive-list?${params.toString()}`,
-        { headers: { Authorization: `Bearer ${session.access_token}` } },
-      );
-      // ★stale 防御: 自分のフェッチ中にユーザーが別フォルダに飛んでいたら破棄
-      if (!stillMine()) return;
-      const json = await res.json();
-      if (!stillMine()) return;
-      if (!res.ok) {
-        if (!memCached && !lsCached) {
-          setBrowserError(json.error || 'ファイル一覧の取得に失敗しました');
-          setItems([]);
-        }
-      } else {
-        const files = (json.files || []) as DriveItem[];
-        setItems(files);
-        if (useCache) {
-          folderCacheRef.current.set(folderId, files);
-          writeLsCache(folderId, files);
-        }
-      }
-    } catch (e: any) {
-      if (!stillMine()) return;
-      if (!memCached && !lsCached) {
-        setBrowserError(e?.message || 'エラーが発生しました');
-        setItems([]);
-      }
-    } finally {
-      if (stillMine()) setBrowserLoading(false);
-    }
-  };
-
-  // ピン一覧を読み込む
-  const loadPins = async () => {
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-      const res = await fetch(`${apiBase}/organizations/${organizationId}/drive-pins`, {
-        headers: { Authorization: `Bearer ${session.access_token}` },
-      });
-      const json = await res.json();
-      if (res.ok) {
-        const pinList: DriveItem[] = (json.pins || []).map((p: any) => ({
-          id: p.drive_file_id,
-          name: p.name || '',
-          mimeType: p.mime_type || '',
-          webViewLink: p.web_view_link || undefined,
-          iconLink: p.icon_link || undefined,
-        }));
-        setPins(pinList);
-        setPinnedIds(new Set(pinList.map(p => p.id)));
-      }
-    } catch (e) {
-      console.warn('[Drive] load pins error:', e);
-    }
-  };
-
-  // ファイルアップロード (Edge Function プロキシ経由)
-  // 1 ファイルあたりおよそ 25MB が現実的な上限 (Edge Function のリクエスト
-  // ボディサイズ制限のため)。それを超える場合はクライアント側でガードする。
-  const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
-  const handleUploadFiles = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
-    if (!currentFolderId) return;
-    if (uploading) return;
-
-    setUploading(true);
-    setBrowserError(null);
-
-    let succeeded = 0;
-    const failed: string[] = [];
-    const fileArr = Array.from(files);
-
-    for (let i = 0; i < fileArr.length; i++) {
-      const file = fileArr[i];
-      setUploadProgress({ current: i + 1, total: fileArr.length, name: file.name });
-
-      // サイズ上限チェック (Edge Function 経由のため)
-      if (file.size > MAX_UPLOAD_BYTES) {
-        failed.push(`${file.name}: ファイルサイズが上限 (${Math.round(MAX_UPLOAD_BYTES / 1024 / 1024)}MB) を超えています`);
-        continue;
-      }
-
-      try {
-        const { data: { session } } = await supabase.auth.getSession();
-        if (!session) throw new Error('未ログイン');
-
-        const formData = new FormData();
-        formData.append('file', file);
-        formData.append('parentFolderId', currentFolderId);
-
-        const res = await fetch(
-          `${apiBase}/organizations/${organizationId}/drive-upload`,
-          {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${session.access_token}` },
-            body: formData,
-          },
-        );
-        const json = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(json.error || `アップロード失敗 (${res.status})`);
-        succeeded++;
-      } catch (e: any) {
-        console.error('[Drive] upload error:', file.name, e);
-        failed.push(`${file.name}: ${e?.message || 'unknown'}`);
-      }
-    }
-
-    setUploading(false);
-    setUploadProgress(null);
-    if (fileInputRef.current) fileInputRef.current.value = '';
-
-    // 成功した分だけでも一覧を更新
-    if (succeeded > 0 && currentFolderId) {
-      folderCacheRef.current.delete(currentFolderId);
-      loadItems(currentFolderId, searchTerm);
-    }
-    if (failed.length > 0) {
-      setBrowserError(
-        `${failed.length} 件のアップロードに失敗しました${succeeded > 0 ? ` (${succeeded} 件は成功)` : ''}\n${failed.join('\n')}`,
-      );
-    }
-  };
-
-  // ピン追加 / 解除
-  const togglePin = async (item: DriveItem) => {
-    const isPinned = pinnedIds.has(item.id);
-    // タップ時のフィードバック (即時にパルス開始 → 短時間で解除)
-    setPulsedPinId(item.id);
-    window.setTimeout(() => {
-      setPulsedPinId((prev) => (prev === item.id ? null : prev));
-    }, 360);
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-      if (isPinned) {
-        await fetch(
-          `${apiBase}/organizations/${organizationId}/drive-pins/${encodeURIComponent(item.id)}`,
-          { method: 'DELETE', headers: { Authorization: `Bearer ${session.access_token}` } },
-        );
-        setPinnedIds(prev => {
-          const n = new Set(prev);
-          n.delete(item.id);
-          return n;
-        });
-        setPins(prev => prev.filter(p => p.id !== item.id));
-      } else {
-        const res = await fetch(`${apiBase}/organizations/${organizationId}/drive-pins`, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${session.access_token}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            fileId: item.id,
-            name: item.name,
-            mimeType: item.mimeType,
-            webViewLink: item.webViewLink,
-            iconLink: item.iconLink,
-          }),
-        });
-        if (res.ok) {
-          setPinnedIds(prev => new Set(prev).add(item.id));
-          setPins(prev => [item, ...prev]);
-        }
-      }
-    } catch (e) {
-      console.error('[Drive] toggle pin error:', e);
-    }
-  };
-
-  useEffect(() => {
-    loadSettings();
-    loadPins();
-    const onRefresh = () => {
-      // 更新ボタンが押された時だけはキャッシュを破棄して必ずネットワーク取得
-      folderCacheRef.current.clear();
-      clearLsCache();
-      loadSettings();
-      loadPins();
-      if (currentFolderId) loadItems(currentFolderId, searchTerm);
-    };
-    window.addEventListener('appRefresh', onRefresh);
-    return () => window.removeEventListener('appRefresh', onRefresh);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [organizationId]);
 
-  // breadcrumb / searchTerm 変化時にアイテム再取得
-  useEffect(() => {
-    if (currentFolderId) {
-      loadItems(currentFolderId, searchTerm);
+  const loadMore = async () => {
+    if (!currentFolder || !nextToken || moreLoading) return;
+    const my = navToken.current;
+    setMoreLoading(true);
+    try {
+      const json = await driveApi(organizationId, `/drive-list?${new URLSearchParams({ folderId: currentFolder.id, sort, pageToken: nextToken })}`);
+      if (my !== navToken.current) return;
+      const merged = [...items, ...((json.files || []) as DriveFile[])];
+      cacheRef.current.set(`${currentFolder.id}:${sort}`, { files: merged, next: json.nextPageToken || null });
+      setItems(merged);
+      setNextToken(json.nextPageToken || null);
+    } catch (e: any) {
+      kwToast(e?.message || '続きを読み込めませんでした', 'error');
+    } finally {
+      setMoreLoading(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentFolderId, searchTerm]);
+  };
 
-  // 遷移先フォルダのキャッシュを同期的に items に反映するヘルパー。
-  // breadcrumb を変える同じハンドラ内で呼ぶことで前フォルダの一瞬残りを防ぐ。
-  // メモリ → localStorage の順で見て、どちらにも無ければ空 + ローダー表示。
-  // navTokenRef を進めて、過去の fetch レスポンスが setItems で上書きしないようにする。
-  const applyFolderSync = (folderId: string) => {
-    navTokenRef.current += 1;
-    const memCached = folderCacheRef.current.get(folderId);
-    if (memCached) {
-      setItems(memCached);
-      setBrowserLoading(false);
-    } else {
-      const lsCached = readLsCache(folderId);
-      if (lsCached) {
-        // メモリにも昇格させて以後の遷移を高速化
-        folderCacheRef.current.set(folderId, lsCached);
-        setItems(lsCached);
-        setBrowserLoading(false);
+  const loadPins = useCallback(async () => {
+    try {
+      const json = await driveApi(organizationId, '/drive-pins');
+      setPins(json.pins || []);
+    } catch { /* ピンが出ないだけ */ }
+  }, [organizationId]);
+
+  const loadRecent = useCallback(async () => {
+    setRecentLoading(true);
+    setRecentError(null);
+    try {
+      const json = await driveApi(organizationId, '/drive-recent?days=7');
+      setRecent(json.files || []);
+    } catch (e: any) {
+      setRecentError(e?.message || '取得に失敗しました');
+    } finally {
+      setRecentLoading(false);
+    }
+  }, [organizationId]);
+
+  const loadSettings = useCallback(async () => {
+    setLoading(true);
+    try {
+      const json = await driveApi(organizationId, '/drive-settings');
+      setSaConfigured(!!json.serviceAccountConfigured);
+      setSaEmail(json.serviceAccountEmail || null);
+      setCanUpload(json.canUpload !== false);
+      setInSharedDrive(typeof json.inSharedDrive === 'boolean' ? json.inSharedDrive : null);
+      setSettings(json.settings || null);
+      if (json.settings?.root_folder_id) {
+        setCrumbs(prev => (prev.length > 0 && prev[0].id === json.settings.root_folder_id ? prev : [{ id: json.settings.root_folder_id, name: json.settings.root_folder_name || 'ルート' }]));
+        requestDriveNewFilesCheck(organizationId);
       } else {
-        setItems([]);
-        setBrowserLoading(true);
+        setCrumbs([]);
       }
+    } catch (e: any) {
+      setListError(e?.message || '設定の取得に失敗しました');
+    } finally {
+      setLoading(false);
     }
-    setBrowserError(null);
+  }, [organizationId]);
+
+  useEffect(() => { loadSettings(); loadPins(); }, [loadSettings, loadPins]);
+
+  useEffect(() => {
+    if (currentFolder) loadFolder(currentFolder.id, sort);
+  }, [currentFolder?.id, sort, loadFolder]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (tab === 'recent' && settings && recent === null) loadRecent();
+  }, [tab, settings, recent, loadRecent]);
+
+  // 上の「更新」ボタン (アプリ全体の再読み込み)
+  useEffect(() => {
+    const onRefresh = () => {
+      cacheRef.current.clear();
+      clearLs();
+      loadSettings();
+      loadPins();
+      setRecent(null);
+      if (currentFolder) loadFolder(currentFolder.id, sort, { force: true });
+    };
+    window.addEventListener('appRefresh', onRefresh);
+    return () => window.removeEventListener('appRefresh', onRefresh);
+  }); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---- 検索 ----
+  useEffect(() => {
+    if (!searchTerm || !settings) return;
+    let cancelled = false;
+    setSearchLoading(true);
+    setSearchError(null);
+    driveApi(organizationId, `/drive-search?q=${encodeURIComponent(searchTerm)}`)
+      .then(json => { if (!cancelled) setSearchResults(json.files || []); })
+      .catch(e => { if (!cancelled) { setSearchError(e?.message || '検索に失敗しました'); setSearchResults([]); } })
+      .finally(() => { if (!cancelled) setSearchLoading(false); });
+    return () => { cancelled = true; };
+  }, [searchTerm, settings, organizationId]);
+
+  // ---- 移動と戻る ----
+  // 「戻る」(端末・ブラウザ) の順: ファイルを閉じる → 検索をやめる → ファイルの一覧のタブへ → 1 つ上のフォルダ → 前の画面
+  // 1 つ目は窓の仕組み (useBackButtonClose)、2〜4 は、必要な間だけ履歴に印を 1 つ置いて、戻るたびに 1 段ずつ戻す
+  const needMarker = !!searchTerm || tab !== 'files' || depth > 1;
+  const markerRef = useRef(false);
+  const ignorePopRef = useRef(false);
+  const stepBackRef = useRef<() => void>(() => {});
+  stepBackRef.current = () => {
+    if (searchTerm) { setSearchTerm(''); setSearchInput(''); return; }
+    if (tab !== 'files') { setTab('files'); return; }
+    if (depth > 1) setCrumbs(c => c.slice(0, -1));
+  };
+  useEffect(() => {
+    if (needMarker && !markerRef.current) {
+      try { window.history.pushState({ ...(window.history.state || {}), kwDrive: true }, '', window.location.href); markerRef.current = true; } catch { /* ignore */ }
+    } else if (!needMarker && markerRef.current) {
+      markerRef.current = false;
+      ignorePopRef.current = true;
+      try { window.history.back(); } catch { ignorePopRef.current = false; }
+      window.setTimeout(() => { ignorePopRef.current = false; }, 400);
+    }
+  }, [needMarker]);
+  useEffect(() => {
+    const onPop = (e: PopStateEvent) => {
+      const st = e.state as { __modalLayer?: boolean; kwDrive?: boolean } | null;
+      if (ignorePopRef.current) { ignorePopRef.current = false; return; }
+      // 窓の印の出し入れ、またはまだ自分の印の上にいる
+      if (st?.__modalLayer || st?.kwDrive) return;
+      if (!markerRef.current) return;
+      markerRef.current = false;
+      stepBackRef.current();
+    };
+    window.addEventListener('popstate', onPop);
+    return () => {
+      window.removeEventListener('popstate', onPop);
+      // 画面ごと離れるときは印を普通の履歴にしておく (戻っても何も起きないだけにする)
+      if (markerRef.current) {
+        try { const { kwDrive, ...rest } = (window.history.state || {}) as any; void kwDrive; window.history.replaceState(rest, '', window.location.href); } catch { /* ignore */ }
+      }
+    };
+  }, []);
+
+  // 画面の「戻る」ボタン
+  const handleBack = () => {
+    if (needMarker) { stepBackRef.current(); return; }
+    onBack();
   };
 
-  // フォルダクリック → 階層を1つ深く
-  const enterFolder = (item: DriveItem) => {
-    applyFolderSync(item.id);
-    setBreadcrumb((prev) => [...prev, { id: item.id, name: item.name }]);
-    setSearchInput('');
+  const enterFolder = (f: { id: string; name: string }) => {
     setSearchTerm('');
-  };
-
-  // パンくずクリック → 指定階層に戻る
-  const navigateTo = (index: number) => {
-    const next = breadcrumb.slice(0, index + 1);
-    const targetId = next.length > 0 ? next[next.length - 1].id : null;
-    if (targetId) applyFolderSync(targetId);
-    setBreadcrumb(next);
     setSearchInput('');
-    setSearchTerm('');
+    setTab('files');
+    setCrumbs(c => [...c, { id: f.id, name: f.name }]);
+    if (!isPc) requestAnimationFrame(() => window.scrollTo(0, 0));
   };
+  const jumpTo = (index: number) => setCrumbs(c => c.slice(0, index + 1));
 
-  // 設定保存
-  const handleSaveSettings = async () => {
-    setError(null);
-    setSuccessMsg(null);
-    const id = extractFolderId(folderInput);
-    if (!id) {
-      setError('フォルダ ID または Drive の URL を入力してください');
+  // ID だけ分かっているもの (ホームのピン・通知) を開く: フォルダならそこまでのパンくずを作り、ファイルなら中身を開く
+  const openById = useCallback(async (id: string) => {
+    try {
+      const json = await driveApi(organizationId, `/drive-file/${encodeURIComponent(id)}`);
+      const f = json.file as DriveFile;
+      const path = (json.path || []) as Crumb[];
+      setSearchTerm('');
+      setSearchInput('');
+      setTab('files');
+      if (f.mimeType === DRIVE_FOLDER_MIME) {
+        setCrumbs(path.length > 0 ? [...path, { id: f.id, name: f.name }] : [{ id: f.id, name: f.name }]);
+      } else {
+        if (path.length > 0) setCrumbs(path);
+        setSelected(f);
+      }
+    } catch (e: any) {
+      kwToast(e?.message || '開けませんでした', 'error');
+    }
+  }, [organizationId]);
+
+  const handledInitialRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!initialItemId || !settings || handledInitialRef.current === initialItemId) return;
+    handledInitialRef.current = initialItemId;
+    if (initialItemId !== settings.root_folder_id) openById(initialItemId);
+    onInitialItemHandled?.();
+  }, [initialItemId, settings, openById, onInitialItemHandled]);
+
+  const openItem = (f: DriveFile) => {
+    if (f.mimeType === DRIVE_FOLDER_MIME) {
+      // 検索・最近・ピンから入るフォルダは、そこまでの道すじを取り直す
+      if (tab === 'files' && !searchTerm) enterFolder(f);
+      else openById(f.id);
       return;
     }
-    setSaving(true);
+    setClosingDetail(false);
+    setSelected(f);
+  };
+
+  // ファイルを閉じる (スマホは閉じる動きのあとで消す)
+  const closeDetail = useCallback(() => {
+    setClosingDetail(true);
+    window.setTimeout(() => { setSelected(null); setClosingDetail(false); }, isPc ? 160 : 220);
+  }, [isPc]);
+  useBackButtonClose(!!selected && !isPc, closeDetail);
+
+  // ---- ピン ----
+  const togglePin = async (f: DriveFile) => {
+    const pinned = pinnedIds.has(f.id);
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-      const res = await fetch(`${apiBase}/organizations/${organizationId}/drive-settings`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${session.access_token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ rootFolderId: id }),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        setError(json.error || '設定の保存に失敗しました');
+      if (pinned) {
+        await driveApi(organizationId, `/drive-pins/${encodeURIComponent(f.id)}`, { method: 'DELETE' });
+        setPins(p => p.filter(x => x.drive_file_id !== f.id));
+        kwToast('ピンを外しました');
       } else {
-        setSettings(json.settings);
-        setSuccessMsg('Drive 連携を保存しました');
-        setTimeout(() => setSuccessMsg(null), 3000);
-        // ブラウザのルートも更新
-        setBreadcrumb([{ id: json.settings.root_folder_id, name: json.settings.root_folder_name || 'ルート' }]);
-        setShowSettings(false);
+        const json = await driveApi(organizationId, '/drive-pins', { method: 'POST', body: JSON.stringify({ fileId: f.id }) });
+        setPins(p => [json.pin, ...p.filter(x => x.drive_file_id !== f.id)]);
+        kwToast('ピン留めしました。ホームにも出ます');
       }
+      window.dispatchEvent(new CustomEvent('kw-drive-pins-changed'));
     } catch (e: any) {
-      setError(e?.message || 'エラーが発生しました');
-    } finally {
-      setSaving(false);
+      kwToast(e?.message || 'ピンを変えられませんでした', 'error');
     }
   };
 
-  const handleDisconnect = async () => {
-    if (!confirm('Drive 連携を解除します。Drive 上のフォルダ自体は削除されません。よろしいですか？')) return;
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-      await fetch(`${apiBase}/organizations/${organizationId}/drive-settings`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${session.access_token}` },
-      });
-      setSettings(null);
-      setFolderInput('');
-      setBreadcrumb([]);
-      setItems([]);
-      setSuccessMsg('Drive 連携を解除しました');
-      setTimeout(() => setSuccessMsg(null), 3000);
-    } catch (e: any) {
-      setError(e?.message || 'エラーが発生しました');
+  // ---- 追加 (アップロード) ----
+  const uploadOne = (file: File, folderId: string, token: string, onProgress: (loaded: number) => void) =>
+    new Promise<DriveFile>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${apiBase}/organizations/${organizationId}/drive-upload`);
+      xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded); };
+      xhr.onload = () => {
+        let json: any = {};
+        try { json = JSON.parse(xhr.responseText || '{}'); } catch { /* ignore */ }
+        if (xhr.status >= 200 && xhr.status < 300 && json.file) resolve(json.file);
+        else reject(new Error(json.error || `追加に失敗しました (${xhr.status})`));
+      };
+      xhr.onerror = () => reject(new Error('通信に失敗しました'));
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('parentFolderId', folderId);
+      xhr.send(fd);
+    });
+
+  const handleUpload = async (list: FileList | File[] | null) => {
+    const files = Array.from(list || []);
+    if (files.length === 0 || !currentFolder || uploading) return;
+    const tooBig = files.filter(f => f.size > MAX_UPLOAD_BYTES);
+    const ok = files.filter(f => f.size <= MAX_UPLOAD_BYTES);
+    if (tooBig.length > 0) kwToast(`${tooBig.map(f => f.name).join('、')} は 25MB を超えているため追加できません`, 'error');
+    if (ok.length === 0) return;
+    const supabase = createClient();
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) { kwToast('ログインし直してください', 'error'); return; }
+    const folder = currentFolder;
+    const total = ok.reduce((s, f) => s + f.size, 0) || 1;
+    const loaded = new Array(ok.length).fill(0);
+    let done = 0;
+    setUploading({ done: 0, total: ok.length, percent: 0 });
+    const added: DriveFile[] = [];
+    const failed: string[] = [];
+    let next = 0;
+    const worker = async () => {
+      while (next < ok.length) {
+        const i = next++;
+        try {
+          const f = await uploadOne(ok[i], folder.id, session.access_token, (l) => {
+            loaded[i] = l;
+            setUploading(u => u && { ...u, percent: Math.min(99, Math.round(loaded.reduce((a, b) => a + b, 0) / total * 100)) });
+          });
+          added.push(f);
+        } catch (e: any) {
+          failed.push(`${ok[i].name}: ${e?.message || '失敗'}`);
+        }
+        done++;
+        loaded[i] = ok[i].size;
+        setUploading(u => u && { ...u, done });
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(UPLOAD_CONCURRENCY, ok.length) }, worker));
+    setUploading(null);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+    if (added.length > 0) {
+      kwToast(`${added.length}件を「${folder.name}」に追加しました`);
+      // ほかのメンバーへの知らせはまとめて 1 回
+      driveApi(organizationId, '/drive-upload/notify', { method: 'POST', body: JSON.stringify({ fileIds: added.map(f => f.id), folderId: folder.id }) }).catch(() => {});
+      cacheRef.current.delete(`${folder.id}:name`);
+      cacheRef.current.delete(`${folder.id}:modified`);
+      setRecent(null);
+      if (currentFolder?.id === folder.id) loadFolder(folder.id, sort, { force: true });
     }
+    if (failed.length > 0) kwToast(`${failed.length}件を追加できませんでした。${failed[0]}`, 'error');
   };
 
-  const copyServiceAccountEmail = async () => {
-    if (!serviceAccountEmail) return;
-    try {
-      await navigator.clipboard.writeText(serviceAccountEmail);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch { /* ignore */ }
-  };
+  // ---- 表示の部品 ----
+  const showFiles = tab === 'files' && !searchTerm;
+  const uploadAllowed = !!settings && canUpload && showFiles && !!currentFolder;
+  const uploadLabel = uploading ? `追加中 ${uploading.done}/${uploading.total}(${uploading.percent}%)` : 'ファイルを追加';
 
-  const handleSearchSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setSearchTerm(searchInput.trim());
-  };
-
-  // フォルダとファイルを分離 (一応 API も folder,name で並ぶがフロント側でも保証)
-  const sortedItems = useMemo(() => {
-    const folders = items.filter(it => it.mimeType === FOLDER_MIME);
-    const files = items.filter(it => it.mimeType !== FOLDER_MIME);
-    return [...folders, ...files];
-  }, [items]);
-
-  return (
-    <div className="kw-skin max-w-4xl mx-auto space-y-4 animate-view-enter">
-      <GoogleScreenHead
-        title="Google Drive"
-        onBack={handleBack}
-        pcBackLabel={isAtRoot ? undefined : '上の階層に戻る'}
-        sub={organizationName}
-      />
-      {settings && (
-        <div className="flex items-center justify-end gap-2 flex-wrap">
-          {/* アップロードボタン: 現在のフォルダにファイル投入 */}
-          <button
-            onClick={() => fileInputRef.current?.click()}
-            disabled={!currentFolderId || uploading}
-            className="inline-flex items-center gap-1.5 px-3 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 border-2 border-blue-200 rounded-lg text-sm font-bold disabled:opacity-50"
-            title="現在のフォルダにアップロード"
-          >
-            {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
-            <span className="hidden sm:inline">{uploading ? 'アップロード中' : 'アップロード'}</span>
-          </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            className="hidden"
-            onChange={(e) => handleUploadFiles(e.target.files)}
-          />
-          <button
-            onClick={() => {
-              if (!currentFolderId) return;
-              // 手動リフレッシュ → 該当フォルダのメモリ + LS キャッシュ両方破棄
-              folderCacheRef.current.delete(currentFolderId);
-              try { localStorage.removeItem(folderLsKey(currentFolderId)); } catch { /* ignore */ }
-              loadItems(currentFolderId, searchTerm);
-            }}
-            disabled={!currentFolderId || browserLoading}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-bold text-gray-700 bg-white hover:bg-gray-100 rounded-lg disabled:opacity-50"
-            title="再読み込み"
-          >
-            <RefreshCw className={`w-4 h-4 ${browserLoading ? 'animate-spin' : ''}`} />
-            <span className="hidden sm:inline">再読み込み</span>
-          </button>
-          {isAdmin && (
-            <button
-              onClick={() => setShowSettings(v => !v)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-bold text-gray-700 bg-white hover:bg-gray-100 rounded-lg"
-              title="連携設定"
-            >
-              <SettingsIcon className="w-4 h-4" />
-              <span className="hidden sm:inline">連携設定</span>
-            </button>
+  const crumbBar = settings && showFiles && crumbs.length > 0 && (
+    <nav className="kw-drive-crumbs" aria-label="フォルダの場所">
+      {crumbs.map((c, i) => (
+        <React.Fragment key={`${c.id}-${i}`}>
+          {i > 0 && <ChevronRight aria-hidden />}
+          {i < crumbs.length - 1 ? (
+            <button type="button" onClick={() => jumpTo(i)}>{i === 0 ? <HardDrive aria-hidden /> : null}{c.name}</button>
+          ) : (
+            <b aria-current="page">{i === 0 ? <HardDrive aria-hidden /> : null}{c.name}</b>
           )}
-        </div>
+        </React.Fragment>
+      ))}
+    </nav>
+  );
+
+  const folderTools = settings && showFiles && currentFolder && (
+    <div className="kw-drive-tools">
+      <button type="button" className="kw-btn is-text is-sm is-sub" onClick={() => setSort(s => (s === 'name' ? 'modified' : 'name'))}>
+        <ArrowDownUp />{sort === 'name' ? '名前順' : '新しい順'}
+      </button>
+      <span style={{ flex: 1 }} />
+      {isPc && uploadAllowed && (
+        <button type="button" className="kw-btn is-tonal is-sm" disabled={!!uploading} onClick={() => fileInputRef.current?.click()}>
+          {uploading ? <Loader2 className="animate-spin" /> : <Upload />}{uploadLabel}
+        </button>
       )}
-
-      {loading ? (
-        <div className="bg-white rounded-2xl shadow-lg p-12 flex items-center justify-center">
-          <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
-        </div>
-      ) : (
-        <>
-          {/* サービスアカウント未設定 */}
-          {!serviceAccountConfigured && (
-            <div className="bg-amber-50 border-2 border-amber-200 rounded-2xl p-4 sm:p-5">
-              <div className="flex items-start gap-3">
-                <AlertTriangle className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
-                <div className="flex-1 text-sm">
-                  <p className="font-bold text-amber-900 mb-1">サービスアカウント未設定</p>
-                  <p className="text-amber-800 mb-2">
-                    Edge Function の Secret に <code className="px-1 py-0.5 mx-1 bg-amber-100 rounded text-xs">GOOGLE_SERVICE_ACCOUNT_JSON</code> を設定してください。
-                  </p>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* 連携未設定 or 設定編集モード */}
-          {(!settings || showSettings) && (
-            <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-              <div className="flex items-center gap-2 mb-3">
-                <SettingsIcon className="w-4 h-4 text-blue-500" />
-                <h3 className="font-bold text-gray-900">{settings ? '連携設定' : 'Drive 連携を設定'}</h3>
-              </div>
-
-              {settings && (
-                <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 mb-3">
-                  <div className="flex items-center gap-2 mb-1">
-                    <CheckCircle2 className="w-4 h-4 text-blue-600" />
-                    <span className="text-sm font-bold text-blue-900">連携中</span>
-                  </div>
-                  <p className="text-sm text-blue-800 truncate">
-                    {settings.root_folder_name || '(名称取得失敗)'}
-                  </p>
-                  <p className="text-[10px] text-blue-700 break-all mt-0.5">ID: {settings.root_folder_id}</p>
-                </div>
-              )}
-
-              {isAdmin ? (
-                <>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">
-                    ルートフォルダ ID または URL
-                  </label>
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <input
-                      type="text"
-                      value={folderInput}
-                      onChange={(e) => setFolderInput(e.target.value)}
-                      placeholder="https://drive.google.com/drive/folders/1AbCd... または ID 単体"
-                      style={{ fontSize: '16px' }}
-                      className="flex-1 px-3 py-2 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none text-sm"
-                    />
-                    <button
-                      onClick={handleSaveSettings}
-                      disabled={saving || !folderInput.trim()}
-                      className="px-4 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 border-2 border-blue-300 rounded-lg font-bold text-sm disabled:opacity-50 flex items-center justify-center gap-1.5"
-                    >
-                      {saving && <Loader2 className="w-4 h-4 animate-spin" />}
-                      {settings ? '更新' : '連携する'}
-                    </button>
-                  </div>
-                  {error && (
-                    <pre className="mt-2 text-xs text-red-700 bg-red-50 border border-red-200 rounded p-2 whitespace-pre-wrap break-words">
-                      {error}
-                    </pre>
-                  )}
-                  {successMsg && (
-                    <p className="mt-2 text-sm text-green-600">{successMsg}</p>
-                  )}
-
-                  {/* SA email 案内 */}
-                  {serviceAccountEmail && (
-                    <div className="mt-4 p-3 bg-gray-50 border border-gray-200 rounded-lg">
-                      <div className="flex items-start gap-2">
-                        <Info className="w-4 h-4 text-gray-500 flex-shrink-0 mt-0.5" />
-                        <div className="text-xs text-gray-700 flex-1 min-w-0">
-                          <p className="font-bold mb-1">サービスアカウントの共有先 email</p>
-                          <p className="mb-2">
-                            共有ドライブで対象フォルダを下記のメールアドレスに「コンテンツ管理者」で共有してください:
-                          </p>
-                          <div className="flex items-center gap-2">
-                            <code className="flex-1 min-w-0 px-2 py-1 bg-white border border-gray-200 rounded text-xs break-all">
-                              {serviceAccountEmail}
-                            </code>
-                            <button
-                              type="button"
-                              onClick={copyServiceAccountEmail}
-                              className="flex-shrink-0 p-1.5 text-gray-600 hover:bg-gray-100 rounded"
-                              title="コピー"
-                            >
-                              {copied ? <Check className="w-4 h-4 text-green-600" /> : <Copy className="w-4 h-4" />}
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {settings && (
-                    <div className="mt-4 pt-3 border-t border-gray-100 flex items-center gap-3">
-                      <button
-                        onClick={handleDisconnect}
-                        className="text-sm text-red-600 hover:text-red-800 inline-flex items-center gap-1"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                        連携を解除
-                      </button>
-                      <button
-                        onClick={() => setShowSettings(false)}
-                        className="text-sm text-gray-500 hover:text-gray-700"
-                      >
-                        閉じる
-                      </button>
-                    </div>
-                  )}
-                </>
-              ) : (
-                <p className="text-sm text-gray-500">
-                  連携の設定は団体の管理者のみが行えます。
-                </p>
-              )}
-            </div>
-          )}
-
-          {/* ===== ピン留めセクション ===== */}
-          {settings && !showSettings && pins.length > 0 && (
-            <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6">
-              <div className="flex items-center gap-2 mb-3">
-                <Pin className="w-4 h-4 text-amber-500 fill-current" />
-                <h3 className="font-bold text-gray-900">ピン留め</h3>
-                <span className="text-xs text-gray-500">{pins.length}件</span>
-              </div>
-              <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {pins.map((p) => {
-                  const isFolder = p.mimeType === FOLDER_MIME;
-                  return (
-                    <li
-                      key={p.id}
-                      className="flex items-center gap-2 px-3 py-2 bg-amber-50/50 border border-amber-200 rounded-lg cursor-pointer hover:bg-amber-100/60 transition-colors animate-pin-appear"
-                      onClick={() => {
-                        if (isFolder) {
-                          // ピン経由でフォルダに入る (パンくずを差し替え)
-                          applyFolderSync(p.id);
-                          setBreadcrumb([
-                            { id: settings.root_folder_id, name: settings.root_folder_name || 'ルート' },
-                            { id: p.id, name: p.name },
-                          ]);
-                          setSearchInput('');
-                          setSearchTerm('');
-                        } else if (isGoogleDriveWebLink(p.webViewLink)) {
-                          // ファイル(フォーム含む) → 既定のブラウザで開く
-                          openInBrowser(p, 'pin');
-                        }
-                      }}
-                    >
-                      <div className="w-7 h-7 flex items-center justify-center flex-shrink-0 bg-white rounded">
-                        {isFolder ? <FolderOpen className="w-4 h-4 text-blue-500" /> : <FileTypeIcon mimeType={p.mimeType} className="w-4 h-4" />}
-                      </div>
-                      <span className="flex-1 min-w-0 text-sm text-gray-900 truncate">{p.name}</span>
-                      <button
-                        type="button"
-                        onClick={(e) => { e.stopPropagation(); togglePin(p); }}
-                        title="ピンを外す"
-                        className="flex-shrink-0 p-1 text-amber-600 hover:bg-amber-100 rounded"
-                      >
-                        <PinOff className="w-3.5 h-3.5" />
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          )}
-
-          {/* アップロード進捗バナー */}
-          {uploading && uploadProgress && (
-            <div className="bg-blue-50 border-2 border-blue-200 rounded-2xl p-3 sm:p-4 flex items-center gap-3">
-              <Loader2 className="w-5 h-5 text-blue-600 animate-spin flex-shrink-0" />
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-bold text-blue-900">
-                  アップロード中 ({uploadProgress.current} / {uploadProgress.total})
-                </p>
-                <p className="text-xs text-blue-700 truncate">{uploadProgress.name}</p>
-              </div>
-            </div>
-          )}
-
-          {/* 表示モード切替タブ */}
-          {settings && !showSettings && (
-            <div className="bg-white rounded-xl shadow-sm p-1.5 flex items-center gap-1 overflow-x-auto">
-              {([
-                { id: 'browse' as ViewMode, label: 'ファイル', icon: FolderOpen, adminOnly: false },
-                { id: 'today' as ViewMode, label: '本日更新', icon: Clock, adminOnly: false },
-                { id: 'recent7' as ViewMode, label: '直近7日', icon: CalendarRange, adminOnly: false },
-                { id: 'log' as ViewMode, label: 'アクセス履歴', icon: History, adminOnly: true },
-              ]).filter(t => !t.adminOnly || isAdmin).map(t => {
-                const Active = viewMode === t.id;
-                const Icon = t.icon;
-                return (
-                  <button
-                    key={t.id}
-                    onClick={() => setViewMode(t.id)}
-                    className={`flex-shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-bold transition-colors ${
-                      Active
-                        ? 'bg-blue-50 text-blue-700 border-2 border-blue-300'
-                        : 'text-gray-600 hover:bg-gray-50 border-2 border-transparent'
-                    }`}
-                  >
-                    <Icon className="w-4 h-4" />
-                    <span>{t.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {/* ===== 「本日 / 直近7日」モード: 最近更新ファイル一覧 ===== */}
-          {settings && !showSettings && (viewMode === 'today' || viewMode === 'recent7') && (
-            <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
-              <div className="px-4 sm:px-6 py-3 border-b border-gray-100 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  {viewMode === 'today' ? <Clock className="w-4 h-4 text-blue-500" /> : <CalendarRange className="w-4 h-4 text-blue-500" />}
-                  <h3 className="font-bold text-gray-900">
-                    {viewMode === 'today' ? '本日更新されたファイル' : '直近7日に更新されたファイル'}
-                  </h3>
-                  {!recentLoading && (
-                    <span className="text-xs text-gray-500">{recentItems.length}件</span>
-                  )}
-                </div>
-                <button
-                  onClick={() => loadRecent(viewMode)}
-                  disabled={recentLoading}
-                  className="p-2 text-gray-600 hover:bg-gray-100 rounded-lg disabled:opacity-50"
-                  title="再読み込み"
-                >
-                  <RefreshCw className={`w-4 h-4 ${recentLoading ? 'animate-spin' : ''}`} />
-                </button>
-              </div>
-              {recentLoading ? (
-                <div className="py-12 flex items-center justify-center">
-                  <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
-                </div>
-              ) : recentError ? (
-                <div className="p-6 bg-red-50 border-y border-red-200">
-                  <pre className="text-sm text-red-700 whitespace-pre-wrap break-words">{recentError}</pre>
-                </div>
-              ) : recentItems.length === 0 ? (
-                <div className="py-12 text-center text-sm text-gray-500">
-                  {viewMode === 'today' ? '本日更新されたファイルはありません' : '直近7日に更新されたファイルはありません'}
-                </div>
-              ) : (
-                <ul className="divide-y divide-gray-100">
-                  {recentItems.map((item) => {
-                    const isFolder = item.mimeType === FOLDER_MIME;
-                    return (
-                      <li
-                        key={item.id}
-                        className="flex items-center gap-3 px-4 sm:px-6 py-3 hover:bg-gray-50 transition-colors"
-                      >
-                        <div className="w-9 h-9 flex items-center justify-center flex-shrink-0 bg-gray-50 rounded-lg">
-                          {isFolder ? (
-                            <FolderOpen className="w-5 h-5 text-blue-500" />
-                          ) : (
-                            <FileTypeIcon mimeType={item.mimeType} />
-                          )}
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-gray-900 truncate">{item.name}</p>
-                          <p className="text-xs text-gray-500">
-                            {formatDate(item.modifiedTime)}
-                            {item.size && !isFolder && (
-                              <span className="ml-2">{formatSize(item.size)}</span>
-                            )}
-                          </p>
-                        </div>
-                        {item.webViewLink && (
-                          <button
-                            type="button"
-                            onClick={() => openInBrowser(item, 'recent')}
-                            className="flex-shrink-0 inline-flex items-center gap-1 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg text-xs font-bold"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" />
-                            開く
-                          </button>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
-          )}
-
-          {/* ===== アクセス履歴 (管理者のみ) ===== */}
-          {settings && !showSettings && viewMode === 'log' && isAdmin && (
-            <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
-              <div className="px-4 sm:px-6 py-3 border-b border-gray-100 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <History className="w-4 h-4 text-blue-500" />
-                  <h3 className="font-bold text-gray-900">アクセス履歴</h3>
-                  {!accessLogLoading && (
-                    <span className="text-xs text-gray-500">{accessLogs.length}件</span>
-                  )}
-                </div>
-                <button
-                  onClick={loadAccessLogs}
-                  disabled={accessLogLoading}
-                  className="p-2 text-gray-600 hover:bg-gray-100 rounded-lg disabled:opacity-50"
-                  title="再読み込み"
-                >
-                  <RefreshCw className={`w-4 h-4 ${accessLogLoading ? 'animate-spin' : ''}`} />
-                </button>
-              </div>
-              <p className="px-4 sm:px-6 py-2 text-xs text-gray-500 bg-gray-50 border-b border-gray-100">
-                KENDAI 経由で Drive ファイルを開いた履歴です（管理者のみ閲覧可能、最新200件）
-              </p>
-              {accessLogLoading ? (
-                <div className="py-12 flex items-center justify-center">
-                  <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
-                </div>
-              ) : accessLogError ? (
-                <div className="p-6 bg-red-50 border-y border-red-200">
-                  <pre className="text-sm text-red-700 whitespace-pre-wrap break-words">{accessLogError}</pre>
-                </div>
-              ) : accessLogs.length === 0 ? (
-                <div className="py-12 text-center text-sm text-gray-500">
-                  まだアクセス履歴がありません
-                </div>
-              ) : (
-                <ul className="divide-y divide-gray-100">
-                  {accessLogs.map((log) => (
-                    <li key={log.id} className="px-4 sm:px-6 py-3 flex items-center gap-3 hover:bg-gray-50">
-                      <div className="w-9 h-9 flex items-center justify-center flex-shrink-0 bg-blue-50 rounded-full">
-                        <UserIcon className="w-4 h-4 text-blue-600" />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm text-gray-900">
-                          <span className="font-bold">{log.user_name}</span>
-                          <span className="text-gray-500"> が </span>
-                          <span className="font-medium">{log.file_name || '(名称不明)'}</span>
-                          <span className="text-gray-500"> を開きました</span>
-                        </p>
-                        <p className="text-xs text-gray-500 mt-0.5">
-                          {new Date(log.accessed_at).toLocaleString('ja-JP', {
-                            year: 'numeric', month: '2-digit', day: '2-digit',
-                            hour: '2-digit', minute: '2-digit',
-                          })}
-                          {log.via && (
-                            <span className="ml-2 px-1.5 py-0.5 bg-gray-100 text-gray-600 rounded text-[10px]">
-                              {log.via === 'browser' ? '一覧' : log.via === 'recent' ? '最近の更新' : log.via === 'pin' ? 'ピン' : log.via === 'pin-home' ? 'ホームピン' : log.via}
-                            </span>
-                          )}
-                        </p>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
-
-          {/* ===== ブラウザ本体 ===== */}
-          {settings && !showSettings && viewMode === 'browse' && (
-            <div className="bg-white rounded-2xl shadow-lg overflow-hidden">
-              {/* パンくず + 検索 */}
-              <div className="px-4 sm:px-6 py-3 border-b border-gray-100 space-y-2">
-                <div className="flex items-center gap-1 overflow-x-auto text-sm">
-                  <button
-                    onClick={() => navigateTo(0)}
-                    className="flex-shrink-0 inline-flex items-center gap-1 text-blue-600 hover:text-blue-800"
-                    title="ルートに戻る"
-                  >
-                    <Home className="w-3.5 h-3.5" />
-                    <span className="font-medium">{breadcrumb[0]?.name || 'ルート'}</span>
-                  </button>
-                  {breadcrumb.slice(1).map((b, i) => (
-                    <span key={`${b.id}-${i}`} className="flex items-center gap-1 flex-shrink-0">
-                      <ChevronRight className="w-3.5 h-3.5 text-gray-400" />
-                      <button
-                        onClick={() => navigateTo(i + 1)}
-                        className="text-blue-600 hover:text-blue-800 truncate max-w-[180px]"
-                        title={b.name}
-                      >
-                        {b.name}
-                      </button>
-                    </span>
-                  ))}
-                </div>
-
-                <form onSubmit={handleSearchSubmit} className="flex items-center gap-2">
-                  <div className="relative flex-1">
-                    {/* iOS 自動ズーム対策で fontSize:16px を強制しているため、
-                        標準より文字が大きい。アイコンとの間隔を確保するため
-                        pl-10 (40px) に。type=text にして type=search の
-                        ブラウザデフォルト UI による余分な詰まりも回避。 */}
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
-                    <input
-                      type="text"
-                      value={searchInput}
-                      onChange={(e) => setSearchInput(e.target.value)}
-                      placeholder="このフォルダ内を検索"
-                      style={{ fontSize: '16px' }}
-                      className="w-full pl-10 pr-3 py-2 border border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none"
-                    />
-                  </div>
-                  {searchTerm && (
-                    <button
-                      type="button"
-                      onClick={() => { setSearchInput(''); setSearchTerm(''); }}
-                      className="text-xs text-gray-500 hover:text-gray-700 px-2 flex-shrink-0"
-                    >
-                      クリア
-                    </button>
-                  )}
-                </form>
-              </div>
-
-              {/* リスト
-                  key=currentFolderId で階層移動のたびに再マウント、
-                  navDirection に応じて forward / back のアニメーションを再生 */}
-              <div
-                key={currentFolderId || 'root'}
-                className={
-                  navDirection === 'forward' ? 'animate-drive-forward'
-                  : navDirection === 'back' ? 'animate-drive-back'
-                  : ''
-                }
-              >
-              {browserLoading ? (
-                <div className="py-12 flex items-center justify-center">
-                  <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
-                </div>
-              ) : browserError ? (
-                <div className="p-6 bg-red-50 border-y border-red-200">
-                  <pre className="text-sm text-red-700 whitespace-pre-wrap break-words">{browserError}</pre>
-                </div>
-              ) : sortedItems.length === 0 ? (
-                <div className="py-12 text-center text-sm text-gray-500">
-                  {searchTerm ? '検索条件に一致するファイルが見つかりません' : 'このフォルダは空です'}
-                </div>
-              ) : (
-                <ul className="divide-y divide-gray-100">
-                  {sortedItems.map((item) => {
-                    const isFolder = item.mimeType === FOLDER_MIME;
-                    const isPinned = pinnedIds.has(item.id);
-                    return (
-                      <li
-                        key={item.id}
-                        className={`flex items-center gap-3 px-4 sm:px-6 py-3 transition-colors ${
-                          isFolder
-                            ? 'cursor-pointer hover:bg-blue-50/40 active:bg-blue-50'
-                            : item.webViewLink ? 'cursor-pointer hover:bg-gray-50 active:bg-gray-100' : 'hover:bg-gray-50'
-                        }`}
-                        onClick={() => isFolder ? enterFolder(item) : (item.webViewLink && openInBrowser(item, 'browser'))}
-                      >
-                        <div className="w-9 h-9 flex items-center justify-center flex-shrink-0 bg-gray-50 rounded-lg">
-                          {isFolder ? (
-                            <FolderOpen className="w-5 h-5 text-blue-500" />
-                          ) : (
-                            <FileTypeIcon mimeType={item.mimeType} />
-                          )}
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-gray-900 truncate">{item.name}</p>
-                          <p className="text-xs text-gray-500">
-                            {formatDate(item.modifiedTime)}
-                            {item.size && !isFolder && (
-                              <span className="ml-2">{formatSize(item.size)}</span>
-                            )}
-                          </p>
-                        </div>
-                        {/* ピン留めボタン */}
-                        <button
-                          type="button"
-                          onClick={(e) => { e.stopPropagation(); togglePin(item); }}
-                          aria-label={isPinned ? 'ピンを外す' : 'ピン留め'}
-                          title={isPinned ? 'ピンを外す' : 'ホームにピン留め'}
-                          className={`flex-shrink-0 p-1.5 rounded-lg transition-colors ${
-                            isPinned
-                              ? 'text-amber-600 hover:bg-amber-50'
-                              : 'text-gray-300 hover:text-amber-500 hover:bg-amber-50'
-                          } ${pulsedPinId === item.id ? 'animate-pin-pulse' : ''}`}
-                        >
-                          {isPinned ? <Pin className="w-4 h-4 fill-current" /> : <Pin className="w-4 h-4" />}
-                        </button>
-                        {!isFolder && item.webViewLink && (
-                          <button
-                            type="button"
-                            className="flex-shrink-0 inline-flex items-center gap-1 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg text-xs font-bold"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openInBrowser(item, 'browser');
-                            }}
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" />
-                            開く
-                          </button>
-                        )}
-                        {isFolder && (
-                          <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-              </div>
-
-              {/* フッター: ルート Drive で開く */}
-              {settings.root_folder_url && (
-                <div className="px-4 sm:px-6 py-3 border-t border-gray-100 bg-gray-50">
-                  <a
-                    href={settings.root_folder_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-800"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    Google Drive でこのフォルダを開く
-                  </a>
-                </div>
-              )}
-            </div>
-          )}
-        </>
+      {depth > 1 && (
+        <button type="button" className="kw-btn is-text is-sm" onClick={() => togglePin({ id: currentFolder.id, name: currentFolder.name, mimeType: DRIVE_FOLDER_MIME })}>
+          {pinnedIds.has(currentFolder.id) ? <PinOff /> : <Pin />}{pinnedIds.has(currentFolder.id) ? 'このフォルダのピンを外す' : 'このフォルダをピン留め'}
+        </button>
       )}
     </div>
   );
-}
 
-// Drive URL からフォルダ ID を抽出
-function extractFolderId(input: string): string {
-  const trimmed = input.trim();
-  const m = trimmed.match(/\/folders\/([a-zA-Z0-9_-]+)/);
-  if (m) return m[1];
-  const m2 = trimmed.match(/[?&]id=([a-zA-Z0-9_-]+)/);
-  if (m2) return m2[1];
-  return trimmed.replace(/[^a-zA-Z0-9_-]/g, '');
+  const renderList = (files: DriveFile[], opts: { withFolder?: boolean } = {}) => (
+    <div className="kw-group kw-swap">
+      {files.map(f => (
+        <DriveRow
+          key={f.id}
+          file={f}
+          withFolder={opts.withFolder}
+          pinned={pinnedIds.has(f.id)}
+          selected={isPc && selected?.id === f.id}
+          onOpen={() => openItem(f)}
+        />
+      ))}
+    </div>
+  );
+
+  const groupRecent = (files: DriveFile[]) => {
+    const today = new Date().toDateString();
+    const y = new Date(); y.setDate(y.getDate() - 1);
+    const groups: [string, DriveFile[]][] = [['今日', []], ['昨日', []], ['この1週間', []]];
+    for (const f of files) {
+      const d = f.modifiedTime ? new Date(f.modifiedTime).toDateString() : '';
+      if (d === today) groups[0][1].push(f);
+      else if (d === y.toDateString()) groups[1][1].push(f);
+      else groups[2][1].push(f);
+    }
+    return groups.filter(([, g]) => g.length > 0);
+  };
+
+  let content: React.ReactNode;
+  if (loading && !settings) {
+    content = <LoadingCard />;
+  } else if (!settings) {
+    content = (
+      <EmptyCard
+        icon={<HardDrive />}
+        title="Google Drive と連携していません"
+        sub={isAdmin ? '団体の共有ドライブのフォルダを登録すると、メンバーがアプリから見たり、ファイルを追加したりできます。' : '団体の管理者に、Drive との連携を頼んでください。'}
+      >
+        {isAdmin && <button type="button" className="kw-btn is-primary is-sm" onClick={() => setShowSettings(true)}><SettingsIcon />連携を設定</button>}
+      </EmptyCard>
+    );
+  } else if (searchTerm) {
+    content = (
+      <section className="kw-sec">
+        <div className="kw-sec-h">
+          <h2>「{searchTerm}」の検索結果</h2>
+          <button type="button" className="kw-btn is-text is-sm" onClick={() => { setSearchTerm(''); setSearchInput(''); }}>検索をやめる</button>
+        </div>
+        {searchLoading ? <LoadingCard />
+          : searchError ? <EmptyCard icon={<Search />} title="検索できませんでした" sub={searchError} />
+          : searchResults.length === 0 ? <EmptyCard icon={<Search />} title="見つかりませんでした" sub="ファイル名と、Drive が読める本文から探しています" />
+          : <>{renderList(searchResults, { withFolder: true })}<span className="kw-sub" style={{ padding: '0 4px' }}>{searchResults.length >= 50 ? '上位50件を出しています。' : ''}ファイル名と本文から探しています</span></>}
+      </section>
+    );
+  } else if (tab === 'recent') {
+    content = recentLoading && !recent ? <LoadingCard />
+      : recentError ? <EmptyCard icon={<Clock />} title="取得できませんでした" sub={recentError}><button type="button" className="kw-btn is-secondary is-sm" onClick={loadRecent}><RefreshCw />もう一度</button></EmptyCard>
+      : !recent || recent.length === 0 ? <EmptyCard icon={<Clock />} title="この1週間に追加・更新されたファイルはありません" />
+      : (
+        <>
+          {groupRecent(recent).map(([label, files]) => (
+            <section className="kw-sec" key={label}>
+              <div className="kw-label">{label}</div>
+              {renderList(files, { withFolder: true })}
+            </section>
+          ))}
+          <span className="kw-sub" style={{ padding: '0 4px' }}>新しいファイルが追加されたときの通知は、設定の「通知」で切り替えられます</span>
+        </>
+      );
+  } else if (tab === 'pins') {
+    content = pins.length === 0 ? (
+      <EmptyCard icon={<Pin />} title="ピン留めしたファイルはありません" sub={'よく使うファイルやフォルダを開いて「ピン留め」を押すと、ここと自分のホームに出ます。\nピンは自分だけのもので、ほかのメンバーには見えません。'} />
+    ) : (
+      <div className="kw-group kw-swap">
+        {pins.map(p => {
+          const f = pinToFile(p);
+          return (
+            <DriveRow
+              key={p.drive_file_id}
+              file={f}
+              selected={isPc && selected?.id === f.id}
+              onOpen={() => openItem(f)}
+              trailing={
+                <button type="button" className="kw-btn is-text is-sm is-sub" style={{ flex: 'none' }} onClick={(e) => { e.stopPropagation(); togglePin(f); }}>外す</button>
+              }
+            />
+          );
+        })}
+      </div>
+    );
+  } else {
+    content = listLoading ? <LoadingCard />
+      : listError ? <EmptyCard icon={<Folder />} title="開けませんでした" sub={listError}><button type="button" className="kw-btn is-secondary is-sm" onClick={() => currentFolder && loadFolder(currentFolder.id, sort, { force: true })}><RefreshCw />もう一度</button></EmptyCard>
+      : items.length === 0 ? <EmptyCard icon={<Folder />} title="このフォルダは空です" sub={uploadAllowed ? '「ファイルを追加」から追加できます' : undefined} />
+      : (
+        <>
+          {renderList(items)}
+          {nextToken && (
+            <button type="button" className="kw-btn is-secondary is-block" style={{ background: 'var(--kw-surface)' }} disabled={moreLoading} onClick={loadMore}>
+              {moreLoading && <Loader2 className="animate-spin" />}さらに表示
+            </button>
+          )}
+        </>
+      );
+  }
+
+  const tabs = settings && (
+    <div className="kw-seg" role="tablist" aria-label="表示の切り替え">
+      {([['files', 'ファイル'], ['recent', '最近'], ['pins', 'ピン']] as [Tab, string][]).map(([id, label]) => (
+        <button
+          key={id}
+          type="button"
+          role="tab"
+          aria-selected={!searchTerm && tab === id}
+          className={!searchTerm && tab === id ? 'is-on' : ''}
+          onClick={() => { setSearchTerm(''); setSearchInput(''); setTab(id); }}
+        >
+          {label}{id === 'pins' && pins.length > 0 ? ` ${pins.length}` : ''}
+        </button>
+      ))}
+    </div>
+  );
+
+  const searchBox = settings && (
+    <form
+      className="kw-search"
+      role="search"
+      onSubmit={(e) => { e.preventDefault(); const t = searchInput.trim(); if (t) { setSearchTerm(t); setSelected(isPc ? selected : null); } }}
+    >
+      <Search />
+      <input
+        type="text"
+        enterKeyHint="search"
+        value={searchInput}
+        onChange={(e) => { setSearchInput(e.target.value); if (!e.target.value) setSearchTerm(''); }}
+        placeholder="Drive 全体から探す"
+        aria-label="Drive 全体から探す"
+      />
+      {searchInput && (
+        <button type="button" className="kw-icon-btn is-bare" style={{ width: 32, height: 32 }} aria-label="入力を消す" onClick={() => { setSearchInput(''); setSearchTerm(''); }}><X /></button>
+      )}
+    </form>
+  );
+
+  const noUploadNote = settings && showFiles && !canUpload && (
+    <span className="kw-sub" style={{ padding: '0 4px' }}>連携しているフォルダが共有ドライブの中にないため、アプリからはファイルを追加できません{isAdmin ? '(連携の設定で変えられます)' : ''}。</span>
+  );
+
+  const hiddenInput = (
+    <input ref={fileInputRef} type="file" multiple hidden onChange={(e) => handleUpload(e.target.files)} />
+  );
+
+  const settingsWindow = showSettings && isAdmin && (
+    <DriveSettingsWindow
+      organizationId={organizationId}
+      settings={settings}
+      serviceAccountEmail={saEmail}
+      serviceAccountConfigured={saConfigured}
+      inSharedDrive={inSharedDrive}
+      onSaved={(s, shared) => {
+        cacheRef.current.clear();
+        clearLs();
+        setSettings(s);
+        setInSharedDrive(shared);
+        setCanUpload(shared);
+        setCrumbs([{ id: s.root_folder_id, name: s.root_folder_name || 'ルート' }]);
+        setTab('files');
+        setRecent(null);
+        setSelected(null);
+        loadPins();
+      }}
+      onDisconnected={() => {
+        cacheRef.current.clear();
+        clearLs();
+        setSettings(null);
+        setCrumbs([]);
+        setPins([]);
+        setSelected(null);
+        window.dispatchEvent(new CustomEvent('kw-drive-pins-changed'));
+      }}
+      onClose={() => setShowSettings(false)}
+    />
+  );
+
+  const detail = selected && settings && (
+    <FileDetail
+      organizationId={organizationId}
+      file={selected}
+      pinned={pinnedIds.has(selected.id)}
+      onTogglePin={() => togglePin(selected)}
+      isPc={isPc}
+      onClose={closeDetail}
+      closing={closingDetail}
+    />
+  );
+
+  // ===== PC: 左に一覧、右に中身 =====
+  if (isPc) {
+    const root: React.CSSProperties = { overflow: 'visible', minHeight: '100%', background: 'transparent' };
+    return (
+      <div
+        className={`kw kw-enter pc-split${dragOver ? ' kw-drive-drop' : ''}`}
+        style={{ ...pcWide(root), margin: 0 }}
+        onDragOver={(e) => { if (uploadAllowed && e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragOver(true); } }}
+        onDragLeave={(e) => { if (e.currentTarget === e.target) setDragOver(false); }}
+        onDrop={(e) => { if (!uploadAllowed) return; e.preventDefault(); setDragOver(false); handleUpload(e.dataTransfer.files); }}
+      >
+        {settings && createPortal(
+          detail || (
+            <div className="kw pc-pane is-empty">
+              {uploadAllowed ? 'ファイルを選ぶと、ここに中身が出ます。ファイルをここに落とすと追加できます' : 'ファイルを選ぶと、ここに中身が出ます'}
+            </div>
+          ),
+          document.body,
+        )}
+        <PcPageHead title="Google Drive">
+          {isAdmin && settings && (
+            <button type="button" className="kw-btn is-secondary is-sm" style={{ background: 'var(--kw-surface)' }} onClick={() => setShowSettings(true)}><SettingsIcon />連携の設定</button>
+          )}
+        </PcPageHead>
+        <main className="kw-body" style={{ gap: 14 }}>
+          {settings && <p className="kw-sub kw-ellip" style={{ padding: '0 4px', marginTop: -8 }}>{organizationName} ・ {settings.root_folder_name}</p>}
+          {searchBox}
+          {tabs}
+          {crumbBar}
+          {folderTools}
+          {noUploadNote}
+          {content}
+        </main>
+        {hiddenInput}
+        {settingsWindow}
+      </div>
+    );
+  }
+
+  // ===== スマホ =====
+  return (
+    <div className="kw kw-enter" style={{ overflow: 'visible', minHeight: '100%', maxWidth: 672, margin: '0 auto', background: 'transparent' }}>
+      <header className="kw-top is-sub">
+        <button className="kw-icon-btn" aria-label="戻る" onClick={handleBack}><ChevronLeft /></button>
+        <h1 className="kw-ellip">{showFiles && depth > 1 ? currentFolder?.name : 'Google Drive'}</h1>
+        {isAdmin && settings ? (
+          <button className="kw-icon-btn" aria-label="連携の設定" onClick={() => setShowSettings(true)}><SettingsIcon /></button>
+        ) : (
+          <span className="kw-top-space" />
+        )}
+      </header>
+      <main className="kw-body" style={{ gap: 14 }}>
+        <p className="kw-sub kw-ellip" style={{ padding: '0 4px' }}>{organizationName}{settings ? ` ・ ${settings.root_folder_name}` : ''}</p>
+        {searchBox}
+        {tabs}
+        {crumbBar}
+        {folderTools}
+        {noUploadNote}
+        {content}
+      </main>
+      {uploadAllowed && (
+        <div className="kw-actionbar" style={{ position: 'sticky', bottom: 0, zIndex: 2, background: 'linear-gradient(to top, var(--kw-bg) 70%, transparent)', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' }}>
+          <button type="button" className="kw-btn is-primary" disabled={!!uploading} onClick={() => fileInputRef.current?.click()}>
+            {uploading ? <Loader2 className="animate-spin" /> : <Upload />}{uploadLabel}
+          </button>
+        </div>
+      )}
+      {hiddenInput}
+      {detail && createPortal(detail, document.body)}
+      {settingsWindow}
+    </div>
+  );
 }

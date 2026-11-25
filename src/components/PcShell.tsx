@@ -1,15 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Home, Newspaper, Calendar, Wallet, Folder, FileText, BookOpen, Package, ClipboardList, Clock, Users, LayoutGrid,
-  Link2, Settings, Shield, ChevronsUpDown, ChevronDown, RefreshCw, Bell, LogOut, Check, Plus,
+  Link2, KeyRound, Settings, Shield, ChevronsUpDown, ChevronDown, RefreshCw, Bell, LogOut, Check, Plus,
 } from 'lucide-react';
 import { OrgIcon } from './OrgIcon';
+import { isNativeApp } from '../utils/nativePushNotification';
 
 /** 左メニューの行き先。Dashboard がこのキーを今の画面の状態に読み替える。 */
 export type PcNavKey =
   | 'home' | 'board' | 'calendar' | 'accounting' | 'projects'
   | 'minutes' | 'manual' | 'equipment' | 'survey' | 'schedule' | 'members' | 'deptMembers'
-  | 'drive' | 'gmail' | 'googleAuth' | 'settings' | 'adminSettings';
+  | 'drive' | 'googleAuth' | 'settings' | 'adminSettings';
 
 type Item = { key: PcNavKey; label: string; icon: typeof Home; badge?: number };
 
@@ -27,10 +28,12 @@ interface PcSidebarProps {
   badges: { board: number; accounting: number; projects: number };
   isAdmin: boolean;
   hasDepartments: boolean;
+  /** Google認証を左メニューに出すか (管理者以外は設定済みのときだけ) */
+  showGoogleAuth?: boolean;
 }
 
 /** PC 版の左メニュー。よく使う5つを大きく、残りを「そのほかの機能」にまとめる。 */
-export function PcSidebar({ organizationName, organizationId, organizations, active, onNavigate, onSwitchOrganization, onOpenOrganizationSelector, badges, isAdmin, hasDepartments }: PcSidebarProps) {
+export function PcSidebar({ organizationName, organizationId, organizations, active, onNavigate, onSwitchOrganization, onOpenOrganizationSelector, badges, isAdmin, hasDepartments, showGoogleAuth = true }: PcSidebarProps) {
   const [orgOpen, setOrgOpen] = useState(false);
   const orgWrapRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -62,9 +65,9 @@ export function PcSidebar({ organizationName, organizationId, organizations, act
     ...(hasDepartments ? [{ key: 'deptMembers' as const, label: '部門別メンバー', icon: LayoutGrid }] : []),
   ];
   const google: Item[] = [
-    { key: 'drive', label: 'Google Drive', icon: Link2 },
-    { key: 'gmail', label: 'Gmail', icon: Link2 },
-    { key: 'googleAuth', label: 'Google認証', icon: Link2 },
+    // Drive はアプリ版では出さない (PC 幅のアプリはまず無いが、念のためそろえる)
+    ...(isNativeApp() ? [] : [{ key: 'drive' as const, label: 'Google Drive', icon: Link2 }]),
+    ...(showGoogleAuth ? [{ key: 'googleAuth' as const, label: 'Google認証', icon: KeyRound }] : []),
   ];
   const foot: Item[] = [
     { key: 'settings', label: '設定', icon: Settings },

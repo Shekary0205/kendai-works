@@ -69,6 +69,8 @@
 :root[data-theme="win98"] .kw-btn.is-primary,:root[data-theme="win98"] .kw-chip.is-on{color:#ffffff}
 /* PC版の会計の左右の欄も灰色の窓なので黒文字 */
 :root[data-theme="win98"] .pc-accws-pane{--kw-text:#000000;--kw-sub:#2a2a2a;color:#000000}
+/* 灰色の窓の中にじかに置いた .kw(日程調整の結果の表・回答フォームなど)も黒文字のままにする */
+:root[data-theme="win98"] :is(.kw-card,.kw-sheet) > .kw{--kw-text:#000000;--kw-sub:#2a2a2a;color:#000000}
 :root[data-theme="win98"] .kw-pill:is(.is-wait,.is-ok,.is-ng,.is-info){background:#ffffff}
 /* PC で中央に出る窓は灰色の窓にする */
 :root[data-theme="win98"].pc-layout .kw.kw-full{--kw-bg:#c0c0c0;--kw-text:#000000;--kw-sub:#2a2a2a;color:#000;background-color:#c0c0c0;box-shadow:var(--w98-window),2px 2px 0 #000}
@@ -178,7 +180,13 @@
 :root[data-theme="kira8bit"] .pc-util{background:var(--k8-bar);box-shadow:0 2px 0 0 var(--k8-ink),0 6px 0 0 var(--k8-lav)}
 /* スマホの画面上部 (PC では上のバーが見出しの役なので付けない)。会計の見出しは地を塗る指定があるので !important */
 @media (max-width:1023.98px){
-  :root[data-theme="kira8bit"] .kw-top:not(.kw-sheet .kw-top){background:var(--k8-bar) !important;box-shadow:0 -80px 0 0 #ffeaf5,0 2px 0 0 var(--k8-ink),0 6px 0 0 var(--k8-lav) !important;margin-bottom:8px;position:relative;z-index:1}
+  :root[data-theme="kira8bit"] .kw-top:not(.kw-sheet .kw-top){background:transparent !important;box-shadow:none !important;margin-bottom:8px;position:relative;z-index:1}
+  :root[data-theme="kira8bit"] .kw-top:not(.kw-sheet .kw-top)::before{content:"";position:absolute;z-index:-1;top:0;bottom:0;left:min(0px,calc(50% - 50vw));right:min(0px,calc(50% - 50vw));pointer-events:none;background:var(--k8-bar);box-shadow:0 -80px 0 0 #ffeaf5,0 2px 0 0 var(--k8-ink),0 6px 0 0 var(--k8-lav)}
+}
+/* 中くらいの幅 (スマホ版のまま中身の幅が画面より狭いとき) でも、上のバーは画面の端から端まで敷く。
+   バーの絵は ::before で画面幅に広げ、はみ出しで横スクロールが出ないよう、画面の外枠で横だけ切る */
+@media (max-width:1023.98px){
+  :root:is([data-theme="kira8bit"],[data-theme="aero"]) :has(> .kw > .kw-top:not(.kw-sheet .kw-top)){overflow-x:clip}
 }
 /* 右の本文の場所は地を塗らず、空とハートの絵を見せる */
 :root[data-theme="kira8bit"] .pc-pane{background:transparent}
@@ -230,7 +238,8 @@
 }
 :root[data-theme="aero"] .pc-util{background:var(--aero-bar);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);box-shadow:var(--aero-bar-edge)}
 @media (max-width:1023.98px){
-  :root[data-theme="aero"] .kw-top:not(.kw-sheet .kw-top){background:var(--aero-bar),rgba(238,246,253,.6) !important;-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);box-shadow:0 -80px 0 0 #ffffff,var(--aero-bar-edge) !important;margin-bottom:8px;position:relative;z-index:1}
+  :root[data-theme="aero"] .kw-top:not(.kw-sheet .kw-top){background:transparent !important;box-shadow:none !important;margin-bottom:8px;position:relative;z-index:1}
+  :root[data-theme="aero"] .kw-top:not(.kw-sheet .kw-top)::before{content:"";position:absolute;z-index:-1;top:0;bottom:0;left:min(0px,calc(50% - 50vw));right:min(0px,calc(50% - 50vw));pointer-events:none;background:var(--aero-bar),rgba(238,246,253,.6);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);box-shadow:0 -80px 0 0 #ffffff,var(--aero-bar-edge)}
 }
 /* 右の本文の場所: 空を透かすすりガラスの板 */
 :root[data-theme="aero"] .pc-pane{
