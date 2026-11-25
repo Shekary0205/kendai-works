@@ -1,5 +1,5 @@
 /**
- * 設定の「KENDAI WORKS を紹介」: アプリそのもののURLと短い紹介文を人に送る。
+ * 設定の「KENDAI WORKSのリンクを共有」: アプリそのもののURLと短い紹介文を人に送る。
  * (団体への招待コード・招待リンクとは別。こちらは団体に入る力を持たない)
  *
  * - 共有メニュー: Android アプリの中は @capacitor/share、ブラウザは Web Share API。
@@ -14,7 +14,7 @@ export const APP_SHARE_TITLE = 'KENDAI WORKS';
 export const APP_SHARE_TEXT =
   '学生団体の予定・出席・会計・議事録をまとめて管理できるアプリ「KENDAI WORKS」です。スマホでもパソコンでも、ブラウザからすぐ使えます。';
 
-/** 紹介文とURLを1つにした文(LINE・コピー用) */
+/** 紹介文とURLを1つにした文(LINE用) */
 export const APP_SHARE_MESSAGE = `${APP_SHARE_TEXT}\n${APP_URL}`;
 
 export function lineShareUrl(): string {
@@ -34,7 +34,7 @@ export async function shareApp(): Promise<'shared' | 'cancelled' | 'unavailable'
     try {
       const m: any = await import('@capacitor/share');
       if (m?.Share?.share) {
-        await m.Share.share({ ...data, dialogTitle: 'KENDAI WORKS を紹介' });
+        await m.Share.share({ ...data, dialogTitle: 'KENDAI WORKSのリンクを共有' });
         return 'shared';
       }
     } catch (e: any) {
