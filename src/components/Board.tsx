@@ -839,7 +839,7 @@ export function Board({
     // 先頭のタイトル入力が隠れないようにする。
     return createPortal((
       <div
-        className="kw kw-full kw-enter"
+        className="kw kw-full kw-enter is-wide"
         style={{
           position: 'fixed', top: 0, left: 0, right: 0, zIndex: 60,
           // 開いた時点の画面高さで固定し、キーボードが出ても縮めない。
@@ -857,6 +857,9 @@ export function Board({
         </header>
 
         <main ref={formBodyRef} className="kw-body" style={{ gap: 16, overflowY: 'auto', overscrollBehavior: 'contain', minHeight: 0, maxWidth: 672, width: '100%', margin: '0 auto' }}>
+          {/* PC は左に題名と本文、右に公開範囲・画像・通知。スマホは今までどおり縦1列 */}
+          <div className="kw-cols pc-fill">
+          <div>
           <input
             type="text"
             className="kw-input"
@@ -867,13 +870,15 @@ export function Board({
             maxLength={100}
           />
           <textarea
-            className="kw-input"
             value={formContent}
             onChange={e => setFormContent(e.target.value)}
             placeholder="内容を入力"
             aria-label="本文"
+            className="kw-input pc-grow"
             style={{ height: 160, padding: '16px 18px', resize: 'none', lineHeight: 1.7 }}
           />
+          </div>
+          <div>
 
           {/* 公開範囲 */}
           <div className="kw-field">
@@ -1008,9 +1013,11 @@ export function Board({
               </div>
             </div>
           )}
+          </div>
+          </div>
         </main>
 
-        <div className="kw-actionbar" style={{ flex: 'none', marginTop: 0, paddingBottom: 16, maxWidth: 672, width: '100%', marginLeft: 'auto', marginRight: 'auto' }}>
+        <div className="kw-actionbar pc-end" style={{ flex: 'none', marginTop: 0, paddingBottom: 16, maxWidth: 672, width: '100%', marginLeft: 'auto', marginRight: 'auto' }}>
           <button type="button" className="kw-btn is-primary" onClick={handleSubmitForm} disabled={cannotSubmit}>
             {submitting && <Loader2 className="animate-spin" />}
             {submitting ? (editingPost ? '更新中...' : '投稿中...') : (editingPost ? '更新' : '投稿')}

@@ -222,6 +222,19 @@ html.pc-layout .kw-sheet > .kw-scroll > .kw-cols > * + *{flex:2 1 0;border-left:
 /* .kw-full の上下の帯や本文に直接付いた横幅の上限(スマホ向け)を、広い窓では外す */
 html.pc-layout .kw-full.is-wide :is(.kw-top,.kw-body,.kw-actionbar){max-width:none !important}
 html.pc-layout .kw-full.is-wide > div{max-width:none !important}
+/* 広い窓の下のボタンは右に寄せ、幅を取りすぎない(.pc-end)。縦に積んだ操作は横1列にして、主のボタンを右端に(.pc-acts) */
+html.pc-layout .kw-actionbar.pc-end{justify-content:flex-end}
+html.pc-layout .kw-actionbar.pc-end > .kw-btn{flex:0 1 260px}
+html.pc-layout .kw-actionbar.pc-acts{flex-direction:row !important;align-items:center}
+html.pc-layout .kw-actionbar.pc-acts > .pc-acts-sub{display:contents !important}
+html.pc-layout .kw-actionbar.pc-acts .kw-btn{flex:0 1 200px !important}
+html.pc-layout .kw-actionbar.pc-acts > .kw-btn.is-primary{order:2}
+html.pc-layout .kw-actionbar.pc-acts .kw-btn.is-danger{order:-1;margin-right:auto}
+/* 中身が少ない詳細の窓は、中身の高さに合わせて画面の中央に置く(.is-fit) */
+html.pc-layout .kw-full.is-fit{margin:auto !important;height:fit-content !important;max-height:calc(100dvh - 56px)}
+/* 長い文章を書く窓: 左の列を窓の高さいっぱいに使い、本文の入力欄を伸ばす(.pc-fill と .pc-grow) */
+html.pc-layout .kw-full .kw-body > .kw-cols.pc-fill{flex:1 0 auto;align-items:stretch}
+html.pc-layout .kw-cols.pc-fill textarea.pc-grow{flex:1 1 auto;height:auto !important;min-height:280px}
 
 /* ===== ボタンのすぐ下に開くメニュー(PcMenuButton)。.kw の画面の中で使う ===== */
 .kw-drop-wrap{position:relative;display:inline-flex;flex:none}
@@ -392,3 +405,17 @@ html.pc-layout .pc-cal-return{animation:kw-back var(--kw-mid) var(--kw-ease) bac
 .pc-sv-grid{display:grid !important;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));align-items:start}
 .pc-set-bar{justify-content:flex-end}
 .pc-set-bar > *{flex:0 1 260px}
+
+/* ===== 通知: PC では右上のベルの下に開くパネル。まわりを押すか Esc で閉じる ===== */
+.pc-notif{position:fixed;inset:0;z-index:60;background:transparent !important;overflow:visible}
+.pc-notif-away{position:absolute;inset:0;width:100%;height:100%;cursor:default}
+.pc-notif-panel{position:absolute;top:64px;right:40px;width:min(520px,calc(100vw - 32px));max-height:calc(100dvh - 88px);display:flex;flex-direction:column;background:var(--kw-bg);color:var(--kw-text);border-radius:24px;box-shadow:0 0 0 1px var(--kw-line),0 18px 48px rgba(21,23,28,.2);overflow:hidden;transform-origin:top right;animation:pc-notif-in .18s var(--kw-ease) both}
+.pc-notif.is-closing .pc-notif-panel{animation:pc-notif-out .15s ease-in both}
+@keyframes pc-notif-in{from{opacity:0;transform:translateY(-8px) scale(.98)}to{opacity:1;transform:none}}
+@keyframes pc-notif-out{from{opacity:1;transform:none}to{opacity:0;transform:translateY(-8px) scale(.98)}}
+.pc-notif-panel > header{flex:none;display:flex;align-items:center;gap:8px;padding:16px 16px 12px 24px}
+.pc-notif-panel > header h2{flex:1;min-width:0;font-size:20px;font-weight:700}
+.pc-notif-list{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:12px;padding:0 16px 16px}
+.pc-notif-list > *{flex:none}
+.pc-notif-act{flex:none;height:32px;padding:0 12px;border-radius:999px;font-size:13px;font-weight:600;color:var(--kw-p);background:var(--kw-soft);white-space:nowrap}
+.pc-notif-act:hover{background:var(--kw-fill)}
