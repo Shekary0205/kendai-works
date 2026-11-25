@@ -9,6 +9,14 @@
       "destination": "/api/schedule-link?token=:token"
     },
     {
+      "source": "/a/:token",
+      "destination": "/api/survey-link?token=:token"
+    },
+    {
+      "source": "/a/:token/",
+      "destination": "/api/survey-link?token=:token"
+    },
+    {
       "source": "/cal/:file",
       "destination": "https://kbqsdmladecqxgejlriq.supabase.co/functions/v1/make-server-04680042/calendar-feed/:file"
     },
