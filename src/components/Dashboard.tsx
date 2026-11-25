@@ -1425,7 +1425,7 @@ export function Dashboard({
   const homeDrive = !isNativeApp() && drivePins.length > 0 && (
                 <section className="kw-sec">
                   <div className="kw-sec-h">
-                    <h2>Drive のピン</h2>
+                    <h2>Google Drive</h2>
                     <button className="kw-btn is-text" style={{ margin: '-8px -4px -8px 0' }} onClick={() => { setDriveInitialItem(null); setMoreSubView('drive'); }}>
                       Drive を開く
                     </button>

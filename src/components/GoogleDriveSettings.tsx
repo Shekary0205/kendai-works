@@ -26,6 +26,8 @@ import { projectId } from '../utils/supabase/info';
 import {
   DriveFile, DrivePin, DRIVE_FOLDER_MIME, driveApi, driveKind, driveViewMode, extractDriveFolderId,
   fetchDriveContent, formatDriveDate, formatDriveSize, openInGoogle, pinToFile, requestDriveNewFilesCheck, saveBlobAs,
+  DRIVE_LIST_FRESH_MS, clearDriveCache, dropDriveListCache, getDriveListCache, prefetchDriveFolders, readDrivePath,
+  readDriveSettingsCache, setDriveListCache, writeDrivePath, writeDriveSettingsCache,
 } from '../utils/driveApi';
 
 interface GoogleDriveSettingsProps {
@@ -42,6 +44,14 @@ interface DriveSettingsState {
   root_folder_id: string;
   root_folder_name?: string;
   root_folder_url?: string;
+}
+
+/** 端末に覚えておく設定 (開いたときにすぐ一覧を出すため) */
+interface CachedDriveSettings {
+  settings: DriveSettingsState | null;
+  serviceAccountConfigured: boolean;
+  canUpload: boolean;
+  inSharedDrive: boolean | null;
 }
 
 type Crumb = { id: string; name: string };
@@ -416,19 +426,29 @@ export function GoogleDriveSettings({
 }: GoogleDriveSettingsProps) {
   const isPc = usePcLayout();
   const isAdmin = currentUserRole === 'admin';
+  // 前に開いたときの設定があれば、それで一覧まですぐ出す (設定は裏で確かめ直す)
+  const [cachedSettings] = useState(() => readDriveSettingsCache<CachedDriveSettings>(organizationId));
+  // ホームのピン・通知から開くときの、行き先までの道すじ (覚えていればルートを経由せずにすぐ出す)
+  const [initialPath] = useState(() => (initialItemId ? readDrivePath(organizationId, initialItemId) : null));
 
   // 設定
-  const [loading, setLoading] = useState(true);
-  const [settings, setSettings] = useState<DriveSettingsState | null>(null);
-  const [saConfigured, setSaConfigured] = useState(true);
+  const [loading, setLoading] = useState(!cachedSettings);
+  const [settings, setSettings] = useState<DriveSettingsState | null>(cachedSettings?.settings || null);
+  const [saConfigured, setSaConfigured] = useState(cachedSettings ? cachedSettings.serviceAccountConfigured : true);
   const [saEmail, setSaEmail] = useState<string | null>(null);
-  const [canUpload, setCanUpload] = useState(true);
-  const [inSharedDrive, setInSharedDrive] = useState<boolean | null>(null);
+  const [canUpload, setCanUpload] = useState(cachedSettings ? cachedSettings.canUpload : true);
+  const [inSharedDrive, setInSharedDrive] = useState<boolean | null>(cachedSettings ? cachedSettings.inSharedDrive : null);
   const [showSettings, setShowSettings] = useState(false);
 
   // 表示
   const [tab, setTab] = useState<Tab>('files');
-  const [crumbs, setCrumbs] = useState<Crumb[]>([]);
+  const [crumbs, setCrumbs] = useState<Crumb[]>(() => {
+    if (initialPath) return initialPath;
+    const root = cachedSettings?.settings;
+    return root?.root_folder_id ? [{ id: root.root_folder_id, name: root.root_folder_name || 'ルート' }] : [];
+  });
+  // ピン・通知の行き先が分からないうちは、ルートの一覧を出さずに待つ (出してから切り替わると落ち着かないため)
+  const [opening, setOpening] = useState(!!initialItemId && !initialPath);
   const [sort, setSort] = useState<Sort>('name');
   const [items, setItems] = useState<DriveFile[]>([]);
   const [nextToken, setNextToken] = useState<string | null>(null);
@@ -436,7 +456,6 @@ export function GoogleDriveSettings({
   const [moreLoading, setMoreLoading] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
   const navToken = useRef(0);
-  const cacheRef = useRef(new Map<string, { files: DriveFile[]; next: string | null }>());
 
   // 検索
   const [searchInput, setSearchInput] = useState('');
@@ -467,42 +486,38 @@ export function GoogleDriveSettings({
   const depth = crumbs.length;
 
   // ---- 読み込み ----
-  const lsKey = (folderId: string, s: Sort) => `kw-drive-cache:${organizationId}:${folderId}:${s}`;
-  const readLs = (folderId: string, s: Sort) => {
-    try { const raw = localStorage.getItem(lsKey(folderId, s)); const v = raw ? JSON.parse(raw) : null; return Array.isArray(v) ? v as DriveFile[] : null; } catch { return null; }
-  };
-  const writeLs = (folderId: string, s: Sort, files: DriveFile[]) => {
-    try { localStorage.setItem(lsKey(folderId, s), JSON.stringify(files.slice(0, 200))); } catch { /* 容量超過など */ }
-  };
-  const clearLs = () => {
-    try { Object.keys(localStorage).filter(k => k.startsWith(`kw-drive-cache:${organizationId}:`)).forEach(k => localStorage.removeItem(k)); } catch { /* ignore */ }
-  };
+  // 中のフォルダを先読みしておく (押したときに通信を待たずに出すため)
+  const prefetchChildren = useCallback((files: DriveFile[], s: Sort) => {
+    const ids = files.filter(f => f.mimeType === DRIVE_FOLDER_MIME).map(f => f.id);
+    if (ids.length > 0) prefetchDriveFolders(organizationId, ids, s);
+  }, [organizationId]);
 
   const loadFolder = useCallback(async (folderId: string, s: Sort, opts: { force?: boolean } = {}) => {
     const my = ++navToken.current;
-    const key = `${folderId}:${s}`;
-    const mem = opts.force ? null : cacheRef.current.get(key);
-    const ls = opts.force || mem ? null : readLs(folderId, s);
-    if (mem) { setItems(mem.files); setNextToken(mem.next); setListLoading(false); }
-    else if (ls) { setItems(ls); setNextToken(null); setListLoading(false); }
+    const cached = opts.force ? null : getDriveListCache(organizationId, folderId, s);
+    if (cached) { setItems(cached.files); setNextToken(cached.next); setListLoading(false); }
     else { setItems([]); setNextToken(null); setListLoading(true); }
     setListError(null);
+    // 読んだばかり (先読みを含む) なら取り直さない
+    if (cached && Date.now() - cached.at < DRIVE_LIST_FRESH_MS) {
+      prefetchChildren(cached.files, s);
+      return;
+    }
     try {
       const json = await driveApi(organizationId, `/drive-list?${new URLSearchParams({ folderId, sort: s })}`);
-      if (my !== navToken.current) return;
       const files = (json.files || []) as DriveFile[];
-      cacheRef.current.set(key, { files, next: json.nextPageToken || null });
-      writeLs(folderId, s, files);
+      setDriveListCache(organizationId, folderId, s, files, json.nextPageToken || null);
+      if (my !== navToken.current) return;
       setItems(files);
       setNextToken(json.nextPageToken || null);
+      prefetchChildren(files, s);
     } catch (e: any) {
       if (my !== navToken.current) return;
-      if (!mem && !ls) { setListError(e?.message || 'ファイル一覧の取得に失敗しました'); setItems([]); }
+      if (!cached) { setListError(e?.message || 'ファイル一覧の取得に失敗しました'); setItems([]); }
     } finally {
       if (my === navToken.current) setListLoading(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [organizationId]);
+  }, [organizationId, prefetchChildren]);
 
   const loadMore = async () => {
     if (!currentFolder || !nextToken || moreLoading) return;
@@ -512,7 +527,7 @@ export function GoogleDriveSettings({
       const json = await driveApi(organizationId, `/drive-list?${new URLSearchParams({ folderId: currentFolder.id, sort, pageToken: nextToken })}`);
       if (my !== navToken.current) return;
       const merged = [...items, ...((json.files || []) as DriveFile[])];
-      cacheRef.current.set(`${currentFolder.id}:${sort}`, { files: merged, next: json.nextPageToken || null });
+      setDriveListCache(organizationId, currentFolder.id, sort, merged, json.nextPageToken || null);
       setItems(merged);
       setNextToken(json.nextPageToken || null);
     } catch (e: any) {
@@ -543,22 +558,35 @@ export function GoogleDriveSettings({
   }, [organizationId]);
 
   const loadSettings = useCallback(async () => {
-    setLoading(true);
+    setLoading(prev => prev || !readDriveSettingsCache(organizationId));
     try {
       const json = await driveApi(organizationId, '/drive-settings');
-      setSaConfigured(!!json.serviceAccountConfigured);
+      const next: CachedDriveSettings = {
+        settings: json.settings || null,
+        serviceAccountConfigured: !!json.serviceAccountConfigured,
+        canUpload: json.canUpload !== false,
+        inSharedDrive: typeof json.inSharedDrive === 'boolean' ? json.inSharedDrive : null,
+      };
+      const prevRoot = readDriveSettingsCache<CachedDriveSettings>(organizationId)?.settings?.root_folder_id;
+      // 別の端末で連携先が変わっていたら、前のフォルダの覚えは使わない
+      if (prevRoot && prevRoot !== next.settings?.root_folder_id) clearDriveCache(organizationId);
+      writeDriveSettingsCache(organizationId, next);
+      setSaConfigured(next.serviceAccountConfigured);
       setSaEmail(json.serviceAccountEmail || null);
-      setCanUpload(json.canUpload !== false);
-      setInSharedDrive(typeof json.inSharedDrive === 'boolean' ? json.inSharedDrive : null);
-      setSettings(json.settings || null);
-      if (json.settings?.root_folder_id) {
-        setCrumbs(prev => (prev.length > 0 && prev[0].id === json.settings.root_folder_id ? prev : [{ id: json.settings.root_folder_id, name: json.settings.root_folder_name || 'ルート' }]));
+      setCanUpload(next.canUpload);
+      setInSharedDrive(next.inSharedDrive);
+      // 中身が同じなら作り直さない (作り直すと、一覧の読み込みがもう一度走るため)
+      setSettings(prev => (prev && next.settings && prev.root_folder_id === next.settings.root_folder_id
+        && prev.root_folder_name === next.settings.root_folder_name && prev.root_folder_url === next.settings.root_folder_url ? prev : next.settings));
+      if (next.settings?.root_folder_id) {
+        const rootId = next.settings.root_folder_id;
+        setCrumbs(prev => (prev.length > 0 && prev[0].id === rootId ? prev : [{ id: rootId, name: next.settings!.root_folder_name || 'ルート' }]));
         requestDriveNewFilesCheck(organizationId);
       } else {
         setCrumbs([]);
       }
     } catch (e: any) {
-      setListError(e?.message || '設定の取得に失敗しました');
+      if (!readDriveSettingsCache(organizationId)) setListError(e?.message || '設定の取得に失敗しました');
     } finally {
       setLoading(false);
     }
@@ -567,8 +595,13 @@ export function GoogleDriveSettings({
   useEffect(() => { loadSettings(); loadPins(); }, [loadSettings, loadPins]);
 
   useEffect(() => {
-    if (currentFolder) loadFolder(currentFolder.id, sort);
-  }, [currentFolder?.id, sort, loadFolder]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (currentFolder && !opening) loadFolder(currentFolder.id, sort);
+  }, [currentFolder?.id, sort, loadFolder, opening]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 開いたフォルダまでの道すじを覚える (次にピンから開くとき、すぐ出すため)
+  useEffect(() => {
+    if (!opening && crumbs.length > 1) writeDrivePath(organizationId, crumbs);
+  }, [crumbs, opening, organizationId]);
 
   useEffect(() => {
     if (tab === 'recent' && settings && recent === null) loadRecent();
@@ -577,8 +610,7 @@ export function GoogleDriveSettings({
   // 上の「更新」ボタン (アプリ全体の再読み込み)
   useEffect(() => {
     const onRefresh = () => {
-      cacheRef.current.clear();
-      clearLs();
+      clearDriveCache(organizationId);
       loadSettings();
       loadPins();
       setRecent(null);
@@ -659,7 +691,7 @@ export function GoogleDriveSettings({
   const jumpTo = (index: number) => setCrumbs(c => c.slice(0, index + 1));
 
   // ID だけ分かっているもの (ホームのピン・通知) を開く: フォルダならそこまでのパンくずを作り、ファイルなら中身を開く
-  const openById = useCallback(async (id: string) => {
+  const openById = useCallback(async (id: string, opts: { quiet?: boolean } = {}) => {
     try {
       const json = await driveApi(organizationId, `/drive-file/${encodeURIComponent(id)}`);
       const f = json.file as DriveFile;
@@ -668,13 +700,17 @@ export function GoogleDriveSettings({
       setSearchInput('');
       setTab('files');
       if (f.mimeType === DRIVE_FOLDER_MIME) {
-        setCrumbs(path.length > 0 ? [...path, { id: f.id, name: f.name }] : [{ id: f.id, name: f.name }]);
+        const nextCrumbs = path.length > 0 ? [...path, { id: f.id, name: f.name }] : [{ id: f.id, name: f.name }];
+        // 覚えていた道すじと同じなら作り直さない (一覧が読み直されないように)
+        setCrumbs(prev => (prev.length === nextCrumbs.length && prev.every((c, i) => c.id === nextCrumbs[i].id && c.name === nextCrumbs[i].name) ? prev : nextCrumbs));
       } else {
-        if (path.length > 0) setCrumbs(path);
+        if (path.length > 0) setCrumbs(prev => (prev.length === path.length && prev.every((c, i) => c.id === path[i].id) ? prev : path));
         setSelected(f);
       }
     } catch (e: any) {
-      kwToast(e?.message || '開けませんでした', 'error');
+      if (!opts.quiet) kwToast(e?.message || '開けませんでした', 'error');
+    } finally {
+      setOpening(false);
     }
   }, [organizationId]);
 
@@ -682,9 +718,11 @@ export function GoogleDriveSettings({
   useEffect(() => {
     if (!initialItemId || !settings || handledInitialRef.current === initialItemId) return;
     handledInitialRef.current = initialItemId;
-    if (initialItemId !== settings.root_folder_id) openById(initialItemId);
+    // 道すじを覚えていたフォルダは、もう出ているので裏で確かめるだけ
+    if (initialItemId !== settings.root_folder_id) openById(initialItemId, { quiet: !!initialPath });
+    else setOpening(false);
     onInitialItemHandled?.();
-  }, [initialItemId, settings, openById, onInitialItemHandled]);
+  }, [initialItemId, settings, openById, onInitialItemHandled, initialPath]);
 
   const openItem = (f: DriveFile) => {
     if (f.mimeType === DRIVE_FOLDER_MIME) {
@@ -785,8 +823,7 @@ export function GoogleDriveSettings({
       kwToast(`${added.length}件を「${folder.name}」に追加しました`);
       // ほかのメンバーへの知らせはまとめて 1 回
       driveApi(organizationId, '/drive-upload/notify', { method: 'POST', body: JSON.stringify({ fileIds: added.map(f => f.id), folderId: folder.id }) }).catch(() => {});
-      cacheRef.current.delete(`${folder.id}:name`);
-      cacheRef.current.delete(`${folder.id}:modified`);
+      dropDriveListCache(organizationId, folder.id);
       setRecent(null);
       if (currentFolder?.id === folder.id) loadFolder(folder.id, sort, { force: true });
     }
@@ -861,7 +898,7 @@ export function GoogleDriveSettings({
   };
 
   let content: React.ReactNode;
-  if (loading && !settings) {
+  if ((loading && !settings) || (opening && settings)) {
     content = <LoadingCard />;
   } else if (!settings) {
     content = (
@@ -992,8 +1029,8 @@ export function GoogleDriveSettings({
       serviceAccountConfigured={saConfigured}
       inSharedDrive={inSharedDrive}
       onSaved={(s, shared) => {
-        cacheRef.current.clear();
-        clearLs();
+        clearDriveCache(organizationId);
+        writeDriveSettingsCache(organizationId, { settings: s, serviceAccountConfigured: true, canUpload: shared, inSharedDrive: shared });
         setSettings(s);
         setInSharedDrive(shared);
         setCanUpload(shared);
@@ -1004,8 +1041,8 @@ export function GoogleDriveSettings({
         loadPins();
       }}
       onDisconnected={() => {
-        cacheRef.current.clear();
-        clearLs();
+        clearDriveCache(organizationId);
+        writeDriveSettingsCache(organizationId, null);
         setSettings(null);
         setCrumbs([]);
         setPins([]);
