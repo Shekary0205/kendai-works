@@ -544,7 +544,7 @@ export function ManualManagement({
         document.body,
       )}
       {isPc ? (
-        <PcPageHead title="マニュアル">
+        <PcPageHead title={<span style={{ whiteSpace: 'nowrap' }}>マニュアル</span>}>
           {canManageCategories && (
             <button className="kw-btn is-tonal is-sm" onClick={() => setShowCategoryModal(true)}><Tag />カテゴリ</button>
           )}
