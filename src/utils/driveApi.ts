@@ -66,6 +66,8 @@ export async function fetchDriveContent(
   mode: 'view' | 'download',
   signal?: AbortSignal,
 ): Promise<{ blob: Blob; name: string; type: string }> {
+  const hit = getCachedDriveContent(organizationId, fileId, mode);
+  if (hit) return { blob: hit.blob, name: hit.name, type: hit.type };
   const res = await driveRaw(organizationId, `/drive-file/${encodeURIComponent(fileId)}/content?mode=${mode}`, { signal });
   if (!res.ok) {
     const json = await res.json().catch(() => ({}));
@@ -76,6 +78,7 @@ export async function fetchDriveContent(
   let name = 'file';
   try { if (rawName) name = decodeURIComponent(rawName); } catch { /* そのまま */ }
   const blob = await res.blob();
+  putCachedDriveContent(organizationId, fileId, mode, { blob, name, type });
   return { blob, name, type };
 }
 
@@ -195,6 +198,185 @@ export function extractDriveFolderId(input: string): string {
 }
 
 /** 新着ファイルの確認をサーバーに頼む (サーバー側で 10 分に 1 回までに絞る。結果は待たない) */
+const _newFilesCheckedAt = new Map<string, number>();
 export function requestDriveNewFilesCheck(organizationId: string) {
+  // 同じ端末から何度も頼まない (ホームと Drive の画面の両方から呼ばれるため)
+  const last = _newFilesCheckedAt.get(organizationId) || 0;
+  if (Date.now() - last < 10 * 60_000) return;
+  _newFilesCheckedAt.set(organizationId, Date.now());
   driveRaw(organizationId, '/drive-new-files/check', { method: 'POST', body: '{}' }).catch(() => { /* 失敗しても画面には関係ない */ });
 }
+
+// ===== 端末に覚えておく分 (開いたフォルダの中身・設定・道すじ・見たファイル) =====
+// フォルダの中身は、一度読んだら (または先読みしたら) 次からはすぐ出し、古くなっていれば裏で取り直す。
+// 画面を閉じても残るよう、メモリに加えて localStorage にも置く (団体・フォルダ・並び順ごと)。
+
+export type DriveSort = 'name' | 'modified';
+export interface DriveListEntry { files: DriveFile[]; next: string | null; at: number }
+
+/** これより新しい中身は、開いても取り直さない (先読み直後の二重取得を避ける) */
+export const DRIVE_LIST_FRESH_MS = 60_000;
+const LS_LIST_PREFIX = 'kw-drive-cache2:';
+const LS_LIST_INDEX = 'kw-drive-cache2-index';
+const LS_LIST_MAX = 60;
+
+const _listMem = new Map<string, DriveListEntry>();
+const listKey = (org: string, folderId: string, sort: DriveSort) => `${org}:${folderId}:${sort}`;
+
+function readIndex(): string[] {
+  try { const v = JSON.parse(localStorage.getItem(LS_LIST_INDEX) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
+}
+function writeIndex(keys: string[]) {
+  try { localStorage.setItem(LS_LIST_INDEX, JSON.stringify(keys)); } catch { /* ignore */ }
+}
+
+export function getDriveListCache(org: string, folderId: string, sort: DriveSort): DriveListEntry | null {
+  const k = listKey(org, folderId, sort);
+  const mem = _listMem.get(k);
+  if (mem) return mem;
+  try {
+    const raw = localStorage.getItem(LS_LIST_PREFIX + k);
+    if (!raw) return null;
+    const v = JSON.parse(raw);
+    if (!v || !Array.isArray(v.files)) return null;
+    // localStorage の分は「続き」の印を持たない (古い印は使えないことがあるため)。取り直しで付く
+    const entry: DriveListEntry = { files: v.files, next: null, at: Number(v.at) || 0 };
+    _listMem.set(k, entry);
+    return entry;
+  } catch { return null; }
+}
+
+export function setDriveListCache(org: string, folderId: string, sort: DriveSort, files: DriveFile[], next: string | null) {
+  const k = listKey(org, folderId, sort);
+  const at = Date.now();
+  _listMem.set(k, { files, next, at });
+  try {
+    localStorage.setItem(LS_LIST_PREFIX + k, JSON.stringify({ files: files.slice(0, 200), at }));
+    // 古いものから捨てて、置く数を抑える
+    const idx = readIndex().filter(x => x !== k);
+    idx.push(k);
+    while (idx.length > LS_LIST_MAX) {
+      const old = idx.shift();
+      if (old) localStorage.removeItem(LS_LIST_PREFIX + old);
+    }
+    writeIndex(idx);
+  } catch { /* 容量超過など。メモリの分は使える */ }
+}
+
+/** フォルダの中身が変わったとき (追加したとき) に、そのフォルダの覚えを捨てる */
+export function dropDriveListCache(org: string, folderId: string) {
+  for (const s of ['name', 'modified'] as DriveSort[]) {
+    const k = listKey(org, folderId, s);
+    _listMem.delete(k);
+    try { localStorage.removeItem(LS_LIST_PREFIX + k); } catch { /* ignore */ }
+  }
+}
+
+/** 団体の覚えを全部捨てる (更新ボタン・連携先の変更) */
+export function clearDriveCache(org: string) {
+  for (const k of Array.from(_listMem.keys())) if (k.startsWith(`${org}:`)) _listMem.delete(k);
+  _contentMem.forEach((_, k) => { if (k.startsWith(`${org}:`)) _contentMem.delete(k); });
+  _contentBytes = Array.from(_contentMem.values()).reduce((a, b) => a + b.blob.size, 0);
+  try {
+    const idx = readIndex();
+    const keep = idx.filter(k => !k.startsWith(`${org}:`));
+    idx.filter(k => k.startsWith(`${org}:`)).forEach(k => localStorage.removeItem(LS_LIST_PREFIX + k));
+    writeIndex(keep);
+    localStorage.removeItem(`kw-drive-paths:${org}`);
+    // 前の版の覚え
+    Object.keys(localStorage).filter(k => k.startsWith(`kw-drive-cache:${org}:`)).forEach(k => localStorage.removeItem(k));
+  } catch { /* ignore */ }
+}
+
+/** 連携の設定 (開いたときにすぐ一覧を出すため。中身は裏で確かめ直す) */
+export function readDriveSettingsCache<T = any>(org: string): T | null {
+  try { const raw = localStorage.getItem(`kw-drive-settings:${org}`); return raw ? JSON.parse(raw) as T : null; } catch { return null; }
+}
+export function writeDriveSettingsCache(org: string, value: unknown | null) {
+  try {
+    if (value == null) localStorage.removeItem(`kw-drive-settings:${org}`);
+    else localStorage.setItem(`kw-drive-settings:${org}`, JSON.stringify(value));
+  } catch { /* ignore */ }
+}
+
+/** フォルダまでの道すじ (ホームのピンからフォルダを開くとき、ルートを経由せずにすぐ出すため) */
+type Crumb = { id: string; name: string };
+export function readDrivePath(org: string, folderId: string): Crumb[] | null {
+  try {
+    const m = JSON.parse(localStorage.getItem(`kw-drive-paths:${org}`) || '{}');
+    const v = m?.[folderId];
+    return Array.isArray(v) && v.length > 0 ? v : null;
+  } catch { return null; }
+}
+export function writeDrivePath(org: string, crumbs: Crumb[]) {
+  if (crumbs.length === 0) return;
+  const id = crumbs[crumbs.length - 1].id;
+  try {
+    const key = `kw-drive-paths:${org}`;
+    const m = JSON.parse(localStorage.getItem(key) || '{}') || {};
+    delete m[id];
+    m[id] = crumbs;
+    const keys = Object.keys(m);
+    for (let i = 0; i < keys.length - 200; i++) delete m[keys[i]];
+    localStorage.setItem(key, JSON.stringify(m));
+  } catch { /* ignore */ }
+}
+
+/** 中のフォルダを先読みする (まとめて 1 回の通信)。覚えが新しいものは読まない */
+const _prefetching = new Set<string>();
+export async function prefetchDriveFolders(org: string, folderIds: string[], sort: DriveSort) {
+  const now = Date.now();
+  const ids = folderIds.filter(id => {
+    const c = getDriveListCache(org, id, sort);
+    return !(c && now - c.at < 5 * 60_000) && !_prefetching.has(listKey(org, id, sort));
+  }).slice(0, 8);
+  if (ids.length === 0) return;
+  ids.forEach(id => _prefetching.add(listKey(org, id, sort)));
+  try {
+    const json = await driveApi<{ lists: Record<string, { files: DriveFile[]; nextPageToken: string | null }> }>(
+      org, `/drive-list-batch?${new URLSearchParams({ folderIds: ids.join(','), sort })}`,
+    );
+    for (const [id, l] of Object.entries(json.lists || {})) {
+      // 先読みしている間に開いて取り直した分があれば、そちらを優先する
+      const cur = _listMem.get(listKey(org, id, sort));
+      if (cur && cur.at > now) continue;
+      setDriveListCache(org, id, sort, l.files || [], l.nextPageToken || null);
+    }
+  } catch { /* 先読みは失敗しても困らない (開いたときに読む) */ } finally {
+    ids.forEach(id => _prefetching.delete(listKey(org, id, sort)));
+  }
+}
+
+// 見たファイルの中身 (同じファイルをもう一度開いたときにすぐ出す)。メモリだけ、合計 60MB・10 分まで
+const CONTENT_MEM_MAX_BYTES = 60 * 1024 * 1024;
+const CONTENT_TTL_MS = 10 * 60_000;
+const _contentMem = new Map<string, { blob: Blob; name: string; type: string; at: number }>();
+let _contentBytes = 0;
+export function getCachedDriveContent(org: string, fileId: string, mode: string) {
+  const k = `${org}:${fileId}:${mode}`;
+  const v = _contentMem.get(k);
+  if (!v) return null;
+  if (Date.now() - v.at > CONTENT_TTL_MS) { _contentMem.delete(k); _contentBytes -= v.blob.size; return null; }
+  return v;
+}
+export function putCachedDriveContent(org: string, fileId: string, mode: string, v: { blob: Blob; name: string; type: string }) {
+  if (v.blob.size > CONTENT_MEM_MAX_BYTES / 3) return;
+  const k = `${org}:${fileId}:${mode}`;
+  const old = _contentMem.get(k);
+  if (old) { _contentMem.delete(k); _contentBytes -= old.blob.size; }
+  _contentMem.set(k, { ...v, at: Date.now() });
+  _contentBytes += v.blob.size;
+  while (_contentBytes > CONTENT_MEM_MAX_BYTES && _contentMem.size > 0) {
+    const [ok, ov] = _contentMem.entries().next().value as [string, { blob: Blob }];
+    _contentMem.delete(ok);
+    _contentBytes -= ov.blob.size;
+  }
+}
+
+// 前の版の覚え (kw-drive-cache:…) は使わなくなったので、一度だけ片付ける
+try {
+  if (typeof localStorage !== 'undefined' && !localStorage.getItem('kw-drive-cache-v1-cleared')) {
+    Object.keys(localStorage).filter(k => k.startsWith('kw-drive-cache:')).forEach(k => localStorage.removeItem(k));
+    localStorage.setItem('kw-drive-cache-v1-cleared', '1');
+  }
+} catch { /* ignore */ }

@@ -8351,16 +8351,20 @@ async function driveContext(
   // 重大操作 (設定の変更) はログアウト・削除済みのセッションを即時に拒否するため Auth サーバーで検証する
   const { data: { user } } = opts.fresh ? await getAuthUserFresh(accessToken) : await supabase.auth.getUser(accessToken);
   if (!user) return { res: c.json({ error: 'Unauthorized' }, 401) };
-  const { data: membership } = await supabase
-    .from('organization_members').select('role').eq('user_id', user.id)
-    .eq('organization_id', organizationId).maybeSingle();
+  // メンバー確認と設定の取得は同時に (どちらも結果を見てから使う)
+  const [{ data: membership }, settingsRes] = await Promise.all([
+    supabase
+      .from('organization_members').select('role').eq('user_id', user.id)
+      .eq('organization_id', organizationId).maybeSingle(),
+    opts.needSettings
+      ? supabase.from('organization_drive_settings').select('*').eq('organization_id', organizationId).maybeSingle()
+      : Promise.resolve({ data: null }),
+  ]);
   if (!membership) return { res: c.json({ error: 'メンバーではありません' }, 403) };
   if (opts.admin && membership.role !== 'admin') return { res: c.json({ error: '管理者権限が必要です' }, 403) };
   let settings: any = null;
   if (opts.needSettings) {
-    const { data } = await supabase
-      .from('organization_drive_settings').select('*')
-      .eq('organization_id', organizationId).maybeSingle();
+    const data = (settingsRes as any).data;
     if (!data?.root_folder_id) return { res: c.json({ error: 'Drive 連携が設定されていません' }, 400) };
     if (!getGoogleServiceAccount()) {
       return { res: c.json({ error: 'Drive 連携の準備ができていません。管理者に連絡してください' }, 500) };
@@ -8753,6 +8757,49 @@ app.delete("/make-server-04680042/organizations/:organizationId/drive-settings",
   }
 });
 
+// フォルダの中身を Drive から 1 ページ取る (団体ルートの中かの確認は呼ぶ側で済ませる)。
+// ルートが共有ドライブの中なら、そのドライブだけを探す (corpora=drive)。全ドライブ (allDrives) を
+// 対象にするより Google 側の処理が軽い。サービスアカウントがフォルダ単位でしか共有されておらず
+// ドライブとして見えない (403/404) ときは allDrives でやり直す。
+async function listDriveFolderPage(
+  folderId: string,
+  rootFolderId: string,
+  sort: 'name' | 'modified',
+  pageToken = '',
+): Promise<{ files: any[]; nextPageToken: string | null } | { apiError: Response }> {
+  const rootInfo = await getDriveParentInfo(rootFolderId);
+  const rootDriveId = rootInfo !== 'error' && rootInfo !== 'notfound' ? rootInfo.driveId : null;
+  const build = (useDrive: boolean) => {
+    const params = new URLSearchParams({
+      q: `'${escapeDriveQueryValue(folderId)}' in parents and trashed = false`,
+      pageSize: '100',
+      supportsAllDrives: 'true',
+      includeItemsFromAllDrives: 'true',
+      fields: `nextPageToken,files(${DRIVE_FILE_FIELDS})`,
+      orderBy: sort === 'modified' ? 'folder,modifiedTime desc' : 'folder,name',
+    });
+    if (useDrive && rootDriveId) {
+      params.set('corpora', 'drive');
+      params.set('driveId', rootDriveId);
+    } else {
+      params.set('corpora', 'allDrives');
+    }
+    if (pageToken) params.set('pageToken', pageToken);
+    return params;
+  };
+  let res = await driveFetch(`/files?${build(!!rootDriveId).toString()}`);
+  if (!res.ok && rootDriveId && !pageToken && (res.status === 403 || res.status === 404)) {
+    await res.text().catch(() => '');
+    res = await driveFetch(`/files?${build(false).toString()}`);
+  }
+  if (!res.ok) return { apiError: res };
+  const data = await res.json();
+  const files = Array.isArray(data.files) ? data.files : [];
+  // 一覧に含まれるサブフォルダの親情報をキャッシュしておく (次にそのフォルダへ入るときの判定用)
+  primeDriveParentCache(files);
+  return { files, nextPageToken: data.nextPageToken || null };
+}
+
 // フォルダの中身の一覧
 // クエリ: folderId (省略時は団体のルート)、pageToken (続き)、sort (name | modified)
 app.get("/make-server-04680042/organizations/:organizationId/drive-list", async (c) => {
@@ -8766,34 +8813,64 @@ app.get("/make-server-04680042/organizations/:organizationId/drive-list", async 
     const sort = c.req.query('sort') === 'modified' ? 'modified' : 'name';
 
     // 団体のルートフォルダの中のフォルダだけ一覧できる (他団体の Drive を覗けないように)
-    const scope = await checkDriveItemInsideRoot(folderId, settings.root_folder_id);
+    // ルートの所属ドライブ (一覧の corpora に使う) も同時に引いておく
+    const [scope] = await Promise.all([
+      checkDriveItemInsideRoot(folderId, settings.root_folder_id),
+      getDriveParentInfo(settings.root_folder_id),
+    ]);
     if (scope !== 'inside') return driveOutsideRootResponse(c, scope);
 
-    const params = new URLSearchParams({
-      q: `'${escapeDriveQueryValue(folderId)}' in parents and trashed = false`,
-      pageSize: '100',
-      supportsAllDrives: 'true',
-      includeItemsFromAllDrives: 'true',
-      corpora: 'allDrives',
-      fields: `nextPageToken,files(${DRIVE_FILE_FIELDS})`,
-      orderBy: sort === 'modified' ? 'folder,modifiedTime desc' : 'folder,name',
-    });
-    if (pageToken) params.set('pageToken', pageToken);
-
-    const res = await driveFetch(`/files?${params.toString()}`);
-    if (!res.ok) return await driveApiError(c, res, 'list');
-    const data = await res.json();
-    const files = Array.isArray(data.files) ? data.files : [];
-    // 一覧に含まれるサブフォルダの親情報をキャッシュしておく (次にそのフォルダへ入るときの判定用)
-    primeDriveParentCache(files);
-    const uploaders = await driveUploaderNames(supabase, organizationId, files.map((f: any) => f.id));
+    const page = await listDriveFolderPage(folderId, settings.root_folder_id, sort, pageToken);
+    if ('apiError' in page) return await driveApiError(c, page.apiError, 'list');
+    const uploaders = await driveUploaderNames(supabase, organizationId, page.files.map((f: any) => f.id));
     return c.json({
       success: true,
-      files: files.map((f: any) => toClientDriveFile(f, uploaders)),
-      nextPageToken: data.nextPageToken || null,
+      files: page.files.map((f: any) => toClientDriveFile(f, uploaders)),
+      nextPageToken: page.nextPageToken,
     });
   } catch (error: any) {
     console.error('Drive list error:', error);
+    return c.json({ error: 'ファイル一覧の取得に失敗しました' }, 500);
+  }
+});
+
+// 複数のフォルダの中身 (1 ページ目) をまとめて返す。画面が、いま開いているフォルダの中のフォルダを
+// 先に読んでおき、押したときにすぐ出せるようにするため。認証と設定の確認は 1 回で済む。
+// クエリ: folderIds (カンマ区切り、8 件まで)、sort (name | modified)
+// 応答: { lists: { [folderId]: { files, nextPageToken } } } (範囲外・取れなかったフォルダは入れない)
+const DRIVE_BATCH_MAX_FOLDERS = 8;
+app.get("/make-server-04680042/organizations/:organizationId/drive-list-batch", async (c) => {
+  try {
+    const r = await driveContext(c, { needSettings: true });
+    if (r.res) return r.res;
+    const { supabase, organizationId, settings } = r.ctx;
+    const sort = c.req.query('sort') === 'modified' ? 'modified' : 'name';
+    const ids = Array.from(new Set(String(c.req.query('folderIds') || '').split(',').map(s => s.trim()).filter(s => /^[A-Za-z0-9_-]{1,200}$/.test(s))))
+      .slice(0, DRIVE_BATCH_MAX_FOLDERS);
+    if (ids.length === 0) return c.json({ success: true, lists: {} });
+    const budget: DriveLookupBudget = { remaining: 20 };
+    const pages = await mapWithConcurrency(ids, 4, async (id) => {
+      try {
+        if ((await checkDriveItemInsideRoot(id, settings.root_folder_id, budget)) !== 'inside') return null;
+        const page = await listDriveFolderPage(id, settings.root_folder_id, sort);
+        if ('apiError' in page) {
+          await page.apiError.text().catch(() => '');
+          return null;
+        }
+        return page;
+      } catch {
+        return null;
+      }
+    });
+    const uploaders = await driveUploaderNames(supabase, organizationId, pages.flatMap(p => (p ? p.files.map((f: any) => f.id) : [])));
+    const lists: Record<string, { files: any[]; nextPageToken: string | null }> = {};
+    ids.forEach((id, i) => {
+      const p = pages[i];
+      if (p) lists[id] = { files: p.files.map((f: any) => toClientDriveFile(f, uploaders)), nextPageToken: p.nextPageToken };
+    });
+    return c.json({ success: true, lists });
+  } catch (error: any) {
+    console.error('Drive list batch error:', error);
     return c.json({ error: 'ファイル一覧の取得に失敗しました' }, 500);
   }
 });
