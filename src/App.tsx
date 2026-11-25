@@ -953,6 +953,21 @@ export default function App() {
     setCurrentScreen('passwordReset');
   };
 
+  // 管理者設定で団体名を変えた: 開いている団体と、端末に覚えている団体一覧の名前を直す
+  const handleOrganizationRenamed = (organizationId: string, name: string) => {
+    if (userData) {
+      setUserDataCached({
+        ...userData,
+        organizations: userData.organizations.map(org => (org.id === organizationId ? { ...org, name } : org)),
+      });
+    }
+    if (selectedOrganization?.id === organizationId) {
+      const next = { ...selectedOrganization, name };
+      setSelectedOrganization(next);
+      try { localStorage.setItem('selectedOrganization', JSON.stringify(next)); } catch { /* ignore */ }
+    }
+  };
+
   // プッシュ通知からのナビゲーション処理（団体切り替え対応）
   const handleNotificationFromOutside = useCallback((link: string, orgId?: string) => {
     if (orgId && selectedOrganization?.id !== orgId) {
@@ -1206,6 +1221,7 @@ export default function App() {
           onPasswordReset={handlePasswordReset}
           onOrganizationJoined={handleOrganizationJoined}
           onLeftOrganization={handleOrganizationRemoved}
+          onOrganizationRenamed={handleOrganizationRenamed}
           pendingNotificationLink={pendingNotificationLink}
           onClearPendingNotificationLink={() => setPendingNotificationLink(null)}
         />

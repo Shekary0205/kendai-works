@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X, Target, Calendar, Trash2, AlertTriangle, Link, Palette, Check, ChevronLeft, ChevronRight, FileText, Shield, RefreshCw, Download, CalendarPlus } from 'lucide-react';
+import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X, Target, Calendar, Trash2, AlertTriangle, Link, Palette, Check, ChevronLeft, ChevronRight, FileText, Shield, RefreshCw, Download, CalendarPlus, LayoutGrid } from 'lucide-react';
 import { compressImage, AVATAR_OPTIONS } from '../utils/imageCompress';
 import { createPortal } from 'react-dom';
 import { ThemeId, applyTheme, getAppliedTheme, saveUserTheme, getAvailableThemes, subscribeTheme, markThemeChosen } from '../utils/theme';
@@ -24,8 +24,10 @@ import { usePcLayout } from '../hooks/usePcLayout';
 import { PcPageHead, pcWide } from './PcPageHead';
 import { OrgIcon } from './OrgIcon';
 import { ConfirmDialog } from './ConfirmDialog';
+import { kwToast } from '../utils/kwToast';
 import { CalendarFeedSettings } from './CalendarFeedSettings';
 import { JoinApprovalSetting } from './JoinApprovalSetting';
+import { DepartmentManagement } from './DepartmentManagement';
 import { makeOrgIconDataUrl, uploadOrgIcon, deleteOrgIcon, useOrgIcon } from '../utils/orgIcon';
 
 interface Organization {
@@ -45,7 +47,7 @@ interface DeleteRequest {
   status: 'pending' | 'ready';
 }
 
-type SettingsPage = 'profile' | 'theme' | 'orgs' | 'goal' | 'busy' | 'notify' | 'join' | 'calendar';
+type SettingsPage = 'profile' | 'theme' | 'timetable' | 'orgs' | 'goal' | 'busy' | 'notify' | 'join' | 'calendar' | 'orgInfo' | 'invite';
 
 interface SettingsProps {
   organizationName: string;
@@ -61,6 +63,14 @@ interface SettingsProps {
   onOrganizationDeleted?: () => void;
   // Settings 内のモーダル (時間割など) が開閉した際に親へ通知 (タブバー非表示など)
   onModalOpenChange?: (open: boolean) => void;
+  /** 管理者設定: 団体名を変えたあとに呼ぶ (端末に覚えている団体名も直す) */
+  onOrganizationRenamed?: (name: string) => void;
+  /** 管理者設定: 年度の画面を開く。fiscalLabel は行の右に出す「2026年度」など */
+  onOpenFiscalYear?: () => void;
+  fiscalLabel?: string;
+  /** 管理者設定: 開いたときに最初に出すページ（メンバー管理の「メンバーを招待」から） */
+  initialPage?: 'invite' | null;
+  onInitialPageUsed?: () => void;
 }
 
 export function Settings({
@@ -75,6 +85,11 @@ export function Settings({
   onProfileUpdated,
   onOrganizationDeleted,
   onModalOpenChange,
+  onOrganizationRenamed,
+  onOpenFiscalYear,
+  fiscalLabel,
+  initialPage,
+  onInitialPageUsed,
 }: SettingsProps) {
   const [userName, setUserName] = useState(currentUser);
   // 団体アイコン (管理者設定)
@@ -124,9 +139,9 @@ export function Settings({
   // 機能別の通知オン/オフ設定
   const NOTIF_FEATURES: { key: string; label: string }[] = [
     { key: 'board', label: 'ボード（投稿・コメント）' },
-    { key: 'schedule', label: 'スケジュール（イベント参加）' },
+    { key: 'schedule', label: 'スケジュール（予定への参加）' },
     { key: 'task', label: 'タスク（割り当て・コメント）' },
-    { key: 'project', label: 'プロジェクト（割り当て・コメント）' },
+    { key: 'project', label: '案件（割り当て・コメント）' },
     { key: 'accounting', label: '会計（申請・承認・精算）' },
     { key: 'manual', label: 'マニュアル' },
     { key: 'member', label: 'メンバー（加入・権限変更）' },
@@ -252,17 +267,17 @@ export function Settings({
       );
       const result = await res.json().catch(() => ({}));
       if (!res.ok) {
-        alert(result.error || 'アカウントの削除に失敗しました');
+        kwToast(result.error || 'アカウントの削除に失敗しました', 'error');
         setIsDeletingAccount(false);
         return;
       }
-      alert('アカウントを削除しました。ご利用ありがとうございました。');
+      kwToast('アカウントを削除しました。ご利用ありがとうございました。');
       await supabase.auth.signOut().catch(() => {});
       try { localStorage.clear(); } catch {}
       window.location.href = '/';
     } catch (e) {
       console.error('Failed to delete account:', e);
-      alert('アカウント削除中にエラーが発生しました');
+      kwToast('アカウント削除中にエラーが発生しました', 'error');
       setIsDeletingAccount(false);
     }
   };
@@ -277,7 +292,28 @@ export function Settings({
   const [isSavingGoals, setIsSavingGoals] = useState(false);
 
   // 時間割機能
-  const [showTimetable, setShowTimetable] = useState(false);
+  // 設定の各ページ。スマホは全画面のページ、PC は右側に出す (pcPage)
+  const [page, setPage] = useState<SettingsPage | null>(null);
+  const lastPageRef = useRef<SettingsPage | null>(null);
+  const [pcPage, setPcPage] = useState<SettingsPage>(mode === 'admin' ? 'orgInfo' : 'profile');
+  // 管理者設定: 部門管理を開いているか・団体名の変更
+  const [showDepartments, setShowDepartments] = useState(false);
+  useBackButtonClose(showDepartments, () => setShowDepartments(false));
+  const [orgNameInput, setOrgNameInput] = useState(organizationName);
+  const [isSavingOrgName, setIsSavingOrgName] = useState(false);
+  useEffect(() => { setOrgNameInput(organizationName); }, [organizationName]);
+  // メンバー管理の「メンバーを招待」から開いたときは、最初から「参加と招待」を出す
+  useEffect(() => {
+    if (mode !== 'admin' || !initialPage) return;
+    setPcPage(initialPage);
+    if (!window.matchMedia('(min-width: 1024px)').matches) { lastPageRef.current = initialPage; setPage(initialPage); }
+    onInitialPageUsed?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // パスワード変更の確認窓と、送り先のメールアドレス
+  const [showPwConfirm, setShowPwConfirm] = useState(false);
+  const [accountEmail, setAccountEmail] = useState('');
+  const showTimetable = page === 'timetable';
   const [timetable, setTimetable] = useState<{ [key: string]: string }>({});
   const [isSavingTimetable, setIsSavingTimetable] = useState(false);
   const [editingCell, setEditingCell] = useState<string | null>(null);
@@ -296,10 +332,7 @@ export function Settings({
   // 団体削除機能
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   // モーダル開閉アニメーション
-  const timetableModal = useAnimatedModal(showTimetable, () => setShowTimetable(false));
   // 新デザイン: 設定の各ページ（全画面）。戻るボタンでも閉じる
-  const [page, setPage] = useState<SettingsPage | null>(null);
-  const lastPageRef = useRef<SettingsPage | null>(null);
   const pageModal = useAnimatedModal(page !== null, () => setPage(null));
   const deleteOrgModal = useAnimatedModal(showDeleteModal, () => setShowDeleteModal(false));
   const [deleteRequest, setDeleteRequest] = useState<DeleteRequest | null>(null);
@@ -326,7 +359,7 @@ export function Settings({
       setArchivedYears(years);
     } catch (error) {
       console.error('Accounting archive export error:', error);
-      alert('会計の控えを書き出せませんでした。通信の状態を確かめて、もう一度お試しください');
+      kwToast('会計の控えを書き出せませんでした。通信の状態を確かめて、もう一度お試しください', 'error');
     } finally {
       setArchiveProgress(null);
     }
@@ -361,17 +394,6 @@ export function Settings({
   const isAdmin = currentUserRole === 'admin';
   const supabase = createClient();
 
-  // モーダル表示中は背景スクロールを無効化
-  useEffect(() => {
-    if (showTimetable) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = '';
-    }
-    return () => {
-      document.body.style.overflow = '';
-    };
-  }, [showTimetable]);
 
   // プロフィール情報を取得
   useEffect(() => {
@@ -493,15 +515,15 @@ export function Settings({
           // 無効化
           await removeFCMTokenFromServer();
           setPushNotificationEnabled(false);
-          alert('プッシュ通知を無効にしました');
+          kwToast('プッシュ通知をオフにしました');
         } else {
           // 有効化
           const ok = await initializeNativePushNotifications(currentUserId);
           if (ok) {
             setPushNotificationEnabled(true);
-            alert('プッシュ通知を有効にしました');
+            kwToast('プッシュ通知をオンにしました');
           } else {
-            alert('プッシュ通知の設定に失敗しました。端末の設定で通知が許可されているか確認してください。');
+            kwToast('プッシュ通知の設定に失敗しました。端末の設定で通知が許可されているか確認してください。', 'error');
           }
         }
         return;
@@ -513,14 +535,14 @@ export function Settings({
         const success = await unsubscribeFromPushNotificationsForAllOrganizations(currentUserId);
         if (success) {
           setPushNotificationEnabled(false);
-          alert('プッシュ通知を無効にしました（全ての団体）');
+          kwToast('プッシュ通知をオフにしました');
         }
       } else {
         // 有効化（全団体に対して）
         const permission = await requestNotificationPermission();
 
         if (permission === 'denied') {
-          alert('通知がブロックされています。ブラウザの設定から通知を許可してください。');
+          kwToast('通知がブロックされています。ブラウザの設定から通知を許可してください。', 'error');
           return;
         }
 
@@ -528,15 +550,15 @@ export function Settings({
           const subscription = await subscribeToPushNotificationsForAllOrganizations(currentUserId);
           if (subscription) {
             setPushNotificationEnabled(true);
-            alert('プッシュ通知を有効にしました（全ての団体）');
+            kwToast('プッシュ通知をオンにしました');
           } else {
-            alert('プッシュ通知の設定に失敗しました');
+            kwToast('プッシュ通知の設定に失敗しました', 'error');
           }
         }
       }
     } catch (error) {
       console.error('Push notification toggle error:', error);
-      alert('プッシュ通知の設定に失敗しました');
+      kwToast('プッシュ通知の設定に失敗しました', 'error');
     } finally {
       setIsTogglingPush(false);
     }
@@ -556,7 +578,7 @@ export function Settings({
 
   const handleSaveProfile = async () => {
     if (!userName.trim()) {
-      alert('名前を入力してください');
+      kwToast('名前を入力してください', 'error');
       return;
     }
 
@@ -564,7 +586,7 @@ export function Settings({
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) {
-        alert('ログインセッションが切れています。再度ログインしてください。');
+        kwToast('ログインセッションが切れています。再度ログインしてください。', 'error');
         return;
       }
 
@@ -596,17 +618,17 @@ export function Settings({
 
       const result = await response.json();
       if (response.ok && result.success) {
-        alert('プロフィールを保存しました');
+        kwToast('プロフィールを保存しました');
         setProfileImageFile(null);
         if (onProfileUpdated) {
           onProfileUpdated(result.name, result.profileImageUrl);
         }
       } else {
-        alert(result.error || 'プロフィールの保存に失敗しました');
+        kwToast(result.error || 'プロフィールの保存に失敗しました', 'error');
       }
     } catch (error) {
       console.error('Profile save error:', error);
-      alert('プロフィールの保存に失敗しました');
+      kwToast('プロフィールの保存に失敗しました', 'error');
     } finally {
       setIsSavingProfile(false);
     }
@@ -642,12 +664,49 @@ export function Settings({
     }
   };
 
+  const openPasswordReset = () => {
+    if (isResettingPassword) return;
+    setShowPwConfirm(true);
+    supabase.auth.getSession().then(({ data }) => setAccountEmail(data.session?.user?.email || '')).catch(() => {});
+  };
+
+  // 団体名の変更（管理者のみ）。メンバー全員の団体名・招待コードに入っている団体名もサーバーで直す
+  const handleRenameOrganization = async () => {
+    const name = orgNameInput.trim();
+    if (!name || name === organizationName || isSavingOrgName) return;
+    setIsSavingOrgName(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) {
+        kwToast('ログインセッションが切れています。再度ログインしてください。', 'error');
+        return;
+      }
+      const res = await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${encodeURIComponent(organizationId)}/name`, {
+        method: 'PUT',
+        headers: { 'Authorization': `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      });
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok || !result.success) {
+        kwToast(result.error || '団体名を変えられませんでした', 'error');
+        return;
+      }
+      onOrganizationRenamed?.(result.name || name);
+      kwToast('団体名を変えました');
+    } catch (e) {
+      console.error('Rename organization error:', e);
+      kwToast('団体名を変えられませんでした', 'error');
+    } finally {
+      setIsSavingOrgName(false);
+    }
+  };
+
   const handlePasswordReset = async () => {
     setIsResettingPassword(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) {
-        alert('ログインセッションが切れています。再度ログインしてください。');
+        kwToast('ログインセッションが切れています。再度ログインしてください。', 'error');
         return;
       }
 
@@ -663,18 +722,18 @@ export function Settings({
 
       const result = await response.json();
       if (response.ok && result.success) {
-        alert('パスワードリセットメールを送信しました。メールに記載されたリンクからパスワードを再設定してください。\n\nセキュリティのため、ログアウトします。');
+        kwToast('パスワード変更のメールを送りました。メールのリンクから新しいパスワードを決めてください', 'info', 7000);
         // セキュリティのためログアウト（onAuthStateChangeでログイン画面に遷移）
         // この端末の Web Push 購読から自分の分を外してからサインアウトする（失敗してもログアウトは続ける）
         await cleanupWebPushOnLogout(3000, currentUserId);
         const { error: signOutError } = await supabase.auth.signOut();
         if (signOutError) discardWebPushPendingLogout();
       } else {
-        alert(result.error || 'パスワードリセットに失敗しました');
+        kwToast(result.error || 'メールを送れませんでした。時間をおいてお試しください', 'error');
       }
     } catch (error) {
       console.error('Password reset error:', error);
-      alert('パスワードリセットに失敗しました');
+      kwToast('メールを送れませんでした。時間をおいてお試しください', 'error');
     } finally {
       setIsResettingPassword(false);
     }
@@ -686,7 +745,7 @@ export function Settings({
       const { data: { session } } = await supabase.auth.getSession();
 
       if (!session) {
-        alert('ログインセッションが切れています。再度ログインしてください。');
+        kwToast('ログインセッションが切れています。再度ログインしてください。', 'error');
         return;
       }
 
@@ -705,7 +764,7 @@ export function Settings({
       const result = await response.json();
 
       if (!response.ok) {
-        alert(`エラー: ${result.error}`);
+        kwToast(result.error || 'うまくいきませんでした', 'error');
         return;
       }
 
@@ -720,10 +779,10 @@ export function Settings({
         ...inviteCodes
       ]);
 
-      alert(`招待コードを生成しました: ${result.inviteCode}`);
+      kwToast(`招待コード ${result.inviteCode} を作りました`);
     } catch (error) {
       console.error('Invite code generation error:', error);
-      alert('招待コードの生成に失敗しました');
+      kwToast('招待コードの生成に失敗しました', 'error');
     } finally {
       setIsGeneratingCode(false);
     }
@@ -751,14 +810,14 @@ export function Settings({
   const handleSetPermanentCode = async () => {
     const code = permanentCodeInput.trim().toUpperCase();
     if (!/^[A-Z0-9]{4,12}$/.test(code)) {
-      alert('招待コードは英数字4〜12文字で入力してください');
+      kwToast('招待コードは英数字4〜12文字で入力してください', 'error');
       return;
     }
     setSettingPermanent(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) {
-        alert('ログインセッションが切れています。再度ログインしてください。');
+        kwToast('ログインセッションが切れています。再度ログインしてください。', 'error');
         return;
       }
       const response = await fetch(
@@ -776,13 +835,13 @@ export function Settings({
       if (response.ok && result.success) {
         setPermanentCodeInput('');
         await fetchInviteCodes();
-        alert(`無期限の招待コードを「${result.inviteCode}」に設定しました`);
+        kwToast(`無期限の招待コードを「${result.inviteCode}」に設定しました`);
       } else {
-        alert(result.error || '招待コードの設定に失敗しました');
+        kwToast(result.error || '招待コードの設定に失敗しました', 'error');
       }
     } catch (error) {
       console.error('Set permanent invite code error:', error);
-      alert('招待コードの設定に失敗しました');
+      kwToast('招待コードの設定に失敗しました', 'error');
     } finally {
       setSettingPermanent(false);
     }
@@ -826,7 +885,7 @@ export function Settings({
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) {
-        alert('ログインセッションが切れています。再度ログインしてください。');
+        kwToast('ログインセッションが切れています。再度ログインしてください。', 'error');
         return;
       }
 
@@ -844,7 +903,7 @@ export function Settings({
 
       const result = await response.json();
       if (!response.ok) {
-        alert(`エラー: ${result.error}`);
+        kwToast(result.error || 'うまくいきませんでした', 'error');
         return;
       }
 
@@ -860,29 +919,34 @@ export function Settings({
       if (copied) {
         setCopiedLink(result.token);
         setTimeout(() => setCopiedLink(null), 3000);
-        alert('招待リンクを生成しクリップボードにコピーしました！');
+        kwToast('招待リンクを作ってコピーしました');
       } else {
-        alert('招待リンクを生成しました。下のリンクからコピーしてください。');
+        kwToast('招待リンクを作りました。下の「コピー」で写せます');
       }
     } catch (error) {
       console.error('Invite link generation error:', error);
-      alert('招待リンクの生成に失敗しました');
+      kwToast('招待リンクの生成に失敗しました', 'error');
     } finally {
       setIsGeneratingLink(false);
     }
   };
 
   // 無期限(永続)招待リンクの生成（団体ごとに1つ・何度でも使用可）
-  const handleGeneratePermanentLink = async () => {
+  const [showRegenLinkConfirm, setShowRegenLinkConfirm] = useState(false);
+  // 既存の無期限リンクがある場合は、作り直しの確認窓を出す（古いリンクは使えなくなる）
+  const requestPermanentLink = () => {
     if (isGeneratingPermanentLink) return;
-    // 既存の無期限リンクがある場合は再生成の確認（古いリンクは無効になる）
-    const existing = inviteLinks.find((l: any) => l.permanent);
-    if (existing && !confirm('現在の無期限リンクは無効になり、新しいリンクが発行されます。続行しますか？')) return;
+    if (inviteLinks.some((l: any) => l.permanent)) setShowRegenLinkConfirm(true);
+    else handleGeneratePermanentLink();
+  };
+  const handleGeneratePermanentLink = async () => {
+    setShowRegenLinkConfirm(false);
+    if (isGeneratingPermanentLink) return;
     setIsGeneratingPermanentLink(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) {
-        alert('ログインセッションが切れています。再度ログインしてください。');
+        kwToast('ログインセッションが切れています。再度ログインしてください。', 'error');
         return;
       }
       const response = await fetch(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/invite-links/generate-permanent`, {
@@ -895,7 +959,7 @@ export function Settings({
       });
       const result = await response.json();
       if (!response.ok || !result.success) {
-        alert(`エラー: ${result.error || '招待リンクの生成に失敗しました'}`);
+        kwToast(result.error || '招待リンクの生成に失敗しました', 'error');
         return;
       }
       // 一覧を更新（既存の無期限リンクを差し替え、一時リンクは保持）
@@ -908,13 +972,13 @@ export function Settings({
       if (copied) {
         setCopiedLink(result.token);
         setTimeout(() => setCopiedLink(null), 3000);
-        alert('無期限の招待リンクを生成し、クリップボードにコピーしました！');
+        kwToast('無期限の招待リンクを作ってコピーしました');
       } else {
-        alert('無期限の招待リンクを生成しました。下のリンクからコピーしてください。');
+        kwToast('無期限の招待リンクを作りました。下の「コピー」で写せます');
       }
     } catch (error) {
       console.error('Permanent invite link generation error:', error);
-      alert('招待リンクの生成に失敗しました');
+      kwToast('招待リンクの生成に失敗しました', 'error');
     } finally {
       setIsGeneratingPermanentLink(false);
     }
@@ -957,7 +1021,7 @@ export function Settings({
 
   const handleJoinOrganization = async () => {
     if (!joinInviteCode.trim()) {
-      alert('招待コードを入力してください');
+      kwToast('招待コードを入力してください', 'error');
       return;
     }
 
@@ -966,7 +1030,7 @@ export function Settings({
       const { data: { session } } = await supabase.auth.getSession();
 
       if (!session) {
-        alert('ログインセッションが切れています。再度ログインしてください。');
+        kwToast('ログインセッションが切れています。再度ログインしてください。', 'error');
         return;
       }
 
@@ -985,11 +1049,11 @@ export function Settings({
       const result = await response.json();
 
       if (!response.ok) {
-        alert(`エラー: ${result.error}`);
+        kwToast(result.error || 'うまくいきませんでした', 'error');
         return;
       }
 
-      alert(result.message);
+      kwToast(result.message);
       setJoinInviteCode('');
 
       // 親コンポーネントに通知
@@ -1002,7 +1066,7 @@ export function Settings({
       }
     } catch (error) {
       console.error('Join organization error:', error);
-      alert('団体への参加に失敗しました');
+      kwToast('団体への参加に失敗しました', 'error');
     } finally {
       setIsJoining(false);
     }
@@ -1056,14 +1120,14 @@ export function Settings({
 
       const result = await response.json();
       if (response.ok && result.success) {
-        alert(result.message);
+        kwToast(result.message);
         await fetchDeleteStatus();
       } else {
-        alert(result.error || '削除リクエストに失敗しました');
+        kwToast(result.error || '削除リクエストに失敗しました', 'error');
       }
     } catch (error) {
       console.error('Request delete error:', error);
-      alert('削除リクエストに失敗しました');
+      kwToast('削除リクエストに失敗しました', 'error');
     } finally {
       setIsRequestingDelete(false);
     }
@@ -1087,14 +1151,14 @@ export function Settings({
 
       const result = await response.json();
       if (response.ok && result.success) {
-        alert(result.message);
+        kwToast(result.message);
         await fetchDeleteStatus();
       } else {
-        alert(result.error || '承認に失敗しました');
+        kwToast(result.error || '承認に失敗しました', 'error');
       }
     } catch (error) {
       console.error('Approve delete error:', error);
-      alert('承認に失敗しました');
+      kwToast('承認に失敗しました', 'error');
     } finally {
       setIsApprovingDelete(false);
     }
@@ -1118,15 +1182,15 @@ export function Settings({
 
       const result = await response.json();
       if (response.ok && result.success) {
-        alert(result.message);
+        kwToast(result.message);
         setDeleteRequest(null);
         setShowDeleteModal(false);
       } else {
-        alert(result.error || 'キャンセルに失敗しました');
+        kwToast(result.error || 'キャンセルに失敗しました', 'error');
       }
     } catch (error) {
       console.error('Cancel delete error:', error);
-      alert('キャンセルに失敗しました');
+      kwToast('キャンセルに失敗しました', 'error');
     } finally {
       setIsCancellingDelete(false);
     }
@@ -1134,11 +1198,11 @@ export function Settings({
 
   const handleExecuteDelete = async () => {
     if (deleteConfirmText !== organizationName) {
-      alert('団体名が一致しません');
+      kwToast('団体名が一致しません', 'error');
       return;
     }
     if (!accountingBackupConfirmed) {
-      alert('会計データの控えを保存したことを確認してください');
+      kwToast('会計データの控えを保存したことを確認してください', 'error');
       return;
     }
 
@@ -1159,17 +1223,17 @@ export function Settings({
 
       const result = await response.json();
       if (response.ok && result.success) {
-        alert('団体を削除しました');
+        kwToast('団体を削除しました');
         setShowDeleteModal(false);
         if (onOrganizationDeleted) {
           onOrganizationDeleted();
         }
       } else {
-        alert(result.error || '削除に失敗しました');
+        kwToast(result.error || '削除に失敗しました', 'error');
       }
     } catch (error) {
       console.error('Execute delete error:', error);
-      alert('削除に失敗しました');
+      kwToast('削除に失敗しました', 'error');
     } finally {
       setIsExecutingDelete(false);
     }
@@ -1179,7 +1243,7 @@ export function Settings({
     const trimmed = newExternalOrg.trim();
     if (!trimmed) return;
     if (externalOrganizations.includes(trimmed)) {
-      alert('この団体は既に追加されています');
+      kwToast('この団体は既に追加されています', 'error');
       return;
     }
 
@@ -1239,7 +1303,7 @@ export function Settings({
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) {
-        alert('ログインセッションが切れています。再度ログインしてください。');
+        kwToast('ログインセッションが切れています。再度ログインしてください。', 'error');
         return;
       }
 
@@ -1257,26 +1321,26 @@ export function Settings({
 
       const result = await response.json();
       if (response.ok && result.success) {
-        alert('目標を保存しました');
+        kwToast('目標を保存しました');
       } else {
-        alert(result.error || '目標の保存に失敗しました');
+        kwToast(result.error || '目標の保存に失敗しました', 'error');
       }
     } catch (error) {
       console.error('Save goals error:', error);
-      alert('目標の保存に失敗しました');
+      kwToast('目標の保存に失敗しました', 'error');
     } finally {
       setIsSavingGoals(false);
     }
   };
 
   // 時間割を保存
-  const handleSaveTimetable = async () => {
+  const handleSaveTimetable = async (): Promise<boolean> => {
     setIsSavingTimetable(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) {
-        alert('ログインセッションが切れています。再度ログインしてください。');
-        return;
+        kwToast('ログインセッションが切れています。再度ログインしてください。', 'error');
+        return false;
       }
 
       const response = await fetch(
@@ -1293,13 +1357,15 @@ export function Settings({
 
       const result = await response.json();
       if (response.ok && result.success) {
-        alert('時間割を保存しました');
-      } else {
-        alert(result.error || '時間割の保存に失敗しました');
+        kwToast('時間割を保存しました');
+        return true;
       }
+      kwToast(result.error || '時間割の保存に失敗しました', 'error');
+      return false;
     } catch (error) {
       console.error('Save timetable error:', error);
-      alert('時間割の保存に失敗しました');
+      kwToast('時間割の保存に失敗しました', 'error');
+      return false;
     } finally {
       setIsSavingTimetable(false);
     }
@@ -1365,11 +1431,14 @@ export function Settings({
   const openPage = (p: SettingsPage) => { lastPageRef.current = p; setPage(p); };
   const pageTitles: Record<SettingsPage, string> = {
     profile: 'プロフィール設定', theme: 'テーマ・外観', orgs: '所属団体', goal: '目標・やりたいこと',
-    busy: '忙しさメーター', notify: 'プッシュ通知', join: '他の団体に参加', calendar: 'カレンダーで購読',
+    busy: '忙しさメーター', notify: '通知', join: '他の団体に参加', calendar: 'カレンダーで購読',
+    timetable: '時間割', orgInfo: '団体の情報', invite: '参加と招待',
   };
+  // PC で右側に出している項目の行（薄い背景と左の色帯）
+  const selStyle: React.CSSProperties = { background: 'var(--kw-p-soft)', boxShadow: 'inset 3px 0 0 var(--kw-p)' };
   const chev = <ChevronRight style={{ width: 18, height: 18, color: '#A3A9B5', flex: 'none' }} />;
-  const navRow = (icon: React.ReactNode, label: string, onClick: () => void, value?: React.ReactNode, danger?: boolean) => (
-    <button type="button" className="kw-row" style={{ width: '100%', textAlign: 'left', color: danger ? 'var(--kw-ng)' : undefined }} onClick={onClick}>
+  const navRow = (icon: React.ReactNode, label: string, onClick: () => void, value?: React.ReactNode, danger?: boolean, selected?: boolean) => (
+    <button type="button" className="kw-row" aria-current={selected || undefined} style={{ width: '100%', textAlign: 'left', color: danger ? 'var(--kw-ng)' : undefined, ...(selected ? selStyle : null) }} onClick={onClick}>
       <span style={{ display: 'grid', placeItems: 'center', width: 24, flex: 'none', color: danger ? 'var(--kw-ng)' : 'var(--kw-sub)' }}>{icon}</span>
       <span className="kw-row-main"><b>{label}</b></span>
       {value != null && <span className="kw-sub kw-ellip" style={{ fontSize: 14, maxWidth: '45%' }}>{value}</span>}
@@ -1382,11 +1451,20 @@ export function Settings({
     <button type="button" className="kw-btn is-tonal is-sm" style={{ flex: 'none' }} onClick={onClick}><Copy />{label}</button>
   );
 
+  // ページの本文と下のボタン置き場。PC は右側に左寄せで出す
+  const pageBody: React.CSSProperties = isPc
+    ? { gap: 16, overflowY: 'auto', minHeight: 0, maxWidth: 760, width: '100%', margin: 0 }
+    : { gap: 16, overflowY: 'auto', minHeight: 0, maxWidth: 672, width: '100%', margin: '0 auto' };
+  const pageBar: React.CSSProperties = isPc
+    ? { maxWidth: 760, width: '100%', margin: 0, paddingBottom: 20 }
+    : { maxWidth: 672, width: '100%', margin: '0 auto', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' };
+  const barClass = `kw-actionbar${isPc ? ' pc-set-bar' : ''}`;
+
   // ===== 各設定ページの中身 =====
   const renderPage = (p: SettingsPage) => {
     if (p === 'profile') return (
       <>
-        <main className="kw-body" style={{ gap: 16, overflowY: 'auto', minHeight: 0, maxWidth: 672, width: '100%', margin: '0 auto' }}>
+        <main className="kw-body" style={pageBody}>
           {/* プロフィール画像 */}
           <div style={{ display: 'grid', placeItems: 'center', padding: '8px 0' }}>
             <div style={{ position: 'relative' }}>
@@ -1482,7 +1560,7 @@ export function Settings({
             </div>
           </div>
         </main>
-        <div className="kw-actionbar" style={{ maxWidth: 672, width: '100%', margin: '0 auto', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' }}>
+        <div className={barClass} style={pageBar}>
           <button className="kw-btn is-primary" onClick={handleSaveProfile} disabled={isSavingProfile}>
             {isSavingProfile ? <><Loader2 className="animate-spin" />保存中...</> : 'プロフィールを保存'}
           </button>
@@ -1491,7 +1569,7 @@ export function Settings({
     );
 
     if (p === 'theme') return (
-      <main className="kw-body" style={{ gap: 16, overflowY: 'auto', minHeight: 0, maxWidth: 672, width: '100%', margin: '0 auto' }}>
+      <main className="kw-body" style={pageBody}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 12 }}>
           {/* 団体専用テーマは、所属団体 (全団体) のいずれかが条件を満たす場合、
               またはプロフィール設定「団体を追加」で該当団体名を登録している場合のみ表示。
@@ -1506,7 +1584,7 @@ export function Settings({
                 onClick={() => handleSelectTheme(t.id)}
                 disabled={!!savingTheme}
                 aria-pressed={active}
-                style={{ position: 'relative', textAlign: 'left', borderRadius: 20, overflow: 'hidden', padding: 0, background: '#ffffff', boxShadow: active ? `inset 0 0 0 3px ${t.colors.primary}` : 'none', cursor: savingTheme ? 'default' : 'pointer' }}
+                style={{ position: 'relative', textAlign: 'left', borderRadius: 20, overflow: 'hidden', padding: 0, background: '#ffffff', color: '#1F2430', boxShadow: active ? `inset 0 0 0 3px ${t.colors.primary}` : 'none', cursor: savingTheme ? 'default' : 'pointer' }}
               >
                 {/* 配色プレビュー */}
                 {/* キャラクター画像付きのテーマは下側に余白を足し、画像がバー/色見本に被らず「床」に立つように見せる */}
@@ -1550,7 +1628,7 @@ export function Settings({
     );
 
     if (p === 'orgs') return (
-      <main className="kw-body" style={{ gap: 16, overflowY: 'auto', minHeight: 0, maxWidth: 672, width: '100%', margin: '0 auto' }}>
+      <main className="kw-body" style={pageBody}>
         <div className="kw-group">
           {userOrganizations.length === 0 && externalOrganizations.length === 0 && (
             <div className="kw-row"><span className="kw-row-main"><span>所属団体はありません</span></span></div>
@@ -1584,10 +1662,10 @@ export function Settings({
 
     if (p === 'goal') return (
       <>
-        <main className="kw-body" style={{ gap: 16, overflowY: 'auto', minHeight: 0, maxWidth: 672, width: '100%', margin: '0 auto' }}>
+        <main className="kw-body" style={pageBody}>
           <textarea className="kw-input" aria-label="目標・やりたいこと" value={goals} onChange={(e) => setGoals(e.target.value)} placeholder="ここに入力してください" rows={8} style={{ height: 'auto', padding: '16px 18px', lineHeight: 1.7 }} />
         </main>
-        <div className="kw-actionbar" style={{ maxWidth: 672, width: '100%', margin: '0 auto', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' }}>
+        <div className={barClass} style={pageBar}>
           <button className="kw-btn is-primary" onClick={handleSaveGoals} disabled={isSavingGoals}>
             {isSavingGoals ? <><Loader2 className="animate-spin" />保存中...</> : '目標を保存'}
           </button>
@@ -1596,7 +1674,7 @@ export function Settings({
     );
 
     if (p === 'busy') return (
-      <main className="kw-body" style={{ gap: 16, overflowY: 'auto', minHeight: 0, maxWidth: 672, width: '100%', margin: '0 auto' }}>
+      <main className="kw-body" style={pageBody}>
         <div className="kw-card" style={{ gap: 18 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
             <span className="kw-sub">現在のレベル</span>
@@ -1621,14 +1699,202 @@ export function Settings({
 
     if (p === 'calendar') return <CalendarFeedSettings />;
 
+    if (p === 'timetable') return (
+      <>
+        <main className="kw-body" style={{ ...pageBody, padding: '10px 12px 24px' }}>
+          <div className="kw-card" style={{ padding: 10, overflowX: 'auto' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: `28px repeat(${days.length}, minmax(52px, 1fr))`, gap: 4, minWidth: 300 }}>
+              <span />
+              {days.map(day => (
+                <span key={day} className="kw-sub" style={{ textAlign: 'center', fontWeight: 700, padding: '4px 0' }}>{day}</span>
+              ))}
+              {periods.map(period => (
+                <React.Fragment key={period}>
+                  <span className="kw-sub kw-num" style={{ display: 'grid', placeItems: 'center', fontWeight: 700 }}>{period}</span>
+                  {days.map(day => {
+                    const cellKey = `${day}-${period}`;
+                    const isEditing = editingCell === cellKey;
+                    const value = timetable[cellKey] || '';
+                    return isEditing ? (
+                      <input
+                        key={cellKey}
+                        type="text"
+                        value={editValue}
+                        onChange={(e) => setEditValue(e.target.value)}
+                        onBlur={handleCellBlur}
+                        onKeyDown={handleCellKeyDown}
+                        onFocus={(e) => {
+                          // キーボード表示で入力欄が隠れないよう、描画後にスクロール位置を入力欄に合わせる
+                          const el = e.currentTarget;
+                          requestAnimationFrame(() => {
+                            try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch { /* ignore */ }
+                          });
+                        }}
+                        autoFocus
+                        aria-label={`${day}曜 ${period}限`}
+                        placeholder="科目名"
+                        // iOS Safari は input の文字が 16px 未満だとフォーカス時に自動で拡大するため 16px にする
+                        style={{ fontSize: 16, minWidth: 0, width: '100%', minHeight: 52, borderRadius: 12, border: 0, outline: 0, padding: '0 6px', textAlign: 'center', background: 'var(--kw-surface)', color: 'var(--kw-text)', boxShadow: 'inset 0 0 0 2px var(--kw-p)' }}
+                      />
+                    ) : (
+                      <button key={cellKey} type="button" aria-label={`${day}曜 ${period}限 ${value || '未設定'}`} onClick={() => handleCellClick(day, period)} style={{ minHeight: 52, borderRadius: 12, background: value ? 'var(--kw-p-soft)' : 'var(--kw-soft)', color: value ? 'var(--kw-text)' : '#B4BAC4', fontSize: 12, fontWeight: 600, lineHeight: 1.3, padding: '4px 3px', wordBreak: 'break-all', minWidth: 0 }}>
+                        {value || '+'}
+                      </button>
+                    );
+                  })}
+                </React.Fragment>
+              ))}
+            </div>
+          </div>
+        </main>
+        <div className={barClass} style={pageBar}>
+          <button className="kw-btn is-primary" onClick={async () => { const ok = await handleSaveTimetable(); if (ok && !isPc) setPage(null); }} disabled={isSavingTimetable}>
+            {isSavingTimetable ? <><Loader2 className="animate-spin" />保存中...</> : '時間割を保存'}
+          </button>
+        </div>
+      </>
+    );
+
+    // ===== 管理者設定: 団体の情報（団体名・アイコン） =====
+    if (p === 'orgInfo') return (
+      <>
+        <main className="kw-body" style={{ ...pageBody, gap: 24 }}>
+          <section className="kw-sec">
+            <div className="kw-sec-h"><h2>団体名</h2></div>
+            <input type="text" className="kw-input" aria-label="団体名" value={orgNameInput} onChange={(e) => setOrgNameInput(e.target.value)} maxLength={50} placeholder="団体名を入力" disabled={isSavingOrgName} />
+            <p className="kw-sub" style={{ fontSize: 13, padding: '0 4px' }}>変えると、メンバー全員の画面の団体名が変わります（50文字まで）。</p>
+          </section>
+          {/* 団体アイコン: 団体の選択画面・メニューなど、団体名の頭文字が出ていた場所に表示される */}
+          <section className="kw-sec">
+            <div className="kw-sec-h"><h2>団体アイコン</h2></div>
+            <div className="kw-card" style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
+              <OrgIcon organizationId={organizationId} organizationName={organizationName} style={{ width: 64, height: 64, fontSize: 24 }} />
+              <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <span className="kw-sub" style={{ fontSize: 13 }}>団体の選択画面やメニューに表示されます。画像は真ん中で正方形に切り抜かれます。</span>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <label className="kw-btn is-tonal" style={{ cursor: orgIconBusy ? 'default' : 'pointer', opacity: orgIconBusy ? 0.6 : 1 }}>
+                    {orgIconBusy ? <Loader2 className="animate-spin" /> : <Camera />}
+                    {orgIconBusy ? '保存中...' : orgIcon ? '画像を変更' : '画像を選ぶ'}
+                    <input type="file" accept="image/*" onChange={handleOrgIconFile} hidden disabled={orgIconBusy} />
+                  </label>
+                  {orgIcon && (
+                    <button type="button" className="kw-btn is-text is-sub" onClick={() => setShowOrgIconDelete(true)} disabled={orgIconBusy}><Trash2 />削除</button>
+                  )}
+                </div>
+              </div>
+            </div>
+            {orgIconMessage && (
+              <div className={`kw-note${orgIconMessage.type === 'ok' ? ' is-info' : ''}`} role="status">{orgIconMessage.text}</div>
+            )}
+          </section>
+        </main>
+        <div className={barClass} style={pageBar}>
+          <button className="kw-btn is-primary" onClick={handleRenameOrganization} disabled={isSavingOrgName || !orgNameInput.trim() || orgNameInput.trim() === organizationName}>
+            {isSavingOrgName ? <><Loader2 className="animate-spin" />保存中...</> : '団体名を保存'}
+          </button>
+        </div>
+      </>
+    );
+
+    // ===== 管理者設定: 参加と招待 =====
+    if (p === 'invite') return (
+      <main className="kw-body" style={{ ...pageBody, gap: 24 }}>
+        {/* 参加の承認: オンの団体は、招待で参加しようとした人が承認待ちになる */}
+        <JoinApprovalSetting organizationId={organizationId} />
+
+        <p className="kw-sub" style={{ fontSize: 13, padding: '0 4px', marginBottom: -8 }}>招待リンクは、開いた人がそのまま参加できます。招待コードは、アプリの「設定 → 他の団体に参加」で入力してもらいます。</p>
+
+        {/* 無期限の招待リンク（団体ごとに1つ・何度でも使用可） */}
+        <section className="kw-sec">
+          <div className="kw-sec-h">
+            <h2>無期限の招待リンク</h2>
+            <button type="button" className="kw-btn is-text" onClick={requestPermanentLink} disabled={isGeneratingPermanentLink}>
+              {permanentLink ? <RefreshCw /> : <Plus />}{isGeneratingPermanentLink ? '作成中...' : (permanentLink ? '作り直す' : 'リンクを作る')}
+            </button>
+          </div>
+          {permanentLink && (
+            <div className="kw-group">
+              <div className="kw-row">
+                <span className="kw-row-main"><span style={{ overflowWrap: 'anywhere', color: 'var(--kw-text)' }} title={permUrl}>{permUrl}</span></span>
+                {copyBtn(copiedLink === permanentLink.token ? 'コピー済み' : 'コピー', () => handleCopyLink(permanentLink.token))}
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* 一時的な招待リンク（24時間有効・何度でも使用可能） */}
+        <section className="kw-sec">
+          <div className="kw-sec-h">
+            <h2>招待リンク（24時間）</h2>
+            <button type="button" className="kw-btn is-text" onClick={handleGenerateInviteLink} disabled={isGeneratingLink}><Plus />{isGeneratingLink ? '作成中...' : 'リンクを作る'}</button>
+          </div>
+          {tempLinks.length > 0 && (
+            <div className="kw-group">
+              {tempLinks.map((link) => (
+                <div key={link.token} className="kw-row">
+                  <span className="kw-row-main">
+                    <b className="kw-ellip">...?invite={link.token.slice(0, 8)}...</b>
+                    <span>有効期限 {formatDate(link.expiresAt)}</span>
+                  </span>
+                  {copyBtn(copiedLink === link.token ? 'コピー済み' : 'コピー', () => handleCopyLink(link.token))}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* 無期限(永続)招待コード */}
+        <section className="kw-sec">
+          <div className="kw-sec-h"><h2>無期限の招待コード</h2></div>
+          <div className="kw-card" style={{ gap: 14 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+              {permanentCode ? (
+                <>
+                  <b className="kw-num" style={{ fontSize: 24, letterSpacing: '0.14em', overflowWrap: 'anywhere', minWidth: 0 }}>{permanentCode.code}</b>
+                  {copyBtn(copiedCode === permanentCode.code ? 'コピー済み' : 'コピー', () => handleCopyCode(permanentCode.code))}
+                </>
+              ) : (
+                <span className="kw-sub">まだ設定されていません</span>
+              )}
+            </div>
+            <div style={{ display: 'flex', gap: 8, paddingTop: 14, borderTop: '1px solid var(--kw-line)' }}>
+              <input type="text" className="kw-input" aria-label="無期限の招待コード（英数字4〜12文字）" style={{ flex: 1, minWidth: 0, letterSpacing: '0.12em', fontWeight: 600 }} value={permanentCodeInput} onChange={(e) => setPermanentCodeInput(e.target.value.toUpperCase())} placeholder="英数字4〜12文字" maxLength={12} autoCapitalize="characters" autoComplete="off" disabled={settingPermanent} />
+              <button type="button" className="kw-btn is-tonal" style={{ flex: 'none' }} onClick={handleSetPermanentCode} disabled={settingPermanent || !permanentCodeInput.trim()}>{settingPermanent ? '設定中...' : (permanentCode ? '変更する' : '設定する')}</button>
+            </div>
+          </div>
+        </section>
+
+        {/* 使い切りの招待コード（30日間） */}
+        <section className="kw-sec">
+          <div className="kw-sec-h">
+            <h2>招待コード（30日間）</h2>
+            <button type="button" className="kw-btn is-text" onClick={handleGenerateInviteCode} disabled={isGeneratingCode}><Plus />{isGeneratingCode ? '作成中...' : 'コードを作る'}</button>
+          </div>
+          {tempCodes.length > 0 && (
+            <div className="kw-group">
+              {tempCodes.map((code) => (
+                <div key={code.code} className="kw-row">
+                  <span className="kw-row-main">
+                    <b className="kw-num" style={{ letterSpacing: '0.1em' }}>{code.code}</b>
+                    <span>有効期限 {formatDate(code.expiresAt)}</span>
+                  </span>
+                  {copyBtn(copiedCode === code.code ? 'コピー済み' : 'コピー', () => handleCopyCode(code.code))}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </main>
+    );
+
     if (p === 'notify') return (
-      <main className="kw-body" style={{ gap: 16, overflowY: 'auto', minHeight: 0, maxWidth: 672, width: '100%', margin: '0 auto' }}>
+      <main className="kw-body" style={pageBody}>
         {!pushNotificationSupported ? (
           <div className="kw-note">お使いのブラウザはプッシュ通知に対応していません</div>
         ) : (
           <div className="kw-group">
             <div className="kw-row">
-              <span className="kw-row-main"><b>プッシュ通知を受け取る</b><span>所属する全団体共通</span></span>
+              <span className="kw-row-main"><b>プッシュ通知を受け取る</b><span>{pushNotificationEnabled ? 'この端末に知らせます（所属するすべての団体）' : 'オフでも、アプリのベルの一覧には届きます'}</span></span>
               {isTogglingPush && <Loader2 className="animate-spin" style={{ width: 18, height: 18, color: 'var(--kw-sub)' }} />}
               <button type="button" role="switch" aria-checked={pushNotificationEnabled} aria-label="プッシュ通知を受け取る" className={`kw-switch${pushNotificationEnabled ? ' is-on' : ''}`} onClick={handleTogglePushNotification} disabled={isTogglingPush} style={{ opacity: isTogglingPush ? 0.5 : 1 }} />
             </div>
@@ -1640,9 +1906,10 @@ export function Settings({
         )}
         {/* 機能ごとの通知オン/オフ */}
         <section className="kw-sec">
-          <div className="kw-sec-h"><h2>通知する機能</h2></div>
+          <div className="kw-sec-h"><h2>機能ごとの通知</h2></div>
+          <p className="kw-sub" style={{ fontSize: 13, padding: '0 4px' }}>オフにした機能は、アプリのベルの一覧にもプッシュ通知にも届きません。全体通知はいつも届きます。</p>
           <div className="kw-group">
-            {NOTIF_FEATURES.map(f => (
+            {NOTIF_FEATURES.filter(f => !(f.key === 'drive' && isNativeApp())).map(f => (
               <div key={f.key} className="kw-row" style={{ minHeight: 58 }}>
                 <span className="kw-row-main"><b>{f.label}</b></span>
                 <button type="button" role="switch" aria-checked={!!notifPrefs[f.key]} aria-label={f.label} className={`kw-switch${notifPrefs[f.key] ? ' is-on' : ''}`} onClick={() => handleToggleNotifPref(f.key)} disabled={savingNotifKey === f.key} style={{ opacity: savingNotifKey === f.key ? 0.5 : 1 }} />
@@ -1656,13 +1923,13 @@ export function Settings({
     // 他の団体に参加
     return (
       <>
-        <main className="kw-body" style={{ gap: 16, overflowY: 'auto', minHeight: 0, maxWidth: 672, width: '100%', margin: '0 auto' }}>
+        <main className="kw-body" style={pageBody}>
           <div className="kw-field">
             <div className="kw-label">招待コード</div>
             <input type="text" className="kw-input" aria-label="招待コード" value={joinInviteCode} onChange={(e) => setJoinInviteCode(e.target.value.toUpperCase())} placeholder="招待コードを入力" maxLength={12} autoCapitalize="characters" autoComplete="off" style={{ textTransform: 'uppercase', letterSpacing: '0.12em', fontWeight: 600 }} />
           </div>
         </main>
-        <div className="kw-actionbar" style={{ maxWidth: 672, width: '100%', margin: '0 auto', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' }}>
+        <div className={barClass} style={pageBar}>
           <button className="kw-btn is-primary" onClick={handleJoinOrganization} disabled={isJoining || !joinInviteCode.trim()}>{isJoining ? '参加中...' : '参加'}</button>
         </div>
       </>
@@ -1715,8 +1982,27 @@ export function Settings({
   const permUrl = permanentLink ? `${window.location.origin}${window.location.pathname}?invite=${permanentLink.token}` : '';
   const tempLinks = inviteLinks.filter((link: any) => !link.permanent && !(link.expiresAt && new Date(link.expiresAt) < new Date()));
 
+  // 行を押したとき: スマホは全画面のページ、PC は右側を切り替える
+  const go = (p: SettingsPage) => { if (isPc) setPcPage(p); else openPage(p); };
+  const on = (p: SettingsPage) => isPc && pcPage === p;
+  const adminPages: SettingsPage[] = ['orgInfo', 'invite'];
+  const paneOk = mode === 'admin' ? adminPages.includes(pcPage) : !adminPages.includes(pcPage);
+
+  // 部門管理（管理者設定から開いたとき）
+  if (showDepartments) {
+    return (
+      <DepartmentManagement
+        organizationId={organizationId}
+        organizationName={organizationName}
+        currentUserRole={currentUserRole}
+        backLabel="管理者設定"
+        onBack={() => setShowDepartments(false)}
+      />
+    );
+  }
+
   return (
-    <div className={`kw kw-enter${isPc ? ' pc-cols' : ''}`} style={setRoot}>
+    <div className={`kw kw-enter${isPc ? ' pc-split' : ''}`} style={isPc ? { ...pcWide(setRootBase), margin: 0 } : setRoot}>
       {isPc ? (
         <PcPageHead title={mode === 'admin' ? '管理者設定' : '設定'} />
       ) : (
@@ -1727,11 +2013,20 @@ export function Settings({
       </header>
       )}
 
+      {/* PC: 右側に選んだ項目の中身 */}
+      {isPc && paneOk && (mode !== 'admin' || isAdmin) && createPortal(
+        <div className="kw pc-pane" key={pcPage} style={{ display: 'flex', flexDirection: 'column' }}>
+          <div className="pc-pane-head"><h2 style={{ fontSize: 22, fontWeight: 700 }}>{pageTitles[pcPage]}</h2></div>
+          {renderPage(pcPage)}
+        </div>,
+        document.body,
+      )}
+
       {/* ===== 通常の設定（mode === 'user'）===== */}
       {mode === 'user' && (
         <main className="kw-body" style={{ gap: 20 }}>
           {/* プロフィール */}
-          <button type="button" className="kw-card kw-press" style={{ flexDirection: 'row', alignItems: 'center', gap: 16, textAlign: 'left', background: 'var(--kw-surface)' }} onClick={() => openPage('profile')}>
+          <button type="button" className="kw-card kw-press" style={{ flexDirection: 'row', alignItems: 'center', gap: 16, textAlign: 'left', background: 'var(--kw-surface)' }} onClick={() => go('profile')}>
             <span style={{ width: 60, height: 60, borderRadius: '50%', background: '#E3E7EE', color: '#333A47', display: 'grid', placeItems: 'center', overflow: 'hidden', flex: 'none' }}>
               {profileImage ? <img src={profileImage} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <User style={{ width: 28, height: 28 }} />}
             </span>
@@ -1743,23 +2038,19 @@ export function Settings({
           </button>
 
           <div className="kw-group">
-            {navRow(<User style={ic} />, 'プロフィール設定', () => openPage('profile'))}
-            {navRow(<Palette style={ic} />, 'テーマ・外観', () => openPage('theme'))}
-            {navRow(<Calendar style={ic} />, '時間割', () => setShowTimetable(true))}
-            {navRow(<CalendarPlus style={ic} />, 'カレンダーで購読', () => openPage('calendar'))}
-            {navRow(<Building2 style={ic} />, '所属団体', () => openPage('orgs'), userOrganizations.length + externalOrganizations.length)}
-            {navRow(<Target style={ic} />, '目標・やりたいこと', () => openPage('goal'))}
-            {navRow(<Activity style={ic} />, '忙しさメーター', () => openPage('busy'), getBusynessLabel(busynessLevel))}
+            {navRow(<User style={ic} />, 'プロフィール設定', () => go('profile'), undefined, false, on('profile'))}
+            {navRow(<Palette style={ic} />, 'テーマ・外観', () => go('theme'), undefined, false, on('theme'))}
+            {navRow(<Calendar style={ic} />, '時間割', () => go('timetable'), undefined, false, on('timetable'))}
+            {navRow(<CalendarPlus style={ic} />, 'カレンダーで購読', () => go('calendar'), undefined, false, on('calendar'))}
+            {navRow(<Building2 style={ic} />, '所属団体', () => go('orgs'), userOrganizations.length + externalOrganizations.length, false, on('orgs'))}
+            {navRow(<Target style={ic} />, '目標・やりたいこと', () => go('goal'), undefined, false, on('goal'))}
+            {navRow(<Activity style={ic} />, '忙しさメーター', () => go('busy'), getBusynessLabel(busynessLevel), false, on('busy'))}
           </div>
 
           <div className="kw-group">
-            {navRow(<Smartphone style={ic} />, 'プッシュ通知', () => openPage('notify'), pushNotificationSupported ? (pushNotificationEnabled ? 'オン' : 'オフ') : undefined)}
-            <button type="button" className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={handlePasswordReset} disabled={isResettingPassword}>
-              <span style={{ display: 'grid', placeItems: 'center', width: 24, flex: 'none', color: 'var(--kw-sub)' }}><Lock style={ic} /></span>
-              <span className="kw-row-main"><b>パスワードリセット</b></span>
-              {isResettingPassword ? <Loader2 className="animate-spin" style={{ width: 18, height: 18, color: 'var(--kw-sub)' }} /> : chev}
-            </button>
-            {navRow(<UserPlus style={ic} />, '他の団体に参加', () => openPage('join'))}
+            {navRow(<Bell style={ic} />, '通知', () => go('notify'), pushNotificationSupported ? (pushNotificationEnabled ? 'プッシュ オン' : 'プッシュ オフ') : undefined, false, on('notify'))}
+            {navRow(<Lock style={ic} />, 'パスワードを変更', openPasswordReset)}
+            {navRow(<UserPlus style={ic} />, '他の団体に参加', () => go('join'), undefined, false, on('join'))}
           </div>
 
           {/* 規約・ポリシー */}
@@ -1775,125 +2066,17 @@ export function Settings({
         </main>
       )}
 
-      {/* ===== 管理者設定（mode === 'admin' のみ）: 招待コード・招待リンク・団体削除 ===== */}
+      {/* ===== 管理者設定（mode === 'admin' のみ） ===== */}
       {mode === 'admin' && isAdmin && (
-        <main className="kw-body" style={{ gap: 24 }}>
-          {/* 団体アイコン: 団体の選択画面・メニューなど、団体名の頭文字が出ていた場所に表示される */}
-          <section className="kw-sec">
-            <div className="kw-sec-h"><h2>団体アイコン</h2></div>
-            <div className="kw-card" style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
-              <OrgIcon organizationId={organizationId} organizationName={organizationName} style={{ width: 64, height: 64, fontSize: 24 }} />
-              <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <span className="kw-sub" style={{ fontSize: 13 }}>団体の選択画面やメニューに表示されます。画像は真ん中で正方形に切り抜かれます。</span>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <label className="kw-btn is-tonal" style={{ cursor: orgIconBusy ? 'default' : 'pointer', opacity: orgIconBusy ? 0.6 : 1 }}>
-                    {orgIconBusy ? <Loader2 className="animate-spin" /> : <Camera />}
-                    {orgIconBusy ? '保存中...' : orgIcon ? '画像を変更' : '画像を選ぶ'}
-                    <input type="file" accept="image/*" onChange={handleOrgIconFile} hidden disabled={orgIconBusy} />
-                  </label>
-                  {orgIcon && (
-                    <button type="button" className="kw-btn is-text is-sub" onClick={() => setShowOrgIconDelete(true)} disabled={orgIconBusy}><Trash2 />削除</button>
-                  )}
-                </div>
-              </div>
-            </div>
-            {orgIconMessage && (
-              <div className={`kw-note${orgIconMessage.type === 'ok' ? ' is-info' : ''}`} role="status">{orgIconMessage.text}</div>
-            )}
-            <ConfirmDialog
-              isOpen={showOrgIconDelete}
-              title="団体アイコンを削除しますか？"
-              message="削除すると、団体名の頭文字の表示に戻ります。"
-              confirmText="削除"
-              onConfirm={handleOrgIconDelete}
-              onCancel={() => setShowOrgIconDelete(false)}
-            />
-          </section>
-
-          {/* 参加の承認: オンの団体は、招待で参加しようとした人が承認待ちになる */}
-          <JoinApprovalSetting organizationId={organizationId} />
-
-          {/* 無期限(永続)招待コード */}
-          <section className="kw-sec">
-            <div className="kw-sec-h"><h2>無期限の招待コード</h2></div>
-            <div className="kw-card" style={{ gap: 14 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-                {permanentCode ? (
-                  <>
-                    <b className="kw-num" style={{ fontSize: 24, letterSpacing: '0.14em', overflowWrap: 'anywhere', minWidth: 0 }}>{permanentCode.code}</b>
-                    {copyBtn(copiedCode === permanentCode.code ? 'コピー済み' : 'コピー', () => handleCopyCode(permanentCode.code))}
-                  </>
-                ) : (
-                  <span className="kw-sub">まだ設定されていません</span>
-                )}
-              </div>
-              <div style={{ display: 'flex', gap: 8, paddingTop: 14, borderTop: '1px solid var(--kw-line)' }}>
-                <input type="text" className="kw-input" aria-label="無期限の招待コード（英数字4〜12文字）" style={{ flex: 1, minWidth: 0, letterSpacing: '0.12em', fontWeight: 600 }} value={permanentCodeInput} onChange={(e) => setPermanentCodeInput(e.target.value.toUpperCase())} placeholder="英数字4〜12文字" maxLength={12} autoCapitalize="characters" autoComplete="off" disabled={settingPermanent} />
-                <button type="button" className="kw-btn is-tonal" style={{ flex: 'none' }} onClick={handleSetPermanentCode} disabled={settingPermanent || !permanentCodeInput.trim()}>{settingPermanent ? '設定中...' : '設定する'}</button>
-              </div>
-            </div>
-          </section>
-
-          {/* 使い切りの招待コード（30日間） */}
-          <section className="kw-sec">
-            <div className="kw-sec-h">
-              <h2>招待コード（30日間）</h2>
-              <button type="button" className="kw-btn is-text" onClick={handleGenerateInviteCode} disabled={isGeneratingCode}><Plus />{isGeneratingCode ? '生成中...' : '招待コード生成'}</button>
-            </div>
-            {tempCodes.length > 0 && (
-              <div className="kw-group">
-                {tempCodes.map((code) => (
-                  <div key={code.code} className="kw-row">
-                    <span className="kw-row-main">
-                      <b className="kw-num" style={{ letterSpacing: '0.1em' }}>{code.code}</b>
-                      <span>有効期限 {formatDate(code.expiresAt)}</span>
-                    </span>
-                    {copyBtn(copiedCode === code.code ? 'コピー済み' : 'コピー', () => handleCopyCode(code.code))}
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-
-          {/* 無期限の招待リンク（団体ごとに1つ・何度でも使用可） */}
-          <section className="kw-sec">
-            <div className="kw-sec-h">
-              <h2>無期限の招待リンク</h2>
-              <button type="button" className="kw-btn is-text" onClick={handleGeneratePermanentLink} disabled={isGeneratingPermanentLink}>
-                {permanentLink ? <RefreshCw /> : <Plus />}{isGeneratingPermanentLink ? '生成中...' : (permanentLink ? '再生成' : 'リンクを生成')}
-              </button>
-            </div>
-            {permanentLink && (
-              <div className="kw-group">
-                <div className="kw-row">
-                  <span className="kw-row-main"><span style={{ overflowWrap: 'anywhere', color: 'var(--kw-text)' }} title={permUrl}>{permUrl}</span></span>
-                  {copyBtn(copiedLink === permanentLink.token ? 'コピー済み' : 'コピー', () => handleCopyLink(permanentLink.token))}
-                </div>
-              </div>
-            )}
-          </section>
-
-          {/* 一時的な招待リンク（24時間有効・何度でも使用可能） */}
-          <section className="kw-sec">
-            <div className="kw-sec-h">
-              <h2>招待リンク（24時間）</h2>
-              <button type="button" className="kw-btn is-text" onClick={handleGenerateInviteLink} disabled={isGeneratingLink}><Plus />{isGeneratingLink ? '生成中...' : '招待リンク生成'}</button>
-            </div>
-            {tempLinks.length > 0 && (
-              <div className="kw-group">
-                {tempLinks.map((link) => (
-                  <div key={link.token} className="kw-row">
-                    <span className="kw-row-main">
-                      <b className="kw-ellip">...?invite={link.token.slice(0, 8)}...</b>
-                      <span>有効期限 {formatDate(link.expiresAt)}</span>
-                    </span>
-                    {copyBtn(copiedLink === link.token ? 'コピー済み' : 'コピー', () => handleCopyLink(link.token))}
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-
+        <main className="kw-body" style={{ gap: 20 }}>
+          <div className="kw-group">
+            {navRow(<Building2 style={ic} />, '団体の情報', () => go('orgInfo'), organizationName, false, on('orgInfo'))}
+            {navRow(<UserPlus style={ic} />, '参加と招待', () => go('invite'), undefined, false, on('invite'))}
+          </div>
+          <div className="kw-group">
+            {onOpenFiscalYear && fiscalLabel && navRow(<Calendar style={ic} />, '年度の切り替え', onOpenFiscalYear, fiscalLabel)}
+            {navRow(<LayoutGrid style={ic} />, '部門管理', () => setShowDepartments(true))}
+          </div>
           {/* 団体削除（すべての管理者の承認が必要） */}
           <div className="kw-group">
             {navRow(<Trash2 style={ic} />, '団体を削除', () => { setShowDeleteModal(true); fetchDeleteStatus(); }, undefined, true)}
@@ -1901,8 +2084,8 @@ export function Settings({
         </main>
       )}
 
-      {/* 各設定ページ（全画面。戻るボタンでも閉じる） */}
-      {pageModal.render && shownPage && createPortal(
+      {/* スマホ: 各設定ページ（全画面。戻るボタンでも閉じる） */}
+      {!isPc && pageModal.render && shownPage && createPortal(
         <div className="kw kw-full kw-enter" style={{ position: 'fixed', inset: 0, zIndex: 45, paddingTop: 'env(safe-area-inset-top, 0px)', opacity: pageModal.closing ? 0 : 1, transition: 'opacity .2s ease' }}>
           <header className="kw-top is-sub">
             <button className="kw-icon-btn" aria-label="戻る" onClick={pageModal.requestClose}><ChevronLeft /></button>
@@ -1912,66 +2095,33 @@ export function Settings({
           {renderPage(shownPage)}
         </div>, document.body)}
 
-      {/* 時間割設定（全画面。キーボード表示時も上部のヘッダーと下の保存ボタンは残り、表だけが内側でスクロールする） */}
-      {timetableModal.render && createPortal(
-        <div className="kw kw-full kw-enter" style={{ position: 'fixed', top: 0, left: 0, right: 0, height: '100dvh', zIndex: 60, paddingTop: 'env(safe-area-inset-top, 0px)', opacity: timetableModal.closing ? 0 : 1, transition: 'opacity .2s ease' }}>
-          <header className="kw-top is-sub">
-            <button className="kw-icon-btn" aria-label="閉じる" onClick={() => setShowTimetable(false)}><X /></button>
-            <h1>時間割設定</h1>
-            <span className="kw-top-space" />
-          </header>
-          <main className="kw-body" style={{ gap: 16, overflowY: 'auto', minHeight: 0, maxWidth: 672, width: '100%', margin: '0 auto', padding: '10px 12px 24px' }}>
-            <div className="kw-card" style={{ padding: 10, overflowX: 'auto' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: `28px repeat(${days.length}, minmax(52px, 1fr))`, gap: 4, minWidth: 300 }}>
-                <span />
-                {days.map(day => (
-                  <span key={day} className="kw-sub" style={{ textAlign: 'center', fontWeight: 700, padding: '4px 0' }}>{day}</span>
-                ))}
-                {periods.map(period => (
-                  <React.Fragment key={period}>
-                    <span className="kw-sub kw-num" style={{ display: 'grid', placeItems: 'center', fontWeight: 700 }}>{period}</span>
-                    {days.map(day => {
-                      const cellKey = `${day}-${period}`;
-                      const isEditing = editingCell === cellKey;
-                      const value = timetable[cellKey] || '';
-                      return isEditing ? (
-                        <input
-                          key={cellKey}
-                          type="text"
-                          value={editValue}
-                          onChange={(e) => setEditValue(e.target.value)}
-                          onBlur={handleCellBlur}
-                          onKeyDown={handleCellKeyDown}
-                          onFocus={(e) => {
-                            // キーボード表示で入力欄が隠れないよう、描画後にスクロール位置を入力欄に合わせる
-                            const el = e.currentTarget;
-                            requestAnimationFrame(() => {
-                              try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch { /* ignore */ }
-                            });
-                          }}
-                          autoFocus
-                          aria-label={`${day}曜 ${period}限`}
-                          placeholder="科目名"
-                          // iOS Safari は input の文字が 16px 未満だとフォーカス時に自動で拡大するため 16px にする
-                          style={{ fontSize: 16, minWidth: 0, width: '100%', minHeight: 52, borderRadius: 12, border: 0, outline: 0, padding: '0 6px', textAlign: 'center', background: 'var(--kw-surface)', boxShadow: 'inset 0 0 0 2px var(--kw-p)' }}
-                        />
-                      ) : (
-                        <button key={cellKey} type="button" aria-label={`${day}曜 ${period}限 ${value || '未設定'}`} onClick={() => handleCellClick(day, period)} style={{ minHeight: 52, borderRadius: 12, background: value ? 'var(--kw-p-soft)' : 'var(--kw-soft)', color: value ? 'var(--kw-text)' : '#B4BAC4', fontSize: 12, fontWeight: 600, lineHeight: 1.3, padding: '4px 3px', wordBreak: 'break-all', minWidth: 0 }}>
-                          {value || '+'}
-                        </button>
-                      );
-                    })}
-                  </React.Fragment>
-                ))}
-              </div>
-            </div>
-          </main>
-          <div className="kw-actionbar" style={{ maxWidth: 672, width: '100%', margin: '0 auto', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' }}>
-            <button className="kw-btn is-primary" onClick={async () => { await handleSaveTimetable(); setShowTimetable(false); }} disabled={isSavingTimetable}>
-              {isSavingTimetable ? <><Loader2 className="animate-spin" />保存中...</> : '時間割を保存'}
-            </button>
-          </div>
-        </div>, document.body)}
+      {/* 団体アイコンの削除・無期限リンクの作り直し・パスワード変更の確認 */}
+      <ConfirmDialog
+        isOpen={showOrgIconDelete}
+        title="団体アイコンを削除しますか？"
+        message="削除すると、団体名の頭文字の表示に戻ります。"
+        confirmText="削除"
+        onConfirm={handleOrgIconDelete}
+        onCancel={() => setShowOrgIconDelete(false)}
+      />
+      <ConfirmDialog
+        isOpen={showRegenLinkConfirm}
+        title="無期限の招待リンクを作り直しますか？"
+        message="今のリンクは使えなくなります。すでに配ったリンクから参加することもできなくなります。"
+        confirmText="作り直す"
+        danger
+        onConfirm={handleGeneratePermanentLink}
+        onCancel={() => setShowRegenLinkConfirm(false)}
+      />
+      <ConfirmDialog
+        isOpen={showPwConfirm}
+        title="パスワード変更のメールを送りますか？"
+        message={`${accountEmail ? `${accountEmail} に` : '登録しているメールアドレスに'}、新しいパスワードを決めるためのメールを送ります。\n送ったあと、この端末ではいったんログアウトします。`}
+        confirmText="メールを送る"
+        danger={false}
+        onConfirm={() => { setShowPwConfirm(false); handlePasswordReset(); }}
+        onCancel={() => setShowPwConfirm(false)}
+      />
 
       {/* アカウント削除 確認 */}
       {showDeleteAccountModal && createPortal(

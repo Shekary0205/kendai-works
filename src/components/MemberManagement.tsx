@@ -57,6 +57,8 @@ interface MemberManagementProps {
   isActive?: boolean;
   /** いま見ている年度。出席マトリクスはこの年度の予定だけで集計する */
   fiscal?: FiscalYearState | null;
+  /** 管理者: 管理者設定の「参加と招待」を開く */
+  onOpenInvite?: () => void;
 }
 
 export function MemberManagement({
@@ -68,6 +70,7 @@ export function MemberManagement({
   onBack,
   onLeftOrganization,
   onModalOpenChange,
+  onOpenInvite,
   isActive = true,
   fiscal,
 }: MemberManagementProps) {
@@ -1625,7 +1628,14 @@ export function MemberManagement({
           </div>
         )}
 
-        {currentUserRole === 'admin' && <p className="kw-sub" style={{ padding: '0 4px' }}>招待コード・招待リンクは管理者設定から作れます</p>}
+        {currentUserRole === 'admin' && onOpenInvite && (
+          <div className="kw-group">
+            <button type="button" className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={onOpenInvite}>
+              <span className="kw-row-main"><b>メンバーを招待</b><span>招待リンク・招待コードを作る</span></span>
+              <ChevronRight className="kw-chev" />
+            </button>
+          </div>
+        )}
       </main>
 
       {renderSheets()}
