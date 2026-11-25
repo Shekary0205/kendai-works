@@ -17,6 +17,7 @@ import { initSupabaseStorage } from "./utils/supabase/client";
 import { setupNativePushListeners } from "./utils/nativePushNotification";
 import { applyTheme, getStoredTheme } from "./utils/theme";
 import { installModalExitAnimations } from "./utils/modalExit";
+import { startInstallPromptCapture } from "./utils/installPrompt";
 
 // 端末に最後に適用したテーマを React レンダー前に適用 (index.html の先頭スクリプトと同じ判定。
 // ここでは theme-color メタタグの更新も行う)。
@@ -27,6 +28,9 @@ applyTheme(getStoredTheme());
 // 窓(詳細・登録フォーム、下から出る窓、確認の窓)を閉じるときにも、開くときと対になる動きを付ける。
 // React が描く前に1回だけ入れる(中身は utils/modalExit.ts)
 installModalExitAnimations();
+
+// 「ホーム画面に追加」の確認(beforeinstallprompt)は開いてすぐ届くことがあるので、先に受け取っておく
+startInstallPromptCapture();
 
 // ネイティブ環境では Capacitor Preferences から localStorage へトークンを復元
 // Reactレンダー前に完了させて、最初のセッション読み取りで確実にトークンを返せるようにする
