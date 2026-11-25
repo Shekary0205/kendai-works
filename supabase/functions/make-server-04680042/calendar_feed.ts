@@ -10,6 +10,7 @@ export interface FeedEventRow {
   title: string;
   description?: string | null;
   event_date: string; // YYYY-MM-DD
+  end_date?: string | null; // 複数日の予定の最後の日 (YYYY-MM-DD)。単日は NULL
   start_time: string; // HH:MM[:SS]
   end_time: string;
   location?: string | null;
@@ -37,8 +38,11 @@ function parseTime(t: string): { h: number; m: number } {
   return { h: Number.isFinite(h) ? Math.min(Math.max(h, 0), 23) : 0, m: Number.isFinite(m) ? Math.min(Math.max(m, 0), 59) : 0 };
 }
 
-/** 日本時間の「YYYYMMDDTHHMMSS」を、開始と終了について作る。終了が前なら翌日、同じなら1時間後 */
-export function feedEventStamps(ev: Pick<FeedEventRow, 'event_date' | 'start_time' | 'end_time'>): { start: string; end: string } | null {
+/**
+ * 日本時間の「YYYYMMDDTHHMMSS」を、開始と終了について作る。終了日があればその日の終了時刻。
+ * 単日の予定で終了が前なら翌日、同じなら1時間後
+ */
+export function feedEventStamps(ev: Pick<FeedEventRow, 'event_date' | 'start_time' | 'end_time'> & { end_date?: string | null }): { start: string; end: string } | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(ev.event_date || '');
   if (!m) return null;
   const y = +m[1], mo = +m[2] - 1, d = +m[3];
@@ -46,8 +50,9 @@ export function feedEventStamps(ev: Pick<FeedEventRow, 'event_date' | 'start_tim
   const e = parseTime(ev.end_time);
   // 日本時間をそのまま UTC の数として扱って計算する (書き出しもその数のまま)
   const startMs = Date.UTC(y, mo, d, s.h, s.m);
-  let endMs = Date.UTC(y, mo, d, e.h, e.m);
-  if (endMs < startMs) endMs += 24 * 3600000;
+  const em = /^(\d{4})-(\d{2})-(\d{2})/.exec(ev.end_date || '');
+  let endMs = em ? Date.UTC(+em[1], +em[2] - 1, +em[3], e.h, e.m) : Date.UTC(y, mo, d, e.h, e.m);
+  if (endMs < startMs) endMs = Date.UTC(y, mo, d, e.h, e.m) + 24 * 3600000;
   if (endMs === startMs) endMs = startMs + 3600000;
   const fmt = (ms: number) => {
     const t = new Date(ms);

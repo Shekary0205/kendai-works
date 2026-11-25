@@ -3687,7 +3687,7 @@ app.get("/make-server-04680042/organizations/:organizationId/departments/:depart
     const nowIso = new Date().toISOString();
     const { data: events } = await supabase
       .from('events')
-      .select('id, title, event_date, start_time, end_time, created_by, participants_only')
+      .select('id, title, event_date, end_date, start_time, end_time, created_by, participants_only')
       .eq('organization_id', organizationId)
       .order('event_date', { ascending: false });
     const endedEvents = (events || []).filter((e: any) => {
@@ -3695,7 +3695,7 @@ app.get("/make-server-04680042/organizations/:organizationId/departments/:depart
       const dateStr = (e.event_date || '').substring(0, 10);
       // 終了 <= 開始 の日またぎイベントは翌日終了として扱う
       const endAt = e.start_time && e.end_time
-        ? getEventWindow(dateStr, e.start_time, e.end_time).end
+        ? getEventWindow(dateStr, e.start_time, e.end_time, e.end_date).end
         : new Date(`${dateStr}T${e.end_time || '23:59:59'}+09:00`);
       return endAt.toISOString() < nowIso;
     });
@@ -5837,7 +5837,7 @@ async function resolveEventAccess(
 
   const { data: event, error: eventError } = await supabase
     .from('events')
-    .select('id, organization_id, created_by, participants_only, event_date, start_time, end_time')
+    .select('id, organization_id, created_by, participants_only, event_date, end_date, start_time, end_time')
     .eq('id', eventId)
     .maybeSingle();
   if (eventError || !event) return { ok: false, status: 404, error: 'イベントが見つかりません' };
@@ -6022,9 +6022,10 @@ app.get('/make-server-04680042/calendar-feed/:file', async (c) => {
       for (let offset = 0; offset < CALENDAR_FEED_MAX_EVENTS; offset += POSTGREST_MAX_ROWS) {
         const { data, error } = await supabase
           .from('events')
-          .select('id, organization_id, title, description, event_date, start_time, end_time, location, created_by, participants_only, created_at, updated_at')
+          .select('id, organization_id, title, description, event_date, end_date, start_time, end_time, location, created_by, participants_only, created_at, updated_at')
           .in('organization_id', orgIds)
-          .gte('event_date', fromDate)
+          // 90 日前より前に始まって、まだ続いている複数日の予定も含める
+          .or(`event_date.gte.${fromDate},end_date.gte.${fromDate}`)
           .order('event_date', { ascending: true })
           .order('id', { ascending: true })
           .range(offset, offset + POSTGREST_MAX_ROWS - 1);
@@ -6116,7 +6117,7 @@ app.get("/make-server-04680042/events/:organizationId", async (c) => {
       const startDate = `${year}-${month.padStart(2, '0')}-01`;
       const lastDay = new Date(parseInt(year), parseInt(month), 0).getDate();
       const endDate = `${year}-${month.padStart(2, '0')}-${lastDay}`;
-      query = query.gte('event_date', startDate).lte('event_date', endDate);
+      query = eventsInRange(query, startDate, endDate);
     }
 
     const { data: events, error: eventsError } = await query.order('event_date', { ascending: true });
@@ -6175,7 +6176,7 @@ app.get("/make-server-04680042/events/:organizationId", async (c) => {
         const startDate = `${year}-${month.padStart(2, '0')}-01`;
         const lastDay = new Date(parseInt(year), parseInt(month), 0).getDate();
         const endDate = `${year}-${month.padStart(2, '0')}-${lastDay}`;
-        sharedQuery = sharedQuery.gte('event_date', startDate).lte('event_date', endDate);
+        sharedQuery = eventsInRange(sharedQuery, startDate, endDate);
       }
 
       const { data: sharedEventsData } = await sharedQuery.order('event_date', { ascending: true });
@@ -6233,7 +6234,8 @@ app.get("/make-server-04680042/events/:organizationId", async (c) => {
 // イベント作成エンドポイント
 // イベントの入力検証（作成・更新で共通）。問題があればエラーメッセージ、なければ null を返す
 // 終了時刻が開始時刻より前（例 22:00〜01:00）は翌日終了として許可し、開始 = 終了のみ拒否する
-function validateEventFields(title: unknown, date: unknown, startTime: unknown, endTime: unknown): string | null {
+// multiDay: 終了日が開始日より後の予定 (終了時刻は終了日の時刻なので、開始と同じ時刻でもよい)
+function validateEventFields(title: unknown, date: unknown, startTime: unknown, endTime: unknown, multiDay = false): string | null {
   if (typeof title !== 'string' || !title.trim()) return 'タイトルを入力してください';
   if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return '日付の形式が正しくありません (YYYY-MM-DD)';
   const d = new Date(`${date}T00:00:00Z`);
@@ -6242,26 +6244,52 @@ function validateEventFields(title: unknown, date: unknown, startTime: unknown, 
   const timeRe = /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/;
   if (typeof startTime !== 'string' || !timeRe.test(startTime)) return '開始時刻の形式が正しくありません (HH:MM)';
   if (typeof endTime !== 'string' || !timeRe.test(endTime)) return '終了時刻の形式が正しくありません (HH:MM)';
-  if (startTime.substring(0, 5) === endTime.substring(0, 5)) return '開始時刻と終了時刻が同じです';
+  if (!multiDay && startTime.substring(0, 5) === endTime.substring(0, 5)) return '開始時刻と終了時刻が同じです';
   return null;
 }
 
-// イベントの開始・終了日時（JST）。終了 <= 開始 のときは翌日終了として扱う
-function getEventWindow(eventDate: string, startTime: string, endTime: string): { start: Date; end: Date } {
+// イベントの開始・終了日時（JST）。終了日 (end_date) があれば終了はその日の終了時刻。
+// 単日のイベントで 終了 <= 開始 のときは翌日終了として扱う
+function getEventWindow(eventDate: string, startTime: string, endTime: string, endDate?: string | null): { start: Date; end: Date } {
   const date = eventDate.substring(0, 10);
   const st = startTime.substring(0, 5);
   const et = endTime.substring(0, 5);
   const start = new Date(`${date}T${st}:00+09:00`);
+  const lastDay = typeof endDate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(endDate) && endDate.substring(0, 10) > date
+    ? endDate.substring(0, 10)
+    : null;
+  if (lastDay) return { start, end: new Date(`${lastDay}T${et}:00+09:00`) };
   let end = new Date(`${date}T${et}:00+09:00`);
   if (et <= st) end = new Date(end.getTime() + 24 * 60 * 60 * 1000);
   return { start, end };
+}
+
+// 予定の期間の上限 (開始日から何日後まで終了日にできるか)。DB の events_end_date_check と画面の EVENT_MAX_SPAN_DAYS と同じ
+const EVENT_MAX_SPAN_DAYS = 90;
+
+// 終了日 (endDate) を確かめて、DB に入れる値にする。空・未指定・開始日と同じ日は単日 (null)。
+// 形が違う・開始日より前・長すぎるときは error
+function normalizeEventEndDate(date: string, endDate: unknown): { value: string | null; error?: string } {
+  if (endDate === undefined || endDate === null || endDate === '') return { value: null };
+  if (typeof endDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) return { value: null, error: '終了日の形式が正しくありません (YYYY-MM-DD)' };
+  const d = new Date(`${endDate}T00:00:00Z`);
+  if (Number.isNaN(d.getTime()) || d.toISOString().substring(0, 10) !== endDate) return { value: null, error: '終了日が正しくありません' };
+  const days = Math.round((d.getTime() - new Date(`${date}T00:00:00Z`).getTime()) / 86400000);
+  if (days < 0) return { value: null, error: '終了日が開始日より前です' };
+  if (days > EVENT_MAX_SPAN_DAYS) return { value: null, error: `予定の期間は${EVENT_MAX_SPAN_DAYS}日までです` };
+  return { value: days === 0 ? null : endDate };
+}
+
+// 月 (YYYY-MM-DD の startDate〜endDate) にかかる予定に絞る。月の前から続く複数日の予定も含める
+function eventsInRange(query: any, startDate: string, endDate: string): any {
+  return query.lte('event_date', endDate).or(`event_date.gte.${startDate},end_date.gte.${startDate}`);
 }
 
 app.post("/make-server-04680042/events/:organizationId", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
     const organizationId = c.req.param('organizationId');
-    const { title, date, startTime, endTime, location, description, color, participantIds, sharedOrganizationIds, participatingOrganizations, sendNotification, participantsOnly } = await c.req.json();
+    const { title, date, endDate, startTime, endTime, location, description, color, participantIds, sharedOrganizationIds, participatingOrganizations, sendNotification, participantsOnly } = await c.req.json();
     // sendNotification: 未指定の場合は true（互換性のためデフォルトON）
     const shouldNotify = sendNotification !== false;
 
@@ -6272,7 +6300,9 @@ app.post("/make-server-04680042/events/:organizationId", async (c) => {
     if (!title || !date || !startTime || !endTime) {
       return c.json({ error: '必要な情報が不足しています' }, 400);
     }
-    const fieldError = validateEventFields(title, date, startTime, endTime);
+    const endDateCheck = normalizeEventEndDate(date, endDate);
+    // 複数日の予定は終了日の時刻なので、開始と同じ時刻でもよい
+    const fieldError = validateEventFields(title, date, startTime, endTime, !!endDateCheck.value) || endDateCheck.error;
     if (fieldError) {
       return c.json({ error: fieldError }, 400);
     }
@@ -6322,6 +6352,7 @@ app.post("/make-server-04680042/events/:organizationId", async (c) => {
         organization_id: organizationId,
         title,
         event_date: date,
+        end_date: endDateCheck.value,
         start_time: startTime,
         end_time: endTime,
         location: location || '',
@@ -6429,15 +6460,23 @@ app.put("/make-server-04680042/events/:organizationId/:eventId", async (c) => {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
     const organizationId = c.req.param('organizationId');
     const eventId = c.req.param('eventId');
-    const { title, date, startTime, endTime, location, description, color, participantIds, sharedOrganizationIds, participatingOrganizations, participantsOnly } = await c.req.json();
+    const body = await c.req.json();
+    const { title, date, startTime, endTime, location, description, color, participantIds, sharedOrganizationIds, participatingOrganizations, participantsOnly } = body;
+    // 終了日を送らない古い画面からの更新は、下で今の予定の日数を保ったまま開始日に合わせてずらす
+    const endDateSent = Object.prototype.hasOwnProperty.call(body || {}, 'endDate');
 
     if (!accessToken) {
       return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
     }
 
-    const fieldError = validateEventFields(title, date, startTime, endTime);
-    if (fieldError) {
-      return c.json({ error: fieldError }, 400);
+    const sentEndDate = endDateSent ? normalizeEventEndDate(date, body.endDate) : { value: null as string | null };
+    if (sentEndDate.error) {
+      return c.json({ error: sentEndDate.error }, 400);
+    }
+    // 古い画面 (終了日なし) は、まず単日として形だけ確かめる。複数日かどうかはイベントを読んでから決める
+    const preFieldError = validateEventFields(title, date, startTime, endTime, endDateSent ? !!sentEndDate.value : true);
+    if (preFieldError) {
+      return c.json({ error: preFieldError }, 400);
     }
 
     const supabase = createClient(
@@ -6465,6 +6504,21 @@ app.put("/make-server-04680042/events/:organizationId/:eventId", async (c) => {
     // パスの団体のイベントであること (編集はカレンダーの自団体イベントからのみ行う)
     if (event.organization_id !== organizationId) {
       return c.json({ error: 'このイベントへのアクセス権がありません' }, 403);
+    }
+
+    // 終了日。送られていなければ、今の予定の日数 (終了日 - 開始日) を新しい開始日に足す
+    let newEndDate: string | null = sentEndDate.value;
+    if (!endDateSent && event.end_date) {
+      const span = Math.round((new Date(`${String(event.end_date).substring(0, 10)}T00:00:00Z`).getTime()
+        - new Date(`${String(event.event_date).substring(0, 10)}T00:00:00Z`).getTime()) / 86400000);
+      if (span > 0) {
+        const d = new Date(`${date}T00:00:00Z`);
+        d.setUTCDate(d.getUTCDate() + span);
+        newEndDate = d.toISOString().substring(0, 10);
+      }
+    }
+    if (!newEndDate && startTime.substring(0, 5) === endTime.substring(0, 5)) {
+      return c.json({ error: '開始時刻と終了時刻が同じです' }, 400);
     }
 
     // 編集権限チェック（団体メンバーであり、作成者または管理者）
@@ -6526,6 +6580,7 @@ app.put("/make-server-04680042/events/:organizationId/:eventId", async (c) => {
       .update({
         title: title.trim(),
         event_date: date,
+        end_date: newEndDate,
         start_time: startTime,
         end_time: endTime,
         location: location || '',
@@ -6548,6 +6603,7 @@ app.put("/make-server-04680042/events/:organizationId/:eventId", async (c) => {
         await supabase.from('events').update({
           title: event.title,
           event_date: event.event_date,
+          end_date: event.end_date ?? null,
           start_time: event.start_time,
           end_time: event.end_time,
           location: event.location,
@@ -6740,7 +6796,7 @@ app.post("/make-server-04680042/events/:organizationId/:eventId/attend", async (
     // Edge FunctionランタイムはUTCのため、JSTに合わせてオフセット +09:00 を付与
     const now = new Date();
     // 開始時刻と終了時刻をJSTとして解釈（終了 <= 開始 の日またぎイベントは翌日終了）
-    const { start: startDateTime, end: endDateTime } = getEventWindow(event.event_date, event.start_time, event.end_time);
+    const { start: startDateTime, end: endDateTime } = getEventWindow(event.event_date, event.start_time, event.end_time, event.end_date);
     if (now < startDateTime) return c.json({ error: 'イベント開始前です' }, 400);
     if (now > endDateTime) return c.json({ error: 'イベントは終了しています' }, 400);
 
@@ -7013,7 +7069,7 @@ app.get("/make-server-04680042/organizations/:organizationId/attendance-matrix",
     // 2) イベント（時系列昇順）
     const { data: eventRows } = await supabase
       .from('events')
-      .select('id, title, event_date, start_time, end_time')
+      .select('id, title, event_date, end_date, start_time, end_time')
       .eq('organization_id', organizationId)
       .order('event_date', { ascending: true })
       .order('start_time', { ascending: true });
@@ -7088,7 +7144,7 @@ app.get("/make-server-04680042/organizations/:organizationId/attendance-matrix",
       const day = (e.event_date || '').substring(0, 10);
       // 終了 <= 開始 の日またぎイベントは翌日終了として扱う
       const endAt = day && e.start_time && e.end_time
-        ? getEventWindow(day, e.start_time, e.end_time).end
+        ? getEventWindow(day, e.start_time, e.end_time, e.end_date).end
         : new Date(`${day}T${e.end_time || '23:59:59'}+09:00`);
       return {
         id: e.id,

@@ -16,6 +16,8 @@ export interface CalendarEventInput {
   title: string;
   /** 予定の日(端末の時刻で、その日の 0 時など。年月日だけ使う) */
   date: Date;
+  /** 複数日の予定の最後の日。単日なら無し(または date と同じ日) */
+  endDate?: Date;
   /** "HH:MM" または "HH:MM:SS" */
   startTime: string;
   endTime: string;
@@ -35,7 +37,8 @@ function parseTime(t: string): { h: number; m: number } {
 
 /**
  * 予定の開始と終了を、日本時間の年月日時分にする。
- * 終了が開始より前なら翌日の終了とみなし、同じなら開始の1時間後にする(カレンダーが長さ0の予定を嫌うため)。
+ * 終了日があれば、終了はその日の終了時刻。
+ * 単日の予定で終了が開始より前なら翌日の終了とみなし、同じなら開始の1時間後にする(カレンダーが長さ0の予定を嫌うため)。
  */
 export function eventRange(ev: CalendarEventInput): { start: Date; end: Date } {
   const y = ev.date.getFullYear();
@@ -45,8 +48,9 @@ export function eventRange(ev: CalendarEventInput): { start: Date; end: Date } {
   const e = parseTime(ev.endTime);
   // 「日本時間の y-mo-d h:m」を UTC の時刻にする
   const start = new Date(Date.UTC(y, mo, d, s.h, s.m) - JST_OFFSET_MIN * 60000);
-  let end = new Date(Date.UTC(y, mo, d, e.h, e.m) - JST_OFFSET_MIN * 60000);
-  if (end.getTime() < start.getTime()) end = new Date(end.getTime() + 24 * 3600000);
+  const ed = ev.endDate || ev.date;
+  let end = new Date(Date.UTC(ed.getFullYear(), ed.getMonth(), ed.getDate(), e.h, e.m) - JST_OFFSET_MIN * 60000);
+  if (end.getTime() < start.getTime()) end = new Date(Date.UTC(y, mo, d, e.h, e.m) - JST_OFFSET_MIN * 60000 + 24 * 3600000);
   if (end.getTime() === start.getTime()) end = new Date(start.getTime() + 3600000);
   return { start, end };
 }

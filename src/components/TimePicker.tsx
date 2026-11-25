@@ -49,11 +49,13 @@ type SheetProps = {
   startLabel?: string;
   endLabel?: string;
   zIndex?: number;
+  /** 終わりが始まりより後の日 (複数日の予定)。「長さで決める」と「翌日」の注記を出さない */
+  endOnLaterDay?: boolean;
 };
 
 export function TimePickerSheet({
   open, onClose, title = '時刻を選ぶ', range = false, start, end = '', initialTab = 'start', onDone,
-  clearable = false, startLabel = '始まり', endLabel = '終わり', zIndex = 70,
+  clearable = false, startLabel = '始まり', endLabel = '終わり', zIndex = 70, endOnLaterDay = false,
 }: SheetProps) {
   const modal = useAnimatedModal(open, onClose);
   const [s, setS] = useState(start);
@@ -77,7 +79,7 @@ export function TimePickerSheet({
 
   // 始まりを変えたら、終わりは長さを保ったまま一緒に動かす
   const setStartValue = (next: string) => {
-    if (range) {
+    if (range && !endOnLaterDay) {
       const a = toMin(s), b = toMin(e), n = toMin(next);
       if (a !== null && b !== null && n !== null) {
         let d = b - a; if (d <= 0) d += 1440;
@@ -136,7 +138,7 @@ export function TimePickerSheet({
         {!range && (
           <div className="kw-num" aria-live="polite" style={{ fontSize: 34, fontWeight: 700, lineHeight: 1.2, textAlign: 'center', color: s ? undefined : 'var(--kw-ph)' }}>{showTime(s) || '—'}</div>
         )}
-        {onEnd && (startMin !== null || clearable) && (
+        {onEnd && !endOnLaterDay && (startMin !== null || clearable) && (
           <>
             <p style={lbl}>長さで決める</p>
             <div className="kw-chips" style={{ gap: 6 }}>
@@ -165,7 +167,7 @@ export function TimePickerSheet({
               style={cell} onClick={() => pickMinute(m)}>{pad2(m)}</button>
           ))}
         </div>
-        {onEnd && startMin !== null && endMin !== null && endMin <= startMin && (
+        {onEnd && !endOnLaterDay && startMin !== null && endMin !== null && endMin <= startMin && (
           <p className="kw-sub" style={{ margin: '-4px 4px 0' }}>{endMin === startMin ? `${startLabel}と同じ時刻です` : `${endLabel}が${startLabel}より前です（翌日の${showTime(e)}）`}</p>
         )}
         <div style={{ display: 'flex', gap: 10, flex: 'none', marginTop: 4 }}>
