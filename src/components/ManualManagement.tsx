@@ -946,7 +946,7 @@ function ManualDetail({ manual, closing, categoryInfo, canDelete, busy, formatDa
       // 以前の opacity の切り替えは kw-enter の動き(最後の状態を保つ)に上書きされて効かず、
       // さらに「透明=自分で閉じている」と見なされて共通の閉じる動き(utils/modalExit.ts)も
       // 付かなかったため、一瞬で消えていた。
-      className={`kw kw-full kw-enter${closing ? ' is-closing' : ''}`}
+      className={`kw kw-full kw-enter is-wide is-fit${closing ? ' is-closing' : ''}`}
       style={{
         position: 'fixed', inset: 0, zIndex: 50, overflow: 'hidden',
         paddingTop: 'env(safe-area-inset-top, 0px)',
@@ -960,6 +960,9 @@ function ManualDetail({ manual, closing, categoryInfo, canDelete, busy, formatDa
         </header>
 
         <main className="kw-body" style={{ gap: 16, overflowY: 'auto', minHeight: 0, overscrollBehavior: 'contain' }}>
+          {/* PC は左に題名と説明、右にファイルの情報。スマホは今までどおり縦1列 */}
+          <div className="kw-cols">
+          <div>
           <div className="kw-card" style={{ gap: 16 }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start' }}>
               <span className="kw-pill" style={{ background: `${categoryInfo.color}22`, color: categoryInfo.color }}>{categoryInfo.name}</span>
@@ -974,7 +977,8 @@ function ManualDetail({ manual, closing, categoryInfo, canDelete, busy, formatDa
               )}
             </div>
           </div>
-
+          </div>
+          <div>
           <div className="kw-card" style={{ gap: 10 }}>
             {kv('ファイル名', manual.file_name)}
             {kv('サイズ', formatFileSize(manual.file_size))}
@@ -996,13 +1000,15 @@ function ManualDetail({ manual, closing, categoryInfo, canDelete, busy, formatDa
               </div>
             )}
           </div>
+          </div>
+          </div>
         </main>
 
-        <div className="kw-actionbar" style={{ flexDirection: 'column', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' }}>
+        <div className="kw-actionbar pc-end pc-acts" style={{ flexDirection: 'column', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' }}>
           <button type="button" className="kw-btn is-primary" style={{ flex: 'none' }} disabled={busy} onClick={onView}>
             {busy ? <Loader2 className="animate-spin" /> : <Eye />}PDFを表示
           </button>
-          <div style={{ display: 'flex', gap: 10, flex: 'none' }}>
+          <div className="pc-acts-sub" style={{ display: 'flex', gap: 10, flex: 'none' }}>
             <button type="button" className="kw-btn is-secondary" style={{ flex: 1 }} disabled={busy} onClick={onDownload}><Download />ダウンロード</button>
             {canDelete && (
               <button type="button" className="kw-btn is-danger" style={{ flex: 1 }} onClick={onDelete}><Trash2 />削除</button>
@@ -1226,7 +1232,7 @@ function ManualModal({ isOpen, organizationId, organizationMembers, categories, 
       // 以前の opacity の切り替えは kw-enter の動き(最後の状態を保つ)に上書きされて効かず、
       // さらに「透明=自分で閉じている」と見なされて共通の閉じる動き(utils/modalExit.ts)も
       // 付かなかったため、一瞬で消えていた。
-      className={`kw kw-full kw-enter${closing ? ' is-closing' : ''}`}
+      className={`kw kw-full kw-enter is-wide${closing ? ' is-closing' : ''}`}
       style={{
         position: 'fixed', inset: 0, zIndex: 50, overflow: 'hidden',
         paddingTop: 'env(safe-area-inset-top, 0px)',
@@ -1241,6 +1247,9 @@ function ManualModal({ isOpen, organizationId, organizationMembers, categories, 
 
         <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
           <main className="kw-body" style={{ gap: 16, overflowY: 'auto', minHeight: 0 }}>
+            {/* PC は左に題名・説明・カテゴリ、右に共有対象とファイル。スマホは今までどおり縦1列 */}
+            <div className="kw-cols is-even">
+            <div>
             {/* タイトル */}
             <div className="kw-field">
               <label>タイトル<span className="kw-req">必須</span></label>
@@ -1288,6 +1297,8 @@ function ManualModal({ isOpen, organizationId, organizationMembers, categories, 
               )}
             </div>
 
+            </div>
+            <div>
             {/* 共有対象 */}
             <div className="kw-field">
               <div className="kw-label">共有対象<span className="kw-req">必須</span></div>
@@ -1380,10 +1391,12 @@ function ManualModal({ isOpen, organizationId, organizationMembers, categories, 
                 />
               </div>
             </div>
+            </div>
+            </div>
           </main>
 
           {/* 送信ボタン */}
-          <div className="kw-actionbar" style={{ paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' }}>
+          <div className="kw-actionbar pc-end" style={{ paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' }}>
             <button
               type="submit"
               className="kw-btn is-primary"
