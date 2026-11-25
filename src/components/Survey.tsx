@@ -483,7 +483,8 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
       });
       const r = await res.json();
       if (!res.ok || !r.success) { toast.show(r.error || 'リンクを作れませんでした', 'error'); return; }
-      const url = `${window.location.origin}${window.location.pathname}?survey=${r.token}`;
+      // 共有リンクは /a/<token>（Vercel の api/survey-link が LINE 等のプレビューを付けて /?survey= へ転送）
+      const url = `${window.location.origin}/a/${r.token}`;
       if (await copyToClipboard(url)) {
         setCopiedSurveyId(survey.id);
         setTimeout(() => setCopiedSurveyId(null), 2000);

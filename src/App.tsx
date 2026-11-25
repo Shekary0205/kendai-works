@@ -372,10 +372,14 @@ export default function App() {
       }
 
       // アンケート（調整さん風）公開回答リンクの検出。ログイン不要で回答ページを表示する。
-      const svToken = params.get('survey');
+      // 共有リンクは /a/<token>（OGP付き。Vercel の api/survey-link が /?survey= へ転送）。
+      // 以前配った /?survey=<token> もそのまま開ける。日程調整と同じくパスからも検出する。
+      const svPathMatch = window.location.pathname.match(/^\/a\/([0-9a-fA-F-]{36})\/?$/);
+      const svToken = params.get('survey') || (svPathMatch ? svPathMatch[1] : null);
       if (svToken) {
         const cleanUrl = new URL(window.location.href);
         cleanUrl.searchParams.delete('survey');
+        if (svPathMatch) cleanUrl.pathname = '/';
         window.history.replaceState(null, '', cleanUrl.toString());
         setSurveyToken(svToken);
         setCurrentScreenState('surveyResponse');
