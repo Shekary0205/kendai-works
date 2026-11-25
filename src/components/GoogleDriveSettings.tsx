@@ -441,12 +441,22 @@ export function GoogleDriveSettings({
   const [showSettings, setShowSettings] = useState(false);
 
   // 表示
-  const [tab, setTab] = useState<Tab>('files');
+  // 戻る・進むで Drive の画面に着いて作り直されたときは、その履歴の画面から始める
+  const [restoredView] = useState(() => {
+    if (initialItemId) return null;
+    try {
+      const v = (window.history.state || {}).kwDriveView;
+      const root = cachedSettings?.settings?.root_folder_id;
+      return v && root && Array.isArray(v.crumbs) && v.crumbs[0]?.id === root ? v as { crumbs: Crumb[]; tab: Tab; search: string } : null;
+    } catch { return null; }
+  });
   const [crumbs, setCrumbs] = useState<Crumb[]>(() => {
     if (initialPath) return initialPath;
+    if (restoredView) return restoredView.crumbs;
     const root = cachedSettings?.settings;
     return root?.root_folder_id ? [{ id: root.root_folder_id, name: root.root_folder_name || 'ルート' }] : [];
   });
+  const [tab, setTab] = useState<Tab>(() => (restoredView?.tab === 'recent' || restoredView?.tab === 'pins' ? restoredView.tab : 'files'));
   // ピン・通知の行き先が分からないうちは、ルートの一覧を出さずに待つ (出してから切り替わると落ち着かないため)
   const [opening, setOpening] = useState(!!initialItemId && !initialPath);
   const [sort, setSort] = useState<Sort>('name');
@@ -634,103 +644,123 @@ export function GoogleDriveSettings({
   }, [searchTerm, settings, organizationId]);
 
   // ---- 移動と戻る ----
-  // 「戻る」(端末・ブラウザ) の順: ファイルを閉じる → 検索をやめる → ファイルの一覧のタブへ → 1 つ上のフォルダ → 前の画面
-  // スマホのファイル表示は窓の仕組み (useBackButtonClose)。それ以外は、戻れる段があるあいだ履歴に印を 1 つ置き、
-  // 戻るで印が使われたら 1 段戻して、まだ戻れる段があれば印を置き直す (フォルダを何段降りても 1 段ずつ戻れる)。
-  // PC は右側のファイル表示も印で閉じる。
-  const pcDetailOpen = isPc && !!selected;
-  const needMarker = !!searchTerm || tab !== 'files' || depth > 1 || pcDetailOpen;
-  const markerRef = useRef(false);
-  const closeDetailRef = useRef<() => void>(() => {});
-  const ignorePopRef = useRef(false);
-  // 戻るで印が使われた回数 (印を置き直すきっかけ)
-  const [markerUsed, setMarkerUsed] = useState(0);
-  const stepBackRef = useRef<() => void>(() => {});
-  stepBackRef.current = () => {
-    if (pcDetailOpen) { closeDetailRef.current(); return; }
-    if (searchTerm) { setSearchTerm(''); setSearchInput(''); return; }
-    if (tab !== 'files') { setTab('files'); return; }
-    if (depth > 1) setCrumbs(c => c.slice(0, -1));
-  };
+  // 画面の切り替え (フォルダに入る・パンくず・タブ・検索・PC のファイル表示) は、押したときに履歴を 1 つ積み、
+  // その履歴に「そのときの画面」を持たせる。戻る (端末・ブラウザ・画面の戻るボタン) で着いた履歴の画面に戻す。
+  // 押した瞬間に積むのは、ブラウザが「押さずに積まれた履歴」を戻るで飛ばす仕組み (Chrome など) があるため。
+  // スマホのファイル表示は窓の仕組み (useBackButtonClose) が履歴を受け持つ。
+  type DriveView = { crumbs: Crumb[]; tab: Tab; search: string; file: DriveFile | null };
+  const VIEW_KEY = 'kwDriveView';
+  const sameView = (a: DriveView, b: DriveView) => JSON.stringify([a.crumbs, a.tab, a.search, a.file?.id || null])
+    === JSON.stringify([b.crumbs, b.tab, b.search, b.file?.id || null]);
+  const historyView = (): DriveView | null => ((window.history.state || {}) as any)[VIEW_KEY] || null;
+  const currentView = (): DriveView => ({ crumbs, tab, search: searchTerm, file: isPc ? selected : null });
+  // 履歴に画面を持たない所 (Drive を開いた最初の画面) の画面
+  const baseViewRef = useRef<DriveView | null>(null);
   useEffect(() => {
-    if (needMarker && !markerRef.current) {
-      try { window.history.pushState({ ...(window.history.state || {}), kwDrive: true }, '', window.location.href); markerRef.current = true; } catch { /* ignore */ }
-    } else if (!needMarker && markerRef.current) {
-      markerRef.current = false;
-      // いま自分の印の上にいるときだけ取り除く (上に窓の印などが乗っているときは触らない)
-      if ((window.history.state as { kwDrive?: boolean } | null)?.kwDrive) {
-        ignorePopRef.current = true;
-        try { window.history.back(); } catch { ignorePopRef.current = false; }
-        window.setTimeout(() => { ignorePopRef.current = false; }, 400);
-      }
+    if (!historyView()) baseViewRef.current = { crumbs, tab, search: searchTerm, file: isPc ? selected : null };
+  }); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const closeDetail = useCallback(() => {
+    setClosingDetail(true);
+    window.setTimeout(() => { setSelected(null); setClosingDetail(false); }, isPc ? 160 : 220);
+  }, [isPc]);
+  useBackButtonClose(!!selected && !isPc, closeDetail);
+
+  const applyViewRef = useRef<(v: DriveView) => void>(() => {});
+  applyViewRef.current = (v: DriveView) => {
+    const rootId = settings?.root_folder_id;
+    // 連携先が変わったあとの古い履歴はルートに戻す
+    const ok = !rootId || (v.crumbs.length > 0 && v.crumbs[0].id === rootId);
+    const target: DriveView = ok ? v : { crumbs: rootId ? [{ id: rootId, name: settings?.root_folder_name || 'ルート' }] : [], tab: 'files', search: '', file: null };
+    setCrumbs(prev => (JSON.stringify(prev) === JSON.stringify(target.crumbs) ? prev : target.crumbs));
+    setTab(target.tab);
+    setSearchTerm(target.search);
+    setSearchInput(target.search);
+    if (isPc) {
+      if (target.file) { setClosingDetail(false); setSelected(target.file); }
+      else if (selected) closeDetail();
     }
-  }, [needMarker, markerUsed]);
+    if (!isPc) requestAnimationFrame(() => window.scrollTo(0, 0));
+  };
+  const writeHistory = (v: DriveView, mode: 'push' | 'replace') => {
+    try {
+      const { __modalLayer, ...rest } = (window.history.state || {}) as any;
+      void __modalLayer;
+      const st = { ...rest, [VIEW_KEY]: v };
+      if (mode === 'push') window.history.pushState(st, '', window.location.href);
+      else window.history.replaceState(st, '', window.location.href);
+    } catch { /* ignore */ }
+  };
+  /** 押したときの画面の切り替え (履歴を 1 つ積む) */
+  const go = (patch: Partial<DriveView>, mode: 'push' | 'replace' = 'push') => {
+    const v = { ...currentView(), ...patch };
+    if (sameView(v, currentView())) return;
+    writeHistory(v, mode);
+    applyViewRef.current(v);
+  };
+
   useEffect(() => {
     const onPop = (e: PopStateEvent) => {
-      const st = e.state as { __modalLayer?: boolean; kwDrive?: boolean } | null;
-      if (ignorePopRef.current) { ignorePopRef.current = false; return; }
-      // 窓の印の出し入れ、またはまだ自分の印の上にいる
-      if (st?.__modalLayer || st?.kwDrive) return;
-      if (!markerRef.current) return;
-      markerRef.current = false;
-      stepBackRef.current();
-      setMarkerUsed(n => n + 1);
+      const st = (e.state || {}) as any;
+      // 窓 (スマホのファイル表示など) の履歴は窓の仕組みに任せる
+      if (st.__modalLayer) return;
+      const v: DriveView | null = st[VIEW_KEY] || baseViewRef.current;
+      if (v) applyViewRef.current(v);
     };
     window.addEventListener('popstate', onPop);
-    return () => {
-      window.removeEventListener('popstate', onPop);
-      // 画面ごと離れるときは印を普通の履歴にしておく (戻っても何も起きないだけにする)
-      if (markerRef.current) {
-        try { const { kwDrive, ...rest } = (window.history.state || {}) as any; void kwDrive; window.history.replaceState(rest, '', window.location.href); } catch { /* ignore */ }
-      }
-    };
+    return () => window.removeEventListener('popstate', onPop);
   }, []);
 
-  // 画面の「戻る」ボタン
+  // 画面の「戻る」ボタン (スマホ): Drive の中で戻れるあいだはブラウザの戻ると同じ
   const handleBack = () => {
-    if (needMarker) { stepBackRef.current(); return; }
+    if (historyView()) { window.history.back(); return; }
     onBack();
   };
 
-  const enterFolder = (f: { id: string; name: string }) => {
-    setSearchTerm('');
+  const enterFolder = (f: { id: string; name: string }) => go({ crumbs: [...crumbs, { id: f.id, name: f.name }], tab: 'files', search: '' });
+  const jumpTo = (index: number) => go({ crumbs: crumbs.slice(0, index + 1), tab: 'files', search: '' });
+  const switchTab = (id: Tab) => go({ tab: id, search: '' });
+  const startSearch = (t: string) => go({ search: t });
+  const stopSearch = () => {
     setSearchInput('');
-    setTab('files');
-    setCrumbs(c => [...c, { id: f.id, name: f.name }]);
-    if (!isPc) requestAnimationFrame(() => window.scrollTo(0, 0));
+    if (!searchTerm) return;
+    // 検索で積んだ履歴の上にいるなら、戻って消す (戻るを押したのと同じ)
+    if (historyView()?.search === searchTerm) window.history.back();
+    else go({ search: '' }, 'replace');
   };
-  const jumpTo = (index: number) => setCrumbs(c => c.slice(0, index + 1));
 
-  // ID だけ分かっているもの (ホームのピン・通知) を開く: フォルダならそこまでのパンくずを作り、ファイルなら中身を開く
-  const openById = useCallback(async (id: string, opts: { quiet?: boolean } = {}) => {
+  // ID だけ分かっているもの (ホームのピン・通知、検索・最近・ピンの一覧のフォルダ) を開く:
+  // フォルダならそこまでのパンくずを作り、ファイルなら中身を開く。
+  // mode: push = 押して開いた / base = Drive を開いた最初の画面 (履歴は積まない)
+  const openById = useCallback(async (id: string, opts: { quiet?: boolean; mode?: 'push' | 'base' } = {}) => {
     try {
       const json = await driveApi(organizationId, `/drive-file/${encodeURIComponent(id)}`);
       const f = json.file as DriveFile;
       const path = (json.path || []) as Crumb[];
-      setSearchTerm('');
-      setSearchInput('');
-      setTab('files');
-      if (f.mimeType === DRIVE_FOLDER_MIME) {
-        const nextCrumbs = path.length > 0 ? [...path, { id: f.id, name: f.name }] : [{ id: f.id, name: f.name }];
-        // 覚えていた道すじと同じなら作り直さない (一覧が読み直されないように)
-        setCrumbs(prev => (prev.length === nextCrumbs.length && prev.every((c, i) => c.id === nextCrumbs[i].id && c.name === nextCrumbs[i].name) ? prev : nextCrumbs));
-      } else {
-        if (path.length > 0) setCrumbs(prev => (prev.length === path.length && prev.every((c, i) => c.id === path[i].id) ? prev : path));
-        setSelected(f);
-      }
+      const isFolder = f.mimeType === DRIVE_FOLDER_MIME;
+      const nextCrumbs = isFolder ? (path.length > 0 ? [...path, { id: f.id, name: f.name }] : [{ id: f.id, name: f.name }]) : path;
+      const v: DriveView = { crumbs: nextCrumbs.length > 0 ? nextCrumbs : crumbsRef.current, tab: 'files', search: '', file: !isFolder && isPcRef.current ? f : null };
+      if (opts.mode === 'push') writeHistory(v, 'push');
+      applyViewRef.current(v);
+      // スマホのファイルは窓で開く
+      if (!isFolder && !isPcRef.current) { setClosingDetail(false); setSelected(f); }
     } catch (e: any) {
       if (!opts.quiet) kwToast(e?.message || '開けませんでした', 'error');
     } finally {
       setOpening(false);
     }
-  }, [organizationId]);
+  }, [organizationId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const crumbsRef = useRef(crumbs);
+  crumbsRef.current = crumbs;
+  const isPcRef = useRef(isPc);
+  isPcRef.current = isPc;
 
   const handledInitialRef = useRef<string | null>(null);
   useEffect(() => {
     if (!initialItemId || !settings || handledInitialRef.current === initialItemId) return;
     handledInitialRef.current = initialItemId;
     // 道すじを覚えていたフォルダは、もう出ているので裏で確かめるだけ
-    if (initialItemId !== settings.root_folder_id) openById(initialItemId, { quiet: !!initialPath });
+    if (initialItemId !== settings.root_folder_id) openById(initialItemId, { quiet: !!initialPath, mode: 'base' });
     else setOpening(false);
     onInitialItemHandled?.();
   }, [initialItemId, settings, openById, onInitialItemHandled, initialPath]);
@@ -739,20 +769,23 @@ export function GoogleDriveSettings({
     if (f.mimeType === DRIVE_FOLDER_MIME) {
       // 検索・最近・ピンから入るフォルダは、そこまでの道すじを取り直す
       if (tab === 'files' && !searchTerm) enterFolder(f);
-      else openById(f.id);
+      else openById(f.id, { mode: 'push' });
+      return;
+    }
+    if (isPc) {
+      // PC: 右側に出す。別のファイルに替えるときは履歴を増やさない
+      go({ file: f }, selected ? 'replace' : 'push');
       return;
     }
     setClosingDetail(false);
     setSelected(f);
   };
 
-  // ファイルを閉じる (スマホは閉じる動きのあとで消す)
-  const closeDetail = useCallback(() => {
-    setClosingDetail(true);
-    window.setTimeout(() => { setSelected(null); setClosingDetail(false); }, isPc ? 160 : 220);
-  }, [isPc]);
-  useBackButtonClose(!!selected && !isPc, closeDetail);
-  closeDetailRef.current = closeDetail;
+  // PC の「閉じる」: 開いたときに積んだ履歴があれば、戻ると同じにする
+  const closeFile = () => {
+    if (isPc && historyView()?.file) { window.history.back(); return; }
+    closeDetail();
+  };
 
   // ---- ピン ----
   const togglePin = async (f: DriveFile) => {
@@ -927,7 +960,7 @@ export function GoogleDriveSettings({
       <section className="kw-sec">
         <div className="kw-sec-h">
           <h2>「{searchTerm}」の検索結果</h2>
-          <button type="button" className="kw-btn is-text is-sm" onClick={() => { setSearchTerm(''); setSearchInput(''); }}>検索をやめる</button>
+          <button type="button" className="kw-btn is-text is-sm" onClick={stopSearch}>検索をやめる</button>
         </div>
         {searchLoading ? <LoadingCard />
           : searchError ? <EmptyCard icon={<Search />} title="検索できませんでした" sub={searchError} />
@@ -996,7 +1029,7 @@ export function GoogleDriveSettings({
           role="tab"
           aria-selected={!searchTerm && tab === id}
           className={!searchTerm && tab === id ? 'is-on' : ''}
-          onClick={() => { setSearchTerm(''); setSearchInput(''); setTab(id); }}
+          onClick={() => switchTab(id)}
         >
           {label}{id === 'pins' && pins.length > 0 ? ` ${pins.length}` : ''}
         </button>
@@ -1008,19 +1041,19 @@ export function GoogleDriveSettings({
     <form
       className="kw-search"
       role="search"
-      onSubmit={(e) => { e.preventDefault(); const t = searchInput.trim(); if (t) { setSearchTerm(t); setSelected(isPc ? selected : null); } }}
+      onSubmit={(e) => { e.preventDefault(); const t = searchInput.trim(); if (t) startSearch(t); }}
     >
       <Search />
       <input
         type="text"
         enterKeyHint="search"
         value={searchInput}
-        onChange={(e) => { setSearchInput(e.target.value); if (!e.target.value) setSearchTerm(''); }}
+        onChange={(e) => { setSearchInput(e.target.value); if (!e.target.value) stopSearch(); }}
         placeholder="Drive 全体から探す"
         aria-label="Drive 全体から探す"
       />
       {searchInput && (
-        <button type="button" className="kw-icon-btn is-bare" style={{ width: 32, height: 32 }} aria-label="入力を消す" onClick={() => { setSearchInput(''); setSearchTerm(''); }}><X /></button>
+        <button type="button" className="kw-icon-btn is-bare" style={{ width: 32, height: 32 }} aria-label="入力を消す" onClick={stopSearch}><X /></button>
       )}
     </form>
   );
@@ -1072,7 +1105,7 @@ export function GoogleDriveSettings({
       pinned={pinnedIds.has(selected.id)}
       onTogglePin={() => togglePin(selected)}
       isPc={isPc}
-      onClose={closeDetail}
+      onClose={closeFile}
       closing={closingDetail}
     />
   );
