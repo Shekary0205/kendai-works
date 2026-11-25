@@ -17,6 +17,7 @@ import { initSupabaseStorage } from "./utils/supabase/client";
 import { setupNativePushListeners } from "./utils/nativePushNotification";
 import { applyTheme, getStoredTheme } from "./utils/theme";
 import { installModalExitAnimations } from "./utils/modalExit";
+import { installStickyDock } from "./utils/stickyDock";
 import { startInstallPromptCapture } from "./utils/installPrompt";
 
 // 端末に最後に適用したテーマを React レンダー前に適用 (index.html の先頭スクリプトと同じ判定。
@@ -28,6 +29,9 @@ applyTheme(getStoredTheme());
 // 窓(詳細・登録フォーム、下から出る窓、確認の窓)を閉じるときにも、開くときと対になる動きを付ける。
 // React が描く前に1回だけ入れる(中身は utils/modalExit.ts)
 installModalExitAnimations();
+
+// 画面の下に留まるボタン置き場の台は、後ろに一覧が流れているときだけ出す(中身は utils/stickyDock.ts)
+installStickyDock();
 
 // 「ホーム画面に追加」の確認(beforeinstallprompt)は開いてすぐ届くことがあるので、先に受け取っておく
 startInstallPromptCapture();
