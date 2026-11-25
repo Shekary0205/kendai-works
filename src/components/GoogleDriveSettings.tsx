@@ -635,12 +635,19 @@ export function GoogleDriveSettings({
 
   // ---- 移動と戻る ----
   // 「戻る」(端末・ブラウザ) の順: ファイルを閉じる → 検索をやめる → ファイルの一覧のタブへ → 1 つ上のフォルダ → 前の画面
-  // 1 つ目は窓の仕組み (useBackButtonClose)、2〜4 は、必要な間だけ履歴に印を 1 つ置いて、戻るたびに 1 段ずつ戻す
-  const needMarker = !!searchTerm || tab !== 'files' || depth > 1;
+  // スマホのファイル表示は窓の仕組み (useBackButtonClose)。それ以外は、戻れる段があるあいだ履歴に印を 1 つ置き、
+  // 戻るで印が使われたら 1 段戻して、まだ戻れる段があれば印を置き直す (フォルダを何段降りても 1 段ずつ戻れる)。
+  // PC は右側のファイル表示も印で閉じる。
+  const pcDetailOpen = isPc && !!selected;
+  const needMarker = !!searchTerm || tab !== 'files' || depth > 1 || pcDetailOpen;
   const markerRef = useRef(false);
+  const closeDetailRef = useRef<() => void>(() => {});
   const ignorePopRef = useRef(false);
+  // 戻るで印が使われた回数 (印を置き直すきっかけ)
+  const [markerUsed, setMarkerUsed] = useState(0);
   const stepBackRef = useRef<() => void>(() => {});
   stepBackRef.current = () => {
+    if (pcDetailOpen) { closeDetailRef.current(); return; }
     if (searchTerm) { setSearchTerm(''); setSearchInput(''); return; }
     if (tab !== 'files') { setTab('files'); return; }
     if (depth > 1) setCrumbs(c => c.slice(0, -1));
@@ -650,11 +657,14 @@ export function GoogleDriveSettings({
       try { window.history.pushState({ ...(window.history.state || {}), kwDrive: true }, '', window.location.href); markerRef.current = true; } catch { /* ignore */ }
     } else if (!needMarker && markerRef.current) {
       markerRef.current = false;
-      ignorePopRef.current = true;
-      try { window.history.back(); } catch { ignorePopRef.current = false; }
-      window.setTimeout(() => { ignorePopRef.current = false; }, 400);
+      // いま自分の印の上にいるときだけ取り除く (上に窓の印などが乗っているときは触らない)
+      if ((window.history.state as { kwDrive?: boolean } | null)?.kwDrive) {
+        ignorePopRef.current = true;
+        try { window.history.back(); } catch { ignorePopRef.current = false; }
+        window.setTimeout(() => { ignorePopRef.current = false; }, 400);
+      }
     }
-  }, [needMarker]);
+  }, [needMarker, markerUsed]);
   useEffect(() => {
     const onPop = (e: PopStateEvent) => {
       const st = e.state as { __modalLayer?: boolean; kwDrive?: boolean } | null;
@@ -664,6 +674,7 @@ export function GoogleDriveSettings({
       if (!markerRef.current) return;
       markerRef.current = false;
       stepBackRef.current();
+      setMarkerUsed(n => n + 1);
     };
     window.addEventListener('popstate', onPop);
     return () => {
@@ -741,6 +752,7 @@ export function GoogleDriveSettings({
     window.setTimeout(() => { setSelected(null); setClosingDetail(false); }, isPc ? 160 : 220);
   }, [isPc]);
   useBackButtonClose(!!selected && !isPc, closeDetail);
+  closeDetailRef.current = closeDetail;
 
   // ---- ピン ----
   const togglePin = async (f: DriveFile) => {
