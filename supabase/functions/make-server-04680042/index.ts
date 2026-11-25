@@ -5709,6 +5709,76 @@ app.put("/make-server-04680042/organizations/:organizationId/icon", async (c) =>
   }
 });
 
+// 団体名の変更 (管理者のみ)。団体名は所属の行 (organization_members.organization_name) ごとに持っているので全員分を直し、
+// 承認待ちの申請・招待コード・招待リンク・メール確認待ちの登録に入っている団体名もそろえる
+// (そのまま残すと、あとから参加した人の所属に古い団体名が入るため)。
+app.put("/make-server-04680042/organizations/:organizationId/name", async (c) => {
+  try {
+    const organizationId = c.req.param('organizationId');
+    const body = await c.req.json().catch(() => null);
+    const name = typeof body?.name === 'string' ? body.name.trim() : '';
+    if (!name) return c.json({ error: '団体名を入力してください' }, 400);
+    if (name.length > 50) return c.json({ error: '団体名は50文字以内で入力してください' }, 400);
+    const g = await requireOrgAdminFresh(c, organizationId);
+    if (g.res) return g.res;
+    const supabase = g.supabase;
+    if (g.organizationName === name) return c.json({ success: true, name });
+
+    const { error: memberError } = await supabase
+      .from('organization_members').update({ organization_name: name })
+      .eq('organization_id', organizationId);
+    if (memberError) {
+      console.error('Rename organization (members) error:', memberError);
+      return c.json({ error: '団体名の変更に失敗しました' }, 500);
+    }
+
+    // ここから下は失敗しても団体名の変更自体は済んでいるので、記録だけ残して続ける
+    const { error: reqError } = await supabase
+      .from('organization_join_requests').update({ organization_name: name })
+      .eq('organization_id', organizationId);
+    if (reqError) console.error('Rename organization (join requests) error:', reqError);
+
+    try {
+      const codes: string[] = (await kv.get(`org_invite_codes:${organizationId}`)) || [];
+      const tokens: string[] = (await kv.get(`org_invite_links:${organizationId}`)) || [];
+      const keys = [...codes.map(code => `invite_code:${code}`), ...tokens.map(t => `invite_link:${t}`)];
+      if (keys.length > 0) {
+        const byKey = await kvGetMany(supabase, keys);
+        const setKeys: string[] = [];
+        const setValues: any[] = [];
+        for (const [k, v] of byKey) {
+          if (v && v.organizationId === organizationId && v.organizationName !== name) {
+            setKeys.push(k);
+            setValues.push({ ...v, organizationName: name });
+          }
+        }
+        if (setKeys.length > 0) await kv.mset(setKeys, setValues);
+      }
+    } catch (e) {
+      console.error('Rename organization (invites) error:', e);
+    }
+
+    try {
+      const { data: rows } = await supabase
+        .from('kv_store_04680042').select('key, value')
+        .like('key', `${PENDING_MEMBERSHIP_PREFIX}%`)
+        .eq('value->>organizationId', organizationId);
+      const pend = (rows || []) as Array<{ key: string; value: any }>;
+      if (pend.length > 0) {
+        await kv.mset(pend.map(r => r.key), pend.map(r => ({ ...r.value, organizationName: name })));
+      }
+    } catch (e) {
+      console.error('Rename organization (pending signups) error:', e);
+    }
+
+    console.log('Organization renamed:', { organizationId, by: g.user.id });
+    return c.json({ success: true, name });
+  } catch (error) {
+    console.error('Rename organization error:', error);
+    return c.json({ error: '団体名の変更中にエラーが発生しました' }, 500);
+  }
+});
+
 app.delete("/make-server-04680042/organizations/:organizationId/icon", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
