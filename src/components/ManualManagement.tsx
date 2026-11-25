@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { Plus, X, Search, FileText, Download, Trash2, Loader2, Users, Lock, Globe, Upload, Eye, Tag, ChevronLeft, MoreHorizontal, Check } from 'lucide-react';
+import { Plus, X, Search, FileText, Download, Trash2, Loader2, Users, Lock, Globe, Upload, Eye, Tag, ChevronLeft, MoreHorizontal, Check, FileQuestion } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { MemberSearchInput, useMemberSearch } from './MemberSearchInput';
@@ -9,7 +9,7 @@ import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { usePcLayout } from '../hooks/usePcLayout';
 import { PcPageHead, pcWide } from './PcPageHead';
-import { PcMenuButton } from './PcMenuButton';
+import { PdfView } from './PdfViewer';
 
 interface Member {
   id: string;
@@ -101,6 +101,10 @@ export function ManualManagement({
   const [detailTarget, setDetailTarget] = useState<Manual | null>(null);
   const detailModal = useAnimatedModal(showDetail, () => setShowDetail(false));
   const openDetail = (manual: Manual) => { setDetailTarget(manual); setShowDetail(true); };
+  // PDF の表示 (スマホは全画面の窓、PC は右側)
+  const [showPdf, setShowPdf] = useState(false);
+  const [pdfTarget, setPdfTarget] = useState<Manual | null>(null);
+  const pdfModal = useAnimatedModal(showPdf && !isPc, () => setShowPdf(false));
   const supabaseRef = useRef<ReturnType<typeof createClient> | null>(null);
 
   // supabaseクライアントを遅延初期化
@@ -111,9 +115,9 @@ export function ManualManagement({
 
   // モーダル/カテゴリ管理表示中はタブバーを非表示にする (Dashboard 経由)
   useEffect(() => {
-    const anyOpen = showAddModal || showCategoryModal || showDetail;
+    const anyOpen = showAddModal || showCategoryModal || showDetail || (showPdf && !isPc);
     onModalOpenChange?.(anyOpen);
-  }, [showAddModal, showCategoryModal, showDetail, onModalOpenChange]);
+  }, [showAddModal, showCategoryModal, showDetail, showPdf, isPc, onModalOpenChange]);
 
   useEffect(() => {
     return () => onModalOpenChange?.(false);
@@ -405,137 +409,29 @@ export function ManualManagement({
     }
   };
 
-  // 共通の「URL を外部ブラウザで開く」ロジック
-  // ネイティブ: Capacitor Browser → App.openUrl → location.href の順でフォールバック
-  // Web: 新しいタブで開く(今のタブは移動しない)
-  const openUrlExternal = async (url: string, opts?: { placeholder?: Window | null }) => {
-    const w = window as any;
-    const isNative = !!(w.Capacitor && (
-      (typeof w.Capacitor.isNativePlatform === 'function' && w.Capacitor.isNativePlatform()) ||
-      w.Capacitor.platform === 'android' ||
-      w.Capacitor.platform === 'ios'
-    ));
+  // PDF の署名 URL を取り直す (一覧で配られた URL は 1 時間で切れるため、読めなかったときに使う)
+  const fetchDownloadUrl = useCallback(async (manual: Manual): Promise<{ downloadUrl: string; fileName: string }> => {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) throw new Error('ログインし直してください');
+    const response = await fetch(
+      `https://${projectId}.supabase.co/functions/v1/make-server-04680042/manuals/${organizationId}/${manual.id}/download`,
+      { headers: { 'Authorization': `Bearer ${session.access_token}` } }
+    );
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || !result.success) throw new Error(result.error || 'ファイルを開けませんでした');
+    return { downloadUrl: result.downloadUrl as string, fileName: (result.fileName as string) || manual.file_name };
+  }, [supabase, organizationId]);
 
-    if (isNative) {
-      try {
-        const browserMod = await import('@capacitor/browser').catch(() => null as any);
-        if (browserMod?.Browser?.open) {
-          await browserMod.Browser.open({ url });
-          return;
-        }
-      } catch (err) {
-        console.warn('[Manual] Browser plugin not available, trying App plugin', err);
-      }
-      try {
-        const appMod = await import('@capacitor/app').catch(() => null as any);
-        if (appMod?.App?.openUrl) {
-          await appMod.App.openUrl({ url });
-          return;
-        }
-      } catch (err) {
-        console.warn('[Manual] App plugin not available', err);
-      }
-      window.location.href = url;
-      return;
-    }
-
-    // Web: 先に開いたプレースホルダーがあればそこへリダイレクト
-    const placeholder = opts?.placeholder;
-    if (placeholder && !placeholder.closed) {
-      try {
-        placeholder.location.href = url;
-        try { placeholder.opener = null; } catch {}
-        return;
-      } catch {
-        placeholder.close();
-      }
-    }
-    // 新しいタブで開くだけにする。以前は window.open(url, '_blank', 'noopener') の戻り値で
-    // 失敗を判定し、失敗なら今のタブも PDF へ移していたが、noopener を付けると
-    // 開けても必ず null が返るため、毎回「新しいタブ」と「今のタブ」の2か所で開いていた
-    // (今のタブはアプリが PDF に置き換わり、戻ると読み込み直しの白い画面になる)。
-    // リンクを押したのと同じ扱いにすれば、今のタブは決して移動しない。
-    const link = document.createElement('a');
-    link.href = url;
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
+  // PDF をアプリ内で表示する (以前は別タブ・外部ブラウザで開いていた)。
+  // スマホは全画面の窓、PC は一覧の右側に出す (Google Drive のファイル表示と同じ形)。
+  const handleViewPdf = (manual: Manual, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    setPdfTarget(manual);
+    setShowPdf(true);
   };
-
-  // マニュアルをデフォルトブラウザで開く (議事録機能と同じ挙動)
-  //
-  // 一覧取得時に署名 URL (manual.pdf_url) を事前生成しているため、タップ後の
-  // 追加 fetch は不要。即座に window.open / Browser.open を呼べるのでホワイト
-  // アウト時間がなくなる。古いキャッシュやレガシーレスポンスで pdf_url が
-  // 含まれていない場合のみ、従来通り download エンドポイントへ fetch する。
-  const handleViewPdf = async (manual: Manual, e?: React.MouseEvent) => {
-    if (e) {
-      e.stopPropagation();
-    }
-
-    // 高速パス: 事前生成済みの署名URLを直接開く (await を挟まないので
-    // ポップアップブロッカーにも引っかからず、ホワイトアウトも発生しない)
-    if (manual.pdf_url) {
-      try {
-        await openUrlExternal(manual.pdf_url);
-      } catch (error) {
-        console.error('Failed to view PDF:', error);
-        alert('ファイルを開けませんでした');
-      }
-      return;
-    }
-
-    // フォールバックパス: 署名URLが無い場合のみ fetch する
-    // (await を挟むため Web ではプレースホルダー方式でポップアップブロックを回避)
-    const w = window as any;
-    const isNative = !!(w.Capacitor && (
-      (typeof w.Capacitor.isNativePlatform === 'function' && w.Capacitor.isNativePlatform()) ||
-      w.Capacitor.platform === 'android' ||
-      w.Capacitor.platform === 'ios'
-    ));
-    let placeholder: Window | null = null;
-    if (!isNative) {
-      try {
-        placeholder = window.open('about:blank', '_blank');
-      } catch {
-        placeholder = null;
-      }
-    }
-
-    try {
-      setDownloading(manual.id);
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) {
-        placeholder?.close();
-        return;
-      }
-
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/manuals/${organizationId}/${manual.id}/download`,
-        {
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-          },
-        }
-      );
-
-      const result = await response.json();
-      if (!response.ok || !result.success) {
-        placeholder?.close();
-        alert(result.error || 'ファイルを開けませんでした');
-        return;
-      }
-
-      await openUrlExternal(result.downloadUrl as string, { placeholder });
-    } catch (error) {
-      placeholder?.close();
-      console.error('Failed to view PDF:', error);
-      alert('ファイルを開けませんでした');
-    } finally {
-      setDownloading(null);
-    }
+  const closePdf = () => {
+    if (isPc) { setShowPdf(false); setPdfTarget(null); return; }
+    pdfModal.requestClose();
   };
 
   // ダウンロード（端末に保存）- ダウンロードボタン用（PC用）
@@ -545,39 +441,30 @@ export function ManualManagement({
     }
     try {
       setDownloading(manual.id);
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) {
-        setDownloading(null);
-        return;
-      }
-
-      const response = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/manuals/${organizationId}/${manual.id}/download`,
-        {
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-          },
-        }
-      );
-
-      const result = await response.json();
-      if (response.ok && result.success) {
-        const fileResponse = await fetch(result.downloadUrl);
-        const blob = await fileResponse.blob();
-        const url = window.URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = result.fileName;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        window.URL.revokeObjectURL(url);
+      // 表示中の PDF はもう手元にあるので、それを保存する
+      const cached = manualPdfCache.get(manual.id);
+      let blob: Blob;
+      let fileName = manual.file_name;
+      if (cached) {
+        blob = new Blob([cached], { type: 'application/pdf' });
       } else {
-        alert(result.error || 'ダウンロードに失敗しました');
+        const result = await fetchDownloadUrl(manual);
+        fileName = result.fileName;
+        const fileResponse = await fetch(result.downloadUrl);
+        if (!fileResponse.ok) throw new Error('ダウンロードに失敗しました');
+        blob = await fileResponse.blob();
       }
-    } catch (error) {
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+    } catch (error: any) {
       console.error('Failed to download:', error);
-      alert('ダウンロードに失敗しました');
+      alert(error?.message || 'ダウンロードに失敗しました');
     } finally {
       setDownloading(null);
     }
@@ -650,13 +537,18 @@ export function ManualManagement({
   const closeMenuThen = (fn: () => void) => { setShowMenu(false); fn(); };
 
   return (
-    <div className="kw kw-enter" style={isPc ? pcWide(kwRoot) : kwRoot}>
+    <div className={`kw kw-enter${isPc ? ' pc-split' : ''}`} style={isPc ? { ...pcWide(kwRoot), margin: 0 } : kwRoot}>
+      {/* PC: 右側に選んだマニュアルの PDF */}
+      {isPc && !(showPdf && pdfTarget) && createPortal(
+        <div className="kw pc-pane is-empty">マニュアルを選ぶと、ここに PDF が出ます</div>,
+        document.body,
+      )}
       {isPc ? (
-        <PcPageHead title="マニュアル">
+        <PcPageHead title={<span style={{ whiteSpace: 'nowrap' }}>マニュアル</span>}>
           {canManageCategories && (
-            <button className="kw-btn is-tonal" onClick={() => setShowCategoryModal(true)}><Tag />カテゴリ管理</button>
+            <button className="kw-btn is-tonal is-sm" onClick={() => setShowCategoryModal(true)}><Tag />カテゴリ</button>
           )}
-          <button className="kw-btn is-primary" onClick={() => setShowAddModal(true)}><Plus />マニュアルを追加</button>
+          <button className="kw-btn is-primary is-sm" onClick={() => setShowAddModal(true)}><Plus />追加</button>
         </PcPageHead>
       ) : (
       <header className="kw-top is-sub">
@@ -707,52 +599,6 @@ export function ManualManagement({
             <b>マニュアルがありません</b>
             <span className="kw-sub">「マニュアルを追加」から追加できます</span>
           </div>
-        ) : isPc ? (
-          <div className="kw-card" style={{ padding: 0, overflow: 'visible' }}>
-            <table className="pc-tbl">
-              <thead>
-                <tr><th style={{ width: '38%' }}>タイトル</th><th>カテゴリ</th><th>公開範囲</th><th>追加した人</th><th>追加日</th><th /></tr>
-              </thead>
-              <tbody>
-                {manuals.map(manual => {
-                  const categoryInfo = getCategoryInfo(manual.category);
-                  const shareLabel = SHARE_TYPES.find(t => t.value === manual.share_type)?.label;
-                  return (
-                    <tr key={manual.id} onClick={() => openDetail(manual)}>
-                      <td>
-                        <b style={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{manual.title}</b>
-                        {manual.description && (
-                          <span style={{ display: '-webkit-box', WebkitLineClamp: 1, WebkitBoxOrient: 'vertical', overflow: 'hidden', fontSize: 13, color: 'var(--kw-sub)', overflowWrap: 'anywhere' }}>{manual.description}</span>
-                        )}
-                      </td>
-                      <td style={{ whiteSpace: 'nowrap' }}>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                          <span className="kw-color" style={{ background: categoryInfo.color }} />{categoryInfo.name}
-                        </span>
-                      </td>
-                      <td style={{ whiteSpace: 'nowrap' }}>{shareLabel}</td>
-                      <td style={{ whiteSpace: 'nowrap' }}>{manual.createdByName}</td>
-                      <td className="kw-num" style={{ whiteSpace: 'nowrap' }}>{formatDate(manual.created_at)}</td>
-                      <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-<span onClick={(e) => e.stopPropagation()} style={{ display: 'inline-flex' }}>
-                          <PcMenuButton
-                            label="メニュー"
-                            className="kw-btn is-tonal is-sm"
-                            disabled={downloading === manual.id}
-                            items={[
-                              { label: 'PDFを表示', icon: <Eye />, onSelect: () => handleViewPdf(manual) },
-                              { label: 'ダウンロード', icon: <Download />, onSelect: () => handleDownload(manual) },
-                              ...((manual.created_by === currentUserId || currentUserRole === 'admin') ? [{ label: '削除', icon: <Trash2 />, danger: true, onSelect: () => { setDeleteTarget(manual); setShowDeleteConfirm(true); } }] : []),
-                            ]}
-                          />
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
         ) : (
           <div className="kw-group">
             {manuals.map(manual => {
@@ -763,8 +609,10 @@ export function ManualManagement({
                 <div
                   key={manual.id}
                   className="kw-row kw-press"
-                  onClick={() => openDetail(manual)}
-                  style={{ cursor: 'pointer', alignItems: 'flex-start' }}
+                  // PC は押すと右側に PDF を出す (Google Drive と同じ)。スマホは詳細画面へ
+                  onClick={() => (isPc ? handleViewPdf(manual) : openDetail(manual))}
+                  aria-current={isPc && showPdf && pdfTarget?.id === manual.id ? 'true' : undefined}
+                  style={{ cursor: 'pointer', alignItems: 'flex-start', background: isPc && showPdf && pdfTarget?.id === manual.id ? 'var(--kw-p-soft)' : undefined }}
                 >
                   <span className="kw-ic" style={{ background: `${categoryInfo.color}22`, color: categoryInfo.color }}>
                     <FileText />
@@ -779,6 +627,7 @@ export function ManualManagement({
                       {manual.file_name} ・ {formatFileSize(manual.file_size)} ・ {manual.createdByName} ・ {formatDate(manual.created_at)}
                     </span>
                   </span>
+                  {!isPc && (
                   <button
                     className="kw-icon-btn is-bare"
                     aria-label="このマニュアルの操作"
@@ -792,6 +641,7 @@ export function ManualManagement({
                   >
                     {downloading === manual.id ? <Loader2 className="animate-spin" /> : <MoreHorizontal />}
                   </button>
+                  )}
                 </div>
               );
             })}
@@ -823,6 +673,31 @@ export function ManualManagement({
             onDelete={() => {
               detailModal.requestClose();
               setTimeout(() => { setDeleteTarget(dm); setShowDeleteConfirm(true); }, 260);
+            }}
+          />
+        );
+      })()}
+
+      {/* PDF の表示 (スマホは全画面の窓、PC は右側) */}
+      {pdfTarget && (isPc ? showPdf : pdfModal.render) && (() => {
+        const pm = manuals.find(m => m.id === pdfTarget.id) || pdfTarget;
+        const canDelete = pm.created_by === currentUserId || currentUserRole === 'admin';
+        return (
+          <ManualPdfWindow
+            manual={pm}
+            isPc={isPc}
+            closing={!isPc && pdfModal.closing}
+            categoryInfo={getCategoryInfo(pm.category)}
+            canDelete={canDelete}
+            busy={downloading === pm.id}
+            formatDate={formatDate}
+            formatFileSize={formatFileSize}
+            fetchDownloadUrl={fetchDownloadUrl}
+            onClose={closePdf}
+            onDownload={() => handleDownload(pm)}
+            onDelete={() => {
+              closePdf();
+              setTimeout(() => { setDeleteTarget(pm); setShowDeleteConfirm(true); }, isPc ? 0 : 260);
             }}
           />
         );
@@ -913,6 +788,178 @@ export function ManualManagement({
         }}
       />
     </div>
+  );
+}
+
+// ===== PDF をアプリ内で表示する =====
+
+// 開いた PDF を少しだけ覚えておく (行き来したとき・ダウンロードのときに取り直さない)
+const manualPdfCache = new Map<string, ArrayBuffer>();
+const MANUAL_PDF_CACHE_MAX = 3;
+function rememberPdf(id: string, data: ArrayBuffer) {
+  manualPdfCache.delete(id);
+  manualPdfCache.set(id, data);
+  while (manualPdfCache.size > MANUAL_PDF_CACHE_MAX) {
+    const oldest = manualPdfCache.keys().next().value;
+    if (oldest === undefined) break;
+    manualPdfCache.delete(oldest);
+  }
+}
+
+// 署名 URL から PDF を読む。一覧で配られた URL が切れていたら取り直す。
+async function loadManualPdf(
+  manual: Manual,
+  fetchDownloadUrl: (m: Manual) => Promise<{ downloadUrl: string }>,
+  signal: AbortSignal,
+): Promise<ArrayBuffer> {
+  const cached = manualPdfCache.get(manual.id);
+  if (cached) return cached;
+  const read = async (url: string) => {
+    const res = await fetch(url, { signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.arrayBuffer();
+  };
+  let data: ArrayBuffer;
+  try {
+    if (!manual.pdf_url) throw new Error('no url');
+    data = await read(manual.pdf_url);
+  } catch (e) {
+    if (signal.aborted) throw e;
+    const { downloadUrl } = await fetchDownloadUrl(manual);
+    data = await read(downloadUrl);
+  }
+  rememberPdf(manual.id, data);
+  return data;
+}
+
+function ManualPdfView({ manual, fetchDownloadUrl }: { manual: Manual; fetchDownloadUrl: (m: Manual) => Promise<{ downloadUrl: string }> }) {
+  const [state, setState] = useState<{ kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'pdf'; data: ArrayBuffer }>(
+    () => {
+      const cached = manualPdfCache.get(manual.id);
+      return cached ? { kind: 'pdf', data: cached } : { kind: 'loading' };
+    }
+  );
+  useEffect(() => {
+    const cached = manualPdfCache.get(manual.id);
+    if (cached) { setState({ kind: 'pdf', data: cached }); return; }
+    const ctrl = new AbortController();
+    setState({ kind: 'loading' });
+    loadManualPdf(manual, fetchDownloadUrl, ctrl.signal)
+      .then((data) => { if (!ctrl.signal.aborted) setState({ kind: 'pdf', data }); })
+      .catch((e: any) => {
+        if (ctrl.signal.aborted) return;
+        console.error('[Manual] pdf fetch error:', e);
+        setState({ kind: 'error', message: e?.message && !/^HTTP|fetch/i.test(e.message) ? e.message : 'PDF を読み込めませんでした。通信を確かめて、もう一度開いてください' });
+      });
+    return () => ctrl.abort();
+    // pdf_url は一覧の取り直しで毎回変わるので、同じマニュアルなら読み直さない
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [manual.id]);
+
+  if (state.kind === 'loading') {
+    return (
+      <div className="kw-drive-empty">
+        <Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} />
+        <span className="kw-sub">読み込んでいます</span>
+      </div>
+    );
+  }
+  if (state.kind === 'error') {
+    return (
+      <div className="kw-drive-empty">
+        <span className="kw-ic is-ng"><FileQuestion /></span>
+        <span className="kw-sub" style={{ textAlign: 'center' }}>{state.message}</span>
+      </div>
+    );
+  }
+  return <PdfView data={state.data} errorText="PDF を表示できませんでした。「ダウンロード」から端末で開いてください" />;
+}
+
+interface ManualPdfWindowProps {
+  manual: Manual;
+  isPc: boolean;
+  closing?: boolean;
+  categoryInfo: { name: string; color: string };
+  canDelete: boolean;
+  busy: boolean;
+  formatDate: (d: string) => string;
+  formatFileSize: (b: number) => string;
+  fetchDownloadUrl: (m: Manual) => Promise<{ downloadUrl: string }>;
+  onClose: () => void;
+  onDownload: () => void;
+  onDelete: () => void;
+}
+
+// スマホ: 全画面の窓 / PC: 一覧の右側 (GoogleDriveSettings の FileDetail と同じ形)
+function ManualPdfWindow({ manual, isPc, closing, categoryInfo, canDelete, busy, formatDate, formatFileSize, fetchDownloadUrl, onClose, onDownload, onDelete }: ManualPdfWindowProps) {
+  const share = SHARE_TYPES.find(t => t.value === manual.share_type);
+  const info = [
+    categoryInfo.name,
+    share?.label,
+    formatFileSize(manual.file_size),
+    manual.createdByName,
+    formatDate(manual.created_at),
+  ].filter(Boolean).join(' ・ ');
+
+  const downloadBtn = (
+    <button type="button" className="kw-btn is-primary is-sm" disabled={busy} onClick={onDownload}>
+      {busy ? <Loader2 className="animate-spin" /> : <Download />}ダウンロード
+    </button>
+  );
+  const deleteBtn = canDelete && (
+    <button type="button" className="kw-btn is-text is-sm" style={{ color: 'var(--kw-ng)' }} onClick={onDelete}>
+      <Trash2 />削除
+    </button>
+  );
+
+  const body = (
+    <main className="kw-body" style={{ gap: 16, ...(isPc ? { overflowY: 'auto', overscrollBehavior: 'contain', minHeight: 0 } : {}) }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <h2 style={{ fontSize: isPc ? 22 : 19, fontWeight: 700, lineHeight: 1.4, overflowWrap: 'anywhere' }}>{manual.title}</h2>
+        <span className="kw-sub">{info}</span>
+        {isPc && manual.description && (
+          <p style={{ margin: '4px 0 0', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 14, lineHeight: 1.7 }}>{manual.description}</p>
+        )}
+        {isPc && manual.share_type === 'specific' && (
+          <span className="kw-sub" style={{ overflowWrap: 'anywhere' }}>見られるメンバー: {(manual.sharedMembers || []).map(m => m.name).join('、') || 'なし'}</span>
+        )}
+      </div>
+      {!isPc && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>{downloadBtn}</div>}
+      <div className="kw-card kw-drive-view">
+        <ManualPdfView manual={manual} fetchDownloadUrl={fetchDownloadUrl} />
+      </div>
+    </main>
+  );
+
+  if (isPc) {
+    return createPortal(
+      <div className={`kw pc-pane${closing ? ' is-closing' : ''}`} key={manual.id}>
+        <div className="pc-pane-head">
+          <button type="button" className="pc-acc-back" style={{ margin: 0 }} onClick={onClose}><X />閉じる</button>
+          <span style={{ flex: 1 }} />
+          {downloadBtn}
+          {deleteBtn}
+        </div>
+        {body}
+      </div>,
+      document.body,
+    );
+  }
+  return createPortal(
+    <div
+      className={`kw kw-full kw-enter${closing ? ' is-closing' : ''}`}
+      style={{ position: 'fixed', inset: 0, zIndex: 60, overflowX: 'hidden', overflowY: 'auto', overscrollBehavior: 'contain', paddingTop: 'env(safe-area-inset-top, 0px)' }}
+    >
+      <div style={{ width: '100%', maxWidth: 720, margin: '0 auto', minHeight: '100%', display: 'flex', flexDirection: 'column' }}>
+        <header className="kw-top is-sub">
+          <button type="button" className="kw-icon-btn" aria-label="戻る" onClick={onClose}><ChevronLeft /></button>
+          <h1 className="kw-ellip">PDF</h1>
+          <span className="kw-top-space" />
+        </header>
+        {body}
+      </div>
+    </div>,
+    document.body,
   );
 }
 
