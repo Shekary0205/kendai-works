@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Loader2, FileQuestion } from 'lucide-react';
 import { DriveFile, driveViewMode, fetchDriveContent, safePreviewBlob } from '../utils/driveApi';
+import { loadPdfjs } from '../utils/pdfjs';
 
 // 1 回に描くページ数 (多いときは「続きを表示」)
 const PDF_PAGE_STEP = 20;
@@ -14,21 +15,6 @@ const PDF_PAGE_STEP = 20;
 const TEXT_MAX_BYTES = 1024 * 1024;
 
 type PdfDoc = { numPages: number; getPage: (n: number) => Promise<any>; destroy: () => Promise<void> };
-
-let _pdfjs: Promise<any> | null = null;
-function loadPdfjs() {
-  if (!_pdfjs) {
-    _pdfjs = (async () => {
-      const [lib, worker] = await Promise.all([
-        import('pdfjs-dist/legacy/build/pdf.mjs'),
-        import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'),
-      ]);
-      lib.GlobalWorkerOptions.workerSrc = worker.default;
-      return lib;
-    })().catch((e) => { _pdfjs = null; throw e; });
-  }
-  return _pdfjs;
-}
 
 function PdfPage({ doc, pageNumber, width }: { doc: PdfDoc; pageNumber: number; width: number }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
