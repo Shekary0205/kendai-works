@@ -11,13 +11,14 @@ import { getSignedUrls, forgetSignedUrl } from '../utils/signedUrlCache';
 import { PcPageHead, pcWide } from './PcPageHead';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronLeft, Plus, FileText, Loader2, Trash2, Settings, X, Pencil, ImagePlus, ExternalLink, Link2, MoreHorizontal } from 'lucide-react';
+import { ChevronLeft, Plus, FileText, Loader2, Trash2, Settings, X, Pencil, ImagePlus, ExternalLink, Link2, MoreHorizontal, MessageCircle } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { PastYearNote, type FiscalYearState } from './FiscalYear';
+import { LineMinuteSendSheet } from './LineMinuteSendSheet';
 
 interface Category {
   id: string;
@@ -71,6 +72,9 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
   const canManageCategories = (currentUserRole === 'admin' || currentUserRole === 'secretary') && !readOnlyYear;
   const canEditAnyMinute = (currentUserRole === 'admin' || currentUserRole === 'secretary') && !readOnlyYear;
   const isAdmin = currentUserRole === 'admin';
+  // LINE で知らせられるのは作成者・管理者・書記 (サーバーも同じ判定)
+  const canLineSend = (m: { created_by: string }) => m.created_by === currentUserId || currentUserRole === 'admin' || currentUserRole === 'secretary';
+  const [lineMinute, setLineMinute] = useState<{ id: string; title: string } | null>(null);
 
   const [minutes, setMinutes] = useState<Minute[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -544,6 +548,9 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
             {canDelete && (
               <button type="button" className="kw-btn is-text is-sm" style={{ color: 'var(--kw-ng)' }} onClick={() => setDeleteTarget(m)}><Trash2 />削除</button>
             )}
+            {canLineSend(m) && (
+              <button type="button" className="kw-btn is-secondary is-sm" style={{ background: 'var(--kw-surface)' }} onClick={() => setLineMinute({ id: m.id, title: m.title })}><MessageCircle />LINEで知らせる</button>
+            )}
             {canEdit && (
               <button type="button" className="kw-btn is-secondary is-sm" style={{ background: 'var(--kw-surface)' }} onClick={() => startEdit(m)}><Pencil />編集</button>
             )}
@@ -710,7 +717,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                       )}
                     </div>
                     {!hasPdf && !hasExternal && <span className="kw-pill">PDF未生成</span>}
-                    {isPc ? null : canDelete ? (
+                    {isPc ? null : (canDelete || canLineSend(m)) ? (
                       <button
                         className="kw-icon-btn is-bare"
                         aria-label="操作"
@@ -763,6 +770,20 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                 <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={actionsModal.requestClose}><X /></button>
               </div>
               <div className="kw-group">
+                {canLineSend(actionMinute) && (
+                <button
+                  className="kw-row"
+                  onClick={() => {
+                    const target = actionMinute;
+                    actionsModal.requestClose();
+                    setLineMinute({ id: target.id, title: target.title });
+                  }}
+                >
+                  <span className="kw-ic is-plain"><MessageCircle /></span>
+                  <div className="kw-row-main" style={{ textAlign: 'left' }}><b>LINEで知らせる</b></div>
+                </button>
+                )}
+                {!readOnlyYear && (actionMinute.created_by === currentUserId || canEditAnyMinute) && (
                 <button
                   className="kw-row"
                   onClick={() => {
@@ -774,6 +795,8 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                   <span className="kw-ic is-plain"><Pencil /></span>
                   <div className="kw-row-main" style={{ textAlign: 'left' }}><b>編集</b></div>
                 </button>
+                )}
+                {!readOnlyYear && (actionMinute.created_by === currentUserId || currentUserRole === 'admin') && (
                 <button
                   className="kw-row"
                   style={{ color: 'var(--kw-ng)' }}
@@ -786,9 +809,13 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
                   <span className="kw-ic is-ng"><Trash2 /></span>
                   <div className="kw-row-main" style={{ textAlign: 'left' }}><b>削除</b></div>
                 </button>
+                )}
               </div>
             </div>
           </div>, document.body)}
+
+        {/* LINE で知らせる */}
+        <LineMinuteSendSheet organizationId={organizationId} minute={lineMinute} onClose={() => setLineMinute(null)} />
 
         {/* 削除確認 */}
         <ConfirmDialog
@@ -1038,11 +1065,12 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
         setEditingMinute(null);
         setResumeFromDraft(false);
       }}
-      onCreated={() => {
+      onCreated={(lineTarget) => {
         setView('list');
         setEditingMinute(null);
         setResumeFromDraft(false);
         fetchMinutes();
+        if (lineTarget) setLineMinute(lineTarget);
       }}
     />
   );
@@ -1064,10 +1092,12 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
   editingMinute?: Minute | null;
   resumeFromDraft?: boolean;
   onBack: () => void;
-  onCreated: () => void;
+  onCreated: (lineTarget?: { id: string; title: string }) => void;
 }) {
   const supabase = createClient();
   const isEditing = !!editingMinute;
+  // 登録したあと、続けて「LINEで知らせる」を開くか
+  const [notifyLine, setNotifyLine] = useState(false);
   // フォームを開いた時点の画面高さで固定し、キーボード表示でコンテナを縮めない。
   // これで下部のボタンバー(キャンセル/下書き保存/登録)がキーボードの上へ押し上げ
   // られず、画面下端(キーボードの裏)に留まる。誤ってキャンセルを押す事故を防ぐ。
@@ -1827,7 +1857,7 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
         if (!isEditing) {
           try { await fetch(draftApi, { method: 'DELETE', headers: { Authorization: `Bearer ${session.access_token}` } }); } catch { /* ignore */ }
         }
-        onCreated();
+        onCreated(!isEditing && notifyLine && r.minute?.id ? { id: r.minute.id, title: r.minute.title || title.trim() } : undefined);
       } else {
         alert(r.error || (isEditing ? '更新に失敗しました' : '登録に失敗しました'));
       }
@@ -2088,6 +2118,21 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
                 下書き破棄
               </button>
             )}
+          </div>
+        )}
+        {!isEditing && (
+          <div className="kw-group">
+            <div className="kw-row">
+              <span className="kw-row-main"><b>登録したらLINEで知らせる</b><span>登録のあと、送り先を選んでLINEに送れます</span></span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={notifyLine}
+                aria-label="登録したらLINEで知らせる"
+                className={`kw-switch${notifyLine ? ' is-on' : ''}`}
+                onClick={() => setNotifyLine(!notifyLine)}
+              />
+            </div>
           </div>
         )}
         </div>
