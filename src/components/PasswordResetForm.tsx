@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Mail, ArrowLeft, CheckCircle } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
+import { authEmailErrorMessage } from '../utils/authEmailError';
 
 interface PasswordResetFormProps {
   onSwitchToLogin: () => void;
@@ -23,7 +24,7 @@ export function PasswordResetForm({ onSwitchToLogin }: PasswordResetFormProps) {
 
       if (error) {
         console.error('Password reset error:', error);
-        alert('パスワードリセットメールの送信に失敗しました: ' + error.message);
+        alert(authEmailErrorMessage(error, 'パスワード再設定メールの送信'));
       } else {
         setEmailSent(true);
       }

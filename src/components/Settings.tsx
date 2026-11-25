@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X, Target, Calendar, Trash2, AlertTriangle, Link, Palette, Check, ChevronLeft, ChevronRight, FileText, Shield, RefreshCw, Download, CalendarPlus, LayoutGrid, MessageCircle } from 'lucide-react';
+import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X, Target, Calendar, Trash2, AlertTriangle, Link, Palette, Check, ChevronLeft, ChevronRight, FileText, FileUp, Shield, RefreshCw, Download, CalendarPlus, LayoutGrid, MessageCircle } from 'lucide-react';
 import { compressImage, AVATAR_OPTIONS } from '../utils/imageCompress';
 import { createPortal } from 'react-dom';
 import { ThemeId, applyTheme, getAppliedTheme, saveUserTheme, getAvailableThemes, subscribeTheme, markThemeChosen } from '../utils/theme';
@@ -25,6 +25,7 @@ import { PcPageHead, pcWide } from './PcPageHead';
 import { OrgIcon } from './OrgIcon';
 import { ConfirmDialog } from './ConfirmDialog';
 import { kwToast } from '../utils/kwToast';
+import { readTimetablePdf, TimetablePdfError, type TimetablePdfPage } from '../utils/timetablePdf';
 import { CalendarFeedSettings } from './CalendarFeedSettings';
 import { LineLinkSettings, LineUsageSettings } from './LineSettings';
 import { JoinApprovalSetting } from './JoinApprovalSetting';
@@ -319,6 +320,12 @@ export function Settings({
   const [isSavingTimetable, setIsSavingTimetable] = useState(false);
   const [editingCell, setEditingCell] = useState<string | null>(null);
   const [editValue, setEditValue] = useState('');
+  // 保存済みの時間割 (保存せずに閉じたら、これに戻す)
+  const [savedTimetable, setSavedTimetable] = useState<{ [key: string]: string }>({});
+  // PDF から読み取った結果 (保存するまで「読み取り結果」として案内を出す)
+  const [ttImport, setTtImport] = useState<{ pages: TimetablePdfPage[]; index: number; before: { [key: string]: string } } | null>(null);
+  const [isReadingPdf, setIsReadingPdf] = useState(false);
+  const ttFileRef = useRef<HTMLInputElement | null>(null);
 
   // 時間割モーダル開閉を親 (Dashboard) へ通知してタブバーを隠す。
   // これがないとモバイルでキーボードが上がった際にタブバーが
@@ -426,6 +433,7 @@ export function Settings({
           setExternalOrganizations(result.externalOrganizations || []);
           setGoals(result.goals || '');
           setTimetable(result.timetable || {});
+          setSavedTimetable(result.timetable || {});
         }
       } catch (error) {
         console.error('Failed to fetch profile:', error);
@@ -1359,6 +1367,8 @@ export function Settings({
       const result = await response.json();
       if (response.ok && result.success) {
         kwToast('時間割を保存しました');
+        setSavedTimetable(timetable);
+        setTtImport(null);
         return true;
       }
       kwToast(result.error || '時間割の保存に失敗しました', 'error');
@@ -1370,6 +1380,42 @@ export function Settings({
     } finally {
       setIsSavingTimetable(false);
     }
+  };
+
+  // 読み取ったページの授業名を、表にそのまま入れる (表の中身は置き換わる。保存はまだしない)
+  const applyTtPage = (page: TimetablePdfPage) => {
+    const next: { [key: string]: string } = {};
+    for (const [k, c] of Object.entries(page.cells)) next[k] = c.name;
+    setTimetable(next);
+    setEditingCell(null);
+  };
+
+  // 教務システムの時間割 PDF を端末の中で読み取る
+  const handleTimetablePdf = async (file: File | undefined) => {
+    if (!file) return;
+    setIsReadingPdf(true);
+    try {
+      const pages = await readTimetablePdf(file);
+      // 授業が入っているページを優先 (前期・後期が別ページのときは最初のもの)
+      const index = Math.max(0, pages.findIndex((pg) => Object.keys(pg.cells).length > 0));
+      setTtImport((prev) => ({ pages, index, before: prev ? prev.before : timetable }));
+      applyTtPage(pages[index]);
+      const n = Object.keys(pages[index].cells).length;
+      if (n === 0) kwToast('授業が見つかりませんでした。手で入力してください', 'error');
+    } catch (e) {
+      console.error('Read timetable PDF error:', e);
+      const msg = e instanceof TimetablePdfError ? e.message : 'PDF を読み取れませんでした';
+      kwToast(`${msg}。手で入力してください`, 'error');
+    } finally {
+      setIsReadingPdf(false);
+    }
+  };
+
+  const undoTtImport = () => {
+    if (!ttImport) return;
+    setTimetable(ttImport.before);
+    setTtImport(null);
+    setEditingCell(null);
   };
 
   // 時間割セルの編集開始
@@ -1417,6 +1463,15 @@ export function Settings({
   };
 
   const isPc = usePcLayout();
+  // 時間割を保存せずに閉じたら、保存済みの内容に戻す (次に開いたとき保存済みに見えないように)
+  const timetableOpen = isPc ? pcPage === 'timetable' : page === 'timetable';
+  useEffect(() => {
+    if (timetableOpen) return;
+    setTimetable(savedTimetable);
+    setTtImport(null);
+    setEditingCell(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [timetableOpen]);
   const setRootBase: React.CSSProperties = { overflow: 'visible', minHeight: '100%', maxWidth: 672, margin: '0 auto', background: 'transparent' };
   const setRoot = isPc ? pcWide(setRootBase) : setRootBase;
 
@@ -1705,6 +1760,52 @@ export function Settings({
     if (p === 'timetable') return (
       <>
         <main className="kw-body" style={{ ...pageBody, padding: '10px 12px 24px' }}>
+          <input ref={ttFileRef} type="file" accept="application/pdf,.pdf" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; handleTimetablePdf(f); }} />
+          {!ttImport ? (
+            <div className="kw-card" style={{ padding: 14, display: 'grid', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <FileUp style={{ width: 20, height: 20, color: 'var(--kw-p)', flex: 'none' }} />
+                <b style={{ fontSize: 15 }}>時間割のPDFから入れる</b>
+              </div>
+              <p className="kw-sub" style={{ fontSize: 13, margin: 0 }}>教務システムで出した「学生時間割表」のPDFを選ぶと、授業名を表に入れます。PDFはこの端末の中で読み、送信しません。</p>
+              <button type="button" className="kw-btn is-tonal" onClick={() => ttFileRef.current?.click()} disabled={isReadingPdf}>
+                {isReadingPdf ? <><Loader2 className="animate-spin" />読み取り中...</> : <><FileUp />PDFを選ぶ</>}
+              </button>
+            </div>
+          ) : (() => {
+            const cur = ttImport.pages[ttImport.index];
+            const n = Object.keys(cur.cells).length;
+            return (
+              <div className="kw-card" role="status" style={{ padding: 14, display: 'grid', gap: 10, boxShadow: 'inset 0 0 0 1.5px var(--kw-p)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span className="kw-pill is-info">未保存</span>
+                  <b style={{ fontSize: 15 }}>{cur.term ? `${cur.term}の` : ''}{n}コマを読み取りました</b>
+                </div>
+                <p className="kw-sub" style={{ fontSize: 13, margin: 0 }}>表を読み取った内容に置き換えました。違うところはマスを押して直し、最後に「時間割を保存」を押してください。</p>
+                {ttImport.pages.length > 1 && (
+                  <div className="kw-chips" role="group" aria-label="読み取る学期" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {ttImport.pages.map((pg, i) => (
+                      <button key={i} type="button" className={`kw-chip${i === ttImport.index ? ' is-on' : ''}`} aria-pressed={i === ttImport.index} onClick={() => { setTtImport({ ...ttImport, index: i }); applyTtPage(pg); }}>
+                        {pg.term || `${i + 1}ページ目`}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {cur.skipped.length > 0 && (
+                  <div className="kw-note" style={{ alignItems: 'flex-start' }}><AlertTriangle /><span>表に入らないため入れていません: {cur.skipped.join('、')}</span></div>
+                )}
+                {cur.unscheduled.length > 0 && (
+                  <p className="kw-sub" style={{ fontSize: 13, margin: 0 }}>集中講義・不定期(表には入りません): {cur.unscheduled.join('、')}</p>
+                )}
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button type="button" className="kw-btn is-tonal is-sm" onClick={undoTtImport}>読み取る前に戻す</button>
+                  <button type="button" className="kw-btn is-tonal is-sm" onClick={() => ttFileRef.current?.click()} disabled={isReadingPdf}>
+                    {isReadingPdf ? <><Loader2 className="animate-spin" />読み取り中...</> : '別のPDFを選ぶ'}
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
           <div className="kw-card" style={{ padding: 10, overflowX: 'auto' }}>
             <div style={{ display: 'grid', gridTemplateColumns: `28px repeat(${days.length}, minmax(52px, 1fr))`, gap: 4, minWidth: 300 }}>
               <span />
@@ -1718,6 +1819,9 @@ export function Settings({
                     const cellKey = `${day}-${period}`;
                     const isEditing = editingCell === cellKey;
                     const value = timetable[cellKey] || '';
+                    // PDF から入れたままのマスには教員名も小さく出す (読み取りの確かめ用)
+                    const fromPdf = ttImport?.pages[ttImport.index].cells[cellKey];
+                    const sub = fromPdf && fromPdf.name === value ? fromPdf.details[0] : '';
                     return isEditing ? (
                       <input
                         key={cellKey}
@@ -1742,6 +1846,7 @@ export function Settings({
                     ) : (
                       <button key={cellKey} type="button" aria-label={`${day}曜 ${period}限 ${value || '未設定'}`} onClick={() => handleCellClick(day, period)} style={{ minHeight: 52, borderRadius: 12, background: value ? 'var(--kw-p-soft)' : 'var(--kw-soft)', color: value ? 'var(--kw-text)' : '#B4BAC4', fontSize: 12, fontWeight: 600, lineHeight: 1.3, padding: '4px 3px', wordBreak: 'break-all', minWidth: 0 }}>
                         {value || '+'}
+                        {sub && <span style={{ display: 'block', fontSize: 10, fontWeight: 500, color: 'var(--kw-sub)', marginTop: 2 }}>{sub}</span>}
                       </button>
                     );
                   })}
