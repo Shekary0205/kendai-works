@@ -62,7 +62,7 @@ describe('buildFeedIcs', () => {
     });
     expect(ics.match(/BEGIN:VEVENT/g)?.length).toBe(1);
     expect(ics).toContain('UID:e1@kendai-works');
-    expect(ics).toContain('SUMMARY:[写真部] 定例会');
+    expect(ics).toContain('SUMMARY:定例会 [写真部]');
     expect(ics).toContain('LAST-MODIFIED:20261120T030000Z');
     expect(ics).toContain('DTSTART;TZID=Asia/Tokyo:20261205T183000');
     expect(ics).toContain('X-WR-CALNAME:KENDAI WORKS');

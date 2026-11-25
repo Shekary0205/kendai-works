@@ -152,7 +152,7 @@ export function buildFeedIcs(events: FeedEventRow[], opts: BuildFeedOptions): st
       `LAST-MODIFIED:${utcStamp(stamp)}`,
       `DTSTART;TZID=${FEED_TZ}:${st.start}`,
       `DTEND;TZID=${FEED_TZ}:${st.end}`,
-      `SUMMARY:${icsText(orgName ? `[${orgName}] ${title}` : title)}`,
+      `SUMMARY:${icsText(orgName ? `${title} [${orgName}]` : title)}`,
     );
     if (ev.location) lines.push(`LOCATION:${icsText(ev.location)}`);
     if (ev.description) lines.push(`DESCRIPTION:${icsText(ev.description)}`);

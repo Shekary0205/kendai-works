@@ -163,7 +163,7 @@ export async function readTimetablePdf(file: File): Promise<TimetablePdfPage[]> 
   const lib = await loadPdfjs();
   let doc: any;
   try {
-    doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+    doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
   } catch {
     throw new TimetablePdfError('broken', 'PDF を開けませんでした');
   }
