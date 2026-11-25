@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X, Target, Calendar, Trash2, AlertTriangle, Link, Palette, Check, ChevronLeft, ChevronRight, FileText, FileUp, Shield, RefreshCw, Download, CalendarPlus, LayoutGrid } from 'lucide-react';
+import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X, Target, Calendar, Trash2, AlertTriangle, Link, Palette, Check, ChevronLeft, ChevronRight, FileText, FileUp, Shield, RefreshCw, Download, CalendarPlus, LayoutGrid, Share, SquarePlus, MoreVertical, MoreHorizontal } from 'lucide-react';
+import { useInstallPrompt, promptInstall } from '../utils/installPrompt';
 import { compressImage, AVATAR_OPTIONS } from '../utils/imageCompress';
 import { createPortal } from 'react-dom';
 import { ThemeId, applyTheme, getAppliedTheme, saveUserTheme, getAvailableThemes, subscribeTheme, markThemeChosen } from '../utils/theme';
@@ -48,7 +49,7 @@ interface DeleteRequest {
   status: 'pending' | 'ready';
 }
 
-type SettingsPage = 'profile' | 'theme' | 'timetable' | 'orgs' | 'goal' | 'busy' | 'notify' | 'join' | 'calendar' | 'orgInfo' | 'invite';
+type SettingsPage = 'profile' | 'theme' | 'timetable' | 'orgs' | 'goal' | 'busy' | 'notify' | 'join' | 'calendar' | 'orgInfo' | 'invite' | 'install';
 
 interface SettingsProps {
   organizationName: string;
@@ -1462,6 +1463,7 @@ export function Settings({
   };
 
   const isPc = usePcLayout();
+  const install = useInstallPrompt();
   // 時間割を保存せずに閉じたら、保存済みの内容に戻す (次に開いたとき保存済みに見えないように)
   const timetableOpen = isPc ? pcPage === 'timetable' : page === 'timetable';
   useEffect(() => {
@@ -1487,7 +1489,7 @@ export function Settings({
   const pageTitles: Record<SettingsPage, string> = {
     profile: 'プロフィール設定', theme: 'テーマ・外観', orgs: '所属団体', goal: '目標・やりたいこと',
     busy: '忙しさメーター', notify: '通知', join: '他の団体に参加', calendar: 'カレンダーで購読',
-    timetable: '時間割', orgInfo: '団体の情報', invite: '参加と招待',
+    timetable: '時間割', orgInfo: '団体の情報', invite: '参加と招待', install: 'ホーム画面に追加',
   };
   // PC で右側に出している項目の行（薄い背景と左の色帯）
   const selStyle: React.CSSProperties = { background: 'var(--kw-p-soft)', boxShadow: 'inset 3px 0 0 var(--kw-p)' };
@@ -1860,6 +1862,76 @@ export function Settings({
       </>
     );
 
+    // ===== ホーム画面に追加（インストールの確認を出せないときの手順） =====
+    if (p === 'install') {
+      const added = install.platform === 'standalone' || install.installed;
+      const step = (n: number, title: React.ReactNode, sub?: React.ReactNode) => (
+        <div className="kw-step" key={n}>
+          <span className="kw-step-mark">
+            <span className="kw-step-dot" style={{ background: 'var(--kw-p)', borderColor: 'var(--kw-p)', fontSize: 13, fontWeight: 700 }}>{n}</span>
+            <span className="kw-step-line" />
+          </span>
+          <span className="kw-step-body"><b>{title}</b>{sub && <span style={{ marginTop: 2, lineHeight: 1.6 }}>{sub}</span>}</span>
+        </div>
+      );
+      const inl = { width: 16, height: 16, display: 'inline', verticalAlign: '-3px', margin: '0 2px' } as React.CSSProperties;
+      return (
+        <main className="kw-body" style={{ ...pageBody, gap: 20 }}>
+          {added ? (
+            <div className="kw-note is-info" role="status"><Check />ホーム画面に追加済みです。次からはホーム画面のアイコンから開けます</div>
+          ) : (
+            <>
+              <p className="kw-sub" style={{ fontSize: 14, lineHeight: 1.7, padding: '0 4px' }}>
+                ホーム画面にアイコンを置くと、アプリのようにすぐ開けます。{install.platform === 'ios' ? 'iPhone・iPad では、次の手順で追加します。' : 'お使いのブラウザでは、次の手順で追加します。'}
+              </p>
+              {install.canPrompt && (
+                <button type="button" className="kw-btn is-primary" style={{ alignSelf: 'flex-start' }} onClick={handleInstall}><Smartphone />ホーム画面に追加</button>
+              )}
+              {install.platform === 'ios' && (
+                <section className="kw-card">
+                  <div className="kw-steps">
+                    {step(1, <>共有ボタン<Share style={inl} />を押す</>, <>Safari の画面の下（iPad は右上）にあります。見当たらないときは<MoreHorizontal style={inl} />の中にあります</>)}
+                    {step(2, <>「ホーム画面に追加」<SquarePlus style={inl} />を選ぶ</>, '出てこないときは、一覧を下へずらすか「さらに表示」を押してください')}
+                    {step(3, '右上の「追加」を押す', 'ホーム画面に KENDAI WORKS のアイコンが出ます')}
+                  </div>
+                </section>
+              )}
+              {install.platform === 'android' && (
+                <section className="kw-card">
+                  <div className="kw-steps">
+                    {step(1, <>Chrome の右上の<MoreVertical style={inl} />を押す</>)}
+                    {step(2, '「ホーム画面に追加」または「アプリをインストール」を選ぶ')}
+                    {step(3, '「インストール」を押す', 'ホーム画面に KENDAI WORKS のアイコンが出ます')}
+                  </div>
+                </section>
+              )}
+              {install.platform === 'desktop' && (
+                <section className="kw-card" style={{ gap: 12 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <b style={{ fontSize: 15 }}>Chrome</b>
+                    <span className="kw-sub" style={{ fontSize: 14, lineHeight: 1.6 }}>アドレスバーの右端にあるインストールの印を押すか、右上の<MoreVertical style={inl} />から「キャスト、保存、共有」→「ページをアプリとしてインストール」</span>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <b style={{ fontSize: 15 }}>Microsoft Edge</b>
+                    <span className="kw-sub" style={{ fontSize: 14, lineHeight: 1.6 }}>右上の<MoreHorizontal style={inl} />から「アプリ」→「このサイトをアプリとしてインストール」</span>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <b style={{ fontSize: 15 }}>Safari（Mac）</b>
+                    <span className="kw-sub" style={{ fontSize: 14, lineHeight: 1.6 }}>画面上のメニューの「ファイル」→「Dock に追加」</span>
+                  </div>
+                </section>
+              )}
+              <p className="kw-sub" style={{ fontSize: 13, lineHeight: 1.6, padding: '0 4px' }}>
+                {install.platform === 'ios'
+                  ? 'LINE などのアプリの中で開いているときは、Safari で開き直してから追加してください。'
+                  : 'LINE などのアプリの中で開いているときは、ブラウザで開き直してから追加してください。すでに追加しているときは、ブラウザのメニューに追加の項目が出ないので、ホーム画面のアイコンから開いてください。'}
+              </p>
+            </>
+          )}
+        </main>
+      );
+    }
+
     // ===== 管理者設定: 団体の情報（団体名・アイコン） =====
     if (p === 'orgInfo') return (
       <>
@@ -2087,6 +2159,15 @@ export function Settings({
   const permUrl = permanentLink ? `${window.location.origin}${window.location.pathname}?invite=${permanentLink.token}` : '';
   const tempLinks = inviteLinks.filter((link: any) => !link.permanent && !(link.expiresAt && new Date(link.expiresAt) < new Date()));
 
+  // ホーム画面に追加: 確認を出せるブラウザ(Android・PC の Chrome / Edge)はすぐ出し、
+  // 出せないとき(iPhone・iPad など)は手順のページを開く
+  const handleInstall = async () => {
+    const r = await promptInstall();
+    if (r === 'accepted') kwToast('ホーム画面に追加しました');
+    else if (r === 'unavailable') go('install');
+  };
+  const installValue = install.platform === 'standalone' || install.installed ? '追加済み' : undefined;
+
   // 行を押したとき: スマホは全画面のページ、PC は右側を切り替える
   const go = (p: SettingsPage) => { if (isPc) setPcPage(p); else openPage(p); };
   const on = (p: SettingsPage) => isPc && pcPage === p;
@@ -2156,6 +2237,8 @@ export function Settings({
             {navRow(<Bell style={ic} />, '通知', () => go('notify'), pushNotificationSupported ? (pushNotificationEnabled ? 'プッシュ オン' : 'プッシュ オフ') : undefined, false, on('notify'))}
             {navRow(<Lock style={ic} />, 'パスワードを変更', openPasswordReset)}
             {navRow(<UserPlus style={ic} />, '他の団体に参加', () => go('join'), undefined, false, on('join'))}
+            {/* Android アプリの中では出さない */}
+            {install.platform !== 'native' && navRow(<Smartphone style={ic} />, 'ホーム画面に追加', () => (install.canPrompt ? handleInstall() : go('install')), installValue, false, on('install'))}
           </div>
 
           {/* 規約・ポリシー */}
