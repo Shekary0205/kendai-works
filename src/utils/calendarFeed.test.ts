@@ -28,6 +28,9 @@ describe('feedEventStamps', () => {
   it('終了が前なら翌日、同じなら1時間後', () => {
     expect(feedEventStamps({ event_date: '2026-12-31', start_time: '23:00', end_time: '01:00' })?.end).toBe('20270101T010000');
     expect(feedEventStamps({ event_date: '2026-12-05', start_time: '10:00', end_time: '10:00' })?.end).toBe('20261205T110000');
+    // 終了日がある複数日の予定は、終了日の終了時刻まで
+    expect(feedEventStamps({ event_date: '2026-12-05', end_date: '2026-12-07', start_time: '10:00', end_time: '09:00' }))
+      .toEqual({ start: '20261205T100000', end: '20261207T090000' });
   });
   it('日付が無ければ null', () => {
     expect(feedEventStamps({ event_date: '', start_time: '10:00', end_time: '11:00' })).toBeNull();

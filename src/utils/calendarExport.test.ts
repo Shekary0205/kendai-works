@@ -21,6 +21,10 @@ describe('eventRange', () => {
     expect(eventRange({ ...base, startTime: '23:00', endTime: '01:00' }).end.toISOString()).toBe('2026-12-05T16:00:00.000Z');
     expect(eventRange({ ...base, startTime: '10:00', endTime: '10:00' }).end.toISOString()).toBe('2026-12-05T02:00:00.000Z');
   });
+  it('終了日があれば、その日の終了時刻まで(終了時刻が開始より前・同じでもよい)', () => {
+    expect(eventRange({ ...base, endDate: new Date(2026, 11, 7), startTime: '10:00', endTime: '09:00' }).end.toISOString()).toBe('2026-12-07T00:00:00.000Z');
+    expect(eventRange({ ...base, endDate: new Date(2026, 11, 7), startTime: '10:00', endTime: '10:00' }).end.toISOString()).toBe('2026-12-07T01:00:00.000Z');
+  });
 });
 
 describe('buildIcs', () => {
