@@ -3672,6 +3672,10 @@ app.get("/make-server-04680042/organizations/:organizationId/departments/:depart
       .eq('organization_id', organizationId).maybeSingle();
     if (!membership) return c.json({ error: 'この団体のメンバーではありません' }, 403);
 
+    // 集計する年度 (?fiscalYear=2025。無ければ今の年度)。予定の年度 (events.fiscal_year) で分ける
+    const fiscalYear = await resolveListFiscalYear(c, supabase, organizationId);
+    if (fiscalYear === null) return c.json({ error: '年度の指定が正しくありません' }, 400);
+
     // 部門所属 user_id
     const { data: assignments } = await supabase
       .from('organization_member_departments')
@@ -3680,15 +3684,16 @@ app.get("/make-server-04680042/organizations/:organizationId/departments/:depart
       .eq('department', department);
     const userIds = (assignments || []).map((a: any) => a.user_id);
     if (userIds.length === 0) {
-      return c.json({ success: true, members: [] });
+      return c.json({ success: true, fiscalYear, members: [] });
     }
 
-    // 団体の全イベント取得 (新しい順、終了済のもののみ)
+    // その年度のイベント取得 (新しい順、終了済のもののみ)
     const nowIso = new Date().toISOString();
     const { data: events } = await supabase
       .from('events')
       .select('id, title, event_date, start_time, end_time, created_by, participants_only')
       .eq('organization_id', organizationId)
+      .eq('fiscal_year', fiscalYear)
       .order('event_date', { ascending: false });
     const endedEvents = (events || []).filter((e: any) => {
       // 終了時刻が現在より前のもの (= 開催済み) のみ対象
@@ -3773,7 +3778,7 @@ app.get("/make-server-04680042/organizations/:organizationId/departments/:depart
     // 名前順
     members.sort((a: any, b: any) => a.name.localeCompare(b.name, 'ja'));
 
-    return c.json({ success: true, members });
+    return c.json({ success: true, fiscalYear, members });
   } catch (error: any) {
     console.error('Get dept attendance history error:', error);
     return c.json({ error: `エラー: ${error.message}` }, 500);
@@ -7003,6 +7008,10 @@ app.get("/make-server-04680042/organizations/:organizationId/attendance-matrix",
       return c.json({ error: '出席マトリクスの出力は管理者または出席管理担当のみが行えます' }, 403);
     }
 
+    // 集計する年度 (?fiscalYear=2025。無ければ今の年度)。予定の年度 (events.fiscal_year) で分ける
+    const fiscalYear = await resolveListFiscalYear(c, supabase, organizationId);
+    if (fiscalYear === null) return c.json({ error: '年度の指定が正しくありません' }, 400);
+
     // 1) 団体メンバー
     const { data: memberRows } = await supabase
       .from('organization_members')
@@ -7015,6 +7024,7 @@ app.get("/make-server-04680042/organizations/:organizationId/attendance-matrix",
       .from('events')
       .select('id, title, event_date, start_time, end_time')
       .eq('organization_id', organizationId)
+      .eq('fiscal_year', fiscalYear)
       .order('event_date', { ascending: true })
       .order('start_time', { ascending: true });
     const events = eventRows || [];
@@ -7130,7 +7140,7 @@ app.get("/make-server-04680042/organizations/:organizationId/attendance-matrix",
 
     members.sort((a: any, b: any) => String(a.name).localeCompare(String(b.name), 'ja'));
 
-    return c.json({ success: true, events: outEvents, members, departments });
+    return c.json({ success: true, fiscalYear, events: outEvents, members, departments });
   } catch (error: any) {
     console.error('Attendance matrix error:', error);
     return c.json({ error: `エラー: ${error.message}` }, 500);

@@ -2177,6 +2177,7 @@ export function Dashboard({
             onLeftOrganization={handleLeftOrganization}
             onModalOpenChange={setInMembersDetailView}
             isActive={!showMeetingMinutes && !showDeptMembers}
+            fiscal={fiscal}
           />
         </div>
       )}
@@ -2232,6 +2233,8 @@ export function Dashboard({
       {showDeptMembers && (
         <div data-app-shell="screen" className="fixed inset-0 z-40 overflow-y-auto" style={{ backgroundColor: 'var(--t-bg, #F3F4F6)', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
           <DepartmentMembers
+              fiscal={fiscal}
+              onOpenFiscalYear={openFiscalYear}
               organizationId={organizationId}
               onBack={() => window.history.back()}
               onModalOpenChange={setInDeptMembersSubView}

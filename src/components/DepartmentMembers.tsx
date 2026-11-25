@@ -15,6 +15,7 @@ import { projectId } from '../utils/supabase/info';
 import { UserProfile } from './UserProfile';
 import { MemberSearchInput, useMemberSearch } from './MemberSearchInput';
 import { useScrollMemory } from '../hooks/useScrollMemory';
+import { PastYearNote, withExplicitFiscalYear, type FiscalYearState } from './FiscalYear';
 
 
 interface Member {
@@ -44,6 +45,9 @@ interface DepartmentMembersProps {
   organizationId: string;
   onBack: () => void;
   onModalOpenChange?: (open: boolean) => void;
+  /** いま見ている年度。出席状況はこの年度の予定だけで集計する */
+  fiscal?: FiscalYearState | null;
+  onOpenFiscalYear?: () => void;
 }
 
 type PickedMember = { id: string; name: string; profileImageUrl?: string | null };
@@ -62,7 +66,7 @@ const formatDate = (iso: string) => {
 import { usePcLayout } from '../hooks/usePcLayout';
 import { PcPageHead, pcWide } from './PcPageHead';
 
-export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }: DepartmentMembersProps) {
+export function DepartmentMembers({ organizationId, onBack, onModalOpenChange, fiscal, onOpenFiscalYear }: DepartmentMembersProps) {
   const isPc = usePcLayout();
   const pcRoot = pcWide(rootStyle);
   // ビュー: 'select'(部門選択) | 'list'(メンバー一覧) | 'profile'(詳細) | 'attendance'(出席状況)
@@ -80,6 +84,8 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
 
   const [attendanceData, setAttendanceData] = useState<AttendanceMember[]>([]);
   const [loadingAttendance, setLoadingAttendance] = useState(false);
+  // 出席状況で集計する年度 (年度を取れないあいだは null = サーバーの今の年度)
+  const attYear = fiscal?.available ? fiscal.viewYear : null;
 
   const supabase = createClient();
   const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
@@ -174,7 +180,8 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
       const res = await fetch(
-        `${apiBase}/organizations/${organizationId}/departments/${encodeURIComponent(dept)}/attendance-history`,
+        withExplicitFiscalYear(`${apiBase}/organizations/${organizationId}/departments/${encodeURIComponent(dept)}/attendance-history`,
+          attYear !== null ? { available: true, viewYear: attYear } : null),
         { headers: { 'Authorization': `Bearer ${session.access_token}` } }
       );
       const r = await res.json();
@@ -190,7 +197,16 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
     } finally {
       if (req === attendanceReq.current) setLoadingAttendance(false);
     }
-  }, [organizationId]);
+  }, [organizationId, attYear]);
+
+  // 出席状況を開いているあいだに年度が変わったら (年度の読み込み完了・切り替え) 取り直す
+  const attYearRef = useRef(attYear);
+  useEffect(() => {
+    if (attYearRef.current === attYear) return;
+    attYearRef.current = attYear;
+    if (view === 'attendance' && selectedDept) fetchAttendance(selectedDept);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [attYear]);
 
   const handleSelectDept = (dept: string) => {
     setSelectedDept(dept);
@@ -364,7 +380,7 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
         <div className="kw-card" style={{ alignItems: 'center', textAlign: 'center' }}>
           <span className="kw-ic"><Calendar /></span>
           <p style={{ fontWeight: 600 }}>出席状況のデータがまだありません</p>
-          <p className="kw-sub">過去のイベントが記録されると表示されます</p>
+          <p className="kw-sub">{attYear !== null ? `${attYear}年度の` : ''}開催済みのイベントが記録されると表示されます</p>
         </div>
       ) : (
         <>
@@ -406,6 +422,7 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
           </PcPageHead>
         )}
         <main className="kw-body" style={{ gap: 14 }}>
+          {isAtt && <PastYearNote fiscal={fiscal} onOpen={onOpenFiscalYear} />}
           {departments.length === 0 ? (
             <p className="kw-sub" style={{ textAlign: 'center', padding: 32 }}>部門が登録されていません</p>
           ) : (
@@ -476,6 +493,8 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
         department={selectedDept}
         loading={loadingAttendance}
         data={attendanceData}
+        year={attYear}
+        yearNote={<PastYearNote fiscal={fiscal} onOpen={onOpenFiscalYear} />}
         onBack={() => window.history.back()}
       />
     );
@@ -601,11 +620,13 @@ export function DepartmentMembers({ organizationId, onBack, onModalOpenChange }:
 const rootStyle: React.CSSProperties = { overflow: 'visible', minHeight: '100%', maxWidth: 672, margin: '0 auto', background: 'transparent' };
 
 // ===================== 出席状況詳細ビュー =====================
-function AttendanceView({ organizationId, department, loading, data, onBack }: {
+function AttendanceView({ organizationId, department, loading, data, year, yearNote, onBack }: {
   organizationId: string;
   department: string;
   loading: boolean;
   data: AttendanceMember[];
+  year: number | null;
+  yearNote?: React.ReactNode;
   onBack: () => void;
 }) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -620,6 +641,7 @@ function AttendanceView({ organizationId, department, loading, data, onBack }: {
         <span className="kw-top-space" />
       </header>
       <main className="kw-body" style={{ gap: 16 }}>
+        {yearNote}
         {loading ? (
           <div style={{ display: 'flex', justifyContent: 'center', padding: 40 }}>
             <Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} />
@@ -628,7 +650,7 @@ function AttendanceView({ organizationId, department, loading, data, onBack }: {
           <div className="kw-card" style={{ alignItems: 'center', textAlign: 'center' }}>
             <span className="kw-ic"><Calendar /></span>
             <p style={{ fontWeight: 600 }}>出席状況のデータがまだありません</p>
-            <p className="kw-sub">過去のイベントが記録されると表示されます</p>
+            <p className="kw-sub">{year !== null ? `${year}年度の` : ''}開催済みのイベントが記録されると表示されます</p>
           </div>
         ) : (
           <>
