@@ -41,7 +41,7 @@
 | shared_surveys | source_organization_id / target_organization_id | 共有元・共有先どちらの行も削除 |
 | drive_uploads / google_login_records | organization_id | drive_uploads はアプリから Drive に追加したファイルの記録 (migration 051。drive_access_log は 051 で廃止) |
 | organization_drive_pins / organization_drive_settings | organization_id | ピンは個人のもの (051 で user_id を追加)。アカウント削除でもその人のピンを消す |
-| organization_totp_secrets | organization_id | |
+| organization_totp_secrets / google_login_roster | organization_id | google_login_roster はGoogle認証でログインしたことのある人の名簿 (migration 053) |
 | organization_icons | organization_id | 団体アイコン (migration 046。画像は表の中の data URL) |
 | notifications / push_subscriptions | organization_id | |
 | organization_departments / organization_member_departments | organization_id | |

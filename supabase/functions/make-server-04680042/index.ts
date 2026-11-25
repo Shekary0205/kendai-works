@@ -2981,7 +2981,7 @@ async function purgeOrganizationData(supabase: any, organizationId: string, fail
     // Gmail 機能は 2026-11 に廃止 (表は migration 052 で削除済み)
     for (const t of [
       'drive_uploads', 'google_login_records', 'organization_drive_pins', 'organization_drive_settings',
-      'organization_totp_secrets',
+      'organization_totp_secrets', 'google_login_roster',
     ]) await delEq(t, 'organization_id');
   });
 
@@ -9202,6 +9202,50 @@ function parseGoogleLoginDevice(input: any):
 // <<< google-login-device
 
 const GOOGLE_LOGIN_WINDOW_MS = 60 * 60 * 1000; // 「はい」からコードを表示できる時間
+// コードの発行記録 (IP・ブラウザの情報を含む) を残す期間。名簿 (google_login_roster) は消さない
+const GOOGLE_LOGIN_RECORD_KEEP_MS = 14 * 24 * 60 * 60 * 1000;
+const GOOGLE_LOGIN_ROSTER_DEVICES_MAX = 10;
+
+// 2週間より古い発行記録を消す (全団体分。発行・一覧のたびに呼ぶ。失敗しても処理は続ける)
+async function purgeOldGoogleLoginRecords(supabase: any) {
+  const cutoff = new Date(Date.now() - GOOGLE_LOGIN_RECORD_KEEP_MS).toISOString();
+  const { error } = await supabase.from('google_login_records').delete().lt('created_at', cutoff);
+  if (error) console.error('google-login purge error:', error);
+}
+
+// ログインしたことのあるメンバーの名簿を更新する (1人1行。氏名・日時・ログイン端末・回数)
+async function recordGoogleLoginRoster(
+  supabase: any, organizationId: string, userId: string, userName: string | null, device: string, atIso: string,
+) {
+  const { data: row, error: selectError } = await supabase
+    .from('google_login_roster')
+    .select('login_devices, login_count')
+    .eq('organization_id', organizationId)
+    .eq('user_id', userId)
+    .maybeSingle();
+  if (selectError) { console.error('google-login roster select error:', selectError); return; }
+  const devices = [device, ...((row?.login_devices as string[] | null) || []).filter(d => d !== device)]
+    .slice(0, GOOGLE_LOGIN_ROSTER_DEVICES_MAX);
+  const { error } = row
+    ? await supabase.from('google_login_roster').update({
+        user_name: userName,
+        last_login_at: atIso,
+        last_login_device: device,
+        login_devices: devices,
+        login_count: (row.login_count || 0) + 1,
+      }).eq('organization_id', organizationId).eq('user_id', userId)
+    : await supabase.from('google_login_roster').insert({
+        organization_id: organizationId,
+        user_id: userId,
+        user_name: userName,
+        first_login_at: atIso,
+        last_login_at: atIso,
+        last_login_device: device,
+        login_devices: devices,
+        login_count: 1,
+      });
+  if (error) console.error('google-login roster write error:', error);
+}
 const GOOGLE_LOGIN_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // 認証と所属確認。fresh=true はセッションの失効まで Auth サーバーで確かめる (コード発行・キー操作)
@@ -9365,6 +9409,27 @@ app.post("/make-server-04680042/organizations/:organizationId/google-login/sessi
       return c.json({ error: 'ログインの記録に失敗したため、コードを表示できません。もう一度お試しください' }, 500);
     }
 
+    // 名簿の更新・管理者への通知・古い記録の削除は、コードの表示を待たせないよう裏で行う
+    const afterSession = (async () => {
+      await recordGoogleLoginRoster(supabase, organizationId, user.id, userName, device.label, nowIso);
+      const { data: org } = await supabase.from('organizations').select('name').eq('id', organizationId).maybeSingle();
+      const { data: admins } = await supabase
+        .from('organization_members').select('user_id')
+        .eq('organization_id', organizationId).eq('role', 'admin');
+      for (const a of admins || []) {
+        if (a.user_id === user.id) continue;
+        await createNotification(
+          supabase, a.user_id, organizationId, 'google_login',
+          'Google認証でログインがありました',
+          `${userName || 'メンバー'}さんが${org?.name ? `${org.name}の` : ''}Googleアカウントにログインします (${device.label})`,
+          user.id, userName || undefined, record.id, 'googleAuth:records',
+        );
+      }
+      await purgeOldGoogleLoginRecords(supabase);
+    })().catch(err => console.error('google-login after-session error:', err));
+    // 応答を返したあとも裏の処理を最後まで走らせる (Supabase Edge Runtime の waitUntil があれば使う)
+    try { (globalThis as any).EdgeRuntime?.waitUntil?.(afterSession); } catch { /* 無い環境では fire-and-forget */ }
+
     return c.json({
       success: true,
       session: {
@@ -9482,6 +9547,8 @@ app.get("/make-server-04680042/organizations/:organizationId/google-login/record
     const before = c.req.query('before') || null;
     if (before && isNaN(new Date(before).getTime())) return c.json({ error: '不正なカーソルです' }, 400);
 
+    await purgeOldGoogleLoginRecords(supabase);
+
     let query = supabase
       .from('google_login_records')
       .select('id, user_id, user_name, ip, user_agent, login_device, login_device_detail, created_at, expires_at, ended_at, last_code_at')
@@ -9518,6 +9585,49 @@ app.get("/make-server-04680042/organizations/:organizationId/google-login/record
         };
       }),
       hasMore: (rows || []).length === limit,
+    });
+  } catch (error: any) {
+    return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// ログインしたことのあるメンバーの名簿 (管理者のみ)。発行記録と違い2週間では消えない
+app.get("/make-server-04680042/organizations/:organizationId/google-login/roster", async (c) => {
+  try {
+    const auth = await authorizeGoogleLoginRequest(c, { adminOnly: true });
+    if ('res' in auth) return auth.res;
+    const { supabase, organizationId } = auth;
+    const { data: rows, error } = await supabase
+      .from('google_login_roster')
+      .select('user_id, user_name, first_login_at, last_login_at, last_login_device, login_devices, login_count')
+      .eq('organization_id', organizationId)
+      .order('last_login_at', { ascending: false })
+      .limit(500);
+    if (error) {
+      console.error('google-login roster select error:', error);
+      return c.json({ error: '名簿の取得に失敗しました' }, 500);
+    }
+    // いまの所属 (退会した人は「退会済み」と出す)
+    const ids = (rows || []).map((r: any) => r.user_id);
+    const memberIds = new Set<string>();
+    if (ids.length > 0) {
+      const { data: members } = await supabase
+        .from('organization_members').select('user_id')
+        .eq('organization_id', organizationId).in('user_id', ids);
+      for (const m of members || []) memberIds.add(m.user_id);
+    }
+    return c.json({
+      success: true,
+      roster: (rows || []).map((r: any) => ({
+        userId: r.user_id,
+        userName: r.user_name,
+        firstLoginAt: r.first_login_at,
+        lastLoginAt: r.last_login_at,
+        lastLoginDevice: r.last_login_device,
+        loginDevices: r.login_devices || [],
+        loginCount: r.login_count || 0,
+        isMember: memberIds.has(r.user_id),
+      })),
     });
   } catch (error: any) {
     return c.json({ error: `エラー: ${error.message}` }, 500);
@@ -12827,6 +12937,7 @@ const NOTIFICATION_FEATURE: Record<string, string> = {
   expense_settlement_rejected: 'accounting',
   income_submitted: 'accounting',
   income_confirmed: 'accounting',
+  google_login: 'google_auth',
 };
 
 // 受信者の機能別通知設定を確認（無効ならアプリ内通知もプッシュも作成しない）。
@@ -12907,6 +13018,7 @@ async function createNotification(
       'income_submitted',
       'income_confirmed',
       'event_participant',
+      'google_login',
     ];
     if (pushNotificationTypes.includes(type)) {
       sendPushNotification(supabase, userId, organizationId, {
@@ -12962,7 +13074,7 @@ async function notifyOrgMembers(
 }
 
 // 機能別通知設定: 既定値
-const NOTIFICATION_PREF_KEYS = ['board', 'schedule', 'task', 'project', 'accounting', 'manual', 'member', 'survey', 'schedule_poll', 'drive'];
+const NOTIFICATION_PREF_KEYS = ['board', 'schedule', 'task', 'project', 'accounting', 'manual', 'member', 'survey', 'schedule_poll', 'drive', 'google_auth'];
 const defaultNotificationPrefs = () => Object.fromEntries(NOTIFICATION_PREF_KEYS.map(k => [k, true]));
 
 // 機能別通知設定: 取得
