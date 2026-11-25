@@ -11,6 +11,7 @@ import {
   receiptFiscalYear,
 } from "./fiscal_guard.ts";
 import { buildFeedIcs, isFeedEventVisible, parseFeedFile, type FeedEventRow } from "./calendar_feed.ts";
+import { MAX_WEB_PUSH_ENDPOINTS_PER_USER, pickWebPushTargets, staleWebPushEndpoints } from "./web_push_targets.ts";
 
 // =====================================================
 // Supabase admin client SINGLETON
@@ -14986,6 +14987,45 @@ function parseWebPushSubscription(subscription: any): { endpoint: string; p256dh
   return { endpoint, p256dh, auth };
 }
 
+// Web Push の購読は「ユーザー × 団体 × 端末 (endpoint)」で 1 行 (migration 054 で一意キーを変更)。
+// 以前は「ユーザー × 団体」で 1 行だったため、PC とスマホなど 2 台目の端末を登録すると 1 台目の行が上書きされ、
+// 1 台目には通知が届かなくなっていた。
+// 054 を当てる前の DB (一意キーが user_id,organization_id のまま) でも保存できるよう、
+// 新しい一意キーが無いエラー (42P10) のときだけ旧キーで保存し直す。054 適用後は旧キーの分岐は通らない
+async function upsertWebPushRows(
+  supabase: ReturnType<typeof createClient>,
+  rows: Array<{ user_id: string; organization_id: string; endpoint: string; p256dh: string; auth: string; updated_at: string }>,
+): Promise<{ error: any }> {
+  if (rows.length === 0) return { error: null };
+  const first = await supabase.from('push_subscriptions').upsert(rows, { onConflict: 'user_id,organization_id,endpoint' });
+  if (first.error?.code !== '42P10') return { error: first.error };
+  console.warn('[push] new unique key (user_id,organization_id,endpoint) not found; falling back to user_id,organization_id');
+  const legacy = await supabase.from('push_subscriptions').upsert(rows, { onConflict: 'user_id,organization_id' });
+  return { error: legacy.error };
+}
+
+// 1 ユーザーの端末 (endpoint) が上限を超えたら、最後に保存した日時が古い端末から行を消す。
+// 端末を作り直すと新しい endpoint になり、古い endpoint は送信時の 404/410 まで残るため、増えすぎないようにする
+async function pruneWebPushEndpoints(supabase: ReturnType<typeof createClient>, userId: string): Promise<void> {
+  try {
+    const { data, error } = await supabase
+      .from('push_subscriptions')
+      .select('endpoint, updated_at')
+      .eq('user_id', userId);
+    if (error || !data) return;
+    const stale = staleWebPushEndpoints(data as Array<{ endpoint: string; updated_at: string | null }>, MAX_WEB_PUSH_ENDPOINTS_PER_USER);
+    if (stale.length === 0) return;
+    const { error: delError } = await supabase
+      .from('push_subscriptions')
+      .delete()
+      .eq('user_id', userId)
+      .in('endpoint', stale);
+    if (delError) console.error('[push] prune old endpoints error:', delError);
+  } catch (e) {
+    console.error('[push] prune old endpoints error:', e);
+  }
+}
+
 // プッシュ購読を保存
 // 購読は必ずログイン中のユーザー本人のものとして保存する (リクエストボディの userId は使わない)。
 // 他人の userId で保存できると、その人宛ての通知を自分の端末に横取りできてしまう
@@ -15036,24 +15076,21 @@ app.post("/make-server-04680042/push-subscriptions", async (c) => {
       return c.json({ error: '購読の保存に失敗しました' }, 500);
     }
 
-    // 購読を保存（既存の場合は更新）
-    const { error: upsertError } = await supabase
-      .from('push_subscriptions')
-      .upsert({
-        user_id: user.id,
-        organization_id: organizationId,
-        endpoint: parsedSubscription.endpoint,
-        p256dh: parsedSubscription.p256dh,
-        auth: parsedSubscription.auth,
-        updated_at: new Date().toISOString(),
-      }, {
-        onConflict: 'user_id,organization_id'
-      });
+    // 購読を保存（同じ端末の行があれば更新。同じユーザーの別の端末の行は残す）
+    const { error: upsertError } = await upsertWebPushRows(supabase, [{
+      user_id: user.id,
+      organization_id: organizationId,
+      endpoint: parsedSubscription.endpoint,
+      p256dh: parsedSubscription.p256dh,
+      auth: parsedSubscription.auth,
+      updated_at: new Date().toISOString(),
+    }]);
 
     if (upsertError) {
       console.error('Upsert push subscription error:', upsertError);
       return c.json({ error: '購読の保存に失敗しました' }, 500);
     }
+    await pruneWebPushEndpoints(supabase, user.id);
 
     return c.json({ success: true, message: 'プッシュ通知を有効にしました' });
 
@@ -15117,29 +15154,23 @@ app.post("/make-server-04680042/push-subscriptions/all", async (c) => {
       return c.json({ error: '購読の保存に失敗しました' }, 500);
     }
 
-    // 各団体に対して購読を保存
-    const upsertPromises = memberships.map((m: { organization_id: string }) =>
-      supabase
-        .from('push_subscriptions')
-        .upsert({
-          user_id: user.id,
-          organization_id: m.organization_id,
-          endpoint: parsedSubscription.endpoint,
-          p256dh: parsedSubscription.p256dh,
-          auth: parsedSubscription.auth,
-          updated_at: new Date().toISOString(),
-        }, {
-          onConflict: 'user_id,organization_id'
-        })
-    );
+    // 各団体に対して、この端末 (endpoint) の購読を保存する (同じユーザーの別の端末の行は残す)
+    const now = new Date().toISOString();
+    const orgIds = [...new Set(memberships.map((m: { organization_id: string }) => m.organization_id))];
+    const { error: upsertError } = await upsertWebPushRows(supabase, orgIds.map((orgId) => ({
+      user_id: user.id,
+      organization_id: orgId,
+      endpoint: parsedSubscription.endpoint,
+      p256dh: parsedSubscription.p256dh,
+      auth: parsedSubscription.auth,
+      updated_at: now,
+    })));
 
-    const results = await Promise.all(upsertPromises);
-    const errors = results.filter(r => r.error);
-
-    if (errors.length > 0) {
-      console.error('Upsert push subscription errors:', errors);
+    if (upsertError) {
+      console.error('Upsert push subscription errors:', upsertError);
       return c.json({ error: '一部の購読の保存に失敗しました' }, 500);
     }
+    await pruneWebPushEndpoints(supabase, user.id);
 
     return c.json({
       success: true,
@@ -15573,85 +15604,79 @@ async function sendPushNotification(
     console.error('[push] FCM send error:', e);
   }
 
-  // 送信先の endpoint (失敗時に購読を消すために try の外で持つ)
-  let sentEndpoint: string | null = null;
+  // Web Push: このユーザーが登録した端末 (endpoint) ごとに 1 回ずつ送る。
+  // 同じ端末は団体ごとに行があるので endpoint で重複を除く (同じ通知が同じ端末に何度も届かないように)。
+  // 団体ごとに通知を切る画面は無く、設定は「全ての団体」でまとめて ON/OFF するので、送り先は団体で絞らない
+  // (後から入った団体の行が無い端末にも届くようにするため。以前は団体の行を優先し、無ければ先頭の 1 件だった)
+  let allSubs: Array<{ endpoint: string; p256dh: string; auth: string; organization_id: string; updated_at: string | null }> = [];
   try {
-    // ユーザーの全Web Pushサブスクリプションを取得
-    const { data: allSubs, error: listError } = await supabase
+    const { data, error: listError } = await supabase
       .from('push_subscriptions')
-      .select('endpoint, p256dh, auth, organization_id')
+      .select('endpoint, p256dh, auth, organization_id, updated_at')
       .eq('user_id', targetUserId);
-
     if (listError) {
       console.error(`Failed to fetch push subscriptions for user ${targetUserId}:`, listError);
       return fcmSent;
     }
-
-    if (!allSubs || allSubs.length === 0) {
-      if (!fcmSent) console.log(`[push] No subscription for user ${targetUserId}`);
-      return fcmSent;
-    }
-
-    // 指定団体のサブスクリプションを優先、なければ最初のもの
-    const subscription = (organizationId
-      ? allSubs.find((s: { organization_id: string }) => s.organization_id === organizationId)
-      : null) || allSubs[0];
-
-    // 注: 同一デバイスは org が違っても同じ endpoint に対して保存されるため、1つ送れば届く
-
-    // プッシュ通知を送信
-    sentEndpoint = subscription.endpoint;
-    const pushSubscription = {
-      endpoint: subscription.endpoint,
-      keys: {
-        p256dh: subscription.p256dh,
-        auth: subscription.auth,
-      },
-    };
-
-    await webpush.sendNotification(
-      pushSubscription,
-      JSON.stringify({
-        title: payload.title,
-        body: payload.body,
-        icon: '/icon-192x192.png',
-        badge: '/icon-72x72.png',
-        data: payload.data || {},
-        tag: payload.data?.tag || 'kendai-works',
-      }),
-      {
-        urgency: 'high', // Androidでヘッドアップ通知を表示するために必要
-        TTL: 60 * 60 * 24, // 24時間有効
-      }
-    );
-
-    console.log(`Push notification sent to user ${targetUserId}`);
-    return true;
-
-  } catch (error) {
-    console.error(`Failed to send push notification to user ${targetUserId}:`, error);
-
-    // プッシュサービスが購読の消滅を返した場合 (404 Not Found / 410 Gone) は、送信に使った endpoint の購読を削除する。
-    // 送信先は organizationId 以外の団体の行 (フォールバック) のこともあり、同じ endpoint は団体ごとに複数行あるので、
-    // 団体ではなく endpoint で消す。それ以外のステータス (429 / 5xx / 鍵不一致の 401・403 など) では消さない
-    const statusCode = (error as any)?.statusCode;
-    if (sentEndpoint && (statusCode === 404 || statusCode === 410)) {
-      try {
-        const { error: deleteError } = await supabase
-          .from('push_subscriptions')
-          .delete()
-          .eq('user_id', targetUserId)
-          .eq('endpoint', sentEndpoint);
-        if (deleteError) {
-          console.error(`Failed to delete expired push subscription for user ${targetUserId}:`, deleteError);
-        }
-      } catch (deleteException) {
-        console.error(`Failed to delete expired push subscription for user ${targetUserId}:`, deleteException);
-      }
-    }
-
+    allSubs = data || [];
+  } catch (e) {
+    console.error(`Failed to fetch push subscriptions for user ${targetUserId}:`, e);
     return fcmSent;
   }
+
+  if (allSubs.length === 0) {
+    if (!fcmSent) console.log(`[push] No subscription for user ${targetUserId}`);
+    return fcmSent;
+  }
+
+  const targets = pickWebPushTargets(allSubs, organizationId, MAX_WEB_PUSH_ENDPOINTS_PER_USER);
+
+  const body = JSON.stringify({
+    title: payload.title,
+    body: payload.body,
+    icon: '/icon-192x192.png',
+    badge: '/icon-72x72.png',
+    data: payload.data || {},
+    tag: payload.data?.tag || 'kendai-works',
+  });
+
+  const results = await Promise.all(targets.map(async (sub) => {
+    try {
+      await webpush.sendNotification(
+        { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+        body,
+        {
+          urgency: 'high', // Androidでヘッドアップ通知を表示するために必要
+          TTL: 60 * 60 * 24, // 24時間有効
+        }
+      );
+      return true;
+    } catch (error) {
+      console.error(`Failed to send push notification to user ${targetUserId}:`, error);
+      // プッシュサービスが購読の消滅を返した場合 (404 Not Found / 410 Gone) は、その endpoint の購読を全団体分削除する。
+      // それ以外のステータス (429 / 5xx / 鍵不一致の 401・403 など) では消さない
+      const statusCode = (error as any)?.statusCode;
+      if (statusCode === 404 || statusCode === 410) {
+        try {
+          const { error: deleteError } = await supabase
+            .from('push_subscriptions')
+            .delete()
+            .eq('user_id', targetUserId)
+            .eq('endpoint', sub.endpoint);
+          if (deleteError) {
+            console.error(`Failed to delete expired push subscription for user ${targetUserId}:`, deleteError);
+          }
+        } catch (deleteException) {
+          console.error(`Failed to delete expired push subscription for user ${targetUserId}:`, deleteException);
+        }
+      }
+      return false;
+    }
+  }));
+
+  const webSent = results.some(Boolean);
+  if (webSent) console.log(`Push notification sent to user ${targetUserId} (${results.filter(Boolean).length}/${targets.length} devices)`);
+  return fcmSent || webSent;
 }
 
 // ========================================
