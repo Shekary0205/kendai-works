@@ -7,6 +7,7 @@ const SCHOOL_EMAIL_DOMAIN = '@takasaki-u.ac.jp';
 import { projectId, publicAnonKey } from '../utils/supabase/info';
 import { isPushNotificationSupported, registerServiceWorker, requestNotificationPermission } from '../utils/pushNotification';
 import { LegalDocumentModal, LegalDocType } from './LegalDocumentModal';
+import { authEmailErrorMessage } from '../utils/authEmailError';
 
 // 学部 → 学科のマッピング (Settings.tsx と同期)
 const FACULTY_DEPARTMENTS: { [key: string]: string[] } = {
@@ -291,7 +292,7 @@ export function RegistrationForm({ onSwitchToLogin, pendingVerifyEmail, inviteLi
     try {
       const { error } = await supabase.auth.resend({ type: 'signup', email: pendingEmail });
       if (error) {
-        setVerifyError('再送信に失敗しました: ' + error.message);
+        setVerifyError(authEmailErrorMessage(error, '確認コードの再送信'));
       } else {
         setVerifyInfo('確認コードを再送信しました。メールをご確認ください。');
         setResendCooldown(60);
