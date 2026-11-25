@@ -18,6 +18,7 @@ import { UserProfile } from './UserProfile';
 import { DepartmentManagement } from './DepartmentManagement';
 import { getCached, endpoints } from '../utils/dataCache';
 import { fetchJoinRequests, decideJoinRequest, formatRequestedAt, JoinRequest } from '../utils/joinRequests';
+import { withExplicitFiscalYear, type FiscalYearState } from './FiscalYear';
 
 interface Member {
   id: string;
@@ -54,6 +55,8 @@ interface MemberManagementProps {
   onModalOpenChange?: (open: boolean) => void;
   /** 部門別メンバーなど別の画面が上に重なっているときは false (右側の詳細を出さない) */
   isActive?: boolean;
+  /** いま見ている年度。出席マトリクスはこの年度の予定だけで集計する */
+  fiscal?: FiscalYearState | null;
   /** 管理者: 管理者設定の「参加と招待」を開く */
   onOpenInvite?: () => void;
 }
@@ -69,6 +72,7 @@ export function MemberManagement({
   onModalOpenChange,
   onOpenInvite,
   isActive = true,
+  fiscal,
 }: MemberManagementProps) {
   const [members, setMembers] = useState<Member[]>([]);
   const [loading, setLoading] = useState(true);
@@ -88,7 +92,9 @@ export function MemberManagement({
   // 参加希望(担当外だが参加希望)のメンバーを△で表示するか
   const [matrixShowHopeful, setMatrixShowHopeful] = useState(true);
   // マトリクスのデータ（モーダルでイベント列を選択するために事前取得し、出力時に再利用）
-  const [matrixData, setMatrixData] = useState<{ events: any[]; members: any[]; departments: string[] } | null>(null);
+  const [matrixData, setMatrixData] = useState<{ events: any[]; members: any[]; departments: string[]; fiscalYear: number | null } | null>(null);
+  // 出席マトリクスで集計する年度 (年度を取れないあいだは null = サーバーの今の年度)
+  const matrixYear = fiscal?.available ? fiscal.viewYear : null;
   const [matrixDataLoading, setMatrixDataLoading] = useState(false);
   // 列に含めないイベントID（空＝全イベントを列にする。既存の挙動を維持）
   const [matrixExcludedEventIds, setMatrixExcludedEventIds] = useState<string[]>([]);
@@ -584,19 +590,22 @@ export function MemberManagement({
   };
 
   // マトリクス用データを取得（イベント一覧＋メンバー＋部門）。モーダル表示時と出力時に使用。
-  const loadMatrixData = async (resetSelection = false): Promise<{ events: any[]; members: any[]; departments: string[] } | null> => {
+  const loadMatrixData = async (resetSelection = false): Promise<{ events: any[]; members: any[]; departments: string[]; fiscalYear: number | null } | null> => {
     try {
       setMatrixDataLoading(true);
       const supabase = createClient();
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) { kwToast('ログインセッションが切れています', 'error'); return null; }
       const res = await fetch(
-        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/attendance-matrix`,
+        withExplicitFiscalYear(`https://${projectId}.supabase.co/functions/v1/make-server-04680042/organizations/${organizationId}/attendance-matrix`, fiscal),
         { headers: { Authorization: `Bearer ${session.access_token}` } },
       );
       const r = await res.json();
       if (!res.ok || !r.success) { kwToast(r.error || '出席データの取得に失敗しました', 'error'); return null; }
-      const data = { events: r.events || [], members: r.members || [], departments: r.departments || [] };
+      const data = {
+        events: r.events || [], members: r.members || [], departments: r.departments || [],
+        fiscalYear: Number.isInteger(r.fiscalYear) ? r.fiscalYear as number : matrixYear,
+      };
       setMatrixData(data);
       // モーダルを開いた時は既定で全イベント未選択にする（全て除外＝全イベントのidを除外集合へ）
       if (resetSelection) setMatrixExcludedEventIds((data.events || []).map((e: any) => e.id));
@@ -614,7 +623,9 @@ export function MemberManagement({
   useEffect(() => {
     if (showMatrixCustomize) loadMatrixData(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showMatrixCustomize]);
+  }, [showMatrixCustomize, matrixYear]);
+  // 年度を切り替えたら、前の年度の出席データを使い回さない
+  useEffect(() => { setMatrixData(null); }, [matrixYear]);
 
   const handleExportMatrix = async () => {
     if (matrixExporting) return;
@@ -622,6 +633,7 @@ export function MemberManagement({
     try {
       const r = matrixData || await loadMatrixData();
       if (!r) return; // 取得失敗時は loadMatrixData 内でアラート済み
+      const yearLabel = r.fiscalYear !== null ? `${r.fiscalYear}年度` : '';
 
       type Ev = { id: string; title: string; eventDate: string; startTime: string; endTime: string; ended: boolean; participantCount: number };
       type Mem = { id: string; name: string; email: string; role: string; position: string; grade: string; faculty: string; academicDepartment: string; course: string; livingSituation: string; departments: string[]; cells: Record<string, string> };
@@ -719,12 +731,12 @@ export function MemberManagement({
         const lastColL = colLetter(total);
 
         // バナー(1-4行)
-        sh.getCell('A1').value = `${organizationName} 出席マトリクス${groupSuffix ? ' - ' + groupSuffix : ''}`;
+        sh.getCell('A1').value = `${organizationName} 出席マトリクス${yearLabel ? `（${yearLabel}）` : ''}${groupSuffix ? ' - ' + groupSuffix : ''}`;
         sh.mergeCells(`A1:${lastColL}1`);
         sh.getCell('A1').font = { size: 14, bold: true };
         sh.getCell('A1').alignment = { vertical: 'middle', horizontal: 'center' };
         sh.getRow(1).height = 26;
-        sh.getCell('A2').value = `対象イベント: ${evs.length}回（${matrixEventScope === 'ended' ? '開催済み' : '全イベント'}）`;
+        sh.getCell('A2').value = `対象イベント: ${yearLabel ? `${yearLabel}の` : ''}${evs.length}回（${matrixEventScope === 'ended' ? '開催済み' : '全イベント'}）`;
         sh.mergeCells(`A2:${lastColL}2`);
         sh.getCell('A3').value = subtitle;
         sh.mergeCells(`A3:${lastColL}3`);
@@ -827,7 +839,7 @@ export function MemberManagement({
       }
 
       const buffer = await wb.xlsx.writeBuffer();
-      const r2 = await saveXlsx(buffer, `出席マトリクス_${fileStamp(organizationName)}.xlsx`, `${organizationName} 出席マトリクス`);
+      const r2 = await saveXlsx(buffer, `出席マトリクス_${yearLabel ? `${yearLabel}_` : ''}${fileStamp(organizationName)}.xlsx`, `${organizationName} 出席マトリクス${yearLabel ? `（${yearLabel}）` : ''}`);
       if (r2 === 'cancelled') return;
       setShowMatrixCustomize(false);
       kwToast('出席マトリクスを書き出しました');
@@ -1684,9 +1696,9 @@ export function MemberManagement({
           </div>
         }
       >
-        {/* 対象イベント */}
+        {/* 対象イベント (いま見ている年度の予定だけ) */}
         <div className="kw-field">
-          <div className="kw-label">対象イベント</div>
+          <div className="kw-label">対象イベント{matrixYear !== null ? `（${matrixYear}年度）` : ''}</div>
           <div className="kw-group">
             {[{ k: 'ended', l: '開催済みのみ' }, { k: 'all', l: 'すべて' }].map(o => (
               <button key={o.k} className="kw-row" onClick={() => setMatrixEventScope(o.k as 'ended' | 'all')}>
