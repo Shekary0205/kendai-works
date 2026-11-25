@@ -43,9 +43,11 @@ interface DepartmentManagementProps {
   organizationName: string;
   currentUserRole: 'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager';
   onBack: () => void;
+  /** PC の左上の「戻る」に出す文字（既定はメンバー管理） */
+  backLabel?: string;
 }
 
-export function DepartmentManagement({ organizationId, organizationName, currentUserRole, onBack }: DepartmentManagementProps) {
+export function DepartmentManagement({ organizationId, organizationName, currentUserRole, onBack, backLabel = 'メンバー管理' }: DepartmentManagementProps) {
   const [members, setMembers] = useState<Member[]>([]);
   const [assignments, setAssignments] = useState<DepartmentAssignment[]>([]);
   const [departments, setDepartments] = useState<DepartmentItem[]>([]);
@@ -309,7 +311,7 @@ export function DepartmentManagement({ organizationId, organizationName, current
     <div className="kw" style={{ background: 'transparent', overflow: 'visible' }}>
       <div className="kw kw-enter" style={isPc ? pcWide(root) : root}>
         {isPc ? (
-          <PcPageHead title="部門管理" backLabel="メンバー管理" onBack={onBack}>
+          <PcPageHead title="部門管理" backLabel={backLabel} onBack={onBack}>
             {isAdmin && departments.length > 0 && (
               <button type="button" className="kw-btn is-secondary" style={{ background: 'var(--kw-surface)', color: 'var(--kw-ng)' }} onClick={() => setShowDeleteModal(true)}><Trash2 />部門を削除</button>
             )}

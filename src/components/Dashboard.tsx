@@ -64,6 +64,8 @@ interface DashboardProps {
   onOrganizationJoined?: (org: Organization) => void;
   /** 団体を退出した / 団体を削除した後に呼ぶ (団体一覧から外して団体選択へ戻る) */
   onLeftOrganization?: (organizationId: string) => void;
+  /** 管理者設定で団体名を変えたあとに呼ぶ */
+  onOrganizationRenamed?: (organizationId: string, name: string) => void;
   pendingNotificationLink?: string | null;
   onClearPendingNotificationLink?: () => void;
 }
@@ -91,6 +93,7 @@ export function Dashboard({
   onPasswordReset,
   onOrganizationJoined,
   onLeftOrganization,
+  onOrganizationRenamed,
   pendingNotificationLink,
   onClearPendingNotificationLink
 }: DashboardProps) {
@@ -123,6 +126,8 @@ export function Dashboard({
   const reloadFiscal = fiscal.reload;
   const [showFiscalYear, setShowFiscalYear] = useState(false);
   const openFiscalYear = () => setShowFiscalYear(true);
+  // メンバー管理の「メンバーを招待」から管理者設定を開くときに、最初に出すページ
+  const [adminStartPage, setAdminStartPage] = useState<'invite' | null>(null);
   const [inAccountingSub, setInAccountingSub] = useState(false); // 会計で一覧以外の画面を表示中
   const [inCalendarModal, setInCalendarModal] = useState(false); // スケジュール系モーダル表示中
   const [inProjectModal, setInProjectModal] = useState(false); // プロジェクト系モーダル表示中
@@ -2177,6 +2182,7 @@ export function Dashboard({
             onLeftOrganization={handleLeftOrganization}
             onModalOpenChange={setInMembersDetailView}
             isActive={!showMeetingMinutes && !showDeptMembers}
+            onOpenInvite={() => { setAdminStartPage('invite'); setMoreSubView('adminSettings'); }}
           />
         </div>
       )}
@@ -2208,6 +2214,11 @@ export function Dashboard({
             onOrganizationJoined={onOrganizationJoined}
             onOrganizationDeleted={handleLeftOrganization}
             onModalOpenChange={setInSettingsModal}
+            onOrganizationRenamed={(name) => onOrganizationRenamed?.(organizationId, name)}
+            initialPage={adminStartPage}
+            onInitialPageUsed={() => setAdminStartPage(null)}
+            onOpenFiscalYear={fiscal.available ? openFiscalYear : undefined}
+            fiscalLabel={fiscal.available && fiscal.viewYear != null ? `${fiscal.viewYear}年度${fiscal.isPast ? '（見るだけ）' : ''}` : undefined}
           />
         </div>
       )}
