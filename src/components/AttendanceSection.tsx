@@ -25,6 +25,8 @@ interface OngoingEvent {
   id: string;
   title: string;
   event_date: string;
+  /** 複数日の予定の最後の日 (YYYY-MM-DD)。単日は無し */
+  end_date?: string;
   start_time: string;
   end_time: string;
   location?: string;
@@ -39,9 +41,26 @@ interface AttendanceSectionProps {
   userRole?: 'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager';
 }
 
-// イベントの終了日時 (JST)。終了時刻 <= 開始時刻 (例 22:00〜01:00) は翌日終了として扱う
-function getEventEnd(dateStr: string, startTime?: string, endTime?: string): Date {
-  if (!endTime) return new Date(`${dateStr}T23:59:59+09:00`);
+// 終了日 (end_date) が開始日より後なら、その YYYY-MM-DD
+function lastDayStr(dateStr: string, endDate?: string | null): string | null {
+  const e = (endDate || '').substring(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(e) && e > dateStr ? e : null;
+}
+
+// 予定の時間の文字。複数日なら「11/24 10:00〜11/26 17:00」
+function eventTimeLabel(ev: Pick<OngoingEvent, 'event_date' | 'end_date' | 'start_time' | 'end_time'>): string {
+  const last = lastDayStr(ev.event_date, ev.end_date);
+  if (!last) return `${ev.start_time}〜${ev.end_time}`;
+  const md = (d: string) => `${Number(d.substring(5, 7))}/${Number(d.substring(8, 10))}`;
+  return `${md(ev.event_date)} ${ev.start_time}〜${md(last)} ${ev.end_time}`;
+}
+
+// イベントの終了日時 (JST)。終了日があればその日の終了時刻。
+// 単日で終了時刻 <= 開始時刻 (例 22:00〜01:00) は翌日終了として扱う
+function getEventEnd(dateStr: string, startTime?: string, endTime?: string, endDate?: string | null): Date {
+  const last = lastDayStr(dateStr, endDate);
+  if (!endTime) return new Date(`${last || dateStr}T23:59:59+09:00`);
+  if (last) return new Date(`${last}T${endTime.substring(0, 5)}:00+09:00`);
   const st = (startTime || '').substring(0, 5);
   const et = endTime.substring(0, 5);
   const end = new Date(`${dateStr}T${et}:00+09:00`);
@@ -53,13 +72,17 @@ function getEventEnd(dateStr: string, startTime?: string, endTime?: string): Dat
 function pickOngoing(rawEvents: any[], currentUserId: string, now: Date): OngoingEvent[] {
   const ongoing: OngoingEvent[] = [];
   const oneDayMs = 24 * 60 * 60 * 1000;
+  // 月をまたぐ複数日の予定は、今月と翌月の両方の一覧に入るので1つにする
+  const seen = new Set<string>();
   for (const e of rawEvents || []) {
+    if (!e?.id || seen.has(e.id)) continue;
+    seen.add(e.id);
     const participantIds = (e.participants || []).map((p: any) => p.id);
     if (!participantIds.includes(currentUserId)) continue;
     const dateStr = (e.event_date || '').substring(0, 10);
     if (!dateStr) continue;
     const start = new Date(`${dateStr}T${e.start_time || '00:00:00'}+09:00`);
-    const end = getEventEnd(dateStr, e.start_time, e.end_time);
+    const end = getEventEnd(dateStr, e.start_time, e.end_time, e.end_date);
     const isOngoing = now >= start && now <= end;
     const isUpcomingSoon = now < start && (start.getTime() - now.getTime()) <= oneDayMs;
     if (isOngoing || isUpcomingSoon) {
@@ -67,6 +90,7 @@ function pickOngoing(rawEvents: any[], currentUserId: string, now: Date): Ongoin
         id: e.id,
         title: e.title,
         event_date: dateStr,
+        end_date: lastDayStr(dateStr, e.end_date) || undefined,
         start_time: e.start_time?.substring(0, 5) || '',
         end_time: e.end_time?.substring(0, 5) || '',
         location: e.location || '',
@@ -85,11 +109,14 @@ function pickOngoing(rawEvents: any[], currentUserId: string, now: Date): Ongoin
   return ongoing;
 }
 
-// event_date (YYYY-MM-DD) が JST の今日または明日か (24h 以内に始まり得る = 出席セクションの対象になり得る)
-function isNearTodayJst(dateStr: string): boolean {
+// event_date (YYYY-MM-DD) が JST の今日または明日か (24h 以内に始まり得る = 出席セクションの対象になり得る)。
+// 終了日があれば、今日が開始日〜終了日のあいだ (開催中になり得る) のときも
+function isNearTodayJst(dateStr: string, endDate?: string | null): boolean {
   const jstNow = new Date(Date.now() + 9 * 60 * 60 * 1000);
   const today = jstNow.toISOString().slice(0, 10);
   const tomorrow = new Date(jstNow.getTime() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const last = lastDayStr(dateStr, endDate);
+  if (last && dateStr <= today && today <= last) return true;
   return dateStr === today || dateStr === tomorrow;
 }
 
@@ -353,7 +380,7 @@ export function AttendanceSection({ organizationId, currentUserId, userRole = 'm
       setNow(now);
       const crossed = eventsRef.current.some(ev => {
         const start = new Date(`${ev.event_date}T${ev.start_time || '00:00'}:00+09:00`);
-        const end = getEventEnd(ev.event_date, ev.start_time, ev.end_time);
+        const end = getEventEnd(ev.event_date, ev.start_time, ev.end_time, ev.end_date);
         return (ev.isUpcoming && now >= start) || (!ev.isUpcoming && now > end);
       });
       if (crossed) {
@@ -436,11 +463,11 @@ export function AttendanceSection({ organizationId, currentUserId, userRole = 'm
       try {
         const { data, error } = await supabase
           .from('events')
-          .select('id, event_date')
+          .select('id, event_date, end_date')
           .in('id', targets);
         if (error || !Array.isArray(data)) { scheduleRefetch(); return; } // 確認できなければ安全側で再取得
-        const near = (data as { id: string; event_date: string }[])
-          .some(e => isNearTodayJst((e.event_date || '').substring(0, 10)));
+        const near = (data as { id: string; event_date: string; end_date?: string | null }[])
+          .some(e => isNearTodayJst((e.event_date || '').substring(0, 10), e.end_date));
         if (near) scheduleRefetch();
       } catch {
         scheduleRefetch();
@@ -513,7 +540,7 @@ export function AttendanceSection({ organizationId, currentUserId, userRole = 'm
       if (row?.id && ids.includes(row.id)) { scheduleRefetch(); return; }
       if (eventType === 'DELETE') return; // payload は id のみ。表示中でなければ無関係
       const dateStr = (row?.event_date || '').substring(0, 10);
-      if (!dateStr || isNearTodayJst(dateStr)) scheduleRefetch();
+      if (!dateStr || isNearTodayJst(dateStr, row?.end_date)) scheduleRefetch();
     },
     onParticipantChange: (row, eventType) => {
       if (eventType === 'DELETE') {
@@ -660,7 +687,7 @@ export function AttendanceSection({ organizationId, currentUserId, userRole = 'm
                     <div>
                       <b style={{ fontSize: 20, lineHeight: 1.4, display: 'block' }}>{ev.title}</b>
                       <span className="kw-sub" style={{ fontSize: 14 }}>
-                        {ev.start_time}〜{ev.end_time}{ev.location ? ` ・ ${ev.location}` : ''}
+                        {eventTimeLabel(ev)}{ev.location ? ` ・ ${ev.location}` : ''}
                       </span>
                     </div>
                     {hasAttended ? (
@@ -681,7 +708,7 @@ export function AttendanceSection({ organizationId, currentUserId, userRole = 'm
                     <button key={ev.id} className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => handleShowAttendance(ev.id)}>
                       <span className="kw-row-main">
                         <b className="kw-ellip">{ev.title}</b>
-                        <span>{ev.start_time}〜{ev.end_time}{ev.location ? ` ・ ${ev.location}` : ''}</span>
+                        <span>{eventTimeLabel(ev)}{ev.location ? ` ・ ${ev.location}` : ''}</span>
                       </span>
                       <span className="kw-pill">{attendingMap[ev.id] ? '出席済み' : '開始前'}</span>
                       <ChevronRight className="kw-chev" />

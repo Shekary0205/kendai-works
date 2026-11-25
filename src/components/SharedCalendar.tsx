@@ -14,6 +14,7 @@ import { compareAcademic, academicRank } from '../utils/academicOrder';
 import { PastYearNote, withFiscalYear, type FiscalYearState } from './FiscalYear';
 import { AddToCalendarButton } from './AddToCalendar';
 import { TimePickerSheet, showTime, type TimeTab } from './TimePicker';
+import { addDays, coversDate, daysBetween, eventTimeText, EVENT_MAX_SPAN_DAYS, isMultiDay, lastDayOf, layoutWeek, parseEndDate, visibleRuns, type WeekItem } from '../utils/eventSpan';
 
 // 予定の登録・編集で、時刻の行の右に置く押せる値
 const TIME_ROW_BTN: React.CSSProperties = { flex: 1, minWidth: 0, height: 44, textAlign: 'right', fontSize: 16, color: 'var(--kw-text)', cursor: 'pointer' };
@@ -51,6 +52,8 @@ interface Event {
   id: string;
   title: string;
   date: Date;
+  /** 最後の日。2日以上にまたがる予定だけ持つ(単日は undefined) */
+  endDate?: Date;
   startTime: string;
   endTime: string;
   location?: string;
@@ -162,7 +165,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     if (!cache?.data?.success) return { events: [], sharedEvents: [], hasCache: false };
     const result = cache.data;
     const evs = (result.events || []).map((e: any) => ({
-      id: e.id, title: e.title, date: parseDateString(e.event_date),
+      id: e.id, title: e.title, date: parseDateString(e.event_date), endDate: parseEndDate(e.end_date, parseDateString(e.event_date)),
       startTime: e.start_time?.substring(0, 5) || '', endTime: e.end_time?.substring(0, 5) || '',
       location: e.location || '', description: e.description, color: e.color,
       createdBy: e.created_by, createdByName: e.createdByName,
@@ -171,7 +174,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       participants_only: e.participants_only || false,
     }));
     const shared = (result.sharedEvents || []).map((e: any) => ({
-      id: e.id, title: e.title, date: parseDateString(e.event_date),
+      id: e.id, title: e.title, date: parseDateString(e.event_date), endDate: parseEndDate(e.end_date, parseDateString(e.event_date)),
       startTime: e.start_time?.substring(0, 5) || '', endTime: e.end_time?.substring(0, 5) || '',
       location: e.location || '', description: e.description, color: e.color,
       createdBy: e.created_by, createdByName: e.createdByName,
@@ -404,6 +407,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
               id: string;
               title: string;
               event_date: string;
+              end_date?: string | null;
               start_time: string;
               end_time: string;
               location?: string;
@@ -417,7 +421,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
             }) => ({
               id: e.id,
               title: e.title,
-              date: parseDateString(e.event_date),
+              date: parseDateString(e.event_date), endDate: parseEndDate(e.end_date, parseDateString(e.event_date)),
               startTime: e.start_time?.substring(0, 5) || '',
               endTime: e.end_time?.substring(0, 5) || '',
               location: e.location || '',
@@ -494,19 +498,29 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     const lastDay = new Date(year, month, 0).getDate();
     const endDate = `${year}-${String(month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
 
+    // その月にかかる予定 (月の前から続く複数日の予定も含める)。
+    // データベースがまだ終了日の列を持たないあいだは、開始日だけで絞る
+    let spanReady = true;
+    const inMonth = (q: any) => spanReady
+      ? q.lte('event_date', endDate).or(`event_date.gte.${startDate},end_date.gte.${startDate}`)
+      : q.gte('event_date', startDate).lte('event_date', endDate);
+
     // 1. 自団体のイベント
-    const ownBase = () => supabase
+    const ownBase = () => inMonth(supabase
       .from('events')
       .select('*')
-      .eq('organization_id', organizationId)
-      .gte('event_date', startDate)
-      .lte('event_date', endDate);
-    let { data: ownEvents, error: ownError } = listFiscalYear !== null
-      ? await ownBase().eq('fiscal_year', listFiscalYear).order('event_date', { ascending: true })
-      : await ownBase().order('event_date', { ascending: true });
-    // データベースがまだ年度の列を持たないあいだ (列が無いというエラー) は、絞り込まずに取り直す
-    if (ownError && listFiscalYear !== null && ownError.code === '42703') {
-      ({ data: ownEvents } = await ownBase().order('event_date', { ascending: true }));
+      .eq('organization_id', organizationId));
+    const ownQuery = (withYear: boolean) => withYear && listFiscalYear !== null
+      ? ownBase().eq('fiscal_year', listFiscalYear).order('event_date', { ascending: true })
+      : ownBase().order('event_date', { ascending: true });
+    let { data: ownEvents, error: ownError } = await ownQuery(true);
+    // 列が無いというエラー (42703) のときは、終了日 → 年度の順に絞り込みを外して取り直す
+    if (ownError && ownError.code === '42703') {
+      spanReady = false;
+      ({ data: ownEvents, error: ownError } = await ownQuery(true));
+      if (ownError && listFiscalYear !== null && ownError.code === '42703') {
+        ({ data: ownEvents } = await ownQuery(false));
+      }
     }
 
     // 2. 自団体に共有されたイベントの id を取得
@@ -519,12 +533,10 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     // 3. 共有イベント本体 (該当月のみ)
     let sharedEventsData: any[] = [];
     if (sharedIds.length > 0) {
-      const { data } = await supabase
+      const { data } = await inMonth(supabase
         .from('events')
         .select('*')
-        .in('id', sharedIds)
-        .gte('event_date', startDate)
-        .lte('event_date', endDate)
+        .in('id', sharedIds))
         .order('event_date', { ascending: true });
       sharedEventsData = data || [];
     }
@@ -604,6 +616,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       id: e.id,
       title: e.title,
       event_date: e.event_date,
+      end_date: e.end_date ?? null,
       start_time: e.start_time,
       end_time: e.end_time,
       location: e.location,
@@ -623,6 +636,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       id: e.id,
       title: e.title,
       event_date: e.event_date,
+      end_date: e.end_date ?? null,
       start_time: e.start_time,
       end_time: e.end_time,
       location: e.location,
@@ -688,7 +702,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       const buildEvent = (e: any, isShared: boolean): Event => ({
         id: e.id,
         title: e.title,
-        date: parseDateString(e.event_date),
+        date: parseDateString(e.event_date), endDate: parseEndDate(e.end_date, parseDateString(e.event_date)),
         startTime: e.start_time?.substring(0, 5) || '',
         endTime: e.end_time?.substring(0, 5) || '',
         location: e.location || '',
@@ -758,6 +772,8 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
   const createEvent = async (eventData: {
     title: string;
     date: string;
+    /** 終了日 (YYYY-MM-DD)。単日の予定は空 */
+    endDate?: string;
     startTime: string;
     endTime: string;
     location: string;
@@ -779,6 +795,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       id: tempId,
       title: eventData.title,
       date: parseDateString(eventData.date),
+      endDate: parseEndDate(eventData.endDate, parseDateString(eventData.date)),
       startTime: eventData.startTime,
       endTime: eventData.endTime,
       location: eventData.location,
@@ -817,6 +834,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
               id: serverEvent.id,
               title: serverEvent.title,
               date: parseDateString(serverEvent.event_date),
+              endDate: parseEndDate(serverEvent.end_date, parseDateString(serverEvent.event_date)),
               startTime: serverEvent.start_time?.substring(0, 5) || eventData.startTime,
               endTime: serverEvent.end_time?.substring(0, 5) || eventData.endTime,
               location: serverEvent.location || eventData.location,
@@ -853,6 +871,8 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
   const updateEvent = async (eventId: string, eventData: {
     title: string;
     date: string;
+    /** 終了日 (YYYY-MM-DD)。単日の予定は空 */
+    endDate?: string;
     startTime: string;
     endTime: string;
     location: string;
@@ -876,6 +896,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
         ...e,
         title: eventData.title,
         date: parseDateString(eventData.date),
+        endDate: parseEndDate(eventData.endDate, parseDateString(eventData.date)),
         startTime: eventData.startTime,
         endTime: eventData.endTime,
         location: eventData.location,
@@ -996,14 +1017,17 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
   const getEventsForDate = (date: Date) => {
     const allEvents = [...events, ...sharedEvents, ...otherOrgEvents];
     return allEvents
-      .filter(event =>
-        event.date.getFullYear() === date.getFullYear() &&
-        event.date.getMonth() === date.getMonth() &&
-        event.date.getDate() === date.getDate()
-      )
-      // 時間帯順にソート (startTime は "HH:mm" 形式のため文字列比較で OK)
+      // 複数日の予定は、開始日から終了日までの毎日に出す
+      .filter(event => coversDate(event, date))
+      // 複数日の予定を先に (開始の早い順)。あとは時間帯順にソート (startTime は "HH:mm" 形式のため文字列比較で OK)
       // 開始時刻が同じ場合は終了時刻、それも同じ場合はタイトルで安定ソート
       .sort((a, b) => {
+        const ma = isMultiDay(a), mb = isMultiDay(b);
+        if (ma !== mb) return ma ? -1 : 1;
+        if (ma && mb) {
+          const d = a.date.getTime() - b.date.getTime();
+          if (d !== 0) return d;
+        }
         const sa = a.startTime || '';
         const sb = b.startTime || '';
         if (sa !== sb) return sa.localeCompare(sb);
@@ -1140,38 +1164,91 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
         ) : (
           <div className="kw-mcal kw-swap" ref={measureCalendar} key={`${currentDate.getFullYear()}-${currentDate.getMonth()}`}>
             {weekDays.map((day, i) => <span key={day} className={`kw-mcal-head${i === 0 ? ' is-sun' : i === 6 ? ' is-sat' : ''}`}>{day}</span>)}
-            {calendarDays.map((date, index) => {
-              const inMonth = isCurrentMonth(date);
-              // 予定名を細い帯で出す(スマホは2件、PCは3件まで。あふれた分は「+N」)
-              const bands: { key: string; title: string; color: string; done?: boolean }[] = [
-                ...getEventsForDate(date).map(ev => ({ key: `e-${ev.id}-${ev.fromOrganizationId || ''}`, title: ev.title, color: eventBandColor(ev.color) })),
-                ...getTasksForDate(date).map(t => ({ key: `t-${t.id}-${t.fromOrganizationId || ''}`, title: t.title, color: t.completed ? '#6b7280' : '#16A34A', done: t.completed })),
-              ];
-              // PCは升目の高さに入る数だけ出す。全部入らない日は「+N」の行のぶん1件減らす
-              const maxBands = !isPc ? 2 : bands.length <= pcBandFit ? pcBandFit : Math.max(1, pcBandFit - 1);
-              const selected = date.toDateString() === dayView.toDateString();
-              const cls = [
-                'kw-mcell',
-                !inMonth ? 'is-out' : index % 7 === 0 ? 'is-sun' : index % 7 === 6 ? 'is-sat' : '',
-                isToday(date) ? 'is-today' : '',
-                selected ? 'is-sel' : '',
-              ].filter(Boolean).join(' ');
-              return (
-                <button
-                  key={index}
-                  className={cls}
-                  aria-pressed={selected}
-                  aria-label={`${date.getMonth() + 1}月${date.getDate()}日 ${bands.length > 0 ? `予定${bands.length}件` : '予定なし'}`}
-                  onClick={() => setDayView(date)}
-                >
-                  <span className="kw-mnum">{date.getDate()}</span>
-                  {bands.slice(0, maxBands).map(b => (
-                    <span key={b.key} className={`kw-band${b.done ? ' is-done' : ''}`} style={{ '--c': b.color } as React.CSSProperties}>{b.title}</span>
-                  ))}
-                  {bands.length > maxBands && <span className="kw-mcal-more">+{bands.length - maxBands}</span>}
-                </button>
-              );
-            })}
+            {(() => {
+              // 予定名を細い帯で出す(スマホは2段、PCは升目の高さに入る段まで。あふれた分は「+N」)。
+              // 週ごとに段を決め、複数日の予定は開始日から終了日まで1本の帯でつなぐ
+              type BandData = { title: string; color: string; done?: boolean };
+              const allEvents = [...events, ...sharedEvents, ...otherOrgEvents];
+              const cells: React.ReactNode[] = [];
+              const spans: React.ReactNode[] = [];
+              for (let w = 0; w < 6; w++) {
+                const weekStart = calendarDays[w * 7];
+                const weekEnd = calendarDays[w * 7 + 6];
+                const items: WeekItem<BandData>[] = [];
+                for (const ev of allEvents) {
+                  if (!isMultiDay(ev) || ev.date > weekEnd || lastDayOf(ev) < weekStart) continue;
+                  items.push({ key: `e-${ev.id}-${ev.fromOrganizationId || ''}`, start: ev.date, end: lastDayOf(ev), data: { title: ev.title, color: eventBandColor(ev.color) } });
+                }
+                for (let c = 0; c < 7; c++) {
+                  const date = calendarDays[w * 7 + c];
+                  for (const ev of getEventsForDate(date)) {
+                    if (isMultiDay(ev)) continue;
+                    items.push({ key: `e-${ev.id}-${ev.fromOrganizationId || ''}`, start: date, end: date, data: { title: ev.title, color: eventBandColor(ev.color) } });
+                  }
+                  for (const t of getTasksForDate(date)) {
+                    items.push({ key: `t-${t.id}-${t.fromOrganizationId || ''}`, start: date, end: date, data: { title: t.title, color: t.completed ? '#6b7280' : '#16A34A', done: t.completed } });
+                  }
+                }
+                const placed = layoutWeek(weekStart, items);
+                const onDay = (c: number) => placed.filter(p => p.col0 <= c && c <= p.col1);
+                // PCは升目の高さに入る数だけ出す。全部入らない日は「+N」の行のぶん1段減らす
+                const limits = Array.from({ length: 7 }, (_, c) => {
+                  const n = onDay(c).length;
+                  return !isPc ? 2 : n <= pcBandFit ? pcBandFit : Math.max(1, pcBandFit - 1);
+                });
+                for (let c = 0; c < 7; c++) {
+                  const index = w * 7 + c;
+                  const date = calendarDays[index];
+                  const inMonth = isCurrentMonth(date);
+                  const here = onDay(c);
+                  const shown = here.filter(p => p.lane < limits[c]);
+                  const lanes = shown.reduce((m, p) => Math.max(m, p.lane + 1), 0);
+                  const hidden = here.length - shown.length;
+                  const selected = date.toDateString() === dayView.toDateString();
+                  const cls = [
+                    'kw-mcell',
+                    !inMonth ? 'is-out' : c === 0 ? 'is-sun' : c === 6 ? 'is-sat' : '',
+                    isToday(date) ? 'is-today' : '',
+                    selected ? 'is-sel' : '',
+                  ].filter(Boolean).join(' ');
+                  cells.push(
+                    <button
+                      key={index}
+                      className={cls}
+                      style={{ gridRow: w + 2, gridColumn: c + 1 }}
+                      aria-pressed={selected}
+                      aria-label={`${date.getMonth() + 1}月${date.getDate()}日 ${here.length > 0 ? `予定${here.length}件` : '予定なし'}`}
+                      onClick={() => setDayView(date)}
+                    >
+                      <span className="kw-mnum">{date.getDate()}</span>
+                      {Array.from({ length: lanes }, (_, lane) => {
+                        const p = shown.find(x => x.lane === lane);
+                        // 複数日の帯(上に重ねて描く)と空いた段は、高さだけ取って段をそろえる
+                        if (!p || p.multi) return <span key={`gap-${lane}`} className="kw-band is-gap" aria-hidden="true" />;
+                        return <span key={p.key} className={`kw-band${p.data.done ? ' is-done' : ''}`} style={{ '--c': p.data.color } as React.CSSProperties}>{p.data.title}</span>;
+                      })}
+                      {hidden > 0 && <span className="kw-mcal-more">+{hidden}</span>}
+                    </button>
+                  );
+                }
+                for (const p of placed) {
+                  if (!p.multi) continue;
+                  for (const [r0, r1] of visibleRuns(p, c => limits[c])) {
+                    const contL = r0 > p.col0 || p.fromPrev;
+                    const contR = r1 < p.col1 || p.toNext;
+                    spans.push(
+                      <span
+                        key={`${p.key}-w${w}-${r0}`}
+                        className={`kw-band is-span${contL ? ' is-cont-l' : ''}${contR ? ' is-cont-r' : ''}`}
+                        aria-hidden="true"
+                        style={{ '--c': p.data.color, '--lane': p.lane, gridRow: w + 2, gridColumn: `${r0 + 1} / ${r1 + 2}`, ...(r0 === 0 && !contL ? { marginLeft: 3 } : null) } as React.CSSProperties}
+                      >{p.data.title}</span>
+                    );
+                  }
+                }
+              }
+              return <>{cells}{spans}</>;
+            })()}
           </div>
         )}
       </div>
@@ -1209,7 +1286,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                 <span className="kw-row-main">
                   <b className="kw-ellip">{event.title}</b>
                   <span className="kw-ellip">
-                    {event.startTime}〜{event.endTime}
+                    {eventTimeText(event)}
                     {event.location ? ` ・ ${event.location}` : ''}
                     {from ? ` ・ ${from}` : ''}
                   </span>
@@ -1452,12 +1529,13 @@ interface AttendeeProfile {
 
 // イベント詳細内で出席状況を表示するセクション
 // ボタンをタップすると出席者・欠席者一覧モーダルを開く（人数が多い場合に対応）
-function AttendanceStatusSection({ eventId, organizationId, participants, eventTitle, eventDate, eventStartTime, eventEndTime, organizationName, organizationMembers, userRole = 'member' }: {
+function AttendanceStatusSection({ eventId, organizationId, participants, eventTitle, eventDate, eventEndDate, eventStartTime, eventEndTime, organizationName, organizationMembers, userRole = 'member' }: {
   eventId: string;
   organizationId: string;
   participants: { id: string; name: string }[];
   eventTitle: string;
   eventDate: Date | string;
+  eventEndDate?: Date;
   eventStartTime?: string;
   eventEndTime?: string;
   organizationName?: string;
@@ -1627,7 +1705,11 @@ function AttendanceStatusSection({ eventId, organizationId, participants, eventT
       const mm = String(dateObj.getMonth() + 1).padStart(2, '0');
       const dd = String(dateObj.getDate()).padStart(2, '0');
       const dateStr = `${yyyy}年${dateObj.getMonth() + 1}月${dateObj.getDate()}日`;
-      const eventTimeStr = eventStartTime && eventEndTime ? `${eventStartTime} 〜 ${eventEndTime}` : '';
+      const eventTimeStr = eventStartTime && eventEndTime
+        ? (eventEndDate && daysBetween(dateObj, eventEndDate) > 0
+          ? `${eventStartTime} 〜 ${eventEndDate.getFullYear()}年${eventEndDate.getMonth() + 1}月${eventEndDate.getDate()}日 ${eventEndTime}`
+          : `${eventStartTime} 〜 ${eventEndTime}`)
+        : '';
 
       // 4) 出力する列を構築（基本列＋カスタム列）
       //    追加項目は名前の隣（出欠より左）に配置する
@@ -2291,6 +2373,7 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
     id: event.id,
     title: event.title,
     date: event.date,
+    endDate: event.endDate,
     startTime: event.startTime,
     endTime: event.endTime,
     location: event.location,
@@ -2301,6 +2384,19 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
       <span style={{ color: 'var(--kw-sub)', flex: 'none' }}>{label}</span>
       <b style={{ fontWeight: 600, textAlign: 'right', minWidth: 0, overflowWrap: 'anywhere' }}>{value}</b>
     </div>
+  );
+  // 日時の行。複数日の予定は「開始」「終了」に日付と時刻を並べる
+  const multiDay = isMultiDay(event);
+  const whenRows = multiDay ? (
+    <>
+      {kvRow('開始', `${formatEventDate(event.date)} ${event.startTime}`)}
+      {kvRow('終了', `${formatEventDate(lastDayOf(event))} ${event.endTime}`)}
+    </>
+  ) : (
+    <>
+      {kvRow('日付', formatEventDate(event.date))}
+      {kvRow('時間', `${event.startTime} 〜 ${event.endTime}`)}
+    </>
   );
   // 参加者が団体メンバー全員と一致する場合は「全員」と表示
   const orgIds = new Set((organizationMembers || []).map(m => m.id));
@@ -2318,7 +2414,7 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
           <div style={{ flex: 1, minWidth: 0 }}>
             <h1 className="kw-ellip">{event.title}</h1>
             <p className="kw-sub kw-ellip">
-              {formatEventDate(event.date)} {event.startTime}〜{event.endTime}{event.location ? ` ・ ${event.location}` : ''}
+              {multiDay ? eventTimeText(event) : `${formatEventDate(event.date)} ${event.startTime}〜${event.endTime}`}{event.location ? ` ・ ${event.location}` : ''}
               {event.isShared ? ` ・ ${event.sharedFrom}から共有` : ''}{event.fromOrganizationName ? ` ・ ${event.fromOrganizationName}のイベント` : ''}
             </p>
           </div>
@@ -2333,8 +2429,7 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
         <div className={`pc-evpage-cols${ownEvent ? '' : ' is-single'}`}>
           <aside className="pc-accws-pane pc-evpage-side">
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {kvRow('日付', formatEventDate(event.date))}
-              {kvRow('時間', `${event.startTime} 〜 ${event.endTime}`)}
+              {whenRows}
               {event.location && kvRow('場所', event.location)}
               {event.participatingOrganizations && kvRow('参加団体', event.participatingOrganizations)}
               {event.createdByName && kvRow('作成者', event.createdByName)}
@@ -2376,6 +2471,7 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
                 participants={event.participants}
                 eventTitle={event.title}
                 eventDate={event.date}
+                eventEndDate={event.endDate}
                 eventStartTime={event.startTime}
                 eventEndTime={event.endTime}
                 userRole={readOnly || event.isShared || event.fromOrganizationId ? 'member' : userRole}
@@ -2407,8 +2503,7 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
           <div className="kw-cols">
           <div>
           <div className="kw-card" style={{ background: 'var(--kw-soft)', gap: 12 }}>
-            {kvRow('日付', formatEventDate(event.date))}
-            {kvRow('時間', `${event.startTime} 〜 ${event.endTime}`)}
+            {whenRows}
             {event.location && kvRow('場所', event.location)}
             {event.participatingOrganizations && kvRow('参加団体', event.participatingOrganizations)}
             {event.createdByName && kvRow('作成者', event.createdByName)}
@@ -2471,6 +2566,7 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
               participants={event.participants}
               eventTitle={event.title}
               eventDate={event.date}
+              eventEndDate={event.endDate}
               eventStartTime={event.startTime}
               eventEndTime={event.endTime}
               // 共有・他団体のイベントは閲覧のみ（出席の修正・参加希望者の登録はイベントの団体の画面から行う。
@@ -2515,6 +2611,8 @@ interface EventModalProps {
   onSave: (eventData: {
     title: string;
     date: string;
+    /** 終了日 (YYYY-MM-DD)。単日の予定は空 */
+    endDate?: string;
     startTime: string;
     endTime: string;
     location: string;
@@ -2537,6 +2635,15 @@ function EventModal({ date, event, organizationId, organizationName, organizatio
   const { filterMember, FilterBar } = useMemberFilter({ organizationId, organizationName, members: organizationMembers });
   const [title, setTitle] = useState(event?.title || '');
   const [eventDate, setEventDate] = useState(event?.date || date || new Date());
+  // 終了日。単日の予定は開始日と同じ
+  const [eventEndDate, setEventEndDate] = useState<Date>(event ? lastDayOf(event) : (date || new Date()));
+  const spanDays = daysBetween(eventDate, eventEndDate);
+  const multiDay = spanDays > 0;
+  // 開始日を動かしたら、予定の長さ(日数)はそのままで終了日もずらす
+  const changeStartDate = (d: Date) => {
+    setEventEndDate(addDays(d, Math.max(0, spanDays)));
+    setEventDate(d);
+  };
   const [startTime, setStartTime] = useState(event?.startTime || '09:00');
   const [endTime, setEndTime] = useState(event?.endTime || '10:00');
   const [timeTab, setTimeTab] = useState<TimeTab | null>(null);
@@ -2575,19 +2682,23 @@ function EventModal({ date, event, organizationId, organizationName, organizatio
     }
   };
 
-  // 終了 < 開始 は翌日終了として扱う（ブロックはせず注記のみ）。開始 = 終了は保存不可
-  const endsNextDay = !!startTime && !!endTime && endTime < startTime;
-  const sameStartEnd = !!startTime && startTime === endTime;
+  // 単日の予定で 終了 < 開始 は翌日終了として扱う（ブロックはせず注記のみ）。開始 = 終了は保存不可
+  // (複数日の予定は終了日の時刻なので、同じ時刻でもよい)
+  const endsNextDay = !multiDay && !!startTime && !!endTime && endTime < startTime;
+  const sameStartEnd = !multiDay && !!startTime && startTime === endTime;
+  const endBeforeStart = spanDays < 0;
+  const tooLong = spanDays > EVENT_MAX_SPAN_DAYS;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
-    if (sameStartEnd) return;
+    if (sameStartEnd || endBeforeStart || tooLong) return;
 
     setSaving(true);
     await onSave({
       title,
       date: formatDateToString(eventDate),
+      endDate: multiDay ? formatDateToString(eventEndDate) : '',
       startTime,
       endTime,
       location,
@@ -2646,8 +2757,12 @@ function EventModal({ date, event, organizationId, organizationName, organizatio
           {/* 日付と時間 */}
           <div className="kw-form">
             <div className="kw-form-row">
-              <label>日付</label>
-              <input type="date" aria-label="日付" value={formatDateToString(eventDate)} onChange={(e) => setEventDate(parseDateString(e.target.value))} required />
+              <label>開始日</label>
+              <input type="date" aria-label="開始日" value={formatDateToString(eventDate)} onChange={(e) => { if (e.target.value) changeStartDate(parseDateString(e.target.value)); }} required />
+            </div>
+            <div className="kw-form-row">
+              <label>終了日</label>
+              <input type="date" aria-label="終了日" value={formatDateToString(eventEndDate)} min={formatDateToString(eventDate)} max={formatDateToString(addDays(eventDate, EVENT_MAX_SPAN_DAYS))} onChange={(e) => { if (e.target.value) setEventEndDate(parseDateString(e.target.value)); }} required />
             </div>
             <div className="kw-form-row">
               <label>開始時刻</label>
@@ -2659,9 +2774,15 @@ function EventModal({ date, event, organizationId, organizationName, organizatio
             </div>
           </div>
           <TimePickerSheet open={timeTab !== null} onClose={() => setTimeTab(null)} range start={startTime} end={endTime} initialTab={timeTab || 'start'}
-            startLabel="開始" endLabel="終了" onDone={(s, e) => { setStartTime(s); setEndTime(e); }} />
+            startLabel="開始" endLabel="終了" endOnLaterDay={multiDay} onDone={(s, e) => { setStartTime(s); setEndTime(e); }} />
           {sameStartEnd && (
             <p style={{ fontSize: 13, color: 'var(--kw-ng)', padding: '0 4px', marginTop: -12 }}>開始時刻と終了時刻が同じです。終了時刻を変更してください。</p>
+          )}
+          {endBeforeStart && (
+            <p style={{ fontSize: 13, color: 'var(--kw-ng)', padding: '0 4px', marginTop: -12 }}>終了日が開始日より前です。</p>
+          )}
+          {tooLong && (
+            <p style={{ fontSize: 13, color: 'var(--kw-ng)', padding: '0 4px', marginTop: -12 }}>予定の期間は{EVENT_MAX_SPAN_DAYS}日までです。</p>
           )}
 
           {/* 場所 */}

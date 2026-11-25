@@ -341,12 +341,20 @@ button.kw-row{width:100%;text-align:left}
 .kw-mcell.is-today.is-sel .kw-mnum{box-shadow:0 0 0 2px var(--kw-surface),0 0 0 3.5px var(--kw-p)}
 .kw-band{display:block;height:16px;border-radius:4px;border-left:3px solid var(--c);background:color-mix(in srgb,var(--c) 22%,#fff);font-size:10px;line-height:16px;padding:0 3px;white-space:nowrap;overflow:hidden;text-overflow:clip;flex:none;min-width:0;color:#15171C}
 .kw-band.is-done{text-decoration:line-through;opacity:.7}
+.kw-band.is-gap{visibility:hidden}
+/* 複数日の予定: 週の行の上に重ねて、開始日から終了日まで1本でつなぐ(押した場所の日が選ばれる)。
+   上の余白は升目の線1 + 余白3 + 日付22 + 1 + すき間2、段ごとに帯16 + すき間2 */
+.kw-band.is-span{position:relative;z-index:1;pointer-events:none;align-self:start;margin:calc(29px + var(--lane,0) * 18px) 3px 0 4px;text-overflow:ellipsis}
+.kw-band.is-span.is-cont-l{margin-left:0;border-left-width:0;border-top-left-radius:0;border-bottom-left-radius:0;padding-left:6px}
+.kw-band.is-span.is-cont-r{margin-right:0;border-top-right-radius:0;border-bottom-right-radius:0}
 .kw-mcal-more{display:block;font-size:10px;color:var(--kw-sub);padding-left:3px;line-height:14px;flex:none}
 html.pc-layout .kw-mcell{min-height:116px}
 html.pc-layout .kw-mnum{width:26px;height:26px;font-size:14px}
 html.pc-layout .kw-mcell:hover{background:var(--kw-fill)}
 html.pc-layout .kw-mcell.is-sel:hover{background:var(--kw-p-soft)}
 html.pc-layout .kw-band{height:22px;line-height:22px;font-size:13px;padding:0 6px;border-radius:5px}
+html.pc-layout .kw-band.is-span{margin-top:calc(33px + var(--lane,0) * 24px)}
+html.pc-layout .kw-band.is-span.is-cont-l{padding-left:9px}
 html.pc-layout .kw-mcal-more{font-size:12px;padding-left:6px}
 /* メンバー一覧の検索欄 (MemberSearchInput): ブラウザ標準の消すボタンは出さない (自前の × を使う) */
 .kw-member-search input::-webkit-search-cancel-button,.kw-member-search input::-webkit-search-decoration{-webkit-appearance:none;appearance:none}
