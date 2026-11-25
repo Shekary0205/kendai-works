@@ -1278,7 +1278,6 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
             <div className="kw-row"><span className="kw-row-main"><span>予定はありません</span></span></div>
           )}
           {dayEvents.map(event => {
-            const isParticipant = event.participants.some(p => p.id === currentUserId);
             const from = event.fromOrganizationName || (event.isShared ? `${event.sharedFrom}から共有` : '');
             return (
               <button key={event.id} className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={(e) => handleEventClick(event, e)}>
@@ -1291,7 +1290,6 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
                     {from ? ` ・ ${from}` : ''}
                   </span>
                 </span>
-                {isParticipant && <span className="kw-pill is-info">参加</span>}
                 <ChevronRight className="kw-chev" />
               </button>
             );
