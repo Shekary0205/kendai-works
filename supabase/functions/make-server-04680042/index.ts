@@ -22775,7 +22775,7 @@ app.post('/make-server-04680042/line/webhook', async (c) => {
   let payload: any = null;
   try { payload = JSON.parse(raw); } catch { return c.json({ success: true }); }
   const supabase = createClient();
-  const guide = 'KENDAI WORKS のお知らせ用アカウントです。\nアプリの「設定」→「LINE連携」で表示される6桁の確認コードを、このトークに送ると連携できます。';
+  const guide = '本アカウントでは、確認コード以外のメッセージにはお返事いたしかねます。\n連携をご希望の場合は、KENDAI WORKS の「設定」→「LINE連携」で表示される6桁の確認コードを、本トークに送信してください。';
   for (const ev of Array.isArray(payload?.events) ? payload.events : []) {
     try {
       const lineUserId = ev?.source?.type === 'user' ? ev.source.userId : null;
@@ -22787,7 +22787,8 @@ app.post('/make-server-04680042/line/webhook', async (c) => {
       if (ev.type === 'follow') {
         const { data: link } = await supabase.from('line_links').update({ active: true, updated_at: new Date().toISOString() })
           .eq('line_user_id', lineUserId).select('user_id').maybeSingle();
-        await lineReply(ev.replyToken, link ? 'おかえりなさい。KENDAI WORKS のお知らせをまた受け取れるようになりました。' : guide);
+        // 友だち追加時の案内は LINE Official Account Manager の「あいさつメッセージ」で送る (二重にならないよう、ここでは返さない)
+        void link;
         continue;
       }
       if (ev.type !== 'message' || ev.message?.type !== 'text') continue;
@@ -22797,13 +22798,13 @@ app.post('/make-server-04680042/line/webhook', async (c) => {
       const fail = (await kv.get(failKey)) as { n: number; at: number } | null;
       const failing = fail && Date.now() - fail.at < 60 * 60 * 1000 ? fail : null;
       if (failing && failing.n >= LINE_CODE_FAIL_LIMIT) {
-        await lineReply(ev.replyToken, '確認コードの間違いが続いたため、しばらく連携できません。1時間ほどおいてから、アプリで新しいコードを出してお試しください。');
+        await lineReply(ev.replyToken, '確認コードの誤りが続いたため、一時的に連携を停止しています。1時間ほど経ってから、アプリで新しい確認コードを発行し、再度送信してください。');
         continue;
       }
       const { data: row } = await supabase.from('line_link_codes').select('user_id, expires_at').eq('code', code).maybeSingle();
       if (!row || new Date(row.expires_at).getTime() < Date.now()) {
         await kv.set(failKey, { n: (failing?.n || 0) + 1, at: failing?.at || Date.now() });
-        await lineReply(ev.replyToken, 'この確認コードは使えません。アプリで新しいコードを出して、もう一度送ってください(コードは10分で切れます)。');
+        await lineReply(ev.replyToken, 'この確認コードは無効です。確認コードの有効期限は10分間です。アプリで新しい確認コードを発行し、再度送信してください。');
         continue;
       }
       // 同じ LINE を別のアカウントに結びつけていた場合は、そちらを外してから結びつけ直す
@@ -22813,12 +22814,12 @@ app.post('/make-server-04680042/line/webhook', async (c) => {
         .upsert({ user_id: row.user_id, line_user_id: lineUserId, active: true, linked_at: now, updated_at: now }, { onConflict: 'user_id' });
       if (linkErr) {
         console.error('LINE link error:', linkErr);
-        await lineReply(ev.replyToken, '連携できませんでした。時間をおいてもう一度お試しください。');
+        await lineReply(ev.replyToken, '連携処理に失敗しました。時間をおいて、再度お試しください。');
         continue;
       }
       await supabase.from('line_link_codes').delete().eq('user_id', row.user_id);
       await kv.del(failKey);
-      await lineReply(ev.replyToken, '連携しました。予定のリマインドや議事録のお知らせがここに届きます。\n届く内容はアプリの「設定」→「LINE連携」で変えられます。');
+      await lineReply(ev.replyToken, 'KENDAI WORKS との連携が完了しました。\n今後、参加予定の予定のリマインドおよび議事録のお知らせを本トークにて配信します。\n配信内容の変更・連携の解除は、アプリの「設定」→「LINE連携」から行えます。');
     } catch (e) {
       console.error('LINE webhook event error:', e);
     }
