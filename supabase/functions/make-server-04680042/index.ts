@@ -22819,7 +22819,7 @@ app.post('/make-server-04680042/line/webhook', async (c) => {
       }
       await supabase.from('line_link_codes').delete().eq('user_id', row.user_id);
       await kv.del(failKey);
-      await lineReply(ev.replyToken, 'KENDAI WORKS との連携が完了しました。\n今後、参加予定の予定のリマインドおよび議事録のお知らせを本トークにて配信します。\n配信内容の変更・連携の解除は、アプリの「設定」→「LINE連携」から行えます。');
+      await lineReply(ev.replyToken, 'KENDAI WORKS との連携が完了しました。\n今後、KENDAI WORKS からのお知らせを本トークにて配信します。\n配信内容の変更・連携の解除は、アプリの「設定」→「LINE連携」から行えます。');
     } catch (e) {
       console.error('LINE webhook event error:', e);
     }
