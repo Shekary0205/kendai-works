@@ -12,6 +12,10 @@ import {
 } from "./fiscal_guard.ts";
 import { buildFeedIcs, isFeedEventVisible, parseFeedFile, type FeedEventRow } from "./calendar_feed.ts";
 import { MAX_WEB_PUSH_ENDPOINTS_PER_USER, pickWebPushTargets, staleWebPushEndpoints } from "./web_push_targets.ts";
+import {
+  LINK_CODE_TTL_MS, buildMinuteText, buildReminderText, dueReminderKinds, extractLinkCode, isLineUserId,
+  jstDate, reminderDateRange, reminderRefKey, verifyLineSignature,
+} from "./line.ts";
 
 // =====================================================
 // Supabase admin client SINGLETON
@@ -22540,6 +22544,461 @@ app.delete("/make-server-04680042/organizations/:organizationId/schedule-polls/:
   } catch (error) {
     console.error('Delete poll error:', error);
     return c.json({ error: `エラー: ${error.message}` }, 500);
+  }
+});
+
+// =====================================================
+// LINE 連携 (migration 056)
+// =====================================================
+// アプリ全体で 1 つの LINE 公式アカウント (Messaging API) を使い、連携した本人の LINE にお知らせを送る。
+//  - 連携: アプリで 6 桁の確認コードを出し、本人が LINE で公式アカウントに送る → Webhook で照合して結びつける。
+//    返事は reply (送信数に数えない) で返す。
+//  - 予定のリマインド: pg_cron が 10 分ごとに /line/cron を呼ぶ。予定の参加者のうち連携済みの人にだけ送る。
+//  - 議事録: 作成者か管理者・書記が「LINEで知らせる」を押すと、選んだ送り先の連携済みの人に送る。
+// Secret: LINE_CHANNEL_ACCESS_TOKEN (長期のチャネルアクセストークン)、LINE_CHANNEL_SECRET (チャネルシークレット)。
+// 未登録の間は、画面には「準備中」と出し、cron は何もしない。
+
+const lineEnv = () => ({
+  token: Deno.env.get('LINE_CHANNEL_ACCESS_TOKEN') ?? '',
+  secret: Deno.env.get('LINE_CHANNEL_SECRET') ?? '',
+});
+const lineConfigured = () => { const e = lineEnv(); return !!e.token && !!e.secret; };
+
+async function lineApi(path: string, init: { method?: string; body?: unknown; retryKey?: string } = {}): Promise<{ ok: boolean; status: number; data: any }> {
+  const headers: Record<string, string> = { Authorization: `Bearer ${lineEnv().token}` };
+  if (init.body !== undefined) headers['Content-Type'] = 'application/json';
+  if (init.retryKey) headers['X-Line-Retry-Key'] = init.retryKey;
+  try {
+    const res = await fetch(`https://api.line.me${path}`, {
+      method: init.method || 'GET',
+      headers,
+      body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+      signal: AbortSignal.timeout(10000),
+    });
+    const text = await res.text();
+    let data: any = null;
+    try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+    if (!res.ok) console.error(`[LINE] ${init.method || 'GET'} ${path} -> ${res.status}`, typeof data === 'object' ? data?.message : '');
+    return { ok: res.ok, status: res.status, data };
+  } catch (e) {
+    console.error(`[LINE] ${path} error:`, e);
+    return { ok: false, status: 0, data: null };
+  }
+}
+
+// 公式アカウントの ID (@xxxx)。友だち追加とメッセージ画面のリンクに使う。起動中は使い回す
+let _lineBotInfo: { basicId: string; displayName: string; at: number } | null = null;
+async function getLineBotInfo(): Promise<{ basicId: string; displayName: string } | null> {
+  if (!lineConfigured()) return null;
+  if (_lineBotInfo && Date.now() - _lineBotInfo.at < 6 * 60 * 60 * 1000) return _lineBotInfo;
+  const r = await lineApi('/v2/bot/info');
+  if (!r.ok || !r.data?.basicId) return null;
+  _lineBotInfo = { basicId: String(r.data.basicId), displayName: String(r.data.displayName || ''), at: Date.now() };
+  return _lineBotInfo;
+}
+const lineFriendUrl = (basicId: string) => `https://line.me/R/ti/p/${encodeURIComponent(basicId)}`;
+const lineMessageUrl = (basicId: string, text: string) => `https://line.me/R/oaMessage/${encodeURIComponent(basicId)}/?${encodeURIComponent(text)}`;
+
+async function lineReply(replyToken: string, text: string) {
+  if (!replyToken) return;
+  await lineApi('/v2/bot/message/reply', { method: 'POST', body: { replyToken, messages: [{ type: 'text', text }] } });
+}
+
+// 複数人へ同じ文を送る (500 人ずつ)。送れた LINE ユーザー ID を返す
+async function lineMulticast(lineUserIds: string[], text: string): Promise<Set<string>> {
+  const sent = new Set<string>();
+  for (let i = 0; i < lineUserIds.length; i += 500) {
+    const chunk = lineUserIds.slice(i, i + 500);
+    const r = await lineApi('/v2/bot/message/multicast', {
+      method: 'POST',
+      body: { to: chunk, messages: [{ type: 'text', text }] },
+      retryKey: crypto.randomUUID(),
+    });
+    if (r.ok) chunk.forEach((id) => sent.add(id));
+  }
+  return sent;
+}
+
+// 送る前に記録を取り (同じ人へ二重に送らないため。cron が重なっても片方だけが送る)、送れなかった分は記録を消す
+async function lineDeliver(
+  supabase: any,
+  kind: 'remind_day' | 'remind_hour' | 'minute',
+  refKey: string,
+  organizationId: string,
+  sentBy: string | null,
+  targets: Array<{ user_id: string; line_user_id: string }>,
+  text: string,
+): Promise<number> {
+  if (targets.length === 0) return 0;
+  const { data: claimed, error } = await supabase
+    .from('line_deliveries')
+    .upsert(
+      targets.map((t) => ({ kind, ref_key: refKey, user_id: t.user_id, organization_id: organizationId, sent_by: sentBy })),
+      { onConflict: 'kind,ref_key,user_id', ignoreDuplicates: true },
+    )
+    .select('user_id');
+  if (error) { console.error('[LINE] delivery claim error:', error); return 0; }
+  const claimedIds = new Set((claimed || []).map((r: any) => r.user_id));
+  const toSend = targets.filter((t) => claimedIds.has(t.user_id));
+  if (toSend.length === 0) return 0;
+  const sent = await lineMulticast(toSend.map((t) => t.line_user_id), text);
+  const failed = toSend.filter((t) => !sent.has(t.line_user_id)).map((t) => t.user_id);
+  if (failed.length > 0) {
+    await supabase.from('line_deliveries').delete().eq('kind', kind).eq('ref_key', refKey).in('user_id', failed);
+  }
+  return toSend.length - failed.length;
+}
+
+async function lineOrgName(supabase: any, organizationId: string): Promise<string> {
+  const { data } = await supabase.from('organization_members').select('organization_name')
+    .eq('organization_id', organizationId).limit(1).maybeSingle();
+  return data?.organization_name || '';
+}
+
+async function lineAuthUser(c: any): Promise<any | null> {
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+  if (!accessToken) return null;
+  const supabase = createClient();
+  const { data: { user }, error } = await supabase.auth.getUser(accessToken);
+  return error || !user ? null : user;
+}
+
+const LINE_PREF_KEYS = ['remind_day_before', 'remind_hour_before', 'minutes_enabled'] as const;
+
+// 自分の連携の状態
+app.get('/make-server-04680042/line/status', async (c) => {
+  try {
+    const user = await lineAuthUser(c);
+    if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    const supabase = createClient();
+    const configured = lineConfigured();
+    const info = configured ? await getLineBotInfo() : null;
+    const { data: link } = await supabase.from('line_links')
+      .select('active, remind_day_before, remind_hour_before, minutes_enabled, linked_at')
+      .eq('user_id', user.id).maybeSingle();
+    return c.json({
+      success: true,
+      configured: configured && !!info,
+      botName: info?.displayName || '',
+      friendUrl: info ? lineFriendUrl(info.basicId) : null,
+      linked: !!link,
+      active: link ? !!link.active : false,
+      linkedAt: link?.linked_at || null,
+      preferences: {
+        remind_day_before: link ? !!link.remind_day_before : true,
+        remind_hour_before: link ? !!link.remind_hour_before : false,
+        minutes_enabled: link ? !!link.minutes_enabled : true,
+      },
+    });
+  } catch (error) {
+    console.error('LINE status error:', error);
+    return c.json({ error: 'LINE連携の状態を取得できませんでした' }, 500);
+  }
+});
+
+// 連携の確認コードを出す (10 分有効。出し直すと前のコードは使えなくなる)
+app.post('/make-server-04680042/line/link-code', async (c) => {
+  try {
+    const user = await lineAuthUser(c);
+    if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    const info = await getLineBotInfo();
+    if (!info) return c.json({ error: 'LINE連携はまだ準備中です' }, 503);
+    const supabase = createClient();
+    const expiresAt = new Date(Date.now() + LINK_CODE_TTL_MS).toISOString();
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const n = crypto.getRandomValues(new Uint32Array(1))[0] % 1000000;
+      const code = String(n).padStart(6, '0');
+      const { error } = await supabase.from('line_link_codes')
+        .upsert({ user_id: user.id, code, expires_at: expiresAt, created_at: new Date().toISOString() }, { onConflict: 'user_id' });
+      if (!error) {
+        return c.json({
+          success: true,
+          code,
+          expiresAt,
+          friendUrl: lineFriendUrl(info.basicId),
+          messageUrl: lineMessageUrl(info.basicId, `連携コード ${code}`),
+        });
+      }
+      if (error.code !== '23505') { console.error('LINE link code error:', error); break; }
+    }
+    return c.json({ error: '確認コードを作れませんでした。もう一度お試しください' }, 500);
+  } catch (error) {
+    console.error('LINE link code error:', error);
+    return c.json({ error: '確認コードを作れませんでした' }, 500);
+  }
+});
+
+// 連携を解除する
+app.delete('/make-server-04680042/line/link', async (c) => {
+  try {
+    const user = await lineAuthUser(c);
+    if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    const supabase = createClient();
+    await supabase.from('line_link_codes').delete().eq('user_id', user.id);
+    const { error } = await supabase.from('line_links').delete().eq('user_id', user.id);
+    if (error) throw error;
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('LINE unlink error:', error);
+    return c.json({ error: '連携を解除できませんでした' }, 500);
+  }
+});
+
+// 送る種類の設定
+app.put('/make-server-04680042/line/preferences', async (c) => {
+  try {
+    const user = await lineAuthUser(c);
+    if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    const body = await c.req.json().catch(() => ({}));
+    const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+    for (const k of LINE_PREF_KEYS) if (typeof body?.[k] === 'boolean') patch[k] = body[k];
+    const supabase = createClient();
+    const { data, error } = await supabase.from('line_links').update(patch).eq('user_id', user.id)
+      .select('remind_day_before, remind_hour_before, minutes_enabled').maybeSingle();
+    if (error) throw error;
+    if (!data) return c.json({ error: 'LINEと連携していません' }, 404);
+    return c.json({ success: true, preferences: data });
+  } catch (error) {
+    console.error('LINE preferences error:', error);
+    return c.json({ error: '設定を保存できませんでした' }, 500);
+  }
+});
+
+// LINE からの Webhook (友だち追加・ブロック・メッセージ)。署名で LINE からの要求かを確かめる
+const LINE_CODE_FAIL_LIMIT = 5; // 1 時間に間違えられる回数 (総当たり対策)
+app.post('/make-server-04680042/line/webhook', async (c) => {
+  const raw = await c.req.text();
+  const { secret } = lineEnv();
+  if (!(await verifyLineSignature(raw, c.req.header('x-line-signature'), secret))) {
+    return c.json({ error: 'invalid signature' }, 401);
+  }
+  let payload: any = null;
+  try { payload = JSON.parse(raw); } catch { return c.json({ success: true }); }
+  const supabase = createClient();
+  const guide = '本アカウントでは、確認コード以外のメッセージにはお返事いたしかねます。\n連携をご希望の場合は、KENDAI WORKS の「設定」→「LINE連携」で表示される6桁の確認コードを、本トークに送信してください。';
+  for (const ev of Array.isArray(payload?.events) ? payload.events : []) {
+    try {
+      const lineUserId = ev?.source?.type === 'user' ? ev.source.userId : null;
+      if (!isLineUserId(lineUserId)) continue;
+      if (ev.type === 'unfollow') {
+        await supabase.from('line_links').update({ active: false, updated_at: new Date().toISOString() }).eq('line_user_id', lineUserId);
+        continue;
+      }
+      if (ev.type === 'follow') {
+        const { data: link } = await supabase.from('line_links').update({ active: true, updated_at: new Date().toISOString() })
+          .eq('line_user_id', lineUserId).select('user_id').maybeSingle();
+        // 友だち追加時の案内は LINE Official Account Manager の「あいさつメッセージ」で送る (二重にならないよう、ここでは返さない)
+        void link;
+        continue;
+      }
+      if (ev.type !== 'message' || ev.message?.type !== 'text') continue;
+      const code = extractLinkCode(ev.message.text);
+      if (!code) { await lineReply(ev.replyToken, guide); continue; }
+      const failKey = `line_code_fail:${lineUserId}`;
+      const fail = (await kv.get(failKey)) as { n: number; at: number } | null;
+      const failing = fail && Date.now() - fail.at < 60 * 60 * 1000 ? fail : null;
+      if (failing && failing.n >= LINE_CODE_FAIL_LIMIT) {
+        await lineReply(ev.replyToken, '確認コードの誤りが続いたため、一時的に連携を停止しています。1時間ほど経ってから、アプリで新しい確認コードを発行し、再度送信してください。');
+        continue;
+      }
+      const { data: row } = await supabase.from('line_link_codes').select('user_id, expires_at').eq('code', code).maybeSingle();
+      if (!row || new Date(row.expires_at).getTime() < Date.now()) {
+        await kv.set(failKey, { n: (failing?.n || 0) + 1, at: failing?.at || Date.now() });
+        await lineReply(ev.replyToken, 'この確認コードは無効です。確認コードの有効期限は10分間です。アプリで新しい確認コードを発行し、再度送信してください。');
+        continue;
+      }
+      // 同じ LINE を別のアカウントに結びつけていた場合は、そちらを外してから結びつけ直す
+      await supabase.from('line_links').delete().eq('line_user_id', lineUserId).neq('user_id', row.user_id);
+      const now = new Date().toISOString();
+      const { error: linkErr } = await supabase.from('line_links')
+        .upsert({ user_id: row.user_id, line_user_id: lineUserId, active: true, linked_at: now, updated_at: now }, { onConflict: 'user_id' });
+      if (linkErr) {
+        console.error('LINE link error:', linkErr);
+        await lineReply(ev.replyToken, '連携処理に失敗しました。時間をおいて、再度お試しください。');
+        continue;
+      }
+      await supabase.from('line_link_codes').delete().eq('user_id', row.user_id);
+      await kv.del(failKey);
+      await lineReply(ev.replyToken, 'KENDAI WORKS との連携が完了しました。\n今後、KENDAI WORKS からのお知らせを本トークにて配信します。\n配信内容の変更・連携の解除は、アプリの「設定」→「LINE連携」から行えます。');
+    } catch (e) {
+      console.error('LINE webhook event error:', e);
+    }
+  }
+  return c.json({ success: true });
+});
+
+// 予定のリマインド (pg_cron から 10 分ごと)。合言葉は DB の line_cron_keys と照らし合わせる
+app.post('/make-server-04680042/line/cron', async (c) => {
+  try {
+    const key = c.req.header('x-cron-key') || '';
+    const supabase = createClient();
+    const { data: keyRow } = await supabase.from('line_cron_keys').select('key').eq('id', 1).maybeSingle();
+    if (!keyRow?.key || key.length !== keyRow.key.length || key !== keyRow.key) return c.json({ error: 'forbidden' }, 403);
+    if (!lineConfigured()) return c.json({ success: true, skipped: 'not configured' });
+
+    const nowMs = Date.now();
+    const { from, to } = reminderDateRange(nowMs);
+    const { data: events, error } = await supabase.from('events')
+      .select('id, organization_id, title, event_date, end_date, start_time, end_time, location')
+      .gte('event_date', from).lte('event_date', to);
+    if (error) throw error;
+    const due = (events || []).flatMap((ev: any) => dueReminderKinds(ev, nowMs).map((kind) => ({ ev, kind })));
+    if (due.length === 0) return c.json({ success: true, sent: 0 });
+
+    const eventIds = [...new Set(due.map((d) => d.ev.id))];
+    const [parts, shared] = await Promise.all([
+      selectRowsIn(supabase, 'event_participants', 'event_id, user_id', 'event_id', eventIds),
+      selectRowsIn(supabase, 'event_shared_organizations', 'event_id, shared_organization_id', 'event_id', eventIds),
+    ]);
+    const userIds = [...new Set(parts.map((p: any) => p.user_id))];
+    const links = await selectRowsIn(supabase, 'line_links', 'user_id, line_user_id, active, remind_day_before, remind_hour_before', 'user_id', userIds,
+      (q: any) => q.eq('active', true));
+    const linkByUser = new Map(links.map((l: any) => [l.user_id, l]));
+    const memberships = await selectRowsIn(supabase, 'organization_members', 'user_id, organization_id', 'user_id', [...linkByUser.keys()]);
+    const orgsByUser = new Map<string, Set<string>>();
+    for (const m of memberships) {
+      if (!orgsByUser.has(m.user_id)) orgsByUser.set(m.user_id, new Set());
+      orgsByUser.get(m.user_id)!.add(m.organization_id);
+    }
+    const orgNames = new Map<string, string>();
+    let sent = 0;
+    for (const { ev, kind } of due) {
+      const allowedOrgs = new Set([ev.organization_id, ...shared.filter((s: any) => s.event_id === ev.id).map((s: any) => s.shared_organization_id)]);
+      const targets = parts
+        .filter((p: any) => p.event_id === ev.id)
+        .map((p: any) => linkByUser.get(p.user_id))
+        .filter((l: any) => l && (kind === 'remind_day' ? l.remind_day_before : l.remind_hour_before))
+        .filter((l: any) => [...(orgsByUser.get(l.user_id) || [])].some((o) => allowedOrgs.has(o)));
+      if (targets.length === 0) continue;
+      if (!orgNames.has(ev.organization_id)) orgNames.set(ev.organization_id, await lineOrgName(supabase, ev.organization_id));
+      sent += await lineDeliver(supabase, kind, reminderRefKey(ev), ev.organization_id, null, targets,
+        buildReminderText(kind, ev, orgNames.get(ev.organization_id) || ''));
+    }
+    return c.json({ success: true, sent });
+  } catch (error) {
+    console.error('LINE cron error:', error);
+    return c.json({ error: 'cron failed' }, 500);
+  }
+});
+
+// 議事録を LINE で知らせる: 送り先の候補と人数
+const LINE_MINUTE_SENDER_ROLES = ['admin', 'secretary'];
+async function lineMinuteContext(c: any) {
+  const user = await lineAuthUser(c);
+  if (!user) return { error: c.json({ error: 'Unauthorized' }, 401) };
+  const organizationId = c.req.param('organizationId');
+  const minuteId = c.req.param('minuteId');
+  if (!UUID_PATTERN.test(minuteId || '')) return { error: c.json({ error: '議事録が見つかりません' }, 404) };
+  const supabase = createClient();
+  const role = await getOrgMemberRole(supabase, user.id, organizationId);
+  if (!role) return { error: c.json({ error: 'この団体のメンバーではありません' }, 403) };
+  const { data: minute } = await supabase.from('meeting_minutes')
+    .select('id, organization_id, title, meeting_date, location, department, today_content, next_actions, announcements, is_external, created_by')
+    .eq('id', minuteId).eq('organization_id', organizationId).maybeSingle();
+  if (!minute) return { error: c.json({ error: '議事録が見つかりません' }, 404) };
+  if (minute.created_by !== user.id && !LINE_MINUTE_SENDER_ROLES.includes(role)) {
+    return { error: c.json({ error: '作成者・管理者・書記だけが送れます' }, 403) };
+  }
+  const [members, depts, deptRows, eventLinks, delivered] = await Promise.all([
+    supabase.from('organization_members').select('user_id').eq('organization_id', organizationId).then((r: any) => r.data || []),
+    supabase.from('organization_departments').select('name').eq('organization_id', organizationId).order('created_at').then((r: any) => r.data || []),
+    supabase.from('organization_member_departments').select('user_id, department').eq('organization_id', organizationId).then((r: any) => r.data || []),
+    supabase.from('event_minute_links').select('event_id').eq('minute_id', minuteId).then((r: any) => r.data || []),
+    supabase.from('line_deliveries').select('user_id').eq('kind', 'minute').eq('ref_key', minuteId).then((r: any) => r.data || []),
+  ]);
+  const memberIds: string[] = members.map((m: any) => m.user_id).filter((id: string) => id !== user.id);
+  const lineLinks = await selectRowsIn(supabase, 'line_links', 'user_id, line_user_id', 'user_id', memberIds,
+    (q: any) => q.eq('active', true).eq('minutes_enabled', true));
+  const linkByUser = new Map(lineLinks.map((l: any) => [l.user_id, l]));
+  const deliveredSet = new Set(delivered.map((d: any) => d.user_id));
+  const eventIds = eventLinks.map((l: any) => l.event_id);
+  const [events, parts] = await Promise.all([
+    selectRowsIn(supabase, 'events', 'id, title, event_date', 'id', eventIds),
+    selectRowsIn(supabase, 'event_participants', 'event_id, user_id', 'event_id', eventIds),
+  ]);
+  const summarize = (ids: string[]) => {
+    const uniq = [...new Set(ids)].filter((id) => memberIds.includes(id));
+    const linked = uniq.filter((id) => linkByUser.has(id));
+    const toSend = linked.filter((id) => !deliveredSet.has(id));
+    return { members: uniq.length, linked: linked.length, already: linked.length - toSend.length, toSend: toSend.length, ids: toSend };
+  };
+  const targets: Array<{ key: string; label: string; summary: ReturnType<typeof summarize> }> = [
+    { key: 'all', label: '団体の全員', summary: summarize(memberIds) },
+    ...depts.map((d: any) => ({
+      key: `dept:${d.name}`, label: d.name,
+      summary: summarize(deptRows.filter((r: any) => r.department === d.name).map((r: any) => r.user_id)),
+    })),
+    ...events.map((e: any) => ({
+      key: `event:${e.id}`, label: `予定「${e.title}」の参加者`,
+      summary: summarize(parts.filter((p: any) => p.event_id === e.id).map((p: any) => p.user_id)),
+    })),
+  ];
+  return { user, supabase, organizationId, minute, targets, linkByUser };
+}
+
+app.get('/make-server-04680042/line/minutes/:organizationId/:minuteId/targets', async (c) => {
+  try {
+    const ctx: any = await lineMinuteContext(c);
+    if (ctx.error) return ctx.error;
+    return c.json({
+      success: true,
+      configured: lineConfigured(),
+      targets: ctx.targets.map((t: any) => ({ key: t.key, label: t.label, members: t.summary.members, linked: t.summary.linked, already: t.summary.already, toSend: t.summary.toSend })),
+    });
+  } catch (error) {
+    console.error('LINE minute targets error:', error);
+    return c.json({ error: '送り先を取得できませんでした' }, 500);
+  }
+});
+
+app.post('/make-server-04680042/line/minutes/:organizationId/:minuteId/send', async (c) => {
+  try {
+    if (!lineConfigured()) return c.json({ error: 'LINE連携はまだ準備中です' }, 503);
+    const ctx: any = await lineMinuteContext(c);
+    if (ctx.error) return ctx.error;
+    const body = await c.req.json().catch(() => ({}));
+    const keys: string[] = Array.isArray(body?.targets) ? body.targets.filter((k: unknown) => typeof k === 'string').slice(0, 50) : [];
+    const chosen = ctx.targets.filter((t: any) => keys.includes(t.key));
+    if (chosen.length === 0) return c.json({ error: '送り先を選んでください' }, 400);
+    const ids = [...new Set(chosen.flatMap((t: any) => t.summary.ids))] as string[];
+    const recipients = ids.map((id) => ctx.linkByUser.get(id)).filter(Boolean);
+    if (recipients.length === 0) return c.json({ success: true, sent: 0 });
+    const senderName = (ctx.user.user_metadata?.name || '').toString();
+    const text = buildMinuteText(ctx.minute, await lineOrgName(ctx.supabase, ctx.organizationId), senderName);
+    const sent = await lineDeliver(ctx.supabase, 'minute', ctx.minute.id, ctx.organizationId, ctx.user.id, recipients, text);
+    return c.json({ success: true, sent, failed: recipients.length - sent });
+  } catch (error) {
+    console.error('LINE minute send error:', error);
+    return c.json({ error: 'LINEで送れませんでした' }, 500);
+  }
+});
+
+// 送信数 (管理者)。上限と今月の数は公式アカウント全体の値。団体の数はこの団体から送った分
+app.get('/make-server-04680042/line/usage/:organizationId', async (c) => {
+  try {
+    const user = await lineAuthUser(c);
+    if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    const organizationId = c.req.param('organizationId');
+    const supabase = createClient();
+    const role = await getOrgMemberRole(supabase, user.id, organizationId);
+    if (role !== 'admin') return c.json({ error: '管理者だけが見られます' }, 403);
+    const monthStart = `${jstDate(Date.now()).slice(0, 7)}-01T00:00:00+09:00`;
+    const { count } = await supabase.from('line_deliveries').select('id', { count: 'exact', head: true })
+      .eq('organization_id', organizationId).gte('sent_at', monthStart);
+    const { data: memberRows } = await supabase.from('organization_members').select('user_id').eq('organization_id', organizationId);
+    const memberIds = (memberRows || []).map((m: any) => m.user_id);
+    const linkedRows = await selectRowsIn(supabase, 'line_links', 'user_id', 'user_id', memberIds, (q: any) => q.eq('active', true));
+    let quota: number | null = null;
+    let used: number | null = null;
+    if (lineConfigured()) {
+      const [q, u] = await Promise.all([lineApi('/v2/bot/message/quota'), lineApi('/v2/bot/message/quota/consumption')]);
+      if (q.ok && q.data?.type === 'limited') quota = Number(q.data.value);
+      if (u.ok) used = Number(u.data?.totalUsage ?? 0);
+    }
+    return c.json({ success: true, configured: lineConfigured(), quota, used, orgSent: count || 0, members: memberIds.length, linked: linkedRows.length });
+  } catch (error) {
+    console.error('LINE usage error:', error);
+    return c.json({ error: '送信数を取得できませんでした' }, 500);
   }
 });
 
