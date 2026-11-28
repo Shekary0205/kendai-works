@@ -32,7 +32,7 @@ import { normalizeNameKana, profileEndpoint } from '../utils/profileSetup';
 import { getCached, writeCache } from '../utils/dataCache';
 import { readTimetablePdf, TimetablePdfError, type TimetablePdfPage } from '../utils/timetablePdf';
 import { CalendarFeedSettings } from './CalendarFeedSettings';
-import { LineGroupSettings, LineLinkSettings, LineUsageSettings } from './LineSettings';
+import { LineGroupSettings, LineLinkSettings } from './LineSettings';
 import { JoinApprovalSetting } from './JoinApprovalSetting';
 import { DepartmentManagement } from './DepartmentManagement';
 import { makeOrgIconDataUrl, uploadOrgIcon, deleteOrgIcon, useOrgIcon } from '../utils/orgIcon';
@@ -54,7 +54,7 @@ interface DeleteRequest {
   status: 'pending' | 'ready';
 }
 
-type SettingsPage = 'profile' | 'theme' | 'timetable' | 'orgs' | 'goal' | 'busy' | 'notify' | 'line' | 'join' | 'calendar' | 'orgInfo' | 'invite' | 'lineUsage' | 'lineGroups' | 'install' | 'share';
+type SettingsPage = 'profile' | 'theme' | 'timetable' | 'orgs' | 'goal' | 'busy' | 'notify' | 'line' | 'join' | 'calendar' | 'orgInfo' | 'invite' | 'lineGroups' | 'install' | 'share';
 
 interface SettingsProps {
   organizationName: string;
@@ -1512,7 +1512,7 @@ export function Settings({
   const pageTitles: Record<SettingsPage, string> = {
     profile: 'プロフィール設定', theme: 'テーマ・外観', orgs: '所属団体', goal: '目標・やりたいこと',
     busy: '忙しさメーター', notify: '通知', join: '他の団体に参加', calendar: 'カレンダーで購読',
-    timetable: '時間割', orgInfo: '団体の情報', invite: '参加と招待', line: 'LINE連携', lineUsage: 'LINEの送信数', lineGroups: 'LINEグループ', install: 'ホーム画面に追加', share: 'KENDAI WORKSのリンクを共有',
+    timetable: '時間割', orgInfo: '団体の情報', invite: '参加と招待', line: 'LINE連携', lineGroups: 'LINEグループ', install: 'ホーム画面に追加', share: 'KENDAI WORKSのリンクを共有',
   };
   // PC で右側に出している項目の行（薄い背景と左の色帯）
   const selStyle: React.CSSProperties = { background: 'var(--kw-p-soft)', boxShadow: 'inset 3px 0 0 var(--kw-p)' };
@@ -1783,7 +1783,6 @@ export function Settings({
 
     if (p === 'calendar') return <CalendarFeedSettings />;
     if (p === 'line') return <LineLinkSettings bodyStyle={pageBody} />;
-    if (p === 'lineUsage') return <LineUsageSettings organizationId={organizationId} bodyStyle={pageBody} />;
     if (p === 'lineGroups') return <LineGroupSettings organizationId={organizationId} bodyStyle={pageBody} />;
 
     if (p === 'timetable') return (
@@ -2233,7 +2232,7 @@ export function Settings({
   // 行を押したとき: スマホは全画面のページ、PC は右側を切り替える
   const go = (p: SettingsPage) => { if (isPc) setPcPage(p); else openPage(p); };
   const on = (p: SettingsPage) => isPc && pcPage === p;
-  const adminPages: SettingsPage[] = ['orgInfo', 'invite', 'lineUsage'];
+  const adminPages: SettingsPage[] = ['orgInfo', 'invite'];
   const paneOk = mode === 'admin' ? adminPages.includes(pcPage) : !adminPages.includes(pcPage);
 
   // 部門管理（管理者設定から開いたとき）
@@ -2329,9 +2328,6 @@ export function Settings({
           <div className="kw-group">
             {onOpenFiscalYear && fiscalLabel && navRow(<Calendar style={ic} />, '年度の切り替え', onOpenFiscalYear, fiscalLabel)}
             {navRow(<LayoutGrid style={ic} />, '部門管理', () => setShowDepartments(true))}
-          </div>
-          <div className="kw-group">
-            {navRow(<MessageCircle style={ic} />, 'LINEの送信数', () => go('lineUsage'), undefined, false, on('lineUsage'))}
           </div>
           {/* 団体削除（すべての管理者の承認が必要） */}
           <div className="kw-group">
