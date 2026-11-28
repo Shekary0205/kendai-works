@@ -179,7 +179,7 @@ function FileDetail({ organizationId, file, pinned, onTogglePin, isPc, onClose, 
     if (saving) return;
     setSaving(true);
     try {
-      const { blob, name } = await fetchDriveContent(organizationId, file.id, 'download');
+      const { blob, name } = await fetchDriveContent(organizationId, file.id, 'download', undefined, file.name);
       // 読み込みに時間がかかると、Android の Chrome やホーム画面のアプリ(PWA)は「押した直後」と
       // みなさずダウンロードを黙って止めることがある。そのときはもう一度押してもらう (2回目は手元の中身ですぐ保存)
       if (needsFreshTap()) {
@@ -201,10 +201,10 @@ function FileDetail({ organizationId, file, pinned, onTogglePin, isPc, onClose, 
     if (sharing) return;
     setSharing(true);
     try {
-      let { blob, name, type } = await fetchDriveContent(organizationId, file.id, 'download');
+      let { blob, name, type } = await fetchDriveContent(organizationId, file.id, 'download', undefined, file.name);
       // Android の Chrome などは Word・Excel 形式を受け付けない。Google ドキュメント類は PDF なら送れる
       if (!canShareThisFile(blob, name, type) && mode === 'pdf' && type !== 'application/pdf') {
-        const v = await fetchDriveContent(organizationId, file.id, 'view');
+        const v = await fetchDriveContent(organizationId, file.id, 'view', undefined, file.name);
         if (v.type === 'application/pdf') {
           blob = v.blob; type = v.type;
           name = /\.pdf$/i.test(v.name) ? v.name : `${name.replace(/\.[^.]+$/, '')}.pdf`;
