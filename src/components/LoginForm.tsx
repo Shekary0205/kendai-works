@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Mail, Lock, Link } from 'lucide-react';
 import { LegalDocumentModal, LegalDocType } from './LegalDocumentModal';
+import { fetchLineLoginConfig, startLineLogin, type LineLoginConfig } from '../utils/lineLogin';
 
 interface LoginFormProps {
   onSwitchToRegister: () => void;
@@ -16,6 +17,14 @@ export function LoginForm({ onSwitchToRegister, onSwitchToPasswordReset, onLogin
   const [isLoading, setIsLoading] = useState(false);
   // 利用規約・プライバシーポリシーの表示
   const [openDoc, setOpenDoc] = useState<LegalDocType | null>(null);
+  // LINE でログイン (LINE ログインのチャネルが設定されているときだけ出す)
+  const [lineConfig, setLineConfig] = useState<LineLoginConfig | null>(null);
+  const [lineStarting, setLineStarting] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    fetchLineLoginConfig().then((c) => { if (alive && c?.loginEnabled && c.channelId) setLineConfig(c); });
+    return () => { alive = false; };
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -93,6 +102,29 @@ export function LoginForm({ onSwitchToRegister, onSwitchToPasswordReset, onLogin
           </button>
         </form>
 
+        {/* LINE でログイン (LINE 連携を済ませた人だけ使える) */}
+        {lineConfig && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div className="kw-sub" style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: 13 }}>
+              <span style={{ flex: 1, height: 1, background: 'var(--kw-line)' }} />
+              または
+              <span style={{ flex: 1, height: 1, background: 'var(--kw-line)' }} />
+            </div>
+            <button
+              type="button"
+              className="kw-btn is-block kw-line-login"
+              disabled={lineStarting}
+              onClick={() => { setLineStarting(true); startLineLogin(lineConfig); }}
+            >
+              <LineMark />
+              {lineStarting ? 'LINEを開いています...' : 'LINEでログイン'}
+            </button>
+            <span className="kw-sub" style={{ fontSize: 12, textAlign: 'center' }}>
+              設定の「LINE連携」を済ませた方が使えます
+            </span>
+          </div>
+        )}
+
         {/* 新規登録リンク */}
         <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
           <span className="kw-sub">アカウントをお持ちでない方は</span>
@@ -117,5 +149,14 @@ export function LoginForm({ onSwitchToRegister, onSwitchToPasswordReset, onLogin
         <LegalDocumentModal type={openDoc} onClose={() => setOpenDoc(null)} />
       )}
     </div>
+  );
+}
+
+// LINE の吹き出しの印 (ボタン用の簡単な形)
+function LineMark() {
+  return (
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" style={{ flex: 'none' }}>
+      <path fill="currentColor" d="M12 3C6.48 3 2 6.6 2 11.05c0 3.98 3.55 7.32 8.35 7.95.33.07.77.22.88.5.1.26.07.66.03.92l-.14.85c-.04.25-.2.98.86.53 1.06-.45 5.73-3.37 7.82-5.78C21.3 14.44 22 12.83 22 11.05 22 6.6 17.52 3 12 3z" />
+    </svg>
   );
 }

@@ -1,0 +1,100 @@
+/**
+ * LINE でログイン。
+ *  1. ログイン画面のボタンで LINE の認可画面へ移る (state と nonce を端末に覚える)
+ *  2. LINE から /line-login?code=...&state=... に戻る
+ *  3. サーバー (/line/login) が code を確かめ、LINE 連携済みの人だけ使い捨てのトークンを返す
+ *  4. そのトークンで Supabase にログインする (verifyOtp)
+ * LINE ログインのチャネルが未設定の間は、サーバーが loginEnabled: false を返し、ボタンは出さない。
+ */
+import { projectId, publicAnonKey } from './supabase/info';
+
+const API = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
+const PENDING_KEY = 'kwLineLoginPending';
+const PENDING_TTL_MS = 10 * 60 * 1000;
+export const LINE_LOGIN_PATH = '/line-login';
+
+export type LineLoginConfig = { loginEnabled: boolean; channelId: string; liffId: string; redirectUri: string };
+
+let configPromise: Promise<LineLoginConfig | null> | null = null;
+
+export function fetchLineLoginConfig(): Promise<LineLoginConfig | null> {
+  if (!configPromise) {
+    configPromise = fetch(`${API}/line/login-config`, { headers: { Authorization: `Bearer ${publicAnonKey}` } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => (d && typeof d.loginEnabled === 'boolean' ? (d as LineLoginConfig) : null))
+      .catch(() => null);
+    // 失敗したときは次に呼ばれたときに取り直す
+    configPromise.then((c) => { if (!c) configPromise = null; });
+  }
+  return configPromise;
+}
+
+function randomToken(): string {
+  const a = new Uint8Array(24);
+  crypto.getRandomValues(a);
+  return Array.from(a, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function buildLineAuthorizeUrl(config: LineLoginConfig, state: string, nonce: string): string {
+  const q = new URLSearchParams({
+    response_type: 'code',
+    client_id: config.channelId,
+    redirect_uri: config.redirectUri,
+    state,
+    scope: 'openid profile',
+    nonce,
+    // 公式アカウントを友だち追加していない人に、追加を勧める
+    bot_prompt: 'normal',
+  });
+  return `https://access.line.me/oauth2/v2.1/authorize?${q.toString()}`;
+}
+
+export function startLineLogin(config: LineLoginConfig) {
+  const state = randomToken();
+  const nonce = randomToken();
+  try {
+    localStorage.setItem(PENDING_KEY, JSON.stringify({ state, nonce, at: Date.now() }));
+  } catch { /* 保存できない端末では state の照合で止まる */ }
+  window.location.assign(buildLineAuthorizeUrl(config, state, nonce));
+}
+
+export function isLineLoginCallback(pathname: string): boolean {
+  return pathname.replace(/\/+$/, '') === LINE_LOGIN_PATH;
+}
+
+type CallbackResult = { ok: true; tokenHash: string } | { ok: false; message: string | null };
+
+/** /line-login に戻ってきたときの処理。成功したらログイン用のトークンを返す */
+export async function completeLineLogin(search: string): Promise<CallbackResult> {
+  // LINE に登録した戻り先 (本番の /line-login) と同じもの
+  const redirectUri = `${window.location.origin}${LINE_LOGIN_PATH}`;
+  const params = new URLSearchParams(search);
+  let pending: { state?: string; nonce?: string; at?: number } | null = null;
+  try {
+    pending = JSON.parse(localStorage.getItem(PENDING_KEY) || 'null');
+    localStorage.removeItem(PENDING_KEY);
+  } catch { pending = null; }
+
+  // ユーザーが LINE の画面で「キャンセル」した
+  if (params.get('error')) {
+    return { ok: false, message: params.get('error') === 'access_denied' ? null : 'LINEでのログインに失敗しました。もう一度お試しください。' };
+  }
+  const code = params.get('code');
+  const state = params.get('state');
+  if (!code || !state || !pending?.state || !pending.nonce || pending.state !== state
+    || typeof pending.at !== 'number' || Date.now() - pending.at > PENDING_TTL_MS) {
+    return { ok: false, message: 'LINEでのログインの有効期限が切れました。もう一度お試しください。' };
+  }
+  try {
+    const res = await fetch(`${API}/line/login`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${publicAnonKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, nonce: pending.nonce, redirectUri }),
+    });
+    const data = await res.json().catch(() => null);
+    if (res.ok && typeof data?.tokenHash === 'string') return { ok: true, tokenHash: data.tokenHash };
+    return { ok: false, message: data?.error || 'LINEでのログインに失敗しました。もう一度お試しください。' };
+  } catch {
+    return { ok: false, message: '通信できませんでした。電波の良いところで、もう一度お試しください。' };
+  }
+}

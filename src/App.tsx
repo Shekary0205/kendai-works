@@ -19,8 +19,10 @@ import { setNativePushUserId } from './utils/nativePushNotification';
 import { resyncWebPushSubscription, cleanupWebPushOnLogout, resetWebPushResyncState, finalizeWebPushLogout, discardWebPushPendingLogout } from './utils/pushNotification';
 import { applyTheme, bindThemeScope, fetchUserTheme, getCachedUserTheme, getThemeChoiceSeq, DEFAULT_THEME } from './utils/theme';
 import { kwToast } from './utils/kwToast';
+import { completeLineLogin, isLineLoginCallback } from './utils/lineLogin';
+import { LiffEventForm, isLiffEventPath } from './components/LiffEventForm';
 
-type ScreenType = 'login' | 'register' | 'inviteLanding' | 'passwordReset' | 'updatePassword' | 'organizationSelector' | 'dashboard' | 'scheduleResponse' | 'surveyResponse';
+type ScreenType = 'login' | 'register' | 'inviteLanding' | 'passwordReset' | 'updatePassword' | 'organizationSelector' | 'dashboard' | 'scheduleResponse' | 'surveyResponse' | 'liffEvent';
 
 interface Organization {
   id: string;
@@ -66,7 +68,9 @@ export default function App() {
   const cachedUser = loadCachedUserData();
   const cachedOrg = loadCachedOrganization();
   // キャッシュがあれば即座にダッシュボードへ。背景でセッション検証を行う
-  const initialScreen: ScreenType = cachedUser && cachedOrg ? 'dashboard' : 'login';
+  // LINE の予定の登録フォーム (/liff/event) はアプリのログインと関係なく、最初からその画面を出す
+  const isLiffStart = typeof window !== 'undefined' && isLiffEventPath(window.location.pathname);
+  const initialScreen: ScreenType = isLiffStart ? 'liffEvent' : cachedUser && cachedOrg ? 'dashboard' : 'login';
 
   const [currentScreen, setCurrentScreenState] = useState<ScreenType>(initialScreen);
   // 日程調整（調整さん風）公開回答リンク用トークン
@@ -405,6 +409,34 @@ export default function App() {
         return;
       }
 
+      // LINE でログイン: LINE の画面から /line-login?code=... に戻ってきたとき。
+      // LINE の code は Supabase の PKCE の code ではないので、下の PKCE の処理より先に扱う
+      if (isLineLoginCallback(window.location.pathname)) {
+        const result = await completeLineLogin(window.location.search);
+        window.history.replaceState(null, '', '/');
+        if (result.ok) {
+          const { error } = await supabase.auth.verifyOtp({ token_hash: result.tokenHash, type: 'magiclink' });
+          if (!error) {
+            // 以降は通常のログインと同じく onAuthStateChange に任せる
+            setLoading(false);
+            return;
+          }
+          console.error('LINE login verifyOtp error:', error);
+          kwToast('LINEでのログインに失敗しました。もう一度お試しください。', 'error', 5000);
+        } else if ('message' in result && result.message) {
+          kwToast(result.message, 'error', 6000);
+        }
+        setLoading(false);
+        return;
+      }
+
+      // 予定の登録フォーム (LINE のトーク画面の上に開く LIFF)。アプリのログインは使わない
+      if (isLiffEventPath(window.location.pathname)) {
+        setCurrentScreenState('liffEvent');
+        setLoading(false);
+        return;
+      }
+
       // PKCEコードがある場合は処理（パスワードリセットではtoken_hashを使うため、ここは通常ログイン用）
       const hasCode = params.has('code');
       if (hasCode) {
@@ -682,7 +714,7 @@ export default function App() {
       if (event === 'SIGNED_IN' && session?.user) {
         // 公開回答ページ（?survey= / ?schedule= のリンク）を開いている最中は、
         // ログイン済みでも回答画面から離脱させない
-        if (currentScreenRef.current === 'surveyResponse' || currentScreenRef.current === 'scheduleResponse') {
+        if (currentScreenRef.current === 'surveyResponse' || currentScreenRef.current === 'scheduleResponse' || currentScreenRef.current === 'liffEvent') {
           return;
         }
 
@@ -1052,6 +1084,11 @@ export default function App() {
       clearTimeout(t3);
     };
   }, [handleNotificationFromOutside]);
+
+  // LINE のトーク画面の上に開く予定の登録フォーム
+  if (currentScreen === 'liffEvent') {
+    return <LiffEventForm />;
+  }
 
   if (loading) {
     return (

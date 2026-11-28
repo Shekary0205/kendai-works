@@ -1,0 +1,264 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { CalendarPlus, CheckCircle } from 'lucide-react';
+import { projectId, publicAnonKey } from '../utils/supabase/info';
+import { fetchLineLoginConfig } from '../utils/lineLogin';
+import { kwToast } from '../utils/kwToast';
+
+/**
+ * LINE のトーク画面の上に開く予定の登録フォーム (LIFF, /liff/event)。
+ * アプリのログインは使わず、LINE の ID トークンでサーバーが本人 (LINE 連携済みの人) を確かめる。
+ * 登録した予定は、トークで「予定 12/5 18:00 練習」と送ったときと同じく、本人を参加者にする。
+ */
+
+const API = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
+const LIFF_SDK = 'https://static.line-scdn.net/liff/edge/2/sdk.js';
+export const LIFF_EVENT_PATH = '/liff/event';
+
+export function isLiffEventPath(pathname: string): boolean {
+  return pathname.replace(/\/+$/, '') === LIFF_EVENT_PATH;
+}
+
+type Liff = {
+  init: (o: { liffId: string }) => Promise<void>;
+  isLoggedIn: () => boolean;
+  isInClient: () => boolean;
+  login: (o?: { redirectUri?: string }) => void;
+  getIDToken: () => string | null;
+  closeWindow: () => void;
+};
+
+let sdkPromise: Promise<Liff> | null = null;
+function loadLiffSdk(): Promise<Liff> {
+  const w = window as unknown as { liff?: Liff };
+  if (w.liff) return Promise.resolve(w.liff);
+  if (!sdkPromise) {
+    sdkPromise = new Promise<Liff>((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = LIFF_SDK;
+      s.async = true;
+      s.onload = () => (w.liff ? resolve(w.liff) : reject(new Error('liff missing')));
+      s.onerror = () => { sdkPromise = null; reject(new Error('liff sdk load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+  return sdkPromise;
+}
+
+// 日本時間の今日 (YYYY-MM-DD) と、次のちょうどの時刻
+function jstNow() {
+  const d = new Date(Date.now() + 9 * 3600 * 1000);
+  return { date: d.toISOString().slice(0, 10), hour: d.getUTCHours() };
+}
+const pad = (n: number) => String(n).padStart(2, '0');
+function addHour(t: string): string {
+  const [h, m] = t.split(':').map(Number);
+  return `${pad((h + 1) % 24)}:${pad(m || 0)}`;
+}
+function defaultTimes() {
+  const { date, hour } = jstNow();
+  const start = hour >= 23 ? '18:00' : `${pad(hour + 1)}:00`;
+  return { date, start, end: addHour(start) };
+}
+
+type Org = { id: string; name: string };
+type Phase = 'loading' | 'ready' | 'done' | 'error';
+
+async function postJson(path: string, body: unknown) {
+  const res = await fetch(`${API}${path}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${publicAnonKey}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => null);
+  return { ok: res.ok, status: res.status, data };
+}
+
+export function LiffEventForm() {
+  const liffRef = useRef<Liff | null>(null);
+  const [phase, setPhase] = useState<Phase>('loading');
+  const [errorText, setErrorText] = useState('');
+  const [orgs, setOrgs] = useState<Org[]>([]);
+  const init = defaultTimes();
+  const [orgId, setOrgId] = useState('');
+  const [title, setTitle] = useState('');
+  const [date, setDate] = useState(init.date);
+  const [startTime, setStartTime] = useState(init.start);
+  const [endTime, setEndTime] = useState(init.end);
+  const [location, setLocation] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState<{ title: string; date: string; startTime: string; endTime: string; org: string } | null>(null);
+
+  useEffect(() => {
+    const prev = document.title;
+    document.title = '予定を登録 | KENDAI WORKS';
+    return () => { document.title = prev; };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const fail = (msg: string) => { if (!cancelled) { setErrorText(msg); setPhase('error'); } };
+    (async () => {
+      const config = await fetchLineLoginConfig();
+      if (!config) return fail('読み込めませんでした。電波の良いところで、開き直してください。');
+      if (!config.loginEnabled || !config.liffId) return fail('予定の登録フォームは準備中です。トークで「予定 12/5 18:00 練習」のように送ると登録できます。');
+      let liff: Liff;
+      try {
+        liff = await loadLiffSdk();
+        await liff.init({ liffId: config.liffId });
+      } catch (e) {
+        console.error('LIFF init error:', e);
+        return fail('フォームを開けませんでした。LINEのトーク画面から開き直してください。');
+      }
+      liffRef.current = liff;
+      // LINE の外 (普段のブラウザ) で開いたときは、LINE でログインしてから戻ってくる
+      if (!liff.isLoggedIn()) { liff.login({ redirectUri: window.location.href }); return; }
+      const idToken = liff.getIDToken();
+      if (!idToken) return fail('LINEの確認ができませんでした。フォームを閉じて、開き直してください。');
+      try {
+        const r = await postJson('/line/liff/orgs', { idToken });
+        if (!r.ok) return fail(r.data?.error || '団体を読み込めませんでした。');
+        const list: Org[] = Array.isArray(r.data?.organizations) ? r.data.organizations : [];
+        if (list.length === 0) return fail('団体に参加していないため、予定を登録できません。');
+        if (cancelled) return;
+        setOrgs(list);
+        setOrgId(list[0].id);
+        setPhase('ready');
+      } catch {
+        fail('通信できませんでした。電波の良いところで、開き直してください。');
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  const onStartChange = (v: string) => {
+    // 開始を動かしたら、終了も同じだけ後ろにずらす (1時間の予定のまま)
+    if (endTime === addHour(startTime) && v) setEndTime(addHour(v));
+    setStartTime(v);
+  };
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const liff = liffRef.current;
+    if (!liff || saving) return;
+    if (!title.trim()) { kwToast('名前を入力してください', 'error'); return; }
+    if (!date || !startTime || !endTime) { kwToast('日付と時刻を入力してください', 'error'); return; }
+    if (startTime === endTime) { kwToast('開始と終了が同じ時刻です', 'error'); return; }
+    const idToken = liff.getIDToken();
+    if (!idToken) { kwToast('LINEの確認ができませんでした。フォームを開き直してください。', 'error'); return; }
+    setSaving(true);
+    try {
+      const r = await postJson('/line/liff/event', {
+        idToken, organizationId: orgId, title: title.trim(), date, startTime, endTime, location: location.trim(),
+      });
+      if (!r.ok) { kwToast(r.data?.error || '予定を登録できませんでした。', 'error', 5000); return; }
+      setSaved({ title: title.trim(), date, startTime, endTime, org: orgs.find((o) => o.id === orgId)?.name || '' });
+      setPhase('done');
+    } catch {
+      kwToast('通信できませんでした。電波の良いところで、もう一度お試しください。', 'error', 5000);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const again = () => {
+    const t = defaultTimes();
+    setTitle(''); setLocation(''); setDate(t.date); setStartTime(t.start); setEndTime(t.end);
+    setSaved(null); setPhase('ready');
+  };
+
+  const close = () => {
+    const liff = liffRef.current;
+    if (liff?.isInClient()) liff.closeWindow();
+    else window.location.href = '/?tab=calendar';
+  };
+
+  const dateLabel = (d: string) => {
+    const [y, m, dd] = d.split('-').map(Number);
+    const wd = '日月火水木金土'[new Date(Date.UTC(y, m - 1, dd)).getUTCDay()];
+    return `${m}月${dd}日(${wd})`;
+  };
+
+  return (
+    <div className="kw" data-app-shell="liff" style={{ minHeight: '100dvh', overflow: 'visible', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+      <main className="kw-body kw-enter" style={{ gap: 16, maxWidth: 560, width: '100%', margin: '0 auto', paddingTop: 20 }}>
+        {phase === 'loading' && (
+          <div className="kw-card" style={{ alignItems: 'center', textAlign: 'center', padding: 32 }}>
+            <div className="inline-block animate-spin rounded-full h-10 w-10 border-b-2" style={{ borderColor: 'var(--kw-p)' }} />
+            <p className="kw-sub">読み込み中...</p>
+          </div>
+        )}
+
+        {phase === 'error' && (
+          <div className="kw-card" style={{ alignItems: 'center', textAlign: 'center', padding: 32 }}>
+            <span className="kw-ic" style={{ width: 56, height: 56 }}><CalendarPlus style={{ width: 26, height: 26 }} /></span>
+            <p style={{ wordBreak: 'break-word' }}>{errorText}</p>
+            <button type="button" className="kw-btn is-tonal" onClick={close}>閉じる</button>
+          </div>
+        )}
+
+        {phase === 'done' && saved && (
+          <div className="kw-card" style={{ alignItems: 'center', textAlign: 'center', padding: 32 }}>
+            <span className="kw-ic is-ok" style={{ width: 56, height: 56 }}><CheckCircle style={{ width: 28, height: 28 }} /></span>
+            <h2 className="kw-title" style={{ fontSize: 20 }}>予定を登録しました</h2>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span style={{ fontWeight: 700, wordBreak: 'break-word' }}>{saved.title}</span>
+              <span className="kw-sub kw-num">{dateLabel(saved.date)} {saved.startTime}〜{saved.endTime}</span>
+              {orgs.length > 1 && <span className="kw-sub">{saved.org}</span>}
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, width: '100%' }}>
+              <button type="button" className="kw-btn is-primary is-block" onClick={close}>閉じる</button>
+              <button type="button" className="kw-btn is-text" onClick={again}>続けて登録する</button>
+            </div>
+          </div>
+        )}
+
+        {phase === 'ready' && (
+          <form className="kw-card" onSubmit={submit} style={{ gap: 16 }}>
+            <h2 className="kw-title" style={{ fontSize: 20 }}>予定を登録</h2>
+
+            {orgs.length > 1 && (
+              <div className="kw-field">
+                <label htmlFor="liff-org">団体</label>
+                <select id="liff-org" className="kw-input" value={orgId} onChange={(e) => setOrgId(e.target.value)}>
+                  {orgs.map((o) => <option key={o.id} value={o.id}>{o.name || '団体'}</option>)}
+                </select>
+              </div>
+            )}
+
+            <div className="kw-field">
+              <label htmlFor="liff-title">名前</label>
+              <input id="liff-title" className="kw-input" value={title} maxLength={100} onChange={(e) => setTitle(e.target.value)} placeholder="例: 練習" required />
+            </div>
+
+            <div className="kw-field">
+              <label htmlFor="liff-date">日付</label>
+              <input id="liff-date" type="date" className="kw-input" value={date} onChange={(e) => setDate(e.target.value)} required />
+            </div>
+
+            <div style={{ display: 'flex', gap: 12 }}>
+              <div className="kw-field" style={{ flex: 1, minWidth: 0 }}>
+                <label htmlFor="liff-start">開始</label>
+                <input id="liff-start" type="time" step={300} className="kw-input" value={startTime} onChange={(e) => onStartChange(e.target.value)} required />
+              </div>
+              <div className="kw-field" style={{ flex: 1, minWidth: 0 }}>
+                <label htmlFor="liff-end">終了</label>
+                <input id="liff-end" type="time" step={300} className="kw-input" value={endTime} onChange={(e) => setEndTime(e.target.value)} required />
+              </div>
+            </div>
+
+            <div className="kw-field">
+              <label htmlFor="liff-loc">場所 <span style={{ fontWeight: 400 }}>任意</span></label>
+              <input id="liff-loc" className="kw-input" value={location} maxLength={100} onChange={(e) => setLocation(e.target.value)} placeholder="例: 部室" />
+            </div>
+
+            <p className="kw-sub" style={{ fontSize: 13 }}>登録すると、あなたが参加者になります。ほかの参加者の追加や説明は、アプリで行えます。</p>
+
+            <button type="submit" className="kw-btn is-primary is-block" disabled={saving}>
+              {saving ? '登録中...' : '登録する'}
+            </button>
+          </form>
+        )}
+      </main>
+    </div>
+  );
+}
