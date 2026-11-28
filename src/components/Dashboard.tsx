@@ -541,7 +541,10 @@ export function Dashboard({
   // 設定で保存・連携すると端末の控えが書き換わり、すぐ消える
   const [profileData, setProfileData] = useState<any>(() => getCached<any>(profileEndpoint())?.data ?? null);
   const [lineStatus, setLineStatus] = useState<any>(() => getCached<any>(lineStatusEndpoint())?.data ?? null);
-  const profileMissing: ProfileSetupItem[] = useMemo(() => profileSetupMissing(profileData, lineStatus), [profileData, lineStatus]);
+  const setupMissing: ProfileSetupItem[] = useMemo(() => profileSetupMissing(profileData, lineStatus), [profileData, lineStatus]);
+  // 「プロフィールの登録」(ふりがな・学科・学年) と「LINE連携」は別々の項目として出す
+  const profileMissing = useMemo(() => setupMissing.filter(i => i.page === 'profile'), [setupMissing]);
+  const lineMissing = setupMissing.some(i => i.key === 'line');
   // 学年が繰り上がったお知らせ (アカウントごとに1回。閉じるとサーバーに「見た」を残す)
   const [gradePromotion, setGradePromotion] = useState<GradePromotion | null>(null);
   const gradeSeenRef = useRef<number>(0);
@@ -1485,7 +1488,7 @@ export function Dashboard({
   );
 
   // ホームの部品。スマホは縦に1列、PC は左に出席・やること・全体通知、右にメールと Drive を並べる
-  const homeTodo = (unreadTaskCount > 0 || accountingBadgeCount > 0 || profileMissing.length > 0) && (
+  const homeTodo = (unreadTaskCount > 0 || accountingBadgeCount > 0 || profileMissing.length > 0 || lineMissing) && (
                 <div className="kw" style={{ background: 'transparent', overflow: 'visible' }}>
                   <section className="kw-sec">
                     <div className="kw-sec-h"><h2>やること</h2></div>
@@ -1508,6 +1511,16 @@ export function Dashboard({
                           aria-label={`プロフィールの登録 ${profileMissing.length}件（${profileMissing.map(i => i.label).join('、')}）`}
                         >
                           <span>プロフィールの登録</span><b>{profileMissing.length}<small>件</small></b>
+                        </button>
+                      )}
+                      {lineMissing && (
+                        <button
+                          className="kw-stat"
+                          style={{ textAlign: 'left', background: 'var(--kw-surface)', padding: '16px 18px' }}
+                          onClick={() => { setSettingsStartPage('line'); setMoreSubView('settings'); }}
+                          aria-label="LINE連携がまだです"
+                        >
+                          <span>LINE連携</span><b style={{ fontSize: 22 }}>未連携</b>
                         </button>
                       )}
                     </div>
