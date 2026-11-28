@@ -49,12 +49,13 @@ async function copyText(text: string): Promise<boolean> {
   try { await navigator.clipboard.writeText(text); return true; } catch { return false; }
 }
 
-// LINE のトークで送ると返事がある言葉 (Edge の line.ts の parseLineCommand と合わせる)
+// 設定の「LINEでできること」に並べる項目
 const TALK_ROWS: Array<{ label: string; sub: string }> = [
-  { label: '「今日の予定」「今週の予定」', sub: '入っている団体の予定が返ってきます。参加する予定には ◎ が付きます' },
-  { label: '「未回答」', sub: '回答をお願いされている日程調整が返ってきます' },
-  { label: '「予定 12/5 18:00 練習 @部室」', sub: '予定を登録します。確認のボタンを押すと登録され、あなたが参加者になります' },
-  { label: 'リマインドの「出席する」', sub: '予定の時間中に押すと、アプリで出席したのと同じになります' },
+  { label: '予定の確認', sub: 'チャット画面上で予定を確認することができます。' },
+  { label: '未回答の日程調整', sub: '未回答の日程調整やアンケートを確認することができます。' },
+  { label: '予定の登録', sub: 'チャット画面上から予定を登録することができます。' },
+  { label: '予定のリマインド', sub: '参加予定のスケジュールが近づくと、リマインドが届きます。' },
+  { label: '出席', sub: 'LINEのチャット画面から出席ボタンを押すことができます。' },
 ];
 
 const PREF_ROWS: Array<{ key: keyof LinePrefs; label: string; sub: string }> = [
@@ -256,9 +257,6 @@ export function LineLinkSettings({ bodyStyle }: { bodyStyle?: React.CSSPropertie
                 </div>
               ))}
             </div>
-            <p className="kw-sub" style={{ fontSize: 13, lineHeight: 1.7, padding: '0 4px', margin: 0 }}>
-              トークで送った言葉への返事は、送信数に数えられません。
-            </p>
           </section>
 
           <div className="kw-group">
@@ -342,10 +340,10 @@ export function LineUsageSettings({ organizationId, bodyStyle }: { organizationI
   );
 }
 
-type LineGroup = { id: string; name: string; active: boolean; linkedAt: string; members: number | null };
+type LineGroup = { id: string; name: string; active: boolean; linkedAt: string; members: number | null; linkedByName?: string; canUnlink?: boolean };
 type GroupCode = { code: string; expiresAt: string; configured: boolean };
 
-/** 管理者設定 > LINEグループ。公式アカウントを入れたグループを、確認コードで団体と結び付ける */
+/** 設定 > LINEグループ。公式アカウントを入れたグループを、確認コードで団体と結び付ける (団体のメンバーなら誰でも。外せるのは結び付けた人と管理者) */
 export function LineGroupSettings({ organizationId, bodyStyle }: { organizationId: string; bodyStyle?: React.CSSProperties }) {
   const [groups, setGroups] = useState<LineGroup[] | null>(null);
   const [configured, setConfigured] = useState(true);
@@ -427,9 +425,12 @@ export function LineGroupSettings({ organizationId, bodyStyle }: { organizationI
               <div key={g.id} className="kw-row">
                 <span className="kw-row-main">
                   <b className="kw-ellip">{g.name}</b>
-                  <span>{!g.active ? '公式アカウントがグループにいません' : g.members != null ? `${g.members}人` : ''}</span>
+                  <span>
+                    {[!g.active ? '公式アカウントがグループにいません' : g.members != null ? `${g.members}人` : '', g.linkedByName ? `${g.linkedByName}さんが結び付け` : '']
+                      .filter(Boolean).join(' ・ ')}
+                  </span>
                 </span>
-                <button type="button" className="kw-btn is-text is-sub" onClick={() => setRemoving(g)}><Link2Off />外す</button>
+                {g.canUnlink && <button type="button" className="kw-btn is-text is-sub" onClick={() => setRemoving(g)}><Link2Off />外す</button>}
               </div>
             ))}
           </div>
@@ -438,7 +439,7 @@ export function LineGroupSettings({ organizationId, bodyStyle }: { organizationI
 
       <section className="kw-sec">
         <div className="kw-sec-h"><h2>グループを結び付ける</h2></div>
-        <ol className="kw-sub" style={{ fontSize: 14, lineHeight: 1.8, paddingLeft: 22, margin: 0 }}>
+        <ol className="kw-sub" style={{ fontSize: 14, lineHeight: 1.8, paddingLeft: 22, margin: 0, listStyle: 'decimal' }}>
           <li>LINEのグループに、KENDAI WORKS の公式アカウントを招待します。</li>
           <li>下のボタンで確認コードを出し、そのグループに送ります。</li>
         </ol>
@@ -463,12 +464,9 @@ export function LineGroupSettings({ organizationId, bodyStyle }: { organizationI
         </p>
         <ul className="kw-sub" style={{ fontSize: 13, lineHeight: 1.7, margin: 0, paddingLeft: 22, listStyle: 'disc' }}>
           <li>「@KENDAI WORKS イベント」と送ると、予定の登録フォームが開くボタンが届きます。</li>
-          <li>予定の作成で「LINEグループに出席ボタンを送る」をオンにすると、予定が始まったときに出席ボタンが届きます。押した人の画面で出席が記録され、トークには何も書き込まれません。</li>
-          <li>議事録の「LINEで知らせる」で、グループを選んでPDFのリンクを送れます。</li>
+          <li>予定の作成で「LINEグループに出席ボタンを送る」をオンにすると、予定が始まったときに出席ボタンが届きます。押した人の画面で出席が記録されます。</li>
+          <li>議事録を登録した際に、グループに議事録のリンクを送信することができます。</li>
         </ul>
-        <p className="kw-sub" style={{ fontSize: 13, lineHeight: 1.7, padding: '0 4px' }}>
-          グループに送ると、グループの人数分が今月の送信数に数えられます(呼びかけへの返事は数えられません)。
-        </p>
       </section>
 
       <ConfirmDialog

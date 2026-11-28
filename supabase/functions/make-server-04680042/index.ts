@@ -23339,11 +23339,11 @@ async function lineLinkGroupByCode(supabase: any, replyToken: string, groupId: s
     await lineReply(replyToken, 'この確認コードは無効です。確認コードの有効期限は10分間です。アプリで新しい確認コードを出して、もう一度送ってください。');
     return;
   }
-  // コードを出した人が今も管理者であること
+  // コードを出した人が今も団体のメンバーであること
   const role = row.created_by ? await getOrgMemberRole(supabase, row.created_by, row.organization_id) : null;
-  if (role !== 'admin') {
+  if (!role) {
     await supabase.from('line_group_codes').delete().eq('organization_id', row.organization_id);
-    await lineReply(replyToken, 'この確認コードは使えません。団体の管理者が、アプリで新しい確認コードを出してください。');
+    await lineReply(replyToken, 'この確認コードは使えません。団体のメンバーが、アプリで新しい確認コードを出してください。');
     return;
   }
   const info = await lineGroupInfo(groupId);
@@ -23363,14 +23363,14 @@ async function lineLinkGroupByCode(supabase: any, replyToken: string, groupId: s
   await lineReply(replyToken, `このグループを「${clip(orgName, 40)}」と結び付けました。\n\n${LINE_GROUP_HELP_TEXT}`);
 }
 
-// 管理者: グループ用の確認コードを出す
+// 団体のメンバー: グループ用の確認コードを出す
 app.post('/make-server-04680042/line/groups/:organizationId/code', async (c) => {
   try {
     const user = await lineAuthUser(c);
     if (!user) return c.json({ error: 'Unauthorized' }, 401);
     const organizationId = c.req.param('organizationId');
     const supabase = createClient();
-    if ((await getOrgMemberRole(supabase, user.id, organizationId)) !== 'admin') return c.json({ error: '管理者だけが使えます' }, 403);
+    if (!(await getOrgMemberRole(supabase, user.id, organizationId))) return c.json({ error: 'この団体のメンバーではありません' }, 403);
     const expiresAt = new Date(Date.now() + LINE_GROUP_CODE_TTL_MS).toISOString();
     for (let i = 0; i < 5; i++) {
       const n = crypto.getRandomValues(new Uint32Array(1))[0] % 100000000;
@@ -23407,22 +23407,28 @@ app.get('/make-server-04680042/line/groups/:organizationId/names', async (c) => 
   }
 });
 
-// 管理者: 結び付けたグループの一覧
+// 団体のメンバー: 結び付けたグループの一覧 (外せるのは結び付けた本人と管理者)
 app.get('/make-server-04680042/line/groups/:organizationId', async (c) => {
   try {
     const user = await lineAuthUser(c);
     if (!user) return c.json({ error: 'Unauthorized' }, 401);
     const organizationId = c.req.param('organizationId');
     const supabase = createClient();
-    if ((await getOrgMemberRole(supabase, user.id, organizationId)) !== 'admin') return c.json({ error: '管理者だけが見られます' }, 403);
-    const { data } = await supabase.from('line_groups').select('group_id, group_name, active, linked_at')
+    const role = await getOrgMemberRole(supabase, user.id, organizationId);
+    if (!role) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    const { data } = await supabase.from('line_groups').select('group_id, group_name, active, linked_at, linked_by')
       .eq('organization_id', organizationId).order('linked_at', { ascending: true });
+    const linkers = await fetchProfilesMap(supabase, (data || []).map((g: any) => g.linked_by).filter(Boolean));
     const groups = await Promise.all((data || []).slice(0, 20).map(async (g: any) => {
       const info = g.active && lineConfigured() ? await lineGroupInfo(g.group_id) : { name: '', count: null };
       if (info.name && info.name !== g.group_name) {
         await supabase.from('line_groups').update({ group_name: clip(info.name, 100) }).eq('group_id', g.group_id);
       }
-      return { id: g.group_id, name: info.name || g.group_name || 'LINEグループ', active: g.active, linkedAt: g.linked_at, members: info.count };
+      return {
+        id: g.group_id, name: info.name || g.group_name || 'LINEグループ', active: g.active, linkedAt: g.linked_at, members: info.count,
+        linkedByName: (g.linked_by && linkers.get(g.linked_by)?.user_metadata?.name) || '',
+        canUnlink: role === 'admin' || g.linked_by === user.id,
+      };
     }));
     return c.json({ success: true, configured: lineConfigured(), groups });
   } catch (error) {
@@ -23431,7 +23437,7 @@ app.get('/make-server-04680042/line/groups/:organizationId', async (c) => {
   }
 });
 
-// 管理者: 結び付けを外す (公式アカウントもグループから退出する)
+// 結び付けを外す (公式アカウントもグループから退出する)。結び付けた本人と管理者だけ
 app.delete('/make-server-04680042/line/groups/:organizationId/:groupId', async (c) => {
   try {
     const user = await lineAuthUser(c);
@@ -23440,7 +23446,13 @@ app.delete('/make-server-04680042/line/groups/:organizationId/:groupId', async (
     const groupId = c.req.param('groupId');
     if (!isLineGroupId(groupId)) return c.json({ error: 'グループが見つかりません' }, 404);
     const supabase = createClient();
-    if ((await getOrgMemberRole(supabase, user.id, organizationId)) !== 'admin') return c.json({ error: '管理者だけが使えます' }, 403);
+    const role = await getOrgMemberRole(supabase, user.id, organizationId);
+    if (!role) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    if (role !== 'admin') {
+      const { data: g } = await supabase.from('line_groups').select('linked_by').eq('group_id', groupId).eq('organization_id', organizationId).maybeSingle();
+      if (!g) return c.json({ error: 'グループが見つかりません' }, 404);
+      if (g.linked_by !== user.id) return c.json({ error: '外せるのは、結び付けた人と管理者だけです' }, 403);
+    }
     const { data: removed } = await supabase.from('line_groups').delete().eq('group_id', groupId).eq('organization_id', organizationId).select('group_id');
     if (!removed || removed.length === 0) return c.json({ error: 'グループが見つかりません' }, 404);
     if (lineConfigured()) await lineApi(`/v2/bot/group/${groupId}/leave`, { method: 'POST' });
@@ -23925,10 +23937,39 @@ app.post('/make-server-04680042/line/login', async (c) => {
       console.error('LINE login generateLink error:', linkErr);
       return c.json({ error: 'ログインできませんでした。時間をおいて、再度お試しください。' }, 500);
     }
+    // ホーム画面のアプリから始めたログインが Safari に戻ってきたとき: トークンは返さず、
+    // アプリが作った合言葉の下に預ける (アプリが /line/login/handoff で受け取る)
+    const handoff = typeof body?.handoff === 'string' ? body.handoff : '';
+    if (handoff) {
+      if (!/^[0-9a-f]{32}$/.test(handoff)) return c.json({ error: 'ログインの情報が正しくありません。もう一度お試しください。' }, 400);
+      await kv.set(`line_login_handoff:${handoff}`, { tokenHash, at: Date.now() });
+      return c.json({ success: true, handoff: true });
+    }
     return c.json({ success: true, tokenHash });
   } catch (error) {
     console.error('LINE login error:', error);
     return c.json({ error: 'ログインできませんでした。時間をおいて、再度お試しください。' }, 500);
+  }
+});
+
+// ホーム画面のアプリが、Safari で済ませた LINE ログインを受け取る (1回だけ。預けてから5分まで)
+const LINE_LOGIN_HANDOFF_TTL_MS = 5 * 60 * 1000;
+app.post('/make-server-04680042/line/login/handoff', async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const handoff = typeof body?.handoff === 'string' ? body.handoff : '';
+    if (!/^[0-9a-f]{32}$/.test(handoff)) return c.json({ error: 'invalid' }, 400);
+    const key = `line_login_handoff:${handoff}`;
+    const row = (await kv.get(key)) as { tokenHash?: string; at?: number } | null;
+    if (!row) return c.json({ pending: true }, 404);
+    await kv.del(key);
+    if (typeof row.tokenHash !== 'string' || typeof row.at !== 'number' || Date.now() - row.at > LINE_LOGIN_HANDOFF_TTL_MS) {
+      return c.json({ error: 'expired' }, 410);
+    }
+    return c.json({ success: true, tokenHash: row.tokenHash });
+  } catch (error) {
+    console.error('LINE login handoff error:', error);
+    return c.json({ error: 'failed' }, 500);
   }
 });
 

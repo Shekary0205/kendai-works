@@ -62,8 +62,8 @@ export function LineMinuteSendSheet({ organizationId, minute, onClose }: {
       if (!res.ok) throw new Error(json?.error || '');
       if (json.group) {
         if (json.sent > 0) kwToast('LINEグループに知らせました');
-        else kwToast('LINEグループに送れませんでした。今月の送信数の上限に達している可能性があります', 'error', 4000);
-      } else if (json.failed > 0 && json.sent === 0) kwToast('LINEで送れませんでした。今月の送信数の上限に達している可能性があります', 'error', 4000);
+        else kwToast('LINEグループに送れませんでした。時間をおいて、もう一度お試しください', 'error', 4000);
+      } else if (json.failed > 0 && json.sent === 0) kwToast('LINEで送れませんでした。時間をおいて、もう一度お試しください', 'error', 4000);
       else if (json.failed > 0) kwToast(`${json.sent}人に送りました。${json.failed}人には送れませんでした`, 'error', 4000);
       else kwToast(`LINEで${json.sent}人に知らせました`);
       modal.requestClose();
@@ -104,7 +104,7 @@ export function LineMinuteSendSheet({ organizationId, minute, onClose }: {
                       <span className="kw-row-main">
                         <b>{t.label}</b>
                         <span>{t.group
-                          ? (t.already > 0 ? 'このグループには送り済みです' : `グループの${t.members}人に届きます(送信数を${t.members}通使います)`)
+                          ? (t.already > 0 ? 'このグループには送り済みです' : `グループの${t.members}人に届きます`)
                           : `${t.members}人のうち、LINEと連携している人 ${t.linked}人${t.already > 0 ? `(送り済み ${t.already}人)` : ''}`}</span>
                       </span>
                     </button>
@@ -112,7 +112,7 @@ export function LineMinuteSendSheet({ organizationId, minute, onClose }: {
                 })}
               </div>
               <p className="kw-sub" style={{ fontSize: 13, lineHeight: 1.7, padding: '0 4px' }}>
-                題名・日付・内容の一部とアプリへのリンクが届きます。連携していない人には届きません。すでに送った人には送りません。LINEグループに送ると、グループの人数分が今月の送信数に数えられます。
+                題名・日付と議事録のリンクが届きます。連携していない人には届きません。すでに送った人には送りません。
               </p>
             </>
           )}
@@ -121,7 +121,7 @@ export function LineMinuteSendSheet({ organizationId, minute, onClose }: {
           {sending ? <Loader2 className="animate-spin" /> : <MessageCircle />}
           {current
             ? (current.group
-              ? (current.toSend > 0 ? `グループに送る(${current.toSend}通)` : '送り済みです')
+              ? (current.toSend > 0 ? 'グループに送る' : '送り済みです')
               : (current.toSend > 0 ? `${current.toSend}人に送る` : '送れる人がいません'))
             : '送る'}
         </button>
