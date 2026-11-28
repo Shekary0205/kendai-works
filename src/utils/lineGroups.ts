@@ -1,12 +1,13 @@
-/** 団体に結び付けた LINE グループの名前 (予定の「LINEグループに出席ボタンを送る」を出すかどうかに使う) */
+/** 団体に結び付けた LINE グループ (予定の「LINEグループに出席ボタンを送る」と送るグループの選択に使う) */
 import { useEffect, useState } from 'react';
 import { createClient } from './supabase/client';
 import { projectId } from './supabase/info';
 
-const cache = new Map<string, string[]>();
+export type LineGroupOption = { id: string; name: string };
+const cache = new Map<string, LineGroupOption[]>();
 
-export function useLineGroupNames(organizationId: string | null | undefined): string[] {
-  const [names, setNames] = useState<string[]>(() => (organizationId && cache.get(organizationId)) || []);
+export function useLineGroups(organizationId: string | null | undefined): LineGroupOption[] {
+  const [names, setNames] = useState<LineGroupOption[]>(() => (organizationId && cache.get(organizationId)) || []);
   useEffect(() => {
     if (!organizationId) return;
     let alive = true;
@@ -18,8 +19,10 @@ export function useLineGroupNames(organizationId: string | null | undefined): st
           headers: { Authorization: `Bearer ${session.access_token}` },
         });
         const data = await res.json().catch(() => null);
-        if (!res.ok || !Array.isArray(data?.names)) return;
-        const list = data.names.filter((n: unknown): n is string => typeof n === 'string');
+        if (!res.ok || !Array.isArray(data?.groups)) return;
+        const list: LineGroupOption[] = data.groups
+          .filter((g: any) => g && typeof g.id === 'string' && typeof g.name === 'string')
+          .map((g: any) => ({ id: g.id, name: g.name }));
         cache.set(organizationId, list);
         if (alive) setNames(list);
       } catch { /* 読めないときはスイッチを出さない */ }

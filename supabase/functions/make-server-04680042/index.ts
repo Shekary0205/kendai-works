@@ -1037,6 +1037,12 @@ const USER_ID_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 // 団体内でのユーザーの役割を返す (admin / member / accountant など)。所属していなければ null。
 // 認可の判定に使うので、問い合わせに失敗した場合も null (= 非メンバー扱い) にして拒否側に倒す。
 // JSON ボディ由来の配列・オブジェクト等の文字列以外が渡された場合も null (拒否側) にする。
+// 予定で選んだ出席ボタンの送り先 (LINE グループ ID) を整える。形の違うものは捨てる
+function cleanLineGroupIds(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return [...new Set(v.filter((x): x is string => typeof x === 'string' && isLineGroupId(x)))].slice(0, 20);
+}
+
 async function getOrgMemberRole(supabase: any, userId: string | null | undefined, organizationId: string | null | undefined): Promise<string | null> {
   if (typeof userId !== 'string' || typeof organizationId !== 'string' || !userId || !organizationId) return null;
   const { data, error } = await supabase
@@ -6453,7 +6459,7 @@ app.post("/make-server-04680042/events/:organizationId", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
     const organizationId = c.req.param('organizationId');
-    const { title, date, endDate, startTime, endTime, location, description, color, participantIds, sharedOrganizationIds, participatingOrganizations, sendNotification, participantsOnly, lineGroupAttend } = await c.req.json();
+    const { title, date, endDate, startTime, endTime, location, description, color, participantIds, sharedOrganizationIds, participatingOrganizations, sendNotification, participantsOnly, lineGroupAttend, lineGroupIds } = await c.req.json();
     // sendNotification: 未指定の場合は true（互換性のためデフォルトON）
     const shouldNotify = sendNotification !== false;
 
@@ -6526,6 +6532,7 @@ app.post("/make-server-04680042/events/:organizationId", async (c) => {
         participating_organizations: participatingOrganizations || '',
         participants_only: !!participantsOnly,
         line_group_attend: lineGroupAttend === true,
+        line_group_ids: cleanLineGroupIds(lineGroupIds),
       })
       .select()
       .single();
@@ -6626,7 +6633,7 @@ app.put("/make-server-04680042/events/:organizationId/:eventId", async (c) => {
     const organizationId = c.req.param('organizationId');
     const eventId = c.req.param('eventId');
     const body = await c.req.json();
-    const { title, date, startTime, endTime, location, description, color, participantIds, sharedOrganizationIds, participatingOrganizations, participantsOnly, lineGroupAttend } = body;
+    const { title, date, startTime, endTime, location, description, color, participantIds, sharedOrganizationIds, participatingOrganizations, participantsOnly, lineGroupAttend, lineGroupIds } = body;
     // 終了日を送らない古い画面からの更新は、下で今の予定の日数を保ったまま開始日に合わせてずらす
     const endDateSent = Object.prototype.hasOwnProperty.call(body || {}, 'endDate');
 
@@ -6755,6 +6762,7 @@ app.put("/make-server-04680042/events/:organizationId/:eventId", async (c) => {
         participants_only: !!participantsOnly,
         // 古い画面からの更新では送られてこないので、そのときは変えない
         ...(typeof lineGroupAttend === 'boolean' ? { line_group_attend: lineGroupAttend } : {}),
+        ...(Array.isArray(lineGroupIds) ? { line_group_ids: cleanLineGroupIds(lineGroupIds) } : {}),
         updated_at: new Date().toISOString(),
       })
       .eq('id', eventId);
@@ -23397,10 +23405,11 @@ app.get('/make-server-04680042/line/groups/:organizationId/names', async (c) => 
     const organizationId = c.req.param('organizationId');
     const supabase = createClient();
     if (!(await getOrgMemberRole(supabase, user.id, organizationId))) return c.json({ error: 'この団体のメンバーではありません' }, 403);
-    if (!lineConfigured() || !lineLoginConfigured()) return c.json({ success: true, names: [] });
-    const { data } = await supabase.from('line_groups').select('group_name')
+    if (!lineConfigured() || !lineLoginConfigured()) return c.json({ success: true, names: [], groups: [] });
+    const { data } = await supabase.from('line_groups').select('group_id, group_name')
       .eq('organization_id', organizationId).eq('active', true).order('linked_at', { ascending: true });
-    return c.json({ success: true, names: (data || []).slice(0, 20).map((g: any) => g.group_name || 'LINEグループ') });
+    const groups = (data || []).slice(0, 20).map((g: any) => ({ id: g.group_id, name: g.group_name || 'LINEグループ' }));
+    return c.json({ success: true, names: groups.map((g: any) => g.name), groups });
   } catch (error) {
     console.error('LINE group names error:', error);
     return c.json({ error: 'グループを読み込めませんでした' }, 500);
@@ -23548,7 +23557,7 @@ async function lineSendGroupAttend(supabase: any, nowMs: number): Promise<number
   if (!lineLoginConfigured() || !liffId) return 0;
   const today = jstDate(nowMs);
   const { data: events, error } = await supabase.from('events')
-    .select('id, organization_id, title, event_date, end_date, start_time, end_time, location')
+    .select('id, organization_id, title, event_date, end_date, start_time, end_time, location, line_group_ids')
     .eq('line_group_attend', true).eq('event_date', today);
   if (error) throw error;
   const due = (events || []).filter((ev: any) => ev.start_time && isGroupAttendDue(ev, nowMs));
@@ -23557,7 +23566,10 @@ async function lineSendGroupAttend(supabase: any, nowMs: number): Promise<number
   const groups = await selectRowsIn(supabase, 'line_groups', 'group_id, organization_id', 'organization_id', orgIds, (q: any) => q.eq('active', true));
   let sent = 0;
   for (const ev of due) {
-    for (const g of groups.filter((g: any) => g.organization_id === ev.organization_id)) {
+    // 予定で選んだグループだけに送る (選んでいない古い予定は、結び付けたすべてのグループ)
+    const chosen: string[] = Array.isArray(ev.line_group_ids) ? ev.line_group_ids : [];
+    const targets = groups.filter((g: any) => g.organization_id === ev.organization_id && (chosen.length === 0 || chosen.includes(g.group_id)));
+    for (const g of targets) {
       const refKey = reminderRefKey(ev);
       const info = await lineGroupInfo(g.group_id);
       // 二重に送らないよう、先に記録してから送る (失敗したら記録を消して次の回に送り直す)
