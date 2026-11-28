@@ -1269,7 +1269,7 @@ async function promoteUserGradeIfNeeded(supabase: any, user: any, nowMs: number 
       const { data: orgs } = await supabase.from('organization_members')
         .select('organization_id, joined_at').eq('user_id', user.id).order('joined_at', { ascending: true });
       const title = '学年が繰り上がりました';
-      const message = `${nowYear}年度になったので、学年を${p.from}年から${p.to}年にしました。違うときは設定のプロフィール設定から直せます。`;
+      const message = `${nowYear}年度になりました。学年が${p.from}年から${p.to}年に繰り上がります。`;
       const list = (orgs || []) as { organization_id: string }[];
       // プッシュは 1 回だけ (最初に参加した団体の通知として送る)。ほかの団体の通知一覧にはアプリ内通知だけ入れる
       for (let i = 0; i < list.length; i++) {

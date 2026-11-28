@@ -1895,7 +1895,7 @@ export function Dashboard({
       <ConfirmDialog
         isOpen={!!gradePromotion}
         title="学年が繰り上がりました"
-        message={gradePromotion ? `${gradePromotion.year}年度になったので、学年を${gradePromotion.from ? `${gradePromotion.from}年から` : ''}${gradePromotion.to}年にしました。` : ''}
+        message={gradePromotion ? `${gradePromotion.year}年度になりました。学年が${gradePromotion.from ? `${gradePromotion.from}年から` : ''}${gradePromotion.to}年に繰り上がります。` : ''}
         confirmText="プロフィールを見る"
         cancelText="閉じる"
         danger={false}
