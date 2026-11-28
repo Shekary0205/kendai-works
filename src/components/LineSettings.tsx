@@ -45,7 +45,7 @@ async function copyText(text: string): Promise<boolean> {
 }
 
 const PREF_ROWS: Array<{ key: keyof LinePrefs; label: string; sub: string }> = [
-  { key: 'remind_day_before', label: '予定の前日', sub: '参加する予定の前日20時ごろに届きます' },
+  { key: 'remind_day_before', label: '参加するイベントのリマインド', sub: '参加する予定の前日20時ごろに届きます' },
   { key: 'remind_hour_before', label: '予定の1時間前', sub: '参加する予定が始まる1時間前ごろに届きます' },
   { key: 'minutes_enabled', label: '議事録のお知らせ', sub: '議事録を登録した人がLINEで知らせたときに届きます' },
 ];
