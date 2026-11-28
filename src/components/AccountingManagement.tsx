@@ -20,6 +20,8 @@ import {
 } from './AccountingIncome';
 import { matchesExpenseSearch } from '../utils/expenseSearch';
 import { ExpenseSearchInput } from './ExpenseSearchInput';
+import { ExpenseNumberDialog } from './ExpenseNumberDialog';
+import { formatExpenseNumber } from '../utils/expenseNumber';
 import { downloadSponsorshipReceiptPdf } from '../utils/sponsorshipReceiptPdf';
 // ExcelJSは動的インポートで遅延ロード（初回ロード時間短縮のため）
 
@@ -81,6 +83,8 @@ interface ExpenseRequest {
   // 予算項目の年度（一覧・詳細 API が付与。古いサーバーでは無い）
   budget_item_fiscal_year?: number | null;
   title: string;
+  // 団体・年度ごとの番号（登録時に自動で付き、会計担当・管理者が直せる。重なってもよい。migration 061）
+  request_number?: number | null;
   items: string;
   amount: number;
   status: 'pending' | 'approved' | 'rejected' | 'delete_requested' | 'settlement_pending' | 'settlement_review' | 'settled';
@@ -185,6 +189,12 @@ const accRoot: React.CSSProperties = { overflow: 'visible', minHeight: '100%', m
 // 上のバーはスクロールしても上に残す(ほかのタブと同じ)
 const accTop: React.CSSProperties = { position: 'sticky', top: 'env(safe-area-inset-top, 0px)', zIndex: 3, background: 'var(--kw-bg)', boxShadow: '0 -80px 0 0 var(--kw-bg)' };
 const accBar: React.CSSProperties = { position: 'sticky', bottom: 0, background: 'linear-gradient(to top, var(--kw-bg) 70%, transparent)', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))', zIndex: 2 };
+// PCの表の件名の前に小さく出す番号（「No.12」。番号が無ければ何も出さない）
+const expenseNumberPrefix = (expense: { request_number?: number | null }) => {
+  const label = formatExpenseNumber(expense.request_number);
+  return label ? <span className="kw-num" style={{ color: 'var(--kw-sub)', fontWeight: 600, marginRight: 8 }}>{label}</span> : null;
+};
+
 const accKv = (label: string, value: React.ReactNode) => (
   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, fontSize: 15 }}>
     <span style={{ color: 'var(--kw-sub)', flex: 'none' }}>{label}</span>
@@ -358,6 +368,9 @@ export function AccountingManagement({
   const [deletingCategoryId, setDeletingCategoryId] = useState<string | null>(null);
   // 支出伺い詳細でのカテゴリ変更中
   const [updatingExpenseCategory, setUpdatingExpenseCategory] = useState(false);
+  // 支出伺いの番号を直す窓
+  const [showExpenseNumberDialog, setShowExpenseNumberDialog] = useState(false);
+  const [savingExpenseNumber, setSavingExpenseNumber] = useState(false);
   // 予算項目詳細の支出伺い一覧のカテゴリ絞り込み（'all' | 'none' | カテゴリID）
   const [detailCategoryFilter, setDetailCategoryFilter] = useState<string>('all');
 
@@ -953,6 +966,34 @@ export function AccountingManagement({
       alert('カテゴリの変更に失敗しました');
     } finally {
       setUpdatingExpenseCategory(false);
+    }
+  };
+
+  // 支出伺いの番号の変更（管理者・会計担当）。ほかの伺いと同じ番号にもできる
+  const handleChangeExpenseNumber = async (expenseId: string, requestNumber: number) => {
+    setSavingExpenseNumber(true);
+    try {
+      const response = await authedFetch(`${apiBase}/expenses/${expenseId}/number`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ requestNumber }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        alert(result.error || '番号の変更に失敗しました');
+        return;
+      }
+      const next = typeof result.expense?.request_number === 'number' ? result.expense.request_number : requestNumber;
+      const apply = (e: ExpenseRequest) => (e.id === expenseId ? { ...e, request_number: next } : e);
+      setSelectedExpense(prev => (prev ? apply(prev) : prev));
+      setDetailExpenses(prev => prev.map(apply));
+      setSearchData(prev => (prev ? { ...prev, expenses: prev.expenses.map(apply) } : prev));
+      setShowExpenseNumberDialog(false);
+    } catch (error) {
+      console.error('Change expense number error:', error);
+      alert('番号の変更に失敗しました');
+    } finally {
+      setSavingExpenseNumber(false);
     }
   };
 
@@ -2882,7 +2923,7 @@ export function AccountingManagement({
           const remaining = expenseRemaining(expense);
           return (
             <tr key={expense.id} role="button" tabIndex={0} onClick={() => openExpenseDetail(expense)} onKeyDown={(e) => { if (e.key === 'Enter') openExpenseDetail(expense); }}>
-              <td className="is-grow"><b className="kw-ellip" style={{ display: 'block' }}>{expense.title}</b></td>
+              <td className="is-grow"><b className="kw-ellip" style={{ display: 'block' }}>{expenseNumberPrefix(expense)}{expense.title}</b></td>
               {withBudget && <td><span className="kw-ellip" style={{ display: 'block', maxWidth: 160 }}>{expense.budget_item_name}</span></td>}
               {!withBudget && <td>{cat && <CategoryChip name={cat.name} color={cat.color} />}</td>}
               <td className="is-nowrap">{expense.created_by_name}</td>
@@ -3009,7 +3050,7 @@ export function AccountingManagement({
                           <button key={expense.id} type="button" className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => openExpenseDetail(expense)}>
                             <span className="kw-row-main">
                               <b className="kw-ellip">{expense.title}</b>
-                              <span className="kw-ellip">{expense.budget_item_name} / {expense.created_by_name}</span>
+                              <span className="kw-ellip">{formatExpenseNumber(expense.request_number) ? `${formatExpenseNumber(expense.request_number)} ・ ` : ''}{expense.budget_item_name} / {expense.created_by_name}</span>
                             </span>
                             <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4, flex: 'none' }}>
                               <b className="kw-num">{formatCurrency(expense.amount)}</b>
@@ -3504,7 +3545,7 @@ export function AccountingManagement({
                         const remaining = expenseRemaining(expense);
                         return (
                           <tr key={expense.id} role="button" tabIndex={0} onClick={() => openExpenseDetail(expense)} onKeyDown={(e) => { if (e.key === 'Enter') openExpenseDetail(expense); }}>
-                            <td><b style={{ overflowWrap: 'anywhere' }}>{expense.title}</b></td>
+                            <td><b style={{ overflowWrap: 'anywhere' }}>{expenseNumberPrefix(expense)}{expense.title}</b></td>
                             <td>{cat && <CategoryChip name={cat.name} color={cat.color} />}</td>
                             <td style={{ whiteSpace: 'nowrap' }}>{expense.created_by_name}</td>
                             <td style={{ whiteSpace: 'nowrap' }}>{formatDate(expense.created_at)}</td>
@@ -3524,7 +3565,7 @@ export function AccountingManagement({
                     <button key={expense.id} type="button" className="kw-row" style={{ width: '100%', textAlign: 'left', alignItems: 'flex-start', paddingTop: 14, paddingBottom: 14 }} onClick={() => openExpenseDetail(expense)}>
                       <span className="kw-row-main" style={{ gap: 3 }}>
                         <b style={{ overflowWrap: 'anywhere' }}>{expense.title}</b>
-                        <span>{expense.created_by_name} ・ {formatDate(expense.created_at)}</span>
+                        <span>{formatExpenseNumber(expense.request_number) ? `${formatExpenseNumber(expense.request_number)} ・ ` : ''}{expense.created_by_name} ・ {formatDate(expense.created_at)}</span>
                         {cat && <span style={{ marginTop: 3, display: 'flex' }}><CategoryChip name={cat.name} color={cat.color} /></span>}
                       </span>
                       <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4, flex: 'none' }}>
@@ -3658,6 +3699,7 @@ export function AccountingManagement({
           <>
             <header className="pc-accws-ph is-detail">
               {expenseStatusBadge(selectedExpense)}
+              {formatExpenseNumber(selectedExpense.request_number) && <span className="kw-num" style={{ color: 'var(--kw-sub)', fontWeight: 700, flex: 'none' }}>{formatExpenseNumber(selectedExpense.request_number)}</span>}
               <h2 className="kw-ellip">{selectedExpense.title}</h2>
               {detailLoading && <Loader2 className="animate-spin" style={{ width: 16, height: 16, color: 'var(--kw-sub)', flex: 'none' }} />}
               <span style={{ flex: 1 }} />
@@ -3695,6 +3737,7 @@ export function AccountingManagement({
               <>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   {expenseStatusBadge(selectedExpense)}
+                  {formatExpenseNumber(selectedExpense.request_number) && <span className="kw-num" style={{ color: 'var(--kw-sub)', fontWeight: 700, fontSize: 14 }}>{formatExpenseNumber(selectedExpense.request_number)}</span>}
                   {detailLoading && <Loader2 className="animate-spin" style={{ width: 16, height: 16, color: 'var(--kw-sub)' }} />}
                 </div>
                 <h2 style={{ fontSize: 20, fontWeight: 700, lineHeight: 1.4, overflowWrap: 'anywhere' }}>{selectedExpense.title}</h2>
@@ -3702,6 +3745,23 @@ export function AccountingManagement({
               </>
             )}
             <div style={isPc ? { display: 'flex', flexDirection: 'column', gap: 12 } : { display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 14, borderTop: '1px solid var(--kw-line)' }}>
+              {/* 番号（団体・年度ごとの連番）。会計担当・管理者は押して直せる（ほかの伺いと同じ番号にもできる） */}
+              {(selectedExpense.request_number != null || canManage) && (
+                canManage ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowExpenseNumberDialog(true)}
+                    aria-label={`番号を変更（今は${formatExpenseNumber(selectedExpense.request_number) || '番号なし'}）`}
+                    style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16, fontSize: 15, width: '100%', textAlign: 'left', background: 'none', border: 0, padding: 0, color: 'inherit', font: 'inherit', cursor: 'pointer' }}
+                  >
+                    <span style={{ color: 'var(--kw-sub)', flex: 'none' }}>番号</span>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                      <b className="kw-num" style={{ fontWeight: 600 }}>{formatExpenseNumber(selectedExpense.request_number) || '—'}</b>
+                      <ChevronRight style={{ width: 18, height: 18, color: '#A3A9B5', flex: 'none' }} />
+                    </span>
+                  </button>
+                ) : accKv('番号', formatExpenseNumber(selectedExpense.request_number))
+              )}
               {accKv('支出項目', selectedExpense.budget_item_name || '—')}
               {/* カテゴリ（ラベル）。管理者・会計担当・申請者本人は変更できる */}
               {(() => {
@@ -4085,6 +4145,13 @@ export function AccountingManagement({
             </div>
           </div>
         , document.body)}
+        <ExpenseNumberDialog
+          isOpen={showExpenseNumberDialog}
+          currentNumber={selectedExpense.request_number}
+          saving={savingExpenseNumber}
+          onSave={(n) => handleChangeExpenseNumber(selectedExpense.id, n)}
+          onCancel={() => { if (!savingExpenseNumber) setShowExpenseNumberDialog(false); }}
+        />
       </div>
     );
     if (!isPc) return detailRoot;
@@ -4105,7 +4172,7 @@ export function AccountingManagement({
             return (
               <button key={expense.id} type="button" className={`pc-accws-b${on ? ' is-on' : ''}`} aria-current={on ? 'true' : undefined} onClick={() => { if (!on) openExpenseDetail(expense, true); }}>
                 <span className="pc-accws-b-top"><b>{expense.title}</b><em className="kw-num">{formatCurrency(expense.amount)}</em></span>
-                <span className="pc-accws-b-sub">{expenseStatusBadge(on ? selectedExpense : expense)}<span>{expense.created_by_name} ・ {formatDate(expense.created_at)}</span></span>
+                <span className="pc-accws-b-sub">{expenseStatusBadge(on ? selectedExpense : expense)}<span>{formatExpenseNumber((on ? selectedExpense : expense).request_number) ? `${formatExpenseNumber((on ? selectedExpense : expense).request_number)} ・ ` : ''}{expense.created_by_name} ・ {formatDate(expense.created_at)}</span></span>
               </button>
             );
           })}

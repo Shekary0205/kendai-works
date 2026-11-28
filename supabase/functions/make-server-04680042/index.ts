@@ -19336,6 +19336,76 @@ app.patch('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/
   }
 });
 
+// 8b2. PATCH /accounting/:organizationId/expenses/:expenseId/number — 支出伺いの番号の変更（会計担当・管理者）
+//   body: { requestNumber: number }（1〜99999 の整数）
+//   番号は印刷した支出伺いを提出する単位に合わせるためのもので、ほかの伺いと同じ番号にもできる。
+//   金額や承認には関係しないので、どの状態でも変えられ、版番号（revision）も進めない。
+//   ⚠️ request_number 列は migration 061 で追加。Edge デプロイより前に適用すること。
+app.patch('/make-server-04680042/accounting/:organizationId/expenses/:expenseId/number', async (c) => {
+  const organizationId = c.req.param('organizationId');
+  const expenseId = c.req.param('expenseId');
+  const accessToken = c.req.header('Authorization')?.split(' ')[1];
+
+  if (!accessToken) {
+    return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+  }
+
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  );
+
+  const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
+  if (authError || !user) {
+    return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+  }
+
+  const { data: membership } = await supabase
+    .from('organization_members')
+    .select('role')
+    .eq('user_id', user.id)
+    .eq('organization_id', organizationId)
+    .single();
+
+  if (!membership) {
+    return c.json({ error: '権限がありません' }, 403);
+  }
+  if (membership.role !== 'admin' && membership.role !== 'accountant') {
+    return c.json({ error: '番号を変えられるのは会計担当または管理者だけです' }, 403);
+  }
+
+  try {
+    let body: any = null;
+    try { body = await c.req.json(); } catch { /* body なし */ }
+    const raw = body?.requestNumber;
+    const requestNumber = typeof raw === 'string' ? Number(raw.normalize('NFKC').trim()) : Number(raw);
+    if (raw === null || raw === undefined || raw === '' || !Number.isInteger(requestNumber) || requestNumber < 1 || requestNumber > 99999) {
+      return c.json({ error: '番号は 1 から 99999 までの数字で入力してください' }, 400);
+    }
+
+    if (!UUID_PATTERN.test(expenseId)) {
+      return c.json({ error: '支出伺いが見つかりません' }, 404);
+    }
+    const { data: updated, error: updateError } = await supabase
+      .from('expense_requests')
+      .update({ request_number: requestNumber, updated_at: new Date().toISOString() })
+      .eq('id', expenseId)
+      .eq('organization_id', organizationId)
+      .select('id, request_number')
+      .maybeSingle();
+
+    if (updateError) throw updateError;
+    if (!updated) {
+      return c.json({ error: '支出伺いが見つかりません' }, 404);
+    }
+
+    return c.json({ success: true, expense: { id: updated.id, request_number: Number(updated.request_number) } });
+  } catch (error) {
+    console.error('Expense number change error:', error);
+    return c.json({ error: '番号の変更に失敗しました' }, 500);
+  }
+});
+
 // 8c. PUT /accounting/:organizationId/expenses/:expenseId — 支出伺いの編集・再提出（会計担当・管理者のみ）
 //   body: { budgetItemId, title, items, paymentMethod, categoryId, checkBudget, confirmOverBudget }（登録 POST と同じ形）
 //   保存すると常に再提出扱い: 承認待ち(pending)に戻し、承認・却下の記録と業務フロー（印刷〜受取）をリセットする。

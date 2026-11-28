@@ -23,4 +23,16 @@ describe('matchesExpenseSearch', () => {
   it('未設定の項目があっても落ちない', () => {
     expect(matchesExpenseSearch({ title: 'a' }, 'b')).toBe(false);
   });
+  it('番号（12 / No.12 / ＃１２）でも探せる', () => {
+    const numbered = { ...expense, request_number: 12 };
+    expect(matchesExpenseSearch(numbered, '12')).toBe(true);
+    expect(matchesExpenseSearch(numbered, 'No.12')).toBe(true);
+    expect(matchesExpenseSearch(numbered, 'ｎｏ１２')).toBe(true);
+    expect(matchesExpenseSearch(numbered, '＃１２ 山田')).toBe(true);
+    expect(matchesExpenseSearch(numbered, 'No.1')).toBe(false);
+    expect(matchesExpenseSearch(numbered, '13')).toBe(false);
+  });
+  it('件名にある数字は番号と違っても当たる', () => {
+    expect(matchesExpenseSearch({ title: '2026 文化祭', request_number: 3 }, '2026')).toBe(true);
+  });
 });
