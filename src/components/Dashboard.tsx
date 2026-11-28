@@ -37,9 +37,10 @@ import {
   fetchSWR,
   endpoints,
   getCached,
+  writeCache,
   subscribeToCacheUpdate,
 } from '../utils/dataCache';
-import { profileEndpoint, profileSetupMissing, type ProfileSetupItem } from '../utils/profileSetup';
+import { profileEndpoint, lineStatusEndpoint, profileSetupMissing, pendingGradePromotion, type ProfileSetupItem, type GradePromotion } from '../utils/profileSetup';
 import { useDashboardRealtime } from '../hooks/useDashboardRealtime';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { EmojiPickerSheet } from './EmojiPickerSheet';
@@ -131,7 +132,7 @@ export function Dashboard({
   // メンバー管理の「メンバーを招待」から管理者設定を開くときに、最初に出すページ
   const [adminStartPage, setAdminStartPage] = useState<'invite' | null>(null);
   // ホームの「やること」の「プロフィール」から設定を開くときは、最初にプロフィール設定を出す
-  const [settingsStartPage, setSettingsStartPage] = useState<'profile' | null>(null);
+  const [settingsStartPage, setSettingsStartPage] = useState<'profile' | 'line' | null>(null);
   const [inAccountingSub, setInAccountingSub] = useState(false); // 会計で一覧以外の画面を表示中
   const [inCalendarModal, setInCalendarModal] = useState(false); // スケジュール系モーダル表示中
   const [inProjectModal, setInProjectModal] = useState(false); // プロジェクト系モーダル表示中
@@ -507,24 +508,54 @@ export function Dashboard({
 
   const [accountingBadgeCount, setAccountingBadgeCount] = useState(0);
 
-  // 設定が終わっていない項目 (ふりがな未入力など)。設定で保存すると端末の控えが書き換わり、すぐ消える
-  const [profileMissing, setProfileMissing] = useState<ProfileSetupItem[]>(
-    () => profileSetupMissing(getCached<any>(profileEndpoint())?.data),
-  );
+  // プロフィールの登録で済んでいない項目 (ふりがな・学科・学年・LINE連携)。
+  // 設定で保存・連携すると端末の控えが書き換わり、すぐ消える
+  const [profileData, setProfileData] = useState<any>(() => getCached<any>(profileEndpoint())?.data ?? null);
+  const [lineStatus, setLineStatus] = useState<any>(() => getCached<any>(lineStatusEndpoint())?.data ?? null);
+  const profileMissing: ProfileSetupItem[] = useMemo(() => profileSetupMissing(profileData, lineStatus), [profileData, lineStatus]);
+  // 学年が繰り上がったお知らせ (アカウントごとに1回。閉じるとサーバーに「見た」を残す)
+  const [gradePromotion, setGradePromotion] = useState<GradePromotion | null>(null);
+  const gradeSeenRef = useRef<number>(0);
   useEffect(() => {
-    const url = profileEndpoint();
-    const apply = (data: any) => setProfileMissing(profileSetupMissing(data));
-    const unsubscribe = subscribeToCacheUpdate<any>(url, apply);
+    const g = pendingGradePromotion(profileData);
+    setGradePromotion(g && g.year !== gradeSeenRef.current ? g : null);
+  }, [profileData]);
+  const closeGradePromotion = (openProfile: boolean) => {
+    const g = gradePromotion;
+    setGradePromotion(null);
+    if (!g) return;
+    gradeSeenRef.current = g.year;
+    // 端末の控えからも消す (次に開いたときに出し直さない)
+    const cur = getCached<any>(profileEndpoint())?.data;
+    if (cur && typeof cur === 'object') writeCache(profileEndpoint(), { ...cur, gradePromotion: null });
     (async () => {
       try {
         const { data: { session } } = await createClient().auth.getSession();
         if (!session) return;
-        const data = await fetchSWR<any>(url, { headers: { Authorization: `Bearer ${session.access_token}` } });
-        if (data?.success) apply(data);
+        await fetch(endpoints.gradePromotionSeen(), {
+          method: 'POST', headers: { Authorization: `Bearer ${session.access_token}` },
+        });
+      } catch { /* 次に開いたときにもう一度出る */ }
+    })();
+    if (openProfile) { setSettingsStartPage('profile'); setMoreSubView('settings'); }
+  };
+  const inSettings = activeTab === 'more' && moreSubView === 'settings';
+  useEffect(() => {
+    if (inSettings) return;
+    const urls = [profileEndpoint(), lineStatusEndpoint()];
+    const setters = [setProfileData, setLineStatus];
+    const unsubs = urls.map((u, i) => subscribeToCacheUpdate<any>(u, (d) => setters[i](d)));
+    (async () => {
+      try {
+        const { data: { session } } = await createClient().auth.getSession();
+        if (!session) return;
+        const init = { headers: { Authorization: `Bearer ${session.access_token}` } };
+        await Promise.all(urls.map((u, i) => fetchSWR<any>(u, init).then((d) => { if (d?.success) setters[i](d); }).catch(() => {})));
       } catch { /* 取れないときは出さない */ }
     })();
-    return unsubscribe;
-  }, [userId]);
+    return () => unsubs.forEach((f) => f());
+    // 設定を閉じたときにも取り直す (LINE連携などを済ませた直後)
+  }, [userId, inSettings]);
 
   useEffect(() => {
     const fetchAccountingCounts = async () => {
@@ -1445,10 +1476,10 @@ export function Dashboard({
                         <button
                           className="kw-stat"
                           style={{ textAlign: 'left', background: 'var(--kw-surface)', padding: '16px 18px' }}
-                          onClick={() => { setSettingsStartPage('profile'); setMoreSubView('settings'); }}
-                          aria-label={`プロフィールの未入力 ${profileMissing.length}件（${profileMissing.map(i => i.label).join('、')}）`}
+                          onClick={() => { setSettingsStartPage(profileMissing[0].page); setMoreSubView('settings'); }}
+                          aria-label={`プロフィールの登録 ${profileMissing.length}件（${profileMissing.map(i => i.label).join('、')}）`}
                         >
-                          <span>プロフィール未入力</span><b>{profileMissing.length}<small>件</small></b>
+                          <span>プロフィールの登録</span><b>{profileMissing.length}<small>件</small></b>
                         </button>
                       )}
                     </div>
@@ -1861,6 +1892,16 @@ export function Dashboard({
       </div>
 
       {/* モーダル類 */}
+      <ConfirmDialog
+        isOpen={!!gradePromotion}
+        title="学年が繰り上がりました"
+        message={gradePromotion ? `${gradePromotion.year}年度になったので、学年を${gradePromotion.from ? `${gradePromotion.from}年から` : ''}${gradePromotion.to}年にしました。` : ''}
+        confirmText="プロフィールを見る"
+        cancelText="閉じる"
+        danger={false}
+        onConfirm={() => closeGradePromotion(true)}
+        onCancel={() => closeGradePromotion(false)}
+      />
       <ConfirmDialog
         isOpen={showLogoutConfirm}
         title="ログアウト確認"

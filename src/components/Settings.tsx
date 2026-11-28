@@ -76,7 +76,7 @@ interface SettingsProps {
   fiscalLabel?: string;
   /** 開いたときに最初に出すページ（管理者設定: メンバー管理の「メンバーを招待」から /
    *  通常の設定: ホームの「やること」の「プロフィール」から） */
-  initialPage?: 'invite' | 'profile' | null;
+  initialPage?: 'invite' | 'profile' | 'line' | null;
   onInitialPageUsed?: () => void;
 }
 
@@ -650,7 +650,7 @@ export function Settings({
         setNameKana(savedKana);
         // ホームの「やること」からふりがな未入力をすぐ消す
         const cur = getCached<any>(profileEndpoint())?.data;
-        writeCache(profileEndpoint(), { ...(cur && typeof cur === 'object' ? cur : {}), name: result.name || userName.trim(), nameKana: savedKana });
+        writeCache(profileEndpoint(), { ...(cur && typeof cur === 'object' ? cur : {}), name: result.name || userName.trim(), nameKana: savedKana, faculty, department, grade });
         if (onProfileUpdated) {
           onProfileUpdated(result.name, result.profileImageUrl);
         }

@@ -5,6 +5,8 @@ import { projectId } from '../utils/supabase/info';
 import { kwToast } from '../utils/kwToast';
 import { ConfirmDialog } from './ConfirmDialog';
 import { isNativeApp } from '../utils/calendarExport';
+import { writeCache } from '../utils/dataCache';
+import { lineStatusEndpoint } from '../utils/profileSetup';
 
 const API = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/line`;
 
@@ -83,6 +85,8 @@ export function LineLinkSettings({ bodyStyle }: { bodyStyle?: React.CSSPropertie
     try {
       const s = await call<LineStatus>('/status');
       setStatus(s);
+      // ホームの「やること」(プロフィールの登録) が連携の状態をすぐ反映できるよう、端末の控えも書き換える
+      writeCache(lineStatusEndpoint(), s);
       setLoadError(false);
       if (s.linked && !linkedRef.current && code) kwToast('LINEと連携しました');
       linkedRef.current = s.linked;

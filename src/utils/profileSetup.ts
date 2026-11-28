@@ -42,25 +42,58 @@ export function compareMemberName(
   return va.localeCompare(vb, 'ja') || String(a.name || '').localeCompare(String(b.name || ''), 'ja');
 }
 
+/** LINE連携の状態 (GET /line/status の結果)。設定 > LINE連携 を開くと書き換わる */
+export const lineStatusEndpoint = () => endpoints.lineStatus();
+
 export interface ProfileForSetup {
   nameKana?: string | null;
+  faculty?: string | null;
+  department?: string | null;
+  grade?: string | null;
+}
+
+export interface LineStatusForSetup {
+  configured?: boolean;
+  linked?: boolean;
 }
 
 export interface ProfileSetupItem {
-  key: 'nameKana';
+  key: 'nameKana' | 'department' | 'grade' | 'line';
   label: string;
+  /** 押したときに開く設定のページ */
+  page: 'profile' | 'line';
 }
 
 /**
- * 設定が終わっていない項目。ホームの「やること」に件数を出し、押すとプロフィール設定を開く。
- * 項目を増やすときはここに足す (どれを出すかはシェカリさんと相談して決める)。
- * サーバーが古くて nameKana を返さないとき (フィールドが無い) は数えない。
+ * プロフィールの登録で、まだ済んでいない項目。ホームの「やること」に「プロフィールの登録」として件数を出す。
+ * 項目を増やすときはここに足す。
+ * - ふりがな: サーバーが古くて nameKana を返さないとき (フィールドが無い) は数えない
+ * - LINE連携: 連携の状態が取れて、LINE連携が使える (configured) ときだけ数える
  */
-export function profileSetupMissing(profile: ProfileForSetup | null | undefined): ProfileSetupItem[] {
-  if (!profile || typeof profile !== 'object') return [];
+export function profileSetupMissing(
+  profile: ProfileForSetup | null | undefined,
+  line?: LineStatusForSetup | null,
+): ProfileSetupItem[] {
   const items: ProfileSetupItem[] = [];
-  if ('nameKana' in profile && !String(profile.nameKana ?? '').trim()) {
-    items.push({ key: 'nameKana', label: 'ふりがな' });
+  if (profile && typeof profile === 'object') {
+    const empty = (v: unknown) => !String(v ?? '').trim();
+    if ('nameKana' in profile && empty(profile.nameKana)) items.push({ key: 'nameKana', label: 'ふりがな', page: 'profile' });
+    if (empty(profile.department)) items.push({ key: 'department', label: empty(profile.faculty) ? '学部・学科' : '学科', page: 'profile' });
+    if (empty(profile.grade)) items.push({ key: 'grade', label: '学年', page: 'profile' });
   }
+  if (line && line.configured && line.linked === false) items.push({ key: 'line', label: 'LINE連携', page: 'line' });
   return items;
+}
+
+export interface GradePromotion {
+  year: number;
+  from: string;
+  to: string;
+}
+
+/** まだ見ていない「学年が繰り上がりました」(GET /users/profile の gradePromotion) */
+export function pendingGradePromotion(profile: any): GradePromotion | null {
+  const g = profile?.gradePromotion;
+  if (!g || typeof g !== 'object' || !g.year || !g.to) return null;
+  return { year: Number(g.year), from: String(g.from || ''), to: String(g.to) };
 }
