@@ -123,6 +123,11 @@ type WorkflowStageKey = 'awaiting_print' | 'awaiting_seal' | 'sealed' | 'submitt
 // 印刷待ち→押印待ち→押印済み→提出済み→受取済み（支出伺いの承認時に自動で「印刷待ち」になる）
 // 受取済みになるとステータス表示は「買い出し中」になり、決算終了で決算承認待ち→決算済みへ進む。
 // 最後の「決算報告提出済み」は決算承認後（決算済み）に、決算報告書を大学へ提出したら設定する。
+// 振込で支払うときは、大学の経理課が振り込むときの手数料（固定額）を内訳の1行として自動で付ける
+const TRANSFER_FEE_NAME = '振込手数料';
+const TRANSFER_FEE_AMOUNT = 770;
+const isTransferFeeRow = (item: { name: string }) => item.name.trim() === TRANSFER_FEE_NAME;
+
 const WORKFLOW_STAGES: { key: WorkflowStageKey; label: string }[] = [
   { key: 'awaiting_print', label: '印刷待ち' },
   { key: 'awaiting_seal', label: '押印待ち' },
@@ -1573,7 +1578,10 @@ export function AccountingManagement({
 
   // 決算承認 / 却下（決算報告をした本人以外の管理者・会計）
   const handleSettlementReview = async (expenseId: string, action: 'approve' | 'reject') => {
-    if (action === 'reject' && !window.confirm('この決算を取り消しますか？取り消すと「買い出し中」に戻り、買い出し記録を修正してもう一度「決算終了」を行う必要があります。')) {
+    const rejectMessage = selectedExpense?.payment_method === 'transfer'
+      ? 'この決算を取り消しますか？取り消すと決算前に戻り、領収書を確かめてもう一度「決算終了」を行う必要があります。'
+      : 'この決算を取り消しますか？取り消すと「買い出し中」に戻り、買い出し記録を修正してもう一度「決算終了」を行う必要があります。';
+    if (action === 'reject' && !window.confirm(rejectMessage)) {
       return;
     }
     setSettling(true);
@@ -2084,6 +2092,9 @@ export function AccountingManagement({
   const expenseRemaining = (e: ExpenseRequest): number | null => {
     const amount = Number(e.amount) || 0;
     if (e.status === 'settlement_pending') {
+      // 振込は買い出しがなく、決算額は予定額そのものなので、決算前の残金は出さない
+      const hasPurchases = (e.purchase_total != null && Number(e.purchase_total) > 0) || (e.purchases || []).length > 0;
+      if (e.payment_method === 'transfer' && !hasPurchases) return null;
       const used = e.purchase_total != null
         ? Number(e.purchase_total)
         : (e.purchases || []).reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
@@ -2130,7 +2141,8 @@ export function AccountingManagement({
     }
     if (expense.status !== 'settlement_pending') return statusBadge(expense.status);
     if (expense.workflow_stage === 'received') {
-      return <span className="kw-pill is-ok">買い出し中</span>;
+      // 振込は経理課が支払うので買い出しはなく、領収書を登録して決算する
+      return <span className="kw-pill is-ok">{expense.payment_method === 'transfer' ? '領収書待ち' : '買い出し中'}</span>;
     }
     // 段階未設定（旧データ）はフローの先頭「印刷待ち」として扱う
     const label = workflowStageIndex(expense.workflow_stage) >= 0 ? WORKFLOW_STAGES[workflowStageIndex(expense.workflow_stage)].label : '印刷待ち';
@@ -2185,6 +2197,21 @@ export function AccountingManagement({
 
   const addExpenseItem = () => {
     setExpenseItems([...expenseItems, { name: '', unitPrice: '', quantity: '1', note: '' }]);
+  };
+
+  // 支払方法の切り替え: 振込にしたら振込手数料の行を最後に足し、ほかの方法に戻したらその行を外す。
+  // 行は普通の内訳と同じなので、金額の修正や削除もできる（振込先が複数あるときは手で行を足す）
+  const changeExpensePaymentMethod = (method: 'cash' | 'transfer' | 'remittance') => {
+    if (method === expensePaymentMethod) return;
+    setExpensePaymentMethod(method);
+    if (method === 'transfer') {
+      if (!expenseItems.some(isTransferFeeRow)) {
+        setExpenseItems([...expenseItems, { name: TRANSFER_FEE_NAME, unitPrice: String(TRANSFER_FEE_AMOUNT), quantity: '1', note: '' }]);
+      }
+    } else if (expensePaymentMethod === 'transfer') {
+      const rest = expenseItems.filter(item => !isTransferFeeRow(item));
+      setExpenseItems(rest.length > 0 ? rest : [{ name: '', unitPrice: '', quantity: '1', note: '' }]);
+    }
   };
 
   const removeExpenseItem = (index: number) => {
@@ -2468,7 +2495,9 @@ export function AccountingManagement({
       const settledAmount = Number(expense.settled_amount ?? expense.amount) || 0;
       const rows: { store: string; amount: number; note: string }[] = (expense.purchases || []).length > 0
         ? (expense.purchases || []).map(p => ({ store: p.note || '', amount: Number(p.amount) || 0, note: '' }))
-        : [{ store: '', amount: settledAmount, note: '買い出し記録なし' }];
+        : [expense.payment_method === 'transfer'
+          ? { store: '振込', amount: settledAmount, note: '' }
+          : { store: '', amount: settledAmount, note: '買い出し記録なし' }];
       const totalPages = getExcelPageCount(rows.length, KPAL_SETTLEMENT_ITEMS_PER_PAGE);
 
       const sheets: any[] = [ws];
@@ -3265,11 +3294,14 @@ export function AccountingManagement({
                 { value: 'transfer' as const, label: '振込' },
                 { value: 'remittance' as const, label: '送金' },
               ]).map((method) => (
-                <button key={method.value} type="button" className={expensePaymentMethod === method.value ? 'is-on' : ''} aria-pressed={expensePaymentMethod === method.value} onClick={() => setExpensePaymentMethod(method.value)}>
+                <button key={method.value} type="button" className={expensePaymentMethod === method.value ? 'is-on' : ''} aria-pressed={expensePaymentMethod === method.value} onClick={() => changeExpensePaymentMethod(method.value)}>
                   {method.label}
                 </button>
               ))}
             </div>
+            {expensePaymentMethod === 'transfer' && (
+              <p className="kw-sub" style={{ padding: '6px 4px 0' }}>振込手数料 {formatCurrency(TRANSFER_FEE_AMOUNT)} が内訳に付きます</p>
+            )}
           </div>
 
           {/* 内訳 */}
@@ -3577,6 +3609,11 @@ export function AccountingManagement({
     const canDecideDelete = isAdmin && selectedExpense.status === 'delete_requested';
     const settleChange = Math.max(0, purchaseRemaining);
     const noPurchases = purchases.length === 0;
+    // 振込: 経理課が振り込むので買い出し記録は使わず、領収書を登録して決算する（決算額は予定額、お釣りなし）。
+    // 以前に買い出し記録を付けた振込の伺いは、従来どおり買い出し記録で決算する
+    const isTransferFlow = selectedExpense.payment_method === 'transfer' && noPurchases;
+    const canEditTransferReceipts = isTransferFlow && canEditPurchase;
+    const settleBlocked = isTransferFlow ? expenseReceipts.length === 0 : noPurchases;
     const thumb = (r: { id: string; url?: string | null; file_name: string }, size: number, onDelete?: () => void, busy?: boolean) => (
       <div key={r.id} style={{ position: 'relative', width: size, height: size, flex: 'none' }}>
         <a href={r.url || '#'} target="_blank" rel="noopener noreferrer" style={{ display: 'grid', placeItems: 'center', width: size, height: size, borderRadius: 12, overflow: 'hidden', background: 'var(--kw-soft)', color: 'var(--kw-sub)' }}>
@@ -3601,7 +3638,8 @@ export function AccountingManagement({
                 <div className="kw-sec-h"><h2>業務フロー</h2></div>
                 <div className="kw-card" style={{ gap: 0, paddingBottom: 6 }}>
                   <div className="kw-steps">
-                    {WORKFLOW_STAGES.map((s, i) => {
+                    {WORKFLOW_STAGES.map((stage, i) => {
+                      const s = isTransferFlow && stage.key === 'received' ? { ...stage, label: '受取済み' } : stage;
                       const isReportStep = i === REPORT_SUBMITTED_INDEX;
                       const reached = curIdx >= i;
                       const current = curIdx === i;
@@ -3824,7 +3862,27 @@ export function AccountingManagement({
           {!isPc && flowSection}
 
           {/* 途中決算（買い出し記録）: 決算待ちの間、複数回の買い出しを記録して残金を把握する */}
-          {(selectedExpense.status === 'settlement_pending' || purchases.length > 0) && (
+          {/* 振込: 領収書を登録して決算する（買い出し記録は使わない） */}
+          {canEditTransferReceipts && (
+            <section className="kw-sec">
+              <div className="kw-sec-h"><h2>領収書</h2></div>
+              <div className="kw-card" style={{ gap: 10 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                  {expenseReceipts.map(r => thumb(r, 64, () => handleDeleteReceipt(r.id), deletingReceiptId === r.id || addingReceipt))}
+                  <button type="button" disabled={addingReceipt} aria-label="領収書を追加" onClick={() => addReceiptFileRef.current?.click()} style={{ width: 64, height: 64, borderRadius: 12, background: 'var(--kw-soft)', color: 'var(--kw-sub)', display: 'grid', placeItems: 'center' }}>
+                    {addingReceipt ? <Loader2 className="animate-spin" style={{ width: 22, height: 22 }} /> : <ImagePlus style={{ width: 22, height: 22 }} />}
+                  </button>
+                  <button type="button" disabled={addingReceipt} aria-label="カメラで領収書を追加" onClick={() => addReceiptCameraRef.current?.click()} style={{ width: 64, height: 64, borderRadius: 12, background: 'var(--kw-soft)', color: 'var(--kw-sub)', display: 'grid', placeItems: 'center' }}>
+                    <Camera style={{ width: 22, height: 22 }} />
+                  </button>
+                </div>
+                <input ref={addReceiptFileRef} type="file" accept="image/*" multiple hidden onChange={handleAddReceipt} />
+                <input ref={addReceiptCameraRef} type="file" accept="image/*" capture="environment" hidden onChange={handleAddReceipt} />
+              </div>
+            </section>
+          )}
+
+          {!isTransferFlow && (selectedExpense.status === 'settlement_pending' || purchases.length > 0) && (
             <section className="kw-sec">
               <div className="kw-sec-h">
                 <h2>買い出し記録</h2>
@@ -3944,7 +4002,7 @@ export function AccountingManagement({
           )}
 
           {/* 領収書（表示のみ）: 買い出し記録・決算で登録された領収書をまとめて表示。追加は買い出し記録/決算から行う */}
-          {selectedExpense.receipts && selectedExpense.receipts.length > 0 && (
+          {!canEditTransferReceipts && selectedExpense.receipts && selectedExpense.receipts.length > 0 && (
             <div className="kw-group">
               <button type="button" className="kw-row" style={{ width: '100%', textAlign: 'left' }} aria-expanded={showReceipts} onClick={() => setShowReceipts(!showReceipts)}>
                 <Receipt style={{ width: 20, height: 20, color: 'var(--kw-sub)', flex: 'none' }} />
@@ -4067,7 +4125,17 @@ export function AccountingManagement({
                 <h2 style={{ flex: 1 }}>決算終了の確認</h2>
                 <button className="kw-icon-btn" style={{ background: 'var(--kw-soft)' }} aria-label="閉じる" onClick={settleModal.requestClose}><X /></button>
               </div>
-              {noPurchases ? (
+              {isTransferFlow ? (
+                expenseReceipts.length === 0 ? (
+                  <div className="kw-note"><AlertTriangle />領収書を登録してください</div>
+                ) : (
+                  <div className="kw-card" style={{ background: 'var(--kw-soft)', gap: 12 }}>
+                    {accKv('支払方法', '振込')}
+                    {accKv('決算額', formatCurrency(selectedExpense.amount))}
+                    {accKv('領収書', `${expenseReceipts.length}件`)}
+                  </div>
+                )
+              ) : noPurchases ? (
                 <div className="kw-note"><AlertTriangle />買い出し記録がありません</div>
               ) : (
                 <div className="kw-card" style={{ background: 'var(--kw-soft)', gap: 12 }}>
@@ -4078,7 +4146,7 @@ export function AccountingManagement({
                   {purchaseRemaining < 0 && accKv('予定額からの超過', <span style={{ color: 'var(--kw-ng)' }}>{formatCurrency(-purchaseRemaining)}</span>)}
                 </div>
               )}
-              <button className="kw-btn is-primary is-block" onClick={() => handleSettle(selectedExpense.id)} disabled={settling || noPurchases}>
+              <button className="kw-btn is-primary is-block" onClick={() => handleSettle(selectedExpense.id)} disabled={settling || settleBlocked}>
                 {settling ? <Loader2 className="animate-spin" /> : <CheckCircle2 />}
                 {settling ? '処理中...' : '決算を終了して承認待ちにする'}
               </button>
