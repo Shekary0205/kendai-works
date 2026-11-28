@@ -73,7 +73,13 @@ export function PasswordResetForm({ onSwitchToLogin }: PasswordResetFormProps) {
               </div>
               <input
                 id="reset-email"
+                name="email"
                 type="email"
+                autoComplete="username"
+                inputMode="email"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 className="kw-input"

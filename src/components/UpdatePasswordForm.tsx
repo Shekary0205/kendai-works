@@ -104,7 +104,9 @@ export function UpdatePasswordForm({ onSwitchToLogin }: UpdatePasswordFormProps)
               </div>
               <input
                 id="new-password"
+                name="new-password"
                 type="password"
+                autoComplete="new-password"
                 value={password}
                 onChange={(e) => handleChange('password', e.target.value)}
                 className="kw-input"
@@ -125,7 +127,9 @@ export function UpdatePasswordForm({ onSwitchToLogin }: UpdatePasswordFormProps)
               </div>
               <input
                 id="confirm-new-password"
+                name="confirm-new-password"
                 type="password"
+                autoComplete="new-password"
                 value={confirmPassword}
                 onChange={(e) => handleChange('confirmPassword', e.target.value)}
                 className="kw-input"
