@@ -41,9 +41,11 @@ const config: CapacitorConfig = {
     PushNotifications: {
       presentationOptions: ['badge', 'sound', 'alert'],
     },
-    StatusBar: {
-      style: 'DARK',
-      backgroundColor: '#3b82f6',
+    // 画面の端 (ステータスバー・ジェスチャーバー) の余白は、アプリ側 (MainActivity) で
+    // 確実に確保する。Capacitor 8 の自動処理は WebView のバージョンで挙動が変わり、
+    // ヘッダーが時計に重なる/上に白い帯が出るなど、画面ごとにばらつくため使わない
+    SystemBars: {
+      insetsHandling: 'disable',
     },
   },
 };

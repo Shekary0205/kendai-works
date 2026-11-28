@@ -62,6 +62,20 @@ export function isStandaloneApp(): boolean {
   } catch { return false; }
 }
 
+/**
+ * Android アプリ (Capacitor の WebView) として開いているか。
+ * アプリでは LINE から戻るときの行き先が、ホーム画面のアプリ (PWA) やブラウザに切り替わり、
+ * アプリの中でログインを終えられないので、「LINEでログイン」を出さない (2026-11-28)
+ */
+export function isNativeAppShell(): boolean {
+  try {
+    const w = window as unknown as { Capacitor?: { getPlatform?: () => string } };
+    const platform = typeof w.Capacitor?.getPlatform === 'function' ? w.Capacitor.getPlatform() : '';
+    if (platform === 'android' || platform === 'ios') return true;
+    return /CapacitorWebView|KendaiWorksApp/i.test(navigator.userAgent || '');
+  } catch { return false; }
+}
+
 export function startLineLogin(config: LineLoginConfig) {
   // state に nonce を入れておく。LINE アプリを経由すると、戻り先が別のブラウザ
   // (ホーム画面のアプリ → Safari など) で開かれ、端末に覚えた値が読めないことがあるため
