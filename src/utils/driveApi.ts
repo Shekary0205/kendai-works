@@ -82,20 +82,6 @@ export async function fetchDriveContent(
   return { blob, name, type };
 }
 
-/** 端末に保存する (中身をページとして開かせないよう、種類は「ただのデータ」にして渡す) */
-export function saveBlobAs(blob: Blob, name: string) {
-  const safe = new Blob([blob], { type: 'application/octet-stream' });
-  const url = URL.createObjectURL(safe);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  a.rel = 'noopener';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-}
-
 /** Google のページで開く (フォームなど、アプリ内で開けないもの)。Google フォームは回答の画面で開く */
 export function openInGoogle(file: DriveFile) {
   let url = file.webViewLink;
