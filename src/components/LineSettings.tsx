@@ -281,65 +281,6 @@ export function LineLinkSettings({ bodyStyle }: { bodyStyle?: React.CSSPropertie
   );
 }
 
-type LineUsage = { configured: boolean; quota: number | null; used: number | null; orgSent: number; members: number; linked: number };
-
-/** 管理者設定 > LINEの送信数 */
-export function LineUsageSettings({ organizationId, bodyStyle }: { organizationId: string; bodyStyle?: React.CSSProperties }) {
-  const [usage, setUsage] = useState<LineUsage | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
-
-  useEffect(() => {
-    let alive = true;
-    call<LineUsage>(`/usage/${encodeURIComponent(organizationId)}`)
-      .then((u) => { if (alive) setUsage(u); })
-      .catch(() => { if (alive) setError(true); })
-      .finally(() => { if (alive) setLoading(false); });
-    return () => { alive = false; };
-  }, [organizationId]);
-
-  const body = bodyStyle || defaultBody;
-  const ratio = usage?.quota && usage.used != null ? Math.min(1, usage.used / usage.quota) : null;
-
-  return (
-    <main className="kw-body" style={body}>
-      {loading ? (
-        <div style={{ display: 'grid', placeItems: 'center', padding: 40 }}><Loader2 className="animate-spin" style={{ width: 24, height: 24, color: 'var(--kw-sub)' }} /></div>
-      ) : error || !usage ? (
-        <div className="kw-note">送信数を読み込めませんでした</div>
-      ) : (
-        <>
-          {!usage.configured && <div className="kw-note">LINE連携は準備中です</div>}
-          <div className="kw-group">
-            <div className="kw-row" style={{ flexWrap: 'wrap', rowGap: 10 }}>
-              <span className="kw-row-main"><b>今月の送信数</b><span>アプリ全体の合計(上限はすべての団体で共有)</span></span>
-              <span className="kw-num" style={{ fontSize: 15, fontWeight: 700 }}>
-                {usage.used ?? '—'}{usage.quota != null ? ` / ${usage.quota}通` : '通'}
-              </span>
-              {ratio != null && (
-                <span role="presentation" style={{ flexBasis: '100%', height: 8, borderRadius: 4, background: 'var(--kw-soft)', overflow: 'hidden' }}>
-                  <span style={{ display: 'block', height: '100%', width: `${ratio * 100}%`, background: ratio >= 0.9 ? 'var(--kw-ng)' : 'var(--kw-p)' }} />
-                </span>
-              )}
-            </div>
-            <div className="kw-row">
-              <span className="kw-row-main"><b>この団体から送った数</b><span>今月</span></span>
-              <span className="kw-num" style={{ fontSize: 15, fontWeight: 700 }}>{usage.orgSent}通</span>
-            </div>
-            <div className="kw-row">
-              <span className="kw-row-main"><b>LINEと連携しているメンバー</b></span>
-              <span className="kw-num" style={{ fontSize: 15, fontWeight: 700 }}>{usage.linked} / {usage.members}人</span>
-            </div>
-          </div>
-          <p className="kw-sub" style={{ fontSize: 13, lineHeight: 1.7, padding: '0 4px' }}>
-            1人に1通送るごとに1通と数えます。上限に達すると、その月はLINEで送れなくなります(アプリの通知は届きます)。
-          </p>
-        </>
-      )}
-    </main>
-  );
-}
-
 type LineGroup = { id: string; name: string; active: boolean; linkedAt: string; members: number | null; linkedByName?: string; canUnlink?: boolean };
 type GroupCode = { code: string; expiresAt: string; configured: boolean };
 
