@@ -129,9 +129,6 @@ export function LoginForm({ onSwitchToRegister, onSwitchToPasswordReset, onLogin
               <LineMark />
               {lineStarting ? 'LINEを開いています...' : 'LINEでログイン'}
             </button>
-            <span className="kw-sub" style={{ fontSize: 12, textAlign: 'center' }}>
-              設定の「LINE連携」を済ませた方が使えます
-            </span>
           </div>
         )}
 
