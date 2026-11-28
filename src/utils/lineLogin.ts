@@ -7,6 +7,7 @@
  * LINE ログインのチャネルが未設定の間は、サーバーが loginEnabled: false を返し、ボタンは出さない。
  */
 import { projectId, publicAnonKey } from './supabase/info';
+import { readPendingInviteToken } from './inviteLink';
 
 const API = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
 const PENDING_KEY = 'kwLineLoginPending';
@@ -53,24 +54,44 @@ export function startLineLogin(config: LineLoginConfig) {
   // state に nonce を入れておく。LINE アプリを経由すると、戻り先が別のブラウザ
   // (ホーム画面のアプリ → Safari など) で開かれ、端末に覚えた値が読めないことがあるため
   const nonce = randomToken();
-  const state = `${randomToken().slice(0, 16)}.${nonce}`;
+  const state = buildLineState(randomToken().slice(0, 16), nonce, readPendingInviteToken());
   try {
     localStorage.setItem(PENDING_KEY, JSON.stringify({ state, nonce, at: Date.now() }));
   } catch { /* 保存できない端末でも、state の nonce で続けられる */ }
   window.location.assign(buildLineAuthorizeUrl(config, state, nonce));
 }
 
+/**
+ * state を作る。招待リンクから来ていれば、招待のトークン (UUID のハイフンを除いた32桁) も入れる。
+ * 戻り先が別のブラウザになっても、そこで団体に参加できるようにするため
+ */
+export function buildLineState(random16: string, nonce: string, inviteToken: string | null): string {
+  const invite = inviteToken && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(inviteToken)
+    ? inviteToken.replace(/-/g, '').toLowerCase()
+    : null;
+  return invite ? `${random16}.${nonce}.${invite}` : `${random16}.${nonce}`;
+}
+
+const STATE_RE = /^[0-9a-f]{16}\.([0-9a-f]{48})(?:\.([0-9a-f]{32}))?$/;
+
 /** state に入れた nonce を取り出す (形が違えば null) */
 export function nonceFromState(state: string | null): string | null {
-  const m = state ? /^[0-9a-f]{16}\.([0-9a-f]{48})$/.exec(state) : null;
+  const m = state ? STATE_RE.exec(state) : null;
   return m ? m[1] : null;
+}
+
+/** state に入れた招待のトークンを取り出す (UUID の形に戻す。無ければ null) */
+export function inviteFromState(state: string | null): string | null {
+  const m = state ? STATE_RE.exec(state) : null;
+  const h = m?.[2];
+  return h ? `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}` : null;
 }
 
 export function isLineLoginCallback(pathname: string): boolean {
   return pathname.replace(/\/+$/, '') === LINE_LOGIN_PATH;
 }
 
-type CallbackResult = { ok: true; tokenHash: string } | { ok: false; message: string | null };
+type CallbackResult = { ok: true; tokenHash: string; inviteToken: string | null } | { ok: false; message: string | null };
 
 /** /line-login に戻ってきたときの処理。成功したらログイン用のトークンを返す */
 export async function completeLineLogin(search: string): Promise<CallbackResult> {
@@ -105,7 +126,7 @@ export async function completeLineLogin(search: string): Promise<CallbackResult>
       body: JSON.stringify({ code, nonce, redirectUri }),
     });
     const data = await res.json().catch(() => null);
-    if (res.ok && typeof data?.tokenHash === 'string') return { ok: true, tokenHash: data.tokenHash };
+    if (res.ok && typeof data?.tokenHash === 'string') return { ok: true, tokenHash: data.tokenHash, inviteToken: inviteFromState(state) };
     return { ok: false, message: data?.error || 'LINEでのログインに失敗しました。もう一度お試しください。' };
   } catch {
     return { ok: false, message: '通信できませんでした。電波の良いところで、もう一度お試しください。' };

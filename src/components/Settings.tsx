@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { buildInviteUrl } from '../utils/inviteLink';
 import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X, Target, Calendar, Trash2, AlertTriangle, Link, Palette, Check, ChevronLeft, ChevronRight, FileText, FileUp, Shield, RefreshCw, Download, CalendarPlus, LayoutGrid, Share, SquarePlus, MoreVertical, MoreHorizontal, Share2, MessageCircle } from 'lucide-react';
 import { APP_URL, APP_SHARE_TEXT, canShareApp, shareApp, openLineShare } from '../utils/shareApp';
 import { useInstallPrompt, promptInstall } from '../utils/installPrompt';
@@ -918,7 +919,7 @@ export function Settings({
         return;
       }
 
-      const linkUrl = `${window.location.origin}${window.location.pathname}?invite=${result.token}`;
+      const linkUrl = buildInviteUrl(result.token);
 
       // リスト更新
       setInviteLinks([
@@ -978,7 +979,7 @@ export function Settings({
         { token: result.token, permanent: true, createdAt: new Date().toISOString() },
         ...prev.filter((l: any) => !l.permanent),
       ]);
-      const linkUrl = `${window.location.origin}${window.location.pathname}?invite=${result.token}`;
+      const linkUrl = buildInviteUrl(result.token);
       const copied = await copyToClipboard(linkUrl);
       if (copied) {
         setCopiedLink(result.token);
@@ -997,7 +998,7 @@ export function Settings({
 
   // 招待リンクのコピー
   const handleCopyLink = async (token: string) => {
-    const linkUrl = `${window.location.origin}${window.location.pathname}?invite=${token}`;
+    const linkUrl = buildInviteUrl(token);
     const copied = await copyToClipboard(linkUrl);
     if (copied) {
       setCopiedLink(token);
@@ -2192,7 +2193,7 @@ export function Settings({
   };
 
   const permanentLink = inviteLinks.find((l: any) => l.permanent);
-  const permUrl = permanentLink ? `${window.location.origin}${window.location.pathname}?invite=${permanentLink.token}` : '';
+  const permUrl = permanentLink ? buildInviteUrl(permanentLink.token) : '';
   const tempLinks = inviteLinks.filter((link: any) => !link.permanent && !(link.expiresAt && new Date(link.expiresAt) < new Date()));
 
   // ホーム画面に追加: 確認を出せるブラウザ(Android・PC の Chrome / Edge)はすぐ出し、
