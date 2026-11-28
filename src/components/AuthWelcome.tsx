@@ -43,16 +43,15 @@ export function AuthWelcome({ onRegister, onLogin }: AuthWelcomeProps) {
       {/* 上: ロゴ (ボタンのすぐ上に寄せる) / 中央: ボタン2つ / 下: 規約のリンク。上と下を同じ高さにしてボタンを画面の真ん中に置く */}
       <div className="kw-auth-welcome-top">
         <AuthBrand />
-        <h2 className="kw-auth-hello">ようこそ</h2>
       </div>
       <div className="kw-auth-choices">
         <button type="button" onClick={onRegister} className="kw-btn is-primary is-block kw-auth-choice">
           <UserPlus />
-          <span><b>新規登録</b><small>はじめての方はこちら</small></span>
+          新規登録
         </button>
         <button type="button" onClick={onLogin} className="kw-btn is-white is-block kw-auth-choice">
           <LogIn />
-          <span><b>ログイン</b><small>アカウントをお持ちの方</small></span>
+          ログイン
         </button>
       </div>
 
