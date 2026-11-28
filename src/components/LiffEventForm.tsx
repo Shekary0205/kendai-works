@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CalendarPlus, CheckCircle, UserCheck } from 'lucide-react';
+import { CalendarPlus, Check, CheckCircle, UserCheck } from 'lucide-react';
 import { projectId, publicAnonKey } from '../utils/supabase/info';
 import { fetchLineLoginConfig } from '../utils/lineLogin';
 import { kwToast } from '../utils/kwToast';
@@ -11,6 +11,7 @@ import { kwToast } from '../utils/kwToast';
  *
  * ?a=attend&e=予定ID で開いたときは出席の画面になる (グループの出席ボタン)。押した人の画面にだけ結果を出し、
  * グループのトークには何も書き込まない。?o=団体ID は登録フォームの団体を選んでおく (グループの「イベント」)。
+ * ?g=グループID は開いたグループ。出席ボタンを送る設定をオンにして、送り先にそのグループだけを選んでおく。
  */
 
 const API = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
@@ -65,6 +66,7 @@ function defaultTimes() {
 }
 
 type Org = { id: string; name: string };
+type LineGroup = { id: string; name: string };
 type Phase = 'loading' | 'ready' | 'done' | 'error' | 'attended' | 'notLinked';
 
 async function postJson(path: string, body: unknown) {
@@ -93,6 +95,12 @@ export function LiffEventForm() {
   const [saved, setSaved] = useState<{ title: string; date: string; startTime: string; endTime: string; org: string } | null>(null);
   const [attendMode, setAttendMode] = useState(() => new URLSearchParams(window.location.search).get('a') === 'attend');
   const [attendTitle, setAttendTitle] = useState('');
+  // 団体ごとの結び付けたLINEグループと、出席ボタンを送るかどうか・送り先
+  const [groupsByOrg, setGroupsByOrg] = useState<Record<string, LineGroup[]>>({});
+  const [fromGroup, setFromGroup] = useState('');
+  const [groupAttend, setGroupAttend] = useState(false);
+  const [groupPick, setGroupPick] = useState<string[]>([]);
+  const lineGroups = groupsByOrg[orgId] || [];
 
   useEffect(() => {
     const prev = document.title;
@@ -142,9 +150,15 @@ export function LiffEventForm() {
         const list: Org[] = Array.isArray(r.data?.organizations) ? r.data.organizations : [];
         if (list.length === 0) return fail('団体に参加していないため、予定を登録できません。');
         if (cancelled) return;
-        setOrgs(list);
+        const groups: Record<string, LineGroup[]> = r.data?.lineGroups && typeof r.data.lineGroups === 'object' ? r.data.lineGroups : {};
         const wanted = params.get('o');
-        setOrgId(list.find((o) => o.id === wanted)?.id || list[0].id);
+        const firstOrg = list.find((o) => o.id === wanted)?.id || list[0].id;
+        const g = params.get('g') || '';
+        setOrgs(list);
+        setGroupsByOrg(groups);
+        setFromGroup(g);
+        setOrgId(firstOrg);
+        applyGroupDefault(firstOrg, groups, g);
         setPhase('ready');
       } catch {
         fail('通信できませんでした。電波の良いところで、開き直してください。');
@@ -152,6 +166,30 @@ export function LiffEventForm() {
     })();
     return () => { cancelled = true; };
   }, []);
+
+  // 開いたグループがその団体のものなら、送る設定をオンにしてそのグループだけを選ぶ。ほかはオフ
+  function applyGroupDefault(org: string, groups: Record<string, LineGroup[]>, g: string) {
+    const own = (groups[org] || []).some((x) => x.id === g);
+    setGroupAttend(own);
+    setGroupPick(own ? [g] : []);
+  }
+
+  const onOrgChange = (v: string) => {
+    setOrgId(v);
+    applyGroupDefault(v, groupsByOrg, fromGroup);
+  };
+
+  const toggleGroupAttend = () => {
+    // オンにしたとき、選んだグループが無ければすべてを選ぶ
+    if (!groupAttend && groupPick.length === 0) setGroupPick(lineGroups.map((g) => g.id));
+    setGroupAttend(!groupAttend);
+  };
+
+  const toggleGroup = (id: string) => {
+    const next = groupPick.includes(id) ? groupPick.filter((x) => x !== id) : [...groupPick, id];
+    setGroupPick(next);
+    if (next.length === 0) setGroupAttend(false);
+  };
 
   const onStartChange = (v: string) => {
     // 開始を動かしたら、終了も同じだけ後ろにずらす (1時間の予定のまま)
@@ -172,6 +210,8 @@ export function LiffEventForm() {
     try {
       const r = await postJson('/line/liff/event', {
         idToken, organizationId: orgId, title: title.trim(), date, startTime, endTime, location: location.trim(),
+        lineGroupAttend: groupAttend && groupPick.length > 0 && lineGroups.length > 0,
+        lineGroupIds: groupAttend ? groupPick.filter((id) => lineGroups.some((g) => g.id === id)) : [],
       });
       if (!r.ok) { kwToast(r.data?.error || '予定を登録できませんでした。', 'error', 5000); return; }
       setSaved({ title: title.trim(), date, startTime, endTime, org: orgs.find((o) => o.id === orgId)?.name || '' });
@@ -186,6 +226,7 @@ export function LiffEventForm() {
   const again = () => {
     const t = defaultTimes();
     setTitle(''); setLocation(''); setDate(t.date); setStartTime(t.start); setEndTime(t.end);
+    applyGroupDefault(orgId, groupsByOrg, fromGroup);
     setSaved(null); setPhase('ready');
   };
 
@@ -289,7 +330,7 @@ export function LiffEventForm() {
             {orgs.length > 1 && (
               <div className="kw-field">
                 <label htmlFor="liff-org">団体</label>
-                <select id="liff-org" className="kw-input" value={orgId} onChange={(e) => setOrgId(e.target.value)}>
+                <select id="liff-org" className="kw-input" value={orgId} onChange={(e) => onOrgChange(e.target.value)}>
                   {orgs.map((o) => <option key={o.id} value={o.id}>{o.name || '団体'}</option>)}
                 </select>
               </div>
@@ -320,6 +361,25 @@ export function LiffEventForm() {
               <label htmlFor="liff-loc">場所 <span style={{ fontWeight: 400 }}>任意</span></label>
               <input id="liff-loc" className="kw-input" value={location} maxLength={100} onChange={(e) => setLocation(e.target.value)} placeholder="例: 部室" />
             </div>
+
+            {lineGroups.length > 0 && (
+              <div className="kw-form">
+                <div className="kw-form-row">
+                  <label style={{ width: 'auto', flex: 1 }}>LINEグループに出席ボタンを送る</label>
+                  <button type="button" className={`kw-switch${groupAttend ? ' is-on' : ''}`} aria-label="LINEグループに出席ボタンを送る" aria-pressed={groupAttend} onClick={toggleGroupAttend} />
+                </div>
+                {/* 送るグループを選ぶ (予定が始まったら選んだグループに出席ボタンが届く) */}
+                {groupAttend && lineGroups.map((g) => {
+                  const on = groupPick.includes(g.id);
+                  return (
+                    <button key={g.id} type="button" className="kw-form-row" style={{ width: '100%', textAlign: 'left', paddingLeft: 34, minHeight: 50, background: 'transparent', border: 0, color: 'inherit' }} aria-pressed={on} onClick={() => toggleGroup(g.id)}>
+                      <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 15 }}>{g.name}</span>
+                      <span className={`kw-check${on ? ' is-on' : ''}`}>{on && <Check />}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             <p className="kw-sub" style={{ fontSize: 13 }}>登録すると、あなたが参加者になります。ほかの参加者の追加や説明は、アプリで行えます。</p>
 
