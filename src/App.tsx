@@ -1142,7 +1142,7 @@ export default function App() {
         style={{ minHeight: isIOSPWA ? `${viewportHeight}px` : '100vh' }}
       >
         <AuthSide />
-        <div className={`kw-auth-main${authScreen === 'login' ? ' is-top' : ''}`}>
+        <div className="kw-auth-main">
           {/* はじめの画面: 新規登録 / ログイン の2択 */}
           {authScreen === 'welcome' && (
             <AuthWelcome

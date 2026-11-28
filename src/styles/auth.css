@@ -4,18 +4,18 @@
 .kw-auth-side{display:none}
 .kw-auth-main{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;padding:16px}
 .kw-auth-main > *{width:100%;max-width:448px;margin-left:auto;margin-right:auto}
-/* ログインの入力画面は上に「戻る」があるので、スマホでは上から並べる */
-.kw-auth-main.is-top{justify-content:flex-start}
 
 /* ロゴと名前 (スマホのみ) */
 .kw-auth-brand{text-align:center;margin-bottom:24px}
 .kw-auth-brand img{height:80px;display:inline-block}
 .kw-auth-brand h1{font-size:24px;font-weight:500;line-height:1.4;margin:8px 0 0;color:#15171C}
 
-/* はじめの画面: ロゴとボタン2つを画面の中央に、規約のリンクは一番下 */
-.kw-auth-welcome{flex:1;background:transparent;overflow:visible}
-.kw-auth-welcome-c{flex:1;display:flex;flex-direction:column;justify-content:center;padding:0 8px}
-.kw-auth-welcome .kw-auth-brand{margin-bottom:48px}
+/* はじめの画面: ボタン2つを画面の真ん中、ロゴはその上、規約のリンクは一番下 */
+.kw-auth-welcome{flex:1;background:transparent;overflow:visible;padding:0 8px}
+.kw-auth-welcome-top,.kw-auth-welcome-bottom{flex:1 1 0;display:flex;flex-direction:column}
+.kw-auth-welcome-top{justify-content:flex-end;padding-bottom:40px}
+.kw-auth-welcome-bottom{justify-content:flex-end}
+.kw-auth-welcome .kw-auth-brand{margin-bottom:0}
 .kw-auth-hello{display:none}
 .kw-auth-choices{display:flex;flex-direction:column;gap:12px}
 .kw-btn.kw-auth-choice{height:68px;gap:12px}
@@ -32,10 +32,9 @@
   .kw-auth-side img{height:88px}
   .kw-auth-side-name{font-size:30px;font-weight:500;margin-top:16px}
   .kw-auth-main{flex:none;width:560px;padding:40px 70px}
-  .kw-auth-main.is-top{justify-content:center}
   .kw-auth-brand{display:none}
-  .kw-auth-welcome{flex:none}
-  .kw-auth-hello{display:block;font-size:22px;font-weight:700;margin:0 0 16px 4px}
-  .kw-auth-welcome-c{flex:none;padding:0}
+  .kw-auth-welcome{flex:1;padding:0}
+  .kw-auth-welcome-top{padding-bottom:16px}
+  .kw-auth-hello{display:block;font-size:22px;font-weight:700;margin:0 0 0 4px}
   .kw-auth-choices .kw-btn.is-white{background:var(--kw-fill)}
 }

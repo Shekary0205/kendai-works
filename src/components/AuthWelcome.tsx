@@ -40,26 +40,29 @@ export function AuthWelcome({ onRegister, onLogin }: AuthWelcomeProps) {
   const [openDoc, setOpenDoc] = useState<LegalDocType | null>(null);
   return (
     <div className="kw kw-auth-welcome">
-      <div className="kw-auth-welcome-c">
+      {/* 上: ロゴ (ボタンのすぐ上に寄せる) / 中央: ボタン2つ / 下: 規約のリンク。上と下を同じ高さにしてボタンを画面の真ん中に置く */}
+      <div className="kw-auth-welcome-top">
         <AuthBrand />
         <h2 className="kw-auth-hello">ようこそ</h2>
-        <div className="kw-auth-choices">
-          <button type="button" onClick={onRegister} className="kw-btn is-primary is-block kw-auth-choice">
-            <UserPlus />
-            <span><b>新規登録</b><small>はじめての方はこちら</small></span>
-          </button>
-          <button type="button" onClick={onLogin} className="kw-btn is-white is-block kw-auth-choice">
-            <LogIn />
-            <span><b>ログイン</b><small>アカウントをお持ちの方</small></span>
-          </button>
-        </div>
+      </div>
+      <div className="kw-auth-choices">
+        <button type="button" onClick={onRegister} className="kw-btn is-primary is-block kw-auth-choice">
+          <UserPlus />
+          <span><b>新規登録</b><small>はじめての方はこちら</small></span>
+        </button>
+        <button type="button" onClick={onLogin} className="kw-btn is-white is-block kw-auth-choice">
+          <LogIn />
+          <span><b>ログイン</b><small>アカウントをお持ちの方</small></span>
+        </button>
       </div>
 
       {/* 利用規約・プライバシーポリシー */}
-      <div className="kw-auth-legal">
-        <button type="button" onClick={() => setOpenDoc('terms')} className="kw-btn is-text is-sub">利用規約</button>
-        <span className="kw-sub">・</span>
-        <button type="button" onClick={() => setOpenDoc('privacy')} className="kw-btn is-text is-sub">プライバシーポリシー</button>
+      <div className="kw-auth-welcome-bottom">
+        <div className="kw-auth-legal">
+          <button type="button" onClick={() => setOpenDoc('terms')} className="kw-btn is-text is-sub">利用規約</button>
+          <span className="kw-sub">・</span>
+          <button type="button" onClick={() => setOpenDoc('privacy')} className="kw-btn is-text is-sub">プライバシーポリシー</button>
+        </div>
       </div>
 
       {openDoc && <LegalDocumentModal type={openDoc} onClose={() => setOpenDoc(null)} />}
