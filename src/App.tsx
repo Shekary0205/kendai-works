@@ -20,6 +20,7 @@ import { resyncWebPushSubscription, cleanupWebPushOnLogout, resetWebPushResyncSt
 import { applyTheme, bindThemeScope, fetchUserTheme, getCachedUserTheme, getThemeChoiceSeq, DEFAULT_THEME } from './utils/theme';
 import { kwToast } from './utils/kwToast';
 import { completeLineLogin, isLineLoginCallback } from './utils/lineLogin';
+import { isInviteToken, savePendingInvite, savePendingInviteToken, clearPendingInvite, dropStalePendingInvite, joinPendingInvite, readPendingInvite } from './utils/inviteLink';
 import { LiffEventForm, isLiffEventPath } from './components/LiffEventForm';
 
 type ScreenType = 'welcome' | 'login' | 'register' | 'inviteLanding' | 'passwordReset' | 'updatePassword' | 'organizationSelector' | 'dashboard' | 'scheduleResponse' | 'surveyResponse' | 'liffEvent';
@@ -37,6 +38,50 @@ interface UserData {
   email: string;
   organizations: Organization[];
   id: string;
+}
+
+/**
+ * 端末に覚えている招待で団体に参加し、結果を知らせる。
+ * 参加できた / 既にメンバーのときは、その団体を次に開く団体として覚える (selectedOrganization)。
+ * 戻り値は最新の所属団体一覧 (参加できたときは取り直したもの)。
+ */
+async function runPendingInviteJoin(accessToken: string, organizations: Organization[]): Promise<Organization[]> {
+  const outcome = await joinPendingInvite(accessToken);
+  if (!outcome) return organizations;
+  let orgs = organizations;
+  let openId: string | null = null;
+  if (outcome.kind === 'joined') {
+    kwToast(`${outcome.organizationName}に参加しました`, 'info', 4000);
+    openId = outcome.organizationId;
+    try {
+      const res = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/users/organizations`,
+        { headers: { 'Authorization': `Bearer ${accessToken}` } }
+      );
+      const body = await res.json();
+      if (res.ok && Array.isArray(body.organizations)) orgs = body.organizations;
+    } catch (e) {
+      console.error('Failed to re-fetch organizations:', e);
+    }
+    if (!orgs.some((o) => o.id === outcome.organizationId)) {
+      orgs = [...orgs, { id: outcome.organizationId, name: outcome.organizationName, role: 'member' }];
+    }
+  } else if (outcome.kind === 'already') {
+    kwToast('すでにこの団体のメンバーです', 'info', 3500);
+    openId = outcome.organizationId;
+  } else if (outcome.kind === 'pending') {
+    // 承認制の団体: 団体選択画面に「承認待ち」として出る
+    kwToast(outcome.message, 'info', 5000);
+    // 前に開いていた団体ではなく、承認待ちが見える団体選択を出す
+    try { localStorage.removeItem('selectedOrganization'); } catch { /* noop */ }
+  } else {
+    kwToast(outcome.message, 'error', 5000);
+  }
+  const target = openId ? orgs.find((o) => o.id === openId) : undefined;
+  if (target) {
+    try { localStorage.setItem('selectedOrganization', JSON.stringify(target)); } catch { /* noop */ }
+  }
+  return orgs;
 }
 
 // キャッシュキー
@@ -322,14 +367,15 @@ export default function App() {
       const params = new URLSearchParams(window.location.search);
 
       // 招待リンクの検出と保存
+      // (LINE で送ったリンクに付く openExternalBrowser も URL から消す)
       const inviteToken = params.get('invite');
-      if (inviteToken) {
-        localStorage.setItem('pendingInviteToken', inviteToken);
-        // URLからinviteパラメータを削除
+      if (params.has('invite') || params.has('openExternalBrowser')) {
         const cleanUrl = new URL(window.location.href);
         cleanUrl.searchParams.delete('invite');
+        cleanUrl.searchParams.delete('openExternalBrowser');
         window.history.replaceState(null, '', cleanUrl.toString());
-
+      }
+      if (isInviteToken(inviteToken)) {
         // 招待リンクの有効性を確認
         try {
           const validateResponse = await fetch(
@@ -339,23 +385,26 @@ export default function App() {
           const validateResult = await validateResponse.json();
 
           if (!validateResult.valid) {
-            localStorage.removeItem('pendingInviteToken');
-            localStorage.removeItem('pendingInviteData');
-            alert(validateResult.error || '無効な招待リンクです');
-            setLoading(false);
-            return;
+            // 無効・期限切れ: 知らせて、ふだんどおり起動する (ログイン済みならいつもの画面へ)
+            clearPendingInvite();
+            kwToast(validateResult.error || '無効な招待リンクです', 'error', 5000);
+          } else {
+            savePendingInvite({
+              token: inviteToken,
+              organizationId: validateResult.organizationId,
+              organizationName: validateResult.organizationName,
+            });
           }
-
-          localStorage.setItem('pendingInviteData', JSON.stringify({
-            token: inviteToken,
-            organizationId: validateResult.organizationId,
-            organizationName: validateResult.organizationName,
-          }));
         } catch (error) {
           console.error('Invite link validation error:', error);
-          localStorage.removeItem('pendingInviteToken');
-          localStorage.removeItem('pendingInviteData');
+          // 確かめられなくても、ログイン後の参加で改めて確かめるので覚えておく
+          savePendingInvite({ token: inviteToken });
         }
+      } else if (inviteToken) {
+        kwToast('無効な招待リンクです', 'error', 5000);
+      } else {
+        // 開いたまま放っておかれた招待は消す
+        dropStalePendingInvite();
       }
 
       // 日程調整（調整さん風）公開回答リンクの検出。ログイン不要で回答ページを表示する。
@@ -415,6 +464,8 @@ export default function App() {
         const result = await completeLineLogin(window.location.search);
         window.history.replaceState(null, '', '/');
         if (result.ok) {
+          // 招待リンクから LINE でログインした: 別のブラウザに戻ってきても、ここで参加できるように覚える
+          if (result.inviteToken) savePendingInviteToken(result.inviteToken);
           const { error } = await supabase.auth.verifyOtp({ token_hash: result.tokenHash, type: 'magiclink' });
           if (!error) {
             // 以降は通常のログインと同じく onAuthStateChange に任せる
@@ -539,56 +590,8 @@ export default function App() {
           }
         }
 
-        // 招待リンクからの自動参加処理
-        const pendingInvite = localStorage.getItem('pendingInviteToken');
-        if (pendingInvite) {
-          try {
-            const joinResponse = await fetch(
-              `https://${projectId}.supabase.co/functions/v1/make-server-04680042/invite-links/join`,
-              {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  'Authorization': `Bearer ${session.access_token}`,
-                },
-                body: JSON.stringify({ token: pendingInvite }),
-              }
-            );
-            const joinResult = await joinResponse.json();
-
-            localStorage.removeItem('pendingInviteToken');
-            localStorage.removeItem('pendingInviteData');
-
-            if (joinResponse.ok && joinResult.success) {
-              alert(`${joinResult.organization.name}に参加しました！`);
-              // 団体一覧を再取得
-              try {
-                const orgResponse = await fetch(
-                  `https://${projectId}.supabase.co/functions/v1/make-server-04680042/users/organizations`,
-                  { headers: { 'Authorization': `Bearer ${session.access_token}` } }
-                );
-                const orgResult = await orgResponse.json();
-                if (orgResponse.ok && orgResult.organizations) {
-                  organizations = orgResult.organizations;
-                }
-              } catch (e) {
-                console.error('Failed to re-fetch organizations:', e);
-              }
-            } else if (joinResult.pending) {
-              // 承認制の団体: 団体選択画面に「承認待ち」として出る
-              kwToast(joinResult.message || '参加を申請しました。管理者の承認をお待ちください', 'info', 4000);
-            } else if (!joinResult.alreadyMember) {
-              // 既に所属の場合はサイレント、それ以外はエラー表示
-              if (joinResult.error) {
-                alert(joinResult.error);
-              }
-            }
-          } catch (error) {
-            console.error('Auto-join error:', error);
-            localStorage.removeItem('pendingInviteToken');
-            localStorage.removeItem('pendingInviteData');
-          }
-        }
+        // 招待リンクからの自動参加処理 (参加できた / 既にメンバーなら、その団体を開く)
+        organizations = await runPendingInviteJoin(session.access_token, organizations);
 
         const currentUserData: UserData = {
           id: session.user.id,
@@ -671,8 +674,7 @@ export default function App() {
           // (以前は 'register' 固定だったため、登録済みユーザーが新規登録画面に
           //  誘導されて加入できず詰まっていた。ランディングでログイン/新規登録を
           //  選ばせ、どちらでも認証後に自動参加させる)
-          const pendingInviteData = localStorage.getItem('pendingInviteData');
-          if (pendingInviteData) {
+          if (readPendingInvite()) {
             setCurrentScreenState('inviteLanding');
           } else {
             setCurrentScreenState('welcome');
@@ -747,49 +749,9 @@ export default function App() {
           organizations = metaOrgs.map((org: string) => ({ id: org, name: org }));
         }
 
-        // 招待リンクからの自動参加処理（ログイン完了後）
-        const pendingInvite = localStorage.getItem('pendingInviteToken');
-        if (pendingInvite && session.access_token) {
-          try {
-            const joinResponse = await fetch(
-              `https://${projectId}.supabase.co/functions/v1/make-server-04680042/invite-links/join`,
-              {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  'Authorization': `Bearer ${session.access_token}`,
-                },
-                body: JSON.stringify({ token: pendingInvite }),
-              }
-            );
-            const joinResult = await joinResponse.json();
-
-            localStorage.removeItem('pendingInviteToken');
-            localStorage.removeItem('pendingInviteData');
-
-            if (joinResponse.ok && joinResult.success) {
-              alert(`${joinResult.organization.name}に参加しました！`);
-              // 団体一覧を再取得
-              try {
-                const orgResponse = await fetch(
-                  `https://${projectId}.supabase.co/functions/v1/make-server-04680042/users/organizations`,
-                  { headers: { 'Authorization': `Bearer ${session.access_token}` } }
-                );
-                const orgResult = await orgResponse.json();
-                if (orgResponse.ok && orgResult.organizations) {
-                  organizations = orgResult.organizations;
-                }
-              } catch (e) {
-                console.error('Failed to re-fetch organizations:', e);
-              }
-            } else if (joinResult.pending) {
-              kwToast(joinResult.message || '参加を申請しました。管理者の承認をお待ちください', 'info', 4000);
-            }
-          } catch (error) {
-            console.error('Auto-join error:', error);
-            localStorage.removeItem('pendingInviteToken');
-            localStorage.removeItem('pendingInviteData');
-          }
+        // 招待リンクからの自動参加処理（ログイン完了後。参加できた / 既にメンバーなら、その団体を開く）
+        if (session.access_token) {
+          organizations = await runPendingInviteJoin(session.access_token, organizations);
         }
 
         const currentUserData: UserData = {
@@ -1128,10 +1090,8 @@ export default function App() {
   // スマホは1列、PC (幅1024px以上) は左にロゴ、右に中身 (見た目は styles/auth.css)
   if (!userData || currentScreen === 'updatePassword') {
     const readInviteData = () => {
-      try {
-        const d = localStorage.getItem('pendingInviteData');
-        return d ? JSON.parse(d) : undefined;
-      } catch { return undefined; }
+      const d = readPendingInvite();
+      return d ? { token: d.token, organizationId: d.organizationId || '', organizationName: d.organizationName || 'この団体' } : undefined;
     };
     // ログイン済みでないのにダッシュボード等の値が残っているときは、はじめの画面を出す
     const authScreen: ScreenType = ['welcome', 'login', 'register', 'inviteLanding', 'passwordReset', 'updatePassword'].includes(currentScreen)
@@ -1158,6 +1118,7 @@ export default function App() {
           {authScreen === 'inviteLanding' && (
             <InviteLanding
               organizationName={readInviteData()?.organizationName || 'この団体'}
+              token={readInviteData()?.token}
               onLogin={() => setCurrentScreen('login')}
               onRegister={() => setCurrentScreen('register')}
             />
@@ -1165,7 +1126,7 @@ export default function App() {
 
           {authScreen === 'login' && (
             <LoginForm
-              onBack={() => setCurrentScreen(localStorage.getItem('pendingInviteData') ? 'inviteLanding' : 'welcome')}
+              onBack={() => setCurrentScreen(readPendingInvite() ? 'inviteLanding' : 'welcome')}
               onSwitchToRegister={() => { setPendingVerifyEmail(null); setCurrentScreen('register'); }}
               onSwitchToPasswordReset={() => setCurrentScreen('passwordReset')}
               onLogin={handleLogin}
@@ -1180,7 +1141,7 @@ export default function App() {
             />
           )}
           {authScreen === 'passwordReset' && (
-            <PasswordResetForm onSwitchToLogin={() => setCurrentScreen('login')} />
+            <PasswordResetForm onSwitchToLogin={() => setCurrentScreen('login')} hasInvite={!!readInviteData()} />
           )}
           {authScreen === 'updatePassword' && (
             <UpdatePasswordForm onSwitchToLogin={() => {

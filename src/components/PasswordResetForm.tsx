@@ -5,9 +5,11 @@ import { authEmailErrorMessage } from '../utils/authEmailError';
 
 interface PasswordResetFormProps {
   onSwitchToLogin: () => void;
+  /** 招待リンクから来ている (再設定のメールは別のブラウザで開くことが多く、招待は引き継げない) */
+  hasInvite?: boolean;
 }
 
-export function PasswordResetForm({ onSwitchToLogin }: PasswordResetFormProps) {
+export function PasswordResetForm({ onSwitchToLogin, hasInvite }: PasswordResetFormProps) {
   const [email, setEmail] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [emailSent, setEmailSent] = useState(false);
@@ -48,6 +50,11 @@ export function PasswordResetForm({ onSwitchToLogin }: PasswordResetFormProps) {
           <h2 style={{ fontSize: 22, fontWeight: 700 }}>メールを送信しました</h2>
           <p className="kw-sub" style={{ fontSize: 15, wordBreak: 'break-all' }}>{email}</p>
           <p className="kw-sub">メールのリンクから新しいパスワードを設定してください</p>
+          {hasInvite && (
+            <p className="kw-sub" style={{ fontSize: 14 }}>
+              新しいパスワードを設定したら、招待リンクをもう一度開いて「ログインして参加」を選んでください。
+            </p>
+          )}
           <button type="button" onClick={onSwitchToLogin} className="kw-btn is-primary is-block">
             ログイン画面に戻る
           </button>

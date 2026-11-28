@@ -8,6 +8,7 @@ import { projectId, publicAnonKey } from '../utils/supabase/info';
 import { isPushNotificationSupported, registerServiceWorker, requestNotificationPermission } from '../utils/pushNotification';
 import { LegalDocumentModal, LegalDocType } from './LegalDocumentModal';
 import { authEmailErrorMessage } from '../utils/authEmailError';
+import { isAlreadyRegisteredError } from '../utils/inviteLink';
 
 // 学部 → 学科のマッピング (Settings.tsx と同期)
 const FACULTY_DEPARTMENTS: { [key: string]: string[] } = {
@@ -197,6 +198,17 @@ export function RegistrationForm({ onSwitchToLogin, pendingVerifyEmail, inviteLi
       const result = await response.json();
 
       if (!response.ok) {
+        if (isAlreadyRegisteredError(result.error)) {
+          // 登録済みの学籍番号: 新規登録ではなくログインへ案内する (招待はそのまま引き継がれる)
+          setErrors({
+            submit: inviteLinkData
+              ? 'この学籍番号はすでに登録されています。ログインすると、そのまま団体に参加できます。'
+              : 'この学籍番号はすでに登録されています。ログインしてください。',
+            alreadyRegistered: '1',
+          });
+          setIsLoading(false);
+          return;
+        }
         setErrors({ submit: result.error || '登録に失敗しました' });
         setIsLoading(false);
         return;
@@ -593,6 +605,11 @@ export function RegistrationForm({ onSwitchToLogin, pendingVerifyEmail, inviteLi
           {/* エラーメッセージ */}
           {errors.submit && (
             <div className="kw-note" style={{ background: 'var(--kw-ng-soft)', color: 'var(--kw-ng)' }}>{errors.submit}</div>
+          )}
+          {errors.alreadyRegistered && (
+            <button type="button" onClick={onSwitchToLogin} className="kw-btn is-primary is-block">
+              {inviteLinkData ? 'ログインして参加' : 'ログインする'}
+            </button>
           )}
 
           {/* プッシュ通知の設定 */}

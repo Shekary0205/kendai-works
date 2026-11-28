@@ -10,7 +10,7 @@ class MemoryStorage {
 (globalThis as any).localStorage = new MemoryStorage();
 (globalThis as any).window = { location: { origin: 'https://kendai-works.vercel.app' } };
 
-const { buildLineAuthorizeUrl, completeLineLogin, isLineLoginCallback, nonceFromState } = await import('./lineLogin');
+const { buildLineAuthorizeUrl, buildLineState, completeLineLogin, inviteFromState, isLineLoginCallback, nonceFromState } = await import('./lineLogin');
 
 const config = { loginEnabled: true, channelId: '1234567890', liffId: '1234567890-abcd', redirectUri: 'https://kendai-works.vercel.app/line-login' };
 
@@ -69,7 +69,7 @@ describe('completeLineLogin', () => {
     (globalThis as any).fetch = f;
     save({ state: 'a', nonce: 'n'.repeat(20), at: Date.now() });
     const r = await completeLineLogin('?code=c&state=a');
-    expect(r).toEqual({ ok: true, tokenHash: 'th' });
+    expect(r).toEqual({ ok: true, tokenHash: 'th', inviteToken: null });
     const body = JSON.parse((f.mock.calls[0] as any)[1].body);
     expect(body).toEqual({ code: 'c', nonce: 'n'.repeat(20), redirectUri: 'https://kendai-works.vercel.app/line-login' });
     expect(localStorage.getItem('kwLineLoginPending')).toBeNull();
@@ -80,7 +80,7 @@ describe('completeLineLogin', () => {
     (globalThis as any).fetch = f;
     const nonce = 'b'.repeat(48);
     const r = await completeLineLogin(`?code=c&state=${'a'.repeat(16)}.${nonce}`);
-    expect(r).toEqual({ ok: true, tokenHash: 'th2' });
+    expect(r).toEqual({ ok: true, tokenHash: 'th2', inviteToken: null });
     expect(JSON.parse((f.mock.calls[0] as any)[1].body).nonce).toBe(nonce);
   });
 
@@ -98,5 +98,31 @@ describe('completeLineLogin', () => {
     save({ state: 'a', nonce: 'n'.repeat(20), at: Date.now() });
     const r = await completeLineLogin('?code=c&state=a');
     expect(r).toEqual({ ok: false, message: 'まだ連携されていません' });
+  });
+});
+
+describe('招待を state に入れる', () => {
+  const invite = '0f8e2b1c-3d4a-4b5c-8d6e-7f8091a2b3c4';
+  const nonce = 'c'.repeat(48);
+
+  it('招待があれば state の後ろに入れ、取り出せる', () => {
+    const st = buildLineState('a'.repeat(16), nonce, invite);
+    expect(st).toBe(`${'a'.repeat(16)}.${nonce}.0f8e2b1c3d4a4b5c8d6e7f8091a2b3c4`);
+    expect(nonceFromState(st)).toBe(nonce);
+    expect(inviteFromState(st)).toBe(invite);
+  });
+
+  it('招待が無い・形が違うときは今までどおりの state', () => {
+    expect(buildLineState('a'.repeat(16), nonce, null)).toBe(`${'a'.repeat(16)}.${nonce}`);
+    expect(buildLineState('a'.repeat(16), nonce, 'not-a-uuid')).toBe(`${'a'.repeat(16)}.${nonce}`);
+    expect(inviteFromState(`${'a'.repeat(16)}.${nonce}`)).toBeNull();
+  });
+
+  it('別のブラウザに戻ってきても、招待のトークンを返す', async () => {
+    localStorage.clear();
+    (globalThis as any).fetch = vi.fn(async () => ({ ok: true, json: async () => ({ tokenHash: 'th3' }) }));
+    const st = buildLineState('a'.repeat(16), nonce, invite);
+    const r = await completeLineLogin(`?code=c&state=${st}`);
+    expect(r).toEqual({ ok: true, tokenHash: 'th3', inviteToken: invite });
   });
 });

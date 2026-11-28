@@ -6,15 +6,24 @@
  * - どちらの経路でも認証後に App.tsx の onAuthStateChange が pendingInviteToken を
  *   使って自動参加するため、選ぶだけで加入できる。
  */
-import { Link as LinkIcon, LogIn, UserPlus } from 'lucide-react';
+import { ExternalLink, Link as LinkIcon, LogIn, UserPlus } from 'lucide-react';
+import { buildInviteUrl, isLineInAppBrowser } from '../utils/inviteLink';
 
 interface InviteLandingProps {
   organizationName: string;
+  /** 招待のトークン (LINE の中で開いたとき、ふだんのブラウザで開き直すのに使う) */
+  token?: string;
   onLogin: () => void;
   onRegister: () => void;
 }
 
-export function InviteLanding({ organizationName, onLogin, onRegister }: InviteLandingProps) {
+export function InviteLanding({ organizationName, token, onLogin, onRegister }: InviteLandingProps) {
+  // LINE のトークから開くと LINE の中のブラウザになり、ふだんのブラウザやホーム画面のアプリとは
+  // ログイン状態が別になる。ふだんのブラウザで開き直せるようにする
+  const inLine = isLineInAppBrowser();
+  const openInBrowser = () => {
+    if (token) window.location.href = buildInviteUrl(token);
+  };
   return (
     <div className="kw" style={{ background: 'transparent', overflow: 'visible', width: '100%', maxWidth: 480, margin: '0 auto' }}>
       <div className="kw-card">
@@ -27,8 +36,23 @@ export function InviteLanding({ organizationName, onLogin, onRegister }: InviteL
           </div>
         </div>
 
+        {inLine && token && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <p className="kw-sub" style={{ fontSize: 14 }}>
+              LINEの中で開いています。ふだんのブラウザで開くと、いつものログインのまま参加できます。
+            </p>
+            <button type="button" onClick={openInBrowser} className="kw-btn is-primary is-block">
+              <ExternalLink />
+              ふだんのブラウザで開く
+            </button>
+            <p className="kw-sub" style={{ fontSize: 12 }}>
+              開かないときは、画面の「…」メニューから「ブラウザで開く」を選んでください。
+            </p>
+          </div>
+        )}
+
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <button type="button" onClick={onLogin} className="kw-btn is-primary is-block">
+          <button type="button" onClick={onLogin} className={`kw-btn ${inLine && token ? 'is-secondary' : 'is-primary'} is-block`}>
             <LogIn />
             ログインして参加
           </button>
