@@ -18,6 +18,7 @@ import {
   LINE_CREATE_HELP_TEXT, LINE_HELP_TEXT, buildEventConfirmText, lineAppUrl, buildEventListText, clip, formatJpDate, listDateRange, parseEventInput,
   parseLineCommand, parsePostbackData, quickLabel, type ListedEvent,
   addDays, buildNotifyText, buildTaskDueText, isTaskDueWindow, lineNotifyPrefFor, lineNotifyQuery, type DueTask,
+  LINE_APP_URL,
 } from "./line.ts";
 
 // =====================================================
@@ -22971,6 +22972,28 @@ async function lineFinishEventDraft(supabase: any, replyToken: string, lineUserI
   const p = draft.parsed as { date: string; startTime: string; endTime: string; title: string; location: string };
   const fieldError = validateEventFields(p.title, p.date, p.startTime, p.endTime);
   if (fieldError) { await lineReply(replyToken, fieldError); return; }
+  const event = await lineCreateEvent(supabase, userId, orgId, p);
+  if (!event) {
+    await lineReply(replyToken, '予定を登録できませんでした。時間をおいて、再度お試しください。');
+    return;
+  }
+  const orgName = await lineOrgName(supabase, orgId);
+  await lineReply(replyToken, [
+    '予定を登録しました。',
+    '',
+    `名前: ${p.title}`,
+    `日時: ${formatJpDate(p.date)} ${p.startTime}〜${p.endTime}`,
+    ...(p.location ? [`場所: ${p.location}`] : []),
+    `団体: ${orgName}`,
+    '',
+    `アプリで見る: ${lineAppUrl('', 'tab=calendar')}`,
+  ].join('\n'));
+}
+
+// LINE からの予定の登録 (トークの下書きと登録フォームで共通)。登録した本人を参加者にする
+// (リマインドと「今週の予定」に出るように)
+async function lineCreateEvent(supabase: any, userId: string, orgId: string,
+  p: { date: string; startTime: string; endTime: string; title: string; location: string }): Promise<{ id: string } | null> {
   const { data: event, error } = await supabase.from('events').insert({
     organization_id: orgId,
     title: p.title,
@@ -22987,23 +23010,11 @@ async function lineFinishEventDraft(supabase: any, replyToken: string, lineUserI
   }).select('id').single();
   if (error || !event) {
     console.error('LINE event create error:', error);
-    await lineReply(replyToken, '予定を登録できませんでした。時間をおいて、再度お試しください。');
-    return;
+    return null;
   }
-  // 登録した本人を参加者にする (リマインドと「今週の予定」に出るように)
   const { error: partErr } = await supabase.from('event_participants').insert({ event_id: event.id, user_id: userId });
   if (partErr) console.error('LINE event participant error:', partErr);
-  const orgName = await lineOrgName(supabase, orgId);
-  await lineReply(replyToken, [
-    '予定を登録しました。',
-    '',
-    `名前: ${p.title}`,
-    `日時: ${formatJpDate(p.date)} ${p.startTime}〜${p.endTime}`,
-    ...(p.location ? [`場所: ${p.location}`] : []),
-    `団体: ${orgName}`,
-    '',
-    `アプリで見る: ${lineAppUrl('', 'tab=calendar')}`,
-  ].join('\n'));
+  return event;
 }
 
 // リマインドに付ける「出席する」ボタン (予定の時間中に押すと、アプリで出席を押したのと同じになる)
@@ -23056,7 +23067,24 @@ async function lineHandleCommand(supabase: any, replyToken: string, lineUserId: 
     return true;
   }
   if (cmd.kind === 'help') { await lineReply(replyToken, LINE_HELP_TEXT); return true; }
-  if (cmd.kind === 'createHelp') { await lineReply(replyToken, LINE_CREATE_HELP_TEXT); return true; }
+  if (cmd.kind === 'createHelp') {
+    // 登録フォーム (LIFF) が使えるときは、フォームを開くボタンを先に出す
+    const { liffId } = lineLoginEnv();
+    if (lineLoginConfigured() && liffId) {
+      await lineReplyMessages(replyToken, [{
+        type: 'template',
+        altText: '予定の登録フォームを開く',
+        template: {
+          type: 'buttons',
+          text: '下のボタンで予定の登録フォームが開きます。',
+          actions: [{ type: 'uri', label: '登録フォームを開く', uri: `https://liff.line.me/${liffId}` }],
+        },
+      }, { type: 'text', text: `メッセージで登録することもできます。\n\n${LINE_CREATE_HELP_TEXT}` }]);
+    } else {
+      await lineReply(replyToken, LINE_CREATE_HELP_TEXT);
+    }
+    return true;
+  }
   if (cmd.kind === 'list') {
     const r = listDateRange(cmd.range, Date.now());
     const events = await lineListEvents(supabase, userId, r.from, r.to);
@@ -23320,6 +23348,145 @@ app.get('/make-server-04680042/line/usage/:organizationId', async (c) => {
   } catch (error) {
     console.error('LINE usage error:', error);
     return c.json({ error: '送信数を取得できませんでした' }, 500);
+  }
+});
+
+// =====================================================
+// LINE でログイン、トーク画面の上に開く予定の登録フォーム (LIFF)
+// 「LINEログイン」チャネル (Messaging API と同じプロバイダー) を使う。同じプロバイダーなので、
+// ログインで分かる LINE のユーザー ID は、連携 (line_links) に入っている ID と同じになる。
+// ログインできるのは LINE 連携を済ませた人だけ (連携はアプリにログインした状態で確認コードを送るので、
+// アカウントの持ち主であることは確認済み)。
+// Secret: LINE_LOGIN_CHANNEL_ID、LINE_LOGIN_CHANNEL_SECRET、LINE_LIFF_ID。未登録の間はボタンを出さない。
+const lineLoginEnv = () => ({
+  channelId: Deno.env.get('LINE_LOGIN_CHANNEL_ID') ?? '',
+  secret: Deno.env.get('LINE_LOGIN_CHANNEL_SECRET') ?? '',
+  liffId: Deno.env.get('LINE_LIFF_ID') ?? '',
+});
+const lineLoginConfigured = () => { const e = lineLoginEnv(); return !!e.channelId && !!e.secret; };
+// LINE の設定に登録したコールバック URL と同じもの (本番だけ)
+const LINE_LOGIN_REDIRECT_URI = `${LINE_APP_URL}line-login`;
+
+async function lineOAuthPost(path: string, form: Record<string, string>): Promise<{ ok: boolean; data: any }> {
+  try {
+    const res = await fetch(`https://api.line.me${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams(form).toString(),
+      signal: AbortSignal.timeout(10000),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) console.error(`[LINE login] ${path} -> ${res.status}`, data?.error_description || data?.error || '');
+    return { ok: res.ok, data };
+  } catch (e) {
+    console.error(`[LINE login] ${path} error:`, e);
+    return { ok: false, data: null };
+  }
+}
+
+// ID トークンを LINE に確かめてもらい、LINE のユーザー ID を返す (別のチャネル向けや期限切れは null)
+async function lineVerifyIdToken(idToken: unknown, nonce?: string): Promise<string | null> {
+  const { channelId } = lineLoginEnv();
+  if (!channelId || typeof idToken !== 'string' || !idToken || idToken.length > 4096) return null;
+  const form: Record<string, string> = { id_token: idToken, client_id: channelId };
+  if (nonce) form.nonce = nonce;
+  const r = await lineOAuthPost('/oauth2/v2.1/verify', form);
+  const sub = r.ok ? r.data?.sub : null;
+  return isLineUserId(sub) ? sub : null;
+}
+
+// 連携しているアプリのユーザー (ログインとフォームでは、公式アカウントをブロック中でもよい)
+async function lineLinkedUserIdAny(supabase: any, lineUserId: string): Promise<string | null> {
+  const { data } = await supabase.from('line_links').select('user_id').eq('line_user_id', lineUserId).maybeSingle();
+  return data?.user_id || null;
+}
+
+app.get('/make-server-04680042/line/login-config', (c) => {
+  const e = lineLoginEnv();
+  const loginEnabled = lineLoginConfigured();
+  return c.json({ loginEnabled, channelId: loginEnabled ? e.channelId : '', liffId: loginEnabled ? e.liffId : '', redirectUri: LINE_LOGIN_REDIRECT_URI });
+});
+
+// LINE から戻ってきた code を確かめて、アプリにログインするための使い捨てのトークンを返す
+app.post('/make-server-04680042/line/login', async (c) => {
+  try {
+    if (!lineLoginConfigured()) return c.json({ error: 'LINEでのログインは準備中です' }, 503);
+    const body = await c.req.json().catch(() => ({}));
+    const code = typeof body?.code === 'string' ? body.code : '';
+    const nonce = typeof body?.nonce === 'string' ? body.nonce : '';
+    if (!code || code.length > 512 || !/^[A-Za-z0-9_-]{16,128}$/.test(nonce) || body?.redirectUri !== LINE_LOGIN_REDIRECT_URI) {
+      return c.json({ error: 'ログインの情報が正しくありません。もう一度お試しください。' }, 400);
+    }
+    const e = lineLoginEnv();
+    const tok = await lineOAuthPost('/oauth2/v2.1/token', {
+      grant_type: 'authorization_code', code, redirect_uri: LINE_LOGIN_REDIRECT_URI, client_id: e.channelId, client_secret: e.secret,
+    });
+    if (!tok.ok || !tok.data?.id_token) return c.json({ error: 'LINEでのログインを確かめられませんでした。もう一度お試しください。' }, 401);
+    const lineUserId = await lineVerifyIdToken(tok.data.id_token, nonce);
+    if (!lineUserId) return c.json({ error: 'LINEでのログインを確かめられませんでした。もう一度お試しください。' }, 401);
+    const supabase = createClient();
+    const userId = await lineLinkedUserIdAny(supabase, lineUserId);
+    if (!userId) {
+      return c.json({ error: 'このLINEアカウントは、まだKENDAI WORKSと連携されていません。メールアドレスでログインしてから、設定の「LINE連携」で連携してください。', code: 'not_linked' }, 404);
+    }
+    const { data: u, error: uErr } = await supabase.auth.admin.getUserById(userId);
+    const email = u?.user?.email;
+    if (uErr || !email) return c.json({ error: 'アカウントが見つかりませんでした' }, 404);
+    // メールは送らず、使い捨てのトークンだけを作る (画面が verifyOtp でログインする)
+    const { data: link, error: linkErr } = await supabase.auth.admin.generateLink({ type: 'magiclink', email });
+    const tokenHash = link?.properties?.hashed_token;
+    if (linkErr || !tokenHash) {
+      console.error('LINE login generateLink error:', linkErr);
+      return c.json({ error: 'ログインできませんでした。時間をおいて、再度お試しください。' }, 500);
+    }
+    return c.json({ success: true, tokenHash });
+  } catch (error) {
+    console.error('LINE login error:', error);
+    return c.json({ error: 'ログインできませんでした。時間をおいて、再度お試しください。' }, 500);
+  }
+});
+
+// 予定の登録フォーム: 入っている団体の一覧
+app.post('/make-server-04680042/line/liff/orgs', async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const lineUserId = await lineVerifyIdToken(body?.idToken);
+    if (!lineUserId) return c.json({ error: 'LINEの確認ができませんでした。フォームを閉じて、開き直してください。', code: 'token' }, 401);
+    const supabase = createClient();
+    const userId = await lineLinkedUserIdAny(supabase, lineUserId);
+    if (!userId) return c.json({ error: 'このLINEアカウントは、まだKENDAI WORKSと連携されていません。アプリの設定の「LINE連携」で連携してください。', code: 'not_linked' }, 404);
+    return c.json({ success: true, organizations: await lineUserOrgs(supabase, userId) });
+  } catch (error) {
+    console.error('LIFF orgs error:', error);
+    return c.json({ error: '団体を読み込めませんでした' }, 500);
+  }
+});
+
+// 予定の登録フォーム: 登録する
+app.post('/make-server-04680042/line/liff/event', async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const lineUserId = await lineVerifyIdToken(body?.idToken);
+    if (!lineUserId) return c.json({ error: 'LINEの確認ができませんでした。フォームを閉じて、開き直してください。', code: 'token' }, 401);
+    const supabase = createClient();
+    const userId = await lineLinkedUserIdAny(supabase, lineUserId);
+    if (!userId) return c.json({ error: 'このLINEアカウントは、まだKENDAI WORKSと連携されていません。', code: 'not_linked' }, 404);
+    const orgId = typeof body?.organizationId === 'string' ? body.organizationId : '';
+    const title = typeof body?.title === 'string' ? body.title.trim() : '';
+    const location = typeof body?.location === 'string' ? body.location.trim() : '';
+    const p = { title, date: body?.date, startTime: body?.startTime, endTime: body?.endTime, location };
+    if (title.length > 100) return c.json({ error: '名前は100文字までにしてください' }, 400);
+    if (location.length > 100) return c.json({ error: '場所は100文字までにしてください' }, 400);
+    const fieldError = validateEventFields(p.title, p.date, p.startTime, p.endTime);
+    if (fieldError) return c.json({ error: fieldError }, 400);
+    const role = orgId ? await getOrgMemberRole(supabase, userId, orgId) : null;
+    if (!role) return c.json({ error: 'この団体のメンバーではないため、予定を登録できません' }, 403);
+    const event = await lineCreateEvent(supabase, userId, orgId, p as { date: string; startTime: string; endTime: string; title: string; location: string });
+    if (!event) return c.json({ error: '予定を登録できませんでした。時間をおいて、再度お試しください。' }, 500);
+    return c.json({ success: true, eventId: event.id });
+  } catch (error) {
+    console.error('LIFF event error:', error);
+    return c.json({ error: '予定を登録できませんでした。時間をおいて、再度お試しください。' }, 500);
   }
 });
 
