@@ -1216,6 +1216,37 @@ function safeStoredAvatarUrl(userId: string, url: unknown): string {
   return safeAvatarPath(userId, path) ? url : '';
 }
 
+// ふりがなを保存用にそろえる。全角・半角の違いをそろえ (半角カナ → 全角)、空白は1つの半角空白に。
+// ひらがな・カタカナ・長音「ー」・中点「・」・空白 以外が入っていたら null (受け付けない)。最大 40 文字。
+function normalizeNameKana(raw: unknown): string | null {
+  const t = String(raw ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim();
+  if (t === '') return '';
+  if (t.length > 40) return null;
+  if (!/^[\u3041-\u3096\u309D\u309E\u30A1-\u30FA\u30FC-\u30FE\u30FB ]+$/.test(t)) return null;
+  return t;
+}
+
+// メンバーのふりがな (public_user_profiles.name_kana、058 で追加)。
+// 列がまだ無い (058 の適用前) などで読めなくても、メンバー一覧自体は返せるよう空の Map にする
+async function fetchMemberNameKana(supabase: any, userIds: (string | null | undefined)[]): Promise<Map<string, string>> {
+  const ids = Array.from(new Set((userIds || []).filter(Boolean))) as string[];
+  const result = new Map<string, string>();
+  try {
+    const queries = [];
+    for (let i = 0; i < ids.length; i += MEMBER_DIRECTORY_CHUNK) {
+      queries.push(supabase.from('public_user_profiles').select('id, name_kana').in('id', ids.slice(i, i + MEMBER_DIRECTORY_CHUNK)));
+    }
+    for (const r of await Promise.all(queries)) {
+      if (r.error) { console.warn('fetchMemberNameKana:', r.error.message); return new Map(); }
+      for (const row of r.data || []) if (row?.id && row.name_kana) result.set(row.id, String(row.name_kana));
+    }
+  } catch (e) {
+    console.warn('fetchMemberNameKana failed:', e);
+    return new Map();
+  }
+  return result;
+}
+
 async function fetchMemberDirectory(
   supabase: any,
   userIds: (string | null | undefined)[],
@@ -3253,13 +3284,18 @@ app.get("/make-server-04680042/organizations/:organizationId/members", async (c)
       return c.json({ error: 'この団体のメンバーではありません' }, 403);
     }
 
-    const directory = await fetchMemberDirectory(supabase, members.map((m: { user_id: string }) => m.user_id));
+    const memberUserIds = members.map((m: { user_id: string }) => m.user_id);
+    const [directory, kanaByUser] = await Promise.all([
+      fetchMemberDirectory(supabase, memberUserIds),
+      fetchMemberNameKana(supabase, memberUserIds),
+    ]);
     const memberDetails = members.map(
       (member: { id: string; user_id: string; role: string; joined_at: string; position?: string }) => {
         const profile = directory.get(member.user_id);
         return {
           id: member.user_id,
           name: profile?.name || 'Unknown',
+          nameKana: kanaByUser.get(member.user_id) || '',
           email: profile?.email || '',
           role: member.role,
           joinedDate: member.joined_at,
@@ -12659,6 +12695,7 @@ app.put("/make-server-04680042/users/profile", async (c) => {
     let grade: string | undefined;
     let livingSituation: string | undefined;
     let birthday: string | undefined;
+    let nameKana: string | undefined;
 
     if (contentType.includes('multipart/form-data')) {
       const formData = await c.req.formData();
@@ -12670,6 +12707,7 @@ app.put("/make-server-04680042/users/profile", async (c) => {
       grade = formData.get('grade') as string | undefined;
       livingSituation = formData.get('livingSituation') as string | undefined;
       birthday = formData.get('birthday') as string | undefined;
+      nameKana = (formData.get('nameKana') ?? undefined) as string | undefined;
     } else {
       const body = await c.req.json();
       name = body.name;
@@ -12679,6 +12717,16 @@ app.put("/make-server-04680042/users/profile", async (c) => {
       grade = body.grade;
       livingSituation = body.livingSituation;
       birthday = body.birthday;
+      nameKana = body.nameKana;
+    }
+
+    // ふりがなは ひらがな・カタカナ (と長音・中点・空白) だけ。空文字は「未入力に戻す」
+    if (nameKana !== undefined && nameKana !== null) {
+      const normalized = normalizeNameKana(nameKana);
+      if (normalized === null) {
+        return c.json({ error: 'ふりがなは ひらがな か カタカナ で入力してください' }, 400);
+      }
+      nameKana = normalized;
     }
 
     // 誕生日は "YYYY-MM-DD" か空文字 (未設定) のみ受け付ける
@@ -12744,6 +12792,7 @@ app.put("/make-server-04680042/users/profile", async (c) => {
     if (grade !== undefined) updateData.grade = grade;
     if (livingSituation !== undefined) updateData.livingSituation = livingSituation;
     if (birthday !== undefined && birthday !== null) updateData.birthday = birthday;
+    if (nameKana !== undefined && nameKana !== null) updateData.nameKana = nameKana;
 
     const { error: updateError } = await supabase.auth.admin.updateUserById(user.id, {
       user_metadata: {
@@ -12760,6 +12809,7 @@ app.put("/make-server-04680042/users/profile", async (c) => {
     return c.json({
       success: true,
       name: name || user.user_metadata?.name,
+      nameKana: (nameKana ?? user.user_metadata?.nameKana) || '',
       profileImageUrl: profileImageUrl || user.user_metadata?.profileImageUrl,
     });
 
@@ -12813,6 +12863,7 @@ app.get("/make-server-04680042/users/profile", async (c) => {
       id: user.id,
       email: user.email,
       name: user.user_metadata?.name || '',
+      nameKana: typeof user.user_metadata?.nameKana === 'string' ? user.user_metadata.nameKana : '',
       profileImageUrl,
       busynessLevel: busynessData?.level || 3,
       faculty: user.user_metadata?.faculty || '',
@@ -13060,6 +13111,7 @@ app.get("/make-server-04680042/users/:userId/profile", async (c) => {
         id: targetUser.id,
         email: targetUser.email,
         name: targetUser.user_metadata?.name || '',
+        nameKana: typeof targetUser.user_metadata?.nameKana === 'string' ? targetUser.user_metadata.nameKana : '',
         profileImageUrl,
         busynessLevel: busynessData?.level || 3,
         faculty: targetUser.user_metadata?.faculty || '',

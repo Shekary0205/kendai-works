@@ -27,6 +27,8 @@ import { PcPageHead, pcWide } from './PcPageHead';
 import { OrgIcon } from './OrgIcon';
 import { ConfirmDialog } from './ConfirmDialog';
 import { kwToast } from '../utils/kwToast';
+import { normalizeNameKana, profileEndpoint } from '../utils/profileSetup';
+import { getCached, writeCache } from '../utils/dataCache';
 import { readTimetablePdf, TimetablePdfError, type TimetablePdfPage } from '../utils/timetablePdf';
 import { CalendarFeedSettings } from './CalendarFeedSettings';
 import { LineLinkSettings, LineUsageSettings } from './LineSettings';
@@ -72,8 +74,9 @@ interface SettingsProps {
   /** 管理者設定: 年度の画面を開く。fiscalLabel は行の右に出す「2026年度」など */
   onOpenFiscalYear?: () => void;
   fiscalLabel?: string;
-  /** 管理者設定: 開いたときに最初に出すページ（メンバー管理の「メンバーを招待」から） */
-  initialPage?: 'invite' | null;
+  /** 開いたときに最初に出すページ（管理者設定: メンバー管理の「メンバーを招待」から /
+   *  通常の設定: ホームの「やること」の「プロフィール」から） */
+  initialPage?: 'invite' | 'profile' | null;
   onInitialPageUsed?: () => void;
 }
 
@@ -96,6 +99,8 @@ export function Settings({
   onInitialPageUsed,
 }: SettingsProps) {
   const [userName, setUserName] = useState(currentUser);
+  // 氏名のふりがな (任意。メンバー一覧の並び順と検索に使う)
+  const [nameKana, setNameKana] = useState('');
   // 団体アイコン (管理者設定)
   const orgIcon = useOrgIcon(organizationId);
   const [orgIconBusy, setOrgIconBusy] = useState(false);
@@ -308,7 +313,7 @@ export function Settings({
   useEffect(() => { setOrgNameInput(organizationName); }, [organizationName]);
   // メンバー管理の「メンバーを招待」から開いたときは、最初から「参加と招待」を出す
   useEffect(() => {
-    if (mode !== 'admin' || !initialPage) return;
+    if (!initialPage || (mode === 'admin') !== (initialPage === 'invite')) return;
     setPcPage(initialPage);
     if (!window.matchMedia('(min-width: 1024px)').matches) { lastPageRef.current = initialPage; setPage(initialPage); }
     onInitialPageUsed?.();
@@ -424,6 +429,9 @@ export function Settings({
         const result = await response.json();
         if (response.ok && result.success) {
           setUserName(result.name || currentUser);
+          setNameKana(result.nameKana || '');
+          // ホームの「やること」(ふりがな未入力など) が同じ結果を使えるよう端末に覚えておく
+          writeCache(profileEndpoint(), result);
           setProfileImage(result.profileImageUrl || '');
           setBusynessLevel(result.busynessLevel || 3);
           setFaculty(result.faculty || '');
@@ -593,6 +601,12 @@ export function Settings({
       return;
     }
 
+    const kana = normalizeNameKana(nameKana);
+    if (kana === null) {
+      kwToast('ふりがなは ひらがな か カタカナ で入力してください', 'error');
+      return;
+    }
+
     setIsSavingProfile(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
@@ -603,6 +617,7 @@ export function Settings({
 
       const formData = new FormData();
       formData.append('name', userName.trim());
+      formData.append('nameKana', kana);
       formData.append('faculty', faculty);
       formData.append('department', department);
       formData.append('course', course.trim());
@@ -631,6 +646,11 @@ export function Settings({
       if (response.ok && result.success) {
         kwToast('プロフィールを保存しました');
         setProfileImageFile(null);
+        const savedKana = typeof result.nameKana === 'string' ? result.nameKana : kana;
+        setNameKana(savedKana);
+        // ホームの「やること」からふりがな未入力をすぐ消す
+        const cur = getCached<any>(profileEndpoint())?.data;
+        writeCache(profileEndpoint(), { ...(cur && typeof cur === 'object' ? cur : {}), name: result.name || userName.trim(), nameKana: savedKana });
         if (onProfileUpdated) {
           onProfileUpdated(result.name, result.profileImageUrl);
         }
@@ -1540,6 +1560,10 @@ export function Settings({
             <div className="kw-form-row">
               <label htmlFor="set-name">表示名</label>
               <input id="set-name" type="text" value={userName} onChange={(e) => setUserName(e.target.value)} placeholder="名前を入力" />
+            </div>
+            <div className="kw-form-row">
+              <label htmlFor="set-kana">ふりがな</label>
+              <input id="set-kana" type="text" value={nameKana} onChange={(e) => setNameKana(e.target.value)} placeholder="やまだ たろう" autoComplete="off" maxLength={40} />
             </div>
             <div className="kw-form-row">
               <label>現在の団体</label>

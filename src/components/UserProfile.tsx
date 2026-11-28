@@ -31,6 +31,8 @@ function formatBirthday(value: string): string {
 interface UserProfileData {
   id: string;
   name: string;
+  /** ふりがな (本人が設定で入力したときだけ) */
+  nameKana?: string;
   email: string;
   profileImageUrl?: string;
   busynessLevel: number;
@@ -205,7 +207,10 @@ export function UserProfile({ userId, userName, departments = [], imageUrl, onBa
                 <User style={{ width: 34, height: 34 }} />
               )}
             </div>
-            <h2 style={{ fontSize: 20, fontWeight: 700 }}>{displayName}</h2>
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, maxWidth: '100%' }}>
+              {profile.nameKana && <span className="kw-sub" style={{ fontSize: 12, overflowWrap: 'anywhere' }}>{profile.nameKana}</span>}
+              <h2 style={{ fontSize: 20, fontWeight: 700 }}>{displayName}</h2>
+            </div>
             <div className="kw-sub" style={{ display: 'flex', alignItems: 'center', gap: 6, maxWidth: '100%' }}>
               <Mail style={{ width: 16, height: 16 }} />
               <span className="kw-ellip">{profile.email}</span>

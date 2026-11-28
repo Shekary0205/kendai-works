@@ -299,6 +299,7 @@ export const endpoints = {
   expenseCounts: (orgId: string) => `${apiBase}/accounting/${orgId}/expense-counts`,
   budgetItems: (orgId: string) => `${apiBase}/accounting/${orgId}/budget-items`,
   usersOrganizations: () => `${apiBase}/users/organizations`,
+  userProfile: () => `${apiBase}/users/profile`,
 };
 
 /**
