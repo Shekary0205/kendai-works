@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createHmac } from 'node:crypto';
 import {
-  buildEventListText, buildMinuteText, buildReminderText, dueReminderKinds, extractLinkCode, jstToMs, listDateRange,
+  buildEventListText, buildMinuteText, buildReminderText, dueReminderKinds, extractLinkCode, jstToMs, lineAppUrl, listDateRange,
   parseEventInput, parseLineCommand, parsePostbackData, reminderRefKey, verifyLineSignature,
 } from '../../supabase/functions/make-server-04680042/line.ts';
 
@@ -136,5 +136,13 @@ describe('parsePostbackData', () => {
     expect(parsePostbackData('a=evadd&k=abc123&o=2')).toEqual({ a: 'evadd', k: 'abc123', o: '2' });
     expect(parsePostbackData('a=att&e=1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed')).toEqual({ a: 'att', e: '1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed' });
     expect(parsePostbackData('a=x;drop&k=<s>')).toEqual({});
+  });
+});
+
+describe('lineAppUrl', () => {
+  it('LINE の外の標準ブラウザで開く印を付ける', () => {
+    expect(lineAppUrl()).toBe('https://kendai-works.vercel.app/?openExternalBrowser=1');
+    expect(lineAppUrl('', 'tab=calendar')).toBe('https://kendai-works.vercel.app/?tab=calendar&openExternalBrowser=1');
+    expect(lineAppUrl('s/abc')).toBe('https://kendai-works.vercel.app/s/abc?openExternalBrowser=1');
   });
 });

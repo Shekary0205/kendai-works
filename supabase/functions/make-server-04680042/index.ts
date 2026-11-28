@@ -15,7 +15,7 @@ import { MAX_WEB_PUSH_ENDPOINTS_PER_USER, pickWebPushTargets, staleWebPushEndpoi
 import {
   LINK_CODE_TTL_MS, buildMinuteText, buildReminderText, dueReminderKinds, extractLinkCode, isLineUserId,
   jstDate, reminderDateRange, reminderRefKey, verifyLineSignature,
-  LINE_CREATE_HELP_TEXT, LINE_HELP_TEXT, buildEventConfirmText, buildEventListText, clip, formatJpDate, listDateRange, parseEventInput,
+  LINE_CREATE_HELP_TEXT, LINE_HELP_TEXT, buildEventConfirmText, lineAppUrl, buildEventListText, clip, formatJpDate, listDateRange, parseEventInput,
   parseLineCommand, parsePostbackData, quickLabel, type ListedEvent,
 } from "./line.ts";
 
@@ -22843,7 +22843,7 @@ async function lineUnansweredText(supabase: any, userId: string): Promise<string
     for (const p of polls.slice(0, 20)) {
       const dl = p.deadline ? `(締切 ${formatJpDate(jstDate(new Date(p.deadline).getTime()))})` : '';
       const org = orgs.length > 1 && orgName.get(p.organization_id) ? ` / ${clip(orgName.get(p.organization_id), 20)}` : '';
-      lines.push(`・${clip(p.title, 50)}${dl}${org}`, `  ${LINE_APP_URL}s/${p.public_token}`);
+      lines.push(`・${clip(p.title, 50)}${dl}${org}`, `  ${lineAppUrl(`s/${p.public_token}`)}`);
     }
   }
   lines.push('', 'アンケートは、届いたリンクから回答してください。');
@@ -22921,7 +22921,7 @@ async function lineFinishEventDraft(supabase: any, replyToken: string, lineUserI
     ...(p.location ? [`場所: ${p.location}`] : []),
     `団体: ${orgName}`,
     '',
-    `アプリで見る: ${LINE_APP_URL}?tab=calendar`,
+    `アプリで見る: ${lineAppUrl('', 'tab=calendar')}`,
   ].join('\n'));
 }
 

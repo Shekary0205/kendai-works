@@ -4,6 +4,12 @@
 //  - 送る文面の組み立て
 
 export const LINE_APP_URL = 'https://kendai-works.vercel.app/';
+
+// LINE のトークから開くアプリのリンク。LINE の中のブラウザはログイン状態を持たずログイン画面になるため、
+// openExternalBrowser=1 を付けて端末の標準ブラウザで開く (LINE の仕様)
+export function lineAppUrl(path = '', query = ''): string {
+  return `${LINE_APP_URL}${path}?${query ? `${query}&` : ''}openExternalBrowser=1`;
+}
 // LINE のテキストメッセージは 5,000 文字まで。読みやすさのため本文はもっと短く切る
 export const LINE_TEXT_MAX = 5000;
 // 前日のリマインドを送り始める時刻 (日本時間)
@@ -104,7 +110,7 @@ export function buildReminderText(
   ];
   if (ev.location && String(ev.location).trim()) lines.push(`場所: ${clip(ev.location, 100)}`);
   if (organizationName) lines.push(`団体: ${clip(organizationName, 60)}`);
-  lines.push('', `アプリで見る: ${LINE_APP_URL}?tab=calendar`);
+  lines.push('', `アプリで見る: ${lineAppUrl('', 'tab=calendar')}`);
   return clip(lines.join('\n'), LINE_TEXT_MAX);
 }
 
@@ -131,7 +137,7 @@ export function buildMinuteText(m: MinuteForLine, organizationName: string, send
     if (m.announcements && m.announcements.trim()) lines.push('', '■ 連絡事項', clip(m.announcements, 200));
   }
   if (senderName) lines.push('', `送った人: ${clip(senderName, 40)}`);
-  lines.push(`全文はアプリで: ${LINE_APP_URL}`);
+  lines.push(`全文はアプリで: ${lineAppUrl()}`);
   return clip(lines.join('\n'), LINE_TEXT_MAX);
 }
 
@@ -218,7 +224,7 @@ export function buildEventListText(label: string, from: string, to: string, even
     if (sorted.length > LINE_LIST_MAX) lines.push(`ほか ${sorted.length - LINE_LIST_MAX}件`);
     if (sorted.some((e) => e.participant)) lines.push('', '◎ はあなたが参加者の予定です。');
   }
-  lines.push('', `アプリで見る: ${LINE_APP_URL}?tab=calendar`);
+  lines.push('', `アプリで見る: ${lineAppUrl('', 'tab=calendar')}`);
   return clip(lines.join('\n'), LINE_TEXT_MAX);
 }
 
