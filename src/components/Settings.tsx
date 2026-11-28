@@ -2233,7 +2233,7 @@ export function Settings({
   // 行を押したとき: スマホは全画面のページ、PC は右側を切り替える
   const go = (p: SettingsPage) => { if (isPc) setPcPage(p); else openPage(p); };
   const on = (p: SettingsPage) => isPc && pcPage === p;
-  const adminPages: SettingsPage[] = ['orgInfo', 'invite', 'lineGroups', 'lineUsage'];
+  const adminPages: SettingsPage[] = ['orgInfo', 'invite', 'lineUsage'];
   const paneOk = mode === 'admin' ? adminPages.includes(pcPage) : !adminPages.includes(pcPage);
 
   // 部門管理（管理者設定から開いたとき）
@@ -2298,6 +2298,7 @@ export function Settings({
           <div className="kw-group">
             {navRow(<Bell style={ic} />, '通知', () => go('notify'), pushNotificationSupported ? (pushNotificationEnabled ? 'プッシュ オン' : 'プッシュ オフ') : undefined, false, on('notify'))}
             {navRow(<MessageCircle style={ic} />, 'LINE連携', () => go('line'), undefined, false, on('line'))}
+            {navRow(<Users style={ic} />, 'LINEグループ', () => go('lineGroups'), undefined, false, on('lineGroups'))}
             {navRow(<Lock style={ic} />, 'パスワードを変更', openPasswordReset)}
             {navRow(<UserPlus style={ic} />, '他の団体に参加', () => go('join'), undefined, false, on('join'))}
             {/* Android アプリの中では出さない */}
@@ -2330,7 +2331,6 @@ export function Settings({
             {navRow(<LayoutGrid style={ic} />, '部門管理', () => setShowDepartments(true))}
           </div>
           <div className="kw-group">
-            {navRow(<Users style={ic} />, 'LINEグループ', () => go('lineGroups'), undefined, false, on('lineGroups'))}
             {navRow(<MessageCircle style={ic} />, 'LINEの送信数', () => go('lineUsage'), undefined, false, on('lineUsage'))}
           </div>
           {/* 団体削除（すべての管理者の承認が必要） */}

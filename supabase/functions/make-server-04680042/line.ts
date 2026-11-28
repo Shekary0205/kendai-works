@@ -443,7 +443,7 @@ export function extractGroupCode(text: string | null | undefined): string | null
 export const LINE_GROUP_JOIN_TEXT = [
   'KENDAI WORKS です。グループに招待いただきありがとうございます。',
   '',
-  'このグループを団体と結び付けるには、団体の管理者がアプリの「設定」→「LINEグループ」で表示される8桁の確認コードを、このグループに送ってください。',
+  'このグループを団体と結び付けるには、団体のメンバーがアプリの「設定」→「LINEグループ」で表示される8桁の確認コードを、このグループに送ってください。',
 ].join('\n');
 
 export const LINE_GROUP_HELP_TEXT = [
@@ -456,7 +456,7 @@ export const LINE_GROUP_HELP_TEXT = [
 
 export const LINE_GROUP_UNLINKED_TEXT = [
   'このグループはまだ団体と結び付けられていません。',
-  '団体の管理者がアプリの「設定」→「LINEグループ」で表示される8桁の確認コードを、このグループに送ってください。',
+  '団体のメンバーがアプリの「設定」→「LINEグループ」で表示される8桁の確認コードを、このグループに送ってください。',
 ].join('\n');
 
 /** グループでの呼び出しの言葉: 予定の登録 */
