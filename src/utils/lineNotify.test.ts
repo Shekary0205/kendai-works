@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { createHmac } from 'node:crypto';
 import {
-  buildMinuteText, buildReminderText, dueReminderKinds, extractLinkCode, jstToMs, reminderRefKey, verifyLineSignature,
+  buildEventListText, buildMinuteText, buildReminderText, dueReminderKinds, extractLinkCode, jstToMs, lineAppUrl, listDateRange,
+  parseEventInput, parseLineCommand, parsePostbackData, reminderRefKey, verifyLineSignature,
 } from '../../supabase/functions/make-server-04680042/line.ts';
 
 const ev = { id: 'e1', event_date: '2026-12-02', start_time: '18:00:00' };
@@ -68,5 +69,80 @@ describe('文面', () => {
     expect(t).toContain('12月1日(火)');
     expect(t.length).toBeLessThan(700);
     expect(t).toContain('…');
+  });
+});
+
+describe('parseLineCommand', () => {
+  it('予定の一覧の言葉を読む', () => {
+    expect(parseLineCommand('今週の予定')).toEqual({ kind: 'list', range: 'week' });
+    expect(parseLineCommand(' 今日の予定 ')).toEqual({ kind: 'list', range: 'today' });
+    expect(parseLineCommand('明日')).toEqual({ kind: 'list', range: 'tomorrow' });
+    expect(parseLineCommand('予定')).toEqual({ kind: 'list', range: 'week' });
+    expect(parseLineCommand('未回答')).toEqual({ kind: 'unanswered' });
+  });
+  it('予定の登録を読む', () => {
+    expect(parseLineCommand('予定 12/5 18:00 練習')).toEqual({ kind: 'create', body: '12/5 18:00 練習' });
+    expect(parseLineCommand('予定登録：明日 19時 会議')).toEqual({ kind: 'create', body: '明日 19時 会議' });
+    expect(parseLineCommand('予定を登録')).toEqual({ kind: 'createHelp' });
+  });
+  it('関係ない文や確認コードは対象外', () => {
+    expect(parseLineCommand('123456')).toBeNull();
+    expect(parseLineCommand('こんにちは')).toBeNull();
+  });
+});
+
+describe('parseEventInput', () => {
+  const now = jstToMs('2026-11-28', '10:00');
+  it('日付・時刻・名前・場所を読む', () => {
+    expect(parseEventInput('12/5 18:00-20:00 練習 @部室', now)).toEqual({ date: '2026-12-05', startTime: '18:00', endTime: '20:00', title: '練習', location: '部室' });
+  });
+  it('全角や「時」、終了時刻なしを受け付ける', () => {
+    expect(parseEventInput('１２／５　１８時半　定例会', now)).toEqual({ date: '2026-12-05', startTime: '18:30', endTime: '19:30', title: '定例会', location: '' });
+    expect(parseEventInput('明日 9:00〜12:00 清掃 場所:中庭', now)).toEqual({ date: '2026-11-29', startTime: '09:00', endTime: '12:00', title: '清掃', location: '中庭' });
+  });
+  it('年を省いて過ぎた日付は来年にする', () => {
+    expect(parseEventInput('1/10 10:00 新年会', now)).toMatchObject({ date: '2027-01-10' });
+  });
+  it('読めないものはエラー', () => {
+    expect(parseEventInput('練習 18:00', now)).toHaveProperty('error');
+    expect(parseEventInput('12/5 練習', now)).toHaveProperty('error');
+    expect(parseEventInput('12/5 18:00', now)).toHaveProperty('error');
+    expect(parseEventInput('12/5 20:00-18:00 練習', now)).toHaveProperty('error');
+    expect(parseEventInput('2/30 10:00 練習', now)).toHaveProperty('error');
+    expect(parseEventInput('今日 9:00 朝練', now)).toHaveProperty('error');
+  });
+});
+
+describe('buildEventListText', () => {
+  it('日ごとに並べ、参加する予定に印を付ける', () => {
+    const r = listDateRange('week', jstToMs('2026-11-28', '10:00'));
+    expect(r).toMatchObject({ from: '2026-11-28', to: '2026-12-04' });
+    const text = buildEventListText(r.label, r.from, r.to, [
+      { title: '定例会', event_date: '2026-11-30', start_time: '18:00:00', end_time: '19:00:00', participant: true },
+      { title: '合宿', event_date: '2026-11-27', end_date: '2026-11-29', start_time: '09:00:00', end_time: '17:00:00', location: '山' },
+    ]);
+    expect(text).toContain('【今週の予定】11月28日(土)〜12月4日(金)');
+    expect(text.indexOf('合宿')).toBeLessThan(text.indexOf('定例会'));
+    expect(text).toContain('◎18:00〜19:00 定例会');
+    expect(text).toContain('・09:00〜11月29日(日) 17:00 合宿(山)');
+  });
+  it('予定が無いとき', () => {
+    expect(buildEventListText('今日の予定', '2026-11-28', '2026-11-28', [])).toContain('予定はありません');
+  });
+});
+
+describe('parsePostbackData', () => {
+  it('決まった形だけを受け付ける', () => {
+    expect(parsePostbackData('a=evadd&k=abc123&o=2')).toEqual({ a: 'evadd', k: 'abc123', o: '2' });
+    expect(parsePostbackData('a=att&e=1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed')).toEqual({ a: 'att', e: '1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed' });
+    expect(parsePostbackData('a=x;drop&k=<s>')).toEqual({});
+  });
+});
+
+describe('lineAppUrl', () => {
+  it('LINE の外の標準ブラウザで開く印を付ける', () => {
+    expect(lineAppUrl()).toBe('https://kendai-works.vercel.app/?openExternalBrowser=1');
+    expect(lineAppUrl('', 'tab=calendar')).toBe('https://kendai-works.vercel.app/?tab=calendar&openExternalBrowser=1');
+    expect(lineAppUrl('s/abc')).toBe('https://kendai-works.vercel.app/s/abc?openExternalBrowser=1');
   });
 });
