@@ -139,6 +139,7 @@ export async function downloadAccountingArchive(
 
     const expenseRows: any[] = Array.isArray(expenses?.expenses) ? expenses.expenses : [];
     addSheet(`${label} 支出伺い`, [
+      { header: '番号', key: 'no', width: 8 },
       { header: '登録日', key: 'createdAt', width: 12 },
       { header: '名目', key: 'title', width: 28, wrap: true },
       { header: '予算項目', key: 'budget', width: 20 },
@@ -154,6 +155,7 @@ export async function downloadAccountingArchive(
       { header: '決算者', key: 'settledBy', width: 14 },
       { header: '決算日', key: 'settledAt', width: 12 },
     ], expenseRows.map(e => ({
+      no: typeof e.request_number === 'number' ? e.request_number : null,
       createdAt: dateOnly(e.created_at),
       title: e.title || '',
       budget: e.budget_item_name || '',
