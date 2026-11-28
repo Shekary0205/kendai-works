@@ -8,7 +8,10 @@ import { isNativeApp } from '../utils/calendarExport';
 
 const API = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/line`;
 
-export type LinePrefs = { remind_day_before: boolean; remind_hour_before: boolean; minutes_enabled: boolean };
+export type LinePrefs = {
+  remind_day_before: boolean; remind_hour_before: boolean; minutes_enabled: boolean;
+  approvals_enabled: boolean; join_requests_enabled: boolean; tasks_enabled: boolean;
+};
 type LineStatus = {
   configured: boolean;
   botName: string;
@@ -56,6 +59,9 @@ const PREF_ROWS: Array<{ key: keyof LinePrefs; label: string; sub: string }> = [
   { key: 'remind_day_before', label: '参加するイベントのリマインド', sub: '参加する予定の前日20時ごろに届きます' },
   { key: 'remind_hour_before', label: '予定の1時間前', sub: '参加する予定が始まる1時間前ごろに届きます' },
   { key: 'minutes_enabled', label: '議事録のお知らせ', sub: '議事録を登録した人がLINEで知らせたときに届きます' },
+  { key: 'approvals_enabled', label: '支出伺いの承認依頼と結果', sub: '承認する人には承認の依頼が、申請した人には承認・却下・決算の結果が届きます' },
+  { key: 'join_requests_enabled', label: '参加の申請', sub: '管理者に、団体への参加の申請が届いたことが届きます' },
+  { key: 'tasks_enabled', label: 'タスクの期限', sub: '担当している案件のタスクの期限が明日のとき、前日20時ごろにまとめて届きます' },
 ];
 
 const defaultBody: React.CSSProperties = { gap: 16, overflowY: 'auto', minHeight: 0, maxWidth: 672, width: '100%', margin: '0 auto' };

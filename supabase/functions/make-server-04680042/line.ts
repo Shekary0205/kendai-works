@@ -340,3 +340,58 @@ export function parsePostbackData(data: string | null | undefined): Record<strin
 export function quickLabel(text: string): string {
   return clip(text, 20);
 }
+
+// ---------------------------------------------------------------
+// アプリ内通知と同時に LINE でも送るもの (届く人が少ないものだけ。全員に届くものは送らない)
+// ---------------------------------------------------------------
+
+export type LineNotifyPref = 'approvals_enabled' | 'join_requests_enabled';
+
+// 通知の種類 → LINE の設定の列。ここに無い種類は LINE では送らない
+const LINE_NOTIFY_TYPES: Record<string, LineNotifyPref> = {
+  expense_submitted: 'approvals_enabled', // 承認依頼 (会計・管理者へ) / 修正・再提出 (申請者へ)
+  expense_approved: 'approvals_enabled',
+  expense_rejected: 'approvals_enabled',
+  expense_settlement_review: 'approvals_enabled', // 決算の承認依頼
+  expense_settled: 'approvals_enabled',
+  expense_settlement_rejected: 'approvals_enabled',
+  join_request: 'join_requests_enabled',
+};
+
+export function lineNotifyPrefFor(type: string): LineNotifyPref | null {
+  return Object.prototype.hasOwnProperty.call(LINE_NOTIFY_TYPES, type) ? LINE_NOTIFY_TYPES[type] : null;
+}
+
+// 通知のリンク ('accounting' や '/members') → アプリの開く場所
+export function lineNotifyQuery(link: string | null | undefined): string {
+  const l = String(link ?? '').replace(/^\//, '');
+  if (l === 'accounting') return 'tab=more&sub=accounting';
+  if (l === 'members') return 'tab=more&sub=members';
+  return '';
+}
+
+export function buildNotifyText(title: string, message: string, organizationName: string, url: string): string {
+  const lines = [`【${clip(title, 60)}】`, clip(message, 1000)];
+  if (organizationName) lines.push(`団体: ${clip(organizationName, 60)}`);
+  lines.push('', `アプリで見る: ${url}`);
+  return clip(lines.join('\n'), LINE_TEXT_MAX);
+}
+
+export type DueTask = { title: string; projectTitle: string; orgName?: string; location?: string | null };
+
+// 明日が期限のタスクを 1 人 1 通にまとめる
+export function buildTaskDueText(dueDate: string, tasks: DueTask[], url: string): string {
+  const lines = [`【明日が期限のタスク】${formatJpDate(dueDate)}`, ''];
+  for (const t of tasks.slice(0, 20)) {
+    const extra = [t.projectTitle ? `案件: ${clip(t.projectTitle, 40)}` : '', t.orgName ? clip(t.orgName, 20) : ''].filter(Boolean).join(' / ');
+    lines.push(`・${clip(t.title, 60)}${extra ? `(${extra})` : ''}`);
+  }
+  if (tasks.length > 20) lines.push(`ほか ${tasks.length - 20}件`);
+  lines.push('', `アプリで見る: ${url}`);
+  return clip(lines.join('\n'), LINE_TEXT_MAX);
+}
+
+// タスクの期限のお知らせは前日の 20 時 (日本時間) から日付が変わるまでに送る
+export function isTaskDueWindow(nowMs: number): boolean {
+  return jstHour(nowMs) >= DAY_BEFORE_HOUR_JST;
+}

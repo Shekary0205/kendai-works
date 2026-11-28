@@ -17,6 +17,7 @@ import {
   jstDate, reminderDateRange, reminderRefKey, verifyLineSignature,
   LINE_CREATE_HELP_TEXT, LINE_HELP_TEXT, buildEventConfirmText, lineAppUrl, buildEventListText, clip, formatJpDate, listDateRange, parseEventInput,
   parseLineCommand, parsePostbackData, quickLabel, type ListedEvent,
+  addDays, buildNotifyText, buildTaskDueText, isTaskDueWindow, lineNotifyPrefFor, lineNotifyQuery, type DueTask,
 } from "./line.ts";
 
 // =====================================================
@@ -13256,6 +13257,11 @@ async function createNotification(
         console.error('Push notification failed:', err);
       });
     }
+    // 承認依頼・参加の申請など、届く人が少ないものは LINE でも送る (連携していて、その種類をオンにしている人だけ)
+    if (lineNotifyPrefFor(type)) {
+      lineSendNotification(supabase, userId, organizationId, type, title, message, relatedId, link)
+        .catch((err) => console.error('LINE notification failed:', err));
+    }
   } catch (error) {
     console.error('Create notification error:', error);
   }
@@ -22626,7 +22632,7 @@ async function lineMulticast(lineUserIds: string[], text: string | any[]): Promi
 // 送る前に記録を取り (同じ人へ二重に送らないため。cron が重なっても片方だけが送る)、送れなかった分は記録を消す
 async function lineDeliver(
   supabase: any,
-  kind: 'remind_day' | 'remind_hour' | 'minute',
+  kind: 'remind_day' | 'remind_hour' | 'minute' | 'notify' | 'task_due',
   refKey: string,
   organizationId: string,
   sentBy: string | null,
@@ -22667,7 +22673,78 @@ async function lineAuthUser(c: any): Promise<any | null> {
   return error || !user ? null : user;
 }
 
-const LINE_PREF_KEYS = ['remind_day_before', 'remind_hour_before', 'minutes_enabled'] as const;
+const LINE_PREF_KEYS = ['remind_day_before', 'remind_hour_before', 'minutes_enabled', 'approvals_enabled', 'join_requests_enabled', 'tasks_enabled'] as const;
+const LINE_PREF_COLUMNS = LINE_PREF_KEYS.join(', ');
+
+// アプリ内通知と同時に LINE でも送る (createNotification から呼ぶ)
+async function lineSendNotification(
+  supabase: any, userId: string, organizationId: string, type: string, title: string, message: string,
+  relatedId?: string, link?: string,
+) {
+  const pref = lineNotifyPrefFor(type);
+  if (!pref || !lineConfigured()) return;
+  const { data: l, error } = await supabase.from('line_links').select(`line_user_id, active, ${pref}`).eq('user_id', userId).maybeSingle();
+  if (error || !l || !l.active || !l[pref]) return;
+  const orgName = await lineOrgName(supabase, organizationId);
+  await lineDeliver(supabase, 'notify', `${type}:${relatedId || ''}:${crypto.randomUUID()}`, organizationId, null,
+    [{ user_id: userId, line_user_id: l.line_user_id }],
+    buildNotifyText(title, message, orgName, lineAppUrl('', lineNotifyQuery(link))));
+}
+
+// 担当している案件のタスクの期限が明日なら、前日の 20 時ごろに 1 人 1 通にまとめて送る (cron から)
+async function lineSendTaskDue(supabase: any, nowMs: number): Promise<number> {
+  if (!isTaskDueWindow(nowMs)) return 0;
+  const due = addDays(jstDate(nowMs), 1);
+  const { data: tasks, error } = await supabase.from('project_tasks')
+    .select('id, project_id, title, due_date').eq('due_date', due).eq('completed', false).limit(2000);
+  if (error) throw error;
+  if (!tasks || tasks.length === 0) return 0;
+  const projects = await selectRowsIn(supabase, 'projects', 'id, title, organization_id, status', 'id', [...new Set<string>(tasks.map((t: any) => t.project_id))]);
+  const projectById = new Map(projects.filter((p: any) => p.status !== 'completed').map((p: any) => [p.id, p]));
+  const liveTasks = tasks.filter((t: any) => projectById.has(t.project_id));
+  if (liveTasks.length === 0) return 0;
+  const assignees = await selectRowsIn(supabase, 'task_assignees', 'task_id, user_id', 'task_id', liveTasks.map((t: any) => t.id));
+  const links = await selectRowsIn(supabase, 'line_links', 'user_id, line_user_id', 'user_id', [...new Set<string>(assignees.map((a: any) => a.user_id))],
+    (q: any) => q.eq('active', true).eq('tasks_enabled', true));
+  if (links.length === 0) return 0;
+  const linkByUser = new Map(links.map((l: any) => [l.user_id, l]));
+  const memberships = await selectRowsIn(supabase, 'organization_members', 'user_id, organization_id', 'user_id', [...linkByUser.keys()]);
+  const member = new Set(memberships.map((m: any) => `${m.user_id}|${m.organization_id}`));
+  const taskById = new Map(liveTasks.map((t: any) => [t.id, t]));
+  const byUser = new Map<string, any[]>();
+  for (const a of assignees) {
+    const t: any = taskById.get(a.task_id);
+    const p: any = t && projectById.get(t.project_id);
+    if (!t || !p || !linkByUser.has(a.user_id) || !member.has(`${a.user_id}|${p.organization_id}`)) continue;
+    if (!byUser.has(a.user_id)) byUser.set(a.user_id, []);
+    byUser.get(a.user_id)!.push({ task: t, project: p });
+  }
+  const orgNames = new Map<string, string>();
+  let sent = 0;
+  for (const [userId, items] of byUser) {
+    // 送る前に記録を取る (cron が重なっても二重に送らない)
+    const { data: claimed, error: claimErr } = await supabase.from('line_deliveries')
+      .upsert(items.map((it) => ({ kind: 'task_due', ref_key: `${it.task.id}|${due}`, user_id: userId, organization_id: it.project.organization_id, sent_by: null })),
+        { onConflict: 'kind,ref_key,user_id', ignoreDuplicates: true })
+      .select('ref_key');
+    if (claimErr) { console.error('[LINE] task due claim error:', claimErr); continue; }
+    const claimedKeys = new Set((claimed || []).map((r: any) => r.ref_key));
+    const toSend = items.filter((it) => claimedKeys.has(`${it.task.id}|${due}`));
+    if (toSend.length === 0) continue;
+    const multiOrg = new Set(toSend.map((it) => it.project.organization_id)).size > 1;
+    const list: DueTask[] = [];
+    for (const it of toSend) {
+      const orgId = it.project.organization_id;
+      if (multiOrg && !orgNames.has(orgId)) orgNames.set(orgId, await lineOrgName(supabase, orgId));
+      list.push({ title: it.task.title, projectTitle: it.project.title, orgName: multiOrg ? orgNames.get(orgId) : undefined });
+    }
+    const ok = await lineMulticast([linkByUser.get(userId).line_user_id], buildTaskDueText(due, list, lineAppUrl('', 'tab=projects')));
+    if (ok.size === 0) {
+      await supabase.from('line_deliveries').delete().eq('kind', 'task_due').eq('user_id', userId).in('ref_key', toSend.map((it) => `${it.task.id}|${due}`));
+    } else sent += 1;
+  }
+  return sent;
+}
 
 // 自分の連携の状態
 app.get('/make-server-04680042/line/status', async (c) => {
@@ -22677,8 +22754,9 @@ app.get('/make-server-04680042/line/status', async (c) => {
     const supabase = createClient();
     const configured = lineConfigured();
     const info = configured ? await getLineBotInfo() : null;
-    const { data: link } = await supabase.from('line_links')
-      .select('active, remind_day_before, remind_hour_before, minutes_enabled, linked_at')
+    // 列名を組み立てて選ぶので、型の推論は使わない
+    const { data: link }: { data: any } = await (supabase as any).from('line_links')
+      .select(`active, linked_at, ${LINE_PREF_COLUMNS}`)
       .eq('user_id', user.id).maybeSingle();
     return c.json({
       success: true,
@@ -22692,6 +22770,9 @@ app.get('/make-server-04680042/line/status', async (c) => {
         remind_day_before: link ? !!link.remind_day_before : true,
         remind_hour_before: link ? !!link.remind_hour_before : false,
         minutes_enabled: link ? !!link.minutes_enabled : true,
+        approvals_enabled: link ? link.approvals_enabled !== false : true,
+        join_requests_enabled: link ? link.join_requests_enabled !== false : true,
+        tasks_enabled: link ? link.tasks_enabled !== false : true,
       },
     });
   } catch (error) {
@@ -22758,7 +22839,7 @@ app.put('/make-server-04680042/line/preferences', async (c) => {
     for (const k of LINE_PREF_KEYS) if (typeof body?.[k] === 'boolean') patch[k] = body[k];
     const supabase = createClient();
     const { data, error } = await supabase.from('line_links').update(patch).eq('user_id', user.id)
-      .select('remind_day_before, remind_hour_before, minutes_enabled').maybeSingle();
+      .select(LINE_PREF_COLUMNS).maybeSingle();
     if (error) throw error;
     if (!data) return c.json({ error: 'LINEと連携していません' }, 404);
     return c.json({ success: true, preferences: data });
@@ -23073,13 +23154,15 @@ app.post('/make-server-04680042/line/cron', async (c) => {
     if (!lineConfigured()) return c.json({ success: true, skipped: 'not configured' });
 
     const nowMs = Date.now();
+    let taskDueSent = 0;
+    try { taskDueSent = await lineSendTaskDue(supabase, nowMs); } catch (e) { console.error('LINE task due error:', e); }
     const { from, to } = reminderDateRange(nowMs);
     const { data: events, error } = await supabase.from('events')
       .select('id, organization_id, title, event_date, end_date, start_time, end_time, location')
       .gte('event_date', from).lte('event_date', to);
     if (error) throw error;
     const due = (events || []).flatMap((ev: any) => dueReminderKinds(ev, nowMs).map((kind) => ({ ev, kind })));
-    if (due.length === 0) return c.json({ success: true, sent: 0 });
+    if (due.length === 0) return c.json({ success: true, sent: 0, taskDueSent });
 
     const eventIds = [...new Set(due.map((d) => d.ev.id))];
     const [parts, shared] = await Promise.all([
@@ -23112,7 +23195,7 @@ app.post('/make-server-04680042/line/cron', async (c) => {
         lineAttendButtons(ev.id),
       ]);
     }
-    return c.json({ success: true, sent });
+    return c.json({ success: true, sent, taskDueSent });
   } catch (error) {
     console.error('LINE cron error:', error);
     return c.json({ error: 'cron failed' }, 500);
