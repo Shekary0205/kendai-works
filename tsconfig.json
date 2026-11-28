@@ -155,7 +155,6 @@
     "node_modules",
     "dist",
     "android",
-    "android-twa-backup",
     "supabase",
     "api",
     "src/supabase/functions"
