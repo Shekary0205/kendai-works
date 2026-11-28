@@ -10,7 +10,7 @@ class MemoryStorage {
 (globalThis as any).localStorage = new MemoryStorage();
 (globalThis as any).window = { location: { origin: 'https://kendai-works.vercel.app' } };
 
-const { buildLineAuthorizeUrl, buildLineState, completeLineLogin, inviteFromState, isLineLoginCallback, nonceFromState } = await import('./lineLogin');
+const { isNativeAppShell, buildLineAuthorizeUrl, buildLineState, completeLineLogin, inviteFromState, isLineLoginCallback, nonceFromState } = await import('./lineLogin');
 
 const config = { loginEnabled: true, channelId: '1234567890', liffId: '1234567890-abcd', redirectUri: 'https://kendai-works.vercel.app/line-login' };
 
@@ -124,5 +124,15 @@ describe('招待を state に入れる', () => {
     const st = buildLineState('a'.repeat(16), nonce, invite);
     const r = await completeLineLogin(`?code=c&state=${st}`);
     expect(r).toEqual({ ok: true, tokenHash: 'th3', inviteToken: invite });
+  });
+});
+
+describe('isNativeAppShell', () => {
+  it('アプリの WebView (ユーザーエージェントに識別子あり) なら true、ふつうのブラウザなら false', () => {
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Linux; Android 16) CapacitorWebView KendaiWorksApp' });
+    expect(isNativeAppShell()).toBe(true);
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Linux; Android 16) Chrome/140.0 Mobile Safari/537.36' });
+    expect(isNativeAppShell()).toBe(false);
+    vi.unstubAllGlobals();
   });
 });
