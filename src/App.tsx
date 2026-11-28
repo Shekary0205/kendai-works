@@ -20,7 +20,6 @@ import { resyncWebPushSubscription, cleanupWebPushOnLogout, resetWebPushResyncSt
 import { applyTheme, bindThemeScope, fetchUserTheme, getCachedUserTheme, getThemeChoiceSeq, DEFAULT_THEME } from './utils/theme';
 import { kwToast } from './utils/kwToast';
 import { completeLineLogin, isLineLoginCallback } from './utils/lineLogin';
-import { LineHandoffConfirm, LineHandoffWaiting } from './components/LineHandoff';
 import { isInviteToken, savePendingInvite, savePendingInviteToken, clearPendingInvite, dropStalePendingInvite, joinPendingInvite, readPendingInvite } from './utils/inviteLink';
 import { LiffEventForm, isLiffEventPath } from './components/LiffEventForm';
 
@@ -124,8 +123,6 @@ export default function App() {
   // アンケート（調整さん風）公開回答リンク用トークン
   const [surveyToken, setSurveyToken] = useState<string | null>(null);
   const [userData, setUserData] = useState<UserData | null>(cachedUser);
-  // LINE でログイン: ホーム画面のアプリで始めたログインを Safari で引き継ぐ確認
-  const [lineHandoffConfirm, setLineHandoffConfirm] = useState<{ num: string; search: string } | null>(null);
   const [selectedOrganization, setSelectedOrganization] = useState<Organization | null>(cachedOrg);
   // キャッシュがある場合はスピナーを出さない（楽観的UI）
   const [loading, setLoading] = useState(!cachedUser);
@@ -477,9 +474,6 @@ export default function App() {
           }
           console.error('LINE login verifyOtp error:', error);
           kwToast('LINEでのログインに失敗しました。もう一度お試しください。', 'error', 5000);
-        } else if ('confirmHandoff' in result) {
-          // ホーム画面のアプリで始めたログインが Safari に戻ってきた: 番号を見比べてもらう
-          setLineHandoffConfirm(result.confirmHandoff);
         } else if ('message' in result && result.message) {
           kwToast(result.message, 'error', 6000);
         }
@@ -1058,10 +1052,6 @@ export default function App() {
     return <LiffEventForm />;
   }
 
-  if (lineHandoffConfirm) {
-    return <LineHandoffConfirm num={lineHandoffConfirm.num} search={lineHandoffConfirm.search} onDone={() => setLineHandoffConfirm(null)} />;
-  }
-
   if (loading) {
     return (
       <div
@@ -1112,8 +1102,6 @@ export default function App() {
         style={{ minHeight: isIOSPWA ? `${viewportHeight}px` : '100vh' }}
       >
         <AuthSide />
-        {/* ホーム画面のアプリで LINE ログインを始めたとき: Safari での確認を待つ */}
-        {!userData && <LineHandoffWaiting />}
         <div className="kw-auth-main">
           {/* はじめの画面: 新規登録 / ログイン の2択 */}
           {authScreen === 'welcome' && (

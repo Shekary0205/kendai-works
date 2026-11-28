@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Mail, Lock, Link, ChevronLeft } from 'lucide-react';
-import { fetchLineLoginConfig, startLineLogin } from '../utils/lineLogin';
+import { fetchLineLoginConfig, isStandaloneApp, startLineLogin } from '../utils/lineLogin';
 import { kwToast } from '../utils/kwToast';
 
 // ログイン画面を読み込んだ時点で LINE ログインの設定を読み始める
@@ -22,7 +22,8 @@ export function LoginForm({ onBack, onSwitchToRegister, onSwitchToPasswordReset,
   const [isLoading, setIsLoading] = useState(false);
   // LINE でログイン。設定はサーバーから読むが、読み終わるのを待たずに最初から出しておく
   // (読んだ結果、使えない設定だったときだけ隠す)
-  const [lineHidden, setLineHidden] = useState(false);
+  // ホーム画面に追加したアプリ (PWA) では出さない (戻り先が Safari になりログインできないため)
+  const [lineHidden, setLineHidden] = useState(() => isStandaloneApp());
   const [lineStarting, setLineStarting] = useState(false);
   useEffect(() => {
     let alive = true;
