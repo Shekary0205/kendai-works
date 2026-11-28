@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createHmac } from 'node:crypto';
 import {
   buildEventListText, buildMinuteText, buildReminderText, dueReminderKinds, extractLinkCode, jstToMs, lineAppUrl, listDateRange,
+  buildNotifyText, buildTaskDueText, isTaskDueWindow, lineNotifyPrefFor, lineNotifyQuery,
   parseEventInput, parseLineCommand, parsePostbackData, reminderRefKey, verifyLineSignature,
 } from '../../supabase/functions/make-server-04680042/line.ts';
 
@@ -144,5 +145,34 @@ describe('lineAppUrl', () => {
     expect(lineAppUrl()).toBe('https://kendai-works.vercel.app/?openExternalBrowser=1');
     expect(lineAppUrl('', 'tab=calendar')).toBe('https://kendai-works.vercel.app/?tab=calendar&openExternalBrowser=1');
     expect(lineAppUrl('s/abc')).toBe('https://kendai-works.vercel.app/s/abc?openExternalBrowser=1');
+  });
+});
+
+describe('アプリ内通知と同時に LINE で送るもの', () => {
+  it('届く人が少ない種類だけを送る', () => {
+    expect(lineNotifyPrefFor('expense_submitted')).toBe('approvals_enabled');
+    expect(lineNotifyPrefFor('expense_settled')).toBe('approvals_enabled');
+    expect(lineNotifyPrefFor('join_request')).toBe('join_requests_enabled');
+    expect(lineNotifyPrefFor('announcement')).toBeNull();
+    expect(lineNotifyPrefFor('board_post')).toBeNull();
+    expect(lineNotifyPrefFor('toString')).toBeNull();
+  });
+  it('開く場所と文面', () => {
+    expect(lineNotifyQuery('accounting')).toBe('tab=more&sub=accounting');
+    expect(lineNotifyQuery('/members')).toBe('tab=more&sub=members');
+    expect(lineNotifyQuery(undefined)).toBe('');
+    const text = buildNotifyText('支出伺いの承認依頼', '山田さんが「備品」を提出しました', '剣道部', 'https://x/');
+    expect(text).toBe('【支出伺いの承認依頼】\n山田さんが「備品」を提出しました\n団体: 剣道部\n\nアプリで見る: https://x/');
+  });
+  it('タスクの期限は1通にまとめ、前日20時から送る', () => {
+    const text = buildTaskDueText('2026-12-02', [
+      { title: '会場予約', projectTitle: '冬合宿' },
+      { title: '名簿提出', projectTitle: '', orgName: '剣道部' },
+    ], 'https://x/');
+    expect(text).toContain('【明日が期限のタスク】12月2日(水)');
+    expect(text).toContain('・会場予約(案件: 冬合宿)');
+    expect(text).toContain('・名簿提出(剣道部)');
+    expect(isTaskDueWindow(jstToMs('2026-12-01', '19:59'))).toBe(false);
+    expect(isTaskDueWindow(jstToMs('2026-12-01', '20:00'))).toBe(true);
   });
 });
