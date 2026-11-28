@@ -140,12 +140,15 @@ export async function shareFile(blob: Blob, filename: string, type?: string): Pr
   }
   if (!canShareThisFile(blob, name, type)) return 'unsupported';
   const file = new File([blob], name, { type: type || blob.type || 'application/octet-stream' });
+  // 押した直後のまま断られたなら、もう一度押しても同じなので「送れない」とする (同じ案内がくり返し出ないように)
+  const ua = (navigator as any).userActivation;
+  const wasActive = !!ua && ua.isActive === true;
   try {
     await navigator.share({ files: [file], title: name });
     return 'shared';
   } catch (e: any) {
     if (e?.name === 'AbortError') return 'cancelled';
-    if (e?.name === 'NotAllowedError') return 'retry';
+    if (e?.name === 'NotAllowedError') return wasActive ? 'unsupported' : 'retry';
     throw e;
   }
 }

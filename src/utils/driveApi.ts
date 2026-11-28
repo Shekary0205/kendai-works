@@ -65,9 +65,11 @@ export async function fetchDriveContent(
   fileId: string,
   mode: 'view' | 'download',
   signal?: AbortSignal,
+  /** 一覧で分かっているファイル名 (サーバーの名前が読めないときに使う) */
+  knownName?: string,
 ): Promise<{ blob: Blob; name: string; type: string }> {
   const hit = getCachedDriveContent(organizationId, fileId, mode);
-  if (hit) return { blob: hit.blob, name: hit.name, type: hit.type };
+  if (hit) return { blob: hit.blob, name: driveFileName(hit.name, knownName, hit.type), type: hit.type };
   const res = await driveRaw(organizationId, `/drive-file/${encodeURIComponent(fileId)}/content?mode=${mode}`, { signal });
   if (!res.ok) {
     const json = await res.json().catch(() => ({}));
@@ -75,11 +77,54 @@ export async function fetchDriveContent(
   }
   const type = (res.headers.get('Content-Type') || 'application/octet-stream').split(';')[0].trim().toLowerCase();
   const rawName = res.headers.get('X-File-Name');
-  let name = 'file';
-  try { if (rawName) name = decodeURIComponent(rawName); } catch { /* そのまま */ }
+  let headerName = '';
+  try { if (rawName) headerName = decodeURIComponent(rawName); } catch { /* そのまま */ }
   const blob = await res.blob();
-  putCachedDriveContent(organizationId, fileId, mode, { blob, name, type });
-  return { blob, name, type };
+  // 覚えておくのはサーバーの名前のまま (呼ぶ側ごとに一覧の名前で補う)
+  putCachedDriveContent(organizationId, fileId, mode, { blob, name: headerName, type });
+  return { blob, name: driveFileName(headerName, knownName, type), type };
+}
+
+const EXT_BY_TYPE: Record<string, string[]> = {
+  'application/pdf': ['pdf'],
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['docx'],
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['xlsx'],
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': ['pptx'],
+  'application/msword': ['doc'],
+  'application/vnd.ms-excel': ['xls'],
+  'application/vnd.ms-powerpoint': ['ppt'],
+  'image/jpeg': ['jpg', 'jpeg'],
+  'image/png': ['png'],
+  'image/gif': ['gif'],
+  'image/webp': ['webp'],
+  'image/heic': ['heic'],
+  'video/mp4': ['mp4'],
+  'video/quicktime': ['mov'],
+  'audio/mpeg': ['mp3'],
+  'audio/mp4': ['m4a'],
+  'audio/x-m4a': ['m4a'],
+  'text/plain': ['txt'],
+  'text/csv': ['csv'],
+  'application/zip': ['zip'],
+};
+
+/**
+ * 保存・共有するときのファイル名。サーバーが付けた名前 (X-File-Name) が読めないとき
+ * (ブラウザに見せる許可がサーバーの設定で上書きされている) は、一覧の名前に種類から拡張子を補う。
+ * 拡張子が無いと iPhone などで「file」という開けないファイルになってしまう。
+ */
+export function driveFileName(headerName: string | null | undefined, knownName: string | null | undefined, type: string): string {
+  const fromHeader = (headerName || '').trim();
+  if (fromHeader && fromHeader !== 'file') return fromHeader;
+  const base = (knownName || '').trim() || 'ファイル';
+  const exts = EXT_BY_TYPE[(type || '').toLowerCase()];
+  if (!exts) return base;
+  const lower = base.toLowerCase();
+  if (exts.some(e => lower.endsWith(`.${e}`))) return base;
+  // 別のよく知られた拡張子が付いていれば (写真の .jpg と実際の種類の違いなど) そのまま
+  const own = lower.match(/\.([a-z0-9]{2,5})$/)?.[1];
+  if (own && Object.values(EXT_BY_TYPE).some(list => list.includes(own))) return base;
+  return `${base}.${exts[0]}`;
 }
 
 /** Google のページで開く (フォームなど、アプリ内で開けないもの)。Google フォームは回答の画面で開く */
