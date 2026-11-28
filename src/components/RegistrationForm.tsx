@@ -470,11 +470,25 @@ export function RegistrationForm({ onSwitchToLogin, pendingVerifyEmail, inviteLi
             </AuthField>
           )}
 
+          {/* パスワード管理に保存されるユーザー名 (学籍番号 + 大学ドメイン)。画面には出さない */}
+          <input
+            type="email"
+            name="username"
+            autoComplete="username"
+            value={formData.studentId ? `${formData.studentId}${SCHOOL_EMAIL_DOMAIN}` : ''}
+            readOnly
+            tabIndex={-1}
+            aria-hidden="true"
+            style={{ display: 'none' }}
+          />
+
           {/* パスワード入力 */}
           <AuthField id="password" label="パスワード" icon={<Lock style={{ width: 20, height: 20 }} />} error={errors.password}>
             <input
               id="password"
+              name="new-password"
               type="password"
+              autoComplete="new-password"
               value={formData.password}
               onChange={(e) => handleChange('password', e.target.value)}
               className="kw-input"
@@ -564,7 +578,9 @@ export function RegistrationForm({ onSwitchToLogin, pendingVerifyEmail, inviteLi
           <AuthField id="confirmPassword" label="パスワード（確認）" icon={<Lock style={{ width: 20, height: 20 }} />} error={errors.confirmPassword}>
             <input
               id="confirmPassword"
+              name="confirm-password"
               type="password"
+              autoComplete="new-password"
               value={formData.confirmPassword}
               onChange={(e) => handleChange('confirmPassword', e.target.value)}
               className="kw-input"
