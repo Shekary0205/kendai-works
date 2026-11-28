@@ -8,6 +8,8 @@
  */
 import { projectId } from './supabase/info';
 import { authedFetch } from './authedFetch';
+import { saveFile, savedMessage } from './saveFile';
+import { kwToast } from './kwToast';
 import { INCOME_CATEGORY_OPTIONS, methodLabel } from '../components/AccountingIncome';
 
 const apiRoot = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
@@ -222,16 +224,11 @@ export async function downloadAccountingArchive(
 
   const buffer = await wb.xlsx.writeBuffer();
   const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
   const d = new Date();
   const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
   const range = written.length > 0 ? `_${written[0]}-${written[written.length - 1]}年度` : '';
-  a.href = url;
-  a.download = `${organizationName}_会計の控え${range}_${stamp}.xlsx`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  const r = await saveFile(blob, `${organizationName}_会計の控え${range}_${stamp}.xlsx`);
+  const msg = savedMessage(r);
+  if (msg) kwToast(msg);
   return written;
 }

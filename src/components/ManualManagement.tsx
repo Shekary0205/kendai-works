@@ -10,6 +10,8 @@ import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { usePcLayout } from '../hooks/usePcLayout';
 import { PcPageHead, pcWide } from './PcPageHead';
 import { PdfView } from './PdfViewer';
+import { saveFile, savedMessage } from '../utils/saveFile';
+import { kwToast } from '../utils/kwToast';
 
 interface Member {
   id: string;
@@ -454,14 +456,9 @@ export function ManualManagement({
         if (!fileResponse.ok) throw new Error('ダウンロードに失敗しました');
         blob = await fileResponse.blob();
       }
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = fileName;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+      const r = await saveFile(blob, fileName);
+      const msg = savedMessage(r);
+      if (msg) kwToast(msg);
     } catch (error: any) {
       console.error('Failed to download:', error);
       alert(error?.message || 'ダウンロードに失敗しました');

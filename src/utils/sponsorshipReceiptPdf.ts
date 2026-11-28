@@ -1,3 +1,5 @@
+import { saveFile, savedMessage } from './saveFile';
+import { kwToast } from './kwToast';
 // 協賛金領収書の PDF をブラウザで作ってダウンロードする。
 // 体裁は共有ドライブの「藤龍祭_協賛金領収書テンプレート.docx」（外部部門/協賛関連/協賛企業 領収書）と同じ:
 // A4 縦・左右余白 25mm に、領収書番号・発行日（右寄せ）→ 表題 → 宛名（下線）→ 金額（下線）→ 但し書き →
@@ -157,13 +159,8 @@ export async function downloadSponsorshipReceiptPdf(input: SponsorshipReceiptPdf
   pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, PAGE_W_MM, PAGE_H_MM);
   const blob = pdf.output('blob');
 
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
   // 共有ドライブの「発行済領収書」と同じ名前: 宛名_協賛金領収書_番号.pdf
-  a.download = `${input.recipient.replace(/[\\/:*?"<>|]/g, '_')}_協賛金領収書_${input.receiptNumber}.pdf`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  const r = await saveFile(blob, `${input.recipient}_協賛金領収書_${input.receiptNumber}.pdf`);
+  const msg = savedMessage(r);
+  if (msg) kwToast(msg);
 }

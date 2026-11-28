@@ -15,6 +15,7 @@ import { kwToast } from '../utils/kwToast';
 import { projectId } from '../utils/supabase/info';
 import { MemberSearchInput, useMemberSearch } from './MemberSearchInput';
 import { getCached, writeCache, updateCachedData } from '../utils/dataCache';
+import { saveFile, savedMessage } from '../utils/saveFile';
 
 interface ShareMember {
   id: string;
@@ -908,15 +909,8 @@ export function Survey({ organizationName: _organizationName, organizationId, cu
       ws.columns.forEach((col, i) => { col.width = i === 0 ? 18 : Math.min(40, Math.max(12, String(head[i] || '').length * 2 + 4)); });
       const buffer = await wb.xlsx.writeBuffer();
       const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${survey.title.replace(/[\\/:*?"<>|]/g, '_')}_回答.xlsx`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      toast.show(`回答${list.length}件を書き出しました`);
+      const r = await saveFile(blob, `${survey.title}_回答.xlsx`);
+      if (r.kind !== 'cancelled') toast.show(savedMessage(r) || `回答${list.length}件を書き出しました`);
     } catch (e) {
       console.error('Survey export error:', e);
       toast.show('書き出せませんでした', 'error');

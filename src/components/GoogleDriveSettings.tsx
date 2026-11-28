@@ -12,7 +12,7 @@ import { createPortal } from 'react-dom';
 import {
   ChevronLeft, ChevronRight, Search, X, Folder, FileText, FileSpreadsheet, Presentation, Image as ImageIcon,
   Film, Music, FileArchive, File as FileIcon, ClipboardList, Pin, PinOff, Upload, Download, ExternalLink,
-  Settings as SettingsIcon, Loader2, Copy, Check, RefreshCw, Clock, HardDrive, ArrowDownUp,
+  Settings as SettingsIcon, Loader2, Copy, Check, RefreshCw, Clock, HardDrive, ArrowDownUp, Share2,
 } from 'lucide-react';
 import { usePcLayout } from '../hooks/usePcLayout';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
@@ -20,12 +20,14 @@ import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { PcPageHead, pcWide } from './PcPageHead';
 import { ConfirmDialog } from './ConfirmDialog';
 import { DriveViewer } from './DriveViewer';
+import { PcMenuButton } from './PcMenuButton';
 import { kwToast } from '../utils/kwToast';
+import { canShareThisFile, needsFreshTap, saveFile, savedMessage, shareFile } from '../utils/saveFile';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import {
   DriveFile, DrivePin, DRIVE_FOLDER_MIME, driveApi, driveKind, driveViewMode, extractDriveFolderId,
-  fetchDriveContent, formatDriveDate, formatDriveSize, openInGoogle, pinToFile, requestDriveNewFilesCheck, saveBlobAs,
+  fetchDriveContent, formatDriveDate, formatDriveSize, openInGoogle, pinToFile, requestDriveNewFilesCheck,
   DRIVE_LIST_FRESH_MS, clearDriveCache, dropDriveListCache, getDriveListCache, prefetchDriveFolders, readDrivePath,
   readDriveSettingsCache, setDriveListCache, writeDrivePath, writeDriveSettingsCache,
 } from '../utils/driveApi';
@@ -166,8 +168,11 @@ function FileDetail({ organizationId, file, pinned, onTogglePin, isPc, onClose, 
   closing?: boolean;
 }) {
   const [saving, setSaving] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const mode = driveViewMode(file);
   const canSave = mode !== 'google';
+  // 共有シートが無い環境でも出し、押したときに「保存してから送って」と案内する
+  const canShare = canSave;
   const canOpenGoogle = !!file.webViewLink;
 
   const save = async () => {
@@ -175,11 +180,43 @@ function FileDetail({ organizationId, file, pinned, onTogglePin, isPc, onClose, 
     setSaving(true);
     try {
       const { blob, name } = await fetchDriveContent(organizationId, file.id, 'download');
-      saveBlobAs(blob, name);
+      // 読み込みに時間がかかると、Android の Chrome やホーム画面のアプリ(PWA)は「押した直後」と
+      // みなさずダウンロードを黙って止めることがある。そのときはもう一度押してもらう (2回目は手元の中身ですぐ保存)
+      if (needsFreshTap()) {
+        kwToast('準備ができました。もう一度「保存」を押してください', 'info', 4000);
+        return;
+      }
+      const r = await saveFile(blob, name);
+      const msg = savedMessage(r) || (r.kind === 'saved' ? `「${name}」をダウンロードしました` : '');
+      if (msg) kwToast(msg, 'info', 3200);
     } catch (e: any) {
       kwToast(e?.message || '保存に失敗しました', 'error');
     } finally {
       setSaving(false);
+    }
+  };
+
+  // ファイルそのものを共有シートで送る (LINE など、アプリに登録していない人にも渡せる)
+  const share = async () => {
+    if (sharing) return;
+    setSharing(true);
+    try {
+      let { blob, name, type } = await fetchDriveContent(organizationId, file.id, 'download');
+      // Android の Chrome などは Word・Excel 形式を受け付けない。Google ドキュメント類は PDF なら送れる
+      if (!canShareThisFile(blob, name, type) && mode === 'pdf' && type !== 'application/pdf') {
+        const v = await fetchDriveContent(organizationId, file.id, 'view');
+        if (v.type === 'application/pdf') {
+          blob = v.blob; type = v.type;
+          name = /\.pdf$/i.test(v.name) ? v.name : `${name.replace(/\.[^.]+$/, '')}.pdf`;
+        }
+      }
+      const r = await shareFile(blob, name, type);
+      if (r === 'unsupported') kwToast('この端末では共有できません。「保存」してから送ってください', 'error', 4000);
+      else if (r === 'retry') kwToast('準備ができました。もう一度「共有」を押してください', 'info', 4000);
+    } catch (e: any) {
+      kwToast(e?.message || '共有に失敗しました', 'error');
+    } finally {
+      setSharing(false);
     }
   };
 
@@ -191,13 +228,20 @@ function FileDetail({ organizationId, file, pinned, onTogglePin, isPc, onClose, 
     ...(file.uploadedBy ? [['追加した人', `${file.uploadedBy}(アプリから追加)`] as [string, string]] : []),
   ];
 
+  const saveBtn = canSave && (
+    <button type="button" className="kw-btn is-primary is-sm" disabled={saving} onClick={save}>
+      {saving ? <Loader2 className="animate-spin" /> : <Download />}保存
+    </button>
+  );
+  const shareBtn = canShare && (
+    <button type="button" className="kw-btn is-secondary is-sm" style={{ background: 'var(--kw-surface)' }} disabled={sharing} onClick={share}>
+      {sharing ? <Loader2 className="animate-spin" /> : <Share2 />}共有
+    </button>
+  );
   const actions = (
     <>
-      {canSave && (
-        <button type="button" className="kw-btn is-primary is-sm" disabled={saving} onClick={save}>
-          {saving ? <Loader2 className="animate-spin" /> : <Download />}保存
-        </button>
-      )}
+      {saveBtn}
+      {shareBtn}
       {canOpenGoogle && (
         <button type="button" className="kw-btn is-secondary is-sm" style={{ background: 'var(--kw-surface)' }} onClick={() => openInGoogle(file)}>
           <ExternalLink />Google で開く
@@ -206,6 +250,22 @@ function FileDetail({ organizationId, file, pinned, onTogglePin, isPc, onClose, 
       <button type="button" className="kw-btn is-text is-sm" onClick={onTogglePin}>
         {pinned ? <PinOff /> : <Pin />}{pinned ? 'ピンを外す' : 'ピン留め'}
       </button>
+    </>
+  );
+  // PC の右側の上は幅が限られるので、保存・共有のほかは「メニュー」にまとめる
+  const pcActions = (
+    <>
+      {saveBtn}
+      {shareBtn}
+      <PcMenuButton
+        label="メニュー"
+        className="kw-btn is-secondary is-sm"
+        style={{ background: 'var(--kw-surface)' }}
+        items={[
+          ...(canOpenGoogle ? [{ label: 'Google で開く', icon: <ExternalLink />, onSelect: () => openInGoogle(file) }] : []),
+          { label: pinned ? 'ピンを外す' : 'ピン留め', icon: pinned ? <PinOff /> : <Pin />, onSelect: onTogglePin },
+        ]}
+      />
     </>
   );
 
@@ -228,7 +288,7 @@ function FileDetail({ organizationId, file, pinned, onTogglePin, isPc, onClose, 
         <div className="pc-pane-head">
           <button type="button" className="pc-acc-back" style={{ margin: 0 }} onClick={onClose}><X />閉じる</button>
           <span style={{ flex: 1 }} />
-          {actions}
+          {pcActions}
         </div>
         {body}
       </div>

@@ -23,6 +23,8 @@ import { ExpenseSearchInput } from './ExpenseSearchInput';
 import { ExpenseNumberDialog } from './ExpenseNumberDialog';
 import { formatExpenseNumber } from '../utils/expenseNumber';
 import { downloadSponsorshipReceiptPdf } from '../utils/sponsorshipReceiptPdf';
+import { saveFile, savedMessage } from '../utils/saveFile';
+import { kwToast } from '../utils/kwToast';
 // ExcelJSは動的インポートで遅延ロード（初回ロード時間短縮のため）
 
 interface BudgetItem {
@@ -2494,17 +2496,12 @@ export function AccountingManagement({
       // Excelファイルをダウンロード
       const buffer = await wb.xlsx.writeBuffer();
       const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
       const dateStamp = `${expenseDate.getFullYear()}${String(month).padStart(2, '0')}${String(day).padStart(2, '0')}`;
-      a.download = isKpalExcelFormat
+      const saved = await saveFile(blob, isKpalExcelFormat
         ? `${organizationName}予算案報告書_${expense.title}_${dateStamp}.xlsx`
-        : `支出伺い票_${expense.title}_${dateStamp}.xlsx`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+        : `支出伺い票_${expense.title}_${dateStamp}.xlsx`);
+      const savedMsg = savedMessage(saved);
+      if (savedMsg) kwToast(savedMsg);
     } catch (error) {
       console.error('Excel export error:', error);
       alert('Excel出力に失敗しました');
@@ -2614,15 +2611,10 @@ export function AccountingManagement({
 
       const buffer = await wb.xlsx.writeBuffer();
       const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
       const dateStamp = `${reportDate.getFullYear()}${String(month).padStart(2, '0')}${String(day).padStart(2, '0')}`;
-      a.download = `${settlementReportTitle}_${expense.title}_${dateStamp}.xlsx`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      const saved = await saveFile(blob, `${settlementReportTitle}_${expense.title}_${dateStamp}.xlsx`);
+      const savedMsg = savedMessage(saved);
+      if (savedMsg) kwToast(savedMsg);
     } catch (error) {
       console.error('Settlement excel export error:', error);
       alert('決算報告書の出力に失敗しました');
