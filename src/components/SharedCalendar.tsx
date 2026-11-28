@@ -15,6 +15,7 @@ import { PastYearNote, withFiscalYear, type FiscalYearState } from './FiscalYear
 import { AddToCalendarButton } from './AddToCalendar';
 import { TimePickerSheet, showTime, type TimeTab } from './TimePicker';
 import { addDays, coversDate, daysBetween, eventTimeText, EVENT_MAX_SPAN_DAYS, isMultiDay, lastDayOf, layoutWeek, parseEndDate, visibleRuns, type WeekItem } from '../utils/eventSpan';
+import { useLineGroupNames } from '../utils/lineGroups';
 
 // 予定の登録・編集で、時刻の行の右に置く押せる値
 const TIME_ROW_BTN: React.CSSProperties = { flex: 1, minWidth: 0, height: 44, textAlign: 'right', fontSize: 16, color: 'var(--kw-text)', cursor: 'pointer' };
@@ -63,6 +64,7 @@ interface Event {
   sharedWith?: string[];
   participatingOrganizations?: string;
   participants_only?: boolean; // 限定公開（参加者にのみ表示）
+  line_group_attend?: boolean; // 予定の開始時に団体のLINEグループへ出席ボタンを送る
   createdBy?: string;
   createdByName?: string;
   isShared?: boolean;
@@ -172,6 +174,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       participants: e.participants || [], sharedWith: e.sharedWith || [],
       participatingOrganizations: e.participating_organizations || '',
       participants_only: e.participants_only || false,
+      line_group_attend: !!e.line_group_attend,
     }));
     const shared = (result.sharedEvents || []).map((e: any) => ({
       id: e.id, title: e.title, date: parseDateString(e.event_date), endDate: parseEndDate(e.end_date, parseDateString(e.event_date)),
@@ -181,6 +184,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       participants: e.participants || [], isShared: true, sharedFrom: e.sharedFrom,
       participatingOrganizations: e.participating_organizations || '',
       participants_only: e.participants_only || false,
+      line_group_attend: !!e.line_group_attend,
     }));
     return { events: evs, sharedEvents: shared, hasCache: true };
   };
@@ -631,6 +635,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       sharedWith: sharedWithByEvent[e.id] || [],
       participating_organizations: e.participating_organizations || '',
       participants_only: e.participants_only || false,
+      line_group_attend: !!e.line_group_attend,
     }));
     const sharedEventsRaw = sharedEventsData.map(e => ({
       id: e.id,
@@ -651,6 +656,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       sharedFrom: orgNameMap.get(e.organization_id) || e.organization_id,
       participating_organizations: e.participating_organizations || '',
       participants_only: e.participants_only || false,
+      line_group_attend: !!e.line_group_attend,
     }));
 
     // 限定公開（参加者にのみ表示）のイベントは、参加者または作成者のみに表示する
@@ -716,6 +722,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
           : { sharedWith: e.sharedWith || [] }),
         participatingOrganizations: e.participating_organizations || '',
         participants_only: e.participants_only || false,
+        line_group_attend: !!e.line_group_attend,
       });
 
       if (gen !== fetchGenRef.current) return;
@@ -783,6 +790,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     sharedOrganizationIds: string[];
     participatingOrganizations?: string;
     participantsOnly?: boolean;
+    lineGroupAttend?: boolean;
     sendNotification?: boolean;
   }) => {
     // 楽観的更新: 仮 ID で即座にローカル state に追加 → モーダル閉じる
@@ -805,6 +813,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       sharedWith: [],
       createdBy: currentUserId,
       participants_only: !!eventData.participantsOnly,
+      line_group_attend: !!eventData.lineGroupAttend,
     };
     setEvents(prev => [...prev, optimistic]);
 
@@ -846,6 +855,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
               sharedWith: serverEvent.sharedWith || [],
               participatingOrganizations: serverEvent.participating_organizations || '',
               participants_only: !!serverEvent.participants_only,
+              line_group_attend: !!serverEvent.line_group_attend,
             };
             setEvents(prev => prev.map(e => (e.id === tempId ? real : e)));
           } else {
@@ -882,6 +892,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     sharedOrganizationIds: string[];
     participatingOrganizations?: string;
     participantsOnly?: boolean;
+    lineGroupAttend?: boolean;
   }) => {
     // ローカルに即時反映
     let previous: Event | undefined;
@@ -904,6 +915,7 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
         color: eventData.color,
         participants,
         participants_only: !!eventData.participantsOnly,
+        line_group_attend: !!eventData.lineGroupAttend,
       } : e);
     });
 
@@ -2620,6 +2632,7 @@ interface EventModalProps {
     sharedOrganizationIds: string[];
     participatingOrganizations?: string;
     participantsOnly?: boolean;
+    lineGroupAttend?: boolean;
     sendNotification?: boolean;
   }) => Promise<void>;
   onDelete: (eventId: string) => Promise<void>;
@@ -2655,6 +2668,9 @@ function EventModal({ date, event, organizationId, organizationName, organizatio
   const [participatingOrganizations, setParticipatingOrganizations] = useState(event?.participatingOrganizations || '');
   const [sendNotification, setSendNotification] = useState(true); // 新規作成時のみ使用、デフォルトON
   const [participantsOnly, setParticipantsOnly] = useState<boolean>(event?.participants_only ?? false); // 限定公開（デフォルトOFF）
+  // 予定の開始時に団体のLINEグループへ出席ボタンを送る（デフォルトOFF）。結び付けたグループがある団体だけ出す
+  const [lineGroupAttend, setLineGroupAttend] = useState<boolean>(event?.line_group_attend ?? false);
+  const lineGroupNames = useLineGroupNames(organizationId);
   const [saving, setSaving] = useState(false);
 
   const colorOptions = [
@@ -2706,6 +2722,7 @@ function EventModal({ date, event, organizationId, organizationName, organizatio
       sharedOrganizationIds: sharedWith,
       participatingOrganizations,
       participantsOnly,
+      lineGroupAttend,
       // 新規作成時のみ通知設定を送信（編集時は通知を送らない）
       sendNotification: !event ? sendNotification : false,
     });
@@ -2855,6 +2872,17 @@ function EventModal({ date, event, organizationId, organizationName, organizatio
               <label style={{ width: 'auto', flex: 1 }}>参加者にのみ表示</label>
               <button type="button" className={`kw-switch${participantsOnly ? ' is-on' : ''}`} aria-label="参加者にのみ表示" aria-pressed={participantsOnly} onClick={() => setParticipantsOnly(!participantsOnly)} />
             </div>
+            {(lineGroupNames.length > 0 || lineGroupAttend) && (
+              <div className="kw-form-row" style={{ flexWrap: 'wrap' }}>
+                <label style={{ width: 'auto', flex: 1 }}>LINEグループに出席ボタンを送る</label>
+                <button type="button" className={`kw-switch${lineGroupAttend ? ' is-on' : ''}`} aria-label="LINEグループに出席ボタンを送る" aria-pressed={lineGroupAttend} onClick={() => setLineGroupAttend(!lineGroupAttend)} />
+                {lineGroupAttend && lineGroupNames.length > 0 && (
+                  <span className="kw-hint" style={{ flexBasis: '100%', marginTop: 4 }}>
+                    予定が始まったら「{lineGroupNames.join('」「')}」に出席ボタンを送ります
+                  </span>
+                )}
+              </div>
+            )}
             {/* プッシュ通知の送信設定（新規作成時のみ） */}
             {!event && (
               <div className="kw-form-row">

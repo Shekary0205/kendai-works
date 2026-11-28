@@ -4,6 +4,8 @@ import {
   buildEventListText, buildMinuteText, buildReminderText, dueReminderKinds, extractLinkCode, jstToMs, lineAppUrl, listDateRange,
   buildNotifyText, buildTaskDueText, isTaskDueWindow, lineNotifyPrefFor, lineNotifyQuery,
   parseEventInput, parseLineCommand, parsePostbackData, reminderRefKey, verifyLineSignature,
+  extractGroupCode, isLineGroupId, parseGroupInvocation,
+  buildGroupAttendText, isGroupAttendDue,
 } from '../../supabase/functions/make-server-04680042/line.ts';
 
 const ev = { id: 'e1', event_date: '2026-12-02', start_time: '18:00:00' };
@@ -174,5 +176,62 @@ describe('アプリ内通知と同時に LINE で送るもの', () => {
     expect(text).toContain('・名簿提出(剣道部)');
     expect(isTaskDueWindow(jstToMs('2026-12-01', '19:59'))).toBe(false);
     expect(isTaskDueWindow(jstToMs('2026-12-01', '20:00'))).toBe(true);
+  });
+});
+
+describe('グループLINE', () => {
+  it('「@KENDAI WORKS」で始まる発言だけを呼び出しとみなす', () => {
+    expect(parseGroupInvocation('@KENDAI WORKS 今週の予定')).toBe('今週の予定');
+    expect(parseGroupInvocation('＠ＫＥＮＤＡＩ　今日')).toBe('今日');
+    expect(parseGroupInvocation('@KENDAI WORKS')).toBe('');
+    expect(parseGroupInvocation('今週の予定')).toBeNull();
+    expect(parseGroupInvocation('@KENDAIWORKSX')).toBeNull();
+  });
+
+  it('メンション (isSelf) があれば、その部分を除いた言葉を返す', () => {
+    expect(parseGroupInvocation('@ケンダイ 明日の予定', [{ index: 0, length: 5, isSelf: true }])).toBe('明日の予定');
+    // ほかの人へのメンションは呼び出しではない
+    expect(parseGroupInvocation('@たろう 明日', [{ index: 0, length: 4, isSelf: false }])).toBeNull();
+  });
+
+  it('確認コードは8桁の数字だけ', () => {
+    expect(extractGroupCode('1234 5678')).toBe('12345678');
+    expect(extractGroupCode('１２３４５６７８')).toBe('12345678');
+    expect(extractGroupCode('123456')).toBeNull();
+    expect(extractGroupCode('コード12345678')).toBeNull();
+  });
+
+  it('グループ ID の形', () => {
+    expect(isLineGroupId(`C${'a'.repeat(32)}`)).toBe(true);
+    expect(isLineGroupId(`U${'a'.repeat(32)}`)).toBe(false);
+  });
+});
+
+describe('グループの出席ボタン', () => {
+  const ev = { id: 'e1', event_date: '2026-12-05', start_time: '18:00', end_time: '20:00', title: '練習', location: '部室' };
+  const at = (hm: string) => Date.parse(`2026-12-05T${hm}:00+09:00`);
+  it('開始から30分の間だけ送る', () => {
+    expect(isGroupAttendDue(ev, at('17:59'))).toBe(false);
+    expect(isGroupAttendDue(ev, at('18:00'))).toBe(true);
+    expect(isGroupAttendDue(ev, at('18:25'))).toBe(true);
+    expect(isGroupAttendDue(ev, at('18:31'))).toBe(false);
+  });
+  it('終わった予定には送らない', () => {
+    expect(isGroupAttendDue({ ...ev, end_time: '18:10' }, at('18:15'))).toBe(false);
+  });
+  it('文は160文字以内で、予定名・日時・場所を含む', () => {
+    const t = buildGroupAttendText(ev);
+    expect(t).toContain('【出席】練習');
+    expect(t).toContain('12月5日(土) 18:00〜20:00');
+    expect(t).toContain('場所: 部室');
+    expect(buildGroupAttendText({ ...ev, title: 'あ'.repeat(200), location: 'い'.repeat(200) }).length).toBeLessThanOrEqual(160);
+  });
+});
+
+describe('議事録のPDFリンク', () => {
+  it('PDFのリンクがあるときは本文を載せずリンクを出す', () => {
+    const t = buildMinuteText({ id: 'm1', title: '定例会', content: '本文です', meeting_date: '2026-12-05' } as any, '剣道部', '山田', 'https://x.example/line/m/m1.sig');
+    expect(t).toContain('PDFを開く: https://x.example/line/m/m1.sig');
+    expect(t).not.toContain('本文です');
   });
 });

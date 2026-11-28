@@ -125,19 +125,24 @@ export type MinuteForLine = {
   is_external?: boolean | null;
 };
 
-export function buildMinuteText(m: MinuteForLine, organizationName: string, senderName: string): string {
+export function buildMinuteText(m: MinuteForLine, organizationName: string, senderName: string, pdfUrl?: string | null): string {
   const date = jstDate(new Date(m.meeting_date).getTime());
   const lines = [`【議事録】${clip(m.title, 100)}`];
   const meta = [formatJpDate(date), m.location ? clip(m.location, 60) : '', m.department ? clip(m.department, 40) : ''].filter(Boolean);
   lines.push(meta.join(' / '));
   if (organizationName) lines.push(`団体: ${clip(organizationName, 60)}`);
+  if (senderName) lines.push(`送った人: ${clip(senderName, 40)}`);
+  if (pdfUrl) {
+    // 議事録の PDF をそのまま開けるリンク (LINE ではファイルを送れないため)
+    lines.push('', `PDFを開く: ${pdfUrl}`);
+    return clip(lines.join('\n'), LINE_TEXT_MAX);
+  }
   if (!m.is_external) {
     if (m.today_content && m.today_content.trim()) lines.push('', '■ 内容', clip(m.today_content, 400));
     if (m.next_actions && m.next_actions.trim()) lines.push('', '■ 次にやること', clip(m.next_actions, 200));
     if (m.announcements && m.announcements.trim()) lines.push('', '■ 連絡事項', clip(m.announcements, 200));
   }
-  if (senderName) lines.push('', `送った人: ${clip(senderName, 40)}`);
-  lines.push(`全文はアプリで: ${lineAppUrl()}`);
+  lines.push('', `全文はアプリで: ${lineAppUrl()}`);
   return clip(lines.join('\n'), LINE_TEXT_MAX);
 }
 
@@ -394,4 +399,94 @@ export function buildTaskDueText(dueDate: string, tasks: DueTask[], url: string)
 // タスクの期限のお知らせは前日の 20 時 (日本時間) から日付が変わるまでに送る
 export function isTaskDueWindow(nowMs: number): boolean {
   return jstHour(nowMs) >= DAY_BEFORE_HOUR_JST;
+}
+
+// ===== グループLINE =====
+// グループのトークでは公式アカウントがすべての発言を受け取るので、呼び出されたときだけ返事をする。
+// 呼び出し = 公式アカウントへのメンション (LINE が mention.isSelf で知らせる。プロフィールの利用に
+// 同意していない人の発言には付かない)、または「@KENDAI WORKS」「@KENDAI」で始まる発言。
+
+export const LINE_GROUP_CODE_TTL_MS = 10 * 60 * 1000;
+
+export function isLineGroupId(v: unknown): v is string {
+  return typeof v === 'string' && /^C[0-9a-f]{32}$/.test(v);
+}
+
+type Mentionee = { index?: number; length?: number; isSelf?: boolean };
+
+/**
+ * 呼び出されていれば、呼び出しの部分を除いた残りの言葉を返す (何も無ければ '')。呼び出されていなければ null。
+ */
+export function parseGroupInvocation(text: string | null | undefined, mentionees?: Mentionee[] | null): string | null {
+  const raw = String(text ?? '');
+  const self = (Array.isArray(mentionees) ? mentionees : []).filter((m) => m && m.isSelf === true
+    && Number.isInteger(m.index) && Number.isInteger(m.length));
+  if (self.length > 0) {
+    // 後ろから消すと、前の位置がずれない
+    let s = raw;
+    for (const m of [...self].sort((a, b) => (b.index as number) - (a.index as number))) {
+      s = s.slice(0, m.index as number) + ' ' + s.slice((m.index as number) + (m.length as number));
+    }
+    return normalizeLineText(s);
+  }
+  const s = normalizeLineText(raw);
+  const m = s.match(/^@\s?KENDAI(?:\s?WORKS)?(?=\s|$)\s*(.*)$/is);
+  return m ? m[1].trim() : null;
+}
+
+/** グループ用の確認コード (8桁の数字だけの発言) */
+export function extractGroupCode(text: string | null | undefined): string | null {
+  const s = normalizeLineText(text).replace(/[\s-]/g, '');
+  return /^[0-9]{8}$/.test(s) ? s : null;
+}
+
+export const LINE_GROUP_JOIN_TEXT = [
+  'KENDAI WORKS です。グループに招待いただきありがとうございます。',
+  '',
+  'このグループを団体と結び付けるには、団体の管理者がアプリの「設定」→「LINEグループ」で表示される8桁の確認コードを、このグループに送ってください。',
+].join('\n');
+
+export const LINE_GROUP_HELP_TEXT = [
+  'このグループでは、次のことができます。',
+  '',
+  '・「@KENDAI WORKS イベント」と送ると、予定の登録フォームが開きます',
+  '・予定が始まると、出席ボタンが届きます(予定ごとに設定したものだけ)',
+  '・議事録が届きます',
+].join('\n');
+
+export const LINE_GROUP_UNLINKED_TEXT = [
+  'このグループはまだ団体と結び付けられていません。',
+  '団体の管理者がアプリの「設定」→「LINEグループ」で表示される8桁の確認コードを、このグループに送ってください。',
+].join('\n');
+
+/** グループでの呼び出しの言葉: 予定の登録 */
+export function isGroupEventCommand(text: string): boolean {
+  return /^(イベント|いべんと|予定|予定登録|予定を登録|イベント登録|登録)(\s|$)/.test(normalizeLineText(text));
+}
+
+// グループの出席ボタンを送る時間: 開始から 30 分の間 (cron は 10 分ごと。止まっていた分の送り遅れも拾う)
+export const GROUP_ATTEND_WINDOW_MINUTES = 30;
+export function isGroupAttendDue(ev: ReminderEvent & { end_date?: string | null; end_time?: string | null }, nowMs: number): boolean {
+  const startMs = jstToMs(ev.event_date, ev.start_time);
+  if (nowMs < startMs || nowMs - startMs > GROUP_ATTEND_WINDOW_MINUTES * 60 * 1000) return false;
+  if (ev.end_time) {
+    const endMs = jstToMs(ev.end_date || ev.event_date, ev.end_time);
+    if (endMs > startMs && nowMs >= endMs) return false;
+  }
+  return true;
+}
+
+/** グループに送る出席ボタンの文 (ボタンのテンプレートの本文は 160 文字まで) */
+export function buildGroupAttendText(
+  ev: ReminderEvent & { title: string; end_time?: string | null; location?: string | null },
+): string {
+  const start = String(ev.start_time).slice(0, 5);
+  const end = ev.end_time ? String(ev.end_time).slice(0, 5) : '';
+  const lines = [
+    `【出席】${clip(ev.title, 40)}`,
+    `${formatJpDate(ev.event_date)} ${start}${end ? `〜${end}` : ''}`,
+  ];
+  if (ev.location) lines.push(`場所: ${clip(ev.location, 30)}`);
+  lines.push('参加する人は下のボタンから出席してください。');
+  return clip(lines.join('\n'), 160);
 }

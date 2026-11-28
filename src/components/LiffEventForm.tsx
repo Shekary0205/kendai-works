@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CalendarPlus, CheckCircle } from 'lucide-react';
+import { CalendarPlus, CheckCircle, UserCheck } from 'lucide-react';
 import { projectId, publicAnonKey } from '../utils/supabase/info';
 import { fetchLineLoginConfig } from '../utils/lineLogin';
 import { kwToast } from '../utils/kwToast';
@@ -8,6 +8,9 @@ import { kwToast } from '../utils/kwToast';
  * LINE のトーク画面の上に開く予定の登録フォーム (LIFF, /liff/event)。
  * アプリのログインは使わず、LINE の ID トークンでサーバーが本人 (LINE 連携済みの人) を確かめる。
  * 登録した予定は、トークで「予定 12/5 18:00 練習」と送ったときと同じく、本人を参加者にする。
+ *
+ * ?a=attend&e=予定ID で開いたときは出席の画面になる (グループの出席ボタン)。押した人の画面にだけ結果を出し、
+ * グループのトークには何も書き込まない。?o=団体ID は登録フォームの団体を選んでおく (グループの「イベント」)。
  */
 
 const API = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
@@ -25,6 +28,7 @@ type Liff = {
   login: (o?: { redirectUri?: string }) => void;
   getIDToken: () => string | null;
   closeWindow: () => void;
+  openWindow: (o: { url: string; external?: boolean }) => void;
 };
 
 let sdkPromise: Promise<Liff> | null = null;
@@ -61,7 +65,7 @@ function defaultTimes() {
 }
 
 type Org = { id: string; name: string };
-type Phase = 'loading' | 'ready' | 'done' | 'error';
+type Phase = 'loading' | 'ready' | 'done' | 'error' | 'attended' | 'notLinked';
 
 async function postJson(path: string, body: unknown) {
   const res = await fetch(`${API}${path}`, {
@@ -87,12 +91,14 @@ export function LiffEventForm() {
   const [location, setLocation] = useState('');
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<{ title: string; date: string; startTime: string; endTime: string; org: string } | null>(null);
+  const [attendMode, setAttendMode] = useState(() => new URLSearchParams(window.location.search).get('a') === 'attend');
+  const [attendTitle, setAttendTitle] = useState('');
 
   useEffect(() => {
     const prev = document.title;
-    document.title = '予定を登録 | KENDAI WORKS';
+    document.title = attendMode ? '出席 | KENDAI WORKS' : '予定を登録 | KENDAI WORKS';
     return () => { document.title = prev; };
-  }, []);
+  }, [attendMode]);
 
   useEffect(() => {
     let cancelled = false;
@@ -114,6 +120,22 @@ export function LiffEventForm() {
       if (!liff.isLoggedIn()) { liff.login({ redirectUri: window.location.href }); return; }
       const idToken = liff.getIDToken();
       if (!idToken) return fail('LINEの確認ができませんでした。フォームを閉じて、開き直してください。');
+      // LIFF の URL に付けた値は、init のあとで URL に入る
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('a') === 'attend') {
+        setAttendMode(true);
+        try {
+          const r = await postJson('/line/liff/attend', { idToken, eventId: params.get('e') || '' });
+          if (cancelled) return;
+          if (r.status === 404 && r.data?.code === 'not_linked') { setPhase('notLinked'); return; }
+          if (!r.ok || !r.data?.success) return fail(r.data?.message || r.data?.error || '出席を記録できませんでした。アプリから出席してください。');
+          setAttendTitle(typeof r.data?.title === 'string' ? r.data.title : '');
+          setPhase('attended');
+        } catch {
+          fail('通信できませんでした。電波の良いところで、もう一度お試しください。');
+        }
+        return;
+      }
       try {
         const r = await postJson('/line/liff/orgs', { idToken });
         if (!r.ok) return fail(r.data?.error || '団体を読み込めませんでした。');
@@ -121,7 +143,8 @@ export function LiffEventForm() {
         if (list.length === 0) return fail('団体に参加していないため、予定を登録できません。');
         if (cancelled) return;
         setOrgs(list);
-        setOrgId(list[0].id);
+        const wanted = params.get('o');
+        setOrgId(list.find((o) => o.id === wanted)?.id || list[0].id);
         setPhase('ready');
       } catch {
         fail('通信できませんでした。電波の良いところで、開き直してください。');
@@ -172,6 +195,22 @@ export function LiffEventForm() {
     else window.location.href = '/?tab=calendar';
   };
 
+  // 出席できたら、チェックの動きを見せてから自動で閉じる (LINE の中で開いたときだけ)
+  useEffect(() => {
+    if (phase !== 'attended') return;
+    const liff = liffRef.current;
+    if (!liff?.isInClient()) return;
+    const t = window.setTimeout(() => liff.closeWindow(), 1800);
+    return () => window.clearTimeout(t);
+  }, [phase]);
+
+  const openApp = () => {
+    const url = `${window.location.origin}/`;
+    const liff = liffRef.current;
+    if (liff?.isInClient()) liff.openWindow({ url, external: true });
+    else window.location.href = url;
+  };
+
   const dateLabel = (d: string) => {
     const [y, m, dd] = d.split('-').map(Number);
     const wd = '日月火水木金土'[new Date(Date.UTC(y, m - 1, dd)).getUTCDay()];
@@ -190,9 +229,40 @@ export function LiffEventForm() {
 
         {phase === 'error' && (
           <div className="kw-card" style={{ alignItems: 'center', textAlign: 'center', padding: 32 }}>
-            <span className="kw-ic" style={{ width: 56, height: 56 }}><CalendarPlus style={{ width: 26, height: 26 }} /></span>
+            <span className="kw-ic" style={{ width: 56, height: 56 }}>{attendMode ? <UserCheck style={{ width: 26, height: 26 }} /> : <CalendarPlus style={{ width: 26, height: 26 }} />}</span>
             <p style={{ wordBreak: 'break-word' }}>{errorText}</p>
             <button type="button" className="kw-btn is-tonal" onClick={close}>閉じる</button>
+          </div>
+        )}
+
+        {phase === 'attended' && (
+          <div className="kw-card kw-attend-done" style={{ alignItems: 'center', textAlign: 'center', padding: '40px 24px' }} role="status">
+            <svg className="kw-attend-check" viewBox="0 0 96 96" aria-hidden="true">
+              <circle className="kw-attend-ring" cx="48" cy="48" r="44" />
+              <path className="kw-attend-tick" d="M28 50 L42 64 L69 35" />
+            </svg>
+            <h2 className="kw-title" style={{ fontSize: 22 }}>出席しました</h2>
+            {attendTitle && <span className="kw-sub" style={{ wordBreak: 'break-word' }}>{attendTitle}</span>}
+            <button type="button" className="kw-btn is-tonal" onClick={close}>閉じる</button>
+          </div>
+        )}
+
+        {phase === 'notLinked' && (
+          <div className="kw-card" style={{ alignItems: 'center', textAlign: 'center', padding: 32 }}>
+            <span className="kw-ic" style={{ width: 56, height: 56 }}><UserCheck style={{ width: 26, height: 26 }} /></span>
+            <h2 className="kw-title" style={{ fontSize: 20 }}>登録が必要です</h2>
+            <p style={{ wordBreak: 'break-word', textAlign: 'left' }}>
+              ここから出席するには、次の2つを済ませてください。
+            </p>
+            <ol style={{ textAlign: 'left', margin: 0, paddingLeft: 22, listStyle: 'decimal', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <li>KENDAI WORKS に登録して、団体に参加する</li>
+              <li>アプリの「設定」→「LINE連携」を済ませる</li>
+            </ol>
+            <p className="kw-sub" style={{ fontSize: 13 }}>済ませたあとは、このボタンを押すだけで出席できます。今回の出席は、アプリから記録できます。</p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, width: '100%' }}>
+              <button type="button" className="kw-btn is-primary is-block" onClick={openApp}>KENDAI WORKS を開く</button>
+              <button type="button" className="kw-btn is-text" onClick={close}>閉じる</button>
+            </div>
           </div>
         )}
 
