@@ -36,3 +36,6 @@ android/app/*.jks
 
 # Claude Code の個人用設定 (自動許可の一覧)。リポジトリで配らない
 .claude/settings.local.json
+
+# Supabase CLI の作業用ファイル
+supabase/.temp/
