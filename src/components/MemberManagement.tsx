@@ -10,6 +10,7 @@ import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { MemberSearchInput } from './MemberSearchInput';
 import { memberMatchesQuery, useMemberStudentIds } from '../utils/memberSearch';
+import { compareMemberName } from '../utils/profileSetup';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
@@ -29,6 +30,8 @@ interface Member {
   joinedDate: string;
   profileImageUrl?: string;
   position?: string;
+  /** ふりがな (設定で入力した人だけ。団体メンバー API から) */
+  nameKana?: string;
 }
 
 type Role = Member['role'];
@@ -308,10 +311,16 @@ export function MemberManagement({
 
         // 忙しさは KV 保存のため public_user_profiles には反映されない
         // (一覧が全員「普通」になる原因)。団体メンバーAPI(KVのbusynessを返す)で上書き。
+        // ふりがな (public_user_profiles のブラウザ向けの列には無い) も同じ API から足す
         const applyBusyness = (list: Member[], apiMembers: any[]): Member[] => {
           const byId = new Map<string, number>();
-          (apiMembers || []).forEach((am: any) => { if (am?.id) byId.set(am.id, am.busynessLevel ?? 3); });
-          return list.map(m => ({ ...m, busynessLevel: byId.get(m.id) ?? m.busynessLevel }));
+          const kanaById = new Map<string, string>();
+          (apiMembers || []).forEach((am: any) => {
+            if (!am?.id) return;
+            byId.set(am.id, am.busynessLevel ?? 3);
+            if (typeof am.nameKana === 'string') kanaById.set(am.id, am.nameKana);
+          });
+          return list.map(m => ({ ...m, busynessLevel: byId.get(m.id) ?? m.busynessLevel, nameKana: kanaById.get(m.id) ?? m.nameKana }));
         };
         // getCached は CacheEntry({ data, timestamp }) を返すため .data.members を参照する。
         // ログイン時プリフェッチ済みなら busyness を即座に反映できる(「普通」表示のチラつき防止)。
@@ -666,12 +675,15 @@ export function MemberManagement({
       // 並び替え
       // 学年は数値昇順（1年→）、未設定は末尾。学科は日本語ロケール、未設定は末尾。
       const gradeNum = (g: string) => { const m = String(g || '').match(/\d+/); return m ? parseInt(m[0]) : 999; };
+      const kanaById = new Map(members.map(m => [m.id, m.nameKana || '']));
+      const kanaOf = (id: string) => kanaById.get(id) || '';
       const sortedMembers = [...allMembers].sort((a, b) => {
         const gradeAsc = gradeNum(a.grade) - gradeNum(b.grade);
         const academicAsc = compareAcademic(a.academicDepartment, b.academicDepartment);
-        if (matrixSort === 'grade') return gradeAsc || academicAsc || a.name.localeCompare(b.name, 'ja');
-        if (matrixSort === 'academic') return academicAsc || gradeAsc || a.name.localeCompare(b.name, 'ja');
-        if (matrixSort === 'name') return a.name.localeCompare(b.name, 'ja');
+        const nameAsc = compareMemberName({ name: a.name, nameKana: kanaOf(a.id) }, { name: b.name, nameKana: kanaOf(b.id) });
+        if (matrixSort === 'grade') return gradeAsc || academicAsc || nameAsc;
+        if (matrixSort === 'academic') return academicAsc || gradeAsc || nameAsc;
+        if (matrixSort === 'name') return nameAsc;
         const ra = statById.get(a.id)!.rate; const rb = statById.get(b.id)!.rate;
         const va = ra === null ? -1 : ra; const vb = rb === null ? -1 : rb;
         return matrixSort === 'rateDesc' ? vb - va : va - vb;
@@ -946,23 +958,24 @@ export function MemberManagement({
       if (!r) return;
       const byId = new Map<string, any>((r.members || []).map((m: any) => [m.id, m]));
       const base = targetIds ? members.filter(m => targetIds.includes(m.id)) : members;
-      type Row = { name: string; sid: string; role: string; position: string; depts: string[]; grade: string; faculty: string; academic: string; course: string; email: string; joined: string; roleKey: Role };
+      type Row = { name: string; kana: string; sid: string; role: string; position: string; depts: string[]; grade: string; faculty: string; academic: string; course: string; email: string; joined: string; roleKey: Role };
       const gradeNum = (g: string) => { const mm = String(g || '').match(/\d+/); return mm ? parseInt(mm[0]) : 999; };
       const rows: Row[] = base.map(m => {
         const x = byId.get(m.id) || {};
         const email = m.email || x.email || '';
         return {
-          name: m.name, sid: email.includes('@') ? email.split('@')[0] : '', role: ROLE_INFO[m.role]?.l || '一般', roleKey: m.role,
+          name: m.name, kana: m.nameKana || '', sid: email.includes('@') ? email.split('@')[0] : '', role: ROLE_INFO[m.role]?.l || '一般', roleKey: m.role,
           position: m.position || '', depts: departmentMap.get(m.id) || x.departments || [], grade: x.grade || '',
           faculty: x.faculty || '', academic: x.academicDepartment || '', course: x.course || '', email,
           joined: m.joinedDate ? new Date(m.joinedDate).toLocaleDateString('ja-JP') : '',
         };
-      }).sort((a, b) => (gradeNum(a.grade) - gradeNum(b.grade)) || compareAcademic(a.academic, b.academic) || a.name.localeCompare(b.name, 'ja'));
+      }).sort((a, b) => (gradeNum(a.grade) - gradeNum(b.grade)) || compareAcademic(a.academic, b.academic) || compareMemberName({ name: a.name, nameKana: a.kana }, { name: b.name, nameKana: b.kana }));
       if (rows.length === 0) { kwToast('書き出すメンバーがいません', 'error'); return; }
 
       const cols: { label: string; width: number; get: (r: Row, i: number) => string }[] = [
         { label: 'No', width: 5, get: (_r, i) => String(i + 1) },
         { label: '氏名', width: 18, get: r => r.name },
+        { label: 'ふりがな', width: 18, get: r => r.kana },
         { label: '学籍番号', width: 12, get: r => r.sid },
         { label: '学年', width: 6, get: r => r.grade ? `${r.grade}年` : '' },
         { label: '学部', width: 16, get: r => r.faculty },
@@ -1055,6 +1068,7 @@ export function MemberManagement({
 
   // 絞り込み後のメンバー (名前検索・権限・部門)
   const studentIds = useMemberStudentIds(organizationId);
+  // 並びは ふりがな (無い人は表示名) の順。ふりがな未入力の人は後ろにまとまる
   const filteredMembers = useMemo(() => {
     return members.filter(m => {
       if (!memberMatchesQuery(m, filterName, studentIds)) return false;
@@ -1066,7 +1080,7 @@ export function MemberManagement({
         } else if (!userDepts.includes(filterDepartment)) return false;
       }
       return true;
-    });
+    }).sort(compareMemberName);
   }, [members, departmentMap, filterDepartment, filterRole, filterName, hasDepartments, studentIds]);
 
   const isFiltering = !!filterName || !!filterRole || (hasDepartments && !!filterDepartment);

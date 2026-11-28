@@ -37,7 +37,10 @@ import {
   fetchSWR,
   endpoints,
   getCached,
+  writeCache,
+  subscribeToCacheUpdate,
 } from '../utils/dataCache';
+import { profileEndpoint, lineStatusEndpoint, profileSetupMissing, pendingGradePromotion, type ProfileSetupItem, type GradePromotion } from '../utils/profileSetup';
 import { useDashboardRealtime } from '../hooks/useDashboardRealtime';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { EmojiPickerSheet } from './EmojiPickerSheet';
@@ -128,6 +131,8 @@ export function Dashboard({
   const openFiscalYear = () => setShowFiscalYear(true);
   // メンバー管理の「メンバーを招待」から管理者設定を開くときに、最初に出すページ
   const [adminStartPage, setAdminStartPage] = useState<'invite' | null>(null);
+  // ホームの「やること」の「プロフィール」から設定を開くときは、最初にプロフィール設定を出す
+  const [settingsStartPage, setSettingsStartPage] = useState<'profile' | 'line' | null>(null);
   const [inAccountingSub, setInAccountingSub] = useState(false); // 会計で一覧以外の画面を表示中
   const [inCalendarModal, setInCalendarModal] = useState(false); // スケジュール系モーダル表示中
   const [inProjectModal, setInProjectModal] = useState(false); // プロジェクト系モーダル表示中
@@ -502,6 +507,55 @@ export function Dashboard({
   const unreadSurveyCount = notifications.filter(n => !n.read && n.type === 'survey').length;
 
   const [accountingBadgeCount, setAccountingBadgeCount] = useState(0);
+
+  // プロフィールの登録で済んでいない項目 (ふりがな・学科・学年・LINE連携)。
+  // 設定で保存・連携すると端末の控えが書き換わり、すぐ消える
+  const [profileData, setProfileData] = useState<any>(() => getCached<any>(profileEndpoint())?.data ?? null);
+  const [lineStatus, setLineStatus] = useState<any>(() => getCached<any>(lineStatusEndpoint())?.data ?? null);
+  const profileMissing: ProfileSetupItem[] = useMemo(() => profileSetupMissing(profileData, lineStatus), [profileData, lineStatus]);
+  // 学年が繰り上がったお知らせ (アカウントごとに1回。閉じるとサーバーに「見た」を残す)
+  const [gradePromotion, setGradePromotion] = useState<GradePromotion | null>(null);
+  const gradeSeenRef = useRef<number>(0);
+  useEffect(() => {
+    const g = pendingGradePromotion(profileData);
+    setGradePromotion(g && g.year !== gradeSeenRef.current ? g : null);
+  }, [profileData]);
+  const closeGradePromotion = (openProfile: boolean) => {
+    const g = gradePromotion;
+    setGradePromotion(null);
+    if (!g) return;
+    gradeSeenRef.current = g.year;
+    // 端末の控えからも消す (次に開いたときに出し直さない)
+    const cur = getCached<any>(profileEndpoint())?.data;
+    if (cur && typeof cur === 'object') writeCache(profileEndpoint(), { ...cur, gradePromotion: null });
+    (async () => {
+      try {
+        const { data: { session } } = await createClient().auth.getSession();
+        if (!session) return;
+        await fetch(endpoints.gradePromotionSeen(), {
+          method: 'POST', headers: { Authorization: `Bearer ${session.access_token}` },
+        });
+      } catch { /* 次に開いたときにもう一度出る */ }
+    })();
+    if (openProfile) { setSettingsStartPage('profile'); setMoreSubView('settings'); }
+  };
+  const inSettings = activeTab === 'more' && moreSubView === 'settings';
+  useEffect(() => {
+    if (inSettings) return;
+    const urls = [profileEndpoint(), lineStatusEndpoint()];
+    const setters = [setProfileData, setLineStatus];
+    const unsubs = urls.map((u, i) => subscribeToCacheUpdate<any>(u, (d) => setters[i](d)));
+    (async () => {
+      try {
+        const { data: { session } } = await createClient().auth.getSession();
+        if (!session) return;
+        const init = { headers: { Authorization: `Bearer ${session.access_token}` } };
+        await Promise.all(urls.map((u, i) => fetchSWR<any>(u, init).then((d) => { if (d?.success) setters[i](d); }).catch(() => {})));
+      } catch { /* 取れないときは出さない */ }
+    })();
+    return () => unsubs.forEach((f) => f());
+    // 設定を閉じたときにも取り直す (LINE連携などを済ませた直後)
+  }, [userId, inSettings]);
 
   useEffect(() => {
     const fetchAccountingCounts = async () => {
@@ -1403,7 +1457,7 @@ export function Dashboard({
   );
 
   // ホームの部品。スマホは縦に1列、PC は左に出席・やること・全体通知、右にメールと Drive を並べる
-  const homeTodo = (unreadTaskCount > 0 || accountingBadgeCount > 0) && (
+  const homeTodo = (unreadTaskCount > 0 || accountingBadgeCount > 0 || profileMissing.length > 0) && (
                 <div className="kw" style={{ background: 'transparent', overflow: 'visible' }}>
                   <section className="kw-sec">
                     <div className="kw-sec-h"><h2>やること</h2></div>
@@ -1416,6 +1470,16 @@ export function Dashboard({
                       {accountingBadgeCount > 0 && (
                         <button className="kw-stat" style={{ textAlign: 'left', background: 'var(--kw-surface)', padding: '16px 18px' }} onClick={() => setMoreSubView('accounting')}>
                           <span>支出伺い</span><b>{accountingBadgeCount}<small>件</small></b>
+                        </button>
+                      )}
+                      {profileMissing.length > 0 && (
+                        <button
+                          className="kw-stat"
+                          style={{ textAlign: 'left', background: 'var(--kw-surface)', padding: '16px 18px' }}
+                          onClick={() => { setSettingsStartPage(profileMissing[0].page); setMoreSubView('settings'); }}
+                          aria-label={`プロフィールの登録 ${profileMissing.length}件（${profileMissing.map(i => i.label).join('、')}）`}
+                        >
+                          <span>プロフィールの登録</span><b>{profileMissing.length}<small>件</small></b>
                         </button>
                       )}
                     </div>
@@ -1829,6 +1893,16 @@ export function Dashboard({
 
       {/* モーダル類 */}
       <ConfirmDialog
+        isOpen={!!gradePromotion}
+        title="学年が繰り上がりました"
+        message={gradePromotion ? `${gradePromotion.year}年度になりました。学年が${gradePromotion.from ? `${gradePromotion.from}年から` : ''}${gradePromotion.to}年に繰り上がります。` : ''}
+        confirmText="プロフィールを見る"
+        cancelText="閉じる"
+        danger={false}
+        onConfirm={() => closeGradePromotion(true)}
+        onCancel={() => closeGradePromotion(false)}
+      />
+      <ConfirmDialog
         isOpen={showLogoutConfirm}
         title="ログアウト確認"
         message="ログアウトしますか？"
@@ -2199,6 +2273,8 @@ export function Dashboard({
             onOrganizationJoined={onOrganizationJoined}
             onOrganizationDeleted={handleLeftOrganization}
             onModalOpenChange={setInSettingsModal}
+            initialPage={settingsStartPage}
+            onInitialPageUsed={() => setSettingsStartPage(null)}
           />
         </div>
       )}

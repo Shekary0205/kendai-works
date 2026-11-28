@@ -20,6 +20,7 @@ import {
   addDays, buildNotifyText, buildTaskDueText, isTaskDueWindow, lineNotifyPrefFor, lineNotifyQuery, type DueTask,
   LINE_APP_URL,
 } from "./line.ts";
+import { computeGradePromotion, currentAcademicYearJst } from "./grade.ts";
 
 // =====================================================
 // Supabase admin client SINGLETON
@@ -1214,6 +1215,79 @@ function safeStoredAvatarUrl(userId: string, url: unknown): string {
     return ''; // 不正なエンコード
   }
   return safeAvatarPath(userId, path) ? url : '';
+}
+
+// ふりがなを保存用にそろえる。全角・半角の違いをそろえ (半角カナ → 全角)、空白は1つの半角空白に。
+// ひらがな・カタカナ・長音「ー」・中点「・」・空白 以外が入っていたら null (受け付けない)。最大 40 文字。
+function normalizeNameKana(raw: unknown): string | null {
+  const t = String(raw ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim();
+  if (t === '') return '';
+  if (t.length > 40) return null;
+  if (!/^[\u3041-\u3096\u309D\u309E\u30A1-\u30FA\u30FC-\u30FE\u30FB ]+$/.test(t)) return null;
+  return t;
+}
+
+// メンバーのふりがな (public_user_profiles.name_kana、058 で追加)。
+// 列がまだ無い (058 の適用前) などで読めなくても、メンバー一覧自体は返せるよう空の Map にする
+async function fetchMemberNameKana(supabase: any, userIds: (string | null | undefined)[]): Promise<Map<string, string>> {
+  const ids = Array.from(new Set((userIds || []).filter(Boolean))) as string[];
+  const result = new Map<string, string>();
+  try {
+    const queries = [];
+    for (let i = 0; i < ids.length; i += MEMBER_DIRECTORY_CHUNK) {
+      queries.push(supabase.from('public_user_profiles').select('id, name_kana').in('id', ids.slice(i, i + MEMBER_DIRECTORY_CHUNK)));
+    }
+    for (const r of await Promise.all(queries)) {
+      if (r.error) { console.warn('fetchMemberNameKana:', r.error.message); return new Map(); }
+      for (const row of r.data || []) if (row?.id && row.name_kana) result.set(row.id, String(row.name_kana));
+    }
+  } catch (e) {
+    console.warn('fetchMemberNameKana failed:', e);
+    return new Map();
+  }
+  return result;
+}
+
+// ===== 学年の自動繰り上げ =====
+// 学年 (user_metadata.grade) は「どの年度の学年か」(gradeYear) と組で持つ。4 月 1 日 (日本時間) に年度が変わったら、
+// 経った年数ぶん学年を上げる (薬学部は 6 年、ほかは 4 年まで)。gradeYear が無い人 (この仕組みより前に入力した人) は
+// 2026 年度の学年として扱う。上げたら gradePromotedYear / gradePromotedFrom を残し、本人に通知を 1 回送る。
+// アプリは gradePromotionSeenYear が gradePromotedYear より前なら「学年が繰り上がりました」を 1 回だけ出す (端末をまたいで 1 回)。
+// 必要なら学年を上げて保存し、上げたときは通知を送る。保存後の user_metadata を返す (何もしなければそのまま)
+async function promoteUserGradeIfNeeded(supabase: any, user: any, nowMs: number = Date.now()): Promise<any> {
+  const meta = user?.user_metadata || {};
+  const nowYear = currentAcademicYearJst(nowMs);
+  const p = computeGradePromotion(meta, nowYear);
+  if (!p) return meta;
+  const promoted = p.to > p.from;
+  const next: Record<string, any> = { ...meta, grade: p.grade, gradeYear: p.gradeYear };
+  if (promoted) { next.gradePromotedYear = nowYear; next.gradePromotedFrom = String(p.from); }
+  const { error } = await supabase.auth.admin.updateUserById(user.id, { user_metadata: next });
+  if (error) { console.error('grade promotion update error:', error); return meta; }
+  if (promoted) {
+    try {
+      const { data: orgs } = await supabase.from('organization_members')
+        .select('organization_id, joined_at').eq('user_id', user.id).order('joined_at', { ascending: true });
+      const title = '学年が繰り上がりました';
+      const message = `${nowYear}年度になりました。学年が${p.from}年から${p.to}年に繰り上がります。`;
+      const list = (orgs || []) as { organization_id: string }[];
+      // プッシュは 1 回だけ (最初に参加した団体の通知として送る)。ほかの団体の通知一覧にはアプリ内通知だけ入れる
+      for (let i = 0; i < list.length; i++) {
+        if (i === 0) await createNotification(supabase, user.id, list[i].organization_id, 'grade_promoted', title, message);
+        else await supabase.from('notifications').insert({ user_id: user.id, organization_id: list[i].organization_id, type: 'grade_promoted', title, message, is_read: false });
+      }
+    } catch (e) {
+      console.error('grade promotion notify error:', e);
+    }
+  }
+  return next;
+}
+
+// アプリに出す「学年が繰り上がりました」(まだ見ていないときだけ)
+function pendingGradePromotion(meta: any): { year: number; from: string; to: string } | null {
+  const y = Number(meta?.gradePromotedYear) || 0;
+  if (!y || (Number(meta?.gradePromotionSeenYear) || 0) >= y) return null;
+  return { year: y, from: String(meta?.gradePromotedFrom || ''), to: String(meta?.grade || '') };
 }
 
 async function fetchMemberDirectory(
@@ -3253,13 +3327,18 @@ app.get("/make-server-04680042/organizations/:organizationId/members", async (c)
       return c.json({ error: 'この団体のメンバーではありません' }, 403);
     }
 
-    const directory = await fetchMemberDirectory(supabase, members.map((m: { user_id: string }) => m.user_id));
+    const memberUserIds = members.map((m: { user_id: string }) => m.user_id);
+    const [directory, kanaByUser] = await Promise.all([
+      fetchMemberDirectory(supabase, memberUserIds),
+      fetchMemberNameKana(supabase, memberUserIds),
+    ]);
     const memberDetails = members.map(
       (member: { id: string; user_id: string; role: string; joined_at: string; position?: string }) => {
         const profile = directory.get(member.user_id);
         return {
           id: member.user_id,
           name: profile?.name || 'Unknown',
+          nameKana: kanaByUser.get(member.user_id) || '',
           email: profile?.email || '',
           role: member.role,
           joinedDate: member.joined_at,
@@ -12659,6 +12738,7 @@ app.put("/make-server-04680042/users/profile", async (c) => {
     let grade: string | undefined;
     let livingSituation: string | undefined;
     let birthday: string | undefined;
+    let nameKana: string | undefined;
 
     if (contentType.includes('multipart/form-data')) {
       const formData = await c.req.formData();
@@ -12670,6 +12750,7 @@ app.put("/make-server-04680042/users/profile", async (c) => {
       grade = formData.get('grade') as string | undefined;
       livingSituation = formData.get('livingSituation') as string | undefined;
       birthday = formData.get('birthday') as string | undefined;
+      nameKana = (formData.get('nameKana') ?? undefined) as string | undefined;
     } else {
       const body = await c.req.json();
       name = body.name;
@@ -12679,6 +12760,16 @@ app.put("/make-server-04680042/users/profile", async (c) => {
       grade = body.grade;
       livingSituation = body.livingSituation;
       birthday = body.birthday;
+      nameKana = body.nameKana;
+    }
+
+    // ふりがなは ひらがな・カタカナ (と長音・中点・空白) だけ。空文字は「未入力に戻す」
+    if (nameKana !== undefined && nameKana !== null) {
+      const normalized = normalizeNameKana(nameKana);
+      if (normalized === null) {
+        return c.json({ error: 'ふりがなは ひらがな か カタカナ で入力してください' }, 400);
+      }
+      nameKana = normalized;
     }
 
     // 誕生日は "YYYY-MM-DD" か空文字 (未設定) のみ受け付ける
@@ -12741,9 +12832,10 @@ app.put("/make-server-04680042/users/profile", async (c) => {
     if (faculty !== undefined) updateData.faculty = faculty;
     if (department !== undefined) updateData.department = department;
     if (course !== undefined) updateData.course = course;
-    if (grade !== undefined) updateData.grade = grade;
+    if (grade !== undefined) { updateData.grade = grade; updateData.gradeYear = currentAcademicYearJst(); }
     if (livingSituation !== undefined) updateData.livingSituation = livingSituation;
     if (birthday !== undefined && birthday !== null) updateData.birthday = birthday;
+    if (nameKana !== undefined && nameKana !== null) updateData.nameKana = nameKana;
 
     const { error: updateError } = await supabase.auth.admin.updateUserById(user.id, {
       user_metadata: {
@@ -12760,6 +12852,7 @@ app.put("/make-server-04680042/users/profile", async (c) => {
     return c.json({
       success: true,
       name: name || user.user_metadata?.name,
+      nameKana: (nameKana ?? user.user_metadata?.nameKana) || '',
       profileImageUrl: profileImageUrl || user.user_metadata?.profileImageUrl,
     });
 
@@ -12788,6 +12881,10 @@ app.get("/make-server-04680042/users/profile", async (c) => {
       return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
     }
 
+    // 年度が変わっていたら学年を繰り上げる (毎年 4 月 1 日の定期実行より先に開いた人の分)
+    const meta = await promoteUserGradeIfNeeded(supabase, user);
+    user.user_metadata = meta;
+
     // 忙しさレベルも取得
     const busynessData = await kv.get(`busyness:${user.id}`);
 
@@ -12813,6 +12910,7 @@ app.get("/make-server-04680042/users/profile", async (c) => {
       id: user.id,
       email: user.email,
       name: user.user_metadata?.name || '',
+      nameKana: typeof user.user_metadata?.nameKana === 'string' ? user.user_metadata.nameKana : '',
       profileImageUrl,
       busynessLevel: busynessData?.level || 3,
       faculty: user.user_metadata?.faculty || '',
@@ -12824,11 +12922,62 @@ app.get("/make-server-04680042/users/profile", async (c) => {
       externalOrganizations: user.user_metadata?.externalOrganizations || [],
       goals: user.user_metadata?.goals || '',
       timetable: user.user_metadata?.timetable || {},
+      gradePromotion: pendingGradePromotion(user.user_metadata),
     });
 
   } catch (error) {
     console.error('Get profile error:', error);
     return c.json({ error: `プロフィール取得中にエラーが発生しました: ${error.message}` }, 500);
+  }
+});
+
+// 「学年が繰り上がりました」を見た (どの端末で見ても、そのアカウントでは二度と出さない)
+app.post("/make-server-04680042/users/grade-promotion/seen", async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    if (!accessToken) return c.json({ error: 'Unauthorized: トークンが必要です' }, 401);
+    const supabase = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized: 認証に失敗しました' }, 401);
+    const y = Number(user.user_metadata?.gradePromotedYear) || 0;
+    if (y && (Number(user.user_metadata?.gradePromotionSeenYear) || 0) < y) {
+      const { error } = await supabase.auth.admin.updateUserById(user.id, {
+        user_metadata: { ...user.user_metadata, gradePromotionSeenYear: y },
+      });
+      if (error) return c.json({ error: '保存に失敗しました' }, 500);
+    }
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('grade promotion seen error:', error);
+    return c.json({ error: '保存に失敗しました' }, 500);
+  }
+});
+
+// 学年の繰り上げ (pg_cron から 3 月・4 月の毎日 0:10 (日本時間)。年度が変わった日にまとめて上げる。
+// 合言葉は LINE の定期実行と同じ line_cron_keys)
+app.post("/make-server-04680042/users/grade-promotion/cron", async (c) => {
+  try {
+    const key = c.req.header('x-cron-key') || '';
+    const supabase = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
+    const { data: keyRow } = await supabase.from('line_cron_keys').select('key').eq('id', 1).maybeSingle();
+    if (!keyRow?.key || key.length !== keyRow.key.length || key !== keyRow.key) return c.json({ error: 'forbidden' }, 403);
+    const nowMs = Date.now();
+    const nowYear = currentAcademicYearJst(nowMs);
+    const targets: any[] = [];
+    for (let page = 1; page <= 50; page++) {
+      const { data, error } = await supabase.auth.admin.listUsers({ page, perPage: 1000 });
+      if (error) throw error;
+      const users = data?.users || [];
+      for (const u of users) if (computeGradePromotion(u.user_metadata, nowYear)) targets.push(u);
+      if (users.length < 1000) break;
+    }
+    for (let i = 0; i < targets.length; i += 10) {
+      await Promise.all(targets.slice(i, i + 10).map((u) => promoteUserGradeIfNeeded(supabase, u, nowMs)));
+    }
+    return c.json({ success: true, academicYear: nowYear, updated: targets.length });
+  } catch (error) {
+    console.error('grade promotion cron error:', error);
+    return c.json({ error: '学年の繰り上げに失敗しました' }, 500);
   }
 });
 
@@ -13060,6 +13209,7 @@ app.get("/make-server-04680042/users/:userId/profile", async (c) => {
         id: targetUser.id,
         email: targetUser.email,
         name: targetUser.user_metadata?.name || '',
+        nameKana: typeof targetUser.user_metadata?.nameKana === 'string' ? targetUser.user_metadata.nameKana : '',
         profileImageUrl,
         busynessLevel: busynessData?.level || 3,
         faculty: targetUser.user_metadata?.faculty || '',
@@ -13241,6 +13391,7 @@ async function createNotification(
       'income_confirmed',
       'event_participant',
       'google_login',
+      'grade_promoted',
     ];
     if (pushNotificationTypes.includes(type)) {
       sendPushNotification(supabase, userId, organizationId, {
