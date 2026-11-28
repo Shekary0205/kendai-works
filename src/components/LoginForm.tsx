@@ -60,7 +60,15 @@ export function LoginForm({ onSwitchToRegister, onSwitchToPasswordReset, onLogin
               <div style={iconBox}><Mail style={{ width: 20, height: 20 }} /></div>
               <input
                 id="email"
+                name="email"
                 type="email"
+                // パスワード管理 (iPhone のキーチェーン / Google パスワードマネージャー等) に
+                // 「このサイトのユーザー名」と分かるように指定する
+                autoComplete="username"
+                inputMode="email"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 className="kw-input"
@@ -78,7 +86,9 @@ export function LoginForm({ onSwitchToRegister, onSwitchToPasswordReset, onLogin
               <div style={iconBox}><Lock style={{ width: 20, height: 20 }} /></div>
               <input
                 id="password"
+                name="password"
                 type="password"
+                autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 className="kw-input"
