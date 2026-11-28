@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Mail, Lock, Link } from 'lucide-react';
-import { LegalDocumentModal, LegalDocType } from './LegalDocumentModal';
+import { Mail, Lock, Link, ChevronLeft } from 'lucide-react';
 import { fetchLineLoginConfig, startLineLogin } from '../utils/lineLogin';
 import { kwToast } from '../utils/kwToast';
 
@@ -8,6 +7,8 @@ import { kwToast } from '../utils/kwToast';
 fetchLineLoginConfig();
 
 interface LoginFormProps {
+  // はじめの画面 (新規登録 / ログインの2択) へ戻る
+  onBack?: () => void;
   onSwitchToRegister: () => void;
   onSwitchToPasswordReset: () => void;
   onLogin: (email: string, password: string) => void;
@@ -15,12 +16,10 @@ interface LoginFormProps {
   inviteLinkData?: { organizationName: string };
 }
 
-export function LoginForm({ onSwitchToRegister, onSwitchToPasswordReset, onLogin, inviteLinkData }: LoginFormProps) {
+export function LoginForm({ onBack, onSwitchToRegister, onSwitchToPasswordReset, onLogin, inviteLinkData }: LoginFormProps) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  // 利用規約・プライバシーポリシーの表示
-  const [openDoc, setOpenDoc] = useState<LegalDocType | null>(null);
   // LINE でログイン。設定はサーバーから読むが、読み終わるのを待たずに最初から出しておく
   // (読んだ結果、使えない設定だったときだけ隠す)
   const [lineHidden, setLineHidden] = useState(false);
@@ -52,9 +51,16 @@ export function LoginForm({ onSwitchToRegister, onSwitchToPasswordReset, onLogin
   const inputPad: React.CSSProperties = { paddingLeft: 48 };
 
   return (
-    <div className="kw" style={{ background: 'transparent', overflow: 'visible', width: '100%', maxWidth: 480, margin: '0 auto' }}>
+    <div className="kw" style={{ background: 'transparent', overflow: 'visible', gap: 8 }}>
+      {/* 上のバー: 戻る と 画面名 */}
+      <div className="kw-top is-sub" style={{ padding: '0 0 6px', minHeight: 52 }}>
+        {onBack
+          ? <button type="button" className="kw-icon-btn" onClick={onBack} aria-label="戻る"><ChevronLeft /></button>
+          : <span className="kw-top-space" />}
+        <h1>ログイン</h1>
+        <span className="kw-top-space" />
+      </div>
       <div className="kw-card">
-        <h2 style={{ fontSize: 22, fontWeight: 700 }}>ログイン</h2>
 
         {/* 加入リンク経由: 参加先団体バナー（招待は保持されている） */}
         {inviteLinkData && (
@@ -147,29 +153,15 @@ export function LoginForm({ onSwitchToRegister, onSwitchToPasswordReset, onLogin
           </div>
         )}
 
-        {/* 新規登録リンク */}
-        <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
-          <span className="kw-sub">アカウントをお持ちでない方は</span>
-          <button type="button" onClick={onSwitchToRegister} className="kw-btn is-text">
-            新規登録
-          </button>
-        </div>
       </div>
 
-      {/* 利用規約・プライバシーポリシー */}
-      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 4, marginTop: 8 }}>
-        <button type="button" onClick={() => setOpenDoc('terms')} className="kw-btn is-text is-sub">
-          利用規約
-        </button>
-        <span className="kw-sub">・</span>
-        <button type="button" onClick={() => setOpenDoc('privacy')} className="kw-btn is-text is-sub">
-          プライバシーポリシー
+      {/* はじめての方 (間違えてログインを押した人のため) */}
+      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', marginTop: 4 }}>
+        <span className="kw-sub">はじめての方は</span>
+        <button type="button" onClick={onSwitchToRegister} className="kw-btn is-text">
+          新規登録
         </button>
       </div>
-
-      {openDoc && (
-        <LegalDocumentModal type={openDoc} onClose={() => setOpenDoc(null)} />
-      )}
     </div>
   );
 }

@@ -1,0 +1,41 @@
+/* ログイン前の画面 (はじめの画面・ログイン・新規登録・パスワード再設定)
+   スマホ: 1列。PC (幅1024px以上): 左にロゴと名前 (中央)、右に入力などの中身 */
+.kw-auth{display:flex;align-items:stretch;background:var(--t-bg,#F3F4F6);color:#15171C}
+.kw-auth-side{display:none}
+.kw-auth-main{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;padding:16px}
+.kw-auth-main > *{width:100%;max-width:448px;margin-left:auto;margin-right:auto}
+/* ログインの入力画面は上に「戻る」があるので、スマホでは上から並べる */
+.kw-auth-main.is-top{justify-content:flex-start}
+
+/* ロゴと名前 (スマホのみ) */
+.kw-auth-brand{text-align:center;margin-bottom:24px}
+.kw-auth-brand img{height:80px;display:inline-block}
+.kw-auth-brand h1{font-size:24px;font-weight:500;line-height:1.4;margin:8px 0 0;color:#15171C}
+
+/* はじめの画面: ロゴとボタン2つを画面の中央に、規約のリンクは一番下 */
+.kw-auth-welcome{flex:1;background:transparent;overflow:visible}
+.kw-auth-welcome-c{flex:1;display:flex;flex-direction:column;justify-content:center;padding:0 8px}
+.kw-auth-welcome .kw-auth-brand{margin-bottom:48px}
+.kw-auth-hello{display:none}
+.kw-auth-choices{display:flex;flex-direction:column;gap:12px}
+.kw-btn.kw-auth-choice{height:68px;gap:12px}
+.kw-btn.kw-auth-choice svg{width:22px;height:22px}
+.kw-auth-choice > span{display:flex;flex-direction:column;align-items:flex-start;line-height:1.25;text-align:left}
+.kw-auth-choice b{font-size:17px;font-weight:700}
+.kw-auth-choice small{font-size:12px;font-weight:500;opacity:.85}
+.kw-auth-legal{display:flex;justify-content:center;align-items:center;gap:4px;padding:16px 0 4px}
+.kw-auth-legal .kw-btn{font-size:13px}
+
+@media (min-width:1024px){
+  .kw-auth-side{display:block;flex:1;min-width:0;background:var(--color-blue-50,#EFF4FF)}
+  .kw-auth-side-in{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:0 48px}
+  .kw-auth-side img{height:88px}
+  .kw-auth-side-name{font-size:30px;font-weight:500;margin-top:16px}
+  .kw-auth-main{flex:none;width:560px;padding:40px 70px}
+  .kw-auth-main.is-top{justify-content:center}
+  .kw-auth-brand{display:none}
+  .kw-auth-welcome{flex:none}
+  .kw-auth-hello{display:block;font-size:22px;font-weight:700;margin:0 0 16px 4px}
+  .kw-auth-welcome-c{flex:none;padding:0}
+  .kw-auth-choices .kw-btn.is-white{background:var(--kw-fill)}
+}

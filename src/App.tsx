@@ -3,14 +3,14 @@ import { createClient } from './utils/supabase/client';
 import { LoginForm } from './components/LoginForm';
 import { RegistrationForm } from './components/RegistrationForm';
 import { InviteLanding } from './components/InviteLanding';
+import { AuthWelcome, AuthBrand, AuthSide } from './components/AuthWelcome';
 import { PasswordResetForm } from './components/PasswordResetForm';
 import { UpdatePasswordForm } from './components/UpdatePasswordForm';
 import { OrganizationSelector } from './components/OrganizationSelector';
 import { Dashboard } from './components/Dashboard';
 import { ScheduleResponse } from './components/ScheduleResponse';
 import { SurveyResponse } from './components/SurveyResponse';
-import { Calendar, Newspaper, Users, X, Smartphone, Bell, Check } from 'lucide-react';
-import logoImage from 'figma:asset/338bfdeb86299bc349401f922f97a4d9c57b8c84.png';
+import { X, Smartphone, Bell, Check } from 'lucide-react';
 import { projectId, publicAnonKey } from './utils/supabase/info';
 import { useIOSPWA } from './hooks/useIOSPWA';
 import { prefetchDashboardData, clearUserLocalData } from './utils/dataCache';
@@ -22,7 +22,7 @@ import { kwToast } from './utils/kwToast';
 import { completeLineLogin, isLineLoginCallback } from './utils/lineLogin';
 import { LiffEventForm, isLiffEventPath } from './components/LiffEventForm';
 
-type ScreenType = 'login' | 'register' | 'inviteLanding' | 'passwordReset' | 'updatePassword' | 'organizationSelector' | 'dashboard' | 'scheduleResponse' | 'surveyResponse' | 'liffEvent';
+type ScreenType = 'welcome' | 'login' | 'register' | 'inviteLanding' | 'passwordReset' | 'updatePassword' | 'organizationSelector' | 'dashboard' | 'scheduleResponse' | 'surveyResponse' | 'liffEvent';
 
 interface Organization {
   id: string;
@@ -70,7 +70,7 @@ export default function App() {
   // キャッシュがあれば即座にダッシュボードへ。背景でセッション検証を行う
   // LINE の予定の登録フォーム (/liff/event) はアプリのログインと関係なく、最初からその画面を出す
   const isLiffStart = typeof window !== 'undefined' && isLiffEventPath(window.location.pathname);
-  const initialScreen: ScreenType = isLiffStart ? 'liffEvent' : cachedUser && cachedOrg ? 'dashboard' : 'login';
+  const initialScreen: ScreenType = isLiffStart ? 'liffEvent' : cachedUser && cachedOrg ? 'dashboard' : 'welcome';
 
   const [currentScreen, setCurrentScreenState] = useState<ScreenType>(initialScreen);
   // 日程調整（調整さん風）公開回答リンク用トークン
@@ -153,10 +153,10 @@ export default function App() {
   // 画面変更時にブラウザ履歴を更新（ログイン前の画面のみ）
   const setCurrentScreen = (screen: ScreenType, addToHistory = true) => {
     setCurrentScreenState(screen);
-    if (addToHistory && ['login', 'register', 'inviteLanding', 'passwordReset'].includes(screen)) {
+    if (addToHistory && ['welcome', 'login', 'register', 'inviteLanding', 'passwordReset'].includes(screen)) {
       const url = new URL(window.location.href);
       url.searchParams.delete('view'); // ダッシュボード用のパラメータをクリア
-      if (screen !== 'login') {
+      if (screen !== 'welcome') {
         url.searchParams.set('screen', screen);
       } else {
         url.searchParams.delete('screen');
@@ -173,12 +173,12 @@ export default function App() {
         // ログイン後に「戻る」(Android の戻るキー含む) でログイン前の画面の履歴に着地した場合は無視する。
         // ここで画面を切り替えると、ログイン済みなので認証フォームも団体選択も表示されず真っ白になっていた。
         if (userDataRef.current && !isRecoveryModeRef.current
-          && ['login', 'register', 'inviteLanding', 'passwordReset'].includes(target)) {
+          && ['welcome', 'login', 'register', 'inviteLanding', 'passwordReset'].includes(target)) {
           return;
         }
         // 団体を閉じた後に「進む」でダッシュボードの履歴へ戻った場合は、開く団体が無いので団体選択を出す
         if (target === 'dashboard' && !selectedOrganizationRef.current) {
-          setCurrentScreenState(userDataRef.current ? 'organizationSelector' : 'login');
+          setCurrentScreenState(userDataRef.current ? 'organizationSelector' : 'welcome');
           return;
         }
         setCurrentScreenState(target);
@@ -186,7 +186,7 @@ export default function App() {
         // URLからスクリーンを取得
         const params = new URLSearchParams(window.location.search);
         const screen = params.get('screen') as ScreenType;
-        if (screen && ['login', 'register', 'inviteLanding', 'passwordReset'].includes(screen)) {
+        if (screen && ['welcome', 'login', 'register', 'inviteLanding', 'passwordReset'].includes(screen)) {
           setCurrentScreenState(screen);
         } else if (!userDataRef.current) {
           // 履歴の最初（history.state を持たない）エントリに戻った場合の対応。
@@ -194,7 +194,7 @@ export default function App() {
           // 新規登録 / パスワードリセット画面からの「戻る」が無反応になっていた。
           // 未ログイン時のみログイン画面へ戻す（ログイン後はダッシュボード等を
           // 誤って消さないよう、ここでは何もしない）。
-          setCurrentScreenState('login');
+          setCurrentScreenState('welcome');
         }
       }
     };
@@ -675,7 +675,7 @@ export default function App() {
           if (pendingInviteData) {
             setCurrentScreenState('inviteLanding');
           } else {
-            setCurrentScreenState('login');
+            setCurrentScreenState('welcome');
           }
         }
       }
@@ -691,7 +691,7 @@ export default function App() {
         if (prev) {
           console.warn('[Auth] Startup safety net engaged: forcing loading=false');
           // currentScreen が初期値のままなら login へフォールバック
-          setCurrentScreenState(s => (s === 'dashboard' && !loadCachedOrganization()) ? 'login' : s);
+          setCurrentScreenState(s => (s === 'dashboard' && !loadCachedOrganization()) ? 'welcome' : s);
         }
         return false;
       });
@@ -839,7 +839,7 @@ export default function App() {
         // API キャッシュ・他の人のプロフィール・受信メールの件名など、この端末に残した前の人のデータを消す
         clearUserLocalData();
         resetOrgIconMemory();
-        setCurrentScreenState('login');
+        setCurrentScreenState('welcome');
         setRecoveryMode(false);
       }
     });
@@ -1125,99 +1125,68 @@ export default function App() {
   }
 
   // ログイン前の画面（パスワード更新画面は一時セッション中でも表示）
+  // スマホは1列、PC (幅1024px以上) は左にロゴ、右に中身 (見た目は styles/auth.css)
   if (!userData || currentScreen === 'updatePassword') {
+    const readInviteData = () => {
+      try {
+        const d = localStorage.getItem('pendingInviteData');
+        return d ? JSON.parse(d) : undefined;
+      } catch { return undefined; }
+    };
+    // ログイン済みでないのにダッシュボード等の値が残っているときは、はじめの画面を出す
+    const authScreen: ScreenType = ['welcome', 'login', 'register', 'inviteLanding', 'passwordReset', 'updatePassword'].includes(currentScreen)
+      ? currentScreen : 'welcome';
     return (
       <div
-        data-app-shell="auth" className="flex items-center justify-center p-4"
-        style={{ backgroundColor: 'var(--t-bg, #F3F4F6)', minHeight: isIOSPWA ? `${viewportHeight}px` : '100vh' }}
+        data-app-shell="auth" className="kw-auth"
+        style={{ minHeight: isIOSPWA ? `${viewportHeight}px` : '100vh' }}
       >
-        <div className="w-full max-w-md">
-          {/* ロゴとタイトル */}
-          <div className="text-center mb-8">
-            <div className="inline-flex items-center justify-center mb-2">
-              <img src={logoImage} alt="KENDAI WORKS Logo" className="h-20" />
-            </div>
-            <h1 className="text-gray-900 mb-2">KENDAI WORKS</h1>
-            <p className="text-gray-600" style={{ fontSize: 14 }}>
-              学生団体のためのスケジュール管理・メッセンジャー
-            </p>
-          </div>
+        <AuthSide />
+        <div className={`kw-auth-main${authScreen === 'login' ? ' is-top' : ''}`}>
+          {/* はじめの画面: 新規登録 / ログイン の2択 */}
+          {authScreen === 'welcome' && (
+            <AuthWelcome
+              onRegister={() => { setPendingVerifyEmail(null); setCurrentScreen('register'); }}
+              onLogin={() => setCurrentScreen('login')}
+            />
+          )}
+
+          {/* ログインの入力画面にはロゴを出さない (上に「戻る」と画面名) */}
+          {authScreen !== 'welcome' && authScreen !== 'login' && <AuthBrand />}
 
           {/* 招待ランディング: 加入リンクを未ログインで開いたとき */}
-          {currentScreen === 'inviteLanding' && (
+          {authScreen === 'inviteLanding' && (
             <InviteLanding
-              organizationName={(() => {
-                try {
-                  const d = localStorage.getItem('pendingInviteData');
-                  return d ? (JSON.parse(d).organizationName || 'この団体') : 'この団体';
-                } catch { return 'この団体'; }
-              })()}
+              organizationName={readInviteData()?.organizationName || 'この団体'}
               onLogin={() => setCurrentScreen('login')}
               onRegister={() => setCurrentScreen('register')}
             />
           )}
 
-          {/* フォームの切り替え */}
-          {currentScreen === 'login' && (
+          {authScreen === 'login' && (
             <LoginForm
+              onBack={() => setCurrentScreen(localStorage.getItem('pendingInviteData') ? 'inviteLanding' : 'welcome')}
               onSwitchToRegister={() => { setPendingVerifyEmail(null); setCurrentScreen('register'); }}
               onSwitchToPasswordReset={() => setCurrentScreen('passwordReset')}
               onLogin={handleLogin}
-              inviteLinkData={(() => {
-                try {
-                  const d = localStorage.getItem('pendingInviteData');
-                  return d ? JSON.parse(d) : undefined;
-                } catch { return undefined; }
-              })()}
+              inviteLinkData={readInviteData()}
             />
           )}
-          {currentScreen === 'register' && (
+          {authScreen === 'register' && (
             <RegistrationForm
               onSwitchToLogin={() => { setPendingVerifyEmail(null); setCurrentScreen('login'); }}
               pendingVerifyEmail={pendingVerifyEmail}
-              inviteLinkData={
-                (() => {
-                  const data = localStorage.getItem('pendingInviteData');
-                  if (data) {
-                    try { return JSON.parse(data); } catch { return undefined; }
-                  }
-                  return undefined;
-                })()
-              }
+              inviteLinkData={readInviteData()}
             />
           )}
-          {currentScreen === 'passwordReset' && (
+          {authScreen === 'passwordReset' && (
             <PasswordResetForm onSwitchToLogin={() => setCurrentScreen('login')} />
           )}
-          {currentScreen === 'updatePassword' && (
+          {authScreen === 'updatePassword' && (
             <UpdatePasswordForm onSwitchToLogin={() => {
               setRecoveryMode(false);
               setCurrentScreen('login');
             }} />
-          )}
-
-          {/* 機能紹介 */}
-          {currentScreen === 'login' && (
-            <div className="mt-8 grid grid-cols-3 gap-4">
-              <div className="text-center">
-                <div className="inline-flex items-center justify-center w-12 h-12 bg-white rounded-xl shadow-md mb-2">
-                  <Calendar className="w-6 h-6 text-blue-500" />
-                </div>
-                <p className="text-gray-700">スケジュール管理</p>
-              </div>
-              <div className="text-center">
-                <div className="inline-flex items-center justify-center w-12 h-12 bg-white rounded-xl shadow-md mb-2">
-                  <Newspaper className="w-6 h-6 text-indigo-500" />
-                </div>
-                <p className="text-gray-700">ボード</p>
-              </div>
-              <div className="text-center">
-                <div className="inline-flex items-center justify-center w-12 h-12 bg-white rounded-xl shadow-md mb-2">
-                  <Users className="w-6 h-6 text-purple-500" />
-                </div>
-                <p className="text-gray-700">団体管理</p>
-              </div>
-            </div>
           )}
         </div>
       </div>

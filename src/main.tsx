@@ -11,6 +11,8 @@ import "./themes.css";
 import "./styles/kw.css";
 // PC 版の外枠 (.pc の内側だけに効く)
 import "./styles/pc.css";
+// ログイン前の画面 (はじめの画面・ログイン・新規登録など)
+import "./styles/auth.css";
 // 着せ替えテーマを新デザインの部品に当てる (kw.css / pc.css の後)
 import "./styles/kw-themes.css";
 import { initSupabaseStorage } from "./utils/supabase/client";
