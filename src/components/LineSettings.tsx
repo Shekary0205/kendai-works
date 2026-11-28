@@ -44,6 +44,14 @@ async function copyText(text: string): Promise<boolean> {
   try { await navigator.clipboard.writeText(text); return true; } catch { return false; }
 }
 
+// LINE のトークで送ると返事がある言葉 (Edge の line.ts の parseLineCommand と合わせる)
+const TALK_ROWS: Array<{ label: string; sub: string }> = [
+  { label: '「今日の予定」「今週の予定」', sub: '入っている団体の予定が返ってきます。参加する予定には ◎ が付きます' },
+  { label: '「未回答」', sub: '回答をお願いされている日程調整が返ってきます' },
+  { label: '「予定 12/5 18:00 練習 @部室」', sub: '予定を登録します。確認のボタンを押すと登録され、あなたが参加者になります' },
+  { label: 'リマインドの「出席する」', sub: '予定の時間中に押すと、アプリで出席したのと同じになります' },
+];
+
 const PREF_ROWS: Array<{ key: keyof LinePrefs; label: string; sub: string }> = [
   { key: 'remind_day_before', label: '参加するイベントのリマインド', sub: '参加する予定の前日20時ごろに届きます' },
   { key: 'remind_hour_before', label: '予定の1時間前', sub: '参加する予定が始まる1時間前ごろに届きます' },
@@ -227,6 +235,20 @@ export function LineLinkSettings({ bodyStyle }: { bodyStyle?: React.CSSPropertie
                 );
               })}
             </div>
+          </section>
+
+          <section className="kw-sec">
+            <div className="kw-sec-h"><h2>LINEでできること</h2></div>
+            <div className="kw-group">
+              {TALK_ROWS.map((r) => (
+                <div key={r.label} className="kw-row">
+                  <span className="kw-row-main"><b>{r.label}</b><span>{r.sub}</span></span>
+                </div>
+              ))}
+            </div>
+            <p className="kw-sub" style={{ fontSize: 13, lineHeight: 1.7, padding: '0 4px', margin: 0 }}>
+              トークで送った言葉への返事は、送信数に数えられません。
+            </p>
           </section>
 
           <div className="kw-group">
