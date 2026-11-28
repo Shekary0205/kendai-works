@@ -23226,7 +23226,8 @@ async function lineFinishEventDraft(supabase: any, replyToken: string, lineUserI
 // LINE からの予定の登録 (トークの下書きと登録フォームで共通)。登録した本人を参加者にする
 // (リマインドと「今週の予定」に出るように)
 async function lineCreateEvent(supabase: any, userId: string, orgId: string,
-  p: { date: string; startTime: string; endTime: string; title: string; location: string }): Promise<{ id: string } | null> {
+  p: { date: string; startTime: string; endTime: string; title: string; location: string },
+  groupAttend?: { on: boolean; groupIds: string[] }): Promise<{ id: string } | null> {
   const { data: event, error } = await supabase.from('events').insert({
     organization_id: orgId,
     title: p.title,
@@ -23240,6 +23241,8 @@ async function lineCreateEvent(supabase: any, userId: string, orgId: string,
     created_by: userId,
     participating_organizations: '',
     participants_only: false,
+    line_group_attend: groupAttend?.on === true,
+    line_group_ids: groupAttend?.on ? groupAttend.groupIds : [],
   }).select('id').single();
   if (error || !event) {
     console.error('LINE event create error:', error);
@@ -23395,7 +23398,8 @@ async function lineHandleGroupEvent(supabase: any, ev: any) {
       template: {
         type: 'buttons',
         text: '下のボタンで予定の登録フォームが開きます。登録した人が、その予定の参加者になります。',
-        actions: [{ type: 'uri', label: '登録フォームを開く', uri: `https://liff.line.me/${liffId}?o=${encodeURIComponent(row.organization_id)}` }],
+        // g= は開いたグループ。フォームでは、出席ボタンの送り先としてこのグループを初めから選んでおく
+        actions: [{ type: 'uri', label: '登録フォームを開く', uri: `https://liff.line.me/${liffId}?o=${encodeURIComponent(row.organization_id)}&g=${encodeURIComponent(groupId)}` }],
       },
     }]);
     return;
@@ -24035,7 +24039,19 @@ app.post('/make-server-04680042/line/liff/orgs', async (c) => {
     const supabase = createClient();
     const userId = await lineLinkedUserIdAny(supabase, lineUserId);
     if (!userId) return c.json({ error: 'このLINEアカウントは、まだKENDAI WORKSと連携されていません。アプリの設定の「LINE連携」で連携してください。', code: 'not_linked' }, 404);
-    return c.json({ success: true, organizations: await lineUserOrgs(supabase, userId) });
+    const organizations = await lineUserOrgs(supabase, userId);
+    // 団体ごとの結び付けたLINEグループ (フォームで出席ボタンの送り先を選ぶため)
+    const lineGroups: Record<string, Array<{ id: string; name: string }>> = {};
+    if (organizations.length > 0 && lineConfigured()) {
+      const rows = await selectRowsIn(supabase, 'line_groups', 'group_id, group_name, organization_id, linked_at', 'organization_id',
+        organizations.map((o) => o.id), (q: any) => q.eq('active', true));
+      rows.sort((a: any, b: any) => String(a.linked_at).localeCompare(String(b.linked_at)));
+      for (const g of rows) {
+        const list = (lineGroups[g.organization_id] ||= []);
+        if (list.length < 20) list.push({ id: g.group_id, name: g.group_name || 'LINEグループ' });
+      }
+    }
+    return c.json({ success: true, organizations, lineGroups });
   } catch (error) {
     console.error('LIFF orgs error:', error);
     return c.json({ error: '団体を読み込めませんでした' }, 500);
@@ -24061,7 +24077,16 @@ app.post('/make-server-04680042/line/liff/event', async (c) => {
     if (fieldError) return c.json({ error: fieldError }, 400);
     const role = orgId ? await getOrgMemberRole(supabase, userId, orgId) : null;
     if (!role) return c.json({ error: 'この団体のメンバーではないため、予定を登録できません' }, 403);
-    const event = await lineCreateEvent(supabase, userId, orgId, p as { date: string; startTime: string; endTime: string; title: string; location: string });
+    // 出席ボタンの送り先は、この団体に結び付いているグループだけにする
+    let groupAttend: { on: boolean; groupIds: string[] } | undefined;
+    const wantedGroups = cleanLineGroupIds(body?.lineGroupIds);
+    if (body?.lineGroupAttend === true && wantedGroups.length > 0) {
+      const { data: own } = await supabase.from('line_groups').select('group_id')
+        .eq('organization_id', orgId).eq('active', true).in('group_id', wantedGroups);
+      const ids = (own || []).map((g: any) => String(g.group_id));
+      if (ids.length > 0) groupAttend = { on: true, groupIds: ids };
+    }
+    const event = await lineCreateEvent(supabase, userId, orgId, p as { date: string; startTime: string; endTime: string; title: string; location: string }, groupAttend);
     if (!event) return c.json({ error: '予定を登録できませんでした。時間をおいて、再度お試しください。' }, 500);
     return c.json({ success: true, eventId: event.id });
   } catch (error) {
