@@ -1171,6 +1171,8 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
   const [freeText, setFreeText] = useState(editingMinute?.free_text || initialDraft?.freeText || '');
   const [submitting, setSubmitting] = useState(false);
   const [generatingPdf, setGeneratingPdf] = useState(false);
+  // 登録ボタンの表示: PDF を作っている間と、写真・PDF を送っている間を分けて出す
+  const [sendingMinute, setSendingMinute] = useState(false);
   // 下書き保存状態
   const [lastSavedAt, setLastSavedAt] = useState<number | null>(initialDraft?.savedAt ?? null);
   const [savingDraft, setSavingDraft] = useState(false);
@@ -1486,6 +1488,11 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
         height: h,
         scrollX: 0,
         scrollY: 0,
+        // html2canvas は既定でページ全体を複製し、全要素の見た目を書き写したうえで、
+        // 複製したページの画像(裏に残っているボードの写真・アイコンなど)を全部読み直す。
+        // テンプレートは body 直下にあるので、body 直下のほかの要素は複製しない
+        // (アプリの画面が大きいほど、画像が多いほど生成が遅くなっていた)。
+        ignoreElements: (node: Element) => node.parentElement === document.body && node !== el,
       });
       console.log('[Minutes] canvas:', canvas.width, 'x', canvas.height);
       setGeneratingPdf(false);
@@ -1780,6 +1787,7 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
       }
 
       // 2) サーバーへ multipart で送信
+      setSendingMinute(true);
       const fd = new FormData();
       fd.append('department', department);
       fd.append('meetingDate', new Date(meetingDate).toISOString());
@@ -1866,6 +1874,7 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
       alert(`${isEditing ? '更新' : '登録'}に失敗しました: ${e?.message || ''}`);
     } finally {
       setSubmitting(false);
+      setSendingMinute(false);
     }
   };
 
@@ -2156,7 +2165,7 @@ function CreateMinuteForm({ organizationName, organizationId, apiBase, categorie
           disabled={!isValid || submitting || loadingExistingImages || loadingDraft}
         >
           {submitting && <Loader2 className="animate-spin" />}
-          {submitting ? 'PDF生成中...' : (isEditing ? '更新' : '登録')}
+          {submitting ? (sendingMinute ? '送信中...' : 'PDF生成中...') : (isEditing ? '更新' : '登録')}
         </button>
       </div>
 
