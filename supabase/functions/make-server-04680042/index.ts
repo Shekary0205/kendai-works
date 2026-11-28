@@ -23937,39 +23937,10 @@ app.post('/make-server-04680042/line/login', async (c) => {
       console.error('LINE login generateLink error:', linkErr);
       return c.json({ error: 'ログインできませんでした。時間をおいて、再度お試しください。' }, 500);
     }
-    // ホーム画面のアプリから始めたログインが Safari に戻ってきたとき: トークンは返さず、
-    // アプリが作った合言葉の下に預ける (アプリが /line/login/handoff で受け取る)
-    const handoff = typeof body?.handoff === 'string' ? body.handoff : '';
-    if (handoff) {
-      if (!/^[0-9a-f]{32}$/.test(handoff)) return c.json({ error: 'ログインの情報が正しくありません。もう一度お試しください。' }, 400);
-      await kv.set(`line_login_handoff:${handoff}`, { tokenHash, at: Date.now() });
-      return c.json({ success: true, handoff: true });
-    }
     return c.json({ success: true, tokenHash });
   } catch (error) {
     console.error('LINE login error:', error);
     return c.json({ error: 'ログインできませんでした。時間をおいて、再度お試しください。' }, 500);
-  }
-});
-
-// ホーム画面のアプリが、Safari で済ませた LINE ログインを受け取る (1回だけ。預けてから5分まで)
-const LINE_LOGIN_HANDOFF_TTL_MS = 5 * 60 * 1000;
-app.post('/make-server-04680042/line/login/handoff', async (c) => {
-  try {
-    const body = await c.req.json().catch(() => ({}));
-    const handoff = typeof body?.handoff === 'string' ? body.handoff : '';
-    if (!/^[0-9a-f]{32}$/.test(handoff)) return c.json({ error: 'invalid' }, 400);
-    const key = `line_login_handoff:${handoff}`;
-    const row = (await kv.get(key)) as { tokenHash?: string; at?: number } | null;
-    if (!row) return c.json({ pending: true }, 404);
-    await kv.del(key);
-    if (typeof row.tokenHash !== 'string' || typeof row.at !== 'number' || Date.now() - row.at > LINE_LOGIN_HANDOFF_TTL_MS) {
-      return c.json({ error: 'expired' }, 410);
-    }
-    return c.json({ success: true, tokenHash: row.tokenHash });
-  } catch (error) {
-    console.error('LINE login handoff error:', error);
-    return c.json({ error: 'failed' }, 500);
   }
 });
 
