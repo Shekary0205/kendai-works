@@ -50,12 +50,20 @@ export function buildLineAuthorizeUrl(config: LineLoginConfig, state: string, no
 }
 
 export function startLineLogin(config: LineLoginConfig) {
-  const state = randomToken();
+  // state に nonce を入れておく。LINE アプリを経由すると、戻り先が別のブラウザ
+  // (ホーム画面のアプリ → Safari など) で開かれ、端末に覚えた値が読めないことがあるため
   const nonce = randomToken();
+  const state = `${randomToken().slice(0, 16)}.${nonce}`;
   try {
     localStorage.setItem(PENDING_KEY, JSON.stringify({ state, nonce, at: Date.now() }));
-  } catch { /* 保存できない端末では state の照合で止まる */ }
+  } catch { /* 保存できない端末でも、state の nonce で続けられる */ }
   window.location.assign(buildLineAuthorizeUrl(config, state, nonce));
+}
+
+/** state に入れた nonce を取り出す (形が違えば null) */
+export function nonceFromState(state: string | null): string | null {
+  const m = state ? /^[0-9a-f]{16}\.([0-9a-f]{48})$/.exec(state) : null;
+  return m ? m[1] : null;
 }
 
 export function isLineLoginCallback(pathname: string): boolean {
@@ -81,15 +89,20 @@ export async function completeLineLogin(search: string): Promise<CallbackResult>
   }
   const code = params.get('code');
   const state = params.get('state');
-  if (!code || !state || !pending?.state || !pending.nonce || pending.state !== state
-    || typeof pending.at !== 'number' || Date.now() - pending.at > PENDING_TTL_MS) {
+  // この端末で押したときの値が残っていればそれと照らし合わせる。残っていない (LINE アプリから
+  // 別のブラウザに戻ってきた) ときは、state に入れた nonce を使う。nonce は LINE の ID トークンの
+  // 中身とサーバーで照合するので、LINE で認可した本人の code であることは確かめられる
+  const sameDevice = !!pending?.state && pending.state === state
+    && typeof pending.at === 'number' && Date.now() - pending.at <= PENDING_TTL_MS;
+  const nonce = sameDevice ? pending!.nonce : nonceFromState(state);
+  if (!code || !state || !nonce) {
     return { ok: false, message: 'LINEでのログインの有効期限が切れました。もう一度お試しください。' };
   }
   try {
     const res = await fetch(`${API}/line/login`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${publicAnonKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code, nonce: pending.nonce, redirectUri }),
+      body: JSON.stringify({ code, nonce, redirectUri }),
     });
     const data = await res.json().catch(() => null);
     if (res.ok && typeof data?.tokenHash === 'string') return { ok: true, tokenHash: data.tokenHash };

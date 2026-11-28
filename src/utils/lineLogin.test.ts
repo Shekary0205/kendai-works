@@ -10,7 +10,7 @@ class MemoryStorage {
 (globalThis as any).localStorage = new MemoryStorage();
 (globalThis as any).window = { location: { origin: 'https://kendai-works.vercel.app' } };
 
-const { buildLineAuthorizeUrl, completeLineLogin, isLineLoginCallback } = await import('./lineLogin');
+const { buildLineAuthorizeUrl, completeLineLogin, isLineLoginCallback, nonceFromState } = await import('./lineLogin');
 
 const config = { loginEnabled: true, channelId: '1234567890', liffId: '1234567890-abcd', redirectUri: 'https://kendai-works.vercel.app/line-login' };
 
@@ -73,6 +73,24 @@ describe('completeLineLogin', () => {
     const body = JSON.parse((f.mock.calls[0] as any)[1].body);
     expect(body).toEqual({ code: 'c', nonce: 'n'.repeat(20), redirectUri: 'https://kendai-works.vercel.app/line-login' });
     expect(localStorage.getItem('kwLineLoginPending')).toBeNull();
+  });
+
+  it('別のブラウザに戻ってきた (端末に値がない) ときは、state に入れた nonce で続ける', async () => {
+    const f = vi.fn(async () => ({ ok: true, json: async () => ({ success: true, tokenHash: 'th2' }) }));
+    (globalThis as any).fetch = f;
+    const nonce = 'b'.repeat(48);
+    const r = await completeLineLogin(`?code=c&state=${'a'.repeat(16)}.${nonce}`);
+    expect(r).toEqual({ ok: true, tokenHash: 'th2' });
+    expect(JSON.parse((f.mock.calls[0] as any)[1].body).nonce).toBe(nonce);
+  });
+
+  it('state の形が違えば送らない', async () => {
+    const f = vi.fn();
+    (globalThis as any).fetch = f;
+    expect(nonceFromState('abc.def')).toBeNull();
+    const r = await completeLineLogin('?code=c&state=zz');
+    expect(r.ok).toBe(false);
+    expect(f).not.toHaveBeenCalled();
   });
 
   it('連携していない人にはサーバーの文言を出す', async () => {
