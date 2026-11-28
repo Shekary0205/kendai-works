@@ -341,3 +341,145 @@ export function LineUsageSettings({ organizationId, bodyStyle }: { organizationI
     </main>
   );
 }
+
+type LineGroup = { id: string; name: string; active: boolean; linkedAt: string; members: number | null };
+type GroupCode = { code: string; expiresAt: string; configured: boolean };
+
+/** 管理者設定 > LINEグループ。公式アカウントを入れたグループを、確認コードで団体と結び付ける */
+export function LineGroupSettings({ organizationId, bodyStyle }: { organizationId: string; bodyStyle?: React.CSSProperties }) {
+  const [groups, setGroups] = useState<LineGroup[] | null>(null);
+  const [configured, setConfigured] = useState(true);
+  const [error, setError] = useState(false);
+  const [code, setCode] = useState<GroupCode | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [removing, setRemoving] = useState<LineGroup | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const r = await call<{ configured: boolean; groups: LineGroup[] }>(`/groups/${encodeURIComponent(organizationId)}`);
+      setConfigured(r.configured);
+      setGroups(r.groups || []);
+      setError(false);
+      return r.groups || [];
+    } catch {
+      setError(true);
+      return null;
+    }
+  }, [organizationId]);
+
+  useEffect(() => { load(); }, [load]);
+
+  // コードを出している間は、結び付いたかを数秒おきに確かめる
+  const countRef = useRef(0);
+  useEffect(() => {
+    if (!code) return;
+    countRef.current = groups?.length ?? 0;
+    const t = window.setInterval(async () => {
+      if (new Date(code.expiresAt).getTime() < Date.now()) { setCode(null); return; }
+      const list = await load();
+      if (list && list.length > countRef.current) { setCode(null); kwToast('LINEグループを結び付けました'); }
+    }, 4000);
+    return () => window.clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [code, load]);
+
+  const issueCode = async () => {
+    setBusy(true);
+    try {
+      setCode(await call<GroupCode>(`/groups/${encodeURIComponent(organizationId)}/code`, 'POST'));
+    } catch (e: any) {
+      kwToast(e?.message || '確認コードを出せませんでした', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    const g = removing;
+    setRemoving(null);
+    if (!g) return;
+    try {
+      await call(`/groups/${encodeURIComponent(organizationId)}/${g.id}`, 'DELETE');
+      kwToast('結び付けを外しました');
+      load();
+    } catch (e: any) {
+      kwToast(e?.message || '結び付けを外せませんでした', 'error');
+    }
+  };
+
+  const body = bodyStyle || defaultBody;
+
+  return (
+    <main className="kw-body" style={body}>
+      {!configured && <div className="kw-note">LINE連携は準備中です</div>}
+
+      <section className="kw-sec">
+        <div className="kw-sec-h"><h2>結び付けたグループ</h2></div>
+        {error ? (
+          <div className="kw-note">グループを読み込めませんでした</div>
+        ) : !groups ? (
+          <div style={{ display: 'grid', placeItems: 'center', padding: 24 }}><Loader2 className="animate-spin" style={{ width: 24, height: 24, color: 'var(--kw-sub)' }} /></div>
+        ) : groups.length === 0 ? (
+          <p className="kw-sub" style={{ padding: '0 4px' }}>まだありません</p>
+        ) : (
+          <div className="kw-group">
+            {groups.map((g) => (
+              <div key={g.id} className="kw-row">
+                <span className="kw-row-main">
+                  <b className="kw-ellip">{g.name}</b>
+                  <span>{!g.active ? '公式アカウントがグループにいません' : g.members != null ? `${g.members}人` : ''}</span>
+                </span>
+                <button type="button" className="kw-btn is-text is-sub" onClick={() => setRemoving(g)}><Link2Off />外す</button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="kw-sec">
+        <div className="kw-sec-h"><h2>グループを結び付ける</h2></div>
+        <ol className="kw-sub" style={{ fontSize: 14, lineHeight: 1.8, paddingLeft: 22, margin: 0 }}>
+          <li>LINEのグループに、KENDAI WORKS の公式アカウントを招待します。</li>
+          <li>下のボタンで確認コードを出し、そのグループに送ります。</li>
+        </ol>
+        {!code ? (
+          <button type="button" className="kw-btn is-primary" style={{ width: '100%' }} disabled={busy} onClick={issueCode}>
+            {busy ? <Loader2 className="animate-spin" /> : <MessageCircle />}確認コードを出す
+          </button>
+        ) : (
+          <>
+            <div className="kw-card" style={{ background: 'var(--kw-soft)', alignItems: 'center', gap: 6 }}>
+              <span className="kw-sub" style={{ fontSize: 13 }}>確認コード(10分で切れます)</span>
+              <b className="kw-num" style={{ fontSize: 30, letterSpacing: '0.14em' }}>{code.code}</b>
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button type="button" className="kw-btn is-tonal is-sm" style={{ flex: 1 }} onClick={async () => kwToast(await copyText(code.code) ? 'コードをコピーしました' : 'コピーできませんでした', 'info')}><Copy />コピー</button>
+              <button type="button" className="kw-btn is-tonal is-sm" style={{ flex: 1 }} disabled={busy} onClick={issueCode}><RefreshCw />出し直す</button>
+            </div>
+          </>
+        )}
+        <p className="kw-sub" style={{ fontSize: 13, lineHeight: 1.7, padding: '0 4px' }}>
+          結び付けたグループでは、次のことができます。
+        </p>
+        <ul className="kw-sub" style={{ fontSize: 13, lineHeight: 1.7, margin: 0, paddingLeft: 22, listStyle: 'disc' }}>
+          <li>「@KENDAI WORKS イベント」と送ると、予定の登録フォームが開くボタンが届きます。</li>
+          <li>予定の作成で「LINEグループに出席ボタンを送る」をオンにすると、予定が始まったときに出席ボタンが届きます。押した人の画面で出席が記録され、トークには何も書き込まれません。</li>
+          <li>議事録の「LINEで知らせる」で、グループを選んでPDFのリンクを送れます。</li>
+        </ul>
+        <p className="kw-sub" style={{ fontSize: 13, lineHeight: 1.7, padding: '0 4px' }}>
+          グループに送ると、グループの人数分が今月の送信数に数えられます(呼びかけへの返事は数えられません)。
+        </p>
+      </section>
+
+      <ConfirmDialog
+        isOpen={!!removing}
+        title="グループとの結び付けを外しますか？"
+        message="公式アカウントはそのグループから退出します。もう一度使うときは、招待し直して確認コードを送ってください。"
+        confirmText="外す"
+        danger
+        onCancel={() => setRemoving(null)}
+        onConfirm={remove}
+      />
+    </main>
+  );
+}

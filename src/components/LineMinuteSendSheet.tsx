@@ -6,7 +6,7 @@ import { projectId } from '../utils/supabase/info';
 import { kwToast } from '../utils/kwToast';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
 
-type Target = { key: string; label: string; members: number; linked: number; already: number; toSend: number };
+type Target = { key: string; label: string; group?: boolean; members: number; linked: number; already: number; toSend: number };
 
 const API = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/line/minutes`;
 
@@ -60,7 +60,10 @@ export function LineMinuteSendSheet({ organizationId, minute, onClose }: {
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json?.error || '');
-      if (json.failed > 0 && json.sent === 0) kwToast('LINEで送れませんでした。今月の送信数の上限に達している可能性があります', 'error', 4000);
+      if (json.group) {
+        if (json.sent > 0) kwToast('LINEグループに知らせました');
+        else kwToast('LINEグループに送れませんでした。今月の送信数の上限に達している可能性があります', 'error', 4000);
+      } else if (json.failed > 0 && json.sent === 0) kwToast('LINEで送れませんでした。今月の送信数の上限に達している可能性があります', 'error', 4000);
       else if (json.failed > 0) kwToast(`${json.sent}人に送りました。${json.failed}人には送れませんでした`, 'error', 4000);
       else kwToast(`LINEで${json.sent}人に知らせました`);
       modal.requestClose();
@@ -100,21 +103,27 @@ export function LineMinuteSendSheet({ organizationId, minute, onClose }: {
                       <span className={`kw-radio${on ? ' is-on' : ''}`} />
                       <span className="kw-row-main">
                         <b>{t.label}</b>
-                        <span>{t.members}人のうち、LINEと連携している人 {t.linked}人{t.already > 0 ? `(送り済み ${t.already}人)` : ''}</span>
+                        <span>{t.group
+                          ? (t.already > 0 ? 'このグループには送り済みです' : `グループの${t.members}人に届きます(送信数を${t.members}通使います)`)
+                          : `${t.members}人のうち、LINEと連携している人 ${t.linked}人${t.already > 0 ? `(送り済み ${t.already}人)` : ''}`}</span>
                       </span>
                     </button>
                   );
                 })}
               </div>
               <p className="kw-sub" style={{ fontSize: 13, lineHeight: 1.7, padding: '0 4px' }}>
-                題名・日付・内容の一部とアプリへのリンクが届きます。連携していない人には届きません。すでに送った人には送りません。
+                題名・日付・内容の一部とアプリへのリンクが届きます。連携していない人には届きません。すでに送った人には送りません。LINEグループに送ると、グループの人数分が今月の送信数に数えられます。
               </p>
             </>
           )}
         </div>
         <button type="button" className="kw-btn is-primary is-block" disabled={!configured || !current || current.toSend === 0 || sending} onClick={send}>
           {sending ? <Loader2 className="animate-spin" /> : <MessageCircle />}
-          {current ? (current.toSend > 0 ? `${current.toSend}人に送る` : '送れる人がいません') : '送る'}
+          {current
+            ? (current.group
+              ? (current.toSend > 0 ? `グループに送る(${current.toSend}通)` : '送り済みです')
+              : (current.toSend > 0 ? `${current.toSend}人に送る` : '送れる人がいません'))
+            : '送る'}
         </button>
       </div>
     </div>,

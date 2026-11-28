@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { buildInviteUrl } from '../utils/inviteLink';
-import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X, Target, Calendar, Trash2, AlertTriangle, Link, Palette, Check, ChevronLeft, ChevronRight, FileText, FileUp, Shield, RefreshCw, Download, CalendarPlus, LayoutGrid, Share, SquarePlus, MoreVertical, MoreHorizontal, Share2, MessageCircle } from 'lucide-react';
+import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X, Target, Calendar, Trash2, AlertTriangle, Link, Palette, Check, ChevronLeft, ChevronRight, FileText, FileUp, Shield, RefreshCw, Download, CalendarPlus, LayoutGrid, Share, SquarePlus, MoreVertical, MoreHorizontal, Share2, MessageCircle, Users } from 'lucide-react';
 import { APP_URL, APP_SHARE_TEXT, canShareApp, shareApp, openLineShare } from '../utils/shareApp';
 import { useInstallPrompt, promptInstall } from '../utils/installPrompt';
 import { compressImage, AVATAR_OPTIONS } from '../utils/imageCompress';
@@ -32,7 +32,7 @@ import { normalizeNameKana, profileEndpoint } from '../utils/profileSetup';
 import { getCached, writeCache } from '../utils/dataCache';
 import { readTimetablePdf, TimetablePdfError, type TimetablePdfPage } from '../utils/timetablePdf';
 import { CalendarFeedSettings } from './CalendarFeedSettings';
-import { LineLinkSettings, LineUsageSettings } from './LineSettings';
+import { LineGroupSettings, LineLinkSettings, LineUsageSettings } from './LineSettings';
 import { JoinApprovalSetting } from './JoinApprovalSetting';
 import { DepartmentManagement } from './DepartmentManagement';
 import { makeOrgIconDataUrl, uploadOrgIcon, deleteOrgIcon, useOrgIcon } from '../utils/orgIcon';
@@ -54,7 +54,7 @@ interface DeleteRequest {
   status: 'pending' | 'ready';
 }
 
-type SettingsPage = 'profile' | 'theme' | 'timetable' | 'orgs' | 'goal' | 'busy' | 'notify' | 'line' | 'join' | 'calendar' | 'orgInfo' | 'invite' | 'lineUsage' | 'install' | 'share';
+type SettingsPage = 'profile' | 'theme' | 'timetable' | 'orgs' | 'goal' | 'busy' | 'notify' | 'line' | 'join' | 'calendar' | 'orgInfo' | 'invite' | 'lineUsage' | 'lineGroups' | 'install' | 'share';
 
 interface SettingsProps {
   organizationName: string;
@@ -1512,7 +1512,7 @@ export function Settings({
   const pageTitles: Record<SettingsPage, string> = {
     profile: 'プロフィール設定', theme: 'テーマ・外観', orgs: '所属団体', goal: '目標・やりたいこと',
     busy: '忙しさメーター', notify: '通知', join: '他の団体に参加', calendar: 'カレンダーで購読',
-    timetable: '時間割', orgInfo: '団体の情報', invite: '参加と招待', line: 'LINE連携', lineUsage: 'LINEの送信数', install: 'ホーム画面に追加', share: 'KENDAI WORKSのリンクを共有',
+    timetable: '時間割', orgInfo: '団体の情報', invite: '参加と招待', line: 'LINE連携', lineUsage: 'LINEの送信数', lineGroups: 'LINEグループ', install: 'ホーム画面に追加', share: 'KENDAI WORKSのリンクを共有',
   };
   // PC で右側に出している項目の行（薄い背景と左の色帯）
   const selStyle: React.CSSProperties = { background: 'var(--kw-p-soft)', boxShadow: 'inset 3px 0 0 var(--kw-p)' };
@@ -1784,6 +1784,7 @@ export function Settings({
     if (p === 'calendar') return <CalendarFeedSettings />;
     if (p === 'line') return <LineLinkSettings bodyStyle={pageBody} />;
     if (p === 'lineUsage') return <LineUsageSettings organizationId={organizationId} bodyStyle={pageBody} />;
+    if (p === 'lineGroups') return <LineGroupSettings organizationId={organizationId} bodyStyle={pageBody} />;
 
     if (p === 'timetable') return (
       <>
@@ -2232,7 +2233,7 @@ export function Settings({
   // 行を押したとき: スマホは全画面のページ、PC は右側を切り替える
   const go = (p: SettingsPage) => { if (isPc) setPcPage(p); else openPage(p); };
   const on = (p: SettingsPage) => isPc && pcPage === p;
-  const adminPages: SettingsPage[] = ['orgInfo', 'invite', 'lineUsage'];
+  const adminPages: SettingsPage[] = ['orgInfo', 'invite', 'lineGroups', 'lineUsage'];
   const paneOk = mode === 'admin' ? adminPages.includes(pcPage) : !adminPages.includes(pcPage);
 
   // 部門管理（管理者設定から開いたとき）
@@ -2329,6 +2330,7 @@ export function Settings({
             {navRow(<LayoutGrid style={ic} />, '部門管理', () => setShowDepartments(true))}
           </div>
           <div className="kw-group">
+            {navRow(<Users style={ic} />, 'LINEグループ', () => go('lineGroups'), undefined, false, on('lineGroups'))}
             {navRow(<MessageCircle style={ic} />, 'LINEの送信数', () => go('lineUsage'), undefined, false, on('lineUsage'))}
           </div>
           {/* 団体削除（すべての管理者の承認が必要） */}

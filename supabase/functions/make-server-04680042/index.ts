@@ -19,6 +19,7 @@ import {
   parseLineCommand, parsePostbackData, quickLabel, type ListedEvent,
   addDays, buildNotifyText, buildTaskDueText, isTaskDueWindow, lineNotifyPrefFor, lineNotifyQuery, type DueTask,
   LINE_APP_URL,
+  LINE_GROUP_CODE_TTL_MS, LINE_GROUP_HELP_TEXT, LINE_GROUP_JOIN_TEXT, LINE_GROUP_UNLINKED_TEXT, extractGroupCode, isGroupEventCommand, isLineGroupId, parseGroupInvocation, buildGroupAttendText, isGroupAttendDue,
 } from "./line.ts";
 import { computeGradePromotion, currentAcademicYearJst } from "./grade.ts";
 
@@ -6452,7 +6453,7 @@ app.post("/make-server-04680042/events/:organizationId", async (c) => {
   try {
     const accessToken = c.req.header('Authorization')?.split(' ')[1];
     const organizationId = c.req.param('organizationId');
-    const { title, date, endDate, startTime, endTime, location, description, color, participantIds, sharedOrganizationIds, participatingOrganizations, sendNotification, participantsOnly } = await c.req.json();
+    const { title, date, endDate, startTime, endTime, location, description, color, participantIds, sharedOrganizationIds, participatingOrganizations, sendNotification, participantsOnly, lineGroupAttend } = await c.req.json();
     // sendNotification: 未指定の場合は true（互換性のためデフォルトON）
     const shouldNotify = sendNotification !== false;
 
@@ -6524,6 +6525,7 @@ app.post("/make-server-04680042/events/:organizationId", async (c) => {
         created_by: user.id,
         participating_organizations: participatingOrganizations || '',
         participants_only: !!participantsOnly,
+        line_group_attend: lineGroupAttend === true,
       })
       .select()
       .single();
@@ -6624,7 +6626,7 @@ app.put("/make-server-04680042/events/:organizationId/:eventId", async (c) => {
     const organizationId = c.req.param('organizationId');
     const eventId = c.req.param('eventId');
     const body = await c.req.json();
-    const { title, date, startTime, endTime, location, description, color, participantIds, sharedOrganizationIds, participatingOrganizations, participantsOnly } = body;
+    const { title, date, startTime, endTime, location, description, color, participantIds, sharedOrganizationIds, participatingOrganizations, participantsOnly, lineGroupAttend } = body;
     // 終了日を送らない古い画面からの更新は、下で今の予定の日数を保ったまま開始日に合わせてずらす
     const endDateSent = Object.prototype.hasOwnProperty.call(body || {}, 'endDate');
 
@@ -6751,6 +6753,8 @@ app.put("/make-server-04680042/events/:organizationId/:eventId", async (c) => {
         color: color || 'bg-blue-500',
         participating_organizations: participatingOrganizations || '',
         participants_only: !!participantsOnly,
+        // 古い画面からの更新では送られてこないので、そのときは変えない
+        ...(typeof lineGroupAttend === 'boolean' ? { line_group_attend: lineGroupAttend } : {}),
         updated_at: new Date().toISOString(),
       })
       .eq('id', eventId);
@@ -23181,13 +23185,13 @@ function lineAttendButtons(eventId: string) {
   };
 }
 
-async function lineAttend(supabase: any, replyToken: string, lineUserId: string, eventId: string) {
-  const userId = await lineLinkedUserId(supabase, lineUserId);
-  if (!userId) { await lineReply(replyToken, 'KENDAI WORKS との連携が解除されているため、出席を記録できません。'); return; }
-  if (!UUID_PATTERN.test(eventId || '')) { await lineReply(replyToken, '予定が見つかりませんでした。'); return; }
+// 出席を記録する (トークの「出席する」ボタンとグループの出席ボタンで共通)。返事の文を返す
+async function lineAttendCore(supabase: any, userId: string, eventId: string): Promise<{ ok: boolean; message: string; title?: string }> {
+  if (!UUID_PATTERN.test(eventId || '')) return { ok: false, message: '予定が見つかりませんでした。' };
   const { data: event } = await supabase.from('events')
     .select('id, organization_id, title, event_date, end_date, start_time, end_time').eq('id', eventId).maybeSingle();
-  if (!event) { await lineReply(replyToken, 'この予定は削除されたため、出席を記録できません。'); return; }
+  if (!event) return { ok: false, message: 'この予定は削除されたため、出席を記録できません。' };
+  const title = clip(event.title, 50);
   // アプリの「出席」と同じ条件: 予定の団体か共有先の団体に入っていて、参加者であること、予定の時間中であること
   const access = await resolveEventAccess(supabase, userId, event.organization_id, eventId);
   const sharedOk = access.ok ? true : await (async () => {
@@ -23195,17 +23199,25 @@ async function lineAttend(supabase: any, replyToken: string, lineUserId: string,
     const { data: shared } = await supabase.from('event_shared_organizations').select('shared_organization_id').eq('event_id', eventId);
     return (shared || []).some((r: any) => orgs.some((o) => o.id === r.shared_organization_id));
   })();
+  if (!sharedOk) return { ok: false, title, message: `この団体のメンバーではないため、「${title}」の出席を記録できません。` };
   const { data: part } = await supabase.from('event_participants').select('user_id').eq('event_id', eventId).eq('user_id', userId).maybeSingle();
-  if (!sharedOk || !part) { await lineReply(replyToken, `「${clip(event.title, 50)}」の出席対象者ではないため、出席を記録できません。`); return; }
+  if (!part) return { ok: false, title, message: `「${title}」の参加者ではないため、出席を記録できません。` };
   const { start, end } = getEventWindow(event.event_date, event.start_time, event.end_time, event.end_date);
   const now = new Date();
   const fmt = (d: Date) => `${formatJpDate(jstDate(d.getTime()))} ${new Date(d.getTime() + 9 * 3600000).toISOString().slice(11, 16)}`;
-  if (now < start) { await lineReply(replyToken, `「${clip(event.title, 50)}」はまだ始まっていません。\n出席は ${fmt(start)}〜${fmt(end)} の間に押してください。`); return; }
-  if (now > end) { await lineReply(replyToken, `「${clip(event.title, 50)}」は終了したため、出席を記録できません。\n記録の修正は、管理者か出席管理担当にご依頼ください。`); return; }
+  if (now < start) return { ok: false, title, message: `「${title}」はまだ始まっていません。\n出席は ${fmt(start)}〜${fmt(end)} の間に押してください。` };
+  if (now > end) return { ok: false, title, message: `「${title}」は終了したため、出席を記録できません。\n記録の修正は、管理者か出席管理担当にご依頼ください。` };
   const { error } = await supabase.from('event_attendance')
     .upsert({ event_id: eventId, user_id: userId, attended_at: now.toISOString() }, { onConflict: 'event_id,user_id' });
-  if (error) { console.error('LINE attend error:', error); await lineReply(replyToken, '出席を記録できませんでした。アプリから出席してください。'); return; }
-  await lineReply(replyToken, `「${clip(event.title, 50)}」の出席を記録しました。`);
+  if (error) { console.error('LINE attend error:', error); return { ok: false, title, message: '出席を記録できませんでした。アプリから出席してください。' }; }
+  return { ok: true, title, message: `「${title}」の出席を記録しました。` };
+}
+
+async function lineAttend(supabase: any, replyToken: string, lineUserId: string, eventId: string) {
+  const userId = await lineLinkedUserId(supabase, lineUserId);
+  if (!userId) { await lineReply(replyToken, 'KENDAI WORKS との連携が解除されているため、出席を記録できません。'); return; }
+  const r = await lineAttendCore(supabase, userId, eventId);
+  await lineReply(replyToken, r.message);
 }
 
 // 連携済みの人が送った言葉への返事。対応する言葉でなければ false
@@ -23249,6 +23261,195 @@ async function lineHandleCommand(supabase: any, replyToken: string, lineUserId: 
 
 // LINE からの Webhook (友だち追加・ブロック・メッセージ)。署名で LINE からの要求かを確かめる
 const LINE_CODE_FAIL_LIMIT = 5; // 1 時間に間違えられる回数 (総当たり対策)
+
+// ===== グループLINE =====
+// グループのトークでは、公式アカウントを入れた時の案内、確認コードでの結び付け、呼び出しへの返事 (無料の reply) をする。
+// グループに送る議事録の知らせ (push) は、グループの人数分が送信数に数えられる。
+
+async function lineGroupRow(supabase: any, groupId: string): Promise<{ organization_id: string; group_name: string; active: boolean } | null> {
+  const { data } = await supabase.from('line_groups').select('organization_id, group_name, active').eq('group_id', groupId).maybeSingle();
+  return data || null;
+}
+
+// グループの名前と人数 (公式アカウントを除く)。読めなければ空
+async function lineGroupInfo(groupId: string): Promise<{ name: string; count: number | null }> {
+  const [sum, cnt] = await Promise.all([
+    lineApi(`/v2/bot/group/${groupId}/summary`),
+    lineApi(`/v2/bot/group/${groupId}/members/count`),
+  ]);
+  return {
+    name: sum.ok && typeof sum.data?.groupName === 'string' ? sum.data.groupName : '',
+    count: cnt.ok && Number.isFinite(Number(cnt.data?.count)) ? Number(cnt.data.count) : null,
+  };
+}
+
+async function lineHandleGroupEvent(supabase: any, ev: any) {
+  const groupId: string = ev.source.groupId;
+  const now = new Date().toISOString();
+  if (ev.type === 'join') {
+    const row = await lineGroupRow(supabase, groupId);
+    if (row) await supabase.from('line_groups').update({ active: true, updated_at: now }).eq('group_id', groupId);
+    await lineReply(ev.replyToken, row ? `${LINE_GROUP_HELP_TEXT}` : LINE_GROUP_JOIN_TEXT);
+    return;
+  }
+  if (ev.type === 'leave') {
+    await supabase.from('line_groups').update({ active: false, updated_at: now }).eq('group_id', groupId);
+    return;
+  }
+  if (ev.type !== 'message' || ev.message?.type !== 'text') return;
+  const text: string = ev.message.text || '';
+  const invoked = parseGroupInvocation(text, ev.message?.mention?.mentionees);
+  const row = await lineGroupRow(supabase, groupId);
+  // 確認コード: 結び付け前は8桁の数字だけの発言、結び付け後は呼び出しに続けた8桁だけ
+  // (結び付け後の普段の会話で、日付などの8桁の数字に反応しないように)
+  const code = extractGroupCode(invoked ?? (row ? '' : text));
+  if (code) { await lineLinkGroupByCode(supabase, ev.replyToken, groupId, code); return; }
+  if (invoked === null) return; // 呼び出されていない発言には何もしない
+  if (!row) { await lineReply(ev.replyToken, LINE_GROUP_UNLINKED_TEXT); return; }
+  if (!row.active) await supabase.from('line_groups').update({ active: true, updated_at: now }).eq('group_id', groupId);
+  if (isGroupEventCommand(invoked)) {
+    // 予定の登録フォーム (LIFF) を開くボタンを返す (返信なので送信数に数えない)。フォームはこのグループの団体を選んだ状態で開く
+    const { liffId } = lineLoginEnv();
+    if (!lineLoginConfigured() || !liffId) { await lineReply(ev.replyToken, '予定の登録フォームは準備中です。'); return; }
+    await lineReplyMessages(ev.replyToken, [{
+      type: 'template',
+      altText: '予定の登録フォームを開く',
+      template: {
+        type: 'buttons',
+        text: '下のボタンで予定の登録フォームが開きます。登録した人が、その予定の参加者になります。',
+        actions: [{ type: 'uri', label: '登録フォームを開く', uri: `https://liff.line.me/${liffId}?o=${encodeURIComponent(row.organization_id)}` }],
+      },
+    }]);
+    return;
+  }
+  await lineReply(ev.replyToken, LINE_GROUP_HELP_TEXT);
+}
+
+async function lineLinkGroupByCode(supabase: any, replyToken: string, groupId: string, code: string) {
+  const failKey = `line_group_code_fail:${groupId}`;
+  const fail = (await kv.get(failKey)) as { n: number; at: number } | null;
+  const failing = fail && Date.now() - fail.at < 60 * 60 * 1000 ? fail : null;
+  if (failing && failing.n >= LINE_CODE_FAIL_LIMIT) {
+    await lineReply(replyToken, '確認コードの誤りが続いたため、一時的に受け付けを停止しています。1時間ほど経ってから、アプリで新しい確認コードを出して送ってください。');
+    return;
+  }
+  const { data: row } = await supabase.from('line_group_codes').select('organization_id, created_by, expires_at').eq('code', code).maybeSingle();
+  if (!row || new Date(row.expires_at).getTime() < Date.now()) {
+    await kv.set(failKey, { n: (failing?.n || 0) + 1, at: failing?.at || Date.now() });
+    await lineReply(replyToken, 'この確認コードは無効です。確認コードの有効期限は10分間です。アプリで新しい確認コードを出して、もう一度送ってください。');
+    return;
+  }
+  // コードを出した人が今も管理者であること
+  const role = row.created_by ? await getOrgMemberRole(supabase, row.created_by, row.organization_id) : null;
+  if (role !== 'admin') {
+    await supabase.from('line_group_codes').delete().eq('organization_id', row.organization_id);
+    await lineReply(replyToken, 'この確認コードは使えません。団体の管理者が、アプリで新しい確認コードを出してください。');
+    return;
+  }
+  const info = await lineGroupInfo(groupId);
+  const now = new Date().toISOString();
+  const { error } = await supabase.from('line_groups').upsert({
+    group_id: groupId, organization_id: row.organization_id, group_name: clip(info.name, 100), active: true,
+    linked_by: row.created_by, linked_at: now, updated_at: now,
+  }, { onConflict: 'group_id' });
+  if (error) {
+    console.error('LINE group link error:', error);
+    await lineReply(replyToken, '結び付けに失敗しました。時間をおいて、もう一度お試しください。');
+    return;
+  }
+  await supabase.from('line_group_codes').delete().eq('organization_id', row.organization_id);
+  await kv.del(failKey);
+  const orgName = await lineOrgName(supabase, row.organization_id);
+  await lineReply(replyToken, `このグループを「${clip(orgName, 40)}」と結び付けました。\n\n${LINE_GROUP_HELP_TEXT}`);
+}
+
+// 管理者: グループ用の確認コードを出す
+app.post('/make-server-04680042/line/groups/:organizationId/code', async (c) => {
+  try {
+    const user = await lineAuthUser(c);
+    if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    const organizationId = c.req.param('organizationId');
+    const supabase = createClient();
+    if ((await getOrgMemberRole(supabase, user.id, organizationId)) !== 'admin') return c.json({ error: '管理者だけが使えます' }, 403);
+    const expiresAt = new Date(Date.now() + LINE_GROUP_CODE_TTL_MS).toISOString();
+    for (let i = 0; i < 5; i++) {
+      const n = crypto.getRandomValues(new Uint32Array(1))[0] % 100000000;
+      const code = String(n).padStart(8, '0');
+      const { error } = await supabase.from('line_group_codes').upsert(
+        { organization_id: organizationId, code, created_by: user.id, expires_at: expiresAt, created_at: new Date().toISOString() },
+        { onConflict: 'organization_id' },
+      );
+      if (!error) return c.json({ success: true, code, expiresAt, configured: lineConfigured() });
+      if (error.code !== '23505') { console.error('LINE group code error:', error); break; }
+    }
+    return c.json({ error: '確認コードを出せませんでした' }, 500);
+  } catch (error) {
+    console.error('LINE group code error:', error);
+    return c.json({ error: '確認コードを出せませんでした' }, 500);
+  }
+});
+
+// 団体のメンバー: 結び付けたグループの名前 (予定の「LINEグループに出席ボタンを送る」を出すかどうかに使う)
+app.get('/make-server-04680042/line/groups/:organizationId/names', async (c) => {
+  try {
+    const user = await lineAuthUser(c);
+    if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    const organizationId = c.req.param('organizationId');
+    const supabase = createClient();
+    if (!(await getOrgMemberRole(supabase, user.id, organizationId))) return c.json({ error: 'この団体のメンバーではありません' }, 403);
+    if (!lineConfigured() || !lineLoginConfigured()) return c.json({ success: true, names: [] });
+    const { data } = await supabase.from('line_groups').select('group_name')
+      .eq('organization_id', organizationId).eq('active', true).order('linked_at', { ascending: true });
+    return c.json({ success: true, names: (data || []).slice(0, 20).map((g: any) => g.group_name || 'LINEグループ') });
+  } catch (error) {
+    console.error('LINE group names error:', error);
+    return c.json({ error: 'グループを読み込めませんでした' }, 500);
+  }
+});
+
+// 管理者: 結び付けたグループの一覧
+app.get('/make-server-04680042/line/groups/:organizationId', async (c) => {
+  try {
+    const user = await lineAuthUser(c);
+    if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    const organizationId = c.req.param('organizationId');
+    const supabase = createClient();
+    if ((await getOrgMemberRole(supabase, user.id, organizationId)) !== 'admin') return c.json({ error: '管理者だけが見られます' }, 403);
+    const { data } = await supabase.from('line_groups').select('group_id, group_name, active, linked_at')
+      .eq('organization_id', organizationId).order('linked_at', { ascending: true });
+    const groups = await Promise.all((data || []).slice(0, 20).map(async (g: any) => {
+      const info = g.active && lineConfigured() ? await lineGroupInfo(g.group_id) : { name: '', count: null };
+      if (info.name && info.name !== g.group_name) {
+        await supabase.from('line_groups').update({ group_name: clip(info.name, 100) }).eq('group_id', g.group_id);
+      }
+      return { id: g.group_id, name: info.name || g.group_name || 'LINEグループ', active: g.active, linkedAt: g.linked_at, members: info.count };
+    }));
+    return c.json({ success: true, configured: lineConfigured(), groups });
+  } catch (error) {
+    console.error('LINE groups error:', error);
+    return c.json({ error: 'グループを読み込めませんでした' }, 500);
+  }
+});
+
+// 管理者: 結び付けを外す (公式アカウントもグループから退出する)
+app.delete('/make-server-04680042/line/groups/:organizationId/:groupId', async (c) => {
+  try {
+    const user = await lineAuthUser(c);
+    if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    const organizationId = c.req.param('organizationId');
+    const groupId = c.req.param('groupId');
+    if (!isLineGroupId(groupId)) return c.json({ error: 'グループが見つかりません' }, 404);
+    const supabase = createClient();
+    if ((await getOrgMemberRole(supabase, user.id, organizationId)) !== 'admin') return c.json({ error: '管理者だけが使えます' }, 403);
+    const { data: removed } = await supabase.from('line_groups').delete().eq('group_id', groupId).eq('organization_id', organizationId).select('group_id');
+    if (!removed || removed.length === 0) return c.json({ error: 'グループが見つかりません' }, 404);
+    if (lineConfigured()) await lineApi(`/v2/bot/group/${groupId}/leave`, { method: 'POST' });
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('LINE group unlink error:', error);
+    return c.json({ error: '結び付けを外せませんでした' }, 500);
+  }
+});
 app.post('/make-server-04680042/line/webhook', async (c) => {
   const raw = await c.req.text();
   const { secret } = lineEnv();
@@ -23261,6 +23462,11 @@ app.post('/make-server-04680042/line/webhook', async (c) => {
   const guide = '本アカウントでは、確認コード以外のメッセージにはお返事いたしかねます。\n連携をご希望の場合は、KENDAI WORKS の「設定」→「LINE連携」で表示される6桁の確認コードを、本トークに送信してください。';
   for (const ev of Array.isArray(payload?.events) ? payload.events : []) {
     try {
+      // グループのトーク (公式アカウントはすべての発言を受け取る。呼び出されたときだけ返事をする)
+      if (ev?.source?.type === 'group') {
+        if (isLineGroupId(ev.source.groupId)) await lineHandleGroupEvent(supabase, ev);
+        continue;
+      }
       const lineUserId = ev?.source?.type === 'user' ? ev.source.userId : null;
       if (!isLineUserId(lineUserId)) continue;
       if (ev.type === 'unfollow') {
@@ -23323,6 +23529,54 @@ app.post('/make-server-04680042/line/webhook', async (c) => {
   return c.json({ success: true });
 });
 
+// 予定が始まったら、「LINEグループに出席ボタンを送る」をオンにした予定の団体のグループに出席ボタンを送る。
+// ボタンは LIFF を開くだけなので、押してもグループのトークには何も書き込まれない (結果は開いた画面だけに出す)。
+async function lineSendGroupAttend(supabase: any, nowMs: number): Promise<number> {
+  const { liffId } = lineLoginEnv();
+  if (!lineLoginConfigured() || !liffId) return 0;
+  const today = jstDate(nowMs);
+  const { data: events, error } = await supabase.from('events')
+    .select('id, organization_id, title, event_date, end_date, start_time, end_time, location')
+    .eq('line_group_attend', true).eq('event_date', today);
+  if (error) throw error;
+  const due = (events || []).filter((ev: any) => ev.start_time && isGroupAttendDue(ev, nowMs));
+  if (due.length === 0) return 0;
+  const orgIds = [...new Set<string>(due.map((ev: any) => String(ev.organization_id)))];
+  const groups = await selectRowsIn(supabase, 'line_groups', 'group_id, organization_id', 'organization_id', orgIds, (q: any) => q.eq('active', true));
+  let sent = 0;
+  for (const ev of due) {
+    for (const g of groups.filter((g: any) => g.organization_id === ev.organization_id)) {
+      const refKey = reminderRefKey(ev);
+      const info = await lineGroupInfo(g.group_id);
+      // 二重に送らないよう、先に記録してから送る (失敗したら記録を消して次の回に送り直す)
+      const { error: claimErr } = await supabase.from('line_group_deliveries').insert({
+        kind: 'attend', ref_key: refKey, group_id: g.group_id, organization_id: ev.organization_id, member_count: info.count ?? 0,
+      });
+      if (claimErr) continue;
+      const text = buildGroupAttendText(ev);
+      const r = await lineApi('/v2/bot/message/push', {
+        method: 'POST',
+        retryKey: crypto.randomUUID(),
+        body: {
+          to: g.group_id,
+          messages: [{
+            type: 'template',
+            altText: clip(text, 400),
+            template: {
+              type: 'buttons',
+              text,
+              actions: [{ type: 'uri', label: '出席する', uri: `https://liff.line.me/${liffId}?a=attend&e=${ev.id}` }],
+            },
+          }],
+        },
+      });
+      if (r.ok) sent++;
+      else await supabase.from('line_group_deliveries').delete().eq('kind', 'attend').eq('ref_key', refKey).eq('group_id', g.group_id);
+    }
+  }
+  return sent;
+}
+
 // 予定のリマインド (pg_cron から 10 分ごと)。合言葉は DB の line_cron_keys と照らし合わせる
 app.post('/make-server-04680042/line/cron', async (c) => {
   try {
@@ -23335,13 +23589,15 @@ app.post('/make-server-04680042/line/cron', async (c) => {
     const nowMs = Date.now();
     let taskDueSent = 0;
     try { taskDueSent = await lineSendTaskDue(supabase, nowMs); } catch (e) { console.error('LINE task due error:', e); }
+    let groupAttendSent = 0;
+    try { groupAttendSent = await lineSendGroupAttend(supabase, nowMs); } catch (e) { console.error('LINE group attend error:', e); }
     const { from, to } = reminderDateRange(nowMs);
     const { data: events, error } = await supabase.from('events')
       .select('id, organization_id, title, event_date, end_date, start_time, end_time, location')
       .gte('event_date', from).lte('event_date', to);
     if (error) throw error;
     const due = (events || []).flatMap((ev: any) => dueReminderKinds(ev, nowMs).map((kind) => ({ ev, kind })));
-    if (due.length === 0) return c.json({ success: true, sent: 0, taskDueSent });
+    if (due.length === 0) return c.json({ success: true, sent: 0, taskDueSent, groupAttendSent });
 
     const eventIds = [...new Set(due.map((d) => d.ev.id))];
     const [parts, shared] = await Promise.all([
@@ -23374,7 +23630,7 @@ app.post('/make-server-04680042/line/cron', async (c) => {
         lineAttendButtons(ev.id),
       ]);
     }
-    return c.json({ success: true, sent, taskDueSent });
+    return c.json({ success: true, sent, taskDueSent, groupAttendSent });
   } catch (error) {
     console.error('LINE cron error:', error);
     return c.json({ error: 'cron failed' }, 500);
@@ -23383,6 +23639,43 @@ app.post('/make-server-04680042/line/cron', async (c) => {
 
 // 議事録を LINE で知らせる: 送り先の候補と人数
 const LINE_MINUTE_SENDER_ROLES = ['admin', 'secretary'];
+// 議事録の PDF を開くリンク。LINE ではファイルを送れないので、押すとその場で PDF が開くリンクを送る。
+// リンクは「議事録 ID.署名」で、開くたびに短い期限の URL を作って移動する (ログイン不要)。
+async function lineMinuteSig(minuteId: string): Promise<string> {
+  const keyRaw = new TextEncoder().encode(`line-minute-pdf:${Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''}`);
+  const key = await crypto.subtle.importKey('raw', keyRaw, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(minuteId)));
+  return btoa(String.fromCharCode(...sig.slice(0, 18))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function lineMinutePdfUrl(minute: { id: string; pdf_path?: string | null; external_url?: string | null }): Promise<string | null> {
+  if (!minute.pdf_path && !minute.external_url) return null;
+  const base = `${Deno.env.get('SUPABASE_URL') ?? ''}/functions/v1/make-server-04680042/line/m`;
+  return `${base}/${minute.id}.${await lineMinuteSig(minute.id)}`;
+}
+
+app.get('/make-server-04680042/line/m/:token', async (c) => {
+  // Supabase の関数のドメインでは HTML を表示できないので、文字だけで返す
+  const notFound = () => c.text('この議事録は削除されたか、リンクが正しくありません。', 404);
+  try {
+    const [minuteId, sig] = (c.req.param('token') || '').split('.');
+    if (!UUID_PATTERN.test(minuteId || '') || !sig) return notFound();
+    const expected = await lineMinuteSig(minuteId);
+    if (sig.length !== expected.length || sig !== expected) return notFound();
+    const supabase = createClient();
+    const { data: m } = await supabase.from('meeting_minutes').select('pdf_path, external_url').eq('id', minuteId).maybeSingle();
+    if (m?.pdf_path) {
+      const { data, error } = await supabase.storage.from('meeting-minutes').createSignedUrl(m.pdf_path, 600);
+      if (!error && data?.signedUrl) return c.redirect(data.signedUrl, 302);
+    }
+    if (m?.external_url && /^https:\/\//i.test(m.external_url)) return c.redirect(m.external_url, 302);
+    return notFound();
+  } catch (error) {
+    console.error('LINE minute pdf error:', error);
+    return notFound();
+  }
+});
+
 async function lineMinuteContext(c: any) {
   const user = await lineAuthUser(c);
   if (!user) return { error: c.json({ error: 'Unauthorized' }, 401) };
@@ -23393,7 +23686,7 @@ async function lineMinuteContext(c: any) {
   const role = await getOrgMemberRole(supabase, user.id, organizationId);
   if (!role) return { error: c.json({ error: 'この団体のメンバーではありません' }, 403) };
   const { data: minute } = await supabase.from('meeting_minutes')
-    .select('id, organization_id, title, meeting_date, location, department, today_content, next_actions, announcements, is_external, created_by')
+    .select('id, organization_id, title, meeting_date, location, department, today_content, next_actions, announcements, is_external, created_by, pdf_path, external_url')
     .eq('id', minuteId).eq('organization_id', organizationId).maybeSingle();
   if (!minute) return { error: c.json({ error: '議事録が見つかりません' }, 404) };
   if (minute.created_by !== user.id && !LINE_MINUTE_SENDER_ROLES.includes(role)) {
@@ -23433,7 +23726,20 @@ async function lineMinuteContext(c: any) {
       summary: summarize(parts.filter((p: any) => p.event_id === e.id).map((p: any) => p.user_id)),
     })),
   ];
-  return { user, supabase, organizationId, minute, targets, linkByUser };
+  // 結び付けたグループ (送信数はグループの人数分)。人数を読めないグループは出さない
+  const { data: groupRows } = await supabase.from('line_groups').select('group_id, group_name')
+    .eq('organization_id', organizationId).eq('active', true).limit(20);
+  const { data: groupSent } = await supabase.from('line_group_deliveries').select('group_id').eq('kind', 'minute').eq('ref_key', minuteId);
+  const groupSentSet = new Set((groupSent || []).map((g: any) => g.group_id));
+  const groups = lineConfigured()
+    ? (await Promise.all((groupRows || []).map(async (g: any) => ({ g, info: await lineGroupInfo(g.group_id) }))))
+      .filter(({ info }) => info.count !== null)
+      .map(({ g, info }) => ({
+        key: `group:${g.group_id}`, groupId: g.group_id as string, label: `LINEグループ「${info.name || g.group_name || 'グループ'}」`,
+        members: info.count as number, already: groupSentSet.has(g.group_id),
+      }))
+    : [];
+  return { user, supabase, organizationId, minute, targets, linkByUser, groups };
 }
 
 app.get('/make-server-04680042/line/minutes/:organizationId/:minuteId/targets', async (c) => {
@@ -23443,7 +23749,11 @@ app.get('/make-server-04680042/line/minutes/:organizationId/:minuteId/targets', 
     return c.json({
       success: true,
       configured: lineConfigured(),
-      targets: ctx.targets.map((t: any) => ({ key: t.key, label: t.label, members: t.summary.members, linked: t.summary.linked, already: t.summary.already, toSend: t.summary.toSend })),
+      targets: [
+        ...ctx.targets.map((t: any) => ({ key: t.key, label: t.label, members: t.summary.members, linked: t.summary.linked, already: t.summary.already, toSend: t.summary.toSend })),
+        // グループ: members はグループの人数 (= 使う送信数)、送り済みなら toSend は 0
+        ...ctx.groups.map((g: any) => ({ key: g.key, label: g.label, group: true, members: g.members, linked: g.members, already: g.already ? g.members : 0, toSend: g.already ? 0 : g.members })),
+      ],
     });
   } catch (error) {
     console.error('LINE minute targets error:', error);
@@ -23459,12 +23769,33 @@ app.post('/make-server-04680042/line/minutes/:organizationId/:minuteId/send', as
     const body = await c.req.json().catch(() => ({}));
     const keys: string[] = Array.isArray(body?.targets) ? body.targets.filter((k: unknown) => typeof k === 'string').slice(0, 50) : [];
     const chosen = ctx.targets.filter((t: any) => keys.includes(t.key));
-    if (chosen.length === 0) return c.json({ error: '送り先を選んでください' }, 400);
+    const chosenGroups = ctx.groups.filter((g: any) => keys.includes(g.key));
+    if (chosen.length === 0 && chosenGroups.length === 0) return c.json({ error: '送り先を選んでください' }, 400);
+    if (chosenGroups.length > 0) {
+      const senderName = (ctx.user.user_metadata?.name || '').toString();
+      const text = buildMinuteText(ctx.minute, await lineOrgName(ctx.supabase, ctx.organizationId), senderName, await lineMinutePdfUrl(ctx.minute));
+      let sentGroups = 0;
+      let failedGroups = 0;
+      for (const g of chosenGroups) {
+        // 二重に送らないよう、先に記録してから送る (失敗したら記録を消す)
+        const { error: claimErr } = await ctx.supabase.from('line_group_deliveries').insert({
+          kind: 'minute', ref_key: ctx.minute.id, group_id: g.groupId, organization_id: ctx.organizationId, member_count: g.members, sent_by: ctx.user.id,
+        });
+        if (claimErr) continue; // 送り済み
+        const r = await lineApi('/v2/bot/message/push', { method: 'POST', body: { to: g.groupId, messages: [{ type: 'text', text }] }, retryKey: crypto.randomUUID() });
+        if (r.ok) sentGroups++;
+        else {
+          failedGroups++;
+          await ctx.supabase.from('line_group_deliveries').delete().eq('kind', 'minute').eq('ref_key', ctx.minute.id).eq('group_id', g.groupId);
+        }
+      }
+      return c.json({ success: true, group: true, sent: sentGroups, failed: failedGroups });
+    }
     const ids = [...new Set(chosen.flatMap((t: any) => t.summary.ids))] as string[];
     const recipients = ids.map((id) => ctx.linkByUser.get(id)).filter(Boolean);
     if (recipients.length === 0) return c.json({ success: true, sent: 0 });
     const senderName = (ctx.user.user_metadata?.name || '').toString();
-    const text = buildMinuteText(ctx.minute, await lineOrgName(ctx.supabase, ctx.organizationId), senderName);
+    const text = buildMinuteText(ctx.minute, await lineOrgName(ctx.supabase, ctx.organizationId), senderName, await lineMinutePdfUrl(ctx.minute));
     const sent = await lineDeliver(ctx.supabase, 'minute', ctx.minute.id, ctx.organizationId, ctx.user.id, recipients, text);
     return c.json({ success: true, sent, failed: recipients.length - sent });
   } catch (error) {
@@ -23495,7 +23826,11 @@ app.get('/make-server-04680042/line/usage/:organizationId', async (c) => {
       if (q.ok && q.data?.type === 'limited') quota = Number(q.data.value);
       if (u.ok) used = Number(u.data?.totalUsage ?? 0);
     }
-    return c.json({ success: true, configured: lineConfigured(), quota, used, orgSent: count || 0, members: memberIds.length, linked: linkedRows.length });
+    // グループに送った分 (グループの人数分)
+    const { data: groupSent } = await supabase.from('line_group_deliveries').select('member_count')
+      .eq('organization_id', organizationId).gte('sent_at', monthStart);
+    const groupCount = (groupSent || []).reduce((a: number, r: any) => a + (Number(r.member_count) || 0), 0);
+    return c.json({ success: true, configured: lineConfigured(), quota, used, orgSent: (count || 0) + groupCount, members: memberIds.length, linked: linkedRows.length });
   } catch (error) {
     console.error('LINE usage error:', error);
     return c.json({ error: '送信数を取得できませんでした' }, 500);
@@ -23638,6 +23973,25 @@ app.post('/make-server-04680042/line/liff/event', async (c) => {
   } catch (error) {
     console.error('LIFF event error:', error);
     return c.json({ error: '予定を登録できませんでした。時間をおいて、再度お試しください。' }, 500);
+  }
+});
+
+// グループの出席ボタンから開くフォーム: 押した人の出席を記録する (結果はその人の画面にだけ出る)
+app.post('/make-server-04680042/line/liff/attend', async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const lineUserId = await lineVerifyIdToken(body?.idToken);
+    if (!lineUserId) return c.json({ error: 'LINEの確認ができませんでした。開き直してください。', code: 'token' }, 401);
+    const supabase = createClient();
+    const userId = await lineLinkedUserIdAny(supabase, lineUserId);
+    if (!userId) {
+      return c.json({ error: 'KENDAI WORKS に登録して、設定の「LINE連携」を済ませると、ここから出席できます。', code: 'not_linked' }, 404);
+    }
+    const r = await lineAttendCore(supabase, userId, typeof body?.eventId === 'string' ? body.eventId : '');
+    return c.json({ success: r.ok, message: r.message, title: r.title || '' }, r.ok ? 200 : 409);
+  } catch (error) {
+    console.error('LIFF attend error:', error);
+    return c.json({ error: '出席を記録できませんでした。アプリから出席してください。' }, 500);
   }
 });
 

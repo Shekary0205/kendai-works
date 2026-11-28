@@ -397,3 +397,15 @@ html.pc-layout .kw-toast-holder{bottom:32px;left:272px}
 .kw-drive-error{margin:0;padding:10px 12px;border-radius:10px;background:var(--kw-ng-soft);color:var(--kw-ng);font-size:13px;white-space:pre-wrap}
 .kw-drive-drop{outline:3px dashed var(--kw-p);outline-offset:-6px;border-radius:var(--kw-r)}
 .pc-pane .kw-drive-view{max-width:960px;width:100%;margin:0 auto}
+
+/* LINE の出席ボタンで出席できたときの印 (LIFF)。円を描いてからチェックを描く */
+.kw-attend-check{width:96px;height:96px}
+.kw-attend-ring{fill:var(--kw-ok-soft,#E3F6EA);stroke:var(--kw-ok,#1F9D55);stroke-width:4;stroke-dasharray:277;stroke-dashoffset:277;animation:kw-attend-draw .5s ease-out forwards}
+.kw-attend-tick{fill:none;stroke:var(--kw-ok,#1F9D55);stroke-width:7;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:64;stroke-dashoffset:64;animation:kw-attend-draw .35s .45s ease-out forwards}
+.kw-attend-done .kw-attend-check{animation:kw-attend-pop .35s .75s ease-out both}
+@keyframes kw-attend-draw{to{stroke-dashoffset:0}}
+@keyframes kw-attend-pop{0%{transform:scale(1)}50%{transform:scale(1.12)}100%{transform:scale(1)}}
+@media (prefers-reduced-motion: reduce){
+  .kw-attend-ring,.kw-attend-tick{animation:none;stroke-dashoffset:0}
+  .kw-attend-done .kw-attend-check{animation:none}
+}
