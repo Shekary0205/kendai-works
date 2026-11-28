@@ -11,7 +11,7 @@ import { getSignedUrls, forgetSignedUrl } from '../utils/signedUrlCache';
 import { PcPageHead, pcWide } from './PcPageHead';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronLeft, Plus, FileText, Loader2, Trash2, Settings, X, Pencil, ImagePlus, ExternalLink, Link2, MoreHorizontal, MessageCircle } from 'lucide-react';
+import { ChevronLeft, Plus, FileText, Loader2, Trash2, Settings, X, Pencil, ImagePlus, ExternalLink, Link2, MoreHorizontal, MessageCircle, Download, FileQuestion } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -19,6 +19,7 @@ import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { PastYearNote, type FiscalYearState } from './FiscalYear';
 import { LineMinuteSendSheet } from './LineMinuteSendSheet';
+import { PdfView } from './PdfViewer';
 
 interface Category {
   id: string;
@@ -98,6 +99,12 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
   const [openingPdfId, setOpeningPdfId] = useState<string | null>(null);
   // PC 版: 右に本文を出す議事録
   const [pcSelectedId, setPcSelectedId] = useState<string | null>(null);
+  // PDF のアプリ内表示 (スマホは全画面の窓、PC は右側の本文と入れ替え)。
+  // 以前は別のタブ・外部のビューアで開いていたため、アプリに戻ったときに画面が
+  // 読み込み直されるとホームに戻ってしまっていた。
+  const [showPdf, setShowPdf] = useState(false);
+  const [pdfMinute, setPdfMinute] = useState<Minute | null>(null);
+  const [savingPdf, setSavingPdf] = useState(false);
   // 外部ファイル登録モーダル
   const [showExternalFileModal, setShowExternalFileModal] = useState(false);
   const [extFileDept, setExtFileDept] = useState('');
@@ -150,8 +157,8 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
 
   // モーダル開閉時にタブバー非表示
   useEffect(() => {
-    onModalOpenChange?.(view !== 'list' || showCategoryManager || showExternalFileModal || !!editExtTarget);
-  }, [view, showCategoryManager, showExternalFileModal, editExtTarget, onModalOpenChange]);
+    onModalOpenChange?.(view !== 'list' || showCategoryManager || showExternalFileModal || !!editExtTarget || (showPdf && !isPc));
+  }, [view, showCategoryManager, showExternalFileModal, editExtTarget, showPdf, isPc, onModalOpenChange]);
   useEffect(() => {
     return () => onModalOpenChange?.(false);
   }, [onModalOpenChange]);
@@ -162,6 +169,11 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
   const actionsModal = useAnimatedModal(showActions, () => setShowActions(false));
   const categoryManagerModal = useAnimatedModal(showCategoryManager, () => setShowCategoryManager(false));
   const externalFileModal = useAnimatedModal(showExternalFileModal, () => setShowExternalFileModal(false));
+  // PDF 表示: 戻る操作(端末の戻る・スワイプ・画面の戻る)で議事録の一覧(PC は本文)に戻す
+  const pdfModal = useAnimatedModal(showPdf && !isPc, () => setShowPdf(false));
+  useBackButtonClose(showPdf && isPc, () => setShowPdf(false));
+  // PC で別の議事録を選んだら本文の表示に戻す
+  useEffect(() => { if (isPc) setShowPdf(false); }, [pcSelectedId, isPc]);
   // 編集モーダルは editExtTarget(オブジェクト)に依存するため、閉じアニメ中に null 参照で
   // クラッシュしないよう開くアニメーションのみ（戻るボタンは従来通り）
   useBackButtonClose(!!editExtTarget, () => setEditExtTarget(null));
@@ -321,11 +333,19 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
   };
 
   // ファイルまたは外部URLを開く
-  // - ネイティブアプリ: Browser プラグイン (なければ window.open) で外部ブラウザを起動
-  // - Webブラウザ: 新規タブで開く
+  // - PDF: アプリ内で表示 (MinutePdfWindow / PC は右側)
+  // - それ以外 (Word など・外部リンク):
+  //   - ネイティブアプリ: Browser プラグイン (なければ window.open) で外部ブラウザを起動
+  //   - Webブラウザ: 新規タブで開く
   const handleOpenPdf = async (minute: Minute) => {
     const url = minute.external_url || minute.pdf_url;
     if (!url || openingPdfId) return;
+    // PDF はアプリの中で表示する (Word などほかのファイルと外部リンクは従来どおり外で開く)
+    if (isInAppPdf(minute)) {
+      setPdfMinute(minute);
+      setShowPdf(true);
+      return;
+    }
     setOpeningPdfId(minute.id);
     try {
       const w = window as any;
@@ -372,6 +392,32 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
     setExtFileTitle('');
     setExtFile(null);
     setShowExternalFileModal(true);
+  };
+
+  const closePdf = () => {
+    if (isPc) { setShowPdf(false); return; }
+    pdfModal.requestClose();
+  };
+  // 表示中の PDF を端末に保存する
+  const handleSavePdf = async (minute: Minute) => {
+    if (savingPdf) return;
+    setSavingPdf(true);
+    try {
+      const data = await loadMinutePdf(minute, supabase);
+      const url = window.URL.createObjectURL(new Blob([data], { type: 'application/pdf' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${(minute.title || '議事録').replace(/[\\/:*?"<>|]/g, '_')}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+    } catch (e: any) {
+      console.error('[Minutes] save pdf error:', e);
+      alert('保存できませんでした。通信を確かめて、もう一度お試しください');
+    } finally {
+      setSavingPdf(false);
+    }
   };
 
   // 外部ファイル登録送信
@@ -528,6 +574,20 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
         return createPortal(<div className="kw pc-pane is-empty">議事録を選ぶと、ここに本文が出ます</div>, document.body);
       }
       const isOpenable = !!m.pdf_url || !!m.external_url;
+      // 「PDFを開く」を押したら、本文の代わりに PDF を出す
+      if (showPdf && pdfMinute?.id === m.id) {
+        return (
+          <MinutePdfWindow
+            minute={m}
+            isPc
+            saving={savingPdf}
+            supabase={supabase}
+            formatDate={formatDate}
+            onClose={closePdf}
+            onSave={() => handleSavePdf(m)}
+          />
+        );
+      }
       const canEdit = !readOnlyYear && (m.created_by === currentUserId || canEditAnyMinute);
       const canDelete = !readOnlyYear && (m.created_by === currentUserId || currentUserRole === 'admin');
       const sections: [string, string | undefined][] = m.is_external ? [] : [
@@ -556,7 +616,7 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
             )}
             {isOpenable && (
               <button type="button" className="kw-btn is-primary is-sm" disabled={openingPdfId === m.id} onClick={() => handleOpenPdf(m)}>
-                <ExternalLink />{m.is_external ? 'ファイルを開く' : 'PDFを開く'}
+                {isInAppPdf(m) ? <FileText /> : <ExternalLink />}{m.is_external ? 'ファイルを開く' : 'PDFを開く'}
               </button>
             )}
           </div>
@@ -584,6 +644,19 @@ export function MeetingMinutes({ organizationId, organizationName, currentUserId
     return (
       <div key="minutes-list" className={`kw kw-enter${isPc ? ' pc-split' : ''}`} style={isPc ? { ...pcWide(root), margin: 0 } : root}>
         {isPc && renderPcPane()}
+        {/* スマホ: PDF を全画面の窓で出す (戻ると一覧に戻る) */}
+        {!isPc && pdfModal.render && pdfMinute && (
+          <MinutePdfWindow
+            minute={pdfMinute}
+            isPc={false}
+            closing={pdfModal.closing}
+            saving={savingPdf}
+            supabase={supabase}
+            formatDate={formatDate}
+            onClose={closePdf}
+            onSave={() => handleSavePdf(pdfMinute)}
+          />
+        )}
         {isPc ? (
           <PcPageHead title="議事録">
             {canManageCategories && (
@@ -2463,5 +2536,158 @@ function PdfSection({ title, content }: { title: string; content: string }) {
         {content}
       </div>
     </div>
+  );
+}
+
+// ===== PDF のアプリ内表示 =====
+// アプリの中で表示する議事録: 作った議事録の PDF と、PDF の外部ファイル
+// (Word などは pdf.js で描けないので従来どおり外で開く。外部リンク external_url も外)
+function isInAppPdf(m: { pdf_path?: string; pdf_url?: string; external_url?: string }): boolean {
+  return !m.external_url && !!m.pdf_url && !!m.pdf_path && /\.pdf$/i.test(m.pdf_path);
+}
+
+type SupabaseClient = ReturnType<typeof createClient>;
+
+// 読んだ PDF は 3 件まで端末のメモリに残す (同じ議事録を開き直したときにすぐ出す)
+const MINUTE_PDF_CACHE_MAX = 3;
+const minutePdfCache = new Map<string, ArrayBuffer>();
+function rememberMinutePdf(key: string, data: ArrayBuffer) {
+  minutePdfCache.delete(key);
+  minutePdfCache.set(key, data);
+  while (minutePdfCache.size > MINUTE_PDF_CACHE_MAX) {
+    const oldest = minutePdfCache.keys().next().value;
+    if (oldest === undefined) break;
+    minutePdfCache.delete(oldest);
+  }
+}
+
+// 署名 URL から PDF を読む。URL が切れていたら発行し直す。
+// キーは pdf_path (編集で PDF が作り直されるとパスが変わるので、古い PDF を出さない)
+async function loadMinutePdf(m: Minute, supabase: SupabaseClient, signal?: AbortSignal): Promise<ArrayBuffer> {
+  const key = m.pdf_path || m.id;
+  const cached = minutePdfCache.get(key);
+  if (cached) return cached;
+  const read = async (url: string) => {
+    const res = await fetch(url, { signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.arrayBuffer();
+  };
+  let data: ArrayBuffer;
+  try {
+    if (!m.pdf_url) throw new Error('no url');
+    data = await read(m.pdf_url);
+  } catch (e) {
+    if (signal?.aborted || !m.pdf_path) throw e;
+    forgetSignedUrl('meeting-minutes', m.pdf_path);
+    const { data: signed, error } = await supabase.storage.from('meeting-minutes').createSignedUrl(m.pdf_path, 60 * 60);
+    if (error || !signed?.signedUrl) throw error || new Error('no url');
+    data = await read(signed.signedUrl);
+  }
+  rememberMinutePdf(key, data);
+  return data;
+}
+
+function MinutePdfBody({ minute, supabase }: { minute: Minute; supabase: SupabaseClient }) {
+  const key = minute.pdf_path || minute.id;
+  const [state, setState] = useState<{ kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'pdf'; data: ArrayBuffer }>(() => {
+    const cached = minutePdfCache.get(key);
+    return cached ? { kind: 'pdf', data: cached } : { kind: 'loading' };
+  });
+  useEffect(() => {
+    const cached = minutePdfCache.get(key);
+    if (cached) { setState({ kind: 'pdf', data: cached }); return; }
+    const ctrl = new AbortController();
+    setState({ kind: 'loading' });
+    loadMinutePdf(minute, supabase, ctrl.signal)
+      .then((data) => { if (!ctrl.signal.aborted) setState({ kind: 'pdf', data }); })
+      .catch((e) => {
+        if (ctrl.signal.aborted) return;
+        console.error('[Minutes] pdf fetch error:', e);
+        setState({ kind: 'error', message: 'PDF を読み込めませんでした。通信を確かめて、もう一度開いてください' });
+      });
+    return () => ctrl.abort();
+    // pdf_url は一覧の取り直しで変わることがあるので、同じ PDF なら読み直さない
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+
+  if (state.kind === 'loading') {
+    return (
+      <div className="kw-drive-empty">
+        <Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} />
+        <span className="kw-sub">読み込んでいます</span>
+      </div>
+    );
+  }
+  if (state.kind === 'error') {
+    return (
+      <div className="kw-drive-empty">
+        <span className="kw-ic is-ng"><FileQuestion /></span>
+        <span className="kw-sub" style={{ textAlign: 'center' }}>{state.message}</span>
+      </div>
+    );
+  }
+  return <PdfView data={state.data} errorText="PDF を表示できませんでした。「保存」から端末で開いてください" />;
+}
+
+interface MinutePdfWindowProps {
+  minute: Minute;
+  isPc: boolean;
+  closing?: boolean;
+  saving: boolean;
+  supabase: SupabaseClient;
+  formatDate: (iso: string) => string;
+  onClose: () => void;
+  onSave: () => void;
+}
+
+// スマホ: 全画面の窓 / PC: 右側 (マニュアルの PDF 表示と同じ形)
+function MinutePdfWindow({ minute, isPc, closing, saving, supabase, formatDate, onClose, onSave }: MinutePdfWindowProps) {
+  const info = [minute.department, formatDate(minute.meeting_date), minute.created_by_name ? `作成者: ${minute.created_by_name}` : ''].filter(Boolean).join(' ・ ');
+  const saveBtn = (
+    <button type="button" className="kw-btn is-primary is-sm" disabled={saving} onClick={onSave}>
+      {saving ? <Loader2 className="animate-spin" /> : <Download />}保存
+    </button>
+  );
+  const body = (
+    <main className="kw-body" style={{ gap: 16, ...(isPc ? { overflowY: 'auto', overscrollBehavior: 'contain', minHeight: 0 } : {}) }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <h2 style={{ fontSize: isPc ? 22 : 19, fontWeight: 700, lineHeight: 1.4, overflowWrap: 'anywhere' }}>{minute.title}</h2>
+        <span className="kw-sub kw-num">{info}</span>
+      </div>
+      {!isPc && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>{saveBtn}</div>}
+      <div className="kw-card kw-drive-view">
+        <MinutePdfBody minute={minute} supabase={supabase} />
+      </div>
+    </main>
+  );
+
+  if (isPc) {
+    return createPortal(
+      <div className="kw pc-pane" key={`pdf-${minute.id}`}>
+        <div className="pc-pane-head">
+          <button type="button" className="pc-acc-back" style={{ margin: 0 }} onClick={onClose}><ChevronLeft />本文に戻る</button>
+          <span style={{ flex: 1 }} />
+          {saveBtn}
+        </div>
+        {body}
+      </div>,
+      document.body,
+    );
+  }
+  return createPortal(
+    <div
+      className={`kw kw-full kw-enter${closing ? ' is-closing' : ''}`}
+      style={{ position: 'fixed', inset: 0, zIndex: 60, overflowX: 'hidden', overflowY: 'auto', overscrollBehavior: 'contain', paddingTop: 'env(safe-area-inset-top, 0px)' }}
+    >
+      <div style={{ width: '100%', maxWidth: 720, margin: '0 auto', minHeight: '100%', display: 'flex', flexDirection: 'column' }}>
+        <header className="kw-top is-sub">
+          <button type="button" className="kw-icon-btn" aria-label="戻る" onClick={onClose}><ChevronLeft /></button>
+          <h1 className="kw-ellip">PDF</h1>
+          <span className="kw-top-space" />
+        </header>
+        {body}
+      </div>
+    </div>,
+    document.body,
   );
 }

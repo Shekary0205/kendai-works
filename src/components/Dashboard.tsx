@@ -78,6 +78,15 @@ interface DashboardProps {
 
 // Drive ピンのリンクは DB (とその localStorage キャッシュ) の値なので、Google ドキュメント / Drive の URL のときだけ開く。
 // GoogleDriveSettings の isGoogleDriveWebLink と同じ判定。
+// 議事録・部門別メンバー(タブの上に重ねて出す画面)を URL に書くときの名前
+const HOME_OVERLAY_PARAM = 'overlay';
+function readHomeOverlayParam(): 'meetingMinutes' | 'deptMembers' | null {
+  try {
+    const v = new URLSearchParams(window.location.search).get(HOME_OVERLAY_PARAM);
+    return v === 'meetingMinutes' || v === 'deptMembers' ? v : null;
+  } catch { return null; }
+}
+
 const isGoogleDriveWebLink = (url?: string | null): url is string =>
   typeof url === 'string' && (url.startsWith('https://docs.google.com/') || url.startsWith('https://drive.google.com/'));
 
@@ -140,9 +149,11 @@ export function Dashboard({
   const [inManualModal, setInManualModal] = useState(false); // マニュアル系モーダル表示中
   const [inMembersDetailView, setInMembersDetailView] = useState(false); // メンバー管理の詳細画面表示中
   const [inSettingsModal, setInSettingsModal] = useState(false); // 設定画面内のモーダル (時間割など) 表示中
-  const [showMeetingMinutes, setShowMeetingMinutes] = useState(false); // 議事録機能表示中
+  // 議事録・部門別メンバーは URL の overlay にも書いておき、読み込み直されても同じ画面を出す
+  // (別のアプリや外部のビューアから戻ったときにページが読み込み直されると、以前はホームに戻っていた)
+  const [showMeetingMinutes, setShowMeetingMinutes] = useState(() => readHomeOverlayParam() === 'meetingMinutes'); // 議事録機能表示中
   const [inMeetingMinutesModal, setInMeetingMinutesModal] = useState(false); // 議事録系モーダル表示中
-  const [showDeptMembers, setShowDeptMembers] = useState(false); // 部門別メンバー一覧
+  const [showDeptMembers, setShowDeptMembers] = useState(() => readHomeOverlayParam() === 'deptMembers'); // 部門別メンバー一覧
   const [inDeptMembersSubView, setInDeptMembersSubView] = useState(false); // 部門メンバー機能のサブビュー表示中
   // 部門が1つ以上登録されているか (ホーム画面の部門メンバー一覧カード表示判定)
   // localStorage に前回の結果をキャッシュし、初回ペイントから即座にカードを表示する
@@ -269,6 +280,7 @@ export function Dashboard({
     const url = new URL(window.location.href);
     url.searchParams.set('tab', tab);
     url.searchParams.delete('sub');
+    url.searchParams.delete(HOME_OVERLAY_PARAM);
     window.history.pushState({ tab, sub: null }, '', url.toString());
   }, []);
 
@@ -285,6 +297,7 @@ export function Dashboard({
       url.searchParams.set('tab', 'more');
       url.searchParams.delete('sub');
     }
+    url.searchParams.delete(HOME_OVERLAY_PARAM);
     window.history.pushState({ tab: 'more', sub }, '', url.toString());
   }, []);
 
@@ -301,7 +314,22 @@ export function Dashboard({
     if (which === 'meetingMinutes') { setShowMeetingMinutes(true); setShowDeptMembers(false); }
     else { setShowDeptMembers(true); setShowMeetingMinutes(false); }
     try {
-      window.history.pushState({ ...(window.history.state || {}), homeOverlay: which }, '', window.location.href);
+      const url = new URL(window.location.href);
+      url.searchParams.set(HOME_OVERLAY_PARAM, which);
+      window.history.pushState({ ...(window.history.state || {}), homeOverlay: which }, '', url.toString());
+    } catch { /* ignore */ }
+  }, []);
+  // 議事録・部門別メンバーを閉じて別の画面へ行くとき (URL の overlay も消す)
+  const closeHomeOverlays = useCallback(() => {
+    setShowMeetingMinutes(false);
+    setShowDeptMembers(false);
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has(HOME_OVERLAY_PARAM)) {
+        url.searchParams.delete(HOME_OVERLAY_PARAM);
+        const { homeOverlay: _drop, ...rest } = (window.history.state || {}) as Record<string, unknown>;
+        window.history.replaceState(rest, '', url.toString());
+      }
     } catch { /* ignore */ }
   }, []);
   useEffect(() => {
@@ -315,7 +343,8 @@ export function Dashboard({
       // 内部ビュー(登録フォーム/プロフィール)の戻りでマーカーを消費して着地しても、
       // 着地先 state に homeOverlay が残るためオーバーレイを継続でき、
       // 「一瞬ホーム→約1秒フリーズ」を根本から防ぐ（overlay表示中はタブも変えない）。
-      const overlay = (event.state as { homeOverlay?: string } | null)?.homeOverlay;
+      const overlay = (event.state as { homeOverlay?: string } | null)?.homeOverlay
+        ?? (event.state?.tab ? undefined : readHomeOverlayParam());
       setShowMeetingMinutes(overlay === 'meetingMinutes');
       setShowDeptMembers(overlay === 'deptMembers');
       if (overlay) return;
@@ -337,15 +366,15 @@ export function Dashboard({
     const params = new URLSearchParams(window.location.search);
     const tab = params.get('tab') || 'home';
     const sub = params.get('sub') || null;
-    window.history.replaceState({ tab, sub }, '', window.location.href);
+    const homeOverlay = readHomeOverlayParam();
+    window.history.replaceState(homeOverlay ? { tab, sub, homeOverlay } : { tab, sub }, '', window.location.href);
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
   // プッシュ通知クリック時のナビゲーション処理
   const handleNotificationNavigation = useCallback((link: string) => {
     // PC で重ねて出している議事録・部門別メンバーを閉じる(行き先が隠れないように)
-    setShowMeetingMinutes(false);
-    setShowDeptMembers(false);
+    closeHomeOverlays();
     if (link.startsWith('board:')) {
       const targetId = link.replace('board:', '');
       setBoardInitialPostId(targetId);
@@ -1409,8 +1438,7 @@ export function Dashboard({
     }
     if (key === 'minutes') { openHomeOverlay('meetingMinutes'); return; }
     if (key === 'deptMembers') { openHomeOverlay('deptMembers'); return; }
-    setShowMeetingMinutes(false);
-    setShowDeptMembers(false);
+    closeHomeOverlays();
     if (key === 'home' || key === 'board' || key === 'calendar' || key === 'projects') {
       if (moreSubView) setMoreSubViewState(null);
       setActiveTab(key);
