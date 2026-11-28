@@ -439,7 +439,7 @@ export function LineGroupSettings({ organizationId, bodyStyle }: { organizationI
 
       <section className="kw-sec">
         <div className="kw-sec-h"><h2>グループを結び付ける</h2></div>
-        <ol className="kw-sub" style={{ fontSize: 14, lineHeight: 1.8, paddingLeft: 22, margin: 0 }}>
+        <ol className="kw-sub" style={{ fontSize: 14, lineHeight: 1.8, paddingLeft: 22, margin: 0, listStyle: 'decimal' }}>
           <li>LINEのグループに、KENDAI WORKS の公式アカウントを招待します。</li>
           <li>下のボタンで確認コードを出し、そのグループに送ります。</li>
         </ol>
@@ -464,12 +464,9 @@ export function LineGroupSettings({ organizationId, bodyStyle }: { organizationI
         </p>
         <ul className="kw-sub" style={{ fontSize: 13, lineHeight: 1.7, margin: 0, paddingLeft: 22, listStyle: 'disc' }}>
           <li>「@KENDAI WORKS イベント」と送ると、予定の登録フォームが開くボタンが届きます。</li>
-          <li>予定の作成で「LINEグループに出席ボタンを送る」をオンにすると、予定が始まったときに出席ボタンが届きます。押した人の画面で出席が記録され、トークには何も書き込まれません。</li>
-          <li>議事録の「LINEで知らせる」で、グループを選んでPDFのリンクを送れます。</li>
+          <li>予定の作成で「LINEグループに出席ボタンを送る」をオンにすると、予定が始まったときに出席ボタンが届きます。押した人の画面で出席が記録されます。</li>
+          <li>議事録を登録した際に、グループに議事録のリンクを送信することができます。</li>
         </ul>
-        <p className="kw-sub" style={{ fontSize: 13, lineHeight: 1.7, padding: '0 4px' }}>
-          グループに送ると、グループの人数分が今月の送信数に数えられます(呼びかけへの返事は数えられません)。
-        </p>
       </section>
 
       <ConfirmDialog
