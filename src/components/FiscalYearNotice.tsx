@@ -115,7 +115,7 @@ function NoticeDialog({ isOpen, title, body, where, onClose, onOpenFiscalYear }:
           />
         )}
         <b style={{ fontSize: 18, position: 'relative' }}>{title}</b>
-        <p style={{ fontSize: 15, color: '#414856', lineHeight: 1.7, overflowWrap: 'anywhere', position: 'relative' }}>{body}</p>
+        <p style={{ fontSize: 15, color: 'var(--kw-ink3, #414856)', lineHeight: 1.7, overflowWrap: 'anywhere', position: 'relative' }}>{body}</p>
         {!rect && <p className="kw-sub" style={{ lineHeight: 1.6 }}>{where}</p>}
         <div style={{ display: 'flex', gap: 10, marginTop: 12, position: 'relative' }}>
           <button className="kw-btn is-secondary" style={{ flex: 1, height: 48, padding: '0 12px' }} onClick={m.requestClose}>閉じる</button>

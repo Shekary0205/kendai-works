@@ -297,3 +297,146 @@
 /* 後ろに何も流れていないときは塗らない (標準も含む全テーマ。PC の白い面の上でも帯にならない) */
 [style*="linear-gradient(to top, var(--kw-bg) 70%"]:not([data-kw-stuck]){background:transparent !important}
 
+
+/* =====================================================================
+ * チカチカネオン (ゆるっとIT部限定): 夜のネオン街。暗いガラスのパネルに細いネオンの縁と光。
+ * 角は左上と右下だけを小さくした形。主役の水色 (--nn-a) と相方のピンク (--nn-b) の2色で光らせる。
+ * 地・背景の絵・Tailwind の色トークンは themes.css、書体は public/fonts/neon-fonts.css。
+ * 暗い地なので、白い面を前提にした色 (しるし・注意の帯・アバターなど) はここで全部暗い版に置き換える。
+ * ===================================================================== */
+:root[data-theme="neon"]{
+  --nn-a:#2DE2FF;--nn-b:#FF3D9A;--nn-c:#F5E663;
+  --nn-bg:#060914;--nn-bg2:#0A1022;--nn-panel:#0F1629;--nn-panel2:#151E38;
+  --nn-text:#EAF3FF;--nn-sub:#A9B9D8;--nn-mute:#7C8DB0;
+  --nn-ok:#45F5A6;--nn-wait:#FFC24A;--nn-ng:#FF6184;
+  --nn-fill:color-mix(in srgb,var(--nn-a) 9%,var(--nn-panel2));
+  --nn-glow:0 0 0 1px color-mix(in srgb,var(--nn-a) 34%,transparent),0 0 22px -6px color-mix(in srgb,var(--nn-a) 55%,transparent);
+  --nn-font:"Oxanium","M PLUS 1","Hiragino Sans","Noto Sans JP",sans-serif;
+  --t-bg:var(--nn-bg);--t-surface:var(--nn-panel);--t-text:var(--nn-text);--t-sub:var(--nn-sub);
+  --t-line:color-mix(in srgb,var(--nn-a) 13%,transparent);--t-line-strong:color-mix(in srgb,var(--nn-a) 34%,transparent);
+  --t-fill:var(--nn-fill);--t-soft:color-mix(in srgb,var(--nn-a) 5%,var(--nn-panel2));--t-hover:var(--nn-fill);--t-ink2:var(--nn-text);
+}
+:root[data-theme="neon"] body{background:var(--nn-bg);color:var(--nn-text)}
+/* .kw の外に置かれた文字 (PC のホームの見出し、ホームの Google Drive の節など) にも同じ色を届ける */
+:root[data-theme="neon"] body,:root[data-theme="neon"] .kw,:root[data-theme="neon"] .pc{
+  --kw-surface:var(--t-surface);--kw-text:var(--t-text);--kw-sub:var(--t-sub);--kw-line:var(--t-line);--kw-line-strong:var(--t-line-strong);--kw-fill:var(--t-fill);--kw-soft:var(--t-soft);
+  --kw-p:var(--nn-a);--kw-p-soft:color-mix(in srgb,var(--nn-a) 14%,transparent);--kw-on-p:#03121B;
+  --pc-p:var(--nn-a);--pc-p-soft:color-mix(in srgb,var(--nn-a) 14%,transparent);--pc-on-p:#03121B;
+  --kw-ok:var(--nn-ok);--kw-ok-soft:color-mix(in srgb,var(--nn-ok) 14%,transparent);
+  --kw-wait:var(--nn-wait);--kw-wait-soft:color-mix(in srgb,var(--nn-wait) 15%,transparent);
+  --kw-ng:var(--nn-ng);--kw-ng-soft:color-mix(in srgb,var(--nn-ng) 15%,transparent);--kw-badge:var(--nn-b);
+  --pc-ng:var(--nn-ng);--pc-badge:var(--nn-b);
+  --kw-icon:var(--nn-mute);--kw-mute:var(--nn-mute);--kw-ph:var(--nn-mute);--kw-ink2:var(--nn-text);--kw-ink3:var(--nn-sub);
+  --kw-avatar-bg:color-mix(in srgb,var(--nn-b) 20%,var(--nn-panel));--kw-avatar-fg:var(--nn-text);
+  --kw-r:4px 18px 4px 18px;--kw-r-in:3px 12px 3px 12px;--kw-r-btn:4px 16px 4px 16px;--kw-r-sheet:22px;
+  --kw-shadow:var(--nn-glow);--kw-btn-shadow:0 0 0 1px var(--nn-a),0 0 22px -2px color-mix(in srgb,var(--nn-a) 70%,transparent);
+  --kw-tabbar:color-mix(in srgb,var(--nn-bg) 78%,transparent);--kw-tab-on:var(--nn-a);--kw-today:var(--nn-b);
+  --kw-font:var(--nn-font);--pc-font:var(--nn-font);
+  --kw-dock:color-mix(in srgb,var(--nn-bg) 86%,transparent);
+  --pc-r:4px 16px 4px 16px;--pc-r-item:3px 12px 3px 12px;--pc-shadow:var(--nn-glow);
+}
+:root[data-theme="neon"] :is(.kw,.pc){letter-spacing:.01em}
+:root[data-theme="neon"] ::selection{background:color-mix(in srgb,var(--nn-b) 45%,transparent);color:#fff}
+/* 面: 半透明の暗いパネル。左上から水色、右下からピンクがにじむ */
+:root[data-theme="neon"] :is(.kw-card,.kw-group,.kw-stat,.kw-form){
+  background:
+    linear-gradient(135deg,color-mix(in srgb,var(--nn-a) 9%,transparent),transparent 38%,transparent 70%,color-mix(in srgb,var(--nn-b) 9%,transparent)),
+    color-mix(in srgb,var(--nn-panel) 88%,transparent);
+  -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
+}
+/* PC で中央に出る窓・全画面の詳細は、背景の街が透けると読みにくいので塗りつぶす */
+:root[data-theme="neon"] .kw.kw-full{background-color:var(--nn-bg)}
+:root[data-theme="neon"].pc-layout .kw.kw-full{background:linear-gradient(180deg,color-mix(in srgb,var(--nn-a) 6%,var(--nn-bg2)),var(--nn-bg2) 160px);box-shadow:0 0 0 1px color-mix(in srgb,var(--nn-a) 40%,transparent),0 0 48px -10px color-mix(in srgb,var(--nn-a) 55%,transparent)}
+/* 見出し: 斜めのピンクの棒と、ほのかな光 */
+:root[data-theme="neon"] .kw-sec-h h2{display:flex;align-items:center;gap:9px;letter-spacing:.06em}
+:root[data-theme="neon"] .kw-sec-h h2::before{content:"";flex:none;width:3px;height:15px;background:var(--nn-b);box-shadow:0 0 10px var(--nn-b);transform:skewX(-14deg)}
+/* 背景の絵の上にじかにのる文字は、暗いにじみで読みやすくする */
+:root[data-theme="neon"] :is(.kw-sec-h,.kw-label,.kw-more,.pc-nav-label){text-shadow:0 0 6px var(--nn-bg),0 0 12px var(--nn-bg)}
+:root[data-theme="neon"] :is(.kw-top h1,.pc-home-title,.kw-title){text-shadow:0 0 6px var(--nn-bg),0 0 18px color-mix(in srgb,var(--nn-a) 55%,transparent);letter-spacing:.04em}
+:root[data-theme="neon"] :is(.kw-amount,.kw-stat b,.kw-stat strong){color:var(--nn-a);text-shadow:0 0 16px color-mix(in srgb,var(--nn-a) 60%,transparent);letter-spacing:.02em}
+/* ボタン: 主ボタンは水色→ピンク寄りのグラデーションに、ときどき光が横切る */
+:root[data-theme="neon"] .kw-btn{letter-spacing:.08em}
+:root[data-theme="neon"] .kw-btn.is-primary{background:linear-gradient(100deg,var(--nn-a),color-mix(in srgb,var(--nn-a) 62%,var(--nn-b)));position:relative;overflow:hidden}
+:root[data-theme="neon"] .kw-btn.is-primary::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(105deg,transparent 40%,rgba(255,255,255,.55) 50%,transparent 60%);transform:translateX(-120%);animation:nn-sheen 5.5s ease-in-out infinite}
+:root[data-theme="neon"] .kw-btn.is-primary:disabled{filter:saturate(.4) brightness(.75)}
+:root[data-theme="neon"] :is(.kw-btn.is-secondary,.kw-btn.is-white){background:color-mix(in srgb,var(--nn-a) 7%,transparent);color:var(--nn-text);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--nn-a) 45%,transparent)}
+:root[data-theme="neon"] .kw-btn.is-tonal{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--nn-a) 55%,transparent)}
+:root[data-theme="neon"] .kw-btn.is-danger{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--nn-ng) 55%,transparent)}
+:root[data-theme="neon"] .kw-btn.is-off{background:#1A2238;color:#66748F;box-shadow:none}
+:root[data-theme="neon"] :is(.kw-icon-btn:not(.is-bare),.pc-icon-btn,.pc-year,.pc-me,.pc-org){background:color-mix(in srgb,var(--nn-panel) 80%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--nn-a) 26%,transparent)}
+:root[data-theme="neon"] .pc-year.is-past{background:color-mix(in srgb,var(--nn-b) 22%,var(--nn-panel));color:#fff;box-shadow:inset 0 0 0 1px var(--nn-b)}
+:root[data-theme="neon"] :is(.kw-icon-btn,.pc-icon-btn){border-radius:3px 12px 3px 12px}
+:root[data-theme="neon"] :is(.kw-ic,.kw-tile-ic){border-radius:3px 12px 3px 12px;background:color-mix(in srgb,var(--nn-a) 9%,transparent);color:var(--nn-a);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--nn-a) 30%,transparent)}
+:root[data-theme="neon"] :is(.kw-ic,.kw-tile-ic) svg{filter:drop-shadow(0 0 5px color-mix(in srgb,var(--nn-a) 70%,transparent))}
+:root[data-theme="neon"] .kw-ic.is-wait{background:var(--kw-wait-soft);color:var(--nn-wait);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--nn-wait) 35%,transparent)}
+:root[data-theme="neon"] .kw-ic.is-ok{background:var(--kw-ok-soft);color:var(--nn-ok);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--nn-ok) 35%,transparent)}
+:root[data-theme="neon"] .kw-ic.is-ng{background:var(--kw-ng-soft);color:var(--nn-ng);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--nn-ng) 35%,transparent)}
+:root[data-theme="neon"] :is(.kw-ic.is-wait,.kw-ic.is-ok,.kw-ic.is-ng) svg{filter:none}
+:root[data-theme="neon"] :is(.kw-avatar,.pc-me-initial){background:color-mix(in srgb,var(--nn-b) 20%,var(--nn-panel));color:var(--nn-text);box-shadow:0 0 0 1px color-mix(in srgb,var(--nn-a) 40%,transparent)}
+/* 入力 */
+:root[data-theme="neon"] :is(.kw-input,.kw-search){background:color-mix(in srgb,var(--nn-bg) 70%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--nn-a) 24%,transparent);color:var(--nn-text)}
+:root[data-theme="neon"] :is(.kw-input:focus,.kw-input:focus-within,.kw-input.is-focus,.kw-search:focus-within){box-shadow:inset 0 0 0 1.5px var(--nn-a),0 0 18px -4px var(--nn-a)}
+:root[data-theme="neon"] .kw :is(input,textarea,select)::placeholder{color:var(--nn-mute)}
+:root[data-theme="neon"] .kw select option{background:var(--nn-panel);color:var(--nn-text)}
+/* 絞り込み・切り替え・しるし */
+:root[data-theme="neon"] .kw-chip{background:color-mix(in srgb,var(--nn-panel) 80%,transparent) !important;color:var(--nn-sub);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--nn-a) 20%,transparent)}
+:root[data-theme="neon"] .kw-chip.is-on{background:color-mix(in srgb,var(--nn-a) 16%,transparent) !important;color:var(--nn-a);box-shadow:inset 0 0 0 1.5px var(--nn-a),inset 0 0 12px color-mix(in srgb,var(--nn-a) 35%,transparent)}
+:root[data-theme="neon"] .kw-seg{border-radius:4px 14px 4px 14px;background:color-mix(in srgb,var(--nn-bg) 70%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--nn-a) 20%,transparent)}
+:root[data-theme="neon"] .kw-seg > *{border-radius:3px 11px 3px 11px}
+:root[data-theme="neon"] .kw-seg > .is-on{background:color-mix(in srgb,var(--nn-a) 18%,transparent);color:var(--nn-a);box-shadow:inset 0 0 0 1px var(--nn-a)}
+:root[data-theme="neon"] .kw-pill{border-radius:3px 9px 3px 9px;box-shadow:inset 0 0 0 1px currentColor;letter-spacing:.04em}
+:root[data-theme="neon"] .kw-pill:not(.is-wait):not(.is-ok):not(.is-ng):not(.is-info){background:var(--nn-fill);color:var(--nn-sub);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--nn-sub) 45%,transparent)}
+:root[data-theme="neon"] :is(.kw-badge,.pc-count,.kw-unread,.kw-dot,.pc-dot){box-shadow:0 0 10px var(--nn-b);color:#fff;border-color:var(--nn-bg)}
+:root[data-theme="neon"] .kw-note{background:color-mix(in srgb,var(--nn-wait) 12%,transparent);color:var(--nn-wait);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--nn-wait) 40%,transparent)}
+:root[data-theme="neon"] .kw-note.is-info{background:color-mix(in srgb,var(--nn-a) 10%,transparent);color:var(--nn-a);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--nn-a) 40%,transparent)}
+:root[data-theme="neon"] .kw-bar{background:var(--nn-fill);border-radius:0}
+:root[data-theme="neon"] .kw-bar i{border-radius:0;background:linear-gradient(90deg,var(--nn-a),var(--nn-b));box-shadow:0 0 12px var(--nn-a)}
+:root[data-theme="neon"] .kw-progress i{background:var(--nn-fill);border-radius:0}
+:root[data-theme="neon"] .kw-progress i.is-on{background:var(--nn-a);box-shadow:0 0 8px var(--nn-a)}
+:root[data-theme="neon"] .kw-switch{background:var(--nn-fill)}
+:root[data-theme="neon"] .kw-switch.is-on{background:var(--nn-a);box-shadow:0 0 12px color-mix(in srgb,var(--nn-a) 70%,transparent)}
+:root[data-theme="neon"] .kw-check{border-radius:3px 7px 3px 7px;color:#03121B}
+:root[data-theme="neon"] .kw-radio{background:transparent}
+:root[data-theme="neon"] .kw-step-dot{background:var(--nn-panel)}
+:root[data-theme="neon"] .kw-step.is-done .kw-step-dot{color:#03121B}
+:root[data-theme="neon"] .kw-swatch.is-on{box-shadow:0 0 0 3px var(--nn-bg),0 0 0 5px var(--nn-a)}
+:root[data-theme="neon"] .kw-toast{background:color-mix(in srgb,var(--nn-panel2) 94%,transparent);color:var(--nn-text);box-shadow:0 0 0 1px color-mix(in srgb,var(--nn-a) 45%,transparent),0 0 24px -6px var(--nn-a)}
+/* 下のタブ: 暗いガラス。上の縁に2色のネオン管 */
+:root[data-theme="neon"] .kw-tabbar{-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);box-shadow:none;border-top:1px solid transparent;border-image:linear-gradient(90deg,transparent,var(--nn-a) 20%,var(--nn-b) 80%,transparent) 1}
+:root[data-theme="neon"] .kw-tab.is-on svg{filter:drop-shadow(0 0 6px var(--nn-a))}
+:root[data-theme="neon"] .kw-tab.is-on{text-shadow:0 0 10px color-mix(in srgb,var(--nn-a) 80%,transparent)}
+:root[data-theme="neon"] .kw-tab-ind::after{width:34px;height:2px;border-radius:0;box-shadow:0 0 12px 1px var(--nn-a);animation:nn-pulse 2.6s ease-in-out infinite}
+:root[data-theme="neon"] .kw-tab .kw-badge{box-shadow:0 0 0 2px var(--nn-bg),0 0 10px var(--nn-b)}
+/* スマホの画面上部は地を塗らずに方眼を見せる (会計の見出しは地を直接塗る指定があるので !important) */
+@media (max-width:1023.98px){
+  :root[data-theme="neon"] .kw-top:not(.kw-sheet .kw-top){background:transparent !important}
+}
+/* 窓 */
+:root[data-theme="neon"] :is(.kw-sheet,.kw-dialog){background:linear-gradient(180deg,color-mix(in srgb,var(--nn-a) 8%,var(--nn-panel)),var(--nn-panel) 120px);box-shadow:0 0 0 1px color-mix(in srgb,var(--nn-a) 40%,transparent),0 0 40px -8px color-mix(in srgb,var(--nn-a) 55%,transparent)}
+:root[data-theme="neon"] .kw-scrim{background:rgba(2,4,12,.66);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
+:root[data-theme="neon"] :is(.pc-menu,.kw-drop,.pc-notif-panel,.pc-org-menu){background:var(--nn-panel);border-radius:4px 16px 4px 16px;box-shadow:0 0 0 1px color-mix(in srgb,var(--nn-a) 40%,transparent),0 12px 40px rgba(0,0,0,.6)}
+/* カレンダー */
+:root[data-theme="neon"] :is(.kw-cal span,.kw-mnum){border-radius:3px 9px 3px 9px}
+:root[data-theme="neon"] .kw-cal span.is-today{box-shadow:0 0 14px var(--nn-b)}
+/* PC: 左のメニューと上のバー */
+:root[data-theme="neon"] .pc-side{background:linear-gradient(90deg,color-mix(in srgb,var(--nn-bg) 82%,transparent),color-mix(in srgb,var(--nn-bg) 55%,transparent));-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);box-shadow:inset -1px 0 0 color-mix(in srgb,var(--nn-a) 22%,transparent)}
+:root[data-theme="neon"] .pc-util{background:transparent}
+:root[data-theme="neon"] .pc-nav-item:hover{background:color-mix(in srgb,var(--nn-a) 9%,transparent)}
+:root[data-theme="neon"] .pc-nav-item.is-on{background:linear-gradient(90deg,color-mix(in srgb,var(--nn-a) 18%,transparent),transparent);text-shadow:0 0 12px color-mix(in srgb,var(--nn-a) 70%,transparent)}
+:root[data-theme="neon"] .pc-nav-item.is-on svg{color:var(--nn-a);filter:drop-shadow(0 0 6px var(--nn-a))}
+:root[data-theme="neon"] .pc-nav-item.is-on::before{box-shadow:0 0 12px 1px var(--nn-a);border-radius:0}
+:root[data-theme="neon"] .pc-logo{background:color-mix(in srgb,var(--nn-a) 14%,transparent);color:var(--nn-a);border-radius:3px 10px 3px 10px}
+:root[data-theme="neon"] .pc-pane{background:transparent}
+:root[data-theme="neon"] .pc-tbl tbody tr:hover{background:color-mix(in srgb,var(--nn-a) 8%,transparent)}
+/* 動き: ボタンの光、タブの印の明滅、画面名の点灯 (「動きを減らす」設定では止める) */
+@keyframes nn-sheen{0%,72%{transform:translateX(-120%)}100%{transform:translateX(120%)}}
+@keyframes nn-pulse{0%,100%{opacity:1}50%{opacity:.55}}
+@keyframes nn-flicker{0%{opacity:.2}6%{opacity:1}9%{opacity:.35}13%{opacity:1}20%{opacity:.7}24%,100%{opacity:1}}
+:root[data-theme="neon"] .kw-top h1{animation:nn-flicker .7s linear both}
+@media (prefers-reduced-motion:reduce){
+  :root[data-theme="neon"] .kw-btn.is-primary::after{animation:none;display:none}
+  :root[data-theme="neon"] .kw-tab-ind::after,:root[data-theme="neon"] .kw-top h1{animation:none}
+}
+@media print{
+  :root[data-theme="neon"] body{background:#fff;color:#000}
+}

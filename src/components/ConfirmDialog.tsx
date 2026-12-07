@@ -43,7 +43,7 @@ export function ConfirmDialog({
         style={{ position: 'relative', width: '100%', maxWidth: 420, background: 'var(--kw-surface)', borderRadius: 24, padding: '24px 20px 20px', display: 'flex', flexDirection: 'column', gap: 8 }}
       >
         <b style={{ fontSize: 18 }}>{title}</b>
-        <p style={{ fontSize: 15, color: '#414856', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{message}</p>
+        <p style={{ fontSize: 15, color: 'var(--kw-ink3, #414856)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{message}</p>
         <div style={{ display: 'flex', gap: 10, marginTop: 12 }}>
           <button className="kw-btn is-secondary" style={{ flex: 1, height: 48, padding: '0 12px' }} onClick={onCancel}>
             {cancelText}

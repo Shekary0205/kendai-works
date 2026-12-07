@@ -1548,7 +1548,7 @@ export function Settings({
           {/* プロフィール画像 */}
           <div style={{ display: 'grid', placeItems: 'center', padding: '8px 0' }}>
             <div style={{ position: 'relative' }}>
-              <div style={{ width: 96, height: 96, borderRadius: '50%', background: '#E3E7EE', color: '#333A47', display: 'grid', placeItems: 'center', overflow: 'hidden' }}>
+              <div style={{ width: 96, height: 96, borderRadius: '50%', background: 'var(--kw-avatar-bg, #E3E7EE)', color: 'var(--kw-avatar-fg, #333A47)', display: 'grid', placeItems: 'center', overflow: 'hidden' }}>
                 {profileImage ? <img src={profileImage} alt="プロフィール画像" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <User style={{ width: 44, height: 44 }} />}
               </div>
               <label aria-label="プロフィール画像を変更" style={{ position: 'absolute', right: -4, bottom: -4, width: 36, height: 36, borderRadius: '50%', background: 'var(--kw-p)', color: '#fff', display: 'grid', placeItems: 'center', border: '3px solid var(--kw-bg)', cursor: 'pointer' }}>
@@ -2274,7 +2274,7 @@ export function Settings({
         <main className="kw-body" style={{ gap: 20 }}>
           {/* プロフィール */}
           <button type="button" className="kw-card kw-press" style={{ flexDirection: 'row', alignItems: 'center', gap: 16, textAlign: 'left', background: 'var(--kw-surface)' }} onClick={() => go('profile')}>
-            <span style={{ width: 60, height: 60, borderRadius: '50%', background: '#E3E7EE', color: '#333A47', display: 'grid', placeItems: 'center', overflow: 'hidden', flex: 'none' }}>
+            <span style={{ width: 60, height: 60, borderRadius: '50%', background: 'var(--kw-avatar-bg, #E3E7EE)', color: 'var(--kw-avatar-fg, #333A47)', display: 'grid', placeItems: 'center', overflow: 'hidden', flex: 'none' }}>
               {profileImage ? <img src={profileImage} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <User style={{ width: 28, height: 28 }} />}
             </span>
             <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
